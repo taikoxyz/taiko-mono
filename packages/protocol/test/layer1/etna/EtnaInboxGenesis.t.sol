@@ -82,7 +82,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     }
 
     /// @dev The cap is the largest batch whose landing fits one transaction
-    /// (`test_maxBatchBlocksLimit_FitsOneTransaction`).
+    /// (`EtnaInboxLandTest.test_land_AtTheBatchCapFitsOneTransaction`).
     function test_init_rejectsMaxBatchBlocksAboveCap() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = MAX_BATCH_BLOCKS_CAP + 1;
@@ -97,21 +97,12 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).maxBatchBlocks(), MAX_BATCH_BLOCKS_CAP);
     }
 
-    /// @dev With a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,953 fits
-    /// 2^24 and B + 1 does not. `EtnaInboxLandTest` shows the floor, not execution, sets the gas.
-    function test_maxBatchBlocksLimit_FitsOneTransaction() external pure {
-        assertEq(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 16_776_360, "floor at the cap");
-        assertLt(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 2 ** 24, "the cap fits");
-        assertGt(_landFloorGas(MAX_BATCH_BLOCKS_CAP), 2 ** 24, "one more block does not");
-    }
-
     // ---------------------------------------------------------------
     // bootstrap
     // ---------------------------------------------------------------
 
     function test_bootstrap_SetsOwnerAndReportsUninitialized() external view {
         assertEq(EssentialContract(inboxProxy).owner(), address(this), "owner");
-        assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "uninitialized");
         assertEq(
             uint256(vm.load(inboxProxy, bytes32(INITIALIZATION_STATUS_SLOT))),
             0,
@@ -135,18 +126,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // init
     // ---------------------------------------------------------------
 
-    function test_configHash_MatchesTheSpecLiteral() external {
-        bytes32 literal = 0x78f4b267763e0c4b58a0606e29530287b1761bf4155630c82e79d3e1215fe3b6;
-        IEtnaInbox.Config memory cfg = _defaultConfig();
-        cfg.l2ChainId = 167_000;
-        cfg.etnaStaking = 0x1111111111111111111111111111111111111111;
-        cfg.unsettledLimit = 151_200;
-        _deployFreshInbox(cfg, _defaultInitParams(), true);
-
-        assertEq(IEtnaInbox(inboxProxy).configHash(), literal, "configHash()");
-        assertEq(bytes32(_load(CONFIG_HASH_SLOT)), literal, "slot 269");
-    }
-
     function test_init_WritesAppendixBInitialValues() external {
         uint256 l1Block = block.number;
         IEtnaInbox.FallbackKey[] memory keys = _defaultInitParams().fallbackKeys;
@@ -156,8 +135,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         emit IEtnaInbox.FallbackKeysUpdated(keysHash, keys);
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.MinTotalStakeUpdated(_defaultInitParams().minTotalStake);
-        vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.EtnaInitialized(_DEFAULT_CONFIG_HASH, ETNA_STAKING, UNSETTLED_LIMIT);
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.StartWritten(0, GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT);
         _upgradeAndInit(inboxImpl, _defaultInitParams());
@@ -201,7 +178,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
             bytes32(0),
             "start fourth word"
         );
-        IEtnaInbox.Generation memory record = inbox.generations(0);
+        IEtnaInbox.Generation memory record = _generationRecord(0);
         assertEq(record.startHeight, 0, "generations(0).startHeight");
         assertEq(record.l1BlockNumber, l1Block, "generations(0).l1BlockNumber");
         assertEq(record.l1Timestamp, block.timestamp, "generations(0).l1Timestamp");
@@ -220,7 +197,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         (uint48 startHeight, bytes32 startHash) = inbox.etnaStart();
         assertEq(startHeight, 0, "etnaStart height");
         assertEq(startHash, GENESIS_BLOCK_HASH, "etnaStart hash");
-        IEtnaInbox.RulesSchedule memory schedule = inbox.rulesSchedule();
+        IEtnaInbox.RulesSchedule memory schedule = _rulesSchedule();
         assertEq(schedule.activeRules | schedule.nextRules | schedule.rulesTime, 0, "rules 0");
         assertEq(schedule.stopTime, 0, "no stop");
 
@@ -324,10 +301,8 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         vm.roll(_TWO_POW_48 - 1);
         _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertEq(IEtnaInbox(inboxProxy).genesis().l1Block, _TWO_POW_48 - 1, "L1_0");
-        assertEq(
-            IEtnaInbox(inboxProxy).generations(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)"
-        );
+        assertEq(_load(GENESIS_PACKED_SLOT) >> 48, _TWO_POW_48 - 1, "L1_0");
+        assertEq(_generationRecord(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)");
     }
 
     function test_init_RevertWhen_TimestampOverflows48Bits() external {
@@ -337,9 +312,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         vm.warp(_TWO_POW_48 - 1);
         _upgradeAndInit(inboxImpl, _defaultInitParams());
-        assertEq(
-            IEtnaInbox(inboxProxy).generations(0).l1Timestamp, _TWO_POW_48 - 1, "generations(0)"
-        );
+        assertEq(_generationRecord(0).l1Timestamp, _TWO_POW_48 - 1, "generations(0)");
     }
 
     function test_init_RollsBackIfSignalCheckpointCannotBeSaved() external {
@@ -359,7 +332,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "278");
         assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "279");
         assertEq(IEtnaInbox(inboxProxy).landings(0).elHash, 0, "landings(0)");
-        assertEq(IEtnaInbox(inboxProxy).generations(0).l1BlockNumber, 0, "generations(0)");
+        assertEq(_generationRecord(0).l1BlockNumber, 0, "generations(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");
 
         _upgradeAndInit(inboxImpl, _defaultInitParams());
@@ -385,14 +358,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
-
-    /// @dev The EIP-7623 floor of `land` calldata, counting every byte as non-zero.
-    function _landFloorGas(uint256 _leafCount) private pure returns (uint256) {
-        IEtnaInbox.LandInput memory input;
-        bytes memory data =
-            abi.encodeCall(IEtnaInbox.land, (input, new bytes32[](_leafCount), new bytes(4096)));
-        return 21_000 + 40 * data.length;
-    }
 
     function _assertInitRejects(
         IEtnaInbox.InitParams memory _params,

@@ -250,4 +250,29 @@ abstract contract EtnaInboxTestBase is CommonTest {
     {
         return keccak256(abi.encode(FALLBACK_KEYS_TAG, _entries));
     }
+
+    /// @dev The five slot 290 words of `_generations[_generation]`.
+    function _generationRecord(uint256 _generation)
+        internal
+        view
+        returns (IEtnaInbox.Generation memory record_)
+    {
+        uint256 slot = uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
+        record_.startHeight = uint256(vm.load(inboxProxy, bytes32(slot)));
+        record_.l1BlockNumber = uint256(vm.load(inboxProxy, bytes32(slot + 1)));
+        record_.l1Timestamp = uint256(vm.load(inboxProxy, bytes32(slot + 2)));
+        record_.fallbackKeysHash = vm.load(inboxProxy, bytes32(slot + 3));
+        record_.maxAnchorAge = uint48(uint256(vm.load(inboxProxy, bytes32(slot + 4))));
+    }
+
+    /// @dev The packed slot 293 word.
+    function _rulesSchedule() internal view returns (IEtnaInbox.RulesSchedule memory) {
+        uint256 word = uint256(vm.load(inboxProxy, bytes32(RULES_SCHEDULE_SLOT)));
+        return IEtnaInbox.RulesSchedule({
+            activeRules: uint48(word),
+            nextRules: uint48(word >> 48),
+            rulesTime: uint48(word >> 96),
+            stopTime: uint48(word >> 144)
+        });
+    }
 }

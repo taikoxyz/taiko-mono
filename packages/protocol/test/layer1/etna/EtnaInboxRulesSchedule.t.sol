@@ -170,7 +170,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _plant([uint256(0), 0, 0, _NOW + _M]);
         _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
 
-        assertEq(_inbox().generations(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
+        assertEq(_generationRecord(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
         assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
     }
 
@@ -181,7 +181,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
 
         _recover(0, [uint256(0), 0, 0, 0]);
         _g = 1;
-        assertEq(_inbox().generations(1).maxAnchorAge, m1, "generations(1) maxAnchorAge");
         assertEq(
             _inboxWord(_generationSlot(1) + 4),
             _inboxWord(MAX_ANCHOR_AGE_SLOT),
@@ -243,11 +242,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     function _assertSchedule(uint256[4] memory _s) private view {
-        IEtnaInbox.RulesSchedule memory schedule = _inbox().rulesSchedule();
-        assertEq(schedule.activeRules, _s[0], "activeRules");
-        assertEq(schedule.nextRules, _s[1], "nextRules");
-        assertEq(schedule.rulesTime, _s[2], "rulesTime");
-        assertEq(schedule.stopTime, _s[3], "stopTime");
         assertEq(uint256(_inboxWord(RULES_SCHEDULE_SLOT)), _pack(_s), "slot 293");
     }
 

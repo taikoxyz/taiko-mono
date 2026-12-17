@@ -12,10 +12,4 @@ contract EtnaInboxBootstrap is EssentialContract {
     function init(address _owner) external initializer {
         __Essential_init(_owner);
     }
-
-    /// @notice Returns whether the Etna Inbox is initialized; always false here.
-    /// @return False.
-    function isInitialized() external pure returns (bool) {
-        return false;
-    }
 }

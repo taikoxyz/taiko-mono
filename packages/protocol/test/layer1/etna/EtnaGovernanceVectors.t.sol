@@ -108,7 +108,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         string memory j = LibEtnaVectors.load();
         (uint256 inboxEvents,, uint256 unzenEvents) =
             LibEtnaVectorAbi.labelCounts(j, ".governance_events");
-        assertEq(inboxEvents, 8, "inbox events");
+        assertEq(inboxEvents, 7, "inbox events");
         assertEq(unzenEvents, 0, "every event names the Inbox or the staking contract");
 
         vm.recordLogs();
@@ -121,20 +121,16 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
                 LibEtnaVectors.bytes32At(j, ".packed_words.inbox_293[0].word")
             ));
         emit IEtnaInbox.StartWritten(1000, bytes32(uint256(0x51)), bytes32(uint256(0x52)));
-        emit IEtnaInbox.EtnaInitialized(
-            LibEtnaVectors.bytes32At(j, ".config.hash"), ETNA_STAKING, UNSETTLED_LIMIT
-        );
         emit IEtnaInbox.Landed(0, 6, 12, bytes32(uint256(0x77)), 1);
         emit IEtnaInbox.Recovered(2, 12, 50, _VALID_UNTIL, _TWO_KEYS_HASH);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        string[8] memory names = [
+        string[7] memory names = [
             "fallback_keys_updated",
             "min_total_stake_updated",
             "recovery_nonce_invalidated",
             "rules_schedule_updated",
             "start_written",
-            "etna_initialized",
             "landed",
             "recovered"
         ];

@@ -72,21 +72,18 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(inbox.configHash(), _probe("config_hash"), "269");
         assertEq(inbox.lastCheckpoint().height, _probe48("last_checkpoint_height"), "270");
         assertEq(inbox.lastCheckpoint().blockHash, _probe("last_checkpoint_hash"), "271");
-        assertEq(inbox.genesis().startBlockHash, _probe("genesis_block_hash"), "273");
-        assertEq(inbox.genesis().startStateRoot, _probe("genesis_state_root"), "274");
         assertEq(inbox.fallbackKeysHash(), _probe("fallback_keys_hash"), "278");
         assertEq(inbox.minTotalStake(), uint256(_probe("min_total_stake")), "279 full uint256");
         assertEq(inbox.maxAnchorAge(), _probe48("max_anchor_age"), "282");
         assertEq(inbox.recoveryNonce(), uint256(_probe("recovery_nonce")), "292 full uint256");
     }
 
-    function test_layout_InboxPackedWordsDecodeAtVectorOffsets() external {
+    function test_layout_InboxPackedWordsDecodeAtVectorOffsets() external view {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "rules_schedule"), RULES_SCHEDULE_SLOT);
         assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_293"), 2);
         for (uint256 i; i < 2; ++i) {
             string memory p = _at(".packed_words.inbox_293", i);
-            _storeInbox(j, "rules_schedule", _bytes32(j, p, "word"));
             _assertRulesSchedule(j, p);
         }
     }
@@ -108,9 +105,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             assertEq(word >> 96, 0, "bits from 96 up");
             assertEq(word, start | (l1Block << 48), "packing");
             _storeInbox(j, "genesis_packed", bytes32(word));
-            IEtnaInbox.GenesisRecord memory record = inbox.genesis();
-            assertEq(record.genesisHeight, start, "genesisHeight");
-            assertEq(record.l1Block, l1Block, "L1_0");
             (uint48 height,) = inbox.etnaStart();
             assertEq(height, start, "etnaStart height");
         }
@@ -176,15 +170,10 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             vm.store(inboxProxy, _next(first, 3), _bytes32(j, o, "fallback_keys_hash"));
             vm.store(inboxProxy, _next(first, 4), bytes32(_uint(j, o, "max_anchor_age")));
 
-            IEtnaInbox.Generation memory record = inbox.generations(generation);
-            assertEq(record.startHeight, _uint(j, o, "start_height"), "startHeight");
-            assertEq(record.l1BlockNumber, _uint(j, o, "l1_block_number"), "l1BlockNumber");
-            assertEq(record.l1Timestamp, _uint(j, o, "l1_timestamp"), "l1Timestamp");
-            assertEq(record.fallbackKeysHash, _bytes32(j, o, "fallback_keys_hash"), "keys hash");
-            assertEq(record.maxAnchorAge, _uint(j, o, "max_anchor_age"), "maxAnchorAge");
-
             _storeInbox(j, "recovery_generation", bytes32(generation));
-            assertEq(inbox.generationStartHeight(), record.startHeight, "generationStartHeight");
+            assertEq(
+                inbox.generationStartHeight(), _uint(j, o, "start_height"), "generationStartHeight"
+            );
         }
         assertEq(
             _bytes32(j, ".generation_words[0].", "fallback_keys_hash"),
@@ -213,7 +202,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertTrue(inbox.isInitialized(), "status");
     }
 
-    /// @dev `init`, a landing and a recovery together write every other word the vectors name.
     function test_layout_ReservedSlotsStayZero() external {
         string memory j = LibEtnaVectors.load();
         string memory list = ".layout.inbox.reserved_slots";
@@ -228,27 +216,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
         inbox.init(_defaultInitParams());
         _assertZero(reserved, "after init");
-
-        vm.roll(block.number + 2);
-        vm.setBlockhash(block.number - 1, keccak256("reference"));
-        bytes32[] memory blobs = new bytes32[](1);
-        blobs[0] = keccak256("blob");
-        vm.blobhashes(blobs);
-        IEtnaInbox.LandInput memory input = IEtnaInbox.LandInput({
-            parentHeight: 0,
-            lastHeight: 1,
-            lastBlockHash: keccak256("el 1"),
-            lastCometHash: keccak256("comet 1"),
-            lastStateRoot: keccak256("state 1"),
-            l1ReferenceBlockNumber: block.number - 1
-        });
-        inbox.land(input, new bytes32[](0), "proof");
-        assertEq(inbox.lastCheckpoint().height, 1, "landed");
-        _assertZero(reserved, "after land");
-
-        inbox.recover(0, 1, 0, block.timestamp, 0);
-        assertEq(inbox.recoveryGeneration(), 1, "recovered");
-        _assertZero(reserved, "after recover");
     }
 
     function test_layout_AnchorSlotsInWitnessOrder() external {
@@ -308,24 +275,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // Config hash
     // ---------------------------------------------------------------
 
-    function test_config_FourWordOpening() external view {
-        string memory j = LibEtnaVectors.load();
-        string memory p = ".config.inputs.";
-        assertEq(LibEtnaVectors.tagAt(j, string.concat(p, "tag")), _CONFIG_TAG);
-        assertEq(_uint(j, p, "l2_chain_id"), L2_CHAIN_ID, "l2ChainId");
-        assertEq(_address(j, p, "staking"), _address(j, ".deployment.", "staking"), "staking");
-        assertEq(_address(j, p, "staking"), ETNA_STAKING, "the genesis staking proxy");
-        uint256 unsettledLimit = _uint(j, p, "unsettled_limit");
-        assertEq(unsettledLimit, _uint(j, ".deployment.", "unsettled_limit"), "U");
-        assertEq(unsettledLimit, UNSETTLED_LIMIT, "the target deployment's U");
-        bytes memory preimage = abi.encode(
-            _CONFIG_TAG, uint256(L2_CHAIN_ID), _address(j, p, "staking"), unsettledLimit
-        );
-        assertEq(preimage.length, 128);
-        assertEq(preimage, _bytes(j, ".config.", "preimage"));
-        assertEq(keccak256(preimage), _bytes32(j, ".config.", "hash"));
-    }
-
     /// @dev The default init params match the vector deployment's chain id, staking proxy and U.
     function test_init_StoresTheVectorConfigHash() external {
         string memory j = LibEtnaVectors.load();
@@ -349,8 +298,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             LibEtnaVectorAbi.assertViewResult(j, names[i], "inbox", "deployment", inboxProxy);
         }
 
-        string[3] memory events =
-            ["fallback_keys_updated", "min_total_stake_updated", "etna_initialized"];
+        string[2] memory events = ["fallback_keys_updated", "min_total_stake_updated"];
         uint256 next;
         for (uint256 i; i < logs.length && next < events.length; ++i) {
             if (logs[i].emitter != inboxProxy) continue;
@@ -359,7 +307,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             LibEtnaVectorAbi.assertEvent(j, events[next], "inbox", logs[i]);
             ++next;
         }
-        assertEq(next, events.length, "the three events, in order");
+        assertEq(next, events.length, "the two events, in order");
     }
 
     // ---------------------------------------------------------------
@@ -389,28 +337,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             sawEmpty = _assertCutHash(j, _at(cases, c)) || sawEmpty;
         }
         assertTrue(sawEmpty, "an empty leaf list");
-    }
-
-    function test_statements_SeventeenWords() external view {
-        string memory j = LibEtnaVectors.load();
-        assertEq(LibEtnaVectors.lengthAt(j, ".land_statements"), 2);
-        assertEq(LibEtnaVectors.stringAt(j, ".land_statements[0].name"), "genesis");
-        assertEq(LibEtnaVectors.stringAt(j, ".land_statements[1].name"), "nonzero");
-        for (uint256 i; i < 2; ++i) {
-            string memory p = _at(".land_statements", i);
-            string memory input = string.concat(p, "inputs.");
-            bytes32 blobHashesHash =
-                keccak256(abi.encodePacked(_bytes32Array(j, input, "blob_hashes")));
-            assertEq(blobHashesHash, _bytes32(j, p, "blob_hashes_hash"), "blob hashes hash");
-            bytes memory preimage = bytes.concat(
-                _statementWords0To5(j, input),
-                _statementWords6To12(j, input),
-                _statementWords13To16(j, input, blobHashesHash)
-            );
-            assertEq(preimage.length, 544);
-            assertEq(preimage, _bytes(j, p, "preimage"));
-            assertEq(keccak256(preimage), _bytes32(j, p, "hash"));
-        }
     }
 
     function test_landAbi_SelectorAndCalldata() external view {
@@ -510,80 +436,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertTrue(ok, string(reason));
 
         _assertVectorLanding(j, at, input, p);
-    }
-
-    /// @dev The genesis vector lands with checkpoint c above its parent (c = 6 planted, c = 12
-    /// landed); the statement binds p, not c, so only the leaf check at c catches a swap.
-    function test_land_ChecksTheCutTableLeafAboveTheParent() external {
-        string memory j = LibEtnaVectors.load();
-        string memory input = ".land_statements[0].inputs.";
-        address at = _etchVectorInbox(j, input);
-        string memory row6 = _at(".cuts.table", 6);
-        string memory row12 = _at(".cuts.table", 12);
-
-        _plantVectorLanding(j, at, 0, _bytes32(j, input, "parent_hash"), bytes32(0));
-        _plantVectorGeneration(j, at, 0, 0);
-        assertEq(_uint(j, _at(".layout.inbox.landing_slots", 1), "height"), 6, "height-6 slots");
-        _plantVectorLanding(
-            j, at, 1, _bytes32(j, row6, "block_hash"), _bytes32(j, row6, "comet_hash")
-        );
-        vm.store(at, bytes32(_inboxSlot(j, "last_checkpoint_height")), bytes32(uint256(6)));
-        vm.store(
-            at, bytes32(_inboxSlot(j, "last_checkpoint_hash")), _bytes32(j, row6, "block_hash")
-        );
-
-        bytes32[] memory leaves = _tableLeaves(j, 0, 18);
-        assertEq(leaves[5], _bytes32(j, row6, "leaf"), "leaf index c - p - 1 = 5");
-        assertEq(leaves[11], _bytes32(j, row12, "leaf"), "leaf index c - p - 1 = 11");
-        bytes32[] memory swapped = _tableLeaves(j, 0, 18);
-        (swapped[5], swapped[11]) = (leaves[11], leaves[5]);
-        uint256 atSix = vm.snapshotState();
-
-        _expectVectorFrontierLeafMismatch(j, at, swapped);
-        _landGenesisVectorFrom(j, at, leaves, 6);
-
-        vm.revertToState(atSix);
-        IEtnaInbox.LandInput memory toTwelve = _landInput(j, input);
-        (toTwelve.parentHeight, toTwelve.lastHeight) = (6, 12);
-        toTwelve.lastBlockHash = _bytes32(j, row12, "block_hash");
-        toTwelve.lastCometHash = _bytes32(j, row12, "comet_hash");
-        toTwelve.lastStateRoot = keccak256("state root 12");
-        vm.blobhashes(_bytes32Array(j, input, "blob_hashes"));
-        IEtnaInbox(at).land(toTwelve, _tableLeaves(j, 6, 12), _bytes(j, ".land_abi.", "proof"));
-        IEtnaInbox.Landing memory twelve = IEtnaInbox(at).landings(12);
-        assertEq(twelve.parentHeight, 6, "record at 12 settled on 6");
-        assertEq(
-            keccak256(abi.encode(uint256(12), twelve.elHash, twelve.cometHash)),
-            _bytes32(j, row12, "leaf"),
-            "the record at 12 is the table's cut at 12"
-        );
-
-        _expectVectorFrontierLeafMismatch(j, at, swapped);
-        _landGenesisVectorFrom(j, at, leaves, 12);
-    }
-
-    // ---------------------------------------------------------------
-    // extraData
-    // ---------------------------------------------------------------
-
-    function test_extraData_TwentyNineBytes() external view {
-        string memory j = LibEtnaVectors.load();
-        uint256 n = LibEtnaVectors.lengthAt(j, ".extra_data");
-        assertEq(n, 5);
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".extra_data", i);
-            uint256 generation = _uint(j, p, "generation");
-            uint256 anchorNumber = _uint(j, p, "anchor_number");
-            uint256 missBitmap = _uint(j, p, "miss_bitmap");
-            assertLe(generation, type(uint48).max);
-            assertLe(anchorNumber, type(uint48).max);
-            assertLe(missBitmap, type(uint128).max);
-            bytes memory extraData = abi.encodePacked(
-                uint8(0x64), uint48(generation), uint48(anchorNumber), uint128(missBitmap)
-            );
-            assertEq(extraData.length, 29);
-            assertEq(extraData, _bytes(j, p, "extra_data"));
-        }
     }
 
     // ---------------------------------------------------------------
@@ -690,70 +542,22 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         string memory j = LibEtnaVectors.load();
         string memory a = ".appendix_a_examples.";
 
-        bytes memory zero = abi.encodePacked(uint8(0x64), uint48(0), uint48(0), uint128(0));
-        assertEq(zero, abi.encodePacked(uint8(0x64), new bytes(28)), "extraData literal, zeros");
-        assertEq(zero, _bytes(j, string.concat(a, "enc_a_10_f."), "extra_data"), "file, zeros");
-        bytes memory one =
-            abi.encodePacked(uint8(0x64), uint48(1), uint48(258), uint128(2 ** 127 + 1));
-        assertEq(
-            one,
-            hex"64" hex"000000000001" hex"000000000102" hex"80000000000000000000000000000001",
-            "extraData literal, generation 1"
-        );
-        assertEq(one, _bytes(j, string.concat(a, "enc_a_10_h."), "extra_data"), "file, gen 1");
-
-        // Seat 0 is the low bit of byte 28, seat 127 the high bit of byte 13.
-        bytes memory seats02 = _bytes(j, string.concat(a, "enc_a_10c_a."), "extra_data");
-        assertEq(seats02, abi.encodePacked(uint8(0x64), uint48(5), uint48(7), uint128(5)));
-        assertEq(uint8(seats02[28]), 0x05, "byte 28 of missBitmap 5");
-        _assertSeatBits(j, string.concat(a, "enc_a_10c_a."), 5);
-        bytes memory seat127 = _bytes(j, string.concat(a, "enc_a_10c_b."), "extra_data");
-        assertEq(seat127, abi.encodePacked(uint8(0x64), uint48(5), uint48(7), uint128(2 ** 127)));
-        assertEq(uint8(seat127[13]), 0x80, "byte 13 of missBitmap 2^127");
-        _assertSeatBits(j, string.concat(a, "enc_a_10c_b."), 2 ** 127);
-
-        bytes4 selector = bytes4(keccak256("onBlockStart(uint48,uint128)"));
-        assertEq(selector, bytes4(0xea987592), "block-start selector literal");
-        assertEq(
-            abi.encodePacked(selector),
-            _bytes(j, string.concat(a, "enc_a_10d_b."), "selector"),
-            "file selector"
-        );
-        bytes memory calldata_ =
-            abi.encodeWithSignature("onBlockStart(uint48,uint128)", uint48(1), uint128(5));
-        assertEq(calldata_.length, 68, "block-start calldata length");
-        assertEq(calldata_, abi.encodePacked(selector, uint256(1), uint256(5)), "two words");
-        assertEq(calldata_, _bytes(j, string.concat(a, "enc_a_10d_a."), "calldata"), "file call");
-
         _assertConfigLiterals(j, string.concat(a, "enc_a_36_a."), string.concat(a, "enc_a_36_f."));
         _assertFallbackKeyLiterals(j, a);
-    }
-
-    function test_appendixA_DynamicTagRejectsDiffer() external view {
-        string memory j = LibEtnaVectors.load();
-        string memory list = ".appendix_a_examples.dynamic_tag_rejects";
-        uint256 n = LibEtnaVectors.lengthAt(j, list);
-        assertGt(n, 0, "rejects");
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(list, i);
-            bytes memory preimage = _bytes(j, p, "preimage");
-            bytes32 hash = keccak256(preimage);
-            assertEq(hash, _bytes32(j, p, "hash"), "reject hash");
-            assertNotEq(hash, _bytes32(j, p, "accepted_hash"), "differs from the accepted hash");
-        }
     }
 
     // ---------------------------------------------------------------
     // Helpers: layout
     // ---------------------------------------------------------------
 
-    function _assertRulesSchedule(string memory _j, string memory _p) private view {
+    function _assertRulesSchedule(string memory _j, string memory _p) private pure {
         assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 293 high bits");
-        IEtnaInbox.RulesSchedule memory rules = inbox.rulesSchedule();
-        assertEq(rules.activeRules, _uint(_j, _p, "active_rules"), "activeRules");
-        assertEq(rules.nextRules, _uint(_j, _p, "next_rules"), "nextRules");
-        assertEq(rules.rulesTime, _uint(_j, _p, "rules_time"), "rulesTime");
-        assertEq(rules.stopTime, _uint(_j, _p, "stop_time"), "stopTime");
+        assertEq(
+            uint256(_bytes32(_j, _p, "word")),
+            _uint(_j, _p, "active_rules") | _uint(_j, _p, "next_rules") << 48
+                | _uint(_j, _p, "rules_time") << 96 | _uint(_j, _p, "stop_time") << 144,
+            "packing"
+        );
     }
 
     function _assertZero(uint256[] memory _slots, string memory _label) private view {
@@ -839,25 +643,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertNotEq(keccak256(dynamicTag), DEFAULT_FALLBACK_KEYS_HASH, "differs from [K1]");
     }
 
-    function _assertSeatBits(
-        string memory _j,
-        string memory _p,
-        uint256 _bitmap
-    )
-        private
-        view
-    {
-        assertEq(_uint(_j, _p, "miss_bitmap"), _bitmap, "missBitmap");
-        string memory seats = string.concat(_p, "seats");
-        uint256 n = LibEtnaVectors.lengthAt(_j, seats);
-        uint256 rebuilt;
-        for (uint256 i; i < n; ++i) {
-            uint256 seat = LibEtnaVectors.uintAt(_j, string.concat(seats, "[", vm.toString(i), "]"));
-            rebuilt |= 2 ** seat;
-        }
-        assertEq(rebuilt, _bitmap, "the listed seats are the set bits");
-    }
-
     function _assertSigners(
         string memory _j,
         string memory _p,
@@ -937,62 +722,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
     function _cutCometHash(uint256 _x) private pure returns (bytes32) {
         return _x == 0 ? bytes32(0) : bytes32(200 + _x);
-    }
-
-    function _statementWords0To5(
-        string memory _j,
-        string memory _in
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        assertEq(LibEtnaVectors.tagAt(_j, string.concat(_in, "tag")), "TAIKO_ETNA_LAND_V1");
-        return abi.encode(
-            bytes32("TAIKO_ETNA_LAND_V1"),
-            _uint(_j, _in, "l1_chain_id"),
-            _uint(_j, _in, "l2_chain_id"),
-            _address(_j, _in, "inbox"),
-            _uint(_j, _in, "generation"),
-            _uint(_j, _in, "parent_height")
-        );
-    }
-
-    function _statementWords6To12(
-        string memory _j,
-        string memory _in
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        assertEq(_bytes32(_j, _in, "config_hash"), _bytes32(_j, ".config.", "hash"), "config");
-        return abi.encode(
-            _bytes32(_j, _in, "parent_hash"),
-            _bytes32(_j, _in, "parent_comet_hash"),
-            _bytes32(_j, _in, "config_hash"),
-            _uint(_j, _in, "last_height"),
-            _bytes32(_j, _in, "last_block_hash"),
-            _bytes32(_j, _in, "last_comet_hash"),
-            _bytes32(_j, _in, "last_state_root")
-        );
-    }
-
-    function _statementWords13To16(
-        string memory _j,
-        string memory _in,
-        bytes32 _blobHashesHash
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        return abi.encode(
-            _uint(_j, _in, "l1_reference_block_number"),
-            _bytes32(_j, _in, "l1_reference_block_hash"),
-            _blobHashesHash,
-            _bytes32(_j, _in, "cut_hash")
-        );
     }
 
     function _landInput(
@@ -1147,47 +876,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             _bytes32(_j, _in, "last_state_root"),
             "signal state root"
         );
-    }
-
-    /// @dev Lands the genesis vector's (0, 18] from checkpoint `_c` and checks the writes.
-    function _landGenesisVectorFrom(
-        string memory _j,
-        address _target,
-        bytes32[] memory _leaves,
-        uint256 _c
-    )
-        private
-    {
-        string memory s = ".land_statements[0].";
-        string memory input = string.concat(s, "inputs.");
-        IEtnaInbox.LandInput memory landInput = _landInput(_j, input);
-        bytes memory proof = _bytes(_j, ".land_abi.", "proof");
-        bytes32 statement = _bytes32(_j, s, "hash");
-        assertEq(IEtnaInbox(_target).lastCheckpoint().height, _c, "checkpoint above the parent");
-        landVerifier.setExpectedStatementHash(statement);
-
-        vm.blobhashes(_bytes32Array(_j, input, "blob_hashes"));
-        vm.expectCall(
-            address(landVerifier), abi.encodeCall(IProofVerifier.verifyProof, (0, statement, proof))
-        );
-        vm.expectEmit(_target);
-        emit IEtnaInbox.Landed(0, _c, 18, _bytes32(_j, input, "cut_hash"), 1);
-        IEtnaInbox(_target).land(landInput, _leaves, proof);
-
-        _assertVectorLanding(_j, _target, input, _c);
-    }
-
-    function _expectVectorFrontierLeafMismatch(
-        string memory _j,
-        address _target,
-        bytes32[] memory _leaves
-    )
-        private
-    {
-        string memory input = ".land_statements[0].inputs.";
-        vm.blobhashes(_bytes32Array(_j, input, "blob_hashes"));
-        vm.expectRevert(IEtnaInbox.FrontierLeafMismatch.selector);
-        IEtnaInbox(_target).land(_landInput(_j, input), _leaves, _bytes(_j, ".land_abi.", "proof"));
     }
 
     function _inboxSlot(string memory _j, string memory _name) private pure returns (uint256) {

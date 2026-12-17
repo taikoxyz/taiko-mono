@@ -52,8 +52,8 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), 0);
         assertEq(vm.load(inboxProxy, bytes32(uint256(271))), checkpoint);
         assertEq(_inbox().lastCheckpoint().height, 0);
-        assertEq(_inbox().generations(1).startHeight, 0);
-        assertEq(_inbox().generations(1).l1BlockNumber, 0);
+        assertEq(_generationRecord(1).startHeight, 0);
+        assertEq(_generationRecord(1).l1BlockNumber, 0);
     }
 
     function test_recoveryAuthorization_RevertWhen_NonceIncrementOverflowsWithoutEffects()
@@ -66,7 +66,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         _recover(0, 0, type(uint256).max, block.timestamp);
         assertEq(_inbox().recoveryNonce(), type(uint256).max);
         assertEq(_inbox().recoveryGeneration(), 0);
-        assertEq(_inbox().generations(1).l1BlockNumber, 0);
+        assertEq(_generationRecord(1).l1BlockNumber, 0);
     }
 
     function test_invalidateRecoveryNonce_RevertWhen_SharedInboxLockHeld() external {

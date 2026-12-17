@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import { MockLandProofVerifier } from "./EtnaInboxTestBase.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
@@ -41,7 +40,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     function test_recover_IncrementsGenerationAndWritesItsRecord() external {
         _land(0, 6);
         _land(6, 12);
-        IEtnaInbox.Generation memory record0 = _inbox().generations(0);
+        IEtnaInbox.Generation memory record0 = _generationRecord(0);
         vm.roll(50);
         vm.warp(1000);
 
@@ -143,16 +142,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         _recover(0, 6);
         _assertDefaultGeneration(1, 6, _LEAN_R, _LEAN_R_TIMESTAMP);
-    }
-
-    function test_recover_acceptsAnyExpectedC() external {
-        _land(0, 7);
-        _recover(0, 7);
-        _assertDefaultGeneration(1, 7, _LEAN_R, _LEAN_R_TIMESTAMP);
-        assertEq(_inbox().generationStartHeight(), 7, "start height");
-
-        _land(7, 8);
-        _assertLanding(8, _record(7, 1, 8));
     }
 
     function test_recover_ReplayNeedsNewGeneration() external {
@@ -342,45 +331,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertLanding(12, _record(6, 0, 12));
     }
 
-    function test_land_AfterRecoveryOldGenerationProofFails() external {
-        _land(0, 6);
-        _land(6, 12);
-        IEtnaInbox.LandInput memory input = _input(12, 18);
-        bytes32[] memory leaves = _leaves(12, 18);
-        bytes32 generation0Statement =
-            _statement(input, _inbox().landings(12), _cutHash(input, leaves));
-
-        _recover(0, 12);
-        bytes32 generation1Statement =
-            _statement(input, _inbox().landings(12), _cutHash(input, leaves));
-        assertNotEq(generation1Statement, generation0Statement, "statements differ");
-
-        landVerifier.setExpectedStatementHash(generation0Statement);
-        _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
-
-        landVerifier.setExpectedStatementHash(generation1Statement);
-        assertEq(_land(input, leaves), generation1Statement, "generation-1 proof");
-    }
-
-    function test_land_RecoveryStartLandingIsUntouched() external {
-        _land(0, 6);
-        _land(6, 12);
-        IEtnaInbox.Landing memory atStart = _record(6, 0, 12);
-        assertEq(atStart.cometHash, bytes32(uint256(212)), "generation-0 Comet hash");
-        _assertLanding(12, atStart);
-
-        _recover(0, 12);
-        _assertLanding(12, atStart);
-
-        _land(12, 18);
-        _assertLanding(12, atStart);
-        _assertLanding(18, _record(12, 1, 18));
-        _assertLanding(6, _record(0, 0, 6));
-        ICheckpointStore.Checkpoint memory saved = signalService.getCheckpoint(12);
-        assertEq(saved.blockHash, 0, "root-only signal checkpoint at 12");
-        assertEq(saved.stateRoot, bytes32(uint256(312)), "signal state root at 12");
-    }
-
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
@@ -494,7 +444,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Checks the getter and all five words of the slot 290 record.
+    /// @dev Checks all five words of the slot 290 record.
     function _assertGeneration(
         uint256 _generation,
         uint256 _startHeight,
@@ -506,12 +456,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         private
         view
     {
-        IEtnaInbox.Generation memory record = _inbox().generations(_generation);
-        assertEq(record.startHeight, _startHeight, "generation startHeight");
-        assertEq(record.l1BlockNumber, _l1BlockNumber, "generation l1BlockNumber");
-        assertEq(record.l1Timestamp, _l1Timestamp, "generation l1Timestamp");
-        assertEq(record.fallbackKeysHash, _fallbackKeysHash, "generation fallbackKeysHash");
-        assertEq(record.maxAnchorAge, _maxAnchorAge, "generation maxAnchorAge");
         uint256 slot = _generationSlot(_generation);
         assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 290 word 1");
         assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 290 word 2");

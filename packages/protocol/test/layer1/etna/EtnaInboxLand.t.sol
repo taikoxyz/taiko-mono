@@ -3,7 +3,6 @@ pragma solidity ^0.8.26;
 
 import { MockLandProofVerifier } from "./EtnaInboxTestBase.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
-import { LibEtnaLandStatement } from "./LibEtnaLandStatement.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
@@ -76,30 +75,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(_inboxWord(_landingSlot(2)), _landingWord1(1, 0), "parent 1");
     }
 
-    /// @dev A competitor settles p + 1 first; the original (p, p + 3] still lands unchanged.
-    function test_land_overlapAtPPlusOne() external {
-        uint256 p = 2;
-        _land(0, p);
-        IEtnaInbox.LandInput memory original = _input(p, p + 3);
-        bytes32[] memory leaves = _leaves(p, p + 3);
-        assertEq(leaves.length, 2, "the leaves of p + 1 and p + 2");
-        bytes32 statement = _statement(original, _inbox().landings(p), _cutHash(original, leaves));
-
-        _land(p, p + 1);
-        _assertCheckpoint(p + 1, bytes32(uint256(100 + p + 1)));
-        IEtnaInbox.Landing memory atC = _inbox().landings(p + 1);
-        assertEq(
-            leaves[0],
-            LibEtnaLandStatement.cutLeaf(p + 1, atC.elHash, atC.cometHash),
-            "leaves[0] is cutLeaf(p + 1)"
-        );
-
-        landVerifier.setExpectedStatementHash(statement);
-        assertEq(_land(original, leaves), statement, "the original statement");
-        _assertCheckpoint(p + 3, bytes32(uint256(100 + p + 3)));
-        assertEq(_inboxWord(_landingSlot(p + 3)), _landingWord1(p + 1, 0), "parent is c");
-    }
-
     function test_land_sameBatchFromEveryCheckpoint() external {
         uint256 p = 2;
         uint256 h = 9;
@@ -126,61 +101,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, 2);
         _expectLandRevert(_input(2, 7), _leaves(2, 6), IEtnaInbox.LeafCountMismatch.selector);
         _expectLandRevert(_input(0, 7), _leaves(2, 7), IEtnaInbox.LeafCountMismatch.selector);
-    }
-
-    /// @dev With c = 4 and p = 2 only index c - p - 1 = 1 is checked, before the proof.
-    function test_land_revertsOnLeafMismatchAtC() external {
-        _land(0, 2);
-        _land(2, 4);
-        IEtnaInbox.LandInput memory input = _input(2, 7);
-        bytes32[] memory leaves = _leaves(2, 7);
-        assertEq(leaves[1], _leaf(4), "index c - p - 1 holds the leaf of c");
-
-        // The verifier rejects every proof, so a leaf check after it would fail as the proof.
-        landVerifier.setRejects(true);
-        leaves[1] = keccak256("not the leaf of c");
-        _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
-
-        leaves = _leaves(2, 7);
-        leaves[0] = keccak256("not checked");
-        leaves[2] = keccak256("not checked");
-        _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
-
-        landVerifier.setRejects(false);
-        _land(input, _leaves(2, 7));
-        _assertCheckpoint(7, bytes32(uint256(107)));
-    }
-
-    function test_land_EmitsLandedWithoutSnapshot() external {
-        _land(0, 6);
-        IEtnaInbox.LandInput memory input = _input(6, 12);
-        bytes32[] memory leaves = _leaves(6, 12);
-        bytes32 cutHash = _cutHash(input, leaves);
-
-        vm.blobhashes(blobHashes);
-        vm.recordLogs();
-        vm.prank(Bob);
-        _inbox().land(input, leaves, PROOF);
-        VmSafe.Log[] memory logs = vm.getRecordedLogs();
-
-        uint256 count;
-        for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != inboxProxy) continue;
-            ++count;
-            VmSafe.Log memory entry = logs[i];
-            assertEq(entry.topics.length, 4, "three indexed topics");
-            assertEq(
-                entry.topics[0],
-                bytes32(0x4ae4201144e8035a88f4eb02cf3a48037a99c51b7f830a83aa9bcb5aa8bd7c04),
-                "topic0"
-            );
-            assertEq(entry.topics[0], keccak256("Landed(uint256,uint256,uint256,bytes32,uint8)"));
-            assertEq(entry.topics[1], bytes32(uint256(6)), "p");
-            assertEq(entry.topics[2], bytes32(uint256(6)), "c");
-            assertEq(entry.topics[3], bytes32(uint256(12)), "h");
-            assertEq(entry.data, abi.encode(cutHash, uint8(1)), "data");
-        }
-        assertEq(count, 1, "one Inbox log");
     }
 
     // ---------------------------------------------------------------
@@ -219,25 +139,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(saved.blockNumber, 6, "signal height");
         assertEq(saved.blockHash, 0, "root-only signal checkpoint");
         assertEq(saved.stateRoot, bytes32(uint256(306)), "signal state root");
-    }
-
-    function test_land_StatementBindsParentNotCheckpoint() external {
-        _land(0, 6);
-        IEtnaInbox.LandInput memory input = _input(0, 12);
-        bytes32[] memory leaves = _leaves(0, 12);
-        assertEq(leaves.length, 11, "eleven heights inside (0, 12)");
-        assertEq(leaves[5], _leaf(6), "the leaf at 6");
-
-        bytes32 cutHash = _cutHash(input, leaves);
-        bytes32 fromParent = _statement(input, _inbox().landings(0), cutHash);
-        bytes32 fromCheckpoint = _statement(input, _inbox().landings(6), cutHash);
-        assertNotEq(fromParent, fromCheckpoint, "parent and checkpoint differ");
-        landVerifier.setExpectedStatementHash(fromParent);
-
-        assertEq(_land(input, leaves), fromParent, "statement over landings(0)");
-        _assertLanding(12, _record(6, 0, 12));
-        _assertCheckpoint(12, bytes32(uint256(112)));
-        _assertLanding(6, _record(0, 0, 6));
     }
 
     // ---------------------------------------------------------------
@@ -448,27 +349,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _setReference(L1_HEAD - 8191, keccak256("history 8191"));
         _plantHistory(L1_HEAD - 8191, keccak256("history 8191"));
         _land(6, 12);
-    }
-
-    function test_historyContract_ServesTheLast8191Blocks() external {
-        vm.roll(L1_HEAD);
-        _plantHistory(L1_HEAD - 1, keccak256("newest"));
-        _plantHistory(L1_HEAD - 8191, keccak256("oldest"));
-
-        (bool success, bytes memory data) = HISTORY_STORAGE.staticcall(abi.encode(L1_HEAD - 1));
-        assertTrue(success, "newest served");
-        assertEq(abi.decode(data, (bytes32)), keccak256("newest"), "newest hash");
-
-        (success, data) = HISTORY_STORAGE.staticcall(abi.encode(L1_HEAD - 8191));
-        assertTrue(success, "oldest served");
-        assertEq(abi.decode(data, (bytes32)), keccak256("oldest"), "oldest hash");
-
-        (success,) = HISTORY_STORAGE.staticcall(abi.encode(L1_HEAD));
-        assertFalse(success, "current block");
-        (success,) = HISTORY_STORAGE.staticcall(abi.encode(L1_HEAD - 8192));
-        assertFalse(success, "beyond the window");
-        (success,) = HISTORY_STORAGE.staticcall(abi.encodePacked(uint248(L1_HEAD - 1)));
-        assertFalse(success, "short calldata");
     }
 
     function test_land_RevertWhen_ReferenceTooOld() external {

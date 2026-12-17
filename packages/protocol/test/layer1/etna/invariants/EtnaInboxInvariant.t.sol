@@ -209,12 +209,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         internal
         view
     {
-        IEtnaInbox.Generation memory record = inbox.generations(_generation);
-        assertEq(record.startHeight, _expected.startHeight, "generation startHeight");
-        assertEq(record.l1BlockNumber, _expected.l1BlockNumber, "generation l1BlockNumber");
-        assertEq(record.l1Timestamp, _expected.l1Timestamp, "generation l1Timestamp");
-        assertEq(record.fallbackKeysHash, _expected.fallbackKeysHash, "generation fallbackKeysHash");
-        assertEq(record.maxAnchorAge, _expected.maxAnchorAge, "generation maxAnchorAge");
         uint256 slot = uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
         assertEq(uint256(_word(slot)), _expected.startHeight, "slot 290 word 1");
         assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 290 word 2");

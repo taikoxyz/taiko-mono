@@ -242,8 +242,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         _minTotalStake = _params.minTotalStake;
         emit MinTotalStakeUpdated(_params.minTotalStake);
 
-        emit EtnaInitialized(hash, etnaStaking, unsettledLimit);
-
         if (unzenInbox == address(0)) {
             _writeStart(0, _params.genesisBlockHash, _params.genesisStateRoot);
             _signalService.saveCheckpoint(
@@ -364,7 +362,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     )
         external
         onlyOwner
-        nonReentrant
     {
         _checkScheduleCall(_expectedGeneration);
         RulesSchedule memory schedule = _rulesSchedule;
@@ -387,14 +384,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function scheduleStop(
-        uint48 _expectedGeneration,
-        uint48 _time
-    )
-        external
-        onlyOwner
-        nonReentrant
-    {
+    function scheduleStop(uint48 _expectedGeneration, uint48 _time) external onlyOwner {
         _checkScheduleCall(_expectedGeneration);
         RulesSchedule memory schedule = _rulesSchedule;
         uint256 earliest = block.timestamp + _scheduleMaxAnchorAge();
@@ -407,14 +397,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function setFallbackKeys(FallbackKey[] calldata _keys) external onlyOwner nonReentrant {
+    function setFallbackKeys(FallbackKey[] calldata _keys) external onlyOwner {
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
         _checkFallbackKeys(_keys);
         _storeFallbackKeys(_keys);
     }
 
     /// @inheritdoc IEtnaInbox
-    function setMinTotalStake(uint256 _value) external onlyOwner nonReentrant {
+    function setMinTotalStake(uint256 _value) external onlyOwner {
         require(_initStatus == INITIALIZED_STATUS, NotInitialized());
         _minTotalStake = _value;
         emit MinTotalStakeUpdated(_value);
@@ -459,18 +449,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function genesis() external view returns (GenesisRecord memory) {
-        return _genesis;
-    }
-
-    /// @inheritdoc IEtnaInbox
     function etnaStart() external view returns (uint48 height_, bytes32 blockHash_) {
         return (_genesis.genesisHeight, _genesis.startBlockHash);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function rulesSchedule() external view returns (RulesSchedule memory) {
-        return _rulesSchedule;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -499,11 +479,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function generations(uint256 _generation) external view returns (Generation memory) {
-        return _generations[_generation];
-    }
-
-    /// @inheritdoc IEtnaInbox
     function generationStartHeight() external view returns (uint256) {
         require(_genesis.startBlockHash != 0, StartNotWritten());
         return _generations[_recoveryGeneration].startHeight;
@@ -512,11 +487,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @inheritdoc IEtnaInbox
     function signalService() external view returns (address) {
         return address(_signalService);
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function proofVerifier() external view returns (address) {
-        return address(_proofVerifier);
     }
 
     // ---------------------------------------------------------------

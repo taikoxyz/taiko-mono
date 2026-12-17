@@ -119,12 +119,6 @@ interface IEtnaInbox {
     // Events
     // ---------------------------------------------------------------
 
-    /// @notice Emitted once, when `init` runs.
-    /// @param configHash The stored config hash (slot 269).
-    /// @param etnaStaking The `EtnaStaking` proxy on L2.
-    /// @param unsettledLimit `U`.
-    event EtnaInitialized(bytes32 configHash, address etnaStaking, uint256 unsettledLimit);
-
     /// @notice Emitted once, by the start write (`init` or `setEtnaGenesis`).
     /// @param height The Etna start S.
     /// @param blockHash The EL block hash of S.
@@ -276,18 +270,10 @@ interface IEtnaInbox {
     /// @return The checkpoint.
     function lastCheckpoint() external view returns (LandedCheckpoint memory);
 
-    /// @notice Returns the start record (slots 272-274).
-    /// @return The start record; zero before the start write.
-    function genesis() external view returns (GenesisRecord memory);
-
     /// @notice Returns the Etna start S and its hash.
     /// @return height_ S (slot 272).
     /// @return blockHash_ The EL block hash of S; zero exactly before the start write.
     function etnaStart() external view returns (uint48 height_, bytes32 blockHash_);
-
-    /// @notice Returns the rules schedule (slot 293).
-    /// @return The rules schedule.
-    function rulesSchedule() external view returns (RulesSchedule memory);
 
     /// @notice Returns the stored fallback key list (slot 275).
     /// @return The list; empty before initialization.
@@ -311,12 +297,7 @@ interface IEtnaInbox {
     /// @return The record; all zero if no landing ended at `_height`.
     function landings(uint256 _height) external view returns (Landing memory);
 
-    /// @notice Returns a generation's record (slot 290).
-    /// @param _generation The recovery generation.
-    /// @return The generation record; all zero if the generation has not started.
-    function generations(uint256 _generation) external view returns (Generation memory);
-
-    /// @notice Returns `generations(recoveryGeneration()).startHeight`.
+    /// @notice Returns the `startHeight` of the slot 290 record of `recoveryGeneration()`.
     /// @dev Reverts with `StartNotWritten` before the start write.
     /// @return The start height.
     function generationStartHeight() external view returns (uint256);
@@ -328,10 +309,6 @@ interface IEtnaInbox {
     /// @notice Returns the SignalService that stores the landed checkpoints.
     /// @return The SignalService address.
     function signalService() external view returns (address);
-
-    /// @notice Returns the verifier of `land` proofs.
-    /// @return The verifier address.
-    function proofVerifier() external view returns (address);
 
     /// @notice Returns the chain id of the Etna L2.
     /// @return The L2 chain id.

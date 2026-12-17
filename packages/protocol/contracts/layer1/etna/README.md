@@ -2,32 +2,6 @@
 
 These contracts implement the [Etna specification][spec].
 
-## Contracts
-
-L1, in this directory:
-
-- `iface/IEtnaInbox.sol`, `impl/EtnaInbox.sol`: `init` and the Etna start write, `land`,
-  governance `recover`, the DAO fallback key set and `minTotalStake`, the rules schedule and Inbox
-  slots 258–293.
-- `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox exposes
-  and `setEtnaGenesis` reads.
-- `impl/EtnaInboxBootstrap.sol`: the Inbox proxy's first implementation; it only sets the owner, so
-  the proxy address exists before the L2 `EtnaStaking` that fixes it.
-
-L2 and shared, under `contracts/`:
-
-- `layer2/etna/iface/IEtnaStaking.sol`, `layer2/etna/EtnaStaking.sol`: bonds, seats, the
-  block-start call `onBlockStart`, double-sign slashing and DAO forfeiture, the owner's `minStake`
-  setter, the registrar's consensus-key allowlist and the fixed staking storage that nodes read.
-  The interface has no imports, so clients can copy it.
-- `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
-  CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against.
-- `shared/signal/EtnaSignalService.sol`: the root-only SignalService that L1 and L2 share; the
-  immutable `usesBeaconRoots` is false on L1 and true on L2.
-- `shared/etna/LibEtnaKeys.sol`: 33-byte secp256k1 key decompression, `ckAddr` and 65-byte low-s
-  signature recovery, for staking registration and double-sign checks and for the Inbox's fallback
-  key checks.
-
 ## Choices the spec leaves open
 
 - The Inbox proxy starts on `EtnaInboxBootstrap`, so its address exists before the `EtnaStaking`
@@ -37,27 +11,18 @@ L2 and shared, under `contracts/`:
   unused, two words per key from keccak256(275). No anchor witness proves it, and clients do not
   read it as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and
   accept it only if its hash equals slot 278.
-- The events: `FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys)` and
-  `MinTotalStakeUpdated(uint256 value)`, which `init` emits in that order, as the setters would;
-  `Landed` carries `VERSION = 1`; `Recovered` carries the new generation, c, R's number and
-  timestamp and the new generation record's fallback key hash.
-- Both setters require initialization, take the Inbox lock, ignore pause and are nonpayable.
+- `Recovered` carries the new generation, c, R's number and timestamp and the new generation
+  record's fallback key hash.
+- `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
 - `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
 - U and the `EtnaStaking` address are Inbox immutables with views, so `init` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
-- The first three fields of a slot 290 generation record are each below 2^48.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call. Each success updates the snapshot height.
   The first call of a generation and every 128th block also copy the live seats and stake. A failed
   refresh retries on the next successful call without shifting later boundaries.
-- `withdrawalDelay ≥ U + 129 + the evidence window` is a deployment bound that no contract checks,
-  since no single contract sees both U and the delay. The genesis generator checks it.
-- Evidence votes have type 1 or 2, a height in [1, 2^63), a round below 2^31 and a 65-byte low-s
-  signature with V in {0, 1}. Their timestamp seconds are an int64 and their nanoseconds an int32,
-  each with any value and no range check, so double-sign evidence is accepted even at a timestamp
-  stock CometBFT would not sign.
 - The staking storage that the fixed layout does not name (bond records, the key-to-bond lookup,
   the bond count, the seat table, the miss counts, the occupancy bitmap, the last generation, the
   last full store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401, the
@@ -92,9 +57,6 @@ forge script $S --sig 'deployInboxProxy()' --rpc-url "$L1_RPC" --broadcast
 # minTotalStake, and ETNA_UNSETTLED_LIMIT, the U the genesis used.
 forge script $S --sig 'deployInbox()' --rpc-url "$L1_RPC" --broadcast
 ```
-
-`FOUNDRY_PROFILE=layer1 forge test --match-path test/layer1/etna/DeployEtnaDevnet.t.sol` runs the
-script end to end.
 
 The L2 genesis of a new network needs the Etna L2 predeploys:
 
@@ -151,65 +113,8 @@ cast call --rpc-url "$L2_RPC" --block 0 "$ETNA_STAKING" 'inbox()(address)'
 ```
 
 `deployInbox()` deploys the `EtnaInbox` implementation over SIGNAL_SERVICE with ETNA_STAKING and U
-(ETNA_UNSETTLED_LIMIT, 151,200 if unset, empty or zero), then upgrades and initializes the proxy
-with the fallback keys (ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE if the deployer owns it, or
-logs that call for the owner. Use the same U for the genesis and the Inbox: the config hash commits
-it, and the withdrawal bound depends on it. No contract checks two deployment bounds. The operator
-must set `withdrawalDelay` to at least U + 129 + an evidence window that covers getting a
-double-sign report included, detecting a bad landing and executing its rollback (suggested no less
-than seven days). The operator must also set `MAX_ANCHOR_AGE` above the L1 finality delay. That
-delay is the age the newest finalized L1 block reaches just before the next finalization while L1
-finalizes on schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for
-slots missed at an epoch boundary and for nodes' delay in importing that finalization.
-`init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that proposers
-can keep an anchor until the next multiple of 64, a deployment also adds the time 64 blocks take
-(256 s at 4-second blocks), with an allowance for slower blocks and for a proposer that picks an
-earlier finalized block; a value without this addition is valid, and anchors then move sooner,
-when they age out. `forfeitBps` is an explicit deployment input in [1, 10,000], with no production
-default. The deployment manifest must also pin independent `C_CAP_MIN` and a conservative
-per-TAIKO `P_REF` in the same currency, with its source, haircut, expiry, review frequency and
-responsible owner, from which the DAO chooses `minTotalStake`.
-These are launch acceptance checks, not a price oracle or a consensus or signing gate.
-
-## Tests
-
-Run from `packages/protocol`:
-
-```bash
-pnpm test:l1 --match-contract 'Etna'
-FOUNDRY_INVARIANT_RUNS=256 pnpm test:l1 --match-contract 'Etna.*Invariant'
-pnpm test:l2 --match-contract 'Etna|LibCometVote'
-FOUNDRY_INVARIANT_RUNS=256 pnpm test:l2 --match-contract 'EtnaStaking.*Invariant'
-pnpm test:shared --match-contract 'SignalService|LibEtnaKeys'
-FOUNDRY_PROFILE=layer1o forge build
-python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py'
-```
-
-The gas suites write `snapshots/*.json` with `FORGE_SNAPSHOT_EMIT=true`, and `pnpm snapshot:l1`
-writes `gas-reports/layer1-contracts.txt`. `EtnaStakingGas.t.sol` measures each staking transaction
-with all 128 seats held, `setMinStake` releasing all 128, and the block-start call with every seat
-penalized, released or both. The proxy gets 40,000,000 gas. CI runs the same Osaka bytecode on
-Amsterdam to cover the cost of writing a full snapshot into empty storage. The cold-call regression
-limits are 8,000,000 gas on Osaka and 33,000,000 on Amsterdam, before refunds with `TestERC20`.
-Measure the deployed `BridgedTaikoToken` and both proof guests separately.
-
-The suite also checks that the `EtnaStaking` implementation fits EIP-170, bounds the proxy's
-distinct storage slots by 14 fixed words plus at most 7 per seat and counts the token's slots
-separately. `EtnaInboxGas.t.sol` measures landings of 300 and 3,600 blocks, `recover`,
-`setFallbackKeys` and `init`. Recovery with 128 fallback keys and `init` with 128 keys must fit
-EIP-7825's 2^24 with `DAO_PATH_EXTRA` (7,250,000) added for the DAO path.
-
-The DAO path tests skip without an L1 archive RPC and run only by hand. With one, they send the
-recovery that sets 128 fallback keys through the live Aragon DAO, its optimistic token voting plugin
-and the Standard and Emergency Multisigs on a mainnet fork, require each transaction to fit 2^24
-and require each step to add at most `DAO_PATH_EXTRA` to the controller-only transaction. Re-run
-them when the recovery payload, the fork block or the DAO stack changes:
-
-```bash
-L1_FORK_URL=<l1 archive rpc> FOUNDRY_PROFILE=layer1 \
-  forge test --match-path test/layer1/etna/EtnaRecoveryDaoPathGas.t.sol -vv
-```
-
-`testdata/etna_vectors/README.md` explains how to regenerate the vectors.
+(ETNA_UNSETTLED_LIMIT), then upgrades and initializes the proxy with the fallback keys
+(ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE. Use the same U for the genesis and the Inbox: the
+config hash commits it, and the withdrawal bound depends on it.
 
 [spec]: ../../../docs/etna/SPEC.md

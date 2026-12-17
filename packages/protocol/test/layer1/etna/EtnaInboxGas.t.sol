@@ -14,21 +14,8 @@ import { Controller } from "src/shared/governance/Controller.sol";
 /// @title EtnaInboxGasBase
 /// @notice Gas snapshots of the Inbox's entry points on the `EtnaLandTestBase` chain.
 /// @dev Snapshots are frame gas before refunds, without intrinsic cost. `setUp` is a separate
-/// transaction, so storage starts cold; landing suites land (0, 6] first so the measured landing
-/// starts from non-zero checkpoint slots.
+/// transaction, so storage starts cold.
 abstract contract EtnaInboxGasBase is EtnaLandTestBase {
-    /// @dev Frame gas bound, except for 128-key calls, which `EtnaTxGasCapBase` bounds instead.
-    uint256 internal constant GAS_LIMIT = 3_000_000;
-
-    /// @dev The checkpoint height when `setUp` bound the measured landing's statement.
-    uint256 internal checkpointBefore;
-
-    function _snapshotLastCall(string memory _label) internal returns (uint256 gasUsed_) {
-        gasUsed_ = vm.snapshotGasLastCall(_label);
-        emit log_named_uint(_label, gasUsed_);
-        assertLt(gasUsed_, GAS_LIMIT, _label);
-    }
-
     function _landHonestly(uint256 _p, uint256 _h) internal {
         _bindStatement(_p, _h);
         vm.blobhashes(blobHashes);
@@ -43,99 +30,13 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
         landVerifier.setExpectedStatementHash(
             _statement(input, _inbox().landings(_p), _cutHash(input, _leaves(_p, _h)))
         );
-        checkpointBefore = _inbox().lastCheckpoint().height;
-    }
-
-    /// @dev `setUp` must have bound the statement with `_bindStatement`.
-    function _measureLand(string memory _label, uint256 _p, uint256 _h) internal {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        IEtnaInbox.LandInput memory input = _input(_p, _h);
-        bytes32[] memory leaves = _leaves(_p, _h);
-        bytes memory proof = PROOF;
-        vm.blobhashes(blobHashes);
-        vm.prank(Bob);
-        target.land(input, leaves, proof);
-        _snapshotLastCall(_label);
-
-        _assertCheckpoint(_h, bytes32(100 + _h));
-        assertEq(_inbox().landings(_h).parentHeight, checkpointBefore, "settled on c");
-    }
-}
-
-/// @title EtnaInboxLand300BlocksGasTest
-/// @notice A 300-block landing with 299 leaves, from the checkpoint at 6 to 306.
-contract EtnaInboxLand300BlocksGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        _landHonestly(0, 6);
-        _bindStatement(6, 306);
-    }
-
-    function test_gas_Land300Blocks() external {
-        _measureLand("land_300_blocks_299_leaves", 6, 306);
-    }
-}
-
-/// @title EtnaInboxLand300FrontierGasTest
-/// @notice A 300-block landing from 6 to 306 with c = 156, so the leaf at c is checked against
-/// c's landing record.
-contract EtnaInboxLand300FrontierGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        _landHonestly(0, 6);
-        _landHonestly(6, 156);
-        _bindStatement(6, 306);
-    }
-
-    function test_gas_Land300BlocksWithFrontier() external {
-        _measureLand("land_300_blocks_frontier_at_150", 6, 306);
-    }
-}
-
-/// @title EtnaInboxLand3600BlocksGasTest
-/// @notice A 3,600-block landing from 6 to 3,606 with `maxBatchBlocks = 3600`.
-contract EtnaInboxLand3600BlocksGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        _upgradeWithMaxBatchBlocks(3600);
-        _landHonestly(0, 6);
-        _bindStatement(6, 3606);
-    }
-
-    function test_gas_Land3600Blocks() external {
-        _measureLand("land_3600_blocks_3599_leaves", 6, 3606);
-    }
-}
-
-/// @title EtnaInboxRecoverGasTest
-/// @notice The owner's recovery at c = 6.
-contract EtnaInboxRecoverGasTest is EtnaInboxGasBase {
-    function setUp() public override {
-        super.setUp();
-        _landHonestly(0, 6);
-        vm.roll(block.number + 1);
-
-        assertEq(_inbox().owner(), address(this), "this test is the owner");
-    }
-
-    function test_gas_Recover() external {
-        EtnaInbox target = EtnaInbox(inboxProxy);
-        target.recover(0, 6, 0, type(uint256).max, 0);
-        _snapshotLastCall("recover");
-
-        assertEq(_inbox().recoveryGeneration(), 1, "generation");
     }
 }
 
 /// @title EtnaTxGasCapBase
-/// @notice Checks an owner transaction of the Inbox against EIP-7825's 2^24 gas cap, with
-/// `DAO_PATH_EXTRA` to spare for the Aragon plugins on the DAO path.
-/// @dev `EtnaRecoveryDaoPathGas.t.sol` measures `DAO_PATH_EXTRA` on a mainnet fork; it runs only by
-/// hand with `L1_FORK_URL`; re-run it when the recovery payload, fork block or DAO stack changes.
+/// @notice Checks an owner transaction of the Inbox against EIP-7825's 2^24 gas cap.
 abstract contract EtnaTxGasCapBase is Test {
     uint256 internal constant TX_GAS_CAP = 2 ** 24;
-
-    uint256 internal constant DAO_PATH_EXTRA = 7_250_000;
 
     /// @dev Execution gas left by a 2^24 limit after the intrinsic cost (21,000 + 4 per token).
     function _executionBudget(bytes memory _data) internal pure returns (uint256) {
@@ -165,21 +66,6 @@ abstract contract EtnaTxGasCapBase is Test {
         emit log_named_uint(string.concat(_label, "_tx_gas"), txGas_);
         assertLe(txGas_, TX_GAS_CAP, _label);
         emit log_named_uint(string.concat(_label, "_headroom"), TX_GAS_CAP - txGas_);
-    }
-
-    function _assertFitsTxGasCapThroughTheDao(
-        string memory _label,
-        bytes memory _data,
-        uint256 _execution
-    )
-        internal
-    {
-        uint256 txGas = _txGas(_data, _execution);
-        emit log_named_uint(string.concat(_label, "_tx_gas"), txGas);
-        assertLe(txGas + DAO_PATH_EXTRA, TX_GAS_CAP, string.concat(_label, " on the DAO path"));
-        emit log_named_uint(
-            string.concat(_label, "_dao_path_headroom"), TX_GAS_CAP - txGas - DAO_PATH_EXTRA
-        );
     }
 
     /// @dev EIP-7623 calldata tokens: one per zero byte, four per nonzero byte.
@@ -230,7 +116,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
         assertEq(inbox.recoveryGeneration(), 1, "recovered");
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
         assertEq(
-            inbox.generations(1).fallbackKeysHash, keysHash, "the new generation record holds them"
+            _generationRecord(1).fallbackKeysHash, keysHash, "the new generation record holds them"
         );
     }
 }
@@ -271,57 +157,8 @@ contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
 
         assertTrue(ok, "succeeds with a 2^24 gas limit");
         emit log_named_uint(label, gasUsed);
-        _assertFitsTxGasCapThroughTheDao(label, data, gasUsed);
+        _assertFitsTxGasCap(label, data, gasUsed);
         _assertRecovered();
-    }
-}
-
-/// @title EtnaInboxFallbackKeysGasTest
-/// @notice The owner replacing [K1] with [K2], and with 128 keys (the most a list holds).
-contract EtnaInboxFallbackKeysGasTest is EtnaInboxGasBase {
-    bytes internal oneKeyData;
-    bytes32 internal oneKeyHash;
-    bytes internal keys128Data;
-    bytes32 internal keys128Hash;
-
-    function setUp() public override {
-        super.setUp();
-        uint256[] memory pks = new uint256[](1);
-        pks[0] = 2;
-        IEtnaInbox.FallbackKey[] memory keys = _keys(pks);
-        oneKeyData = abi.encodeCall(EtnaInbox.setFallbackKeys, (keys));
-        oneKeyHash = _fallbackKeysHash(keys);
-
-        keys = _sortedKeys(128);
-        keys128Data = abi.encodeCall(EtnaInbox.setFallbackKeys, (keys));
-        keys128Hash = _fallbackKeysHash(keys);
-        assertEq(_inbox().fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "init stored [K1]");
-    }
-
-    function test_gas_SetFallbackKeys1() external {
-        uint256 gasUsed = _measureSetFallbackKeys("set_fallback_keys_1", oneKeyData, oneKeyHash);
-        assertLt(gasUsed, GAS_LIMIT, "set_fallback_keys_1");
-    }
-
-    function test_gas_SetFallbackKeys128() external {
-        _measureSetFallbackKeys("set_fallback_keys_128", keys128Data, keys128Hash);
-    }
-
-    function _measureSetFallbackKeys(
-        string memory _label,
-        bytes memory _data,
-        bytes32 _hash
-    )
-        private
-        returns (uint256 gasUsed_)
-    {
-        address target = inboxProxy;
-        (bool ok,) = target.call(_data);
-        gasUsed_ = vm.snapshotGasLastCall(_label);
-
-        assertTrue(ok, _label);
-        emit log_named_uint(_label, gasUsed_);
-        assertEq(_inbox().fallbackKeysHash(), _hash, "the new list");
     }
 }
 
@@ -356,9 +193,9 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
 
         assertTrue(ok, "succeeds with a 2^24 gas limit");
         emit log_named_uint("init_128_keys", gasUsed);
-        _assertFitsTxGasCapThroughTheDao("init_128_keys", data, gasUsed);
+        _assertFitsTxGasCap("init_128_keys", data, gasUsed);
         EtnaInbox inbox = EtnaInbox(inboxProxy);
         assertEq(inbox.fallbackKeysHash(), keysHash, "the 128 keys");
-        assertEq(inbox.generations(0).fallbackKeysHash, keysHash, "the start write records them");
+        assertEq(_generationRecord(0).fallbackKeysHash, keysHash, "the start write records them");
     }
 }

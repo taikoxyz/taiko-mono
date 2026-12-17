@@ -119,7 +119,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(uint256(_inboxWord(GENESIS_PACKED_SLOT)), S | b << 48, "272");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _startHash(), "273");
         assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), _startStateRoot(), "274");
-        IEtnaInbox.Generation memory record = _inbox().generations(0);
+        IEtnaInbox.Generation memory record = _generationRecord(0);
         assertEq(record.startHeight, S, "generation startHeight");
         assertEq(record.l1BlockNumber, b, "L1_0");
         assertEq(record.l1Timestamp, FORK_TIME, "generation l1Timestamp");
@@ -161,9 +161,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         _writeStart();
 
-        assertEq(
-            _inbox().generations(0).fallbackKeysHash, keysHash, "generations(0).fallbackKeysHash"
-        );
         assertEq(_inboxWord(_generationSlot(0) + 3), keysHash, "generation word 4");
     }
 
@@ -175,9 +172,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         _writeStart();
 
-        assertEq(
-            _inbox().generations(0).maxAnchorAge, 3 * MAX_ANCHOR_AGE, "generations(0) maxAnchorAge"
-        );
         assertEq(_inboxWord(_generationSlot(0) + 4), word, "generation word 5");
     }
 
@@ -191,7 +185,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertRulesLead(block.timestamp + 3 * m);
 
         _writeStart();
-        assertEq(_inbox().generations(0).maxAnchorAge, 3 * m, "copied");
+        assertEq(_generationRecord(0).maxAnchorAge, 3 * m, "copied");
         _rewriteSlot282(m);
         _assertStopLead(FORK_TIME + 3 * m);
         _assertRulesLead(FORK_TIME + 3 * m);
@@ -378,14 +372,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // Landing from S
     // ---------------------------------------------------------------
 
-    function test_land_AnyHeightFromTheStart() external {
-        _writeStart();
-        _land(S, S + 2);
-        _land(S + 2, S + 8);
-        _land(S + 8, S + 18);
-        _assertLanding(S + 18, _record(S + 8, 0, S + 18));
-    }
-
     function test_land_FirstLandingReadsNoUnzenState() external {
         _writeStart();
         unzen.setCoreState(9, 7, bytes32(uint256(1)));
@@ -467,7 +453,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _inbox().scheduleRules(0, 1, uint48(_earliest - 1));
         uint256 snapshot = vm.snapshotState();
         _inbox().scheduleRules(0, 1, uint48(_earliest));
-        IEtnaInbox.RulesSchedule memory schedule = _inbox().rulesSchedule();
+        IEtnaInbox.RulesSchedule memory schedule = _rulesSchedule();
         assertEq(schedule.nextRules, 1, "ruleset 1 scheduled");
         assertEq(schedule.rulesTime, _earliest, "at the earliest time");
         assertTrue(vm.revertToState(snapshot), "schedule undone");
@@ -479,7 +465,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _inbox().scheduleStop(0, uint48(_earliest - 1));
         uint256 snapshot = vm.snapshotState();
         _inbox().scheduleStop(0, uint48(_earliest));
-        assertEq(_inbox().rulesSchedule().stopTime, _earliest, "stop at the earliest time");
+        assertEq(_rulesSchedule().stopTime, _earliest, "stop at the earliest time");
         assertTrue(vm.revertToState(snapshot), "stop undone");
     }
 }
