@@ -120,7 +120,9 @@ The Etna block-production and validation rules are in
   seat can be held at once; a registration or a top-up that would take a seat
   then reverts until a seat is released (section 12, item 11). The DAO sets
   minStake with `setMinStake`, one outstanding update at a time. A raise
-  immediately releases seats below the new value (4.1). Withdrawal waits
+  immediately releases seats below the new value (4.1). If the deployment sets
+  a nonzero `registrar`, only keys that it allows can take a seat (4.1).
+  Withdrawal waits
   `withdrawalDelay` L2 blocks, at least U + 129 plus an evidence window, so that,
   except after a verifier-failure rollback, a landed checkpoint covers the last
   block a bond's seat let its key sign before the stake leaves (4.1).

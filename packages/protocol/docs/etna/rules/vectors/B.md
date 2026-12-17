@@ -221,6 +221,7 @@ T is the base slot of 20.a.
 | 21.m accept | on a switching network, the guest of a proof from S reads the staking proxy's EIP-1967 implementation slot under S's stateRoot | conforms: STOR-B-21 excepts that slot ("checked at S on a switching network", PROOF-6.2-46a)                                                                       |
 | 21.n reject | a node or guest reads minStake, for example to leave candidate members below it out of the set                                 | violates STOR-B-21 ("only these words"; minStake is "other staking storage that nodes and guests do not read")                                                     |
 | 21.o accept | `setMinStake` raises minStake and releases a seat in block X                                                                   | the key-to-seat entry of the released bond's key reads 0 in X's post-state (STOR-B-21b); T + 1 and the 128 records change only at the next full store (STOR-B-21b) |
+| 21.p reject | a node or guest reads the allowlist flags, for example to leave a member whose key `registrar` removed out of the set          | violates STOR-B-21 ("only these words"; the allowlist flags are "other staking storage that nodes and guests do not read")                                         |
 
 ## STOR-B-21a
 
