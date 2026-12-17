@@ -192,4 +192,41 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         vm.prank(Carol);
         assertEq(staking.register(publicKey, _M, pop), 1, "K2 registers once allowed again");
     }
+
+    /// @dev A -> B -> A: returning to an earlier registrar does not bring its allowances back.
+    function test_upgrade_ReturningToAnEarlierRegistrarKeepsTheListEmpty() external {
+        _allowKey(_K1);
+        _upgradeTo(_NEXT_REGISTRAR);
+        _upgradeTo(_REGISTRAR);
+
+        assertEq(staking.registrar(), _REGISTRAR, "back to the first registrar");
+        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1's allowance is gone");
+        _fund(Bob, _M);
+        bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
+        bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
+        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.prank(Bob);
+        staking.register(publicKey, _M, pop);
+
+        _allowKey(_K1);
+        vm.prank(Bob);
+        assertEq(staking.register(publicKey, _M, pop), 0, "K1 registers once allowed again");
+    }
+
+    /// @dev An upgrade that keeps the registrar keeps its allowances.
+    function test_upgrade_SameRegistrarKeepsTheList() external {
+        _allowKey(_K1);
+        _upgradeTo(_REGISTRAR);
+
+        assertTrue(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1 still allowed");
+        _assertSeatOfBond(_register(_K1, Bob, _M), true, 0, "K1 takes a seat");
+    }
+
+    function _upgradeTo(address _registrar) private {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.registrar = _registrar;
+        address next = address(new EtnaStaking(cfg));
+        vm.prank(STAKING_OWNER);
+        staking.upgradeTo(next);
+    }
 }

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
@@ -104,13 +105,13 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
     }
 
     /// @dev A key's allowlist flag sits at keccak256(abi.encode(ckAddr, keccak256(abi.encode(
-    /// registrar, T + 402)))).
+    /// epoch, T + 402)))), and the epoch at T + 403.
     function test_layout_AllowedKeysAtTPlus402() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.registrar = Alice;
         staking = _deploy(cfg);
         address ckAddr = EtnaTestKeys.ckAddr(_K1);
-        bytes32 slot = keccak256(abi.encode(ckAddr, keccak256(abi.encode(Alice, uint256(T) + 402))));
+        bytes32 slot = keccak256(abi.encode(ckAddr, keccak256(abi.encode(0, uint256(T) + 402))));
 
         _allowKey(_K1);
         assertEq(_word(uint256(slot)), 1, "allowed");
@@ -120,6 +121,13 @@ contract EtnaStakingLayoutTest is EtnaStakingTestBase {
 
         vm.store(address(staking), slot, bytes32(uint256(1)));
         assertTrue(staking.keyAllowed(ckAddr), "the view reads the word");
+
+        cfg.registrar = Bob;
+        address next = address(new EtnaStaking(cfg));
+        vm.prank(STAKING_OWNER);
+        staking.upgradeTo(next);
+        assertEq(_word(uint256(T) + 403), 1, "a new registrar advances the epoch");
+        assertFalse(staking.keyAllowed(ckAddr), "the old word no longer counts");
     }
 
     function _assertBondWords(
