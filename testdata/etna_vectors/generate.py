@@ -2341,7 +2341,7 @@ def tuple_list(rows):
     return "[" + ",".join("(" + ",".join(map(str, row)) + ")" for row in rows) + "]"
 
 
-def governance_abi(digests, slash_abi):
+def governance_abi(key_list, digests, slash_abi):
     """Calldata of the Inbox's and staking contract's entry points, labelled by contract."""
     (registration,) = [d for d in digests if d["name"] == "a1_owner_aa"]
     calls = {
@@ -2378,6 +2378,11 @@ def governance_abi(digests, slash_abi):
         "withdraw": ("staking", "withdraw(uint256,address)", [0, OWNERS[0]]),
         "forfeit": ("staking", "forfeit(uint256,bytes32,uint256)", [0, INCIDENT_ID, VALID_UNTIL]),
         "set_min_stake": ("staking", "setMinStake(uint256)", [2 * DEPLOYMENT["min_stake"]]),
+        "set_key_allowed": (
+            "staking",
+            "setKeyAllowed(address,bool)",
+            [key_list[0]["ck_addr"], "true"],
+        ),
         "on_block_start": ("staking", ON_BLOCK_START, [1, 5]),
     }
     out = {
@@ -2581,7 +2586,7 @@ SPEC_TOPICS = {
 }
 
 
-def governance_events(cfg):
+def governance_events(key_list, cfg):
     """Topics and non-indexed data of the Inbox and staking events, labelled by contract."""
     rules_schedule = int(pack(*PACKED["inbox_293"][2:]), 16)
     initial_keys = (K1,)
@@ -2662,6 +2667,13 @@ def governance_events(cfg):
             [],
             "f(uint256)",
             [2 * DEPLOYMENT["min_stake"]],
+        ),
+        "key_allowed_set": (
+            "staking",
+            "KeyAllowedSet(address,bool)",
+            [word(int(key_list[0]["ck_addr"], 16))],
+            "f(bool)",
+            ["true"],
         ),
     }
     out = {
@@ -3122,9 +3134,9 @@ def main():
         "miss_bitmap": miss_bitmap(key_list),
         "candidate": candidate(key_list),
         "on_block_start": on_block_start(),
-        "governance_abi": governance_abi(digests, vote_vectors["slash_abi"]),
+        "governance_abi": governance_abi(key_list, digests, vote_vectors["slash_abi"]),
         "forfeitures": forfeitures(),
-        "governance_events": governance_events(cfg),
+        "governance_events": governance_events(key_list, cfg),
         "view_abi": view_abi(key_list, digests, cfg),
         "appendix_a_examples": appendix_a_examples(
             cfg, states, apps, cut_vectors, statements, domains, vote_vectors, extra_rows

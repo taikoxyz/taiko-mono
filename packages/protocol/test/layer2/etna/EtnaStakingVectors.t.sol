@@ -408,11 +408,11 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     function test_vectors_StakingSelectorsEventsMatchSolidityAbi() external {
         string memory j = LibEtnaVectors.load();
         (, uint256 labelled,) = LibEtnaVectorAbi.labelCounts(j, ".governance_abi");
-        assertEq(labelled, 8, "staking calls");
+        assertEq(labelled, 9, "staking calls");
         (, labelled,) = LibEtnaVectorAbi.labelCounts(j, ".view_abi");
         assertEq(labelled, 7, "staking views");
         (, labelled,) = LibEtnaVectorAbi.labelCounts(j, ".governance_events");
-        assertEq(labelled, 3, "staking events");
+        assertEq(labelled, 4, "staking events");
 
         string memory g = ".governance_abi.";
         string memory reg = ".register_digests[0].";
@@ -460,6 +460,13 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             "staking",
             IEtnaStaking.setMinStake.selector,
             abi.encodeCall(IEtnaStaking.setMinStake, (2 * _MIN_STAKE))
+        );
+        LibEtnaVectorAbi.assertCall(
+            j,
+            string.concat(g, "set_key_allowed"),
+            "staking",
+            IEtnaStaking.setKeyAllowed.selector,
+            abi.encodeCall(IEtnaStaking.setKeyAllowed, (_address(j, ".keys[0].", "ck_addr"), true))
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -545,6 +552,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         emit IEtnaStaking.TopUpDeposited(0, 100);
         emit IEtnaStaking.Forfeited(0, _INCIDENT_ID, 100, 10);
         emit IEtnaStaking.MinStakeUpdated(2 * _MIN_STAKE);
+        emit IEtnaStaking.KeyAllowedSet(a1, true);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         LibEtnaVectorAbi.assertEvent(
             j,
@@ -564,6 +572,12 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             "staking",
             LibEtnaVectorAbi.logWithTopic(logs, IEtnaStaking.MinStakeUpdated.selector)
         );
+        LibEtnaVectorAbi.assertEvent(
+            j,
+            "key_allowed_set",
+            "staking",
+            LibEtnaVectorAbi.logWithTopic(logs, IEtnaStaking.KeyAllowedSet.selector)
+        );
     }
 
     function test_vectors_SetMinStakeCalldataEmitsTheVectorEvent() external {
@@ -578,6 +592,22 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(logs.length, 1, "one event, no seat to release");
         LibEtnaVectorAbi.assertEvent(j, "min_stake_updated", "staking", logs[0]);
         assertEq(staking.minStake(), 2 * _MIN_STAKE, "stored");
+    }
+
+    function test_vectors_SetKeyAllowedCalldataEmitsTheVectorEvent() external {
+        string memory j = LibEtnaVectors.load();
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.registrar = Alice;
+        staking = _deploy(cfg);
+        vm.recordLogs();
+        vm.prank(Alice);
+        (bool ok,) = address(staking)
+            .call(LibEtnaVectors.bytesAt(j, ".governance_abi.set_key_allowed.calldata"));
+        assertTrue(ok, "setKeyAllowed");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1, "one event");
+        LibEtnaVectorAbi.assertEvent(j, "key_allowed_set", "staking", logs[0]);
+        assertTrue(staking.keyAllowed(_address(j, ".keys[0].", "ck_addr")), "stored");
     }
 
     /// @dev `two_seats` is K1 in seat 0 and K2 in seat 2 with seat 1 empty, at block 10.
