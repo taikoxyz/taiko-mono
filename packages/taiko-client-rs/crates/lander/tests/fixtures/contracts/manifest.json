@@ -731,20 +731,20 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "f66ef515cd00fc7dc5ee7603c5cff2f17edb4ebc04f0652c0fc0d281a7615145",
+      "sha256": "1abf916588a75ce4c29842c7da63bd57cd621e8f8c2da2c6fce3b0a9c4b1ccba",
       "sourceArtifact": "packages/protocol/out/layer2/EtnaStaking.sol/EtnaStaking.json",
       "sources": {
         "contracts/layer2/etna/EtnaStaking.sol": {
-          "keccak256": "0xdd35aff02db38d51b00b976463d1b6204168b68d970567fcea08bb52fba3640e",
-          "sha256": "6b59dfc845c3cdbba79c45056de7326d30893bee9722d63526b342746fda3b19"
+          "keccak256": "0x6b1e10fc852b56b93f0acc4a35380eb172feadcde8610fb26991737293ada51a",
+          "sha256": "34de25fe7a69fbb7ebeff98cf2c71dba1de73aa6043ef974e3b987bab3fc95fa"
         },
         "contracts/layer2/etna/EtnaStaking_Layout.sol": {
           "keccak256": "0x845d499dfd2fa74437744388de9705f80f10aba0227f1653f26ddc807dce7ad6",
           "sha256": "88fb8a8579c96c2fcfb16c1d9c9b2046cbb89f8cbb9f54856cdd08a56443897c"
         },
         "contracts/layer2/etna/iface/IEtnaStaking.sol": {
-          "keccak256": "0xf38a0b30dd00b848f0b3f5d05a0bc7552b40c26e9983e47aed61082f35a53dbd",
-          "sha256": "e280f5a2ddc677ab9b854efad2d0f7bdfc8461bd0e5fc1c35226b16f0a988c8d"
+          "keccak256": "0x29627ff79280ab74e5d32fc96b0f48cc0df6220261abecba36d11e9b1277243a",
+          "sha256": "8f736c87567dd90a04680e52fbdd8fff399792da4a9684e91f0af3cfa3dacf75"
         },
         "contracts/layer2/etna/libs/LibCometVote.sol": {
           "keccak256": "0x34fe351d4911f350bc1ac6bfb7dcd4a56d2591e627b3041c4241daaed596392f",
@@ -1559,7 +1559,7 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "4c4af244eaebbe763be847b3822081dfee2fcef4",
+  "protocolRevision": "b5d3e826077df609146a576631f9670b142f1f69",
   "vectors": {
     "files": {
       "README.md": "199a4a3d7b6ec7bcfef2535712782d82ccac71ec5eb01a625392106cfc1a97c3",
