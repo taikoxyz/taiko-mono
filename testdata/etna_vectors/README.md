@@ -3,9 +3,9 @@
 `vectors.json` holds the values that the Etna Inbox on L1, the `EtnaStaking` contract on L2, the
 Etna node and both proving guests must agree on byte for byte: storage layout, ABI encodings and hashes, signature and key formats,
 and the accept/reject cases of every boundary rule. Every implementation reads this one file
-instead of carrying its own copies of the literals. Section numbers below refer to the Etna
-specification; appendix A is the encodings and appendix B the storage layout (the Inbox on L1,
-the staking contract on L2).
+instead of carrying its own copies of the literals. The Spec column of the table below names the
+Etna specification sections each entry covers; A is the encodings appendix and B the storage
+layout appendix (the Inbox on L1, the staking contract on L2).
 
 Schema version is `"13"`; clients refuse any other value. All integers are decimal strings, so
 values above 2^53 survive every JSON parser. Hex values are `0x`-prefixed. JSON null appears in two
@@ -17,18 +17,18 @@ below require.
 the Inbox's nonce/deadline-bound recovery `recover(expectedGeneration, expectedC,
 expectedRecoveryNonce, validUntil, rules)`, explicit recovery invalidation, the rules
 schedule calls `scheduleRules(expectedGeneration, rules, time)` and
-`scheduleStop(expectedGeneration, time)`, the start write `setOrigin(S)`, which only the origin
-multisig sends and which takes only the height, and the DAO's `setFallbackKeys` and `setMinTotalStake`; and the staking
+`scheduleStop(expectedGeneration, time)`, the start write `setEtnaGenesis(S)`, which only the genesis
+setter sends and which takes only the height, and the DAO's `setFallbackKeys` and `setMinTotalStake`; and the staking
 contract's `register`, `topUp`,
 `requestExit`, `withdraw`, the three-argument lifetime forfeiture `forfeit(bondId, incidentId,
 validUntil)`, the DAO's `setMinStake(value)`, the registrar's `setKeyAllowed(ckAddr, allowed)`, the block-start call `onBlockStart(generation, missBitmap)` and `slashDoubleSign`
-(the `votes.slash_abi` call) (spec 4.1, 4.4, 8, 10, 10.1). `governance_events` gives each
+(the `votes.slash_abi` call). `governance_events` gives each
 event's contract, topics and data: the Inbox's `FallbackKeysUpdated` (the list's hash indexed, the
 stored list as data), `MinTotalStakeUpdated`, `RecoveryNonceInvalidated`, the unindexed
 `RulesScheduleUpdated` (the packed slot-293 word) and `StartWritten`, `EtnaInitialized` (the config
 hash, the staking proxy and U), `Landed` (its three heights indexed) and
 `Recovered` (the new generation indexed, then c, the L1 block number and timestamp, the new
-origin's fallback key hash); and the staking contract's
+generation record's fallback key hash); and the staking contract's
 `TopUpDeposited(bondId, amount)` and `Forfeited(bondId, incidentId, balanceBefore, penalty)` (the
 bond id indexed), `MinStakeUpdated(value)` and `KeyAllowedSet(ckAddr, allowed)` (the key's address indexed). `view_abi` gives the calldata and return data of the Inbox's `configHash()`,
 `etnaStaking()`, `unsettledLimit()`, `getFallbackKeys()`, `fallbackKeysHash()`, `minTotalStake()`
@@ -41,16 +41,16 @@ below what a stake of at least `min_stake` gives), `registerDigest(owner)`, the 
 `ceil(balance × forfeitBps / 10,000)` from the bond's whole principal, including uint256 boundary
 balances.
 
-`validator_states` pins the ENC-A-29a.l encoding-only example: two entries per set,
+`validator_states` pins an encoding-only example: two entries per set,
 negative `int64` priorities sign-extended to 32 bytes, and both stored proposer indexes.
 Its 768-byte preimage hashes to
 `0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b`.
 Its synthetic keys do not establish CometBFT set ordering; that caveat applies to this example
 only: `val_state_chains` holds states that CometBFT v0.40.1 computed from real keys (see
-below). `app_hashes` pins ENC-A-29b.g: the three-word (96-byte) `ETNA_APP_HASH_V1` preimage of
+below). `app_hashes` pins the three-word (96-byte) `ETNA_APP_HASH_V1` preimage of
 EL hash `0x1111…11` and that validator-state hash, which hashes to
 `0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451`. Only the app hash commits
-the validator state: no cut leaf, slot 285 record or statement holds it (ENC-A-29a.m), and L1
+the validator state: no cut leaf, slot 285 record or statement holds it, and L1
 never reads it.
 
 ## Sections
@@ -71,8 +71,8 @@ never reads it.
 | `votes`               | 4.1, A        | CometBFT vote sign bytes and secp256k1eth signatures by key a1: round 0 omitted, nil and partial block ids, a hash with an empty part set header (`12 00`), a zero timestamp (`2a 00`), negative and boundary timestamps (see below), the largest signable values and one- and two-byte length prefixes. `pairs` are double-sign evidence with the verdict at a given current generation: conflicts (including one from a historical generation and one between two backdated votes) and non-slashable pairs that differ in type, height, round or generation (each also with conflicting block ids), share a block id, or come from a future generation or another deployment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `extra_data`          | 3.2, 4.2, A   | The 29-byte `extraData = 0x64 ‖ uint48_be(generation) ‖ uint48_be(anchorNumber) ‖ uint128_be(missBitmap)`, where seat s is bit s of missBitmap (seat 0 the low bit of the last byte, seat 127 the high bit of byte 13), and the 68-byte block-start calldata `onBlockStart(generation, missBitmap)` (selector `0xea987592`, then one word each): all zero, generation 1 with anchor 258 and missBitmap 2^127 + 1, every field at its maximum, and seat 0 and seat 127 alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `packed_words`        | B             | Every packed storage word (Inbox slots 272 and 293 and the first word of a slot-285 record; the staking contract's key-to-seat value `[holdsSeat 8 bits, seat 8 bits]` and the second word of a snapshot seat record `[ckPrefix 8 bits, power 64 bits]`) with an ordinary and an all-max item (ckPrefix 3, holdsSeat 1, seat 127, every other field all ones). Slot 272 packs `[genesisHeight, L1_0]`; slot 293 packs four 48-bit fields, so its bits from 192 up are zero.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `origin_words`        | 8.4, B        | Slot-290 origins `(startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, the slot 282 word)`, five words each, the first four full words; the fourth is the value of slot 278 and the fifth the word of slot 282 when the record is written (`max_anchor_age`). Generation 1 holds a fifth word other than generation 0's, as after an Inbox upgrade that rewrote slot 282. The items are encoding-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `layout`              | A, B          | For the Inbox: the named slots (269 the config hash, 278 the fallback key hash, 279 `minTotalStake`, 293 the rules schedule), the reserved slots (280, 281, 283, 284, 286–289 and 291), the packing table, the initialized status (3), the anchor witness slots in proof order (268, 270, 271, 278, 279, 293) and the mapping slots of landings and five-word origins.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `generation_words`    | 8.4, B        | Slot-290 generation records `(startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, the slot 282 word)`, five words each, the first four full words; the fourth is the value of slot 278 and the fifth the word of slot 282 when the record is written (`max_anchor_age`). Generation 1 holds a fifth word other than generation 0's, as after an Inbox upgrade that rewrote slot 282. The items are encoding-only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `layout`              | A, B          | For the Inbox: the named slots (269 the config hash, 278 the fallback key hash, 279 `minTotalStake`, 293 the rules schedule), the reserved slots (280, 281, 283, 284, 286–289 and 291), the packing table, the initialized status (3), the anchor witness slots in proof order (268, 270, 271, 278, 279, 293) and the mapping slots of landings and five-word generation records.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `fallback_keys`       | 4.3, A        | The DAO's fallback key lists under `ETNA_FALLBACK_KEYS_V1` (Ki is the key of private key i): `accepted` lists with their preimage (3 + 2n words), `fallbackKeysHash`, `FallbackKeysUpdated` event (topic0, the hash as topic 1, the list as data) and the validators they sign as (each key's secp256k1eth address, power 1): [K1] and [K1, K2] (the spec's hashes), [K3, K9] (prefix 0x02 before 0x03 although K9's X is smaller) and the 128 keys of private keys 1–128 (an 8,288-byte preimage, 258 words of event data); `rejected` lists with the condition each breaks: `count` (empty, 129 keys), `order` ([K2, K1], [K1, K1], [K9, K3]) or `key` (prefix 0x04, X = p, X = 5).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `staking_layout`      | 4.1, 4.2, B   | The staking contract's words that nodes and guests read: the ERC-7201 base T of `taiko.etna.staking`, `snapshotHeight` at T, `snapshotTotalStake` at T + 1, the key-to-seat mapping at T + 2 with the elements of K1, K2 and keys a1–a4, snapshot seat records 0, 5 and 127 at T + 3 + 2s and T + 4 + 2s, how key-to-seat values decode (`seat` is null for no seat), record second words `[ckPrefix 8 bits, power 64 bits]`, the proxy's EIP-1967 implementation slot and `exitHeight`'s no-exit value 2^48 − 1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `miss_bitmap`         | 3.4, 4.2      | The missBitmap a block sets from the validators of the set that signs its parent. See the notes below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -82,9 +82,10 @@ never reads it.
 
 ### Validator-state chains
 
-`val_state_chains` is what a client must reproduce for SYNC-9-5c and DATA-5.4-3: the validator
-state after each height, from a generation's genesis on, applying the validator updates that
-FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no landing carries it.
+`val_state_chains` is what a client must reproduce, both when it commits each height's app hash
+and when it imports a checkpoint: the validator state after each height, from a generation's
+genesis on, applying the validator updates that FinalizeBlock returns. Its hash enters only the
+app hash (`app_hashes`); no landing carries it.
 
 - `keys` are c1–c12 (private keys 0xC1–0xCC) with `ck_prefix`, `ck_x`, `ck_y` and the
   secp256k1eth address `ck_addr` that orders a set. A set row is
@@ -101,12 +102,12 @@ FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no land
   and the set that signs H + 1: a joining member at its power, a leaving member at 0, a
   re-weighted member at its new power. A member whose power stays the same is not listed. The
   update changes only `next` at H; `current` at H + 1 holds the new set, which first signs
-  `activation_height` = H + 2 (4.3). Sending the whole new set instead, unchanged members at their
+  `activation_height` = H + 2. Sending the whole new set instead, unchanged members at their
   power, gives the same state, because CometBFT keeps an unchanged member's priority; `valgen/`
   checks this at every height. Every `current` and `next` has 1 to 128 members.
 - `gen0` is generation 0 from height 0, heights 0–48, with updates at 6 (add), 13 (remove), 20
   (re-weight), 27 (all three), 34 (add), 41 (remove the largest member, add a small one: the
-  update rescales) and 48. `gen1` is the recovery generation from c = 48 (8.4): a new genesis at
+  update rescales) and 48. `gen1` is the recovery generation from c = 48: a new genesis at
   48, heights 48–60. Generation 0's update returned at 48 is discarded with its state, and the
   next update is returned at 55. Both start from members of unequal powers, which exercise
   CometBFT's arithmetic; an Etna genesis gives each fallback key power 1. `bounds_a`, `bounds_b`
@@ -114,14 +115,14 @@ FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no land
   of 2·total + 1 (rescale by 2), each inside `UpdateWithChangeSet` and inside
   `IncrementProposerPriority`, the latter also at a height without an update, and a centered sum
   of −1 over four members.
-- `fallback_genesis_to_candidate` is generation 0 as Etna derives it (4.3): the genesis is the
+- `fallback_genesis_to_candidate` is generation 0 as Etna derives it: the genesis is the
   fallback key set c1–c4, each at power 1, which signs 1 and 2. The update returned at 1 removes
   every fallback key and adds a usable candidate (c5, c6 and c7 at 30, 20 and 10), which signs
   from 3; c6 is re-weighted at 4 and c7 leaves at 6; at 8 one update removes the candidate and
   restores the fallback key set at power 1, which signs from 10. Each switch between the
   candidate and the fallback key set replaces the whole set through one update list.
-  `recovery_origin_keys` is generation 1 from a governance recovery at c = 10 (8.4): its genesis
-  is the new origin's fallback keys c8 and c9 at power 1, which sign 11 and 12, and the update
+  `recovery_generation_keys` is generation 1 from a governance recovery at c = 10: its genesis
+  is the new generation record's fallback keys c8 and c9 at power 1, which sign 11 and 12, and the update
   returned at 11 replaces them with the candidate c5 at 30, which signs from 13.
 - `events` mark where a chain reaches these cases, as `valset_model.py` replays it. `rescale` is
   a spread at or above `diff_max` = 2·total, with `fires`, `ratio` and the `truncated` members
@@ -247,19 +248,20 @@ directly; generation stops if it is missing):
 python3 -I testdata/etna_vectors/generate.py
 ```
 
-`generate.py` holds the inputs, the packing table and the storage slot numbers, written from
-appendices A and B. Every ABI encoding, hash and storage slot is computed by `cast`, independently
-of the contracts and of the node. Every literal of appendix A's vectors must reproduce, or
+`generate.py` holds the inputs, the packing table and the storage slot numbers, written from the
+specification. Every ABI encoding, hash and storage slot is computed by `cast`, independently of
+the contracts and of the node. Every literal in the specification's examples must reproduce, or
 generation stops. Two Go modules, each in its own directory and never imported by the root
 module, are run with `go run` (a `GOFLAGS` in the environment, such as `-p=2`, is kept):
 
 - `votegen/` signs every vote with stock CometBFT v0.40.1 (`types.VoteSignBytes` and the
   secp256k1eth key type). Generation stops if any sign-byte string differs from a separate Python
-  encoder written from appendix A; neither side is adjusted to match the other.
+  encoder written from the specification; neither side is adjusted to match the other.
 - `valgen/` computes the `val_state_chains` states with stock CometBFT v0.40.1 (above), and the
-  29a.n–p cases with `ValidatorSet.UpdateWithChangeSet` and `IncrementProposerPriority` on sets
-  built with the given priorities. Generation stops if any state differs from `valset_model.py`,
-  or any preimage or hash from `cast abi-encode` and `cast keccak` of its rows.
+  validator-set arithmetic examples with `ValidatorSet.UpdateWithChangeSet` and
+  `IncrementProposerPriority` on sets built with the given priorities. Generation stops if any
+  state differs from `valset_model.py`, or any preimage or hash from `cast abi-encode` and
+  `cast keccak` of its rows.
 
 Regeneration is deterministic: two runs produce identical bytes.
 

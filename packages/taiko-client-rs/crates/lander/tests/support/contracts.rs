@@ -221,7 +221,7 @@ impl ContractFixture {
                         .map_or(0, |switch| switch.fork_timestamp)
                         .try_into()?,
                     // Set exactly on a switching network, as the constructor requires.
-                    originMultisig: if switch.is_some() { ORIGIN_MULTISIG } else { Address::ZERO },
+                    genesisSetter: if switch.is_some() { ORIGIN_MULTISIG } else { Address::ZERO },
                     proofVerifier: verifier,
                     signalService: signal,
                     etnaStaking: params.staking,

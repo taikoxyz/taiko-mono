@@ -274,7 +274,7 @@ mod tests {
                 "min_total_stake" => inbox::MIN_TOTAL_STAKE,
                 "max_anchor_age" => inbox::MAX_ANCHOR_AGE,
                 "landings" => inbox::LANDINGS,
-                "origins" => inbox::ORIGINS,
+                "generations" => inbox::ORIGINS,
                 // Governance authorization state is deliberately absent from node witnesses.
                 "recovery_nonce" => 292,
                 "rules_schedule" => inbox::RULES_SCHEDULE,
@@ -296,7 +296,7 @@ mod tests {
         let landing_slots: fn(u64) -> Vec<B256> =
             |height| inbox::landing_record_slots(height).into();
         for (table, key, slots_fn) in [
-            ("origin_slots", "generation", origin_slots),
+            ("generation_slots", "generation", origin_slots),
             ("landing_slots", "height", landing_slots),
         ] {
             for case in vectors::at(&format!("/layout/inbox/{table}")).as_array().unwrap() {
@@ -314,8 +314,8 @@ mod tests {
 
     #[test]
     fn origin_record_is_five_consecutive_words() {
-        for index in 0..vectors::len_at("/layout/inbox/origin_slots") {
-            let path = format!("/layout/inbox/origin_slots/{index}");
+        for index in 0..vectors::len_at("/layout/inbox/generation_slots") {
+            let path = format!("/layout/inbox/generation_slots/{index}");
             let generation = vectors::u64_at(&format!("{path}/generation"));
             let base = U256::from_be_bytes(vectors::b256_at(&format!("{path}/slots/0")).0);
             let expected = [0u64, 1, 2, 3, 4].map(|i| B256::from(base + U256::from(i)));
@@ -326,9 +326,9 @@ mod tests {
 
     #[test]
     fn origin_record_decodes_four_uint48_words_and_a_whole_hash() {
-        for index in 0..vectors::len_at("/origin_words") {
-            let field = |name: &str| vectors::u64_at(&format!("/origin_words/{index}/{name}"));
-            let hash = vectors::b256_at(&format!("/origin_words/{index}/fallback_keys_hash"));
+        for index in 0..vectors::len_at("/generation_words") {
+            let field = |name: &str| vectors::u64_at(&format!("/generation_words/{index}/{name}"));
+            let hash = vectors::b256_at(&format!("/generation_words/{index}/fallback_keys_hash"));
             let words = ["start_height", "l1_block_number", "l1_timestamp"].map(field);
             let max_anchor_age = field("max_anchor_age");
             assert_eq!(

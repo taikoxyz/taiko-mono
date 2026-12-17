@@ -162,7 +162,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         ContractFixture::deploy_switching(3_600).await?;
     let p = f.anvil.provider.clone();
     let user: Address = USER_KEY.parse::<alloy::signers::local::PrivateKeySigner>()?.address();
-    assert_eq!(view(&p, f.inbox, EtnaInbox::originMultisigCall {}, None).await?, multisig);
+    assert_eq!(view(&p, f.inbox, EtnaInbox::genesisSetterCall {}, None).await?, multisig);
     // The contracts take S's hash from the Unzen tip and its root from the forwarded checkpoint.
     let start = build_start(&f).await?;
     let (hash, root) = (start.hash_slow(), start.state_root);
@@ -173,7 +173,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let switch = f.params.switch.as_mut().context("switching parameters")?;
     switch.signal_service_implementation = signal_service_implementation;
     switch.staking_implementation = staking_implementation;
-    let set_origin = EtnaInbox::setOriginCall { _s: U48::from(S) }.abi_encode();
+    let set_origin = EtnaInbox::setEtnaGenesisCall { _s: U48::from(S) }.abi_encode();
 
     // The root-only SignalService keeps the state root alone and answers a zero hash.
     forward(&f, unzen, (S, hash, root)).await?;
@@ -255,7 +255,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         _lastFinalizedBlockHash: hash,
     };
     transact(&p, f.admin, unzen, final_state.abi_encode()).await?;
-    assert_reverts(&p, user, f.inbox, set_origin.clone(), EtnaInbox::NotOriginMultisig::SELECTOR)
+    assert_reverts(&p, user, f.inbox, set_origin.clone(), EtnaInbox::NotGenesisSetter::SELECTOR)
         .await?;
     let unwritten = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
     assert_eq!((unwritten.height_.to::<u64>(), unwritten.blockHash_), (0, B256::ZERO));
