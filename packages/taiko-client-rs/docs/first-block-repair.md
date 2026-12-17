@@ -11,7 +11,7 @@ crash after CometBFT saved the first block and before it saved that block's stat
 block store at `initial_height` and the state at 0, and the handshake panics with
 `StoreBlockHeight (<initial_height>) > StateBlockHeight + 1 (1)` whatever the app reports. The block was decided: more than 2/3 of the
 generation's genesis validators precommitted it. They are the keys of the fallback key list whose
-hash the generation's origin record holds, each at power 1, and they sign the generation's first
+hash the generation's record holds, each at power 1, and they sign the generation's first
 two blocks whatever the staking candidate is. Never wipe the stores and let the validators propose
 again, and never start fresh rounds to replace it (vector 9.t); keep the signers of affected
 validators fenced until a recovered node holds that exact block.
@@ -38,7 +38,7 @@ never runs consensus or signs, and the official executable starts only on the re
    storage allows it. The repair copies the Comet `data/` directory itself (block store with the
    seen commit, state store, WAL, evidence store) and never deletes any of them.
 2. Start the EL and the app (`taiko-client abci`) as usual. The app aligns its EL with its own
-   committed boundary, the generation origin or the first block if its Commit completed, before
+   committed boundary, the generation start or the first block if its Commit completed, before
    it opens the ABCI socket.
 3. Run, on the stopped home (goleveldb stores at the default `db_dir`, `data/`; the repair reads
    `config/config.toml` and refuses another `db_backend` or `db_dir`):

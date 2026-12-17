@@ -13,10 +13,10 @@ use crate::{
     store::{Record, SEGMENT_HEIGHTS},
 };
 
-/// Lose all execution blocks above the generation origin, retaining only that ancestor's state.
+/// Lose all execution blocks above the generation start, retaining only that ancestor's state.
 fn lose_suffix(app: &App<MockL1, MockEngine>) {
     let state = app.state().unwrap();
-    let boundary = state.origin_height();
+    let boundary = state.start_height();
     let ancestor = app.engine().state().chain[&boundary].hash_slow();
     let mut engine = app.engine().state();
     engine.chain.retain(|number, _| *number <= boundary);
@@ -251,7 +251,7 @@ async fn syncing_payload_nudges_the_committed_head_even_when_its_state_is_presen
 }
 
 #[tokio::test(start_paused = true)]
-async fn missing_origin_state_never_replays_the_available_generation_archive() {
+async fn missing_start_state_never_replays_the_available_generation_archive() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -266,10 +266,10 @@ async fn missing_origin_state_never_replays_the_available_generation_archive() {
         engine.historical_state.clear();
         engine.calls.clear();
     }
-    // The EL lacks the origin's block and state, which no retained body recreates.
+    // The EL lacks the start's block and state, which no retained body recreates.
     assert_eq!(
         app.restore_committed_execution(&committed).await.unwrap(),
-        SuffixRestore::Missing(committed.origin_height())
+        SuffixRestore::Missing(committed.start_height())
     );
     assert!(
         !app.engine()

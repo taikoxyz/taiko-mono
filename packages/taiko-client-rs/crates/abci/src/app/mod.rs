@@ -48,7 +48,7 @@ mod preparation_cache;
 mod prepare;
 /// The `ProcessProposal` handler.
 mod process;
-/// Switching-network origin authentication before first-landing trust.
+/// Switching-network genesis authentication before first-landing trust.
 mod switch;
 /// Node-local startup checkpoint authentication and signing readiness.
 pub mod trust;
@@ -212,12 +212,12 @@ pub enum AbciError {
     /// A CometBFT `chain_id` differs from this chain's 48-byte `etna-` deployment-domain digest.
     #[error(transparent)]
     ChainId(#[from] RuleViolation),
-    /// The first consensus height differs from the authenticated generation origin plus one.
+    /// The first consensus height differs from the authenticated generation start plus one.
     #[error("initial_height {got} must be {expected} for this generation")]
     InitialHeight {
         /// The requested initial height.
         got: u64,
-        /// The authenticated origin plus one: 1 for genesis, c+1 for recovery.
+        /// The authenticated start plus one: 1 for genesis, c+1 for recovery.
         expected: u64,
     },
     /// The request time differs from the authenticated L1 initialization timestamp.
@@ -231,7 +231,7 @@ pub enum AbciError {
     /// The request's representable consensus parameters differ from the canonical Etna values.
     #[error("genesis consensus parameters differ from the canonical Etna parameters")]
     GenesisConsensusParamsMismatch,
-    /// The genesis validators are not the origin fallback keys each at power 1.
+    /// The genesis validators are not the generation keys each at power 1.
     #[error("genesis validators are not the generation's initial validator set: {0}")]
     GenesisValidatorsMismatch(String),
     /// The EL has no canonical block at a height it must serve.
@@ -331,7 +331,7 @@ pub struct App<L: L1Source, E: Engine> {
     /// Process-local trust and session state, never serialized into AppState.
     trust: trust::TrustHandle,
     /// Last Unzen block independently derived by the complete driver from own finalized L1.
-    switch_origin: Option<crate::switch::SwitchOrigin>,
+    switch_genesis: Option<crate::switch::SwitchGenesis>,
     /// The pause of a ready session's latest-checkpoint reads after failed ones.
     follow_backoff: trust::FollowBackoff,
     /// Revokes shared authorization on worker destruction, including panic/cancellation.
@@ -353,7 +353,7 @@ impl From<crate::recovery::RecoveryError> for AbciError {
     fn from(error: crate::recovery::RecoveryError) -> Self {
         use crate::recovery::RecoveryError;
         match error {
-            RecoveryError::Unavailable(_) | RecoveryError::OriginNotHeld { .. } => {
+            RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. } => {
                 Self::Recovery(error)
             }
             _ => Self::SafetyHalt(error.to_string()),
@@ -382,9 +382,7 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
     use crate::recovery::RecoveryError;
     match error {
         AbciError::SafetyHalt(_) => ErrorClass::Contradiction,
-        AbciError::Recovery(
-            RecoveryError::Unavailable(_) | RecoveryError::OriginNotHeld { .. },
-        ) |
+        AbciError::Recovery(RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. }) |
         AbciError::Timeout { .. } |
         AbciError::ElBlockMissing(_) |
         AbciError::ExecutionInputMissing { .. } |
@@ -458,12 +456,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let state = store.load()?;
         if let Some(state) = &state {
             check_stored_state(state, &params)?;
-            if let Some(origin) = &state.recovery {
+            if let Some(recovery) = &state.recovery {
                 let evidence = store.load_recovery_bootstrap()?.ok_or_else(|| {
                     AbciError::StoredState("missing immutable recovery bootstrap".into())
                 })?;
                 let history = evidence.verify(&params)?;
-                if *origin != history.origin ||
+                if *recovery != history.recovery ||
                     state.genesis != history.genesis ||
                     (!state.has_generation_commit() &&
                         (state.anchor != history.anchor ||
@@ -500,7 +498,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             connections: ConnectionEpoch::default(),
             _trust_lifetime: trust::TrustLifetime(trust.clone()),
             trust,
-            switch_origin: None,
+            switch_genesis: None,
             follow_backoff: trust::FollowBackoff::default(),
         };
         app.publish_state_metrics();
@@ -511,8 +509,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ///
     /// It must come from complete derivation over finalized L1, never from a peer, an operator
     /// checkpoint or the EL's latest head.
-    pub fn with_switch_origin(mut self, origin: crate::switch::SwitchOrigin) -> Self {
-        self.switch_origin = Some(origin);
+    pub fn with_switch_genesis(mut self, genesis: crate::switch::SwitchGenesis) -> Self {
+        self.switch_genesis = Some(genesis);
         self
     }
 
@@ -746,7 +744,7 @@ impl Verdicts {
 /// Whether no Comet block has been committed in this generation.
 ///
 /// CometBFT re-sends `InitChain` while the app reports height 0, so it is idempotent here.
-fn at_generation_origin(state: &AppState) -> bool {
+fn at_generation_start(state: &AppState) -> bool {
     !state.has_generation_commit()
 }
 
@@ -778,18 +776,18 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
     match &state.recovery {
         None if state.generation != 0 => {
             return Err(AbciError::StoredState(
-                "nonzero generation requires an authenticated recovery origin".into(),
+                "nonzero generation requires an authenticated recovery start".into(),
             ))
         }
-        Some(origin)
-            if origin.generation == 0 ||
-                origin.generation != state.generation ||
-                origin.height > state.last_height ||
-                origin.l1_number < state.genesis.l1_0 ||
-                origin.max_anchor_age != state.max_anchor_age ||
-                !state.fallback_keys.contains_key(&origin.fallback_keys_hash) =>
+        Some(recovery)
+            if recovery.generation == 0 ||
+                recovery.generation != state.generation ||
+                recovery.height > state.last_height ||
+                recovery.l1_number < state.genesis.l1_0 ||
+                recovery.max_anchor_age != state.max_anchor_age ||
+                !state.fallback_keys.contains_key(&recovery.fallback_keys_hash) =>
         {
-            return Err(AbciError::StoredState("inconsistent recovery origin".into()));
+            return Err(AbciError::StoredState("inconsistent recovery start".into()));
         }
         _ => {}
     }
@@ -830,12 +828,12 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
         )));
     }
     if let Some(floor) = &state.execution_floor &&
-        !(state.origin_height() < floor.number && floor.number <= state.last_height)
+        !(state.start_height() < floor.number && floor.number <= state.last_height)
     {
         return Err(AbciError::StoredState(format!(
-            "execution floor {} is not above the origin {} and at or below the last height {}",
+            "execution floor {} is not above the start {} and at or below the last height {}",
             floor.number,
-            state.origin_height(),
+            state.start_height(),
             state.last_height
         )));
     }
@@ -960,7 +958,7 @@ mod classify_tests {
         vec![
             // Missing data: unavailable, not yet final, timed out or transient.
             (RecoveryError::Unavailable("history".into()).into(), MissingData),
-            (RecoveryError::OriginNotHeld { height: 6, el_hash: hash }.into(), MissingData),
+            (RecoveryError::StartNotHeld { height: 6, el_hash: hash }.into(), MissingData),
             // `init.rs` converts bootstrap evidence errors with `?` through this `From`.
             (
                 GenesisError::Recovery(RecoveryError::Unavailable("history".into())).into(),

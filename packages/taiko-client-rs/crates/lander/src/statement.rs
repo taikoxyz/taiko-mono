@@ -33,7 +33,7 @@ pub fn cut_hash(generation: u64, parent: U256, last: U256, leaves: &[B256]) -> B
 }
 
 /// Encode the seventeen static ABI words of the Inbox V1 statement. The parent words are the
-/// stored record of proof origin p: `snapshot` is the batch's, not the latest checkpoint's.
+/// stored record of parent p: `snapshot` is the batch's, not the latest checkpoint's.
 pub fn preimage(
     snapshot: &LandingSnapshot,
     input: &LandInput,

@@ -516,9 +516,9 @@ async fn stale_anchor_proposal_is_rejected() {
     assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
 }
 
-/// An Inbox upgrade may rewrite slot 282 after the start write; the origin record still rules.
+/// An Inbox upgrade may rewrite slot 282 after the start write; the generation record still rules.
 #[tokio::test]
-async fn anchor_freshness_uses_the_origin_records_max_anchor_age_not_slot_282() {
+async fn anchor_freshness_uses_the_generation_records_max_anchor_age_not_slot_282() {
     let slot_282 = 1_152;
     let fx = Fixture::build(GenesisSpec { slot_282: Some(slot_282), ..GenesisSpec::new(1) });
     assert_eq!(fx.max_anchor_age, 7_200);

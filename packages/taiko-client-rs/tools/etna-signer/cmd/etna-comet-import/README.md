@@ -137,7 +137,7 @@ It opens `state.db` read-only and prints one JSON line,
 `{"chain_id":"…","last_block_height":599}`; a generation's state after
 InitChain reports its `initial_height` − 1. `verify-export` reads the snapshot's
 stock `State` through `Store.Load()`, the state immediately after that height
-(at the origin, the state after InitChain), refuses a snapshot at another height
+(at the start, the state after InitChain), refuses a snapshot at another height
 or of another chain or predecessor and names both heights. It then compares the
 `Validators` and `NextValidators` sets member by member (key, power and
 priority, in canonical order) and their stored proposers in full, and exits 2 on

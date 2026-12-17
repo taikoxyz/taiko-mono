@@ -29,8 +29,8 @@ pub enum RecoveryCommandError {
     #[error(
         "recovery prerequisite missing: the EL does not serve the settled block {el_hash} at c = {height}; take the settled EL state at c as docs/governance-recovery.md describes, then run prepare again"
     )]
-    OriginNotHeld {
-        /// The recovery origin c.
+    StartNotHeld {
+        /// The recovery start c.
         height: u64,
         /// The retained landing's EL hash at c, authenticated on own finalized L1.
         el_hash: B256,
@@ -56,8 +56,8 @@ impl From<RecoveryError> for RecoveryCommandError {
     fn from(error: RecoveryError) -> Self {
         match error {
             RecoveryError::Unavailable(_) => Self::Missing("authenticated L1/EL recovery history"),
-            RecoveryError::OriginNotHeld { height, el_hash } => {
-                Self::OriginNotHeld { height, el_hash }
+            RecoveryError::StartNotHeld { height, el_hash } => {
+                Self::StartNotHeld { height, el_hash }
             }
             RecoveryError::Invalid(_) => Self::Invalid,
             RecoveryError::ConfigMismatch { .. } => Self::ConfigMismatch,

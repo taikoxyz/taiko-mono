@@ -159,7 +159,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         bft_secs: u64,
     ) -> Result<u64, Rejection> {
         let parent = &state.anchor;
-        if state.origin_height().checked_add(1) == Some(height) {
+        if state.start_height().checked_add(1) == Some(height) {
             return Ok(parent.number.max(finalized));
         }
         if finalized <= parent.number {
@@ -275,7 +275,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
         let params = &self.params;
         let witness =
-            if n != state.anchor.number || state.origin_height().checked_add(1) == Some(height) {
+            if n != state.anchor.number || state.start_height().checked_add(1) == Some(height) {
                 Some(self.anchor_witness(n).await?)
             } else {
                 None

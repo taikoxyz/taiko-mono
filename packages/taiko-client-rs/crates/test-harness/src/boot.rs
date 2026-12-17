@@ -169,9 +169,10 @@ pub(crate) async fn boot(
     let keys = validator_keys(n);
     let planter = Planter::new(l1.clone(), params.inbox);
     planter.install().await?;
-    let mut origin_keys: Vec<_> = keys[..spec.fallback_keys].iter().map(|k| k.pubkey()).collect();
-    origin_keys.sort();
-    let fallback_keys = FallbackKeys::new(origin_keys)?;
+    let mut generation_keys: Vec<_> =
+        keys[..spec.fallback_keys].iter().map(|k| k.pubkey()).collect();
+    generation_keys.sort();
+    let fallback_keys = FallbackKeys::new(generation_keys)?;
     let genesis =
         plant_genesis(&planter, &params, spec, &fallback_keys, (genesis_hash, genesis_state_root))
             .await?;

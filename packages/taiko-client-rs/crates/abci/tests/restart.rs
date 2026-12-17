@@ -26,7 +26,7 @@ async fn validator_set(
 async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyhow::Result<()> {
     let started = Instant::now();
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
-    // Well past the generation's first two blocks, which the origin record's list signs.
+    // Well past the generation's first two blocks, which the generation record's list signs.
     let h = 21;
     devnet.wait_for_height(0, (h + 5).max(26), Duration::from_secs(90)).await?;
 

@@ -1,5 +1,5 @@
-//! The complete Unzen driver's finalized origin handoff and the L2 SignalService proxy whose
-//! implementation slot authenticates the switch (SYNC-9-5a).
+//! The complete Unzen driver's finalized handoff of the last Unzen block and the L2 SignalService
+//! proxy whose implementation slot authenticates the switch (SYNC-9-5a).
 
 use alloy_primitives::{Address, B256, b256};
 
@@ -20,7 +20,7 @@ pub fn l2_signal_service_address(l2_chain_id: u64) -> Address {
 /// An in-process attestation, never peer or operator input: the producer must have closed
 /// proposals at the Etna cutoff and executed all of them first. ABCI still checks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SwitchOrigin {
+pub struct SwitchGenesis {
     /// Own finalized L1 block that established proposal closure.
     pub l1_number: u64,
     /// Canonical hash of that same finalized L1 observation.

@@ -1,7 +1,7 @@
 # taiko-client-rs
 
 The Rust Unzen derivation driver and consensus-side node of the Taiko Etna PoS chain, supporting fresh genesis and explicit
-L1-authenticated governance recovery from a retained local EL origin. Stock CometBFT orders and finalizes
+L1-authenticated governance recovery from a retained local EL block. Stock CometBFT orders and finalizes
 blocks; the `taiko-client abci` ABCI++ application builds and validates them and drives
 alethia-reth through the Engine API. The independent `taiko-client lander` publishes decided batches to L1.
 
@@ -114,7 +114,7 @@ damaged segment stops the node. Repair it by importing a checkpoint into a fresh
 ([checkpoint import](docs/checkpoint-import.md)); do not delete, truncate or edit these files by
 hand: without them trust stays closed and the node cannot serve the state at a height to
 `abci-import export`, whose package at s carries the state after s − 1. `abci-state.json` also holds
-the fallback key lists the node keeps by hash (the committed anchor's and a recovery origin's), the
+the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
 set that signed the head (`parent_signers`) and where the sets of the next two heights come from
 (`signers`). `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
 unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
@@ -131,7 +131,7 @@ anchor proves: an EL that lost blocks below it needs them from peers or a snapsh
 local bodies are gone. A fresh recovery or checkpoint import establishes a new boundary in a
 fresh app directory; keep older directories under the existing recovery retention policy.
 Missing or corrupt auxiliary bodies keep the request pending; missing state at the generation
-origin or import floor must be restored separately.
+start or import floor must be restored separately.
 
 The `app_hash` is spec CONS-3.1-8 and ENC-A-29b; a block whose app_hash commits another validator
 state stops this node's consensus without a process exit (spec SYNC-9-5c). CometBFT's refusal names
@@ -181,7 +181,7 @@ the upgraded node can confirm on replay:
 
 The ABCI app supports new networks with Etna start S = 0 and authenticated nonzero starts
 through [the restored Unzen driver handoff](docs/unzen-etna-handoff.md). The standalone lander
-lands batches ending at any height above S, starting from generation 0's origin fallback keys,
+lands batches ending at any height above S, starting from generation 0's generation keys,
 with first-landing switch checks. It retains the raw L2 SignalService and `EtnaStaking`
 implementation proofs at S for the proof backend.
 [Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
@@ -252,7 +252,7 @@ is also required in persisted state and checked again on restart. Fresh `InitCha
 the exact L1_0 genesis time, canonical representable CometBFT consensus parameters, and an EL
 header at the Etna start S whose hash and state root match the start hash and the start state
 root. Recovered `InitChain` independently
-verifies its authenticated c/R origin and generation genesis; see the
+verifies its authenticated c/R start and generation genesis; see the
 [recovery runbook](docs/governance-recovery.md).
 
 On a network that switched from Unzen (a nonzero Etna start S and a `[switch]` table, see the
@@ -294,8 +294,8 @@ for an s + 1 set whose cause a checkpoint import cannot know), the candidate's s
 hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0 candidate, 1
 fallback) and `abci_fallback_reason{set,reason}` (1 for the current reason, all 0 while the
 candidate signs) cover both sets; `abci_candidate_total_stake` (base units, 0 at a generation's
-origin and while `minTotalStake` is 2^256 − 1) and `abci_min_total_stake` (base units, 0 at a
-generation's origin) follow the `after` set. Alert when the fallback keys sign or the candidate's
+start and while `minTotalStake` is 2^256 − 1) and `abci_min_total_stake` (base units, 0 at a
+generation's start) follow the `after` set. Alert when the fallback keys sign or the candidate's
 total stake approaches `minTotalStake`. The staking contract refreshes the candidate at multiples
 of 128 and on each generation's first block. It retries a missed refresh on the next successful
 call. An exit in block X affects the first refresh F after X and can switch signers at F + 2.
@@ -305,7 +305,7 @@ leaves the previous height in storage and selects the fallback keys for H + 2.
 ### `lander`
 
 The permissionless lander collects native Comet blocks/certificates, derives the signing set of
-every height under the staking rules as nodes do (the origin fallback keys for a generation's
+every height under the staking rules as nodes do (the generation keys for a generation's
 first two blocks, the sets of p and p + 1 from its Comet node's archived `/validators` checked
 against header(p), and each later set from the verified `EtnaStaking` proof of the deciding
 block's post-state and its anchor's `minTotalStake` and fallback key list), checks every block's
@@ -395,7 +395,7 @@ own end became the checkpoint has landed, as when a send that timed out is mined
 settles at the same depth, counted from the first snapshot block of the current branch that
 shows it. The lander keeps
 no durable state: after a restart it rebuilds the next batch from L1. A landing
-still pending from before either lands first, which leaves a batch from the same origin valid (an
+still pending from before either lands first, which leaves a batch from the same parent valid (an
 overlapping landing), or is replaced at its nonce by the new one.
 
 A gas estimate that reverts stops the lander while the batch is still current; one whose
@@ -474,7 +474,7 @@ no command starts, stops or signals a process. Follow the
 environment of the new generation, the start order and full nodes. Recovery requires usable local
 EL state at c, the block of the retained landing; a node whose EL holds another block there, or
 none, takes the settled one first (runbook, "Take the settled EL state at c"). The new
-generation starts on the fallback keys its origin record names: `prepare` obtains that list by
+generation starts on the fallback keys its generation record names: `prepare` obtains that list by
 its hash from the own L1 at R, bounding each L1 read at 30 s rather than the whole fetch, and
 `status` lists those keys, R's `minTotalStake` and, with `--public-key`, whether this node's key
 is one of them. `abci-recover` imports no snapshots and retains the dummy-proof development
@@ -485,19 +485,19 @@ scope.
 Reads the Ethereum-final genesis record from L1 and writes the CometBFT `genesis.json`
 (48-byte `etna-` deployment-domain chain id, initial height 1, native validator set and the genesis
 witness in `app_state`). It never invents values; `InitChain` re-verifies everything. The genesis
-validators are the keys of the fallback key list whose hash generation 0's origin record holds,
+validators are the keys of the fallback key list whose hash generation 0's record holds,
 each at voting power 1, in ascending order: `abci-genesis` obtains that list at the initialization
 block by its hash (`getFallbackKeys()` there, or else the list's `FallbackKeysUpdated` log at or
-below it), and `InitChain` accepts the validators only when their list hashes to the origin
+below it), and `InitChain` accepts the validators only when their list hashes to the generation
 record's `fallbackKeysHash`. Genesis verification also checks the configuration hash in Inbox slot
 269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Each generation uses the
-`maxAnchorAge` in its origin record's fifth word. The start write or recovery copies that value
+`maxAnchorAge` in its generation record's fifth word. The start write or recovery copies that value
 from slot 282. It must be at least 1152 seconds. A later change to slot 282 takes effect at the
 next recovery.
 
 | Flag             | Description                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |
-| `--l1.http`      | L1 node serving the initialization block's state, or the origin key list's log |
+| `--l1.http`      | L1 node serving the initialization block's state, or the generation key list's log |
 | `--l2.chain-id`  | L2 chain id selecting the built-in chain parameters (no L2 node is contacted)  |
 | `--chain-config` | Optional TOML overriding the built-in chain parameters (devnet only)           |
 | `--out`          | Path of the `genesis.json` to write (default: standard output)                 |
@@ -513,7 +513,7 @@ candidate's total stake with `/signers` and the signing gauges above.
 The walkthrough assumes the Etna Inbox on L1 is initialized with a fallback key list that holds
 the validator's native secp256k1eth consensus key, and that its configuration hash matches the
 node's built-in parameters; `abci-genesis` and `InitChain` take the genesis validators from the
-list whose hash generation 0's origin record holds and refuse a genesis whose configuration hash
+list whose hash generation 0's record holds and refuse a genesis whose configuration hash
 differs.
 
 Stock CometBFT signs with one key, so a fallback key holder runs, for each fallback key, a
@@ -836,7 +836,7 @@ committing those values to the Inbox.
 - **Validators** also build proposals, so their L1 node must serve `eth_getProof` (EIP-1186) of
   the Inbox at its own `finalized` block, which a proposal proves when its anchor moves.
 - **Fallback key lists.** Every node, the lander, `abci-genesis`, `abci-recover prepare` and
-  checkpoint import obtain each fallback key list that an anchor or an origin record proves by
+  checkpoint import obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
   hash, which needs that block's state, and failing that the Inbox's `FallbackKeysUpdated` log
   indexed by that hash, scanned backward from the anchor block in `eth_getLogs` queries of at
@@ -849,14 +849,14 @@ committing those values to the Inbox.
   has a deadline of at least 30 s (`--l1.timeout` when longer), enough for one 10,000-block query,
   and the L1 HTTP transport allows it. A list the node cannot obtain is a liveness pause (spec
   RECOV-8-4), logged with its cause under the reason `fallback_keys_unavailable`. The app keeps the
-  committed anchor's list and a recovery origin's list in its state, and fetches a newer list when a
+  committed anchor's list and a recovery start's list in its state, and fetches a newer list when a
   proposal's anchor first proves its hash, so a decided block finds it at hand.
 - **Validators** (and `abci-genesis`) also read raw L1 headers with `debug_getRawHeader`, so
   enable the `debug` namespace on their L1 node (e.g. `--http.api eth,debug`). Without it the
   app re-encodes the header from `eth_getBlockByNumber`, which works only while it knows every
   header field (it knows those through Amsterdam): after a later L1 fork that adds one, proposals
   fail with an error naming the unknown fields until the namespace is enabled.
-- `abci-genesis` reads the initialization block and the origin fallback key list there; a node
+- `abci-genesis` reads the initialization block and the generation key list there; a node
   without that block's state gives the list from its `FallbackKeysUpdated` log instead.
 
 ### Restarts
@@ -881,7 +881,7 @@ committing those values to the Inbox.
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,
   starting at the last state alethia-reth holds, and compares alethia-reth's canonical hash at
   the committed head with its own (and, for an imported store, the block and state at
-  `execution_floor`). When a retained body, or alethia-reth's own state at the generation origin
+  `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
   or import floor, is unavailable, the app points alethia-reth at the head so that it can sync
   the blocks from its peers, names the height that lacks material in its log and as the trust
   reason on the private control socket, and retries without opening the socket. A
@@ -1006,7 +1006,7 @@ belong to the contract harness.
   tests cover competing progress and reverts, and the Raiko2 job, polling and SGX signature
   checks run against a stub service.
   The test-harness devnets plant a `minTotalStake` of 2^256 − 1, and the contract-backed fixtures
-  initialize the real Inbox with it, so their origin fallback keys sign every height unless a
+  initialize the real Inbox with it, so their generation keys sign every height unless a
   scenario lowers it. The staking scenarios do: they register bonds on the L2 `EtnaStaking`
   predeploy from the harness genesis's premint and cover the candidate taking over, the
   missed-signature penalties and the seat release with the owner's top-up that takes the seat

@@ -28,7 +28,7 @@ async fn el_header<E: Engine + ?Sized>(
     Ok(header)
 }
 
-/// Acquires and verifies the explicitly requested fixed recovery origin from the operator's L1.
+/// Acquires and verifies the explicitly requested fixed recovery start from the operator's L1.
 ///
 /// Discovery reads never authorize: exact proofs bind every fact, and all L1 headers are checked
 /// final and canonical. EL operations read headers only.
@@ -43,7 +43,7 @@ pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
 }
 
 /// [`authenticate_recovery`] through a read-only header reader instead of Engine access.
-/// A reader without the landing's block at c yields [`RecoveryError::OriginNotHeld`]
+/// A reader without the landing's block at c yields [`RecoveryError::StartNotHeld`]
 /// (RECOV-8.1-7).
 pub async fn authenticate_recovery_with_headers<L, F, Fut>(
     l1: &L,
@@ -59,10 +59,10 @@ where
     check_generation(generation)?;
     let finalized = l1.finalized_number().await?;
     let finalized_header = header_at(l1, finalized).await?;
-    let origin_slots = inbox::origin_slots(generation);
-    let c = l1.storage_at(params.inbox, origin_slots[0], finalized).await?;
+    let generation_slots = inbox::generation_slots(generation);
+    let c = l1.storage_at(params.inbox, generation_slots[0], finalized).await?;
     if c >= U256::from(LIMIT) {
-        return Err(invalid("discovered origin height exceeds uint48"));
+        return Err(invalid("discovered start height exceeds uint48"));
     }
     let c = c.to::<u64>();
     let finalized_inbox =
@@ -109,8 +109,8 @@ where
         el_header: Header { number: c, ..Header::default() },
         parent_headers: vec![],
     };
-    let origin = observation(&w.finalized_header, &w.finalized_inbox, &w, params)?;
-    let r = origin.record.l1_number;
+    let observed = observation(&w.finalized_header, &w.finalized_inbox, &w, params)?;
+    let r = observed.record.l1_number;
     if r > finalized {
         return Err(RecoveryError::Unavailable(format!("R {r} is not final at {finalized}")));
     }
@@ -120,8 +120,8 @@ where
     // Another block at c, or none, is the reader's own chain, not evidence against the landing.
     w.el_header = header(c)
         .await?
-        .filter(|header| header.hash_slow() == origin.landing.el_hash)
-        .ok_or(RecoveryError::OriginNotHeld { height: c, el_hash: origin.landing.el_hash })?;
+        .filter(|header| header.hash_slow() == observed.landing.el_hash)
+        .ok_or(RecoveryError::StartNotHeld { height: c, el_hash: observed.landing.el_hash })?;
     if c > 0 {
         let parent = header(c - 1)
             .await?
@@ -171,7 +171,7 @@ pub async fn check_recovery_canonicality<L: L1Source + ?Sized>(
     let current = observation(&header, &proof, w, params)?;
     let retained = observation(&w.recovery_header, &w.recovery_inbox, w, params)?;
     if current != retained {
-        return Err(invalid("current generation origin or landing changed"));
+        return Err(invalid("current generation start or landing changed"));
     }
     Ok(())
 }

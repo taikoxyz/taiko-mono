@@ -20,11 +20,11 @@ builds the same genesis (RECOV-8.4-7..9):
 - `initial_height = c+1` and `genesis_time = R.timestamp`;
 - InitChain returns `app_hash` = appHash of ELHash(c) and the genesis validator state
   (CONS-3.1-8), and the EL state must match c's authenticated hash and state root;
-- the validators are the keys of the fallback key list whose hash the new origin record holds,
+- the validators are the keys of the fallback key list whose hash the new generation record holds,
   each at power 1, obtained by that hash from the node's own L1. The record holds the hash in
-  the Inbox's slot 278 when `recover` executes, so these origin keys sign c+1 and c+2 whatever
+  the Inbox's slot 278 when `recover` executes, so these generation keys sign c+1 and c+2 whatever
   list the DAO sets later;
-- each block uses the `maxAnchorAge` that `recover` copied from Inbox slot 282 to the origin
+- each block uses the `maxAnchorAge` that `recover` copied from Inbox slot 282 to the generation
   record's fifth word (RECOV-8.4-3). The minimum is 1152 seconds. An upgrade that changes
   this limit must write slot 282 before it calls `recover` (START-10-16a).
 
@@ -42,7 +42,7 @@ makes, against its own L1 and EL.
 
 The Etna start is written once and never corrected (START-10-5c): a recovery at c = S starts
 from the start record itself, and every generation's witness must show the same start, hash and
-state root as the deployment proof at `L1_0`, and the same generation 0 origin record. Slot 282
+state root as the deployment proof at `L1_0`, and the same generation 0 generation record. Slot 282
 is not part of that comparison: an Inbox upgrade may have rewritten it since `L1_0`.
 
 ## The governance proposal
@@ -93,7 +93,7 @@ sequences:
   all of the following (RECOV-8-21). Keep the maximum if any check fails or lacks evidence.
 
   - No `forfeit` or `setMinStake` authorization remains outstanding.
-  - The latest `lastFullStoreHeight` strictly exceeds the generation's origin and the heights
+  - The latest `lastFullStoreHeight` strictly exceeds the generation's start and the heights
     of all forfeitures and seat releases by `setMinStake`. Check `SeatReleased` events in the
     update transaction. A store precedes transactions in its block. `snapshotHeight` alone
     can advance without a full store.
@@ -125,7 +125,7 @@ sequences:
   c's state holds, so it can be penalized or released after fewer further misses.
 
 - **At least 1/3 of the fallback key set is offline while it signs.** The DAO first replaces
-  the keys with `setFallbackKeys` and then calls `recover`. The new origin record holds the new
+  the keys with `setFallbackKeys` and then calls `recover`. The new generation record holds the new
   keys' hash, so the new keys sign c+1 and c+2 and every later block that the fallback key set
   signs.
 
@@ -135,12 +135,12 @@ their own, in sync with the chain and with its signer running, and no party hold
 them.
 
 `status` shows what the plan fixes ([step 3](#3-install-the-new-stores)): the
-`fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the origin record's
+`fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the generation record's
 `max_anchor_age`, the `min_total_stake` that the
 proof at R holds (`2^256 - 1` after the first sequence), and, with `--public-key`, whether this
-node's key is an origin key. The holder of an origin key runs its validator on the new
-generation, which needs more than 2/3 of the origin keys to sign c+1 and c+2. A validator whose
-key is not an origin key installs and starts the same way; it signs once its key is in a later
+node's key is a generation key. The holder of a generation key runs its validator on the new
+generation, which needs more than 2/3 of the generation keys to sign c+1 and c+2. A validator whose
+key is not a generation key installs and starts the same way; it signs once its key is in a later
 block's signing set.
 
 ## Before you start
@@ -182,11 +182,11 @@ taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http
 ```
 
 `prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R, the
-`fallbackKeysHash` and `maxAnchorAge` of the new origin record on
+`fallbackKeysHash` and `maxAnchorAge` of the new generation record on
 own finalized L1 (RECOV-8.2-4), obtains the list
 with that hash, checks the EL state at c, rechecks own finality and the current generation, and
 only then writes the plan with mode 0600. A newer generation on own L1 fails with `superseded`.
-The plan holds the deployment parameters, the canonical witness, the origin and the exact
+The plan holds the deployment parameters, the canonical witness, the recovery start and the exact
 genesis bytes; it holds no endpoint, path or credential.
 
 The list comes from `getFallbackKeys()` at R. When that call returns another list or fails, as
@@ -206,7 +206,7 @@ with the other operators (ACC §2.2): every honest node of the generation has th
 Check that `fallback_keys_hash` and `origin_keys` are the list the DAO's proposal left in slot
 278, `max_anchor_age` is the value slot 282 held when `recover`
 executed, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes
-the genesis or the origin, only `observed_checkpoint_height`.
+the genesis or the recovery start, only `observed_checkpoint_height`.
 
 ## 3. Install the new stores
 
@@ -239,7 +239,7 @@ taiko-client abci-recover status --plan /var/lib/taiko/recovery/plan-g1.json --h
 ```
 
 `--public-key` is this node's registered key, the `publicKey` that `etna-signer keygen` printed.
-This illustrative report uses c=6, R=100, two origin keys and a later authenticated checkpoint
+This illustrative report uses c=6, R=100, two generation keys and a later authenticated checkpoint
 at 12.
 
 ```json
@@ -375,9 +375,9 @@ Take the settled state at c in one of these ways:
   `etna-el-import chain-identity`), the L2 chain id, the EL runtime genesis JSON and a
   `--manifest` of authenticated headers through c with the EL finality fence. No `abci-recover`
   command writes that manifest. `abci-import import` at height c does: it authenticates, on your
-  own L1, a package that a node of the new generation exported at the generation's origin with
+  own L1, a package that a node of the new generation exported at the generation's start with
   its recovery bootstrap, and runs `etna-el-import` with those roots
-  ([checkpoint import](checkpoint-import.md)). It also installs the origin's Comet genesis and
+  ([checkpoint import](checkpoint-import.md)). It also installs the start's Comet genesis and
   recovery bootstrap, so the node starts from `ROOT/ready` instead of from
   `abci-recover install`.
 

@@ -417,14 +417,14 @@ async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-/// The floor must lie in (origin, committed head].
+/// The floor must lie in (start, committed head].
 #[test]
 fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
     let (state, _) = fx.imported_state(12, 12);
-    for number in [13, state.origin_height()] {
+    for number in [13, state.start_height()] {
         let mut bad = state.clone();
         bad.execution_floor = Some(ExecutionFloor { number, ..state.execution_floor.unwrap() });
         store.save(&bad).unwrap();
@@ -608,7 +608,7 @@ async fn status_query_reports_the_committed_head() {
             generation: 0,
             last_checkpoint_height: fx.genesis.genesis_height,
             anchor: fx.genesis.l1_0,
-            signers: Signers::origin(&fx.fallback_keys),
+            signers: Signers::start(&fx.fallback_keys),
             halt_reason: None,
             superseded: false,
             trust_phase: crate::app::trust::TrustPhase::Acquiring,
@@ -645,17 +645,17 @@ async fn status_reports_both_sets() {
     let other = fallback_list(&[2, 3, 4]);
     let mut app = anchored_on(&fx, dir.path(), &other).await;
     let min = U256::from(MIN_STAKE);
-    let origin = SignerStatus::origin(&fx.fallback_keys);
+    let start = SignerStatus::start(&fx.fallback_keys);
     let fallback = SignerStatus::fallback(&other, Unusable::StaleSnapshot, U256::ZERO, min);
     let candidate =
         |height, total: u64, size| SignerStatus::candidate(height, U256::from(total), min, size);
     let signers = |app: &App<MockL1, MockEngine>| app.status().expect("initialized").signers;
-    assert_eq!(signers(&app), Signers { next: origin, after: origin });
+    assert_eq!(signers(&app), Signers { next: start, after: start });
 
     // No snapshot planted: all words are zero.
     let h = next_height(&app);
     step(&mut app, None).await;
-    assert_eq!(signers(&app), Signers { next: origin, after: fallback });
+    assert_eq!(signers(&app), Signers { next: start, after: fallback });
 
     let members = [(test_key(11), 5), (test_key(12), 7), (test_key(13), 1), (test_key(14), 2)];
     step(&mut app, Some(snapshot(h + 1, 4_000, &members))).await;
@@ -714,7 +714,7 @@ async fn signers_query_round_trips() {
     assert_eq!(serde_json::to_vec(&signers).unwrap(), resp.value);
 }
 
-/// The status of `fx`'s origin fallback keys signing for `reason`.
+/// The status of `fx`'s generation keys signing for `reason`.
 fn falls_back(fx: &Fixture, reason: FallbackReason, total: U256, min: U256) -> SignerStatus {
     SignerStatus {
         source: SignerSource::Fallback,

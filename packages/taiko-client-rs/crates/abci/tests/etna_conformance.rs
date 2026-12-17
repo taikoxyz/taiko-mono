@@ -543,7 +543,7 @@ impl BlockCase {
         }
     }
 
-    /// The parent's signers in CometBFT order; empty on the origin, which has no LastCommit.
+    /// The parent's signers in CometBFT order; empty at the start, which has no LastCommit.
     fn parent_set(&self) -> Vec<ValEntry> {
         if self.parent_height == 0 {
             return Vec::new();
@@ -860,7 +860,7 @@ async fn miss_bitmap_client(input: &Value) -> Decision {
     case.parent_signers = members(&input["parentSigners"]);
     if input["firstBlock"] == true {
         if !case.parent_signers.is_empty() {
-            return Err("the origin has no signers".into());
+            return Err("the start has no signers".into());
         }
         (case.parent_height, case.height) = (0, 1);
     }

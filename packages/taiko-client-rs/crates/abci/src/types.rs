@@ -55,10 +55,10 @@ pub struct InboxFacts {
     pub min_total_stake: U256,
 }
 
+/// A generation's five-word generation record (slot 290).
+pub use etna_core::types::GenerationRecord;
 /// The Etna genesis record read from the Inbox (slots 269, 272–274).
 pub use etna_core::types::GenesisRecord;
-/// A generation's five-word origin record (slot 290).
-pub use etna_core::types::OriginRecord;
 
 /// The L1 anchor a block uses: the L1 header facts plus the Inbox facts proven at it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

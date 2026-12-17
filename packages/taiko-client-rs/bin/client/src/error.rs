@@ -20,7 +20,7 @@ pub enum CliError {
     /// Unzen derivation or synchronization failed before Engine ownership could be handed off.
     #[error(transparent)]
     Driver(#[from] driver::DriverError),
-    /// The selected switch deployment or fixed origin contradicts the local runtime inputs.
+    /// The selected switch deployment or fixed start contradicts the local runtime inputs.
     #[error("Etna handoff: {0}")]
     Handoff(String),
     /// Classified offline checkpoint failure. Only authenticated safety evidence exits two.

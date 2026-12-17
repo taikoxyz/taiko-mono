@@ -2,7 +2,7 @@
 
 use std::{fs::File, io::Write, path::PathBuf, time::Duration};
 
-use abci::{AbciMetrics, L1Source, RpcL1Source, SwitchOrigin, build_genesis, l1::layout::inbox};
+use abci::{AbciMetrics, L1Source, RpcL1Source, SwitchGenesis, build_genesis, l1::layout::inbox};
 use alloy_primitives::U256;
 use clap::Parser;
 use driver::{Driver, metrics::DriverMetrics};
@@ -77,7 +77,7 @@ impl EtnaHandoffSubCommand {
                 common.engine_control_dir.join("unzen-origin.json"),
             )
             .await?;
-        let origin = SwitchOrigin {
+        let switch_genesis = SwitchGenesis {
             l1_number: derived.finalized_l1_number,
             l1_hash: derived.finalized_l1_hash,
             height: derived.height,
@@ -85,7 +85,7 @@ impl EtnaHandoffSubCommand {
         };
         // run_until_etna returns only between completed batches, with no detached Engine writers.
         drop(driver);
-        info!(height = origin.height, hash = %origin.hash, "Unzen derivation drained; waiting for the finalized Etna start write");
+        info!(height = switch_genesis.height, hash = %switch_genesis.hash, "Unzen derivation drained; waiting for the finalized Etna start write");
         let l1 = RpcL1Source::new(connect_http_with_timeout(
             common.l1_http_endpoint.clone(),
             DEFAULT_HTTP_TIMEOUT,
@@ -114,18 +114,18 @@ impl EtnaHandoffSubCommand {
             tokio::time::sleep(Duration::from_secs(4)).await;
         };
         // The start hash is committed in app_hash, so read it from the verified document.
-        if genesis.initial_height != (origin.height + 1).to_string() ||
-            abci::genesis::verify_original_genesis(&genesis, &params)?.origin_hash() !=
-                origin.hash
+        if genesis.initial_height != (switch_genesis.height + 1).to_string() ||
+            abci::genesis::verify_original_genesis(&genesis, &params)?.start_hash() !=
+                switch_genesis.hash
         {
             return Err(CliError::Handoff(
                 "finalized Etna start differs from the driver-derived Unzen end".into(),
             ));
         }
         self.install_genesis(&genesis.to_json_pretty())?;
-        info!(height = origin.height + 1, path = %self.genesis_out.display(), "fixed Etna genesis ready; serving ABCI");
+        info!(height = switch_genesis.height + 1, path = %self.genesis_out.display(), "fixed Etna genesis ready; serving ABCI");
         AbciSubCommand { common_flags: common.clone(), abci_flags: self.abci_flags.clone() }
-            .serve_app(Some(origin))
+            .serve_app(Some(switch_genesis))
             .await
     }
 

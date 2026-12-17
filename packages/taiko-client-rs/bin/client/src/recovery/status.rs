@@ -14,19 +14,21 @@ pub struct RecoveryStatus {
     pub generation: u64,
     /// The generation's full Comet chain ID.
     pub chain_id: String,
-    /// Fixed retained L2 origin c.
-    pub origin_height: u64,
+    /// Fixed retained L2 start c.
+    #[serde(rename = "origin_height")]
+    pub start_height: u64,
     /// Fixed L1 recovery execution block R.
     pub recovery_l1_block: u64,
     /// Genesis time, R's timestamp.
     pub genesis_time: String,
     /// keccak256 of the exact genesis.json bytes; equal across honest operators.
     pub genesis_hash: B256,
-    /// The origin record's `fallbackKeysHash` (slot 278 at `recover`).
+    /// The generation record's `fallbackKeysHash` (slot 278 at `recover`).
     pub fallback_keys_hash: B256,
     /// The keys of that list, ascending: the genesis validators at power 1.
-    pub origin_keys: Vec<ConsensusKey>,
-    /// The origin record's `maxAnchorAge`, in seconds.
+    #[serde(rename = "origin_keys")]
+    pub generation_keys: Vec<ConsensusKey>,
+    /// The generation record's `maxAnchorAge`, in seconds.
     pub max_anchor_age: u64,
     /// `minTotalStake` (slot 279) in the proof at R, for display only.
     pub min_total_stake: U256,
@@ -34,8 +36,9 @@ pub struct RecoveryStatus {
     pub observed_checkpoint_height: u64,
     /// Whether the given home holds this plan's genesis.json; absent without a home.
     pub installed: Option<bool>,
-    /// Whether the given public key is one of [`Self::origin_keys`]; absent without a key.
-    pub local_key_is_origin_key: Option<bool>,
+    /// Whether the given public key is one of [`Self::generation_keys`]; absent without a key.
+    #[serde(rename = "local_key_is_origin_key")]
+    pub local_key_is_generation_key: Option<bool>,
 }
 
 /// Summarizes `plan` offline. A home holding another genesis is a mismatch, not "not installed".
@@ -60,8 +63,10 @@ pub fn status(
     let min_total_stake = word(&witness.recovery_inbox, inbox::MIN_TOTAL_STAKE)?;
     let doc: abci::GenesisDoc =
         serde_json::from_slice(&plan.genesis).map_err(|_| RecoveryCommandError::PlanMismatch)?;
-    // `validate` checked that the genesis validators are the list with the origin record's hash.
-    let origin_keys: Vec<_> = doc.validators.iter().map(|validator| validator.pub_key.0).collect();
+    // `validate` checked that the genesis validators are the list with the generation record's
+    // hash.
+    let generation_keys: Vec<_> =
+        doc.validators.iter().map(|validator| validator.pub_key.0).collect();
     let installed = home
         .map(|home| {
             let genesis = home.join("config/genesis.json");
@@ -77,16 +82,16 @@ pub fn status(
         })
         .transpose()?;
     Ok(RecoveryStatus {
-        generation: plan.origin.generation,
+        generation: plan.recovery.generation,
         chain_id: doc.chain_id,
-        origin_height: plan.origin.height,
-        recovery_l1_block: plan.origin.l1_number,
+        start_height: plan.recovery.height,
+        recovery_l1_block: plan.recovery.l1_number,
         genesis_time: doc.genesis_time,
         genesis_hash: keccak256(&plan.genesis),
-        fallback_keys_hash: plan.origin.fallback_keys_hash,
-        local_key_is_origin_key: local_key.map(|key| origin_keys.contains(&key)),
-        origin_keys,
-        max_anchor_age: plan.origin.max_anchor_age,
+        fallback_keys_hash: plan.recovery.fallback_keys_hash,
+        local_key_is_generation_key: local_key.map(|key| generation_keys.contains(&key)),
+        generation_keys,
+        max_anchor_age: plan.recovery.max_anchor_age,
         min_total_stake,
         observed_checkpoint_height,
         installed,
@@ -94,7 +99,7 @@ pub fn status(
 }
 
 impl std::fmt::Display for RecoveryStatus {
-    /// The text report, ending with the origin keys one per line.
+    /// The text report, ending with the generation keys one per line.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let installed = self.installed.map_or("unchecked", |yes| if yes { "yes" } else { "no" });
         writeln!(
@@ -102,29 +107,29 @@ impl std::fmt::Display for RecoveryStatus {
             "Recovery plan: generation {}, chain_id {}, c={}, R={}, genesis_hash {}, observed checkpoint {}, installed {installed}",
             self.generation,
             self.chain_id,
-            self.origin_height,
+            self.start_height,
             self.recovery_l1_block,
             self.genesis_hash,
             self.observed_checkpoint_height,
         )?;
-        writeln!(f, "Origin record: maxAnchorAge {} s", self.max_anchor_age)?;
+        writeln!(f, "Generation record: maxAnchorAge {} s", self.max_anchor_age)?;
         if self.min_total_stake == U256::MAX {
             writeln!(f, "minTotalStake at R: 2^256-1 (no candidate is usable)")?;
         } else {
             writeln!(f, "minTotalStake at R: {}", self.min_total_stake)?;
         }
-        let local = match self.local_key_is_origin_key {
+        let local = match self.local_key_is_generation_key {
             None => "local key unchecked",
-            Some(true) => "local key is an origin key",
-            Some(false) => "local key is not an origin key",
+            Some(true) => "local key is a generation key",
+            Some(false) => "local key is not a generation key",
         };
         write!(
             f,
-            "{} origin keys at power 1, fallback_keys_hash {}, {local}:",
-            self.origin_keys.len(),
+            "{} generation keys at power 1, fallback_keys_hash {}, {local}:",
+            self.generation_keys.len(),
             self.fallback_keys_hash,
         )?;
-        for key in &self.origin_keys {
+        for key in &self.generation_keys {
             write!(f, "\n  {key}")?;
         }
         Ok(())

@@ -10,14 +10,14 @@ use crate::{
     config::SwitchConfig,
     envelope::EtnaEnvelope,
     l1::{L1Error, layout::inbox},
-    switch::{SwitchOrigin, l2_signal_service_address},
+    switch::{SwitchGenesis, l2_signal_service_address},
     test_utils::{
         GenesisSpec, InboxStorage, L1Call, TestState, filler_accounts, inbox_account, l1_header,
     },
 };
 use alloy_primitives::{Address, B256, U256};
 
-/// A landed checkpoint height a few blocks above the origin.
+/// A landed checkpoint height a few blocks above the start.
 const LANDED: u64 = 6;
 
 /// Provides real proofs at the finalized snapshot; a committed `height` lands with the app's
@@ -526,8 +526,8 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
         last_checkpoint_hash: B256::ZERO,
         last_checkpoint_comet_hash: B256::ZERO,
         genesis: None,
-        origin_fallback_keys_hash: B256::ZERO,
-        origin_max_anchor_age: 0,
+        generation_keys_hash: B256::ZERO,
+        generation_max_anchor_age: 0,
         slot_282: 0,
         fallback_keys_hash: B256::ZERO,
         min_total_stake: U256::ZERO,
@@ -650,7 +650,7 @@ async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates
     assert_eq!(snapshot.eligible_height, Some(2 * LANDED + 1));
 }
 
-/// SYNC-9-10 10.g: before a generation's first commit the eligible height is origin + 1.
+/// SYNC-9-10 10.g: before a generation's first commit the eligible height is start + 1.
 #[tokio::test]
 async fn the_first_eligible_height_is_the_generation_initial_height() {
     let fx = Fixture::genesis(1);
@@ -928,7 +928,7 @@ async fn missing_staking_proof_keeps_trust_closed() {
         staking_implementation,
     });
     let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path()).with_switch_origin(SwitchOrigin {
+    let mut app = fx.app(dir.path()).with_switch_genesis(SwitchGenesis {
         l1_number: fx.witness.l1_header.number(),
         l1_hash: fx.witness.l1_header.hash(),
         height: S,

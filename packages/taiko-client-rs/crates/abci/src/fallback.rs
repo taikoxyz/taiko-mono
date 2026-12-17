@@ -1,4 +1,4 @@
-//! Fallback key lists by hash: anchors and origin records prove only a `fallbackKeysHash`;
+//! Fallback key lists by hash: anchors and generation records prove only a `fallbackKeysHash`;
 //! the list comes from the node's own L1 ([`fetch_fallback_keys`]) and must hash to it.
 
 use alloy_primitives::{Address, B256};

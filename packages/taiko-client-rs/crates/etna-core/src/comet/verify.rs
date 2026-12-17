@@ -201,21 +201,21 @@ pub fn block_parts(block: &RawBlock) -> Result<tendermint::block::parts::Header,
 }
 
 /// Checks the body against the header's commitments and returns its one transaction. The last
-/// commit must be empty at origin + 1 and present after it. A certificate signs only the
+/// commit must be empty at start + 1 and present after it. A certificate signs only the
 /// header, so landed blocks need this too. `app_hash` is not checked (PROOF-6.2-42).
-pub fn verify_body_at_origin<'a>(
+pub fn verify_body_at_start<'a>(
     pair: CertifiedBlockRef<'a>,
     expected_height: u64,
-    origin_height: u64,
+    start_height: u64,
 ) -> Result<&'a [u8], BftError> {
     let block = &pair.block;
     if block.header.height.value() != expected_height {
         return Err(BftError::Certificate("requested block height mismatch".into()));
     }
-    let first_height = origin_height
+    let first_height = start_height
         .checked_add(1)
         .filter(|height| *height <= expected_height)
-        .ok_or(BftError::Commitment("generation origin"))?;
+        .ok_or(BftError::Commitment("generation start"))?;
     if block.header.data_hash != Some(data_hash(&block.data)) {
         return Err(BftError::Commitment("data"));
     }
@@ -271,23 +271,23 @@ pub fn verify_body_at_origin<'a>(
     Ok(transaction)
 }
 
-/// [`verify_structure_at_origin`] with origin 0. Does not verify the certificate.
+/// [`verify_structure_at_start`] with start 0. Does not verify the certificate.
 pub fn verify_structure<'a>(
     pair: CertifiedBlockRef<'a>,
     previous: Option<CertifiedBlockRef<'_>>,
     expected_height: u64,
 ) -> Result<&'a [u8], BftError> {
-    verify_structure_at_origin(pair, previous, expected_height, 0)
+    verify_structure_at_start(pair, previous, expected_height, 0)
 }
 
-/// [`verify_body_at_origin`], plus the link to `previous`, which is absent only at origin + 1.
-pub fn verify_structure_at_origin<'a>(
+/// [`verify_body_at_start`], plus the link to `previous`, which is absent only at start + 1.
+pub fn verify_structure_at_start<'a>(
     pair: CertifiedBlockRef<'a>,
     previous: Option<CertifiedBlockRef<'_>>,
     expected_height: u64,
-    origin_height: u64,
+    start_height: u64,
 ) -> Result<&'a [u8], BftError> {
-    let envelope = verify_body_at_origin(pair, expected_height, origin_height)?;
+    let envelope = verify_body_at_start(pair, expected_height, start_height)?;
     match (&pair.block.last_commit, previous) {
         (None, None) => {}
         (Some(last), Some(previous)) if last.block_id == previous.commit.block_id => {}

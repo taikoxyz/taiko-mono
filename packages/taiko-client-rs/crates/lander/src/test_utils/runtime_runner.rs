@@ -229,7 +229,7 @@ impl LandingSource for MockL1 {
     async fn execution_header(&self, _: u64) -> Result<alloy_consensus::Header> {
         unreachable!()
     }
-    async fn origin_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
+    async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
         Ok(self.request.batch.parent_anchor.clone())
     }
     async fn starting_inbox_witness(

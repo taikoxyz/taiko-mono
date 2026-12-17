@@ -198,7 +198,7 @@ struct HostRequest<'a> {
     expected_statement_hash: B256,
 }
 
-/// Raiko2's `LandStatementInput`: the snapshot's origin p plus the batch's public inputs.
+/// Raiko2's `LandStatementInput`: the snapshot's parent p plus the batch's public inputs.
 #[derive(Serialize)]
 struct Statement<'a> {
     /// L1 chain id.
@@ -209,9 +209,9 @@ struct Statement<'a> {
     inbox: Address,
     /// Recovery generation.
     generation: U256,
-    /// EL hash of the origin p.
+    /// EL hash of the parent p.
     parent_hash: B256,
-    /// Comet hash of the origin p.
+    /// Comet hash of the parent p.
     parent_comet_hash: B256,
     /// Deployment configuration hash.
     config_hash: B256,
@@ -228,7 +228,7 @@ struct Statement<'a> {
 /// `LandInput` in Raiko2's field names.
 #[derive(Serialize)]
 struct Input {
-    /// Origin height p.
+    /// Parent height p.
     parent_height: U256,
     /// Terminal height h.
     last_height: U256,

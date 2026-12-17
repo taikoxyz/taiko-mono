@@ -126,8 +126,8 @@ async fn checkpoint_import_across_a_candidate_and_fallback_switch() -> Result<()
 /// s = o (DATA-5.4-1).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_import_fixed_origin_runs_original_stock_init_chain() -> Result<()> {
-    scenario(Scenario::FixedOrigin).await
+async fn checkpoint_import_fixed_start_runs_original_stock_init_chain() -> Result<()> {
+    scenario(Scenario::FixedStart).await
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,7 +135,7 @@ enum Scenario {
     Latest,
     Older,
     AcrossSwitch,
-    FixedOrigin,
+    FixedStart,
 }
 
 async fn scenario(kind: Scenario) -> Result<()> {
@@ -147,7 +147,7 @@ async fn scenario(kind: Scenario) -> Result<()> {
         Scenario::Older => (6, 64),
         // Land after the store at 128, then let back-pressure advance the anchor.
         Scenario::AcrossSwitch => (4, 160),
-        Scenario::FixedOrigin => (1, 120),
+        Scenario::FixedStart => (1, 120),
     };
     let f = ContractFixture::deploy_config(count, unsettled).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
@@ -167,7 +167,7 @@ async fn scenario(kind: Scenario) -> Result<()> {
         Scenario::Latest => latest(&f, &mut c, &commands).await,
         Scenario::Older => older(&f, &mut c, &commands).await,
         Scenario::AcrossSwitch => across_switch(&f, &mut c, &commands).await,
-        Scenario::FixedOrigin => fixed_origin(&f, &c, &commands).await,
+        Scenario::FixedStart => fixed_start(&f, &c, &commands).await,
     };
     if result.is_err() {
         commands.diagnostics();
@@ -393,7 +393,7 @@ async fn across_switch(
 }
 
 /// s = o (DATA-5.4-1): no app state is installed, and InitChain starts from the original genesis.
-async fn fixed_origin(
+async fn fixed_start(
     f: &ContractFixture,
     c: &ContractConsensus,
     commands: &Commands,
@@ -782,7 +782,7 @@ struct Follow {
     s: u64,
     target: u64,
     generation: u64,
-    /// The app's execution floor: `None` at a generation origin, whose state InitChain builds.
+    /// The app's execution floor: `None` at a generation start, whose state InitChain builds.
     floor: Option<u64>,
     /// Restart the EL and the app once after the handover.
     restart: bool,
@@ -1040,7 +1040,7 @@ pub fn enable_recovery_archive(commands: &mut Commands) -> Result<()> {
     Ok(())
 }
 
-/// Import a generation-one full node at the recovery origin s = 6 (DATA-5.4-1, RECOV-8.4) and at
+/// Import a generation-one full node at the recovery start s = 6 (DATA-5.4-1, RECOV-8.4) and at
 /// `landed`, the height after the `stock` snapshot.
 pub async fn recovered(
     f: &ContractFixture,
@@ -1105,7 +1105,7 @@ pub async fn recovered(
             ensure!(
                 !app.join(abci::store::STATE_FILE).exists() &&
                     app.join("recovery-bootstrap.json").is_file(),
-                "the recovery origin installs only the bootstrap"
+                "the recovery start installs only the bootstrap"
             );
             None
         } else {
@@ -1115,7 +1115,7 @@ pub async fn recovered(
             );
             let installed: abci::store::AppState =
                 serde_json::from_slice(&fs::read(app.join(abci::store::STATE_FILE))?)?;
-            ensure!(installed.origin_height() == 6 && installed.last_height == s);
+            ensure!(installed.start_height() == 6 && installed.last_height == s);
             Some(s)
         };
         let run = Follow { s, target, generation: 1, floor, restart: false };

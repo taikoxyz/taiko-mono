@@ -1,6 +1,6 @@
 //! Pure cryptographic recovery evidence verification; canonicality is checked by the caller.
 
-use super::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryOrigin, RecoveryWitness};
+use super::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryStart, RecoveryWitness};
 use crate::{
     AccountWitness, ChainParams, GenesisError,
     genesis::{GenesisContext, verify_deployment_context},
@@ -11,16 +11,16 @@ use crate::{
     },
 };
 use alloy_primitives::{B256, U256};
-use etna_core::types::OriginRecord;
+use etna_core::types::GenerationRecord;
 
-/// Strict upper bound of every protocol origin field and packed generation.
+/// Strict upper bound of every generation record field and packed generation.
 pub(super) const LIMIT: u64 = 1 << 48;
 
-/// Authenticated origin/landing words at one L1 root.
+/// Authenticated generation record and landing words at one L1 root.
 #[derive(PartialEq, Eq)]
 pub(super) struct Observation {
-    /// The generation's fixed origin record.
-    pub(super) record: OriginRecord,
+    /// The generation's fixed generation record.
+    pub(super) record: GenerationRecord,
     /// The full retained landing must agree at R and at the finalized observation.
     pub(super) landing: inbox::LandingRecord,
 }
@@ -79,15 +79,16 @@ pub(super) fn observation(
         }
     }
     let start = word_u48(word(&storage, inbox::slot(inbox::GENESIS_PACKED)), 0);
-    let record =
-        inbox::decode_origin_record(inbox::origin_slots(w.generation).map(|s| word(&storage, s)))
-            .ok_or_else(|| invalid("origin exceeds uint48"))?;
+    let record = inbox::decode_generation_record(
+        inbox::generation_slots(w.generation).map(|s| word(&storage, s)),
+    )
+    .ok_or_else(|| invalid("generation record exceeds uint48"))?;
     let rules = word(&storage, inbox::slot(inbox::RULES_SCHEDULE));
     if rules >> inbox::RulesSchedule::RESERVED_BIT != U256::ZERO {
         return Err(invalid("reserved rules schedule bits"));
     }
     if header.number() == record.l1_number {
-        // R's origin is meaningful only under a ruleset this binary supports.
+        // The record at R is meaningful only under a ruleset this binary supports.
         crate::rules::check_supported_rules(rules, record.l1_timestamp)
             .map_err(|e| RecoveryError::Unavailable(e.to_string()))?;
     }
@@ -99,7 +100,7 @@ pub(super) fn observation(
         record.start_height != c ||
         record.start_height < start
     {
-        return Err(invalid("missing or inconsistent fixed origin"));
+        return Err(invalid("missing or inconsistent fixed start"));
     }
     if record.max_anchor_age < crate::MIN_MAX_ANCHOR_AGE {
         return Err(invalid(crate::l1::WitnessError::InvalidMaxAnchorAge(record.max_anchor_age)));
@@ -117,7 +118,7 @@ pub(super) fn observation(
     if checkpoint == U256::from(c) &&
         B256::from(word(&storage, inbox::slot(inbox::LAST_CHECKPOINT_HASH))) != landing.el_hash
     {
-        return Err(invalid("current checkpoint contradicts retained origin landing"));
+        return Err(invalid("current checkpoint contradicts retained start landing"));
     }
     Ok(Observation { record, landing })
 }
@@ -134,22 +135,22 @@ fn word(storage: &VerifiedStorage, slot: B256) -> U256 {
 pub fn verify_recovery_witness(
     w: &RecoveryWitness,
     params: &ChainParams,
-) -> Result<RecoveryOrigin, RecoveryError> {
-    verify_recovery(w, params).map(|verified| verified.origin)
+) -> Result<RecoveryStart, RecoveryError> {
+    verify_recovery(w, params).map(|verified| verified.recovery)
 }
 
-/// Authenticate the recovery origin and the immutable deployment genesis from the same proofs.
+/// Authenticate the recovery start and the immutable deployment genesis from the same proofs.
 pub fn verify_recovery_deployment(
     w: &RecoveryWitness,
     params: &ChainParams,
-) -> Result<(RecoveryOrigin, crate::GenesisRecord), RecoveryError> {
-    verify_recovery(w, params).map(|v| (v.origin, v.context.genesis))
+) -> Result<(RecoveryStart, crate::GenesisRecord), RecoveryError> {
+    verify_recovery(w, params).map(|v| (v.recovery, v.context.genesis))
 }
 
 /// What one [`verify_recovery`] authenticates.
 pub(crate) struct VerifiedRecovery {
-    /// The fixed recovery origin, as [`verify_recovery_witness`] returns it.
-    pub(crate) origin: RecoveryOrigin,
+    /// The fixed recovery start, as [`verify_recovery_witness`] returns it.
+    pub(crate) recovery: RecoveryStart,
     /// The immutable deployment context proven at `L1_0`, checked once.
     pub(crate) context: GenesisContext,
     /// The generation that originally created the retained landing at c.
@@ -173,23 +174,23 @@ pub(crate) fn verify_recovery(
             }
             other => invalid(other),
         })?;
-    let final_origin = observation(&w.finalized_header, &w.finalized_inbox, w, params)?;
-    let origin = observation(&w.recovery_header, &w.recovery_inbox, w, params)?;
-    if origin != final_origin ||
-        origin.record.l1_number != w.recovery_header.number() ||
-        origin.record.l1_timestamp != w.recovery_header.timestamp() ||
-        origin.record.l1_number > w.finalized_header.number()
+    let final_observed = observation(&w.finalized_header, &w.finalized_inbox, w, params)?;
+    let observed = observation(&w.recovery_header, &w.recovery_inbox, w, params)?;
+    if observed != final_observed ||
+        observed.record.l1_number != w.recovery_header.number() ||
+        observed.record.l1_timestamp != w.recovery_header.timestamp() ||
+        observed.record.l1_number > w.finalized_header.number()
     {
-        return Err(invalid("fixed origin does not bind R and finalized observation"));
+        return Err(invalid("fixed start does not bind R and finalized observation"));
     }
-    if w.el_header.hash_slow() != origin.landing.el_hash ||
-        (origin.record.start_height == context.genesis.genesis_height &&
-            (origin.landing.el_hash != context.genesis.genesis_hash ||
+    if w.el_header.hash_slow() != observed.landing.el_hash ||
+        (observed.record.start_height == context.genesis.genesis_height &&
+            (observed.landing.el_hash != context.genesis.genesis_hash ||
                 w.el_header.state_root != context.genesis.genesis_state_root))
     {
-        return Err(invalid("EL origin header does not match retained landing"));
+        return Err(invalid("EL start header does not match retained landing"));
     }
-    match (origin.record.start_height, w.parent_headers.as_slice()) {
+    match (observed.record.start_height, w.parent_headers.as_slice()) {
         (0, []) => {}
         (height, [parent])
             if height > 0 &&
@@ -199,18 +200,18 @@ pub(crate) fn verify_recovery(
         _ => return Err(invalid("missing or inconsistent EL parent header")),
     }
     Ok(VerifiedRecovery {
-        origin: RecoveryOrigin {
+        recovery: RecoveryStart {
             generation: w.generation,
-            height: origin.record.start_height,
-            l1_number: origin.record.l1_number,
-            l1_timestamp: origin.record.l1_timestamp,
-            el_hash: origin.landing.el_hash,
+            height: observed.record.start_height,
+            l1_number: observed.record.l1_number,
+            l1_timestamp: observed.record.l1_timestamp,
+            el_hash: observed.landing.el_hash,
             state_root: w.el_header.state_root,
-            comet_hash: origin.landing.comet_hash,
-            fallback_keys_hash: origin.record.fallback_keys_hash,
-            max_anchor_age: origin.record.max_anchor_age,
+            comet_hash: observed.landing.comet_hash,
+            fallback_keys_hash: observed.record.fallback_keys_hash,
+            max_anchor_age: observed.record.max_anchor_age,
         },
         context,
-        landing_generation: origin.landing.generation,
+        landing_generation: observed.landing.generation,
     })
 }

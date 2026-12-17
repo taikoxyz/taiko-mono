@@ -28,7 +28,7 @@ pub mod params;
 pub mod staking;
 #[cfg(test)]
 mod test_utils;
-/// Canonical genesis and generation origin records.
+/// Canonical genesis and generation records.
 pub mod types;
 /// Stock native validator protobuf and commitments.
 pub mod validator;

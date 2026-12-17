@@ -15,7 +15,7 @@ pub(crate) struct GenesisContext {
     pub(crate) genesis: GenesisRecord,
     /// The L1 initialization header and its proven Inbox facts.
     pub(crate) anchor: AnchorState,
-    /// Generation 0's origin `fallbackKeysHash`; its list signs S + 1 and S + 2.
+    /// The `fallbackKeysHash` of generation 0's record; its list signs S + 1 and S + 2.
     pub(crate) fallback_keys_hash: B256,
     /// Generation 0's maximum anchor age in seconds.
     pub(crate) max_anchor_age: u64,
@@ -49,15 +49,18 @@ pub(crate) fn verify_deployment_context(
     inbox: &AccountWitness,
     params: &ChainParams,
 ) -> Result<GenesisContext, GenesisError> {
-    let (genesis, facts, origin) = verify_genesis_inbox(header.state_root(), inbox, params.inbox)?;
+    let (genesis, facts, generation_record) =
+        verify_genesis_inbox(header.state_root(), inbox, params.inbox)?;
     if header.number() != genesis.l1_0 {
         return Err(GenesisError::InitializationMismatch {
             l1_0: header.number(),
             proven: genesis.l1_0,
         });
     }
-    if origin.l1_timestamp != header.timestamp() {
-        return Err(GenesisError::Witness(Box::new(crate::l1::WitnessError::InvalidOrigin)));
+    if generation_record.l1_timestamp != header.timestamp() {
+        return Err(GenesisError::Witness(Box::new(
+            crate::l1::WitnessError::InvalidGenerationRecord,
+        )));
     }
     let local = params.config_hash();
     if local != genesis.config_hash {
@@ -66,7 +69,7 @@ pub(crate) fn verify_deployment_context(
     Ok(GenesisContext {
         genesis,
         anchor: anchor_state(header, facts),
-        fallback_keys_hash: origin.fallback_keys_hash,
-        max_anchor_age: origin.max_anchor_age,
+        fallback_keys_hash: generation_record.fallback_keys_hash,
+        max_anchor_age: generation_record.max_anchor_age,
     })
 }

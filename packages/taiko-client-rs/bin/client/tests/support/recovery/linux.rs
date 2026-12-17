@@ -159,7 +159,7 @@ impl LinuxRuntime {
             .find_map(|line| serde_json::from_str(line).ok())
             .context("Linux status report")?;
         ensure!(
-            report["installed"] == true && report["origin_height"] == commands.origin,
+            report["installed"] == true && report["origin_height"] == commands.start_height,
             "{report}"
         );
         // The runbook's signer step (RECOV-8.2-1/8.2-5).

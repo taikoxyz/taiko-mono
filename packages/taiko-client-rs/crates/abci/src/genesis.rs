@@ -2,7 +2,7 @@
 //! `abci-genesis` builder that reads it from L1.
 //!
 //! `InitChain` re-verifies every fact of the witness against the node's own L1; nothing in it is
-//! trusted. The genesis validators are the origin fallback keys, each at power 1.
+//! trusted. The genesis validators are the generation keys, each at power 1.
 
 use alloy_primitives::{B256, Bytes};
 use alloy_rlp::{Decodable, RlpDecodable, RlpEncodable};
@@ -146,18 +146,19 @@ pub enum GenesisError {
     /// The initial set is not a validator set CometBFT accepts.
     #[error("the genesis validators are not a CometBFT validator set: {0}")]
     ValidatorSet(#[from] ValStateError),
-    /// A fallback key list does not hash to its origin record's `fallbackKeysHash`.
-    #[error("fallback key list hashes to {got}, the origin record holds {expected}")]
+    /// A fallback key list does not hash to its generation record's `fallbackKeysHash`.
+    #[error("fallback key list hashes to {got}, the generation record holds {expected}")]
     FallbackKeysMismatch {
         /// The supplied list's hash.
         got: B256,
-        /// The origin record's `fallbackKeysHash`.
+        /// The generation record's `fallbackKeysHash`.
         expected: B256,
     },
-    /// The own L1 gave no fallback key list with generation zero's origin hash.
-    #[error("the origin fallback key list {hash} is unavailable: {reason}")]
+    /// The own L1 gave no fallback key list with the fallback keys hash of generation zero's
+    /// record.
+    #[error("the generation key list {hash} is unavailable: {reason}")]
     FallbackKeysUnavailable {
-        /// The origin record's `fallbackKeysHash`.
+        /// The generation record's `fallbackKeysHash`.
         hash: B256,
         /// What the own L1 answered.
         reason: String,

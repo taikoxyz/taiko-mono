@@ -34,7 +34,7 @@ async fn replica(
     app
 }
 
-/// InitChain starts the replica from the origin fallback keys at the origin and persists it.
+/// InitChain starts the replica from the generation keys at the start and persists it.
 #[tokio::test]
 async fn init_chain_sets_the_genesis_validator_state() {
     let fx = Fixture::genesis(3);
@@ -138,7 +138,7 @@ async fn val_state_survives_restart_and_snapshots_are_immutable() {
     for (height, state) in (0..).zip(&states) {
         assert_eq!(app.store.load_val_state(height).unwrap(), Record::Valid(state.clone()));
     }
-    assert_eq!(app.store.val_states().heights().unwrap(), [0], "only the origin's snapshot");
+    assert_eq!(app.store.val_states().heights().unwrap(), [0], "only the start's snapshot");
     let recorded = Record::Valid(committed.val_state.clone());
 
     let engine = app.engine().reopen();
@@ -219,13 +219,13 @@ impl Written {
     /// checkpoint s, updates above it, Comet IDs and blocks from s on; s − 1 onward recomputes.
     fn assert_retained(&self, app: &App<MockL1, MockEngine>) {
         let state = app.state().unwrap();
-        let (last, checkpoint, origin) =
-            (state.last_height, state.comet_history_floor(), state.origin_height());
+        let (last, checkpoint, start) =
+            (state.last_height, state.comet_history_floor(), state.start_height());
         let snapshots = self
             .states
             .keys()
             .copied()
-            .filter(|&height| height == origin || height % SEGMENT_HEIGHTS == 0)
+            .filter(|&height| height == start || height % SEGMENT_HEIGHTS == 0)
             .collect::<Vec<_>>();
         let base = snapshots.iter().copied().filter(|&height| height < checkpoint).max();
         let at = format!("head {last}, checkpoint {checkpoint}, base {base:?}");
@@ -238,14 +238,14 @@ impl Written {
             expected.collect::<Vec<_>>(),
             "{at}"
         );
-        for height in origin + 1..=last {
+        for height in start + 1..=last {
             let comet = app.store.load_comet_hash(height).unwrap();
             assert_eq!(comet.is_some(), kept(height, checkpoint), "Comet ID {height} at {at}");
             let block = app.store.load_execution_block(height).unwrap();
             let held = matches!(block, Record::Valid(_));
             assert_eq!(held, kept(height, checkpoint), "execution block {height} at {at}");
         }
-        for height in checkpoint.saturating_sub(1).max(origin)..=last {
+        for height in checkpoint.saturating_sub(1).max(start)..=last {
             let expected = Record::Valid(self.states[&height].clone());
             assert_eq!(app.store.load_val_state(height).unwrap(), expected, "{height} at {at}");
         }
@@ -258,15 +258,15 @@ impl Written {
 /// records [`Written::assert_retained`] names, on a replaying node and on the proposer.
 #[tokio::test]
 async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
-    let origin = SEGMENT_HEIGHTS - 8;
-    let fx = short_limit_at(origin);
+    let start = SEGMENT_HEIGHTS - 8;
+    let fx = short_limit_at(start);
     let source_dir = tempfile::tempdir().unwrap();
     let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
     let dir = tempfile::tempdir().unwrap();
     let mut app = replica(&fx, &source, dir.path()).await;
 
     let mut written = Written::default();
-    written.states.insert(origin, app.state().unwrap().val_state.clone());
+    written.states.insert(start, app.state().unwrap().val_state.clone());
     written.assert_retained(&app);
     for (req, response) in &decided {
         finalize(&mut app, req.clone()).await.unwrap();
@@ -277,7 +277,7 @@ async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
         written.updates.insert(height, updates_of(response));
         written.assert_retained(&app);
     }
-    let heights = (origin..=origin + RUN_HEIGHTS).collect::<Vec<_>>();
+    let heights = (start..=start + RUN_HEIGHTS).collect::<Vec<_>>();
     assert_eq!(written.states.keys().copied().collect::<Vec<_>>(), heights);
     assert_eq!(written.updates.keys().copied().collect::<Vec<_>>(), heights[1..]);
     for (height, updates) in &written.updates {
@@ -285,7 +285,7 @@ async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
     }
     let state = app.state().unwrap();
     assert!(state.comet_history_floor() > SEGMENT_HEIGHTS, "the checkpoint passes a snapshot");
-    assert_eq!(app.store.val_states().heights().unwrap(), [SEGMENT_HEIGHTS], "the origin's goes");
+    assert_eq!(app.store.val_states().heights().unwrap(), [SEGMENT_HEIGHTS], "the start's goes");
     written.assert_retained(&source);
 }
 
@@ -336,7 +336,7 @@ async fn replayed_commit_rewrites_identical_update_records() {
     }
 }
 
-/// `/val_state/<height>` serves every height from s − 1 (or the origin) to the head, and
+/// `/val_state/<height>` serves every height from s − 1 (or the start) to the head, and
 /// refuses lower, higher and malformed heights even when the store could answer.
 #[tokio::test]
 async fn val_state_query_serves_any_retained_height() {
@@ -385,7 +385,7 @@ async fn val_state_query_serves_any_retained_height() {
     }
     let rejected = [
         format!("/val_state/{below}"),      // below s − 1, still recomputable
-        "/val_state/0".to_string(),         // the origin, below s − 1
+        "/val_state/0".to_string(),         // the start, below s − 1
         format!("/val_state/{}", HEAD + 1), // above the head, a valid snapshot planted
         "/val_state/".to_string(),
         "/val_state/x".to_string(),
@@ -501,7 +501,7 @@ async fn val_state_query_recomputes_between_snapshots_and_waits_without_their_in
     let state = app.state().unwrap();
     assert_eq!(state.last_height, head);
     assert!(state.comet_history_floor() - 1 < lost, "the height is retained");
-    assert_eq!(app.store.val_states().heights().unwrap(), [0], "the origin is the only snapshot");
+    assert_eq!(app.store.val_states().heights().unwrap(), [0], "the start is the only snapshot");
     let Record::Valid(at_lost) = app.store.load_val_state(lost).unwrap() else {
         panic!("the height recomputes")
     };

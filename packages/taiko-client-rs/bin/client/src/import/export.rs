@@ -41,7 +41,7 @@ pub struct Request {
     #[arg(long)]
     pub out: PathBuf,
     /// Offline stock Comet data directory containing state.db at s - 1. Required beyond the
-    /// fixed origin (DATA-5.4-8).
+    /// fixed start (DATA-5.4-8).
     #[arg(long)]
     pub comet_state_dir: Option<PathBuf>,
     /// Stock Comet helper used to compare the independent state snapshot before publication.
@@ -99,8 +99,8 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
         serde_json::from_slice(&read(&request.comet_genesis, 16 << 20)?)
             .map_err(|_| bad("invalid --comet-genesis"))?;
     let fixed = lander::checkpoint_import::select_export(&genesis, height, &params, &l1).await?;
-    let origin = fixed.origin_height();
-    let stock = if height > origin {
+    let start_height = fixed.start_height();
+    let stock = if height > start_height {
         Some(request.comet_state_dir.as_deref().ok_or_else(|| {
             unavailable("--comet-state-dir must supply an exact stock state snapshot at s - 1")
         })?)
@@ -119,13 +119,13 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
     let mut terminal_header = None;
     let mut terminal_el = None;
     let mut latest_witness = None;
-    if height > origin {
+    if height > start_height {
         // The window reaches the latest anchor witness at or below s and every height still
         // within an evidence age limit at s.
         let mut terminal_time = None;
         let mut cached = None;
         loop {
-            if w == origin {
+            if w == start_height {
                 break
             }
             if latest_witness.is_some() && height - w > abci::genesis::EVIDENCE_MAX_AGE_NUM_BLOCKS {
@@ -189,13 +189,13 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
     drop(spool);
     frames.sync_all().map_err(io)?;
     let mut prefix = Vec::new();
-    let start = w.min(header_floor(origin, height, params.unsettled_limit));
+    let start = w.min(header_floor(start_height, height, params.unsettled_limit));
     for n in start..=w {
         prefix.push(header(&el, n).await?)
     }
 
-    let preimage = preimage(&comet, height, origin, archived).await?;
-    let (staking_witness, fallback_keys) = if height > origin {
+    let preimage = preimage(&comet, height, start_height, archived).await?;
+    let (staking_witness, fallback_keys) = if height > start_height {
         let el_hash = terminal_el.ok_or_else(|| unavailable("missing terminal block"))?;
         let witness = latest_witness.ok_or_else(|| bad("window carries no anchor witness"))?;
         let (staking, keys) = decision_inputs(&el, &l1, &params, el_hash, &witness).await?;
@@ -214,7 +214,7 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
         schema: IMPORT_SCHEMA,
         genesis,
         checkpoint_height: height,
-        origin_header: None,
+        start_header: None,
         recovery_bootstrap,
         boundary_header: boundary,
         validator_state: preimage.into(),
@@ -312,14 +312,14 @@ async fn decision_inputs<L: abci::L1Source + ?Sized>(
 }
 
 /// The validator-state preimage after `height - 1` (DATA-5.4-3/8), from `archived` or the app's
-/// `/val_state` query; none at the fixed origin (DATA-5.4-1). Unauthenticated until verified.
+/// `/val_state` query; none at the fixed start (DATA-5.4-1). Unauthenticated until verified.
 async fn preimage(
     comet: &impl CometSource,
     height: u64,
-    origin: u64,
+    start_height: u64,
     archived: Option<&Path>,
 ) -> R<Vec<u8>> {
-    if height == origin {
+    if height == start_height {
         if archived.is_some() {
             return Err(bad("fixed genesis takes no validator-state preimage"))
         }

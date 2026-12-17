@@ -125,13 +125,13 @@ async fn gauges_follow_a_mode_switch() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let origin = &["generation_origin"];
-    assert_eq!(signing_gauges(), gauges((1, 1), origin, origin, 0, 0), "nothing decided yet");
+    let start = &["generation_origin"];
+    assert_eq!(signing_gauges(), gauges((1, 1), start, start, 0, 0), "nothing decided yet");
 
     let members = [(test_key(11), 5), (test_key(12), 7)];
     let h = next_height(&app);
     step(&mut app, Some(snapshot(h, 4_000, &members))).await;
-    assert_eq!(signing_gauges(), gauges((1, 0), origin, &[], 4_000, MIN_STAKE));
+    assert_eq!(signing_gauges(), gauges((1, 0), start, &[], 4_000, MIN_STAKE));
     step(&mut app, Some(snapshot(h + 1, 5_000, &members))).await;
     assert_eq!(signing_gauges(), gauges((0, 0), &[], &[], 5_000, MIN_STAKE));
     step(&mut app, Some(snapshot(h + 2, MIN_STAKE - 1, &members))).await;

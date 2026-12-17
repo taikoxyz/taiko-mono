@@ -19,10 +19,10 @@ pub use window::evidence_expired;
 
 /// Oldest canonical EL header needed for the next block's BLOCKHASH context and DATA-5.4-4's
 /// U ancestry fence.
-pub fn header_floor(origin: u64, height: u64, unsettled_limit: u64) -> u64 {
+pub fn header_floor(start: u64, height: u64, unsettled_limit: u64) -> u64 {
     height
         .saturating_sub(255)
-        .min(origin.max(height.saturating_sub(unsettled_limit.saturating_sub(1))))
+        .min(start.max(height.saturating_sub(unsettled_limit.saturating_sub(1))))
 }
 
 /// The `etna-el-import install --manifest` schema [`write_el_manifest`] writes: JSON Lines.
@@ -92,25 +92,25 @@ pub struct ImportPackage {
     pub genesis: GenesisDoc,
     /// Selected retained landing; may be older than the current admission target.
     pub checkpoint_height: u64,
-    /// Fixed origin EL header, independently bound by genesis or the recovery witness.
-    /// A later generation-zero import whose window starts above the origin can omit it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin_header: Option<Header>,
-    /// Historical origin context needed across recovery restart; absent for generation zero.
+    /// Fixed start EL header, independently bound by genesis or the recovery witness.
+    /// A later generation-zero import whose window starts above the start can omit it.
+    #[serde(rename = "origin_header", default, skip_serializing_if = "Option::is_none")]
+    pub start_header: Option<Header>,
+    /// Historical start context needed across recovery restart; absent for generation zero.
     pub recovery_bootstrap: Option<abci::recovery::RecoveryBootstrap>,
     /// Predecessor header at w, authenticated by the first block's LastBlockID; absent at o.
     pub boundary_header: Option<tendermint::block::Header>,
     /// Exact appendix-A preimage of valStateHash(s − 1) (DATA-5.4-3); empty only for
-    /// fixed-origin initialization.
+    /// fixed-start initialization.
     pub validator_state: Bytes,
     /// Ascending linked EL prefix from at least min(w, [`header_floor`]) through w; empty when
-    /// that range is only the origin header. Streamed in `execution_headers.jsonl`.
+    /// that range is only the start header. Streamed in `execution_headers.jsonl`.
     #[serde(skip)]
     pub execution_headers: Vec<Header>,
     /// The staking proxy's proof of the candidate snapshot in s's post-state, which with s's
-    /// anchor decides the set that signs s + 2. Absent exactly at the fixed origin.
+    /// anchor decides the set that signs s + 2. Absent exactly at the fixed start.
     pub staking_witness: Option<abci::AccountWitness>,
-    /// The fallback key list named by s's anchor. Absent exactly at the fixed origin.
+    /// The fallback key list named by s's anchor. Absent exactly at the fixed start.
     pub fallback_keys: Option<abci::fallback::FallbackKeys>,
 }
 
@@ -165,7 +165,7 @@ pub struct VerifiedImport {
     landing: Landing,
     /// Full terminal native ID, absent on the fixed-genesis path.
     block_id: Option<tendermint::block::Id>,
-    /// First retained consensus height, absent at the fixed origin.
+    /// First retained consensus height, absent at the fixed start.
     first_height: Option<u64>,
     /// Parent-linked canonical EL installation range from [`header_floor`], in ascending order.
     execution_headers: Vec<Header>,
@@ -216,7 +216,7 @@ impl VerifiedImport {
 fn validate_selected_landing(
     record: &Landing,
     generation: u64,
-    origin: u64,
+    start: u64,
     latest: u64,
 ) -> Result<(), ImportError> {
     // An empty record above the frontier may still be a landing awaiting finality.
@@ -229,13 +229,13 @@ fn validate_selected_landing(
     {
         return Err(unavailable("selected landing has not reached the own finalized frontier"));
     }
-    if record.height < origin ||
+    if record.height < start ||
         record.height > latest ||
         record.el_hash.is_zero() ||
-        (record.height > origin &&
+        (record.height > start &&
             (record.generation != generation ||
                 record.parent_height >= record.height ||
-                record.parent_height < origin ||
+                record.parent_height < start ||
                 record.comet_hash.is_zero()))
     {
         return Err(ImportError::Candidate(

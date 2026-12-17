@@ -68,7 +68,7 @@ impl LandingSource for Decided {
         Err(unread("L2"))
     }
 
-    async fn origin_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
+    async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
         Err(unread("L1"))
     }
 

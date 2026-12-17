@@ -24,14 +24,14 @@ use crate::{
 pub struct AbciGenesisSubCommand {
     /// HTTP RPC endpoint of the L1 node; it must serve `eth_getProof` and `eth_getStorageAt`
     /// at the initialization L1 block, and the fallback key list whose hash generation 0's
-    /// origin record holds: `getFallbackKeys()` there, or else the list's `FallbackKeysUpdated`
-    /// log at or below it.
+    /// generation record holds: `getFallbackKeys()` there, or else the list's
+    /// `FallbackKeysUpdated` log at or below it.
     #[clap(
         long = "l1.http",
         required = true,
         value_parser = http_url,
         help = "HTTP RPC endpoint of an L1 node serving eth_getProof and eth_getStorageAt at the \
-                initialization L1 block, and the origin fallback key list there \
+                initialization L1 block, and the generation key list there \
                 (getFallbackKeys() or its FallbackKeysUpdated log)"
     )]
     pub l1_http: Url,

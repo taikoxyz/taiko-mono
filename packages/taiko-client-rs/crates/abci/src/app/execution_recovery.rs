@@ -25,7 +25,7 @@ struct ExecutionRepairKey {
     /// Exact committed execution parent.
     parent: ParentInfo,
     /// First height whose predecessor's state is external to this generation.
-    origin_height: u64,
+    start_height: u64,
     /// Optional imported state that may never be rebuilt from older sidecars.
     execution_floor: Option<ExecutionFloor>,
 }
@@ -37,7 +37,7 @@ impl ExecutionRepairKey {
             chain_id: state.chain_id.clone(),
             generation: state.generation,
             parent: state.parent.clone(),
-            origin_height: state.origin_height(),
+            start_height: state.start_height(),
             execution_floor: state.execution_floor,
         }
     }
@@ -50,7 +50,7 @@ pub(super) enum SuffixRestore {
     /// The EL serves the committed head again, or already did.
     Restored,
     /// Re-executing needs material at this height that is unavailable (a retained body, or the
-    /// EL's own block and state at the origin or import floor).
+    /// EL's own block and state at the start or import floor).
     Missing(u64),
     /// The EL answered `SYNCING` to the committed payload at this height.
     Syncing(u64),
@@ -290,7 +290,7 @@ async fn restore_execution_suffix<E: Engine>(
     state: &AppState,
     timeout: Duration,
 ) -> Result<SuffixRestore, AbciError> {
-    let floor = state.execution_floor.map_or(state.origin_height(), |floor| floor.number);
+    let floor = state.execution_floor.map_or(state.start_height(), |floor| floor.number);
     let mut number = state.last_height;
     let mut expected = state.parent.hash;
     loop {

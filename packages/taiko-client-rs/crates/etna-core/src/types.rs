@@ -1,4 +1,4 @@
-//! Canonical genesis and generation origin records.
+//! Canonical genesis and generation records.
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
@@ -18,11 +18,11 @@ pub struct GenesisRecord {
     pub genesis_state_root: B256,
 }
 
-/// A generation's origin record (slot 290), written once.
+/// A generation's record (slot 290), written once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OriginRecord {
-    /// Start height o: S for generation 0, else the recovery origin.
+pub struct GenerationRecord {
+    /// Start height o: S for generation 0, else the recovery start.
     pub start_height: u64,
     /// The L1 block that wrote the record.
     pub l1_number: u64,
@@ -30,6 +30,6 @@ pub struct OriginRecord {
     pub l1_timestamp: u64,
     /// The fallback key list hash at writing; those keys sign o + 1 and o + 2.
     pub fallback_keys_hash: B256,
-    /// Maximum anchor age in seconds, copied from slot 282 when the origin was written.
+    /// Maximum anchor age in seconds, copied from slot 282 when the generation record was written.
     pub max_anchor_age: u64,
 }

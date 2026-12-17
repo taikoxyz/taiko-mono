@@ -1,7 +1,7 @@
 //! Hash-pinned Inbox reads and authentication of the reference's L1 header chain.
 
 use abci::{
-    AccountWitness, AnchorState, ChainParams, GenesisRecord, OriginRecord,
+    AccountWitness, AnchorState, ChainParams, GenerationRecord, GenesisRecord,
     envelope::AnchorWitness,
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{
@@ -122,7 +122,7 @@ pub trait LandingSource: Send + Sync {
     async fn execution_header(&self, number: u64) -> Result<Header>;
     /// The anchor of the generation's start o (R after a recovery, `L1_0` at generation zero).
     /// Only its number serves a block rule.
-    async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState>;
+    async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState>;
     /// Proof of [`starting_slots`] under `reference`, read pinned to its canonical hash; the
     /// builder verifies it with [`verify_starting_inbox`].
     async fn starting_inbox_witness(
@@ -191,7 +191,8 @@ impl RpcLandingSource {
         }
     }
 
-    /// Waits until own finalized L1 proves the snapshot's generation before origin discovery.
+    /// Waits until own finalized L1 proves the snapshot's generation before recovery start
+    /// discovery.
     async fn recovery_finality(&self, generation: u64) -> Result<()> {
         let finalized = self.anchors.finalized_number().await.map_err(anchor_error)?;
         let anchor = self.anchor_at(finalized).await?;
@@ -417,7 +418,7 @@ impl LandingSource for RpcLandingSource {
         self.el_header(number).await
     }
 
-    async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
+    async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
         self.anchor_at(snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number))
             .await
     }
@@ -602,7 +603,7 @@ pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
     Ok(())
 }
 
-/// Prove the deployment, generation 0 origin and checkpoint. Read maxAnchorAge from the origin.
+/// Prove the deployment, generation 0's record and checkpoint. Read maxAnchorAge from that record.
 pub fn snapshot_slots() -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
     slots.extend(inbox::anchor_slots());
@@ -612,10 +613,10 @@ pub fn snapshot_slots() -> Vec<B256> {
 }
 
 /// The starting Inbox slots a batch proves under its reference header: the genesis slots and
-/// `generation`'s origin record (slot 290). No anchor slot and no slot 282.
+/// `generation`'s record (slot 290). No anchor slot and no slot 282.
 pub fn starting_slots(generation: u64) -> Vec<B256> {
     let mut slots = inbox::genesis_slots();
-    slots.extend(inbox::origin_slots(generation));
+    slots.extend(inbox::generation_slots(generation));
     slots.sort_unstable();
     slots.dedup();
     slots
@@ -660,8 +661,8 @@ pub(crate) fn decode_snapshot(
         WitnessError::Mpt(_) |
         WitnessError::WrongContract { .. } |
         WitnessError::ReservedBits { .. } |
-        WitnessError::InvalidOrigin => {
-            LanderError::Safety(format!("snapshot genesis/origin proof: {e}"))
+        WitnessError::InvalidGenerationRecord => {
+            LanderError::Safety(format!("snapshot genesis/generation proof: {e}"))
         }
         _ => LanderError::Configuration(format!("Inbox genesis record is invalid: {e}")),
     })?;
@@ -717,7 +718,7 @@ pub(crate) fn decode_snapshot(
 }
 
 /// Verifies a batch's starting Inbox proof under its reference header and returns the genesis
-/// record and `generation`'s origin record.
+/// record and `generation`'s record.
 ///
 /// These words are write-once (slot 282 is excluded), so the reference proves what every later
 /// block reads. Any failure is `Safety`.
@@ -726,7 +727,7 @@ pub fn verify_starting_inbox(
     reference: &RawL1Header,
     generation: u64,
     inbox_address: Address,
-) -> Result<(GenesisRecord, OriginRecord)> {
+) -> Result<(GenesisRecord, GenerationRecord)> {
     if witness.l1_header.hash() != reference.hash() {
         return Err(LanderError::Safety("starting proof is not under the reference header".into()));
     }
@@ -745,14 +746,16 @@ pub fn verify_starting_inbox(
             facts.recovery_generation
         )));
     }
-    let origin = inbox::decode_origin_record(
-        inbox::origin_slots(generation)
+    let generation_record = inbox::decode_generation_record(
+        inbox::generation_slots(generation)
             .map(|slot| storage.get(slot).expect("verified starting slot")),
     )
     .ok_or_else(|| {
-        LanderError::Safety(format!("generation {generation}'s origin record sets reserved bits"))
+        LanderError::Safety(format!(
+            "generation {generation}'s generation record sets reserved bits"
+        ))
     })?;
-    Ok((genesis, origin))
+    Ok((genesis, generation_record))
 }
 
 /// Verifies the anchor witness of checkpoint p against p's EL header and returns its anchor.
@@ -793,15 +796,16 @@ pub(crate) fn verify_checkpoint_anchor(
     Ok(anchor)
 }
 
-/// Generation zero must satisfy the minimum anchor age. Recovery verifies it with the origin proof.
-pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord> {
+/// Generation zero must satisfy the minimum anchor age. Recovery verifies it with its generation
+/// record's proof.
+pub(crate) fn snapshot_generation(snapshot: &LandingSnapshot) -> Result<GenerationRecord> {
     match &snapshot.recovery {
-        Some(origin) => Ok(OriginRecord {
-            start_height: origin.height,
-            l1_number: origin.l1_number,
-            l1_timestamp: origin.l1_timestamp,
-            fallback_keys_hash: origin.fallback_keys_hash,
-            max_anchor_age: origin.max_anchor_age,
+        Some(recovery) => Ok(GenerationRecord {
+            start_height: recovery.height,
+            l1_number: recovery.l1_number,
+            l1_timestamp: recovery.l1_timestamp,
+            fallback_keys_hash: recovery.fallback_keys_hash,
+            max_anchor_age: recovery.max_anchor_age,
         }),
         None if snapshot.generation == 0 => {
             let root = snapshot.l1_header.state_root();
@@ -809,19 +813,20 @@ pub(crate) fn snapshot_origin(snapshot: &LandingSnapshot) -> Result<OriginRecord
             verify_account_witness(root, &snapshot.inbox_witness, &slots)
                 .map_err(|e| LanderError::Safety(format!("Inbox snapshot proof: {e}")))?;
             let genesis_proof = project_witness(&snapshot.inbox_witness, &inbox::genesis_slots());
-            let (_, _, origin) = verify_genesis_inbox(root, &genesis_proof, snapshot.inbox)
-                .map_err(|e| LanderError::Safety(format!("snapshot genesis proof: {e}")))?;
-            if origin.max_anchor_age < abci::MIN_MAX_ANCHOR_AGE {
+            let (_, _, generation_record) =
+                verify_genesis_inbox(root, &genesis_proof, snapshot.inbox)
+                    .map_err(|e| LanderError::Safety(format!("snapshot genesis proof: {e}")))?;
+            if generation_record.max_anchor_age < abci::MIN_MAX_ANCHOR_AGE {
                 return Err(LanderError::Configuration(format!(
                     "generation 0 maxAnchorAge is {} s, below the {} s minimum",
-                    origin.max_anchor_age,
+                    generation_record.max_anchor_age,
                     abci::MIN_MAX_ANCHOR_AGE
                 )));
             }
-            Ok(origin)
+            Ok(generation_record)
         }
         None => Err(LanderError::Safety(
-            "generation requires matching recovery origin and evidence".into(),
+            "generation requires matching recovery start and evidence".into(),
         )),
     }
 }
@@ -961,7 +966,7 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
     )?;
     match (&snapshot.recovery, &snapshot.recovery_witness) {
         (None, None) if snapshot.generation == 0 => {}
-        (Some(origin), Some(bytes)) if snapshot.generation != 0 => {
+        (Some(recovery), Some(bytes)) if snapshot.generation != 0 => {
             use alloy_rlp::Decodable;
             let mut remaining = bytes.as_ref();
             let witness = abci::recovery::RecoveryWitness::decode(&mut remaining)
@@ -973,16 +978,16 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
                 abci::recovery::verify_recovery_deployment(&witness, params)
                     .map_err(recovery_error)?;
             if genesis != snapshot.genesis ||
-                &authenticated != origin ||
-                origin.generation != snapshot.generation ||
-                origin.height > snapshot.checkpoint_height ||
-                origin.l1_number > snapshot.l1_block_number ||
-                (origin.height == snapshot.checkpoint_height &&
-                    (origin.el_hash != snapshot.checkpoint_hash ||
-                        origin.comet_hash != snapshot.checkpoint_comet_hash))
+                &authenticated != recovery ||
+                recovery.generation != snapshot.generation ||
+                recovery.height > snapshot.checkpoint_height ||
+                recovery.l1_number > snapshot.l1_block_number ||
+                (recovery.height == snapshot.checkpoint_height &&
+                    (recovery.el_hash != snapshot.checkpoint_hash ||
+                        recovery.comet_hash != snapshot.checkpoint_comet_hash))
             {
                 return Err(LanderError::Safety(
-                    "snapshot contradicts authenticated recovery origin".into(),
+                    "snapshot contradicts authenticated recovery start".into(),
                 ));
             }
             verified.recovery = Some(authenticated);
@@ -990,11 +995,11 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
         }
         _ => {
             return Err(LanderError::Safety(
-                "generation requires matching recovery origin and evidence".into(),
+                "generation requires matching recovery start and evidence".into(),
             ))
         }
     }
-    if snapshot.checkpoint_height > snapshot.origin_height() || snapshot.generation == 0 {
+    if snapshot.checkpoint_height > snapshot.start_height() || snapshot.generation == 0 {
         let packed = snapshot
             .inbox_witness
             .storage
@@ -1020,7 +1025,7 @@ pub fn authenticate_snapshot(snapshot: &LandingSnapshot, params: &ChainParams) -
 fn recovery_error(error: abci::recovery::RecoveryError) -> LanderError {
     match error {
         abci::recovery::RecoveryError::Unavailable(_) |
-        abci::recovery::RecoveryError::OriginNotHeld { .. } => {
+        abci::recovery::RecoveryError::StartNotHeld { .. } => {
             LanderError::Temporary("recovery evidence unavailable from L1 or EL".into())
         }
         abci::recovery::RecoveryError::ConfigMismatch { .. } => {

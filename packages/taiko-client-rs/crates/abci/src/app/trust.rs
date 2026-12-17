@@ -96,7 +96,7 @@ pub enum TrustPhase {
 /// Recovery identity authenticated by the retained bootstrap evidence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecoveryTrustOrigin {
+pub struct RecoveryTrustStart {
     /// Authenticated nonzero generation.
     pub generation: u64,
     /// Fixed retained L2 checkpoint c.
@@ -111,7 +111,7 @@ pub struct RecoveryTrustOrigin {
     pub el_hash: B256,
     /// Retained old-generation Comet boundary hash at c.
     pub comet_hash: B256,
-    /// `fallbackKeysHash` of the origin record: those keys sign c + 1 and c + 2 at power 1.
+    /// `fallbackKeysHash` of the generation record: those keys sign c + 1 and c + 2 at power 1.
     pub fallback_keys_hash: B256,
 }
 
@@ -130,7 +130,8 @@ pub struct TrustSnapshot {
     /// Verified AppState generation; absent before InitChain.
     pub generation: Option<u64>,
     /// Recovery evidence summary; null for generation zero and before authentication.
-    pub recovery_origin: Option<RecoveryTrustOrigin>,
+    #[serde(rename = "recovery_origin")]
+    pub recovery_start: Option<RecoveryTrustStart>,
     /// Current phase; only [`TrustPhase::Ready`] authorizes signing (SYNC-9-10/9-15).
     pub phase: TrustPhase,
     /// Latest authenticated checkpoint: matched while ready, pending otherwise.
@@ -299,7 +300,7 @@ impl TrustHandle {
             session_id: format!("{nonce}:0"),
             chain_id: state.map(|s| s.chain_id.clone()),
             generation: state.map(|s| s.generation),
-            recovery_origin: None,
+            recovery_start: None,
             phase: TrustPhase::Acquiring,
             target: None,
             committed_head: head,
@@ -695,8 +696,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             snapshot.reason = record_wait;
             return Ok(Outcome::Publish);
         };
-        // No Comet block of this generation exists at its origin.
-        if target.height != state.origin_height() &&
+        // No Comet block of this generation exists at its start.
+        if target.height != state.start_height() &&
             self.committed_comet_hash(state, target.height)? != comet_hash
         {
             return mismatch(
@@ -707,7 +708,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.verify_fork_time(&state.genesis, target.l1_hash).await?;
         if target.height == state.genesis.genesis_height {
             let header = self.pinned_header(&target).await?;
-            self.verify_switch_origin(&state.genesis, &header).await?;
+            self.verify_switch_genesis(&state.genesis, &header).await?;
         }
         // Every session reads the latest checkpoint itself before it trusts (SYNC-9-4).
         if snapshot.progress.observed_l1.is_none() {
@@ -726,20 +727,20 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .store
             .load_recovery_bootstrap()?
             .ok_or_else(|| AbciError::SafetyHalt("missing recovery bootstrap evidence".into()))?;
-        let crate::recovery::VerifiedBootstrap { witness, anchor, origin, .. } =
+        let crate::recovery::VerifiedBootstrap { witness, anchor, recovery, .. } =
             bootstrap.verify(&self.params)?;
-        if self.state.as_ref().and_then(|state| state.recovery.as_ref()) != Some(&origin) {
+        if self.state.as_ref().and_then(|state| state.recovery.as_ref()) != Some(&recovery) {
             return Err(AbciError::SafetyHalt("recovery trust evidence changed".into()));
         }
-        snapshot.recovery_origin = Some(RecoveryTrustOrigin {
-            generation: origin.generation,
-            height: origin.height,
-            l1_number: origin.l1_number,
+        snapshot.recovery_start = Some(RecoveryTrustStart {
+            generation: recovery.generation,
+            height: recovery.height,
+            l1_number: recovery.l1_number,
             l1_hash: witness.recovery_header.hash(),
-            l1_timestamp: origin.l1_timestamp,
-            el_hash: origin.el_hash,
-            comet_hash: origin.comet_hash,
-            fallback_keys_hash: origin.fallback_keys_hash,
+            l1_timestamp: recovery.l1_timestamp,
+            el_hash: recovery.el_hash,
+            comet_hash: recovery.comet_hash,
+            fallback_keys_hash: recovery.fallback_keys_hash,
         });
         let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.l1_timeout };
         crate::recovery::check_recovery_canonicality(&l1, &self.params, &witness)
@@ -834,7 +835,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "own finalized L1 {number} precedes the Inbox's genesis checkpoint; waiting"
             )));
         }
-        // Check supersession before reading a recovery origin's old-generation record.
+        // Check supersession before reading a recovery start's old-generation record.
         if let Some(state) = &self.state &&
             facts.recovery_generation != state.generation
         {
@@ -843,12 +844,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 return Ok(Observation::Superseded(facts.recovery_generation));
             }
             // Below R the own L1 lags (SYNC-9-7); from R on the generation never decreases.
-            if let Some(origin) = &state.recovery &&
-                number < origin.l1_number
+            if let Some(recovery) = &state.recovery &&
+                number < recovery.l1_number
             {
                 return Err(AbciError::TrustControl(format!(
                     "own finalized L1 {number} precedes the recovery block {}; waiting",
-                    origin.l1_number
+                    recovery.l1_number
                 )));
             }
             self.confirm_target_header(&header).await?;
@@ -914,15 +915,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
             storage.get(inbox::slot(inbox::START_STATE_ROOT)).expect("verified genesis slot"),
         );
         let is_start = target.height == start_height;
-        let retained_origin = state.recovery.as_ref().is_some_and(|origin| {
-            target.generation == origin.generation &&
-                target.height == origin.height &&
-                landing.el_hash == origin.el_hash &&
-                landing.comet_hash == origin.comet_hash &&
-                landing.generation < origin.generation
+        let retained_start = state.recovery.as_ref().is_some_and(|recovery| {
+            target.generation == recovery.generation &&
+                target.height == recovery.height &&
+                landing.el_hash == recovery.el_hash &&
+                landing.comet_hash == recovery.comet_hash &&
+                landing.generation < recovery.generation
         });
         if landing.el_hash != target.hash ||
-            (landing.generation != target.generation && !retained_origin) ||
+            (landing.generation != target.generation && !retained_start) ||
             genesis_word >> 96 != alloy_primitives::U256::ZERO ||
             !landing.valid_at(target.height, start_height) ||
             (is_start && landing.el_hash != start_hash)
@@ -1023,14 +1024,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if state.last_height == target.height && state.parent.hash != target.hash {
             return Ok(Some(format!("durable checkpoint hash mismatch at {}", target.height)));
         }
-        if target.height < state.origin_height() {
-            return Err(AbciError::SafetyHalt("checkpoint precedes fixed generation origin".into()));
+        if target.height < state.start_height() {
+            return Err(AbciError::SafetyHalt("checkpoint precedes fixed generation start".into()));
         }
-        if let Some(origin) = &state.recovery &&
-            target.height == origin.height &&
-            target.hash != origin.el_hash
+        if let Some(recovery) = &state.recovery &&
+            target.height == recovery.height &&
+            target.hash != recovery.el_hash
         {
-            return Ok(Some("checkpoint contradicts retained origin".into()));
+            return Ok(Some("checkpoint contradicts retained start".into()));
         }
         let mut expected = state.parent.hash;
         for number in (target.height..=state.last_height).rev() {
@@ -1050,12 +1051,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 return Ok(Some(format!("committed checkpoint hash mismatch at {number}")));
             }
             if state.recovery.is_some() &&
-                number > state.origin_height() &&
+                number > state.start_height() &&
                 crate::rules::decode_extra_data_prefix(&header.extra_data)
                     .map_or(true, |extra| extra.generation != state.generation)
             {
                 return Err(AbciError::SafetyHalt(
-                    "old-generation header beyond recovery origin".into(),
+                    "old-generation header beyond recovery start".into(),
                 ));
             }
             expected = header.parent_hash;
@@ -1117,11 +1118,10 @@ fn check_identity(state: &AppState, target: &CheckpointTarget) -> Result<(), Abc
     Ok(())
 }
 
-/// Whether a checkpoint at `height` names a pruned Comet block ID (above the origin, below
+/// Whether a checkpoint at `height` names a pruned Comet block ID (above the start, below
 /// [`AppState::comet_history_floor`]).
 fn names_pruned_history(state: Option<&AppState>, height: u64) -> bool {
-    state
-        .is_some_and(|state| state.origin_height() < height && height < state.comet_history_floor())
+    state.is_some_and(|state| state.start_height() < height && height < state.comet_history_floor())
 }
 
 /// Revokes the independently cloned handle when its sole app owner is dropped.

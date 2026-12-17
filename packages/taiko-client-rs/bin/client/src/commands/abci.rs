@@ -1,6 +1,6 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{AbciMetrics, App, Engine, RpcEngine, RpcL1Source, Store, SwitchOrigin, serve};
+use abci::{AbciMetrics, App, Engine, RpcEngine, RpcL1Source, Store, SwitchGenesis, serve};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
@@ -70,7 +70,7 @@ impl Subcommand for AbciSubCommand {
 
 impl AbciSubCommand {
     /// Start the app after its caller has reserved the shared Engine and initialized logging.
-    pub(super) async fn serve_app(&self, origin: Option<SwitchOrigin>) -> Result<()> {
+    pub(super) async fn serve_app(&self, switch_genesis: Option<SwitchGenesis>) -> Result<()> {
         let common = &self.common_flags;
         let flags = &self.abci_flags;
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
@@ -98,8 +98,8 @@ impl AbciSubCommand {
         let store = Store::new(flags.data_dir.clone())
             .with_val_archive(flags.checkpoint_archive_dir.clone());
         let mut app = App::new(l1, engine, params, store, opts)?;
-        if let Some(origin) = origin {
-            app = app.with_switch_origin(origin);
+        if let Some(switch_genesis) = switch_genesis {
+            app = app.with_switch_genesis(switch_genesis);
         }
         info!(
             chain_id,

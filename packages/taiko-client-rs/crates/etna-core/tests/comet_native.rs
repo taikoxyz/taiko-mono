@@ -22,8 +22,8 @@ use etna_core::comet::{
     codec::{checked_block_proto, decode_canonical_block, decode_canonical_commit},
     native::{Block, Commit, CommitSig, RawBlock, RawCommit, RawCommitSig},
     verify::{
-        CertifiedBlockRef, block_parts, commit_hash, verify_body_at_origin, verify_native_commit,
-        verify_structure_at_origin,
+        CertifiedBlockRef, block_parts, commit_hash, verify_body_at_start, verify_native_commit,
+        verify_structure_at_start,
     },
 };
 use k256::ecdsa::SigningKey;
@@ -150,7 +150,7 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
             bytes(&v["evidence_hash"]),
             "{name}"
         );
-        let tx = verify_body_at_origin(view(&raw, &block, &commit), block.header.height.value(), 0)
+        let tx = verify_body_at_start(view(&raw, &block, &commit), block.header.height.value(), 0)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(tx, block.data[0], "{name}");
     }
@@ -192,7 +192,7 @@ fn native_qc_checks_full_parts_validator_hash_and_late_nil_signatures() {
             )
             .is_err()
         );
-        assert!(verify_body_at_origin(view(&raw, &block, &changed), 1, 0).is_err());
+        assert!(verify_body_at_start(view(&raw, &block, &changed), 1, 0).is_err());
     }
     let mut header = block.header.clone();
     header.validators_hash = Hash::Sha256([9; 32]);
@@ -236,24 +236,24 @@ fn rebind_block(
 }
 
 #[test]
-fn empty_ancestry_is_authorized_only_at_checked_nonzero_origin_plus_one() {
+fn empty_ancestry_is_authorized_only_at_checked_nonzero_start_plus_one() {
     let (raw, mut block, mut commit, validators, keys) = fixture(&fixtures()[0]);
     let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
     block.header.height = 42u32.into();
     let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
     let first = view(&raw, &block, &commit);
-    assert_eq!(verify_body_at_origin(first, 42, 41).unwrap(), block.data[0]);
-    assert!(verify_structure_at_origin(first, None, 42, 41).is_ok());
-    for wrong_origin in [0, 42, u64::MAX] {
-        assert!(verify_body_at_origin(first, 42, wrong_origin).is_err());
-        assert!(verify_structure_at_origin(first, None, 42, wrong_origin).is_err());
+    assert_eq!(verify_body_at_start(first, 42, 41).unwrap(), block.data[0]);
+    assert!(verify_structure_at_start(first, None, 42, 41).is_ok());
+    for wrong_start in [0, 42, u64::MAX] {
+        assert!(verify_body_at_start(first, 42, wrong_start).is_err());
+        assert!(verify_structure_at_start(first, None, 42, wrong_start).is_err());
     }
 
     block.header.last_block_id = Some(commit.block_id);
     let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
     let first = view(&raw, &block, &commit);
-    assert!(verify_body_at_origin(first, 42, 41).is_err());
-    assert!(verify_structure_at_origin(first, None, 42, 41).is_err());
+    assert!(verify_body_at_start(first, 42, 41).is_err());
+    assert!(verify_structure_at_start(first, None, 42, 41).is_err());
 }
 
 #[test]
@@ -274,21 +274,21 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
     let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
     let successor = view(&raw, &block, &commit);
 
-    assert!(verify_body_at_origin(successor, 43, 41).is_ok());
-    assert!(verify_structure_at_origin(successor, Some(previous), 43, 41).is_ok());
-    assert!(verify_structure_at_origin(successor, None, 43, 41).is_err());
+    assert!(verify_body_at_start(successor, 43, 41).is_ok());
+    assert!(verify_structure_at_start(successor, Some(previous), 43, 41).is_ok());
+    assert!(verify_structure_at_start(successor, None, 43, 41).is_err());
 
     let mut mismatched = previous_commit.clone();
     mismatched.block_id.part_set_header.total += 1;
     let wrong_previous = view(&previous_raw, &previous_block, &mismatched);
-    assert!(verify_structure_at_origin(successor, Some(wrong_previous), 43, 41).is_err());
+    assert!(verify_structure_at_start(successor, Some(wrong_previous), 43, 41).is_err());
 
-    for wrong_origin in [42, 43, u64::MAX] {
-        let body = verify_body_at_origin(successor, 43, wrong_origin);
-        let structure = verify_structure_at_origin(successor, Some(previous), 43, wrong_origin);
+    for wrong_start in [42, 43, u64::MAX] {
+        let body = verify_body_at_start(successor, 43, wrong_start);
+        let structure = verify_structure_at_start(successor, Some(previous), 43, wrong_start);
         assert!(
             body.is_err() && structure.is_err(),
-            "origin {wrong_origin} accepted nonempty ancestry: body={}, structure={}",
+            "start {wrong_start} accepted nonempty ancestry: body={}, structure={}",
             body.is_ok(),
             structure.is_ok(),
         );
@@ -362,7 +362,7 @@ fn body_enforces_single_transaction_before_any_envelope_interpretation() {
         let raw = proto.encode_to_vec();
         commit.block_id.part_set_header = block_parts(&proto).unwrap();
         assert!(matches!(
-            verify_body_at_origin(view(&raw, &block, &commit), 1, 0),
+            verify_body_at_start(view(&raw, &block, &commit), 1, 0),
             Err(etna_core::comet::verify::BftError::TransactionCount(_))
         ));
     }

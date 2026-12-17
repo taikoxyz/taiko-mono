@@ -1,5 +1,5 @@
 //! Real trie/proof fixtures for batch assembly, with scripted staking words and signing sets
-//! ([`SigningPlan`]); by default the origin fallback keys sign every height.
+//! ([`SigningPlan`]); by default the generation keys sign every height.
 
 use super::consensus::{
     FixtureCommittee, SigningKey, fallback_keys, pair_with_envelope, parameters,
@@ -159,11 +159,11 @@ pub struct Fixture {
     pub anchors: BTreeMap<u64, AnchorState>,
     pub headers: BTreeMap<u64, Header>,
     pub l1_headers: BTreeMap<u64, RawL1Header>,
-    /// Generation 0's origin fallback keys.
-    pub origin_keys: FallbackKeys,
+    /// Generation 0's generation keys.
+    pub generation_keys: FallbackKeys,
     pub mismatch_statement: AtomicBool,
     /// Tampers with the served starting Inbox proof: 0 drops the configuration hash, 1 changes
-    /// the origin record's `fallbackKeysHash`.
+    /// the generation record's `fallbackKeysHash`.
     pub starting_proof_mutation: Option<u8>,
     /// Mirrors the RPC source's `MAX_REFERENCE_HEADERS`.
     pub reference_bound: u64,
@@ -181,7 +181,7 @@ pub struct Fixture {
     pub signing_sets: BTreeMap<u64, FixtureCommittee>,
     /// Overrides of the Comet node's `/validators` answer.
     pub validator_answers: BTreeMap<u64, Vec<(ConsensusKey, u64)>>,
-    /// The origin keys, then the plan's further keys.
+    /// The generation keys, then the plan's further keys.
     pub signing_keys: Vec<SigningKey>,
     pub timing: PlantedTiming,
 }
@@ -202,10 +202,10 @@ pub type PlannedStaking = Box<dyn Fn(u64, &FallbackKeys) -> Vec<(B256, U256)>>;
 pub type PlannedAnchorWords = Box<dyn Fn(u64, &FallbackKeys) -> (B256, U256)>;
 
 /// How a fixture chain's signing sets evolve. By default every anchor proves a minimum total stake
-/// of 2^256 − 1, so the origin keys sign every height.
+/// of 2^256 − 1, so the generation keys sign every height.
 pub struct SigningPlan {
-    /// The origin fallback keys: seeds 1 to this count.
-    pub origin_keys: u8,
+    /// The generation keys: seeds 1 to this count.
+    pub generation_keys: u8,
     /// Seeds of further keys a candidate or a fallback list may hold.
     pub extra_keys: Vec<u8>,
     pub staking: PlannedStaking,
@@ -219,10 +219,10 @@ pub struct SigningPlan {
 impl Default for SigningPlan {
     fn default() -> Self {
         Self {
-            origin_keys: 2,
+            generation_keys: 2,
             extra_keys: Vec::new(),
             staking: Box::new(staking_words),
-            anchor_words: Box::new(|_, origin| fallback_words(origin)),
+            anchor_words: Box::new(|_, generation_keys| fallback_words(generation_keys)),
             lists: Vec::new(),
             missing: Box::new(|_| Vec::new()),
         }
@@ -237,7 +237,7 @@ pub fn seed_key(seed: u8) -> SigningKey {
 pub type StakingScript = fn(u64, &FallbackKeys) -> Vec<(B256, U256)>;
 
 /// Default script: a snapshot at `height` with total stake `1000 + height`, seat `i` holding
-/// origin key `i` at power `i + 1`. The default minimum stake keeps it from ever signing.
+/// generation key `i` at power `i + 1`. The default minimum stake keeps it from ever signing.
 pub fn staking_words(height: u64, keys: &FallbackKeys) -> Vec<(B256, U256)> {
     let members = (1..).zip(keys.keys()).map(|(power, key)| (*key, power)).collect::<Vec<_>>();
     candidate_words(U256::from(height), U256::from(1000 + height), &members)
@@ -317,21 +317,21 @@ fn l1_header(number: u64, state: &State, parent: B256) -> RawL1Header {
 /// Generation 0's maximum anchor age and the current value after any upgrade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlantedTiming {
-    /// The fifth word of generation 0's origin record.
-    pub origin: u64,
+    /// The fifth word of generation 0's record.
+    pub max_anchor_age: u64,
     pub slot_282: u64,
 }
 
 impl Default for PlantedTiming {
     fn default() -> Self {
-        Self { origin: 7_200, slot_282: 7_200 }
+        Self { max_anchor_age: 7_200, slot_282: 7_200 }
     }
 }
 
 /// L1 Inbox state at checkpoint (height, EL and Comet hashes).
 fn state_with_words(
     params: &ChainParams,
-    origin: &FallbackKeys,
+    generation_keys: &FallbackKeys,
     (fallback_keys_hash, min_total_stake): (B256, U256),
     endpoint: (u64, B256, B256),
     (genesis, timing): (&GenesisRecord, PlantedTiming),
@@ -349,13 +349,13 @@ fn state_with_words(
         (inbox::slot(inbox::START_STATE_ROOT), genesis.genesis_state_root.into()),
         (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(timing.slot_282)),
     ];
-    let record = inbox::origin_slots(0);
+    let record = inbox::generation_slots(0);
     slots.extend([
         (record[0], U256::ZERO),
         (record[1], U256::from(genesis.l1_0)),
         (record[2], U256::from(genesis.l1_0)),
-        (record[3], origin.hash().into()),
-        (record[4], U256::from(timing.origin)),
+        (record[3], generation_keys.hash().into()),
+        (record[4], U256::from(timing.max_anchor_age)),
     ]);
     let landing = inbox::landing_record_slots(height);
     slots.extend([
@@ -640,13 +640,13 @@ impl Fixture {
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            PlantedTiming { origin: max_anchor_age, slot_282 },
+            PlantedTiming { max_anchor_age, slot_282 },
             SigningPlan::default(),
         )
     }
 
-    /// As [`Fixture::new`], with `count` origin fallback keys.
-    pub fn with_origin_keys(checkpoint: u64, tip: u64, count: u8) -> Self {
+    /// As [`Fixture::new`], with `count` generation keys.
+    pub fn with_generation_keys(checkpoint: u64, tip: u64, count: u8) -> Self {
         Self::build(
             checkpoint,
             tip,
@@ -654,7 +654,7 @@ impl Fixture {
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
             PlantedTiming::default(),
-            SigningPlan { origin_keys: count, ..SigningPlan::default() },
+            SigningPlan { generation_keys: count, ..SigningPlan::default() },
         )
     }
 
@@ -704,9 +704,9 @@ impl Fixture {
         };
         let mut params = parameters();
         params.unsettled_limit = 18;
-        let origin = (1..=signing.origin_keys).map(seed_key).collect::<Vec<_>>();
-        let origin_keys = fallback_keys(&origin);
-        let keys = origin
+        let generation_key_list = (1..=signing.generation_keys).map(seed_key).collect::<Vec<_>>();
+        let generation_keys = fallback_keys(&generation_key_list);
+        let keys = generation_key_list
             .into_iter()
             .chain(signing.extra_keys.iter().copied().map(seed_key))
             .collect::<Vec<_>>();
@@ -714,7 +714,9 @@ impl Fixture {
             .map(|height| {
                 (
                     height,
-                    (signing.staking)(height, &origin_keys).into_iter().collect::<BTreeMap<_, _>>(),
+                    (signing.staking)(height, &generation_keys)
+                        .into_iter()
+                        .collect::<BTreeMap<_, _>>(),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -727,7 +729,7 @@ impl Fixture {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let mut lists = BTreeMap::from([(origin_keys.hash(), origin_keys.clone())]);
+        let mut lists = BTreeMap::from([(generation_keys.hash(), generation_keys.clone())]);
         lists.extend(signing.lists.iter().map(|list| (list.hash(), list.clone())));
         let genesis_header = Header {
             number: 0,
@@ -744,15 +746,15 @@ impl Fixture {
             genesis_hash: genesis_header.hash_slow(),
             genesis_state_root: genesis_header.state_root,
         };
-        let committees = BTreeMap::from([(0, FixtureCommittee::fallback(&origin_keys))]);
+        let committees = BTreeMap::from([(0, FixtureCommittee::fallback(&generation_keys))]);
         let mut signing_sets =
             BTreeMap::from([(1, committees[&0].clone()), (2, committees[&0].clone())]);
         let mut val_states =
             BTreeMap::from([(0, ValState::genesis(0, &committees[&0].members).unwrap())]);
-        let words = |number: u64| (signing.anchor_words)(number, &origin_keys);
+        let words = |number: u64| (signing.anchor_words)(number, &generation_keys);
         let genesis_state = state_with_words(
             &params,
-            &origin_keys,
+            &generation_keys,
             words(10),
             (0, genesis.genesis_hash, B256::ZERO),
             (&genesis, timing),
@@ -788,7 +790,7 @@ impl Fixture {
             if !l1_headers.contains_key(&number) {
                 let state = state_with_words(
                     &params,
-                    &origin_keys,
+                    &generation_keys,
                     words(number),
                     (
                         cp,
@@ -838,7 +840,8 @@ impl Fixture {
                     .copied()
                     .unwrap_or_default()
             });
-            let bft_time_secs = if (abci::MIN_MAX_ANCHOR_AGE..7200).contains(&timing.origin) {
+            let bft_time_secs = if (abci::MIN_MAX_ANCHOR_AGE..7200).contains(&timing.max_anchor_age)
+            {
                 1261 + height
             } else {
                 100 + height
@@ -949,7 +952,7 @@ impl Fixture {
         }
         let snapshot_state = state_with_words(
             &params,
-            &origin_keys,
+            &generation_keys,
             words(snapshot_number),
             (
                 checkpoint,
@@ -995,7 +998,7 @@ impl Fixture {
             headers,
             l1_headers,
             fallback_lists: lists,
-            origin_keys,
+            generation_keys,
             mismatch_statement: AtomicBool::new(false),
             starting_proof_mutation: None,
             reference_bound: crate::l1::MAX_REFERENCE_HEADERS,
@@ -1073,7 +1076,7 @@ impl LandingSource for Fixture {
             ))
         })
     }
-    async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
+    async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
         let number = snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number);
         let witness = AnchorWitness {
             l1_header: self.l1_headers[&number].clone(),
@@ -1090,11 +1093,11 @@ impl LandingSource for Fixture {
     ) -> Result<AnchorWitness> {
         let slots = crate::l1::starting_slots(generation);
         let mut witness = self.states[&reference.number()].witness(self.params.inbox, &slots);
-        let origin_hash = inbox::origin_slots(generation)[3];
+        let keys_hash_slot = inbox::generation_slots(generation)[3];
         match self.starting_proof_mutation {
             Some(0) => witness.storage.retain(|s| s.slot != inbox::slot(inbox::CONFIG_HASH)),
             Some(1) => {
-                if let Some(proof) = witness.storage.iter_mut().find(|s| s.slot == origin_hash) {
+                if let Some(proof) = witness.storage.iter_mut().find(|s| s.slot == keys_hash_slot) {
                     proof.value += U256::from(1);
                 }
             }
@@ -1565,7 +1568,7 @@ pub(crate) async fn import_package(
             fx.snapshot.genesis.l1_0,
         ),
     };
-    let validators = fx.origin_keys.validator_set();
+    let validators = fx.generation_keys.validator_set();
     let genesis = GenesisDoc {
         genesis_time: tendermint::Time::from_unix_timestamp(
             witness.l1_header.timestamp() as i64,
@@ -1588,7 +1591,7 @@ pub(crate) async fn import_package(
         schema: crate::checkpoint_import::IMPORT_SCHEMA,
         genesis,
         checkpoint_height: height,
-        origin_header: Some(fx.headers[&0].clone()),
+        start_header: Some(fx.headers[&0].clone()),
         recovery_bootstrap: None,
         boundary_header: None,
         // The preimage for s - 1 that header(s)'s app_hash commits (DATA-5.4-3).

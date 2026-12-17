@@ -28,7 +28,7 @@ pub mod l1;
 pub mod metrics;
 /// Canonical private process ownership shared by participating startup paths.
 pub mod ownership;
-/// Authenticated fixed governance-recovery origins.
+/// Authenticated fixed governance-recovery starts.
 pub mod recovery;
 /// Header derivation and block-validity predicates.
 pub mod rules;
@@ -36,7 +36,8 @@ pub mod rules;
 pub mod server;
 /// The persisted app state and its atomic file store.
 pub mod store;
-/// Own-finalized Unzen origin evidence handed from the complete derivation driver to the app.
+/// Own-finalized evidence of the last Unzen block handed from the complete derivation driver to the
+/// app.
 pub mod switch;
 /// Plain data shared across modules (witnesses, genesis records, anchor and parent facts).
 pub mod types;
@@ -74,7 +75,7 @@ pub use l1::{
 };
 pub use metrics::AbciMetrics;
 pub use recovery::{
-    RecoveryError, RecoveryOrigin, RecoveryWitness, authenticate_recovery, build_recovery_genesis,
+    RecoveryError, RecoveryStart, RecoveryWitness, authenticate_recovery, build_recovery_genesis,
     check_recovery_canonicality, verify_recovery_witness,
 };
 pub use rules::{ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation};
@@ -85,7 +86,8 @@ pub use server::{
 pub use store::{
     AppState, ExecutionFloor, FallbackReason, SignerStatus, Signers, Store, StoreError,
 };
-pub use switch::{SwitchOrigin, l2_signal_service_address};
+pub use switch::{SwitchGenesis, l2_signal_service_address};
 pub use types::{
-    AccountWitness, AnchorState, GenesisRecord, InboxFacts, OriginRecord, ParentInfo, StorageProof,
+    AccountWitness, AnchorState, GenerationRecord, GenesisRecord, InboxFacts, ParentInfo,
+    StorageProof,
 };

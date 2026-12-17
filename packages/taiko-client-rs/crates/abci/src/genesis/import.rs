@@ -11,7 +11,7 @@ use crate::{
     AnchorState, ChainParams, GenesisRecord, RawL1Header,
     fallback::FallbackKeys,
     key::ConsensusKey,
-    recovery::{RecoveryError, RecoveryOrigin, VerifiedRecovery, recovery_anchor, verify_recovery},
+    recovery::{RecoveryError, RecoveryStart, VerifiedRecovery, recovery_anchor, verify_recovery},
     rules::chain_id_for,
     store::{AppState, STATE_SCHEMA_VERSION, Signers},
     types::ParentInfo,
@@ -25,10 +25,10 @@ pub struct VerifiedGenesis {
     pub genesis: GenesisRecord,
     /// Initialization or recovery R anchor used as the new generation's floor.
     pub anchor: AnchorState,
-    /// The origin fallback key list; the evidence proves only its hash.
+    /// The generation key list; the evidence proves only its hash.
     pub fallback_keys: FallbackKeys,
-    /// Fixed recovery origin; never a moving latest checkpoint.
-    pub recovery: Option<RecoveryOrigin>,
+    /// Fixed recovery start; never a moving latest checkpoint.
+    pub recovery: Option<RecoveryStart>,
     /// The maximum anchor age in seconds for this generation.
     pub max_anchor_age: u64,
     /// The Inbox proxy the witness proves (`params.inbox`).
@@ -37,23 +37,23 @@ pub struct VerifiedGenesis {
     pub l1_headers: Vec<RawL1Header>,
 }
 
-/// The CometBFT genesis fields the bootstrap evidence and the origin fallback keys determine.
+/// The CometBFT genesis fields the bootstrap evidence and the generation keys determine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenesisExpectation {
     /// The 48-byte chain id of the generation (appendix A).
     pub chain_id: String,
-    /// The first consensus height: the generation's origin height (S or c) plus one.
+    /// The first consensus height: the generation's start height (S or c) plus one.
     pub initial_height: u64,
     /// The timestamp of `L1_0`, or of R for a recovery generation.
     pub genesis_time: Time,
-    /// The origin fallback keys in list order, each at voting power 1.
+    /// The generation keys in list order, each at voting power 1.
     pub validators: Vec<(ConsensusKey, u64)>,
 }
 
-/// Verifies bootstrap evidence without I/O and binds `fallback_keys` to its origin record.
+/// Verifies bootstrap evidence without I/O and binds `fallback_keys` to its generation record.
 ///
 /// Grants no finality: callers authenticate `l1_headers` against their own L1 before
-/// [`VerifiedGenesis::origin_state`].
+/// [`VerifiedGenesis::start_state`].
 pub fn verify_bootstrap(
     witness: &BootstrapWitness,
     params: &ChainParams,
@@ -66,7 +66,7 @@ pub fn verify_bootstrap(
     let (verified, generation, genesis_time) = match witness {
         BootstrapWitness::Initial(w) => {
             let context = verify_context(&w.l1_header, &w.inbox, params)?;
-            check_origin_list(&fallback_keys, context.fallback_keys_hash)?;
+            check_generation_key_list(&fallback_keys, context.fallback_keys_hash)?;
             let verified = VerifiedGenesis {
                 genesis: context.genesis,
                 anchor: context.anchor,
@@ -79,23 +79,23 @@ pub fn verify_bootstrap(
             (verified, 0, genesis_time(w.l1_header.timestamp())?)
         }
         BootstrapWitness::Recovery(w) => {
-            let VerifiedRecovery { origin, context, .. } = verify_recovery(w, params)?;
+            let VerifiedRecovery { recovery, context, .. } = verify_recovery(w, params)?;
             if w.finalized_header != w.recovery_header || w.finalized_inbox != w.recovery_inbox {
                 return Err(RecoveryError::Invalid(
                     "recovery genesis must embed the canonical R observation".into(),
                 )
                 .into());
             }
-            check_origin_list(&fallback_keys, origin.fallback_keys_hash)?;
+            check_generation_key_list(&fallback_keys, recovery.fallback_keys_hash)?;
             let anchor = recovery_anchor(w, params)?;
-            let generation = origin.generation;
-            let time = genesis_time(origin.l1_timestamp)?;
+            let generation = recovery.generation;
+            let time = genesis_time(recovery.l1_timestamp)?;
             let verified = VerifiedGenesis {
                 genesis: context.genesis,
                 anchor,
                 fallback_keys,
-                max_anchor_age: origin.max_anchor_age,
-                recovery: Some(origin),
+                max_anchor_age: recovery.max_anchor_age,
+                recovery: Some(recovery),
                 inbox: params.inbox,
                 l1_headers: vec![w.genesis.l1_header.clone(), w.recovery_header.clone()],
             };
@@ -104,15 +104,15 @@ pub fn verify_bootstrap(
     };
     let expected = GenesisExpectation {
         chain_id: chain_id(generation)?,
-        initial_height: verified.origin_height() + 1,
+        initial_height: verified.start_height() + 1,
         genesis_time,
         validators: verified.initial_set(),
     };
     Ok((verified, expected))
 }
 
-/// Requires `keys` to be the list whose hash an origin record holds, `expected`.
-fn check_origin_list(keys: &FallbackKeys, expected: B256) -> Result<(), GenesisError> {
+/// Requires `keys` to be the list whose hash a generation record holds, `expected`.
+fn check_generation_key_list(keys: &FallbackKeys, expected: B256) -> Result<(), GenesisError> {
     if keys.hash() != expected {
         return Err(GenesisError::FallbackKeysMismatch { got: keys.hash(), expected });
     }
@@ -120,14 +120,15 @@ fn check_origin_list(keys: &FallbackKeys, expected: B256) -> Result<(), GenesisE
 }
 
 impl VerifiedGenesis {
-    /// The generation's origin height: S at generation zero, c for a recovery.
-    pub fn origin_height(&self) -> u64 {
-        self.recovery.as_ref().map_or(self.genesis.genesis_height, |origin| origin.height)
+    /// The generation's start height: S at generation zero, c for a recovery.
+    pub fn start_height(&self) -> u64 {
+        self.recovery.as_ref().map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
-    /// The EL hash at the origin (CONS-3.1-8): the start hash, or ELHash(c) for a recovery.
-    pub fn origin_hash(&self) -> B256 {
-        self.recovery.as_ref().map_or(self.genesis.genesis_hash, |origin| origin.el_hash)
+    /// The EL hash at the generation's start (CONS-3.1-8): the Etna start hash, or ELHash(c) for a
+    /// recovery.
+    pub fn start_hash(&self) -> B256 {
+        self.recovery.as_ref().map_or(self.genesis.genesis_hash, |recovery| recovery.el_hash)
     }
 
     /// The set that signs the generation's first two blocks.
@@ -137,19 +138,19 @@ impl VerifiedGenesis {
 
     /// The `AppState` the generation starts from, for `InitChain` and import alike (START-10-22,
     /// RECOV-8.4-7..11, DATA-5.4-1). `parent` must be authenticated against
-    /// [`VerifiedGenesis::origin_hash`]; `anchor` is the one the origin block inherited, never R.
-    pub fn origin_state(
+    /// [`VerifiedGenesis::start_hash`]; `anchor` is the one the start block inherited, never R.
+    pub fn start_state(
         &self,
         chain_id: String,
         parent: ParentInfo,
         anchor: AnchorState,
     ) -> Result<AppState, GenesisError> {
-        let height = self.origin_height();
+        let height = self.start_height();
         Ok(AppState {
             schema_version: STATE_SCHEMA_VERSION,
             app_version: crate::app::APP_VERSION,
             chain_id,
-            generation: self.recovery.as_ref().map_or(0, |origin| origin.generation),
+            generation: self.recovery.as_ref().map_or(0, |recovery| recovery.generation),
             recovery: self.recovery.clone(),
             inbox: self.inbox,
             genesis: self.genesis.clone(),
@@ -160,7 +161,7 @@ impl VerifiedGenesis {
             anchor,
             val_state: ValState::genesis(height, &self.initial_set())?,
             parent_signers: Vec::new(),
-            signers: Signers::origin(&self.fallback_keys),
+            signers: Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
         })
@@ -202,8 +203,8 @@ pub fn verify_original_genesis(
             .map(|(key, power)| GenesisValidator::new(*key, *power))
             .collect(),
         app_hash: super::genesis_app_hash(
-            verified.origin_height(),
-            verified.origin_hash(),
+            verified.start_height(),
+            verified.start_hash(),
             &expected.validators,
         )?,
         app_state: match &witness {
@@ -237,7 +238,7 @@ mod tests {
 
     /// DATA-5.4-1, RECOV-8.4-7.
     #[tokio::test]
-    async fn init_chain_and_import_build_the_same_origin_state() {
+    async fn init_chain_and_import_build_the_same_start_state() {
         use crate::{
             app::{App, AppOptions},
             recovery::recovery_parent,
@@ -269,7 +270,7 @@ mod tests {
             difficulty: b_star.difficulty,
             grandparent_timestamp: 0,
         };
-        let state = fixed.origin_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
+        let state = fixed.start_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
         assert_eq!(app.state(), Some(&state));
         assert_eq!(state, fx.expected_state());
         assert_eq!(state.chain_context().max_anchor_age, fx.max_anchor_age);
@@ -288,7 +289,7 @@ mod tests {
                 store.load_recovery_bootstrap().unwrap().unwrap().verify(&fx.params).unwrap();
             assert_ne!(history.anchor, fixed.anchor, "c = {c}: the historical anchor is not R");
             let state = fixed
-                .origin_state(
+                .start_state(
                     doc.chain_id.clone(),
                     recovery_parent(&history.witness),
                     history.anchor,
@@ -346,8 +347,8 @@ mod tests {
             assert!(app.state().is_none());
 
             let (fx, l1, engine, witness) = recovery_fixture_over(spec, 1, 6, 1, 100);
-            let origin = crate::recovery::verify_recovery_witness(&witness, &fx.params).unwrap();
-            assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
+            let recovery = crate::recovery::verify_recovery_witness(&witness, &fx.params).unwrap();
+            assert_eq!(recovery.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
             let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
             let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
             assert_eq!(fixed.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);

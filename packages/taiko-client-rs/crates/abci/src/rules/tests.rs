@@ -614,7 +614,7 @@ fn anchor_progress_rejects_a_regression() {
 fn anchor_progress_rejects_an_anchor_before_activation() {
     assert_eq!(
         check_anchor_progress(40, 49, L1_0),
-        Err(RuleViolation::AnchorBeforeActivation { anchor: 49, origin: L1_0 })
+        Err(RuleViolation::AnchorBeforeActivation { anchor: 49, l1_start: L1_0 })
     );
 }
 
@@ -737,7 +737,7 @@ fn every_violation() -> Vec<RuleViolation> {
         RuleViolation::ExtraDataTooShort { len: 12 },
         RuleViolation::BaseFeeUnavailable { parent: 1 },
         RuleViolation::AnchorRegressed { parent: 2, anchor: 1 },
-        RuleViolation::AnchorBeforeActivation { anchor: 1, origin: 2 },
+        RuleViolation::AnchorBeforeActivation { anchor: 1, l1_start: 2 },
         RuleViolation::AnchorTooOld { age: 7_201, max: 7_200 },
         RuleViolation::BackPressure { depth: 11, limit: 10 },
         RuleViolation::GenerationMismatch { chain: 1, extra: 2 },

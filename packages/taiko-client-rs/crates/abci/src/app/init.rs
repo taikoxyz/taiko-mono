@@ -5,7 +5,7 @@ use crate::wire::{request, response};
 use alloy_consensus::Header;
 
 use super::{
-    AbciError, App, ErrorClass, app_hash, at_generation_origin, classify, contradiction_halt,
+    AbciError, App, ErrorClass, app_hash, at_generation_start, classify, contradiction_halt,
     finalize::Backoff, within,
 };
 use crate::{
@@ -28,21 +28,21 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Handles `InitChain`: verifies the genesis and persists the initial state.
     ///
     /// CometBFT re-sends `InitChain` while the app reports height 0; a re-sent request must
-    /// re-verify to exactly the stored origin state. Missing inputs keep the request pending.
+    /// re-verify to exactly the stored start state. Missing inputs keep the request pending.
     /// Success also counts as the EL reconcile of the current connection set. Answers appHash of
-    /// the origin (CONS-3.1-8, ENC-A-29b.e), the same on every re-send (CONS-3.1-9).
+    /// the start (CONS-3.1-8, ENC-A-29b.e), the same on every re-send (CONS-3.1-9).
     pub(super) async fn init_chain(
         &mut self,
         req: request::InitChain,
     ) -> Result<response::InitChain, AbciError> {
         let restart = match &self.state {
             None => false,
-            Some(state) if at_generation_origin(state) => true,
+            Some(state) if at_generation_start(state) => true,
             Some(_) => return Err(AbciError::AlreadyInitialized),
         };
         let epoch = self.connections.current();
-        let origin = req.initial_height.value().saturating_sub(1);
-        let mut backoff = Backoff::startup("InitChain", origin);
+        let start = req.initial_height.value().saturating_sub(1);
+        let mut backoff = Backoff::startup("InitChain", start);
         let state = loop {
             match self.verify_genesis(&req).await {
                 Ok(state) => break state,
@@ -51,7 +51,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             }
         };
-        let origin_hash = state.parent.hash;
+        let start_hash = state.parent.hash;
         let answer = app_hash(&state);
         if restart && self.state.as_ref() != Some(&state) {
             return Err(AbciError::AlreadyInitialized);
@@ -65,7 +65,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             tracing::info!(
                 chain_id = %state.chain_id,
                 genesis_height = state.genesis.genesis_height,
-                origin_hash = %origin_hash,
+                start_hash = %start_hash,
                 l1_0 = state.genesis.l1_0,
                 validators = req.validators.len(),
                 "chain initialized"
@@ -98,7 +98,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             verify_bootstrap(&witness, &self.params, keys).map_err(|error| match error {
                 GenesisError::FallbackKeysMismatch { got, expected } => {
                     AbciError::GenesisValidatorsMismatch(format!(
-                        "the validators' fallback key list {got} is not the origin record's \
+                        "the validators' fallback key list {got} is not the generation record's \
                          {expected}"
                     ))
                 }
@@ -129,10 +129,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             let parent = self.genesis_parent(&verified.genesis).await?;
             return verified
-                .origin_state(chain_id, parent, verified.anchor.clone())
+                .start_state(chain_id, parent, verified.anchor.clone())
                 .map_err(not_a_validator_set);
         };
-        let mut backoff = Backoff::startup("recovery InitChain", verified.origin_height());
+        let mut backoff = Backoff::startup("recovery InitChain", verified.start_height());
         let (bootstrap, history) = loop {
             match self.recovery_inputs(w).await {
                 Ok(inputs) => break inputs,
@@ -145,7 +145,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         check_fallback_validators(&req.validators, &history.fallback_keys)?;
         let state = verified
-            .origin_state(chain_id, recovery_parent(w), history.anchor)
+            .start_state(chain_id, recovery_parent(w), history.anchor)
             .map_err(not_a_validator_set)?;
         self.store.save_recovery_bootstrap(&bootstrap)?;
         Ok(state)
@@ -173,7 +173,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// One recovery acquisition attempt; returns the sidecar to store and what it authenticates.
     ///
-    /// The historical anchor and origin key list come from a stored sidecar or the own L1; the
+    /// The historical anchor and generation key list come from a stored sidecar or the own L1; the
     /// EL must then serve c, its parent and c's state.
     async fn recovery_inputs(
         &self,
@@ -225,18 +225,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 .await?;
                 // Per-read deadlines only, so a deep log scan completes.
                 let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.list_read_timeout() };
-                let keys = crate::recovery::origin_fallback_keys(&l1, &self.params, w).await?;
+                let keys = crate::recovery::generation_keys(&l1, &self.params, w).await?;
                 crate::recovery::bootstrap_from(&self.params, w, anchor, keys)?
             }
         };
         // RECOV-8.1-7: the EL takes the settled block at c in place of its own.
         let (number, hash) = (w.el_header.number, w.el_header.hash_slow());
-        self.sync_el_to("EL sync to the recovery origin", number, hash).await?;
+        self.sync_el_to("EL sync to the recovery start", number, hash).await?;
         if let Some(parent) = w.parent_headers.first() &&
             self.el_header(parent.number).await? != *parent
         {
             return Err(crate::RecoveryError::Unavailable(format!(
-                "execution engine does not serve the authenticated parent of recovery origin \
+                "execution engine does not serve the authenticated parent of recovery start \
                  {number}"
             ))
             .into());
@@ -244,9 +244,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         // The first recovered block executes on c's state: wait for it rather than halt on that
         // first execution (SYNC-9-7).
         let state = self.engine.historical_state_available(hash);
-        if !within("EL recovery origin state read", self.opts.engine_timeout, state).await? {
+        if !within("EL recovery start state read", self.opts.engine_timeout, state).await? {
             return Err(crate::RecoveryError::Unavailable(format!(
-                "execution engine lacks the state of recovery origin {number}"
+                "execution engine lacks the state of recovery start {number}"
             ))
             .into());
         }
@@ -354,16 +354,16 @@ fn check_validators(
             Some(power) if power == *expected => {}
             Some(power) => {
                 return Err(mismatch(format!(
-                    "validator {key} has power {power}, the origin fallback key list gives \
+                    "validator {key} has power {power}, the generation key list gives \
                      {expected}"
                 )));
             }
-            None => return Err(mismatch(format!("origin fallback key {key} is missing"))),
+            None => return Err(mismatch(format!("generation key {key} is missing"))),
         }
     }
     match genesis.keys().next() {
         Some(extra) => {
-            Err(mismatch(format!("validator {extra} is not in the origin fallback key list")))
+            Err(mismatch(format!("validator {extra} is not in the generation key list")))
         }
         None => Ok(()),
     }
@@ -392,13 +392,13 @@ pub(crate) fn check_fallback_validators(
     }
     if let Some(missing) = keys.keys().iter().find(|key| listed.binary_search(key).is_err()) {
         return Err(mismatch(format!(
-            "fallback key {missing} of the origin list {} is missing",
+            "fallback key {missing} of the generation key list {} is missing",
             keys.hash()
         )));
     }
     if let Some(extra) = listed.iter().find(|key| keys.keys().binary_search(key).is_err()) {
         return Err(mismatch(format!(
-            "validator {extra} is not in the origin fallback key list {}",
+            "validator {extra} is not in the generation key list {}",
             keys.hash()
         )));
     }

@@ -1,4 +1,4 @@
-//! The `abci-genesis` builder: reads the final genesis record and origin fallback keys from the
+//! The `abci-genesis` builder: reads the final genesis record and generation keys from the
 //! node's own L1, checks them as `InitChain` will, and assembles the CometBFT genesis document.
 
 use super::{GenesisDoc, GenesisError, GenesisWitness, verify_context};
@@ -137,7 +137,7 @@ mod tests {
 
     /// A list replaced since `L1_0` comes from its `FallbackKeysUpdated` log.
     #[tokio::test]
-    async fn genesis_builder_emits_the_list_whose_hash_the_origin_holds() {
+    async fn genesis_builder_emits_the_list_whose_hash_the_generation_record_holds() {
         let fx = Fixture::build(GenesisSpec::new(4));
         let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
         let keys: Vec<_> = doc.validators.iter().map(|v| v.pub_key.0).collect();
@@ -148,18 +148,18 @@ mod tests {
 
         let l1 = fx.l1();
         serve_fallback_keys(&l1, fx.params.inbox, &fallback_list(&[7, 8]));
-        let origin = &fx.fallback_keys;
+        let generation_keys = &fx.fallback_keys;
         l1.insert_log(
             fx.genesis.l1_0,
             fx.params.inbox,
-            [FALLBACK_KEYS_UPDATED, origin.hash()],
-            origin.abi_encode().into(),
+            [FALLBACK_KEYS_UPDATED, generation_keys.hash()],
+            generation_keys.abi_encode().into(),
         );
         assert_eq!(build_genesis(&l1, &fx.params).await.unwrap(), doc);
     }
 
     #[tokio::test]
-    async fn an_unobtainable_origin_list_is_unavailable() {
+    async fn an_unobtainable_generation_key_list_is_unavailable() {
         let fx = Fixture::genesis(2);
         let l1 = fx.l1();
         serve_fallback_keys(&l1, fx.params.inbox, &fallback_list(&[7, 8]));

@@ -111,7 +111,7 @@ pub struct Commands {
     pub dir: tempfile::TempDir,
     pub chain: PathBuf,
     pub key: PathBuf,
-    pub origin: u64,
+    pub start_height: u64,
     pub params: ChainParams,
     pub l1_http: Url,
     pub l2_http: Url,
@@ -156,7 +156,7 @@ impl Commands {
             dir,
             chain,
             key,
-            origin: 6,
+            start_height: 6,
             params: f.params.clone(),
             l1_http: f.anvil.http.clone(),
             l2_http,
@@ -244,7 +244,7 @@ impl Commands {
         let output = self.cli(args, log).await?;
         output.lines().rev().find_map(|line| serde_json::from_str(line).ok()).context("status JSON")
     }
-    /// `prepare`, then `status`: the plan keeps the actual origin c.
+    /// `prepare`, then `status`: the plan keeps the actual start c.
     pub async fn prepare_command(&self, generation: u64) -> Result<PathBuf> {
         let plan = self.dir.path().join(format!("plan-g{generation}.json"));
         let mut args = vec!["abci-recover".into(), "prepare".into()];
@@ -259,8 +259,8 @@ impl Commands {
         self.cli(args, &format!("prepare-{generation}")).await?;
         let report = self.status(&plan, None, &format!("status-{generation}")).await?;
         ensure!(
-            report["origin_height"] == self.origin && report["generation"] == generation,
-            "prepare must retain the actual origin: {report}"
+            report["origin_height"] == self.start_height && report["generation"] == generation,
+            "prepare must retain the actual start: {report}"
         );
         Ok(plan)
     }

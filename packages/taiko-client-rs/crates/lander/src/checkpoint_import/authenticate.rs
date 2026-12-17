@@ -24,7 +24,7 @@ use alloy_primitives::U256;
 use prost::Message;
 use tendermint_proto::v0_38::types::Commit as RawCommit;
 
-/// Authenticate the exporter's fixed origin and selected landing before any archival consensus
+/// Authenticate the exporter's fixed start and selected landing before any archival consensus
 /// request. Full window verification is still required before export.
 pub async fn select_export<L: L1Source + ?Sized>(
     genesis: &GenesisDoc,
@@ -37,8 +37,8 @@ pub async fn select_export<L: L1Source + ?Sized>(
     for header in &fixed.l1_headers {
         canonical(l1, header).await?;
     }
-    let origin = fixed.origin_height();
-    if height < origin || height > abci::UINT48_MAX {
+    let start = fixed.start_height();
+    if height < start || height > abci::UINT48_MAX {
         return Err(candidate("invalid export checkpoint selection"))
     }
     // authenticate_snapshot takes the untagged witness RLP.
@@ -71,20 +71,20 @@ where
     for header in &fixed.l1_headers {
         canonical(own_l1, header).await?;
     }
-    let (origin, origin_hash) = (fixed.origin_height(), fixed.origin_hash());
-    if package.origin_header.as_ref().is_some_and(|header| {
-        header.number != origin ||
-            header.hash_slow() != origin_hash ||
+    let (start, start_hash) = (fixed.start_height(), fixed.start_hash());
+    if package.start_header.as_ref().is_some_and(|header| {
+        header.number != start ||
+            header.hash_slow() != start_hash ||
             (fixed.recovery.is_none() && header.state_root != fixed.genesis.genesis_state_root)
     }) {
-        return Err(candidate("fixed origin execution header mismatch"));
+        return Err(candidate("fixed start execution header mismatch"));
     }
-    let (recovery_witness, origin_anchor, origin_parent) =
+    let (recovery_witness, start_anchor, start_parent) =
         match (&fixed.recovery, &package.recovery_bootstrap) {
             (None, None) => {
-                // The origin summary is overwritten at s.
+                // The start summary is overwritten at s.
                 let header = package
-                    .origin_header
+                    .start_header
                     .as_ref()
                     .or_else(|| package.execution_headers.last())
                     .ok_or_else(|| unavailable("missing execution boundary"))?;
@@ -93,10 +93,10 @@ where
             (Some(_), Some(bootstrap)) => {
                 let abci::recovery::VerifiedBootstrap { witness, anchor, .. } =
                     bootstrap.verify(params).map_err(candidate)?;
-                // The projected origin does not commit R's parent hash, so bind the full witness
+                // The projected start does not commit R's parent hash, so bind the full witness
                 // to the authenticated genesis.
                 if abci::genesis::AppStateJson::from(&witness) != package.genesis.app_state ||
-                    package.origin_header.as_ref().is_some_and(|h| *h != witness.el_header)
+                    package.start_header.as_ref().is_some_and(|h| *h != witness.el_header)
                 {
                     return Err(candidate(
                         "bootstrap witness differs from authenticated fixed recovery",
@@ -127,12 +127,12 @@ where
         };
     let landing =
         own_landing(own_l1, params, package.checkpoint_height, &fixed, recovery_witness).await?;
-    // The origin state InitChain persists for the same genesis (DATA-5.4-1, RECOV-8.4-7).
+    // The start state InitChain persists for the same genesis (DATA-5.4-1, RECOV-8.4-7).
     let mut state = fixed
-        .origin_state(package.genesis.chain_id.clone(), origin_parent, origin_anchor)
+        .start_state(package.genesis.chain_id.clone(), start_parent, start_anchor)
         .map_err(candidate)?;
     // The genesis app_hash header(o + 1) carries.
-    let genesis_app_hash = abci::valstate::app_hash(origin_hash, state.val_state.hash());
+    let genesis_app_hash = abci::valstate::app_hash(start_hash, state.val_state.hash());
     // Source errors never assert a contradiction; only authenticated checks yield Safety.
     let mut blocks = blocks
         .map(|frame| {
@@ -144,27 +144,27 @@ where
             })
         })
         .peekable();
-    if landing.height == origin {
-        if landing.el_hash != origin_hash {
-            return Err(safety("selected origin landing contradicts fixed genesis"));
+    if landing.height == start {
+        if landing.el_hash != start_hash {
+            return Err(safety("selected start landing contradicts fixed genesis"));
         }
         if let Some(frame) = blocks.next() {
             frame?;
-            return Err(candidate("origin import cannot contain consensus frames"));
+            return Err(candidate("start import cannot contain consensus frames"));
         }
         if package.boundary_header.is_some() ||
             !package.validator_state.is_empty() ||
             package.staking_witness.is_some() ||
             package.fallback_keys.is_some()
         {
-            return Err(candidate("origin import must use fixed-genesis initialization"));
+            return Err(candidate("start import must use fixed-genesis initialization"));
         }
-        let headers = execution_prefix(package, &fixed, origin, origin, params)?;
+        let headers = execution_prefix(package, &fixed, start, start, params)?;
         if fixed.recovery.is_none() {
-            let header = headers.last().expect("verified origin prefix");
+            let header = headers.last().expect("verified start prefix");
             let preceding_time = headers.iter().rev().nth(1).map_or(0, |h| h.timestamp);
-            if origin > 0 && preceding_time >= header.timestamp {
-                return Err(candidate("fixed origin execution predecessor timestamp mismatch"));
+            if start > 0 && preceding_time >= header.timestamp {
+                return Err(candidate("fixed start execution predecessor timestamp mismatch"));
             }
             state.parent = parent_info(header, preceding_time)?;
         }
@@ -189,13 +189,13 @@ where
         check_header_projection(&first.block, &landing, &package.validator_state, max_block_bytes)?;
     let w = first_height
         .checked_sub(1)
-        .filter(|w| *w >= origin && *w < landing.height)
+        .filter(|w| *w >= start && *w < landing.height)
         .ok_or_else(|| candidate("window starts outside current generation"))?;
     let mut headers = execution_prefix(package, &fixed, w, landing.height, params)?;
     let mut parent =
         headers.last().cloned().ok_or_else(|| unavailable("missing execution boundary"))?;
-    let floor = header_floor(origin, landing.height, params.unsettled_limit);
-    let earliest_fence = origin.max(landing.height.saturating_sub(params.unsettled_limit));
+    let floor = header_floor(start, landing.height, params.unsettled_limit);
+    let earliest_fence = start.max(landing.height.saturating_sub(params.unsettled_limit));
     let keep_from = floor.min(earliest_fence);
     let mut retained = headers.drain(..).filter(|h| h.number >= keep_from).collect::<Vec<_>>();
     let mut previous: Option<PreviousHeight> = None;
@@ -273,7 +273,7 @@ where
                 return Err(candidate("nonterminal own commit differs from successor LastCommit"));
             }
         } else {
-            verify_boundary(package.boundary_header.as_ref(), &pair, w, origin)?;
+            verify_boundary(package.boundary_header.as_ref(), &pair, w, start)?;
             // Only w + 1's envelope authenticates the EL header at w (DATA-5.4-2); a bad body
             // is left to the checks below.
             let transactions = pair.block.data.iter().cloned().map(Bytes::from).collect::<Vec<_>>();
@@ -285,10 +285,10 @@ where
             }
         }
         let content = async {
-            let env = if previous.is_none() && w == origin {
-                validate::verify_structure_at_origin(&pair, None, h, parent.hash_slow(), origin)
+            let env = if previous.is_none() && w == start {
+                validate::verify_structure_at_start(&pair, None, h, parent.hash_slow(), start)
             } else {
-                validate::verify_body_at_origin(&pair, h, parent.hash_slow(), origin)
+                validate::verify_body_at_start(&pair, h, parent.hash_slow(), start)
             }
             .map_err(body_fault)?;
             if let Some(prior) = &previous &&
@@ -369,7 +369,7 @@ where
     let next = next_signers(&fixed, landing.height, anchor_below.as_ref(), &before.next)?;
     // Set checks compare keys and powers only; at s = o + 1 the whole state must be genesis'.
     let app_hash = terminal_app_hash.expect("the terminal block has a header");
-    if landing.height - 1 == origin && app_hash.as_bytes() != genesis_app_hash.as_slice() {
+    if landing.height - 1 == start && app_hash.as_bytes() != genesis_app_hash.as_slice() {
         return Err(safety("header(o + 1)'s app_hash is not the generation's genesis app_hash"));
     }
     super::window::verify_complete_window(
@@ -377,7 +377,7 @@ where
         &heights,
         package.boundary_header.as_ref(),
         super::window::WindowContext {
-            origin,
+            start,
             terminal: landing.height,
             latest_anchor: latest_anchor_height,
         },
@@ -412,8 +412,8 @@ where
     state.val_state = before.advance(&updates).map_err(safety)?;
     state.signers = Signers { next, after };
     // Keep the lists FinalizeBlock(s) keeps.
-    let origin_list = state.recovery.as_ref().map(|origin| origin.fallback_keys_hash);
-    state.fallback_keys.retain(|hash, _| Some(*hash) == origin_list);
+    let generation_keys_hash = state.recovery.as_ref().map(|recovery| recovery.fallback_keys_hash);
+    state.fallback_keys.retain(|hash, _| Some(*hash) == generation_keys_hash);
     state.fallback_keys.insert(keys.hash(), keys);
     // Complete the authenticated comparisons before polling the publisher for trailing data.
     if let Some(trailing) = blocks.next() {
@@ -474,13 +474,13 @@ async fn own_landing<L: L1Source + ?Sized>(
     snapshot.recovery_witness = recovery_witness;
     crate::l1::authenticate_snapshot(&snapshot, params).map_err(safety)?;
     let landing = read_landing(l1, params.inbox, &header, selected).await?;
-    let origin = fixed.origin_height();
-    validate_selected_landing(&landing, snapshot.generation, origin, snapshot.checkpoint_height)?;
-    if selected == origin &&
+    let start = fixed.start_height();
+    validate_selected_landing(&landing, snapshot.generation, start, snapshot.checkpoint_height)?;
+    if selected == start &&
         fixed.recovery.is_none() &&
-        (landing.parent_height != origin ||
+        (landing.parent_height != start ||
             landing.generation != 0 ||
-            landing.el_hash != fixed.origin_hash() ||
+            landing.el_hash != fixed.start_hash() ||
             !landing.comet_hash.is_zero())
     {
         return Err(safety("selected initial landing contradicts fixed genesis"));
@@ -490,8 +490,8 @@ async fn own_landing<L: L1Source + ?Sized>(
             if error.is_retryable() { unavailable(error) } else { safety(error) }
         })?;
     }
-    if selected > origin && selected < snapshot.checkpoint_height {
-        verify_settled_suffix(l1, &snapshot, &landing, origin).await?;
+    if selected > start && selected < snapshot.checkpoint_height {
+        verify_settled_suffix(l1, &snapshot, &landing, start).await?;
     }
     own_canonical(l1, &header).await?;
     Ok(landing)
@@ -530,7 +530,7 @@ async fn verify_settled_suffix<L: L1Source + ?Sized>(
     l1: &L,
     snapshot: &crate::LandingSnapshot,
     selected: &Landing,
-    origin: u64,
+    start: u64,
 ) -> Result<(), ImportError> {
     let slot = inbox::landing_record_slots(snapshot.checkpoint_height)[0];
     let packed = snapshot
@@ -543,7 +543,7 @@ async fn verify_settled_suffix<L: L1Source + ?Sized>(
     let mut child = snapshot.checkpoint_height;
     let mut parent = word_u48(packed, 0);
     loop {
-        if parent >= child || parent < origin {
+        if parent >= child || parent < start {
             return Err(safety("own finalized landing has an invalid parent-height link"));
         }
         match parent.cmp(&selected.height) {
@@ -555,7 +555,7 @@ async fn verify_settled_suffix<L: L1Source + ?Sized>(
         }
         tokio::task::yield_now().await;
         let record = read_landing(l1, snapshot.inbox, &snapshot.l1_header, parent).await?;
-        validate_selected_landing(&record, snapshot.generation, origin, snapshot.checkpoint_height)
+        validate_selected_landing(&record, snapshot.generation, start, snapshot.checkpoint_height)
             .map_err(|_| {
                 safety(
                     "own finalized landing chain points to a missing or inconsistent predecessor",
@@ -635,9 +635,9 @@ fn verify_boundary(
     boundary: Option<&tendermint::block::Header>,
     first: &CertifiedBlock,
     w: u64,
-    origin: u64,
+    start: u64,
 ) -> Result<(), ImportError> {
-    match (boundary, w == origin) {
+    match (boundary, w == start) {
         (None, true) => Ok(()),
         (Some(header), false)
             if header.height.value() == w &&
@@ -660,11 +660,11 @@ fn execution_prefix(
     height: u64,
     params: &ChainParams,
 ) -> Result<Vec<Header>, ImportError> {
-    let origin = fixed.origin_height();
-    let first = header_floor(origin, height, params.unsettled_limit).min(w);
+    let start = fixed.start_height();
+    let first = header_floor(start, height, params.unsettled_limit).min(w);
     let mut headers = package.execution_headers.clone();
-    if headers.is_empty() && first == origin && w == origin {
-        headers.extend(package.origin_header.clone());
+    if headers.is_empty() && first == start && w == start {
+        headers.extend(package.start_header.clone());
     }
     if headers.first().is_none_or(|h| h.number > first) ||
         headers.last().is_none_or(|h| h.number != w)
@@ -679,17 +679,17 @@ fn execution_prefix(
             return Err(candidate("discontinuous execution prefix"));
         }
     }
-    if let Some(header) = headers.iter().find(|h| h.number == origin) &&
-        (header.hash_slow() != fixed.origin_hash() ||
+    if let Some(header) = headers.iter().find(|h| h.number == start) &&
+        (header.hash_slow() != fixed.start_hash() ||
             (fixed.recovery.is_none() &&
                 header.state_root != fixed.genesis.genesis_state_root))
     {
-        return Err(candidate("execution prefix contradicts fixed origin"));
+        return Err(candidate("execution prefix contradicts fixed start"));
     }
     Ok(headers)
 }
 
-/// Check a publisher's anchor choice against origin/parent context before any L1 lookup.
+/// Check a publisher's anchor choice against start/parent context before any L1 lookup.
 fn check_anchor_selection(
     env: &abci::EtnaEnvelope,
     parent: &Header,
@@ -701,12 +701,12 @@ fn check_anchor_selection(
     if generation != state.generation {
         return Err(candidate("execution generation differs from the current generation"));
     }
-    let parent_number = if parent.number == state.origin_height() {
+    let parent_number = if parent.number == state.start_height() {
         state.anchor.number
     } else {
         rules::decode_extra_data_prefix(&parent.extra_data).map_err(candidate)?.anchor
     };
-    let first = parent.number == state.origin_height();
+    let first = parent.number == state.start_height();
     if env.anchor.is_some() != (first || number != parent_number) {
         return Err(candidate("anchor witness presence violates inheritance rules"));
     }
@@ -834,13 +834,13 @@ fn next_signers(
     below: Option<&AnchorState>,
     set: &abci::valstate::ValSet,
 ) -> Result<SignerStatus, ImportError> {
-    if height - 1 == fixed.origin_height() {
+    if height - 1 == fixed.start_height() {
         if !same_powers(set, &fixed.initial_set()) {
             return Err(safety(
-                "the committed set that signs s + 1 is not the origin record's fallback keys",
+                "the committed set that signs s + 1 is not the generation record's fallback keys",
             ));
         }
-        return Ok(SignerStatus::origin(&fixed.fallback_keys));
+        return Ok(SignerStatus::start(&fixed.fallback_keys));
     }
     let anchor = below.ok_or_else(|| unavailable("window omits s - 1"))?;
     let (hash, min_total_stake) = (anchor.inbox.fallback_keys_hash, anchor.inbox.min_total_stake);
@@ -862,7 +862,7 @@ fn next_signers(
                 FallbackReason::Imported
             }),
             min_total_stake: Some(min_total_stake),
-            ..SignerStatus::origin(&keys)
+            ..SignerStatus::start(&keys)
         }),
         None if min_total_stake == U256::MAX => Err(safety(
             "the committed set that signs s + 1 is not the fallback key list that s - 1's \
@@ -1133,7 +1133,7 @@ mod tests {
         let mut params = fx.params.clone();
         params.unsettled_limit = 300;
         let fixed = abci::genesis::verify_original_genesis(&package.genesis, &fx.params).unwrap();
-        package.origin_header = None;
+        package.start_header = None;
         for number in 601..=700 {
             package.execution_headers.push(Header {
                 number,
@@ -1178,14 +1178,14 @@ mod tests {
             recovery: None,
             inbox: fx.params.inbox,
             genesis: fx.snapshot.genesis.clone(),
-            max_anchor_age: fx.timing.origin,
+            max_anchor_age: fx.timing.max_anchor_age,
             last_height: 5,
             last_comet_hash: B256::ZERO,
             parent: parent_info(&fx.headers[&5], fx.headers[&4].timestamp).unwrap(),
             anchor: fx.anchors[&5].clone(),
             val_state: fx.val_states[&5].clone(),
             parent_signers: fx.val_states[&4].current.entries.clone(),
-            signers: abci::Signers::origin(&fx.origin_keys),
+            signers: abci::Signers::start(&fx.generation_keys),
             fallback_keys: Default::default(),
             execution_floor: None,
         };

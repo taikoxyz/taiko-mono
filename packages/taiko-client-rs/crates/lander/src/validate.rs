@@ -183,25 +183,25 @@ pub fn block_parts(block: &RawBlock) -> tendermint::block::parts::Header {
     .expect("nonempty protobuf block yields a nonempty SHA-256 part set")
 }
 
-/// [`verify_body_at_origin`] for generation zero, whose fixed origin is height 0.
+/// [`verify_body_at_start`] for generation zero, whose fixed start is height 0.
 #[cfg(test)]
 pub fn verify_body(
     pair: &CertifiedBlock,
     expected_height: u64,
     parent_el_hash: B256,
 ) -> Result<EtnaEnvelope, ValidationError> {
-    verify_body_at_origin(pair, expected_height, parent_el_hash, 0)
+    verify_body_at_start(pair, expected_height, parent_el_hash, 0)
 }
 
 /// Recomputes every CometBFT body commitment and checks the EL height and parent link; an empty
-/// LastCommit is allowed only at origin + 1.
+/// LastCommit is allowed only at start + 1.
 ///
 /// Needed even for a landed checkpoint: a certificate signs the header, not the RPC's body.
-pub fn verify_body_at_origin(
+pub fn verify_body_at_start(
     pair: &CertifiedBlock,
     expected_height: u64,
     parent_el_hash: B256,
-    origin_height: u64,
+    start_height: u64,
 ) -> Result<EtnaEnvelope, ValidationError> {
     let block = &pair.block;
     if block.header.height.value() != expected_height {
@@ -235,7 +235,7 @@ pub fn verify_body_at_origin(
         return Err(ValidationError::Commitment("block part set"));
     }
     match &block.last_commit {
-        None if origin_height.checked_add(1) == Some(expected_height) => {
+        None if start_height.checked_add(1) == Some(expected_height) => {
             if block.header.last_commit_hash != Some(merkle(&[])) ||
                 block.header.last_block_id.is_some()
             {
@@ -271,20 +271,20 @@ pub fn verify_structure(
     expected_height: u64,
     parent_el_hash: B256,
 ) -> Result<EtnaEnvelope, ValidationError> {
-    verify_structure_at_origin(pair, previous, expected_height, parent_el_hash, 0)
+    verify_structure_at_start(pair, previous, expected_height, parent_el_hash, 0)
 }
 
-/// As [`verify_structure`], allowing an empty LastCommit only at `origin_height + 1`.
-pub fn verify_structure_at_origin(
+/// As [`verify_structure`], allowing an empty LastCommit only at `start_height + 1`.
+pub fn verify_structure_at_start(
     pair: &CertifiedBlock,
     previous: Option<&CertifiedBlock>,
     expected_height: u64,
     parent_el_hash: B256,
-    origin_height: u64,
+    start_height: u64,
 ) -> Result<EtnaEnvelope, ValidationError> {
-    let envelope = verify_body_at_origin(pair, expected_height, parent_el_hash, origin_height)?;
+    let envelope = verify_body_at_start(pair, expected_height, parent_el_hash, start_height)?;
     match (&pair.block.last_commit, previous) {
-        (None, None) if origin_height.checked_add(1) == Some(expected_height) => {}
+        (None, None) if start_height.checked_add(1) == Some(expected_height) => {}
         (Some(last), Some(previous)) if last.block_id == previous.commit.block_id => {}
         _ => {
             return Err(ValidationError::Commitment("missing or conflicting previous block/commit"))
@@ -310,11 +310,11 @@ pub struct EnvelopeContext<'a> {
     pub parent_anchor: &'a AnchorState,
     /// Recovery generation.
     pub generation: u64,
-    /// Generation origin; `None` for generation zero.
-    pub recovery: Option<&'a abci::recovery::RecoveryOrigin>,
+    /// Generation start; `None` for generation zero.
+    pub recovery: Option<&'a abci::recovery::RecoveryStart>,
     /// The Inbox genesis record.
     pub genesis: &'a GenesisRecord,
-    /// Maximum anchor age in seconds from the generation's origin record.
+    /// Maximum anchor age in seconds from the generation's record.
     pub max_anchor_age: u64,
     /// Chain constants.
     pub params: &'a ChainParams,

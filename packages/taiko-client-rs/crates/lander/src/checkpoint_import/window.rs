@@ -15,7 +15,7 @@ pub fn evidence_expired(
 }
 
 /// Prove the window (w, s] holds every height within either evidence age limit at s and the
-/// latest anchor-witness block. It stops at the origin or at an expired w (linked by w + 1's
+/// latest anchor-witness block. It stops at the start or at an expired w (linked by w + 1's
 /// LastBlockID); times increase, so lower heights expired too. A longer window is accepted; the
 /// caller checks w >= o.
 pub(super) fn verify_complete_window(
@@ -24,9 +24,9 @@ pub(super) fn verify_complete_window(
     boundary: Option<&tendermint::block::Header>,
     context: WindowContext,
 ) -> Result<(), ImportError> {
-    let WindowContext { origin, terminal, latest_anchor } = context;
+    let WindowContext { start, terminal, latest_anchor } = context;
     let (_, time) = heights.last().ok_or_else(|| unavailable("empty evidence window"))?;
-    if w > origin {
+    if w > start {
         let header = boundary.ok_or_else(|| unavailable("missing evidence boundary header"))?;
         if !evidence_expired(terminal, *time, w, header.time) {
             return Err(unavailable("window omits still-admissible evidence height w"));
@@ -46,8 +46,8 @@ pub(super) fn verify_complete_window(
 
 /// Independently authenticated generation facts required to prove the window complete.
 pub(super) struct WindowContext {
-    /// Fixed generation origin, never a selected checkpoint.
-    pub origin: u64,
+    /// Fixed generation start, never a selected checkpoint.
+    pub start: u64,
     /// Selected landed height whose post-state evaluates s+1 evidence.
     pub terminal: u64,
     /// Latest retained block containing an anchor witness.

@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn control_has_one_schema_and_always_returns_recovery_origin() {
+    async fn control_has_one_schema_and_always_returns_recovery_start() {
         let dir = tempfile::Builder::new().prefix("etna-t-").tempdir_in("/tmp").unwrap();
         let app = Fixture::genesis(1).app(dir.path());
         let path = app.trust_control_path();

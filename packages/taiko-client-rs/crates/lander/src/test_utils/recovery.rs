@@ -26,12 +26,12 @@ fn builder(f: Arc<Fixture>) -> BatchBuilder<Fixture, Fixture> {
     .unwrap()
 }
 
-/// The origin fallback keys of generations zero and two.
-pub(crate) fn origin_keys() -> abci::fallback::FallbackKeys {
+/// The generation keys of generations zero and two.
+pub(crate) fn generation_keys() -> abci::fallback::FallbackKeys {
     fallback_keys(&[1u8, 2].map(|seed| SigningKey::from_slice(&[seed; 32]).unwrap()))
 }
 
-/// Keeps generation-zero c = 6 and starts generation two at c + 1 with R = 20; the origin keys
+/// Keeps generation-zero c = 6 and starts generation two at c + 1 with R = 20; the generation keys
 /// sign every height.
 pub(crate) async fn fixture(length: u64, checkpoint: u64, tip: u64) -> Fixture {
     fixture_with_minimum(length, checkpoint, tip, U256::MAX).await
@@ -59,7 +59,7 @@ fn fixture_with_invalid_initial_age(length: u64, checkpoint: u64, tip: u64) -> F
         0,
         false,
         EpochFixture { length, advances: false, checkpoint_hash: None },
-        PlantedTiming { origin: 0, slot_282: 0 },
+        PlantedTiming { max_anchor_age: 0, slot_282: 0 },
         SigningPlan::default(),
     );
     recovered(base, length, checkpoint, tip, U256::MAX)
@@ -76,20 +76,20 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     let old_comet = f.snapshot.checkpoint_comet_hash;
     let epoch = 6 / length;
     // Every committee the tests index is the generation's genesis set.
-    let keys = origin_keys();
-    let origin_set = FixtureCommittee::fallback(&keys);
+    let keys = generation_keys();
+    let generation_set = FixtureCommittee::fallback(&keys);
     for e in 0..=((tip + 1) / length).max(epoch + 2) {
-        f.committees.insert(e, origin_set.clone());
+        f.committees.insert(e, generation_set.clone());
     }
-    f.signing_sets.insert(7, origin_set.clone());
-    f.signing_sets.insert(8, origin_set.clone());
-    f.val_states = BTreeMap::from([(6, ValState::genesis(6, &origin_set.members).unwrap())]);
+    f.signing_sets.insert(7, generation_set.clone());
+    f.signing_sets.insert(8, generation_set.clone());
+    f.val_states = BTreeMap::from([(6, ValState::genesis(6, &generation_set.members).unwrap())]);
     f.fallback_lists.insert(keys.hash(), keys.clone());
     let fallback = (keys.hash(), minimum);
     let state_at = |height: u64, hash: B256, comet: B256| {
         let base = state_with_words(
             &f.params,
-            &f.origin_keys,
+            &f.generation_keys,
             fallback,
             (height, hash, comet),
             // Slot 282 was rewritten before `recover` copied it into generation two's record.
@@ -102,7 +102,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             .collect::<Vec<_>>();
         let slots = &mut accounts.iter_mut().find(|(a, _)| *a == f.params.inbox).unwrap().1;
         slots.push((inbox::slot(inbox::RECOVERY_GENERATION), U256::from(2)));
-        slots.extend(inbox::origin_slots(2).into_iter().zip([
+        slots.extend(inbox::generation_slots(2).into_iter().zip([
             U256::from(6),
             U256::from(20),
             U256::from(20),
@@ -137,7 +137,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
         el_header: old_el.clone(),
         parent_headers: vec![f.headers[&5].clone()],
     };
-    let origin = abci::recovery::verify_recovery_witness(&witness, &f.params).unwrap();
+    let recovery = abci::recovery::verify_recovery_witness(&witness, &f.params).unwrap();
     let next_header = l1_header(21, &r_state, r_header.hash());
     let mut next_anchor = anchor(&next_header, 6, old_el.hash_slow(), fallback);
     next_anchor.inbox.recovery_generation = 2;
@@ -232,7 +232,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     }
     let raw = f.l1_headers[&23].clone();
     f.snapshot = LandingSnapshot {
-        recovery: Some(origin),
+        recovery: Some(recovery),
         recovery_witness: Some(alloy_rlp::encode(&witness).into()),
         generation: 2,
         checkpoint_height: checkpoint,
@@ -263,12 +263,12 @@ async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_gene
     .unwrap();
     assert_eq!(decoded.generation, 2);
     assert_eq!(
-        crate::l1::snapshot_origin(snapshot).unwrap().max_anchor_age,
+        crate::l1::snapshot_generation(snapshot).unwrap().max_anchor_age,
         RECOVERY_MAX_ANCHOR_AGE
     );
     let generation_zero = LandingSnapshot { recovery: None, generation: 0, ..decoded };
     assert!(matches!(
-        crate::l1::snapshot_origin(&generation_zero),
+        crate::l1::snapshot_generation(&generation_zero),
         Err(crate::LanderError::Configuration(_))
     ));
     let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
@@ -276,24 +276,27 @@ async fn an_out_of_bounds_generation_zero_record_does_not_block_a_recovered_gene
 }
 
 #[tokio::test]
-async fn recovery_origin_uses_retained_boundary_and_the_origin_keys() {
+async fn recovery_start_uses_retained_boundary_and_the_generation_keys() {
     for length in [6, 7, 8] {
         let f = Arc::new(fixture(length, 6, 12).await);
         let snapshot = &f.snapshot;
         let old_landing_comet_hash = snapshot.checkpoint_comet_hash;
-        assert_eq!(snapshot.origin_height(), 6);
+        assert_eq!(snapshot.start_height(), 6);
         assert_eq!(snapshot.recovery.as_ref().unwrap().comet_hash, old_landing_comet_hash);
-        assert_eq!(snapshot.recovery.as_ref().unwrap().fallback_keys_hash, origin_keys().hash());
+        assert_eq!(
+            snapshot.recovery.as_ref().unwrap().fallback_keys_hash,
+            generation_keys().hash()
+        );
         let prepared = builder(f.clone()).prepare(snapshot.clone()).await.unwrap().unwrap();
         prepared.batch.verify_restored().unwrap();
-        let origin_set =
-            crate::committee::Validators::from_powers(&origin_keys().validator_set()).unwrap();
+        let generation_set =
+            crate::committee::Validators::from_powers(&generation_keys().validator_set()).unwrap();
         assert!(
             prepared
                 .batch
                 .blocks
                 .iter()
-                .all(|pair| pair.block.header.validators_hash == origin_set.hash())
+                .all(|pair| pair.block.header.validators_hash == generation_set.hash())
         );
         assert!(prepared.batch.anchors.iter().all(|a| a.number >= 20));
         assert!(prepared.batch.blocks[0].block.last_commit.is_none());
@@ -302,10 +305,10 @@ async fn recovery_origin_uses_retained_boundary_and_the_origin_keys() {
 
 /// The parent words are the old generation's stored hashes.
 #[tokio::test]
-async fn recovered_origin_binds_the_stored_parent_words() {
+async fn recovered_start_binds_the_stored_parent_words() {
     for length in [6, 7, 8] {
         let f = Arc::new(fixture(length, 6, 18).await);
-        let origin = f.snapshot.recovery.clone().unwrap();
+        let recovery = f.snapshot.recovery.clone().unwrap();
         let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
         let batch = &prepared.batch;
         let leaves: Vec<_> = (7..18)
@@ -326,14 +329,14 @@ async fn recovered_origin_binds_the_stored_parent_words() {
             &batch.blobs.versioned_hashes,
             &batch.leaves,
         );
-        assert_eq!(&words[6 * 32..7 * 32], origin.el_hash.as_slice(), "length {length}");
-        assert_eq!(&words[7 * 32..8 * 32], origin.comet_hash.as_slice(), "length {length}");
+        assert_eq!(&words[6 * 32..7 * 32], recovery.el_hash.as_slice(), "length {length}");
+        assert_eq!(&words[7 * 32..8 * 32], recovery.comet_hash.as_slice(), "length {length}");
         batch.verify_restored().unwrap();
     }
 }
 
 #[tokio::test]
-async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_keys() {
+async fn recovery_later_checkpoint_keeps_authenticated_start_and_the_generation_keys() {
     let mut terminal_leaves = BTreeMap::new();
     for (length, checkpoint) in [6, 7, 8].into_iter().flat_map(|l| [6, 12].map(|p| (l, p))) {
         let f = Arc::new(fixture(length, checkpoint, 18).await);
@@ -380,7 +383,7 @@ async fn recovery_later_checkpoint_keeps_authenticated_origin_and_the_origin_key
 /// R joins the reference chain only as a block's anchor; requiring it in every batch would make
 /// the generation unlandable once R falls past the reference bound.
 #[tokio::test]
-async fn recovery_root_is_consumed_only_from_the_origin() {
+async fn recovery_root_is_consumed_only_from_the_start() {
     // c = 6, R = 20, c + 1 anchors at R, 8 moves to 21 and blocks from 9 on inherit it.
     for (length, checkpoint, tip, uses_r) in [
         (6, 6, 18, true),
@@ -404,44 +407,51 @@ async fn recovery_root_is_consumed_only_from_the_origin() {
     }
 }
 
-/// Without R, the starting proof still carries generation two's origin record (slot 290).
+/// Without R, the starting proof still carries generation two's record (slot 290).
 #[tokio::test]
-async fn starting_witness_authenticates_the_generation_origin_record() {
+async fn starting_witness_authenticates_the_generation_record() {
     let f = Arc::new(fixture(8, 12, 18).await);
-    let origin = f.snapshot.recovery.clone().unwrap();
+    let recovery = f.snapshot.recovery.clone().unwrap();
     let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
     let witness = &prepared.batch.starting_inbox_witness;
     let reference = RawL1Header::from_raw(prepared.batch.reference_headers[0].clone()).unwrap();
     assert_eq!(witness.l1_header, reference);
-    let slots = inbox::origin_slots(origin.generation);
+    let slots = inbox::generation_slots(recovery.generation);
     let record = slots.map(|slot| {
-        witness.inbox.storage.iter().find(|p| p.slot == slot).expect("origin slot is proven").value
+        witness
+            .inbox
+            .storage
+            .iter()
+            .find(|p| p.slot == slot)
+            .expect("generation slot is proven")
+            .value
     });
     assert_eq!(
         record,
         [
-            U256::from(origin.height),
-            U256::from(origin.l1_number),
-            U256::from(origin.l1_timestamp),
-            origin.fallback_keys_hash.into(),
+            U256::from(recovery.height),
+            U256::from(recovery.l1_number),
+            U256::from(recovery.l1_timestamp),
+            recovery.fallback_keys_hash.into(),
             U256::from(RECOVERY_MAX_ANCHOR_AGE),
         ]
     );
-    assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
+    assert_eq!(recovery.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
     let (_, record) =
         crate::l1::verify_starting_inbox(witness, &reference, 2, f.params.inbox).unwrap();
-    assert_eq!(record, crate::l1::snapshot_origin(&f.snapshot).unwrap());
+    assert_eq!(record, crate::l1::snapshot_generation(&f.snapshot).unwrap());
 
-    let mut without_origin = witness.clone();
-    without_origin.inbox.storage.retain(|p| !slots.contains(&p.slot));
+    let mut without_generation_record = witness.clone();
+    without_generation_record.inbox.storage.retain(|p| !slots.contains(&p.slot));
     assert!(
-        crate::l1::verify_starting_inbox(&without_origin, &reference, 2, f.params.inbox).is_err()
+        crate::l1::verify_starting_inbox(&without_generation_record, &reference, 2, f.params.inbox)
+            .is_err()
     );
     assert!(crate::l1::verify_starting_inbox(witness, &reference, 0, f.params.inbox).is_err());
 }
 
 #[tokio::test]
-async fn recovery_requires_origin_evidence_pair_and_rejects_tampering() {
+async fn recovery_requires_start_evidence_pair_and_rejects_tampering() {
     let f = fixture(6, 6, 12).await;
     crate::l1::authenticate_snapshot(&f.snapshot, &f.params).unwrap();
     for mutation in 0..8 {
@@ -470,28 +480,28 @@ async fn recovery_empty_last_commit_only_authenticates_at_first_generation_heigh
     let f = fixture(8, 6, 12).await;
     let first = &f.blocks[&7];
     let parent = f.headers[&6].hash_slow();
-    crate::validate::verify_structure_at_origin(first, None, 7, parent, 6).unwrap();
+    crate::validate::verify_structure_at_start(first, None, 7, parent, 6).unwrap();
     assert!(crate::validate::verify_structure(first, None, 7, parent).is_err());
-    assert!(crate::validate::verify_structure_at_origin(first, None, 7, parent, 5).is_err());
+    assert!(crate::validate::verify_structure_at_start(first, None, 7, parent, 5).is_err());
     let mut bad = first.clone();
     bad.block.header.last_block_id = Some(first.commit.block_id);
     let keys =
         vec![SigningKey::from_slice(&[1; 32]).unwrap(), SigningKey::from_slice(&[2; 32]).unwrap()];
     super::super::consensus::resign(&mut bad, &f.committees[&0], &keys);
-    assert!(crate::validate::verify_structure_at_origin(&bad, None, 7, parent, 6).is_err());
+    assert!(crate::validate::verify_structure_at_start(&bad, None, 7, parent, 6).is_err());
     let mut second = f.blocks[&8].clone();
     second.block.last_commit = None;
     second.block.header.last_block_id = None;
     second.block.header.last_commit_hash = Some(super::super::consensus::merkle(&[]));
     super::super::consensus::resign(&mut second, &f.committees[&0], &keys);
     assert!(
-        crate::validate::verify_structure_at_origin(&second, None, 8, f.headers[&7].hash_slow(), 6)
+        crate::validate::verify_structure_at_start(&second, None, 8, f.headers[&7].hash_slow(), 6)
             .is_err()
     );
     let mut raw = first.block_proto().unwrap();
     raw.last_commit.as_mut().unwrap().height = 1;
     let malformed = CertifiedBlock::from_raw(raw, first.commit.clone()).unwrap();
-    assert!(crate::validate::verify_structure_at_origin(&malformed, None, 7, parent, 6).is_err());
+    assert!(crate::validate::verify_structure_at_start(&malformed, None, 7, parent, 6).is_err());
 }
 
 #[tokio::test]

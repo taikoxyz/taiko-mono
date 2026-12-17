@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LANDER_RESTART = ("lander_cli", "lander_cli_recovers_from_sigkill_and_resumes_after_sigterm")
 ABCI_START = ("single_validator", "single_validator_produces_blocks_by_the_header_rules")
 RECOVER = ("governance_recovery", "governance_recovery_command_produces_and_lands")
-IMPORT = ("governance_recovery", "checkpoint_import_fixed_origin_runs_original_stock_init_chain")
+IMPORT = ("governance_recovery", "checkpoint_import_fixed_start_runs_original_stock_init_chain")
 MIXED_TEST_TARGETS = {"cleanup", "lander_cli"}
 
 

@@ -93,7 +93,7 @@ func TestExportComparesStoredPrioritiesAndProposers(t *testing.T) {
 }
 
 func TestSnapshotHeightIsTheCommittedHeightAndExportNamesAMismatch(t *testing.T) {
-	origin, err := sm.MakeGenesisState(exportGenesis(1))
+	start, err := sm.MakeGenesisState(exportGenesis(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,13 +103,13 @@ func TestSnapshotHeightIsTheCommittedHeightAndExportNamesAMismatch(t *testing.T)
 		t.Fatal(err)
 	}
 	// A state after block 5 also holds the set that signed it.
-	later := origin.Copy()
+	later := start.Copy()
 	later.LastBlockHeight = 5
-	later.LastValidators = origin.Validators.Copy()
+	later.LastValidators = start.Validators.Copy()
 	for name, c := range map[string]struct {
 		state  sm.State
 		height int64
-	}{"origin": {origin, 0}, "recovery origin": {recovered, 6}, "later": {later, 5}} {
+	}{"start": {start, 0}, "recovery start": {recovered, 6}, "later": {later, 5}} {
 		report, err := SnapshotHeight(saveStockState(t, c.state))
 		if err != nil || report != (SnapshotReport{ChainID: "test", LastBlockHeight: c.height}) {
 			t.Fatalf("%s: got %+v, %v", name, report, err)

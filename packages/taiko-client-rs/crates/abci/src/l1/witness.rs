@@ -13,7 +13,7 @@ use crate::{
     },
     types::{AccountWitness, AnchorState, GenesisRecord, InboxFacts},
 };
-use etna_core::types::OriginRecord;
+use etna_core::types::GenerationRecord;
 
 /// Why an anchor or genesis witness was rejected.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -38,10 +38,10 @@ pub enum WitnessError {
         /// The plain Inbox slot number ([`inbox::slot`]).
         slot: u64,
     },
-    /// The generation-zero origin differs from the genesis record, sets reserved bits or names
-    /// no fallback key list.
-    #[error("invalid generation-zero origin")]
-    InvalidOrigin,
+    /// Generation 0's generation record differs from the genesis record, sets reserved bits or
+    /// names no fallback key list.
+    #[error("invalid generation-zero record")]
+    InvalidGenerationRecord,
     /// Genesis only: `startBlockHash` is zero.
     #[error("genesis record has a zero genesis block hash")]
     ZeroGenesisHash,
@@ -86,16 +86,17 @@ pub(crate) fn anchor_state(header: &RawL1Header, inbox: InboxFacts) -> AnchorSta
 }
 
 /// Verifies the genesis Inbox witness against the `L1_0` state root and returns the genesis
-/// record, the genesis anchor's facts and generation 0's origin record.
+/// record, the genesis anchor's facts and generation 0's record.
 ///
-/// Slots 278, 279 and 282 are not proven: the facts take the origin's key list hash and a
-/// minimum stake of 2^256 − 1 (no candidate usable). The origin age is returned unchecked; only
-/// starting generation 0 checks its bounds, as this proof also serves later recoveries.
+/// Slots 278, 279 and 282 are not proven: the facts take the generation record's key list hash and
+/// a minimum stake of 2^256 − 1 (no candidate usable). The record's maximum anchor age is returned
+/// unchecked; only starting generation 0 checks its bounds, as this proof also serves later
+/// recoveries.
 pub fn verify_genesis_inbox(
     state_root: B256,
     w: &AccountWitness,
     inbox: Address,
-) -> Result<(GenesisRecord, InboxFacts, OriginRecord), WitnessError> {
+) -> Result<(GenesisRecord, InboxFacts, GenerationRecord), WitnessError> {
     check_contract(w, inbox)?;
     let storage = verify_account_witness(state_root, w, &inbox::genesis_slots())?;
 
@@ -118,14 +119,15 @@ pub fn verify_genesis_inbox(
         genesis_hash: inbox_word(&storage, inbox::START_BLOCK_HASH).into(),
         genesis_state_root: inbox_word(&storage, inbox::START_STATE_ROOT).into(),
     };
-    let origin =
-        inbox::decode_origin_record(inbox::origin_slots(0).map(|slot| word(&storage, slot)))
-            .filter(|origin| {
-                origin.start_height == genesis.genesis_height &&
-                    origin.l1_number == genesis.l1_0 &&
-                    !origin.fallback_keys_hash.is_zero()
-            })
-            .ok_or(WitnessError::InvalidOrigin)?;
+    let generation_record = inbox::decode_generation_record(
+        inbox::generation_slots(0).map(|slot| word(&storage, slot)),
+    )
+    .filter(|generation_record| {
+        generation_record.start_height == genesis.genesis_height &&
+            generation_record.l1_number == genesis.l1_0 &&
+            !generation_record.fallback_keys_hash.is_zero()
+    })
+    .ok_or(WitnessError::InvalidGenerationRecord)?;
     if genesis.genesis_hash.is_zero() {
         return Err(WitnessError::ZeroGenesisHash);
     }
@@ -136,10 +138,10 @@ pub fn verify_genesis_inbox(
         recovery_generation: word_u48(inbox_word(&storage, inbox::RECOVERY_GENERATION), 0),
         last_checkpoint_height: genesis.genesis_height,
         last_checkpoint_hash: genesis.genesis_hash,
-        fallback_keys_hash: origin.fallback_keys_hash,
+        fallback_keys_hash: generation_record.fallback_keys_hash,
         min_total_stake: U256::MAX,
     };
-    Ok((genesis, facts, origin))
+    Ok((genesis, facts, generation_record))
 }
 
 /// Rejects a witness that proves an account other than the configured Inbox.
@@ -182,15 +184,15 @@ mod tests {
             last_checkpoint_hash: B256::repeat_byte(0xc4),
             last_checkpoint_comet_hash: B256::ZERO,
             genesis: Some(sample_genesis_record()),
-            origin_fallback_keys_hash: B256::repeat_byte(0xe0),
-            origin_max_anchor_age: SAMPLE_MAX_ANCHOR_AGE,
+            generation_keys_hash: B256::repeat_byte(0xe0),
+            generation_max_anchor_age: SAMPLE_MAX_ANCHOR_AGE,
             slot_282: SAMPLE_MAX_ANCHOR_AGE,
             fallback_keys_hash: B256::repeat_byte(0xe1),
             min_total_stake: U256::from(0xe2),
         }
     }
 
-    fn origin_hash() -> B256 {
+    fn generation_keys_hash() -> B256 {
         B256::repeat_byte(0xc0)
     }
 
@@ -285,10 +287,10 @@ mod tests {
             word("config_hash", 0xa3),
             (slot("min_total_stake"), U256::from((1u64 << 48) - 5)),
             word("fallback_keys_hash", 0xa4),
-            // Slot 282 differs from the origin's copy: neither witness reads it.
+            // Slot 282 differs from the generation record's copy: neither witness reads it.
             (slot("max_anchor_age"), U256::from(1_152)),
         ];
-        words.extend(inbox::origin_slots(0).into_iter().zip([
+        words.extend(inbox::generation_slots(0).into_iter().zip([
             U256::ZERO,
             U256::from(max48 - 2),
             U256::from(1),
@@ -300,7 +302,7 @@ mod tests {
         let state = TestState::new(accounts);
 
         let genesis_witness = state.witness(INBOX, &inbox::genesis_slots());
-        let (genesis, _, origin) =
+        let (genesis, _, generation_record) =
             verify_genesis_inbox(state.state_root(), &genesis_witness, INBOX).unwrap();
         assert_eq!(
             genesis,
@@ -312,8 +314,8 @@ mod tests {
                 genesis_state_root: B256::repeat_byte(0xa2),
             }
         );
-        assert_eq!(origin.fallback_keys_hash, B256::repeat_byte(0xa5));
-        assert_eq!(origin.max_anchor_age, max48);
+        assert_eq!(generation_record.fallback_keys_hash, B256::repeat_byte(0xa5));
+        assert_eq!(generation_record.max_anchor_age, max48);
 
         let anchor = anchor_witness_in(&state, INBOX, l1_header(4_242, 1_760_000_123));
         assert_eq!(
@@ -465,12 +467,13 @@ mod tests {
             last_checkpoint_hash: B256::repeat_byte(0x01),
             fallback_keys_hash: B256::repeat_byte(0x77),
             min_total_stake: U256::from(5),
-            origin_max_anchor_age: max_anchor_age,
+            generation_max_anchor_age: max_anchor_age,
             slot_282: 1,
-            ..InboxStorage::genesis(genesis.clone(), origin_hash())
+            ..InboxStorage::genesis(genesis.clone(), generation_keys_hash())
         };
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
-        let (decoded, facts, origin) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
+        let (decoded, facts, generation_record) =
+            verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
 
         assert_eq!(decoded, genesis);
         assert_eq!(
@@ -480,17 +483,17 @@ mod tests {
                 recovery_generation: 6,
                 last_checkpoint_height: genesis.genesis_height,
                 last_checkpoint_hash: genesis.genesis_hash,
-                fallback_keys_hash: origin_hash(),
+                fallback_keys_hash: generation_keys_hash(),
                 min_total_stake: U256::MAX,
             }
         );
         assert_eq!(
-            origin,
-            OriginRecord {
+            generation_record,
+            GenerationRecord {
                 start_height: 0,
                 l1_number: genesis.l1_0,
                 l1_timestamp: 1_760_000_000 + 12 * genesis.l1_0,
-                fallback_keys_hash: origin_hash(),
+                fallback_keys_hash: generation_keys_hash(),
                 max_anchor_age,
             }
         );
@@ -499,7 +502,8 @@ mod tests {
     #[test]
     fn slot_272_bits_from_96_are_reserved() {
         for bit in [96, 143, 144, 255] {
-            let mut words = InboxStorage::genesis(sample_genesis_record(), origin_hash()).slots();
+            let mut words =
+                InboxStorage::genesis(sample_genesis_record(), generation_keys_hash()).slots();
             let activation = inbox::slot(inbox::GENESIS_PACKED);
             let (_, word) = words.iter_mut().find(|(slot, _)| *slot == activation).unwrap();
             *word |= U256::from(1) << bit;
@@ -516,8 +520,8 @@ mod tests {
         }
         let l1_0 = (1u64 << 48) - 1;
         let genesis = GenesisRecord { l1_0, ..sample_genesis_record() };
-        let mut words = InboxStorage::genesis(genesis, origin_hash()).slots();
-        words.push((inbox::origin_slots(0)[2], U256::from(99)));
+        let mut words = InboxStorage::genesis(genesis, generation_keys_hash()).slots();
+        words.push((inbox::generation_slots(0)[2], U256::from(99)));
         let mut accounts = filler_accounts();
         accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
         let state = TestState::new(accounts);
@@ -529,7 +533,8 @@ mod tests {
     #[test]
     fn genesis_rejects_bits_above_the_status_and_the_generation() {
         for (slot, bit) in [(inbox::STATUS, 8), (inbox::RECOVERY_GENERATION, 48)] {
-            let mut words = InboxStorage::genesis(sample_genesis_record(), origin_hash()).slots();
+            let mut words =
+                InboxStorage::genesis(sample_genesis_record(), generation_keys_hash()).slots();
             let key = inbox::slot(slot);
             let (_, word) = words.iter_mut().find(|(s, _)| *s == key).unwrap();
             *word |= U256::from(1) << bit;
@@ -544,18 +549,18 @@ mod tests {
         }
     }
 
-    /// A nonzero S (a switching network) is accepted when the origin agrees.
+    /// A nonzero S (a switching network) is accepted when the generation record agrees.
     #[test]
-    fn genesis_rejects_an_origin_zero_start_other_than_s() {
+    fn genesis_rejects_a_generation_zero_start_other_than_s() {
         let mut genesis = sample_genesis_record();
         genesis.genesis_height = 1;
-        let storage = InboxStorage::genesis(genesis, origin_hash());
+        let storage = InboxStorage::genesis(genesis, generation_keys_hash());
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         let (verified, _, _) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
         assert_eq!(verified.genesis_height, 1);
         for start in [0u64, 2] {
             let mut words = storage.slots();
-            words.iter_mut().find(|(s, _)| *s == inbox::origin_slots(0)[0]).unwrap().1 =
+            words.iter_mut().find(|(s, _)| *s == inbox::generation_slots(0)[0]).unwrap().1 =
                 U256::from(start);
             let mut accounts = filler_accounts();
             accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
@@ -563,15 +568,15 @@ mod tests {
             let w = state.witness(INBOX, &inbox::genesis_slots());
             assert_eq!(
                 verify_genesis_inbox(state.state_root(), &w, INBOX),
-                Err(WitnessError::InvalidOrigin),
-                "origin-zero start {start}"
+                Err(WitnessError::InvalidGenerationRecord),
+                "generation-zero start {start}"
             );
         }
     }
 
     #[test]
     fn genesis_rejects_another_contract() {
-        let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
+        let storage = InboxStorage::genesis(sample_genesis_record(), generation_keys_hash());
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         let err = verify_genesis_inbox(state.state_root(), &w, OTHER).unwrap_err();
         assert_eq!(err, WitnessError::WrongContract { expected: OTHER, got: INBOX });
@@ -579,7 +584,7 @@ mod tests {
 
     #[test]
     fn genesis_rejects_a_wrong_state_root() {
-        let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
+        let storage = InboxStorage::genesis(sample_genesis_record(), generation_keys_hash());
         let (w, _) = genesis_inbox_witness(INBOX, &storage);
         let err = verify_genesis_inbox(B256::repeat_byte(0x01), &w, INBOX).unwrap_err();
         assert!(matches!(err, WitnessError::Mpt(MptError::Account(_))), "{err:?}");
@@ -587,7 +592,7 @@ mod tests {
 
     #[test]
     fn genesis_rejects_an_anchor_slot_set() {
-        let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
+        let storage = InboxStorage::genesis(sample_genesis_record(), generation_keys_hash());
         let (w, state) = anchor_witness(INBOX, &storage, l1_header(9, 99));
         let err = verify_genesis_inbox(state.state_root(), &w.inbox, INBOX).unwrap_err();
         assert!(matches!(err, WitnessError::Mpt(MptError::SlotSet { .. })), "{err:?}");
@@ -598,7 +603,7 @@ mod tests {
         for state_value in [0u8, 1, 2, 4, u8::MAX] {
             let storage = InboxStorage {
                 status: state_value,
-                ..InboxStorage::genesis(sample_genesis_record(), origin_hash())
+                ..InboxStorage::genesis(sample_genesis_record(), generation_keys_hash())
             };
             let (w, state) = genesis_inbox_witness(INBOX, &storage);
             let err = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap_err();
@@ -609,50 +614,52 @@ mod tests {
     #[test]
     fn genesis_rejects_a_zero_genesis_hash() {
         let genesis = GenesisRecord { genesis_hash: B256::ZERO, ..sample_genesis_record() };
-        let storage = InboxStorage::genesis(genesis, origin_hash());
+        let storage = InboxStorage::genesis(genesis, generation_keys_hash());
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         let err = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap_err();
         assert_eq!(err, WitnessError::ZeroGenesisHash);
     }
 
     #[test]
-    fn genesis_rejects_an_origin_without_a_fallback_keys_hash() {
+    fn genesis_rejects_a_generation_record_without_a_fallback_keys_hash() {
         let storage = InboxStorage::genesis(sample_genesis_record(), B256::ZERO);
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         assert_eq!(
             verify_genesis_inbox(state.state_root(), &w, INBOX),
-            Err(WitnessError::InvalidOrigin)
+            Err(WitnessError::InvalidGenerationRecord)
         );
-        let mut words = InboxStorage::genesis(sample_genesis_record(), origin_hash()).slots();
-        words.push((inbox::origin_slots(0)[0], U256::from(1) << 48));
+        let mut words =
+            InboxStorage::genesis(sample_genesis_record(), generation_keys_hash()).slots();
+        words.push((inbox::generation_slots(0)[0], U256::from(1) << 48));
         let mut accounts = filler_accounts();
         accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
         let state = TestState::new(accounts);
         let w = state.witness(INBOX, &inbox::genesis_slots());
         assert_eq!(
             verify_genesis_inbox(state.state_root(), &w, INBOX),
-            Err(WitnessError::InvalidOrigin)
+            Err(WitnessError::InvalidGenerationRecord)
         );
     }
 
     #[test]
-    fn genesis_returns_the_origin_max_anchor_age_without_checking_its_bounds() {
+    fn genesis_returns_the_generation_max_anchor_age_without_checking_its_bounds() {
         for max_anchor_age in [0, 1151, 1152, 7200, (1u64 << 48) - 1] {
             let storage = InboxStorage {
-                origin_max_anchor_age: max_anchor_age,
+                generation_max_anchor_age: max_anchor_age,
                 slot_282: SAMPLE_MAX_ANCHOR_AGE,
-                ..InboxStorage::genesis(sample_genesis_record(), origin_hash())
+                ..InboxStorage::genesis(sample_genesis_record(), generation_keys_hash())
             };
             let (w, state) = genesis_inbox_witness(INBOX, &storage);
-            let (decoded, _, origin) = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
+            let (decoded, _, generation_record) =
+                verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap();
             assert_eq!(decoded, sample_genesis_record());
-            assert_eq!(origin.max_anchor_age, max_anchor_age);
+            assert_eq!(generation_record.max_anchor_age, max_anchor_age);
         }
     }
 
     #[test]
     fn genesis_rejects_bits_above_the_max_anchor_age() {
-        let storage = InboxStorage::genesis(sample_genesis_record(), origin_hash());
+        let storage = InboxStorage::genesis(sample_genesis_record(), generation_keys_hash());
         let with_high_bits = |target: B256| {
             let slots = storage
                 .slots()
@@ -667,20 +674,23 @@ mod tests {
             let w = state.witness(INBOX, &inbox::genesis_slots());
             verify_genesis_inbox(state.state_root(), &w, INBOX)
         };
-        assert_eq!(with_high_bits(inbox::origin_slots(0)[4]), Err(WitnessError::InvalidOrigin));
-        let (_, _, origin) = with_high_bits(inbox::slot(inbox::MAX_ANCHOR_AGE)).unwrap();
-        assert_eq!(origin.max_anchor_age, SAMPLE_MAX_ANCHOR_AGE);
+        assert_eq!(
+            with_high_bits(inbox::generation_slots(0)[4]),
+            Err(WitnessError::InvalidGenerationRecord)
+        );
+        let (_, _, generation_record) = with_high_bits(inbox::slot(inbox::MAX_ANCHOR_AGE)).unwrap();
+        assert_eq!(generation_record.max_anchor_age, SAMPLE_MAX_ANCHOR_AGE);
     }
 
     #[test]
     fn genesis_rejects_an_uninitialized_record() {
-        // With only the status set, the missing origin record trips first.
+        // With only the status set, the missing generation record trips first.
         let storage = InboxStorage {
             genesis: None,
-            ..InboxStorage::genesis(sample_genesis_record(), origin_hash())
+            ..InboxStorage::genesis(sample_genesis_record(), generation_keys_hash())
         };
         let (w, state) = genesis_inbox_witness(INBOX, &storage);
         let err = verify_genesis_inbox(state.state_root(), &w, INBOX).unwrap_err();
-        assert_eq!(err, WitnessError::InvalidOrigin);
+        assert_eq!(err, WitnessError::InvalidGenerationRecord);
     }
 }

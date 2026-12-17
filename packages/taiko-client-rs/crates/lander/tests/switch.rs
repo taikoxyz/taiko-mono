@@ -158,7 +158,7 @@ async fn implementation(f: &ContractFixture, proxy: Address, at: B256) -> Result
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_no_unzen_state()
 -> Result<()> {
-    let (mut f, Switching { unzen, fork_time, origin_multisig: multisig }) =
+    let (mut f, Switching { unzen, fork_time, genesis_setter: multisig }) =
         ContractFixture::deploy_switching(3_600).await?;
     let p = f.anvil.provider.clone();
     let user: Address = USER_KEY.parse::<alloy::signers::local::PrivateKeySigner>()?.address();
@@ -173,7 +173,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let switch = f.params.switch.as_mut().context("switching parameters")?;
     switch.signal_service_implementation = signal_service_implementation;
     switch.staking_implementation = staking_implementation;
-    let set_origin = EtnaInbox::setEtnaGenesisCall { _s: U48::from(S) }.abi_encode();
+    let set_etna_genesis = EtnaInbox::setEtnaGenesisCall { _s: U48::from(S) }.abi_encode();
 
     // The root-only SignalService keeps the state root alone and answers a zero hash.
     forward(&f, unzen, (S, hash, root)).await?;
@@ -191,7 +191,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         &p,
         multisig,
         f.inbox,
-        set_origin.clone(),
+        set_etna_genesis.clone(),
         EtnaInbox::BeforeEtnaForkTime::SELECTOR,
     )
     .await?;
@@ -206,7 +206,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         &p,
         multisig,
         f.inbox,
-        set_origin.clone(),
+        set_etna_genesis.clone(),
         EtnaInbox::ProposalsNotClosed::SELECTOR,
     )
     .await?;
@@ -228,7 +228,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         &p,
         multisig,
         f.inbox,
-        set_origin.clone(),
+        set_etna_genesis.clone(),
         EtnaInbox::UnzenNotFinalized::SELECTOR,
     )
     .await?;
@@ -243,7 +243,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         &p,
         multisig,
         f.inbox,
-        set_origin.clone(),
+        set_etna_genesis.clone(),
         EtnaInbox::UnzenTipHashZero::SELECTOR,
     )
     .await?;
@@ -255,11 +255,17 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         _lastFinalizedBlockHash: hash,
     };
     transact(&p, f.admin, unzen, final_state.abi_encode()).await?;
-    assert_reverts(&p, user, f.inbox, set_origin.clone(), EtnaInbox::NotGenesisSetter::SELECTOR)
-        .await?;
+    assert_reverts(
+        &p,
+        user,
+        f.inbox,
+        set_etna_genesis.clone(),
+        EtnaInbox::NotGenesisSetter::SELECTOR,
+    )
+    .await?;
     let unwritten = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
     assert_eq!((unwritten.height_.to::<u64>(), unwritten.blockHash_), (0, B256::ZERO));
-    let written = transact(&p, multisig, f.inbox, set_origin.clone()).await?;
+    let written = transact(&p, multisig, f.inbox, set_etna_genesis.clone()).await?;
     let l1_0 = written.block_number.context("start write block")?;
     let event = written.decoded_log::<EtnaInbox::StartWritten>().context("StartWritten")?;
     assert_eq!(
@@ -269,8 +275,14 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let recorded = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
     assert_eq!((recorded.height_.to::<u64>(), recorded.blockHash_), (S, hash));
     assert_eq!(f.checkpoint().await?, (S, hash));
-    assert_reverts(&p, multisig, f.inbox, set_origin, EtnaInbox::StartAlreadyWritten::SELECTOR)
-        .await?;
+    assert_reverts(
+        &p,
+        multisig,
+        f.inbox,
+        set_etna_genesis,
+        EtnaInbox::StartAlreadyWritten::SELECTOR,
+    )
+    .await?;
     for number in [S, S + 1] {
         let error = forward(&f, unzen, (number, hash, root)).await.expect_err("forwarder closed");
         let text = format!("{error:#}");

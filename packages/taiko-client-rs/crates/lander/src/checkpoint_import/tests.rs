@@ -127,7 +127,7 @@ impl L1Source for OwnL1 {
 }
 
 fn frames(fx: &Fixture, height: u64) -> Vec<Result<WindowBlock, ImportError>> {
-    (fx.snapshot.origin_height() + 1..=height)
+    (fx.snapshot.start_height() + 1..=height)
         .map(|h| {
             let pair = &fx.blocks[&h];
             // The set 4.3 gave the height signs it.
@@ -348,7 +348,7 @@ async fn older_retained_checkpoint_below_the_latest_landing_imports() {
 }
 
 #[tokio::test]
-async fn origin_uses_fixed_genesis_without_old_consensus_parent() {
+async fn start_uses_fixed_genesis_without_old_consensus_parent() {
     let fx = std::sync::Arc::new(Fixture::new(0, 0));
     let package = import_package(&fx, 0).await;
     let result = authenticate_import(&package, std::iter::empty(), &fx.params, &OwnL1(fx.clone()))
@@ -462,7 +462,7 @@ fn fast_blocks_require_more_than_height_limit_and_boundary_equality_is_not_expir
             w,
             &heights,
             Some(&boundary),
-            window::WindowContext { origin: 0, terminal: 200_000, latest_anchor: 200_000 },
+            window::WindowContext { start: 0, terminal: 200_000, latest_anchor: 200_000 },
         )
         .unwrap();
         // One block shorter omits w + 1, whose evidence stock still accepts.
@@ -474,7 +474,7 @@ fn fast_blocks_require_more_than_height_limit_and_boundary_equality_is_not_expir
                 w + 1,
                 &heights[1..],
                 Some(&shorter),
-                window::WindowContext { origin: 0, terminal: 200_000, latest_anchor: 200_000 }
+                window::WindowContext { start: 0, terminal: 200_000, latest_anchor: 200_000 }
             ),
             Err(ImportError::Unavailable(_))
         ));
@@ -483,7 +483,7 @@ fn fast_blocks_require_more_than_height_limit_and_boundary_equality_is_not_expir
                 w,
                 &heights,
                 None,
-                window::WindowContext { origin: 0, terminal: 200_000, latest_anchor: 200_000 }
+                window::WindowContext { start: 0, terminal: 200_000, latest_anchor: 200_000 }
             ),
             Err(ImportError::Unavailable(_))
         ));
@@ -495,7 +495,7 @@ fn fast_blocks_require_more_than_height_limit_and_boundary_equality_is_not_expir
                 w,
                 &heights,
                 Some(&boundary),
-                window::WindowContext { origin: 0, terminal: 200_000, latest_anchor: 200_000 }
+                window::WindowContext { start: 0, terminal: 200_000, latest_anchor: 200_000 }
             ),
             Err(ImportError::Unavailable(_))
         ));
@@ -506,7 +506,7 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
     use alloy_rlp::Decodable;
     let bytes = fx.snapshot.recovery_witness.as_ref().unwrap();
     let witness = abci::recovery::RecoveryWitness::decode(&mut bytes.as_ref()).unwrap();
-    let origin = fx.snapshot.recovery.as_ref().unwrap();
+    let recovery = fx.snapshot.recovery.as_ref().unwrap();
     let anchor_height =
         abci::rules::decode_extra_data(&witness.el_header.extra_data).unwrap().anchor;
     let anchor = abci::AnchorWitness {
@@ -517,8 +517,8 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
             anchor_height,
         ),
     };
-    let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
-    assert_eq!(keys.hash(), origin.fallback_keys_hash);
+    let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
+    assert_eq!(keys.hash(), recovery.fallback_keys_hash);
     let bootstrap = serde_json::from_value(serde_json::json!({
         "version": abci::recovery::RECOVERY_BOOTSTRAP_VERSION,
         "witness": bytes,
@@ -527,11 +527,11 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
     }))
     .unwrap();
     let genesis = GenesisDoc {
-        genesis_time: tendermint::Time::from_unix_timestamp(origin.l1_timestamp as i64, 0)
+        genesis_time: tendermint::Time::from_unix_timestamp(recovery.l1_timestamp as i64, 0)
             .unwrap()
             .to_rfc3339(),
-        chain_id: abci::rules::chain_id_for(&fx.params, origin.generation).unwrap(),
-        initial_height: (origin.height + 1).to_string(),
+        chain_id: abci::rules::chain_id_for(&fx.params, recovery.generation).unwrap(),
+        initial_height: (recovery.height + 1).to_string(),
         consensus_params: abci::genesis::GenesisConsensusParams::etna(),
         validators: keys
             .keys()
@@ -539,8 +539,8 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
             .map(|key| abci::genesis::GenesisValidator::new(*key, 1))
             .collect(),
         app_hash: abci::genesis::genesis_app_hash(
-            origin.height,
-            origin.el_hash,
+            recovery.height,
+            recovery.el_hash,
             &keys.validator_set(),
         )
         .unwrap(),
@@ -550,31 +550,33 @@ async fn recovery_package(fx: &Fixture, height: u64) -> ImportPackage {
         schema: IMPORT_SCHEMA,
         genesis,
         checkpoint_height: height,
-        origin_header: Some(witness.el_header),
+        start_header: Some(witness.el_header),
         recovery_bootstrap: Some(bootstrap),
         boundary_header: None,
-        validator_state: if height == origin.height {
+        validator_state: if height == recovery.height {
             Bytes::new()
         } else {
             fx.val_states[&(height - 1)].encode().into()
         },
-        execution_headers: (0..=origin.height).map(|h| fx.headers[&h].clone()).collect(),
-        staking_witness: (height > origin.height)
+        execution_headers: (0..=recovery.height).map(|h| fx.headers[&h].clone()).collect(),
+        staking_witness: (height > recovery.height)
             .then(|| fx.package_staking_witness(height))
             .flatten(),
-        fallback_keys: (height > origin.height).then(|| fx.package_fallback_keys(height)).flatten(),
+        fallback_keys: (height > recovery.height)
+            .then(|| fx.package_fallback_keys(height))
+            .flatten(),
     }
 }
 
-/// A recovery generation starts on its origin fallback keys at power 1; a genesis of another
+/// A recovery generation starts on its generation keys at power 1; a genesis of another
 /// list is not the generation's.
 #[tokio::test]
-async fn recovery_package_uses_the_origin_list() {
+async fn recovery_package_uses_the_generation_key_list() {
     let fx =
         std::sync::Arc::new(crate::test_utils::consensus_mpt::recovery::fixture(8, 7, 7).await);
-    let origin = fx.snapshot.recovery.clone().unwrap();
-    let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
-    assert_eq!(keys.hash(), origin.fallback_keys_hash);
+    let recovery = fx.snapshot.recovery.clone().unwrap();
+    let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
+    assert_eq!(keys.hash(), recovery.fallback_keys_hash);
     let package = recovery_package(&fx, 7).await;
     let genesis_validators = |list: &FallbackKeys| {
         list.keys()
@@ -583,11 +585,11 @@ async fn recovery_package_uses_the_origin_list() {
             .collect::<Vec<_>>()
     };
     assert_eq!(package.genesis.validators, genesis_validators(&keys));
-    let origin_set =
+    let generation_set =
         crate::committee::Validators::from_powers(&keys.validator_set()).unwrap().hash();
     let header = &fx.blocks[&7].block.header;
-    assert_eq!(header.validators_hash, origin_set);
-    assert_eq!(header.next_validators_hash, origin_set);
+    assert_eq!(header.validators_hash, generation_set);
+    assert_eq!(header.next_validators_hash, generation_set);
 
     let imported = import_with(&fx, 7, &package).await.unwrap();
     let genesis = ValState::genesis(6, &keys.validator_set()).unwrap();
@@ -601,16 +603,16 @@ async fn recovery_package_uses_the_origin_list() {
     let mut forged = package.clone();
     forged.genesis.validators = genesis_validators(&other);
     forged.genesis.app_hash =
-        abci::genesis::genesis_app_hash(6, origin.el_hash, &other.validator_set()).unwrap();
+        abci::genesis::genesis_app_hash(6, recovery.el_hash, &other.validator_set()).unwrap();
     let result = import_with(&fx, 7, &forged).await;
     assert!(
-        matches!(result, Err(ImportError::Candidate(ref m)) if m.contains("origin record holds")),
+        matches!(result, Err(ImportError::Candidate(ref m)) if m.contains("generation record holds")),
         "{result:?}"
     );
 }
 
 #[tokio::test]
-async fn recovery_origin_and_later_import_preserve_r_floor_and_historical_anchor() {
+async fn recovery_start_and_later_import_preserve_r_floor_and_historical_anchor() {
     for length in [6, 7, 8] {
         for height in [6, 12] {
             let fx = std::sync::Arc::new(
@@ -637,10 +639,10 @@ async fn recovery_origin_and_later_import_preserve_r_floor_and_historical_anchor
     }
 }
 
-/// An origin import installs what InitChain persists; a recovery uses the sidecar's historical
+/// A start import installs what InitChain persists; a recovery uses the sidecar's historical
 /// anchor, not R (DATA-5.4-1).
 #[tokio::test]
-async fn origin_import_installs_the_verified_genesis_origin_state() {
+async fn start_import_installs_the_verified_genesis_start_state() {
     let fx = std::sync::Arc::new(Fixture::new(0, 0));
     let package = import_package(&fx, 0).await;
     let imported =
@@ -648,9 +650,9 @@ async fn origin_import_installs_the_verified_genesis_origin_state() {
             .await
             .unwrap();
     let fixed = abci::genesis::verify_original_genesis(&package.genesis, &fx.params).unwrap();
-    let parent = parent_info(package.origin_header.as_ref().unwrap(), 0).unwrap();
-    let origin = fixed.origin_state(package.genesis.chain_id.clone(), parent, fixed.anchor.clone());
-    assert_eq!(imported.state(), &origin.unwrap());
+    let parent = parent_info(package.start_header.as_ref().unwrap(), 0).unwrap();
+    let start = fixed.start_state(package.genesis.chain_id.clone(), parent, fixed.anchor.clone());
+    assert_eq!(imported.state(), &start.unwrap());
 
     let fx =
         std::sync::Arc::new(crate::test_utils::consensus_mpt::recovery::fixture(6, 6, 6).await);
@@ -663,13 +665,13 @@ async fn origin_import_installs_the_verified_genesis_origin_state() {
     let history = package.recovery_bootstrap.as_ref().unwrap().verify(&fx.params).unwrap();
     assert_ne!(history.anchor, fixed.anchor);
     let parent = abci::recovery::recovery_parent(&history.witness);
-    let origin = fixed.origin_state(package.genesis.chain_id.clone(), parent, history.anchor);
-    assert_eq!(imported.state(), &origin.unwrap());
+    let start = fixed.start_state(package.genesis.chain_id.clone(), parent, history.anchor);
+    assert_eq!(imported.state(), &start.unwrap());
 }
 
-/// An origin package that also carries a staking proof or fallback key list is invalid.
+/// A start package that also carries a staking proof or fallback key list is invalid.
 #[tokio::test]
-async fn origin_package_with_a_staking_proof_or_a_fallback_list_is_refused() {
+async fn start_package_with_a_staking_proof_or_a_fallback_list_is_refused() {
     let initial = std::sync::Arc::new(Fixture::new(0, 0));
     let recovered =
         std::sync::Arc::new(crate::test_utils::consensus_mpt::recovery::fixture(6, 6, 6).await);
@@ -677,19 +679,19 @@ async fn origin_package_with_a_staking_proof_or_a_fallback_list_is_refused() {
         (&initial, import_package(&initial, 0).await),
         (&recovered, recovery_package(&recovered, 6).await),
     ] {
-        let origin = fx.snapshot.origin_height();
-        import_with(fx, origin, &honest).await.unwrap();
-        let witness = fx.package_staking_witness(origin);
-        let list = fx.package_fallback_keys(origin);
-        assert!(witness.is_some() && list.is_some(), "origin {origin}");
+        let start = fx.snapshot.start_height();
+        import_with(fx, start, &honest).await.unwrap();
+        let witness = fx.package_staking_witness(start);
+        let list = fx.package_fallback_keys(start);
+        assert!(witness.is_some() && list.is_some(), "start {start}");
         for package in [
             ImportPackage { staking_witness: witness, ..honest.clone() },
             ImportPackage { fallback_keys: list, ..honest.clone() },
         ] {
-            let result = import_with(fx, origin, &package).await;
+            let result = import_with(fx, start, &package).await;
             assert!(
                 matches!(result, Err(ImportError::Candidate(ref m)) if m.contains("fixed-genesis")),
-                "origin {origin}: {result:?}"
+                "start {start}: {result:?}"
             );
         }
     }
@@ -1129,7 +1131,7 @@ fn header_floor_covers_blockhash_and_the_inherited_fence() {
     assert_eq!(header_floor(0, 900, 300), 601); // next block must prove q >= s-U+1
     assert_eq!(header_floor(0, 70_000, 65_536), 4_465);
     assert_eq!(header_floor(0, 1000, 100), 745); // s-255 (BLOCKHASH) dominates
-    assert_eq!(header_floor(600, 900, 3600), 600); // origin bound
+    assert_eq!(header_floor(600, 900, 3600), 600); // start bound
     assert_eq!(header_floor(700, 900, 300), 645); // BLOCKHASH context may precede o (5.3)
     assert_eq!(header_floor(0, 6, 3600), 0);
 }
@@ -1149,7 +1151,7 @@ fn window_reaches_the_latest_anchor_witness_and_the_evidence_age() {
         boundary
     };
     for (w, latest_anchor) in [(499_954u64, 499_990u64), (449_999, 450_000)] {
-        let ctx = || window::WindowContext { origin: 0, terminal: 500_000, latest_anchor };
+        let ctx = || window::WindowContext { start: 0, terminal: 500_000, latest_anchor };
         window::verify_complete_window(w, &heights_from(w + 1), Some(&boundary_at(w)), ctx())
             .unwrap();
         // Only a shorter window is incomplete: one more leading block is still complete.
@@ -1186,7 +1188,7 @@ fn window_keeps_every_height_within_either_age_limit_including_equality() {
                 w,
                 &heights,
                 Some(&boundary),
-                window::WindowContext { origin: 0, terminal: s, latest_anchor: s },
+                window::WindowContext { start: 0, terminal: s, latest_anchor: s },
             )
         };
         check(shortest_w).unwrap();
@@ -1376,11 +1378,11 @@ async fn import_refuses_a_set_of_129() {
     }
 }
 
-/// A 128-key origin fallback list (the maximum) signs every height and imports.
+/// A 128-key generation key list (the maximum) signs every height and imports.
 #[tokio::test]
 async fn import_accepts_a_128_key_fallback_set() {
-    let fx = std::sync::Arc::new(Fixture::with_origin_keys(6, 6, 128));
-    assert_eq!(fx.origin_keys.keys().len(), MAX_SET_MEMBERS);
+    let fx = std::sync::Arc::new(Fixture::with_generation_keys(6, 6, 128));
+    assert_eq!(fx.generation_keys.keys().len(), MAX_SET_MEMBERS);
     let package = import_package(&fx, 6).await;
     let input = frames(&fx, 6);
     assert!(input.iter().all(|frame| frame.as_ref().unwrap().validators.len() == 128));
@@ -1492,7 +1494,7 @@ async fn immediately_ready_l1_and_frame_cache_still_permit_cancellation() {
 }
 
 #[tokio::test]
-async fn same_generation_rollback_orphan_is_not_a_retained_settled_import_origin() {
+async fn same_generation_rollback_orphan_is_not_a_retained_settled_import_start() {
     let mut fx = Fixture::with_progressing_epochs(12, 42);
     fx.advance_import_frontier(24, 12, 0);
     fx.advance_import_frontier(36, 24, 0);
@@ -1847,27 +1849,30 @@ async fn review_recovery_first_consensus_block_refuses_old_generation_commit() {
 /// The 4.3 tests' checkpoint: L1 11 anchors 7 to 22, so s − 1 and s share its anchor words.
 const S: u64 = 12;
 
-/// Slots 278 and 279: the origin list's hash and the minimum total stake `minimum`.
+/// Slots 278 and 279: the generation key list's hash and the minimum total stake `minimum`.
 fn minimum(minimum: u64) -> crate::test_utils::consensus_mpt::PlannedAnchorWords {
-    Box::new(move |_, origin| (origin.hash(), U256::from(minimum)))
+    Box::new(move |_, generation_keys| (generation_keys.hash(), U256::from(minimum)))
 }
 
-/// The origin keys as a candidate, key `i` at power `i + 1 + offset`.
-fn origin_members(origin: &FallbackKeys, offset: u64) -> Vec<(abci::key::ConsensusKey, u64)> {
-    (1..).zip(origin.keys()).map(|(power, key)| (*key, power + offset)).collect()
+/// The generation keys as a candidate, key `i` at power `i + 1 + offset`.
+fn generation_members(
+    generation_keys: &FallbackKeys,
+    offset: u64,
+) -> Vec<(abci::key::ConsensusKey, u64)> {
+    (1..).zip(generation_keys.keys()).map(|(power, key)| (*key, power + offset)).collect()
 }
 
-/// Candidate words of `height`: origin keys at powers `1 + offset`, … and total stake `total`.
-fn origin_candidate(
+/// Candidate words of `height`: generation keys at powers `1 + offset`, … and total stake `total`.
+fn generation_candidate(
     height: u64,
     total: u64,
-    origin: &FallbackKeys,
+    generation_keys: &FallbackKeys,
     offset: u64,
 ) -> Vec<(B256, U256)> {
     crate::test_utils::consensus_mpt::candidate_words(
         U256::from(height),
         U256::from(total),
-        &origin_members(origin, offset),
+        &generation_members(generation_keys, offset),
     )
 }
 
@@ -1909,14 +1914,14 @@ fn imported_candidate(s: u64, min: u64, size: usize) -> SignerStatus {
 async fn usable_candidate_at_s_signs_s_plus_2() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| {
+        staking: Box::new(|height, generation_keys| {
             let offset = if height == S { 10 } else { 0 };
-            origin_candidate(height, 1000 + height, origin, offset)
+            generation_candidate(height, 1000 + height, generation_keys, offset)
         }),
         ..SigningPlan::default()
     };
     let fx = std::sync::Arc::new(Fixture::with_plan(S, S, plan));
-    let decided = origin_members(&fx.origin_keys, 10);
+    let decided = generation_members(&fx.generation_keys, 10);
     assert_eq!(fx.signing_sets[&(S + 2)].members, decided);
     assert_ne!(fx.signing_sets[&(S + 1)].members, decided);
     let imported = import(&fx, S).await.unwrap();
@@ -1935,7 +1940,7 @@ async fn usable_candidate_at_s_signs_s_plus_2() {
     // The list s's anchor proves is kept, as FinalizeBlock(s) keeps it.
     assert_eq!(
         state.fallback_keys,
-        BTreeMap::from([(fx.origin_keys.hash(), fx.origin_keys.clone())])
+        BTreeMap::from([(fx.generation_keys.hash(), fx.generation_keys.clone())])
     );
 }
 
@@ -1944,12 +1949,12 @@ async fn usable_candidate_at_s_signs_s_plus_2() {
 async fn stale_snapshot_at_s_falls_back() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| {
+        staking: Box::new(|height, generation_keys| {
             let snapshot = U256::from(height) | (U256::from(u64::from(height == S)) << 64);
             crate::test_utils::consensus_mpt::candidate_words(
                 snapshot,
                 U256::from(1000 + height),
-                &origin_members(origin, 0),
+                &generation_members(generation_keys, 0),
             )
         }),
         ..SigningPlan::default()
@@ -1957,12 +1962,15 @@ async fn stale_snapshot_at_s_falls_back() {
     let fx = std::sync::Arc::new(Fixture::with_plan(S, S, plan));
     let state = import(&fx, S).await.unwrap().state().clone();
     assert_eq!(state.val_state, fx.val_states[&S]);
-    assert_eq!(powers(&state.val_state.next), fx.origin_keys.validator_set().into_iter().collect());
+    assert_eq!(
+        powers(&state.val_state.next),
+        fx.generation_keys.validator_set().into_iter().collect()
+    );
     assert_eq!(state.signers.next, imported_candidate(S, 1000, 2));
     assert_eq!(
         state.signers.after,
         SignerStatus::fallback(
-            &fx.origin_keys,
+            &fx.generation_keys,
             abci::committee::Unusable::StaleSnapshot,
             U256::from(1000 + S),
             U256::from(1000)
@@ -1975,16 +1983,16 @@ async fn stale_snapshot_at_s_falls_back() {
 async fn total_below_m_falls_back() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| {
+        staking: Box::new(|height, generation_keys| {
             let total = if height >= S - 1 { 999 } else { 1000 + height };
-            origin_candidate(height, total, origin, 0)
+            generation_candidate(height, total, generation_keys, 0)
         }),
         ..SigningPlan::default()
     };
     let fx = std::sync::Arc::new(Fixture::with_plan(S, S, plan));
     let state = import(&fx, S).await.unwrap().state().clone();
     assert_eq!(state.val_state, fx.val_states[&S]);
-    let list = fx.origin_keys.validator_set().into_iter().collect::<BTreeMap<_, _>>();
+    let list = fx.generation_keys.validator_set().into_iter().collect::<BTreeMap<_, _>>();
     assert_eq!(powers(&state.val_state.current), list);
     assert_eq!(powers(&state.val_state.next), list);
     assert_eq!(
@@ -1992,13 +2000,13 @@ async fn total_below_m_falls_back() {
         SignerStatus {
             fallback_reason: Some(FallbackReason::Imported),
             min_total_stake: Some(U256::from(1000)),
-            ..SignerStatus::origin(&fx.origin_keys)
+            ..SignerStatus::start(&fx.generation_keys)
         }
     );
     assert_eq!(
         state.signers.after,
         SignerStatus::fallback(
-            &fx.origin_keys,
+            &fx.generation_keys,
             abci::committee::Unusable::BelowMinTotalStake,
             U256::from(999),
             U256::from(1000)
@@ -2011,10 +2019,12 @@ async fn total_below_m_falls_back() {
 async fn m_max_falls_back() {
     let s = 23;
     let plan = SigningPlan {
-        anchor_words: Box::new(|number, origin| {
-            (origin.hash(), if number == 12 { U256::MAX } else { U256::from(1000) })
+        anchor_words: Box::new(|number, generation_keys| {
+            (generation_keys.hash(), if number == 12 { U256::MAX } else { U256::from(1000) })
         }),
-        staking: Box::new(|height, origin| origin_candidate(height, 1000 + height, origin, 0)),
+        staking: Box::new(|height, generation_keys| {
+            generation_candidate(height, 1000 + height, generation_keys, 0)
+        }),
         ..SigningPlan::default()
     };
     let fx = std::sync::Arc::new(Fixture::with_plan(s, s, plan));
@@ -2022,9 +2032,12 @@ async fn m_max_falls_back() {
     assert_eq!(fx.anchors[&(s - 1)].inbox.min_total_stake, U256::from(1000));
     let state = import(&fx, s).await.unwrap().state().clone();
     assert_eq!(state.val_state, fx.val_states[&s]);
-    assert_eq!(powers(&state.val_state.next), fx.origin_keys.validator_set().into_iter().collect());
+    assert_eq!(
+        powers(&state.val_state.next),
+        fx.generation_keys.validator_set().into_iter().collect()
+    );
     assert_eq!(state.signers.next, imported_candidate(s, 1000, 2));
-    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.origin_keys));
+    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.generation_keys));
 }
 
 /// A snapshot whose records repeat a key forms no valid set: the fallback keys sign s + 2.
@@ -2032,8 +2045,8 @@ async fn m_max_falls_back() {
 async fn invalid_candidate_falls_back() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| {
-            let mut members = origin_members(origin, 0);
+        staking: Box::new(|height, generation_keys| {
+            let mut members = generation_members(generation_keys, 0);
             if height == S {
                 members[1].0 = members[0].0;
             }
@@ -2051,7 +2064,7 @@ async fn invalid_candidate_falls_back() {
     assert_eq!(
         state.signers.after,
         SignerStatus::fallback(
-            &fx.origin_keys,
+            &fx.generation_keys,
             abci::committee::Unusable::InvalidSet,
             U256::from(1000 + S),
             U256::from(1000)
@@ -2064,7 +2077,9 @@ async fn invalid_candidate_falls_back() {
 async fn tampered_staking_proof_rejects_the_candidate() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| origin_candidate(height, 1000 + height, origin, 0)),
+        staking: Box::new(|height, generation_keys| {
+            generation_candidate(height, 1000 + height, generation_keys, 0)
+        }),
         ..SigningPlan::default()
     };
     let fx = std::sync::Arc::new(Fixture::with_plan(S, S, plan));
@@ -2144,18 +2159,19 @@ async fn mode_switch_at_s_replaces_128_keys() {
     let hash = list.hash();
     let candidate = wide.clone();
     let plan = SigningPlan {
-        // The origin record's list signs 1 and 2; L1 10 keeps its hash, as the start write does.
-        anchor_words: Box::new(move |number, origin| {
-            (if number == 10 { origin.hash() } else { hash }, U256::from(1000))
+        // The generation record's list signs 1 and 2; L1 10 keeps its hash, as the start write
+        // does.
+        anchor_words: Box::new(move |number, generation_keys| {
+            (if number == 10 { generation_keys.hash() } else { hash }, U256::from(1000))
         }),
-        staking: Box::new(move |height, origin| match height {
+        staking: Box::new(move |height, generation_keys| match height {
             h if h == S - 1 => crate::test_utils::consensus_mpt::candidate_words(
                 U256::from(h),
                 U256::from(5000),
                 &candidate,
             ),
-            h if h == S => origin_candidate(h, 999, origin, 0),
-            h => origin_candidate(h, 1000 + h, origin, 0),
+            h if h == S => generation_candidate(h, 999, generation_keys, 0),
+            h => generation_candidate(h, 1000 + h, generation_keys, 0),
         }),
         lists: vec![list.clone()],
         ..SigningPlan::default()
@@ -2185,9 +2201,9 @@ async fn mode_switch_at_s_replaces_128_keys() {
 async fn s_at_a_failed_block_start_call() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| {
+        staking: Box::new(|height, generation_keys| {
             let stored = if height == S { S - 1 } else { height };
-            origin_candidate(stored, 1000 + stored, origin, stored)
+            generation_candidate(stored, 1000 + stored, generation_keys, stored)
         }),
         ..SigningPlan::default()
     };
@@ -2196,14 +2212,17 @@ async fn s_at_a_failed_block_start_call() {
     assert_eq!(state.val_state, fx.val_states[&S]);
     assert_eq!(
         powers(&state.val_state.current),
-        origin_members(&fx.origin_keys, S - 1).into_iter().collect()
+        generation_members(&fx.generation_keys, S - 1).into_iter().collect()
     );
-    assert_eq!(powers(&state.val_state.next), fx.origin_keys.validator_set().into_iter().collect());
+    assert_eq!(
+        powers(&state.val_state.next),
+        fx.generation_keys.validator_set().into_iter().collect()
+    );
     assert_eq!(state.signers.next, imported_candidate(S, 1000, 2));
     assert_eq!(
         state.signers.after,
         SignerStatus::fallback(
-            &fx.origin_keys,
+            &fx.generation_keys,
             abci::committee::Unusable::StaleSnapshot,
             U256::from(1000 + S - 1),
             U256::from(1000)
@@ -2215,7 +2234,7 @@ async fn s_at_a_failed_block_start_call() {
 #[tokio::test]
 async fn window_blocks_are_not_bitmap_checked() {
     let plan = SigningPlan {
-        origin_keys: 4,
+        generation_keys: 4,
         missing: Box::new(|height| {
             if [5, 9, S].contains(&height) {
                 vec![crate::test_utils::consensus_mpt::Missing::Absent(0)]
@@ -2245,7 +2264,9 @@ async fn window_blocks_are_not_bitmap_checked() {
 async fn import_installs_the_set_that_signs_s_as_parent_signers() {
     let plan = SigningPlan {
         anchor_words: minimum(1000),
-        staking: Box::new(|height, origin| origin_candidate(height, 1000 + height, origin, height)),
+        staking: Box::new(|height, generation_keys| {
+            generation_candidate(height, 1000 + height, generation_keys, height)
+        }),
         ..SigningPlan::default()
     };
     let fx = std::sync::Arc::new(Fixture::with_plan(S, S, plan));
@@ -2260,27 +2281,27 @@ async fn import_installs_the_set_that_signs_s_as_parent_signers() {
     assert_eq!(state.val_state.current, before.next);
     assert_eq!(
         powers(&state.val_state.next),
-        origin_members(&fx.origin_keys, S).into_iter().collect()
+        generation_members(&fx.generation_keys, S).into_iter().collect()
     );
 }
 
-/// At s = c + 1 the origin keys sign s + 1, and s decides s + 2 under 4.3.
+/// At s = c + 1 the generation keys sign s + 1, and s decides s + 2 under 4.3.
 #[tokio::test]
-async fn import_at_the_first_block_after_the_origin_reports_the_origin_keys_for_s_plus_1() {
+async fn import_at_the_first_block_after_the_start_reports_the_generation_keys_for_s_plus_1() {
     let fx =
         std::sync::Arc::new(crate::test_utils::consensus_mpt::recovery::fixture(8, 7, 7).await);
     let package = recovery_package(&fx, 7).await;
     let state = import_with(&fx, 7, &package).await.unwrap().state().clone();
-    let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
+    let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
     assert_eq!(state.val_state, fx.val_states[&7]);
-    assert_eq!(state.signers.next, SignerStatus::origin(&keys));
+    assert_eq!(state.signers.next, SignerStatus::start(&keys));
     assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&keys));
     assert_eq!(state.fallback_keys, BTreeMap::from([(keys.hash(), keys)]));
 }
 
-/// At s = c + 1 a committed state with a set for s + 1 other than the origin keys halts.
+/// At s = c + 1 a committed state with a set for s + 1 other than the generation keys halts.
 #[tokio::test]
-async fn set_for_s_plus_1_other_than_the_origin_keys_at_the_first_block_halts() {
+async fn set_for_s_plus_1_other_than_the_generation_keys_at_the_first_block_halts() {
     let mut fx = crate::test_utils::consensus_mpt::recovery::fixture(8, 7, 7).await;
     let mut before = fx.val_states[&6].clone();
     before.next.entries[0].power += 1;
@@ -2290,7 +2311,7 @@ async fn set_for_s_plus_1_other_than_the_origin_keys_at_the_first_block_halts() 
         ImportPackage { validator_state: before.encode().into(), ..recovery_package(&fx, 7).await };
     let result = import_with(&fx, 7, &package).await;
     assert!(
-        matches!(result, Err(ImportError::Safety(ref m)) if m.contains("origin record")),
+        matches!(result, Err(ImportError::Safety(ref m)) if m.contains("generation record")),
         "{result:?}"
     );
 }
@@ -2303,11 +2324,11 @@ async fn first_block_app_hash_other_than_the_genesis_app_hash_halts() {
         for forged in [false, true] {
             let (mut fx, s, keys) = if recovery {
                 let fx = crate::test_utils::consensus_mpt::recovery::fixture(8, 7, 7).await;
-                (fx, 7, crate::test_utils::consensus_mpt::recovery::origin_keys())
+                (fx, 7, crate::test_utils::consensus_mpt::recovery::generation_keys())
             } else {
                 let mut fx = Fixture::new(0, 1);
                 fx.advance_import_frontier(1, 0, 0);
-                let keys = fx.origin_keys.clone();
+                let keys = fx.generation_keys.clone();
                 (fx, 1, keys)
             };
             let mut before = fx.val_states[&(s - 1)].clone();
@@ -2341,8 +2362,8 @@ async fn first_block_app_hash_other_than_the_genesis_app_hash_halts() {
 /// c + 1's candidate signs c + 3; imports at c + 1 and c + 2 both reach the chain's state.
 #[tokio::test]
 async fn first_block_response_with_updates_is_kept() {
-    let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
-    let candidate = origin_members(&keys, 0);
+    let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
+    let candidate = generation_members(&keys, 0);
     let updates = abci::committee::validator_updates(&keys.validator_set(), &candidate);
     assert!(!updates.is_empty());
     for s in [7, 8] {
@@ -2361,7 +2382,7 @@ async fn first_block_response_with_updates_is_kept() {
         let state = import_with(&fx, s, &package).await.unwrap().state().clone();
         assert_eq!(state.val_state, fx.val_states[&s], "s = {s}");
         let (current, signs_next) = if s == 7 {
-            (keys.validator_set(), SignerStatus::origin(&keys))
+            (keys.validator_set(), SignerStatus::start(&keys))
         } else {
             (candidate.clone(), imported_candidate(s, 1000, 2))
         };

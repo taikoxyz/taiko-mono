@@ -253,7 +253,7 @@ fn check_latch(root: &Path) -> R<()> {
 }
 
 /// The root's phase and a published app store's generation and execution floor, as JSON.
-/// Read-only. A fixed-origin import has no AppState until InitChain, so both are null.
+/// Read-only. A fixed-start import has no AppState until InitChain, so both are null.
 pub fn status(root: &Path) -> R<Value> {
     let ready = root.join("ready");
     let phase = match check_latch(root) {
@@ -323,7 +323,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
             .map_or(Ok(()), |before| store.save_val_state(before))
             .and_then(|()| store.install_import(v.state(), v.recovery_bootstrap()))
     } else {
-        // InitChain authenticates the origin itself (DATA-5.4-1, RECOV-8.4).
+        // InitChain authenticates the start itself (DATA-5.4-1, RECOV-8.4).
         v.recovery_bootstrap().map_or(Ok(()), |b| store.save_recovery_bootstrap(b))
     };
     stored.map_err(|e| unavailable(format!("app store: {e}")))?;

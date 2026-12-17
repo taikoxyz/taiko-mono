@@ -7,7 +7,7 @@ use tendermint::{
 };
 
 use super::{
-    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, at_generation_origin, classify,
+    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, at_generation_start, classify,
     cometbft_height, execution_recovery::SuffixRestore, within,
 };
 use crate::{
@@ -40,7 +40,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             tracing::info!(%report, "handshake Info answers the committed app hash");
         }
         let (last_block_height, last_block_app_hash) = match &self.state {
-            Some(state) if !at_generation_origin(state) => {
+            Some(state) if !at_generation_start(state) => {
                 (cometbft_height(state.last_height), app_hash(state))
             }
             _ => (Height::from(0u32), AppHash::default()),
@@ -218,11 +218,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// The validator-state preimage after the committed `height`, recomputed from the store's
     /// records, never from CometBFT's.
     ///
-    /// Retained from s − 1 (s the committed checkpoint, never below the origin) through the
+    /// Retained from s − 1 (s the committed checkpoint, never below the start) through the
     /// head; s − 1's is the preimage an import package at s carries (5.4).
     pub fn val_state_preimage(&self, height: u64) -> Result<Vec<u8>, String> {
         let state = self.state.as_ref().ok_or("the app is not initialized")?;
-        let floor = state.comet_history_floor().saturating_sub(1).max(state.origin_height());
+        let floor = state.comet_history_floor().saturating_sub(1).max(state.start_height());
         let last = state.last_height;
         if !(floor..=last).contains(&height) {
             return Err(format!(

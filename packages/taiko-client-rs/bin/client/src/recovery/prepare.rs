@@ -30,7 +30,7 @@ pub fn own_l1(url: url::Url) -> abci::RpcL1Source {
 /// Authenticates `generation` on own finalized L1 and returns its plan (RECOV-8.2-4,
 /// RECOV-8.4-2/7..9, SYNC-9-16, RECOV-8-14). Read-only; InitChain repeats every check.
 ///
-/// An EL without the settled block at c is [`RecoveryCommandError::OriginNotHeld`], never
+/// An EL without the settled block at c is [`RecoveryCommandError::StartNotHeld`], never
 /// invalid evidence (RECOV-8.1-7).
 pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
     params: &ChainParams,
@@ -44,8 +44,8 @@ pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
     let l1 = ReadBounded { l1, limit: L1_READ_DEADLINE };
     let witness = authenticate_recovery(&l1, engine, params, generation).await?;
     let genesis = build_recovery_genesis(&l1, engine, params, generation).await?;
-    let origin = verify_recovery_witness(&witness, params)?;
-    match tokio::time::timeout(READ_DEADLINE, engine.historical_state_available(origin.el_hash))
+    let recovery = verify_recovery_witness(&witness, params)?;
+    match tokio::time::timeout(READ_DEADLINE, engine.historical_state_available(recovery.el_hash))
         .await
     {
         Ok(Ok(true)) => {}
@@ -57,7 +57,7 @@ pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
         schema_version: RECOVERY_PLAN_SCHEMA,
         deployment: Deployment::from(params),
         witness: alloy_rlp::encode(&witness).into(),
-        origin,
+        recovery,
         genesis: genesis.to_json_pretty().into_bytes().into(),
     };
     plan.validate()?;

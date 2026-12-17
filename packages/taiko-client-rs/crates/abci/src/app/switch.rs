@@ -32,7 +32,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Authenticates S while it remains the latest L1 checkpoint; later landings settle these
     /// facts. A proxy implementation other than the built-in one halts.
-    pub(super) async fn verify_switch_origin(
+    pub(super) async fn verify_switch_genesis(
         &self,
         genesis: &GenesisRecord,
         observation: &RawL1Header,
@@ -43,11 +43,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "own finalized L1 has not reached the Etna fork".into(),
             ));
         }
-        if let Some(origin) = &self.switch_origin {
+        if let Some(switch_genesis) = &self.switch_genesis {
             match within(
                 "Unzen derivation finality",
                 self.opts.l1_timeout,
-                own_finality(self.l1(), origin.l1_number, origin.l1_hash),
+                own_finality(self.l1(), switch_genesis.l1_number, switch_genesis.l1_hash),
             )
             .await?
             {
@@ -66,15 +66,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
             let header = within(
                 "Unzen derivation observation",
                 self.opts.l1_timeout,
-                self.l1.header(origin.l1_number),
+                self.l1.header(switch_genesis.l1_number),
             )
             .await?;
-            if header.hash() != origin.l1_hash || header.timestamp() < config.fork_timestamp {
+            if header.hash() != switch_genesis.l1_hash || header.timestamp() < config.fork_timestamp
+            {
                 return Err(AbciError::SafetyHalt(
                     "Unzen derivation predates proposal closure".into(),
                 ));
             }
-            if origin.height != genesis.genesis_height || origin.hash != genesis.genesis_hash {
+            if switch_genesis.height != genesis.genesis_height ||
+                switch_genesis.hash != genesis.genesis_hash
+            {
                 return Err(AbciError::SafetyHalt(
                     "Etna start differs from the derived last Unzen block".into(),
                 ));
@@ -215,7 +218,7 @@ mod tests {
     use crate::{
         config::SwitchConfig,
         store::Store,
-        switch::SwitchOrigin,
+        switch::SwitchGenesis,
         test_utils::{EngineCall, Fixture, MockEngine, MockL1},
     };
 
@@ -243,7 +246,7 @@ mod tests {
             signal_service_implementation: implementation,
             staking_implementation: STAKING_IMPLEMENTATION,
         });
-        let origin = SwitchOrigin {
+        let switch_genesis = SwitchGenesis {
             l1_number: fx.witness.l1_header.number(),
             l1_hash: fx.witness.l1_header.hash(),
             height: genesis.genesis_height,
@@ -258,18 +261,18 @@ mod tests {
             Default::default(),
         )
         .unwrap()
-        .with_switch_origin(origin);
+        .with_switch_genesis(switch_genesis);
         (app, genesis, dir)
     }
 
     #[tokio::test]
-    async fn switch_origin_requires_the_built_in_signal_service_at_s() {
+    async fn switch_genesis_requires_the_built_in_signal_service_at_s() {
         let fx = Fixture::genesis(1);
         let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        let verify = || app.verify_switch_origin(&genesis, &fx.witness.l1_header);
+        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
         let prove = |proxy, implementation| {
             app.engine().state().proxy_implementations.insert(proxy, Ok(implementation));
         };
@@ -291,13 +294,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switch_origin_requires_the_built_in_staking_implementation_at_s() {
+    async fn switch_genesis_requires_the_built_in_staking_implementation_at_s() {
         let fx = Fixture::genesis(1);
         let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        let verify = || app.verify_switch_origin(&genesis, &fx.witness.l1_header);
+        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
         let prove = |proxy, implementation| {
             app.engine().state().proxy_implementations.insert(proxy, Ok(implementation));
         };
@@ -359,7 +362,7 @@ mod tests {
             engine.proxy_implementations.insert(signal_service, Ok(implementation));
             engine.proxy_implementations.insert(fx.params.staking, Ok(STAKING_IMPLEMENTATION));
         }
-        app.verify_switch_origin(&honest, &fx.witness.l1_header).await.unwrap();
+        app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
 
         let start = app.engine().state().chain[&honest.genesis_height].clone();
         let tip = Header {
@@ -382,24 +385,24 @@ mod tests {
             );
         };
 
-        let derived = app.switch_origin.clone().expect("derived origin");
-        app.switch_origin =
-            Some(SwitchOrigin { height: tip.number, hash: tip.hash_slow(), ..derived });
+        let derived = app.switch_genesis.clone().expect("derived switch genesis");
+        app.switch_genesis =
+            Some(SwitchGenesis { height: tip.number, hash: tip.hash_slow(), ..derived });
         halted(
-            app.verify_switch_origin(&wrong, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
             "derived last Unzen block",
         );
 
-        app.switch_origin = None;
+        app.switch_genesis = None;
         let unzen = app.params.switch.as_ref().unwrap().unzen_inbox;
         app.l1().state().unzen_finalized_hash = Some((unzen, tip.hash_slow()));
         halted(
-            app.verify_switch_origin(&wrong, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
             "own EL header contradicts the Etna start",
         );
         halted(app.check_switch_header(&wrong, &tip), "own EL header contradicts the Etna start");
         app.l1().state().unzen_finalized_hash = Some((unzen, honest.genesis_hash));
-        app.verify_switch_origin(&honest, &fx.witness.l1_header).await.unwrap();
+        app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
     }
 
     /// SYNC-9-5a 5a.j/5a.k/5a.m.
@@ -455,7 +458,7 @@ mod tests {
         app.verify_fork_time(&genesis, genesis.genesis_hash).await.unwrap();
         app.params.switch = None;
         for result in [
-            app.verify_switch_origin(&genesis, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&genesis, &fx.witness.l1_header).await,
             app.verify_fork_time(&genesis, genesis.genesis_hash).await,
         ] {
             assert!(

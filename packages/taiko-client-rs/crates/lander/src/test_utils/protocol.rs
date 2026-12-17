@@ -74,9 +74,7 @@ pub(crate) fn request() -> ProofRequest {
                 },
             },
             p_anchor_witness: None,
-            origin_fallback_keys: super::consensus::fallback_keys(&[
-                super::consensus_mpt::seed_key(1),
-            ]),
+            generation_keys: super::consensus::fallback_keys(&[super::consensus_mpt::seed_key(1)]),
             header_p: None,
             validators_p: None,
             validators_p1: None,

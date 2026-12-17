@@ -146,7 +146,7 @@ impl Limits {
 /// Inbox facts pinned to `l1_block_hash`.
 ///
 /// `checkpoint_*` hold the latest checkpoint c when read; inside a [`PreparedBatch`] they are
-/// the batch's fixed proof origin p, while c may advance on L1.
+/// the batch's fixed parent p, while c may advance on L1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LandingSnapshot {
     /// L1 block hash to which all Inbox reads are pinned.
@@ -161,9 +161,9 @@ pub struct LandingSnapshot {
     pub inbox: Address,
     /// Recovery generation.
     pub generation: u64,
-    /// Verified recovery origin; absent for generation zero.
+    /// Verified recovery start; absent for generation zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<abci::recovery::RecoveryOrigin>,
+    pub recovery: Option<abci::recovery::RecoveryStart>,
     /// Canonical RLP recovery evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_witness: Option<Bytes>,
@@ -186,7 +186,7 @@ pub struct LandingSnapshot {
 
 impl LandingSnapshot {
     /// Height preceding the first block of this generation.
-    pub fn origin_height(&self) -> u64 {
+    pub fn start_height(&self) -> u64 {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |r| r.height)
     }
 }
@@ -341,13 +341,13 @@ impl From<CertifiedBlock> for CertifiedBlockWire {
 /// Immutable public inputs and authenticated host context of a prepared landing job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedBatch {
-    /// Inbox state the batch extends; its `checkpoint_*` fields are the proof origin p.
+    /// Inbox state the batch extends; its `checkpoint_*` fields are the parent p.
     pub snapshot: LandingSnapshot,
     /// EL header of p.
     pub parent_header: Header,
     /// Timestamp of p's parent; zero when p is genesis.
     pub grandparent_timestamp: u64,
-    /// p's anchor; at the generation's start, the origin anchor, whose words no rule reads.
+    /// p's anchor; at the generation's start, the start anchor, whose words no rule reads.
     pub parent_anchor: AnchorState,
     /// The reference header and the starting Inbox facts proven under its root.
     #[serde(with = "rlp_serde")]
@@ -355,8 +355,9 @@ pub struct PreparedBatch {
     /// p's anchor witness; present exactly when p is above the generation's start o.
     #[serde(with = "rlp_serde_option")]
     pub p_anchor_witness: Option<AnchorWitness>,
-    /// The origin record's fallback key list, which signs o + 1 and o + 2 at power 1 each.
-    pub origin_fallback_keys: FallbackKeys,
+    /// The generation record's fallback key list, which signs o + 1 and o + 2 at power 1 each.
+    #[serde(rename = "origin_fallback_keys")]
+    pub generation_keys: FallbackKeys,
     /// Canonical protobuf of header(p), hashing to `checkpoint_comet_hash`; present exactly
     /// when p is above o.
     #[serde(with = "protobuf_serde_option")]
@@ -433,8 +434,8 @@ impl PreparedBatch {
     }
 
     /// Test oracle: rechecks a built batch against what its statement and signed transaction
-    /// bind, plus the shape of the commit heights and the origin sets. Other proof witnesses are
-    /// not re-derived.
+    /// bind, plus the shape of the commit heights and the generation key sets. Other proof
+    /// witnesses are not re-derived.
     #[cfg(test)]
     pub(crate) fn verify_restored(&self) -> Result<()> {
         let u48 = |value: U256| {
@@ -461,7 +462,8 @@ impl PreparedBatch {
                 "job commit heights are not strictly ascending inside (p, h] ending at h".into(),
             ));
         }
-        self.check_origin_sets().map_err(|reason| LanderError::Journal(format!("job {reason}")))?;
+        self.check_generation_sets()
+            .map_err(|reason| LanderError::Journal(format!("job {reason}")))?;
         if self.blocks.last().is_none_or(|pair| {
             B256::from_slice(pair.block.header.hash().as_bytes()) != self.input.lastCometHash
         }) {
@@ -521,13 +523,13 @@ impl PreparedBatch {
 
     /// Checks header(p) against p's Comet hash and the sets that sign p and p + 1 against its
     /// validator hashes, as the proof does. Returns the first contradiction.
-    pub(crate) fn check_origin_sets(&self) -> std::result::Result<(), String> {
+    pub(crate) fn check_generation_sets(&self) -> std::result::Result<(), String> {
         let p = self.snapshot.checkpoint_height;
-        let origin = self.snapshot.origin_height();
-        let above = p > origin;
+        let start = self.snapshot.start_height();
+        let above = p > start;
         if self.header_p.is_some() != above ||
             self.validators_p.is_some() != above ||
-            self.validators_p1.is_some() != (p > origin.saturating_add(1))
+            self.validators_p1.is_some() != (p > start.saturating_add(1))
         {
             return Err("header(p) or a set that signs p or p + 1 is carried where the proof \
                         does not take it, or missing where it does"
@@ -562,7 +564,7 @@ impl PreparedBatch {
         match &self.validators_p1 {
             Some(at_p1) => committed(at_p1, true, header.next_validators_hash, "p + 1"),
             None => committed(
-                &self.origin_fallback_keys.validator_set(),
+                &self.generation_keys.validator_set(),
                 false,
                 header.next_validators_hash,
                 "p + 1",

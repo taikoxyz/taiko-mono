@@ -19,7 +19,7 @@ use rpc::{RpcClientError, client::Client};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    driver::UnzenOrigin,
+    driver::UnzenEnd,
     sync::{
         SyncError, confirmed_sync::build_confirmed_sync_snapshot, is_finalized_block_not_found,
     },
@@ -226,12 +226,12 @@ async fn verify_proposal_origin(
 
 /// The last Unzen block, proven from Inbox state pinned to finalized L1; `None` while pending
 /// (WLP-INV-005/006).
-pub(crate) async fn try_etna_origin(
+pub(crate) async fn try_unzen_end(
     rpc: &Client,
     fork_timestamp: u64,
     receipt_path: &Path,
     completed: Option<&CompletedProposal>,
-) -> Result<Option<UnzenOrigin>, SyncError> {
+) -> Result<Option<UnzenEnd>, SyncError> {
     let finalized = match rpc.l1_provider.get_block_by_number(BlockNumberOrTag::Finalized).await {
         Ok(finalized) => finalized,
         Err(error)
@@ -478,7 +478,7 @@ pub(crate) async fn try_etna_origin(
             },
         )?;
     }
-    Ok(Some(UnzenOrigin {
+    Ok(Some(UnzenEnd {
         finalized_l1_number: finalized.header.number,
         finalized_l1_hash: finalized_hash,
         height,

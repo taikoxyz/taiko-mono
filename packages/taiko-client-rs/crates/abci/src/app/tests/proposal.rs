@@ -24,7 +24,7 @@ use crate::{
 /// Upper bound on proposal bytes in the fixture.
 pub(super) const MAX_TX_BYTES: i64 = crate::genesis::BLOCK_MAX_BYTES;
 
-/// The CometBFT address of the fixture's first origin fallback key.
+/// The CometBFT address of the fixture's first generation key.
 pub(super) fn proposer() -> account::Id {
     account::Id::new(test_key(1).address().into_array())
 }

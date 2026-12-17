@@ -13,8 +13,8 @@ use crate::{
 /// The one [`RecoveryBootstrap`] sidecar schema; any other is refused.
 pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 3;
 
-/// Builds the fixed generation genesis after authenticating its origin against own finalized L1.
-/// The embedded observation is always R; the validators are the origin fallback keys at power 1.
+/// Builds the fixed generation genesis after authenticating its start against own finalized L1.
+/// The embedded observation is always R; the validators are the generation keys at power 1.
 pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
     l1: &L,
     engine: &E,
@@ -24,17 +24,17 @@ pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
     let mut witness = authenticate_recovery(l1, engine, params, generation).await?;
     witness.finalized_header = witness.recovery_header.clone();
     witness.finalized_inbox = witness.recovery_inbox.clone();
-    let (_, VerifiedBootstrap { origin, fallback_keys, .. }) =
+    let (_, VerifiedBootstrap { recovery, fallback_keys, .. }) =
         recovery_bootstrap(l1, params, &witness).await?;
     Ok(GenesisDoc {
-        genesis_time: genesis_time(origin.l1_timestamp).map_err(invalid)?.to_rfc3339(),
+        genesis_time: genesis_time(recovery.l1_timestamp).map_err(invalid)?.to_rfc3339(),
         chain_id: chain_id_for(params, generation).map_err(invalid)?,
-        initial_height: (origin.height + 1).to_string(),
+        initial_height: (recovery.height + 1).to_string(),
         consensus_params: GenesisConsensusParams::etna(),
         validators: fallback_keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
         app_hash: crate::genesis::genesis_app_hash(
-            origin.height,
-            origin.el_hash,
+            recovery.height,
+            recovery.el_hash,
             &fallback_keys.validator_set(),
         )
         .map_err(invalid)?,
@@ -52,7 +52,7 @@ pub struct RecoveryBootstrap {
     pub(crate) witness: alloy_primitives::Bytes,
     /// Historical anchor RLP, absent only for the explicit c=S genesis context.
     pub(crate) anchor: Option<alloy_primitives::Bytes>,
-    /// The origin fallback key list, kept so a restart need not fetch it again.
+    /// The generation key list, kept so a restart need not fetch it again.
     pub(crate) fallback_keys: FallbackKeys,
 }
 
@@ -61,18 +61,18 @@ pub struct RecoveryBootstrap {
 pub struct VerifiedBootstrap {
     /// The canonical R-observation witness the sidecar retains.
     pub witness: super::RecoveryWitness,
-    /// The anchor the origin EL block c inherited (the deployment anchor at c = S); never R.
+    /// The anchor the start EL block c inherited (the deployment anchor at c = S); never R.
     pub anchor: crate::types::AnchorState,
-    /// The fixed recovery origin of `witness`.
-    pub origin: super::RecoveryOrigin,
+    /// The fixed recovery start of `witness`.
+    pub recovery: super::RecoveryStart,
     /// The immutable deployment genesis record proven at `L1_0`.
     pub genesis: crate::types::GenesisRecord,
-    /// The origin fallback key list, which signs c + 1 and c + 2.
+    /// The generation key list, which signs c + 1 and c + 2.
     pub fallback_keys: FallbackKeys,
 }
 
 impl RecoveryBootstrap {
-    /// Authenticates the stored proofs, their linkage to the origin header and the key list.
+    /// Authenticates the stored proofs, their linkage to the start header and the key list.
     pub fn verify(&self, params: &ChainParams) -> Result<VerifiedBootstrap, RecoveryError> {
         use alloy_rlp::Decodable;
         if self.version != RECOVERY_BOOTSTRAP_VERSION {
@@ -86,16 +86,16 @@ impl RecoveryBootstrap {
         {
             return Err(invalid("bootstrap witness is not the canonical R observation"));
         }
-        let VerifiedRecovery { origin, context, landing_generation } =
+        let VerifiedRecovery { recovery, context, landing_generation } =
             verify_recovery(&witness, params)?;
-        if self.fallback_keys.hash() != origin.fallback_keys_hash {
+        if self.fallback_keys.hash() != recovery.fallback_keys_hash {
             return Err(invalid(format!(
-                "bootstrap fallback key list hashes to {}, the origin record holds {}",
+                "bootstrap fallback key list hashes to {}, the generation record holds {}",
                 self.fallback_keys.hash(),
-                origin.fallback_keys_hash
+                recovery.fallback_keys_hash
             )));
         }
-        let anchor = match (&self.anchor, origin.height) {
+        let anchor = match (&self.anchor, recovery.height) {
             (None, height) if height == context.genesis.genesis_height => context.anchor,
             (Some(bytes), height) if height > context.genesis.genesis_height => {
                 let mut bytes = bytes.as_ref();
@@ -115,7 +115,7 @@ impl RecoveryBootstrap {
                     anchor.inbox.recovery_generation != old_generation ||
                     anchor.number != number ||
                     anchor.number < context.genesis.l1_0 ||
-                    anchor.number > origin.l1_number ||
+                    anchor.number > recovery.l1_number ||
                     witness.el_header.parent_beacon_block_root != Some(anchor.state_root)
                 {
                     return Err(invalid(format!(
@@ -123,19 +123,19 @@ impl RecoveryBootstrap {
                         anchor.inbox.recovery_generation,
                         anchor.number,
                         context.genesis.l1_0,
-                        origin.l1_number,
+                        recovery.l1_number,
                         witness.el_header.parent_beacon_block_root,
                         anchor.state_root
                     )));
                 }
                 anchor
             }
-            _ => return Err(invalid("historical anchor presence contradicts origin height")),
+            _ => return Err(invalid("historical anchor presence contradicts start height")),
         };
         Ok(VerifiedBootstrap {
             witness,
             anchor,
-            origin,
+            recovery,
             genesis: context.genesis,
             fallback_keys: self.fallback_keys.clone(),
         })
@@ -165,14 +165,14 @@ pub(crate) fn recovery_anchor(
     .map_err(invalid)
 }
 
-/// Fetches c's historical anchor and the origin fallback keys, and returns the verified sidecar.
+/// Fetches c's historical anchor and the generation keys, and returns the verified sidecar.
 pub(crate) async fn recovery_bootstrap<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
     witness: &super::RecoveryWitness,
 ) -> Result<(RecoveryBootstrap, VerifiedBootstrap), RecoveryError> {
     let anchor = historical_anchor(l1, params, witness).await?;
-    let fallback_keys = origin_fallback_keys(l1, params, witness).await?;
+    let fallback_keys = generation_keys(l1, params, witness).await?;
     bootstrap_from(params, witness, anchor, fallback_keys)
 }
 
@@ -213,22 +213,22 @@ pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     Ok(anchor)
 }
 
-/// The origin fallback key list, fetched by hash at R; failures are unavailable input. Old lists
+/// The generation key list, fetched by hash at R; failures are unavailable input. Old lists
 /// may need many log queries, so callers bound each read, not the whole acquisition.
-pub(crate) async fn origin_fallback_keys<L: L1Source + ?Sized>(
+pub(crate) async fn generation_keys<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
     witness: &super::RecoveryWitness,
 ) -> Result<FallbackKeys, RecoveryError> {
     // Discovery only: `bootstrap_from` authenticates this word.
-    let hash_slot = inbox::origin_slots(witness.generation)[3];
+    let hash_slot = inbox::generation_slots(witness.generation)[3];
     let hash = witness
         .recovery_inbox
         .storage
         .iter()
         .find(|proof| proof.slot == hash_slot)
         .map(|proof| alloy_primitives::B256::from(proof.value))
-        .ok_or_else(|| invalid("missing origin fallbackKeysHash slot"))?;
+        .ok_or_else(|| invalid("missing generation record fallbackKeysHash slot"))?;
     let r = &witness.recovery_header;
     fetch_fallback_keys(l1, params.inbox, hash, r.hash(), r.number(), 0)
         .await
@@ -252,7 +252,7 @@ pub(crate) fn bootstrap_from(
     Ok((bootstrap, verified))
 }
 
-/// Reconstructs the parent summary exclusively from the authenticated origin and its parent.
+/// Reconstructs the parent summary exclusively from the authenticated start and its parent.
 pub fn recovery_parent(w: &super::RecoveryWitness) -> crate::types::ParentInfo {
     let header = &w.el_header;
     crate::types::ParentInfo {
@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bootstrap_verify_returns_origin_and_genesis() {
+    async fn bootstrap_verify_returns_start_and_genesis() {
         for c in [0, 6] {
             let (fx, l1, _, mut w) = recovery_fixture(1, c, 1);
             w.finalized_header = w.recovery_header.clone();
@@ -296,7 +296,7 @@ mod tests {
             let verified = sidecar.verify(&fx.params).unwrap();
             assert_eq!(verified, fetched, "c = {c}");
             assert_eq!(verified.witness, w);
-            assert_eq!(verified.origin, verify_recovery_witness(&w, &fx.params).unwrap());
+            assert_eq!(verified.recovery, verify_recovery_witness(&w, &fx.params).unwrap());
             let context =
                 verify_deployment_context(&w.genesis.l1_header, &w.genesis.inbox, &fx.params)
                     .unwrap();
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_genesis_validators_are_the_origin_keys_at_power_one() {
+    async fn recovery_genesis_validators_are_the_generation_keys_at_power_one() {
         let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
         let keys = recovery_fallback_keys();
         let (sidecar, verified) =
@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unavailable_origin_list_leaves_the_bootstrap_unavailable() {
+    async fn unavailable_generation_key_list_leaves_the_bootstrap_unavailable() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
         l1.state().call_fail = Some(L1Error::Rpc("pruned".into()));
         assert!(matches!(

@@ -1179,8 +1179,8 @@ async fn every_height_records_validator_updates() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
     let genesis = app.state().unwrap().val_state.clone();
-    let origin = fx.genesis.genesis_height;
-    assert_eq!(app.store.load_val_updates(origin).unwrap(), Record::Missing, "none at the origin");
+    let start = fx.genesis.genesis_height;
+    assert_eq!(app.store.load_val_updates(start).unwrap(), Record::Missing, "none at the start");
     for _ in 0..8 {
         let env = propose(&mut app).await;
         let (resp, req) = judge(&mut app, &env).await;
@@ -1189,14 +1189,14 @@ async fn every_height_records_validator_updates() {
         let out = decide(&mut app, &req).await;
         assert!(out.validator_updates.is_empty(), "height {height}");
         let state = app.state().unwrap();
-        assert_eq!(state.comet_history_floor(), origin, "nothing is pruned yet");
+        assert_eq!(state.comet_history_floor(), start, "nothing is pruned yet");
         assert_eq!(state.val_state.current.members(), genesis.current.members(), "{height}");
     }
     let head = app.state().unwrap().last_height;
-    for height in origin + 1..=head {
+    for height in start + 1..=head {
         assert_eq!(app.store.load_val_updates(height).unwrap(), Record::Valid(vec![]), "{height}");
     }
-    let recorded = (origin + 1..=head).collect::<Vec<_>>();
+    let recorded = (start + 1..=head).collect::<Vec<_>>();
     assert_eq!(app.store.val_updates().heights().unwrap(), recorded);
 }
 

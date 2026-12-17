@@ -315,11 +315,7 @@ async fn take_over() -> Result<Takeover> {
     fallback.sort();
     devnet.wait_for_height(0, 3, WAIT).await?;
     for h in [1, 2] {
-        assert_eq!(
-            devnet.cmt(0).signing_set(h).await?,
-            fallback,
-            "the origin fallback keys sign {h}"
-        );
+        assert_eq!(devnet.cmt(0).signing_set(h).await?, fallback, "the generation keys sign {h}");
         let addresses = addresses(&devnet, FALLBACK_KEYS);
         let signed = devnet.cmt(0).commit_signers(h).await?;
         ensure!(

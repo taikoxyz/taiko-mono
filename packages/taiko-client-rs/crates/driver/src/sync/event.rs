@@ -45,7 +45,7 @@ use crate::{
     derivation::{
         DerivationError, ShastaDerivationPipeline, pipeline::shasta::pipeline::ReplayParent,
     },
-    driver::UnzenOrigin,
+    driver::UnzenEnd,
     error::DriverError,
     metrics::DriverMetrics,
     production::{
@@ -1969,20 +1969,20 @@ impl SyncStage for EventSyncer {
 }
 
 impl EventSyncer {
-    /// Wait for a finalized closing Inbox snapshot and return its confirmed canonical L2 origin.
+    /// Wait for a finalized closing Inbox snapshot and return the last Unzen block it confirmed.
     /// The caller constructs this syncer with preconfirmation ingress disabled.
     pub(crate) async fn run_until_etna(
         &self,
         fork_timestamp: u64,
         receipt_path: &Path,
-    ) -> Result<UnzenOrigin, SyncError> {
+    ) -> Result<UnzenEnd, SyncError> {
         if self.cfg.preconfirmation_enabled {
             return Err(SyncError::Other(anyhow!(
                 "Etna handoff requires disabled preconfirmation ingress"
             )));
         }
         self.run_inner(Some(fork_timestamp), Some(receipt_path)).await?.ok_or_else(|| {
-            SyncError::Other(anyhow!("Unzen event loop ended without a closed origin"))
+            SyncError::Other(anyhow!("Unzen event loop ended without closing Unzen"))
         })
     }
 
@@ -1992,7 +1992,7 @@ impl EventSyncer {
         &self,
         fork_timestamp: Option<u64>,
         receipt_path: Option<&Path>,
-    ) -> Result<Option<UnzenOrigin>, SyncError> {
+    ) -> Result<Option<UnzenEnd>, SyncError> {
         let mut completed = None;
         let replay = if let Some(fork_timestamp) = fork_timestamp {
             self.handoff_replay_start(fork_timestamp).await?
@@ -2112,7 +2112,7 @@ impl EventSyncer {
 
             loop {
                 if let (Some(fork_timestamp), Some(receipt_path)) = (fork_timestamp, receipt_path) {
-                    match super::handoff::try_etna_origin(
+                    match super::handoff::try_unzen_end(
                         &self.rpc,
                         fork_timestamp,
                         receipt_path,
@@ -2120,9 +2120,9 @@ impl EventSyncer {
                     )
                     .await
                     {
-                        Ok(Some(origin)) => {
+                        Ok(Some(end)) => {
                             self.close_preconf_ingress(&router).await;
-                            return Ok(Some(origin));
+                            return Ok(Some(end));
                         }
                         Ok(None) => {}
                         Err(

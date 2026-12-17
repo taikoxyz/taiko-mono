@@ -48,15 +48,15 @@ async fn init_chain_persists_the_verified_genesis_state() {
 
 /// appHash(o) covers the genesis validator state, not the EL hash alone.
 #[tokio::test]
-async fn init_chain_returns_the_app_hash_of_the_origin_and_its_genesis_validator_state() {
+async fn init_chain_returns_the_app_hash_of_the_start_and_its_genesis_validator_state() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
 
     let resp = init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
 
-    let origin = fx.genesis.genesis_height;
-    let genesis = ValState::genesis(origin, &fx.fallback_keys.validator_set()).unwrap();
+    let start = fx.genesis.genesis_height;
+    let genesis = ValState::genesis(start, &fx.fallback_keys.validator_set()).unwrap();
     let expected = app_hash(fx.genesis_hash(), genesis.hash());
     assert_eq!(resp.app_hash.as_bytes(), expected.as_slice());
     assert_ne!(resp.app_hash.as_bytes(), fx.genesis_hash().as_slice());
@@ -88,9 +88,9 @@ async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     assert!(dir.path().join("fatal-evidence.txt").is_file());
 }
 
-/// InitChain reads no list from L1: the request names it and the origin record's hash binds it.
+/// InitChain reads no list from L1: the request names it and the generation record's hash binds it.
 #[tokio::test]
-async fn init_chain_validators_are_the_origin_keys_at_power_one() {
+async fn init_chain_validators_are_the_generation_keys_at_power_one() {
     let fx = Fixture::genesis(4);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
@@ -115,7 +115,7 @@ async fn init_chain_validators_are_the_origin_keys_at_power_one() {
         .map(|e| (e.key, u64::try_from(e.power).unwrap()))
         .collect();
     next.sort();
-    assert_eq!(next, signing, "the origin keys sign the second block too");
+    assert_eq!(next, signing, "the generation keys sign the second block too");
     assert_eq!(state.fallback_keys.get(&fx.fallback_keys.hash()), Some(&fx.fallback_keys));
     assert!(
         !app.l1()
@@ -240,7 +240,7 @@ async fn re_sent_init_chain_after_a_crash_in_block_one_returns_the_same_app_hash
     let block_one = (fx.genesis.genesis_height + 1, env.block.header.clone());
     assert_eq!(app.engine().state().chain.get(&block_one.0), Some(&block_one.1), "EL holds it");
     let engine = app.engine().reopen();
-    drop(app); // Crash before Commit: the store still holds the origin state.
+    drop(app); // Crash before Commit: the store still holds the start state.
 
     let mut app =
         app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
@@ -266,11 +266,11 @@ async fn init_chain_records_the_genesis_validator_state() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    let origin = fx.genesis.genesis_height;
+    let start = fx.genesis.genesis_height;
     let genesis =
-        Record::Valid(ValState::genesis(origin, &fx.fallback_keys.validator_set()).unwrap());
-    assert_eq!(app.store.load_val_state(origin).unwrap(), genesis);
-    let path = dir.path().join(format!("val-state-{origin:020}.log"));
+        Record::Valid(ValState::genesis(start, &fx.fallback_keys.validator_set()).unwrap());
+    assert_eq!(app.store.load_val_state(start).unwrap(), genesis);
+    let path = dir.path().join(format!("val-state-{start:020}.log"));
     let recorded = std::fs::read(&path).unwrap();
 
     init_chain(&mut app, fx.request.clone()).await.expect("re-sent InitChain");
@@ -287,16 +287,16 @@ async fn init_chain_records_the_genesis_validator_state() {
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     let req = super::recovery_init::request(&super::recovery_init::document(&fx, &w));
     init_chain(&mut app, req.clone()).await.expect("recovery InitChain");
-    let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-    assert_eq!(app.state().unwrap().origin_height(), origin.height);
+    let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+    assert_eq!(app.state().unwrap().start_height(), recovery.height);
     let genesis = ValState::genesis(
-        origin.height,
+        recovery.height,
         &crate::test_utils::recovery_fallback_keys().validator_set(),
     )
     .unwrap();
-    assert_eq!(app.store.load_val_state(origin.height).unwrap(), Record::Valid(genesis.clone()));
-    init_chain(&mut app, req).await.expect("re-sent at the recovery origin");
-    assert_eq!(app.store.load_val_state(origin.height).unwrap(), Record::Valid(genesis));
+    assert_eq!(app.store.load_val_state(recovery.height).unwrap(), Record::Valid(genesis.clone()));
+    init_chain(&mut app, req).await.expect("re-sent at the recovery start");
+    assert_eq!(app.store.load_val_state(recovery.height).unwrap(), Record::Valid(genesis));
 }
 
 #[tokio::test]
@@ -637,20 +637,21 @@ async fn genesis_state_root_must_match_the_authenticated_el_genesis() {
 
 /// The genesis witness, not the request, fixes the list.
 #[tokio::test]
-async fn origin_record_naming_another_list_is_refused() {
+async fn generation_record_naming_another_list_is_refused() {
     let fx = Fixture::build(GenesisSpec {
-        origin_hash: Some(B256::repeat_byte(0xc0)),
+        generation_keys_hash: Some(B256::repeat_byte(0xc0)),
         ..GenesisSpec::new(3)
     });
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
-    let err = init_chain(&mut app, fx.request.clone()).await.expect_err("another origin hash");
+    let err =
+        init_chain(&mut app, fx.request.clone()).await.expect_err("another generation keys hash");
     assert!(matches!(err, AbciError::GenesisValidatorsMismatch(_)), "{err:?}");
     assert_not_initialized(&app, dir.path());
 }
 
 #[tokio::test]
-async fn genesis_validators_must_equal_the_origin_keys() {
+async fn genesis_validators_must_equal_the_generation_keys() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());

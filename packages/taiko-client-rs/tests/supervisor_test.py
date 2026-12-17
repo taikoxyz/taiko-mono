@@ -89,7 +89,7 @@ class TrustPeer:
                 response = dict(schema_version=2, session_id=self.session, chain_id=self.chain,
                                 generation=self.generation, phase=self.phase, target=None,
                                 committed_head=None, trusted_consensus_head=None, reason=None,
-                                recovery_origin=self.origin if self.ready else None)
+                                recovery_origin=self.recovery if self.ready else None)
                 response.update(self.extra)
                 self.observations.append(response)
                 held = self.observation_hold
@@ -132,7 +132,7 @@ class SupervisorLifecycle(TrustPeer):
         self.configure_transport()
         self.base_config = (self.home / "config/config.toml").read_text()
         (self.home / "config/config.toml").write_text(self.base_config + VALIDATOR_P2P)
-        self.chain, self.generation, self.origin = "etna-test", 0, None
+        self.chain, self.generation, self.recovery = "etna-test", 0, None
         self.identity_env = {}
         self.configure_identity()
         (self.home / "config/genesis.json").write_text(json.dumps(dict(chain_id=self.chain)))
@@ -486,7 +486,7 @@ class SupervisorLifecycle(TrustPeer):
         runtime = object.__new__(module.Supervisor)
         runtime.chain = self.chain
         ready = dict(schema_version=2, session_id=self.session, chain_id=self.chain,
-                     generation=self.generation, recovery_origin=self.origin, phase="ready",
+                     generation=self.generation, recovery_origin=self.recovery, phase="ready",
                      target=None, committed_head=None, trusted_consensus_head=None, reason=None)
         self.assertTrue(runtime.ready(ready))
         for phase in ("acquiring", "catching_up", "halted", "Ready", "", None):
@@ -1656,7 +1656,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         self.root.chmod(0o755)
         self.home = self.root / "comet"
         (self.home / "config").mkdir(parents=True)
-        self.chain, self.generation, self.origin = "etna-test", 0, None
+        self.chain, self.generation, self.recovery = "etna-test", 0, None
         (self.home / "config/config.toml").write_text('priv_validator_laddr = "unix://run/signer.sock"\n' + VALIDATOR_P2P)
         (self.home / "config/genesis.json").write_text(json.dumps(dict(chain_id=self.chain)))
         # Without CAP_CHOWN the Comet UID creates its own run/ and data/, as the image prepares them.

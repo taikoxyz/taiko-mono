@@ -10,7 +10,7 @@ use rpc::client::Client;
 
 /// Final confirmed Unzen block and the finalized L1 snapshot proving proposal closure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnzenOrigin {
+pub struct UnzenEnd {
     /// Number of the finalized L1 block whose timestamp reached the Etna fork.
     pub finalized_l1_number: u64,
     /// Hash used to pin the closing Inbox core-state read.
@@ -57,18 +57,13 @@ impl Driver {
         &self,
         fork_timestamp: u64,
         receipt_path: impl AsRef<Path>,
-    ) -> Result<UnzenOrigin> {
+    ) -> Result<UnzenEnd> {
         let receipt_path = receipt_path.as_ref();
         loop {
-            match crate::sync::handoff::try_etna_origin(
-                &self.rpc,
-                fork_timestamp,
-                receipt_path,
-                None,
-            )
-            .await
+            match crate::sync::handoff::try_unzen_end(&self.rpc, fork_timestamp, receipt_path, None)
+                .await
             {
-                Ok(Some(origin)) => return Ok(origin),
+                Ok(Some(end)) => return Ok(end),
                 Ok(None) => break,
                 Err(
                     error @ (crate::sync::SyncError::InvalidEtnaHandoff(_) |

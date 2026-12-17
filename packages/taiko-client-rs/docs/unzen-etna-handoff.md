@@ -102,7 +102,7 @@ coordinate, and external EL controllers must be stopped separately.
 
 The command derives all accepted proposals, checks the final proposal's table-backed confirmed
 boundary against own finalized L1 and the own canonical EL, and waits for the finalized
-`setOrigin` transaction ([below](#writing-the-etna-start)). It writes initial_height=S+1 and the original R0-based genesis once;
+`setEtnaGenesis` transaction ([below](#writing-the-etna-start)). It writes initial_height=S+1 and the original R0-based genesis once;
 an identical installed file is accepted, a different file is refused. Initialize Comet home
 beforehand, but do not leave an unrelated generated genesis at `--genesis-out`.
 
@@ -115,10 +115,10 @@ history and blobs. No signing state is reset by this command.
 
 Follow the [switch-day readiness and threshold checks](../../protocol/docs/etna/SWITCH.md#4-switch-day)
 before the multisig writes the start. If the DAO defers the committee handover, verify that
-`minTotalStake` equals 2\^256 − 1 in finalized L1 state before submitting `setOrigin(S)`. The
+`minTotalStake` equals 2\^256 − 1 in finalized L1 state before submitting `setEtnaGenesis(S)`. The
 first Etna block can anchor at R₀.
 
-After a deferred handover, use S as the generation origin and follow the
+After a deferred handover, use S as the generation start and follow the
 [full DAO handover procedure](governance-recovery.md#the-governance-proposal) in RECOV-8-21,
 step three, to restore the operating threshold M. Check outstanding messages, store freshness
 and both stored and live power before scheduling and just before execution. Keep new
@@ -126,11 +126,11 @@ and both stored and live power before scheduling and just before execution. Keep
 abandonment.
 
 S is the last Unzen block. On a switching network the EtnaInbox records it once, in the start
-write `setOrigin(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
-`originMultisig()`, may send it (START-10-5a, LAND-6.1-8a). The multisig supplies only S and is
+write `setEtnaGenesis(uint48 S)`. Only the designated multisig, the EtnaInbox's immutable
+`genesisSetter()`, may send it (START-10-5a, LAND-6.1-8a). The multisig supplies only S and is
 trusted only for that height; the contract checks everything else and reverts otherwise:
 
-- the sender is `originMultisig()` (`NotOriginMultisig`);
+- the sender is `genesisSetter()` (`NotGenesisSetter`);
 - the Inbox is initialized and the start is unwritten, and L1 time has reached its
   `etnaForkTime()`;
 - the live Unzen Inbox's `proposeCutoff()` is set and reached, so no proposal can follow;
@@ -159,18 +159,18 @@ a Safe as a transaction its owners sign and execute. On a development L1 whose n
 multisig account unlocked, `cast send --from` sends it directly:
 
 ```sh
-cast calldata 'setOrigin(uint48)' "$S"
-cast send --rpc-url "$L1_RPC" --unlocked --from "$ORIGIN_MULTISIG" \
-  "$ETNA_INBOX" 'setOrigin(uint48)' "$S"
+cast calldata 'setEtnaGenesis(uint48)' "$S"
+cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
+  "$ETNA_INBOX" 'setEtnaGenesis(uint48)' "$S"
 cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'etnaStart()(uint48,bytes32)'
 ```
 
 | Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                              |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                 |
-| Any sender other than the multisig                                                         | Reverts (`NotOriginMultisig`).                                                                                                                                                                                                                                                                                      |
+| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                                                                      |
 | No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                   |
-| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the origin. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
+| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
 Unzen checkpoint forwarder reverts at every height (`ForwardingClosed`). Neither a landing nor
@@ -181,7 +181,7 @@ checks its own EL header of S, its number, hash and state root, before it signs 
 ## First landing
 
 Run the lander with the same switching chain configuration and public L1/L2 endpoints. A
-landing may end at any height above S. Generation 0's origin fallback keys, the CometBFT genesis
+landing may end at any height above S. Generation 0's generation keys, the CometBFT genesis
 validators, sign S + 1 and S + 2; from then on every block H decides the set that signs H + 2
 under the staking rules, as on a new network.
 
@@ -215,7 +215,7 @@ not establish completion: EL updates it during intermediate block builds. Withou
 receipt, the driver replays the closing proposal, unless the finalized Unzen Inbox already
 authenticates its terminal hash. Keep the receipt with the shared Engine control directory.
 The command accepts the same fixed genesis and resumes the app store. Missing history or
-metadata keeps the handoff pending; authenticated origin contradictions stop the process.
+metadata keeps the handoff pending; authenticated start contradictions stop the process.
 After a first landing, ordinary authenticated checkpoint startup can use the standalone app.
 
 Generation 0 starts at S + 1, so a crash between CometBFT saving that first block and saving its

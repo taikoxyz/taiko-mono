@@ -138,20 +138,20 @@ struct PublishablePrefix {
 struct BatchStart {
     /// Parent header and ancestry-derived base-fee timestamp.
     parent: ParentContext,
-    /// The checkpoint's anchor; the origin anchor at the generation's start.
+    /// The checkpoint's anchor; the start anchor at the generation's start.
     anchor: AnchorState,
     /// The checkpoint's anchor witness; absent at the generation's start.
     anchor_witness: Option<abci::AnchorWitness>,
-    /// Certified checkpoint block, absent at the fixed generation origin.
+    /// Certified checkpoint block, absent at the fixed generation start.
     previous: Option<CertifiedBlock>,
     /// The set that signs p; absent at the generation's start o.
     parent_signers: Option<Validators>,
-    /// The set that signs p + 1: the origin list while p + 1 is at most o + 2.
+    /// The set that signs p + 1: the generation key list while p + 1 is at most o + 2.
     signers: Validators,
-    /// The fallback key list whose hash the generation's origin record holds.
-    origin_keys: FallbackKeys,
+    /// The fallback key list whose hash the generation's record holds.
+    generation_keys: FallbackKeys,
     /// Its keys, each at power 1: the set that signs o + 1 and o + 2.
-    origin: Validators,
+    generation_set: Validators,
 }
 
 /// Immutable checkpoint identity; advancing the operational L1 head does not change it.
@@ -165,8 +165,8 @@ struct CheckpointIdentity {
     inbox: Address,
     /// Recovery generation carried by the execution history and BFT chain id.
     generation: u64,
-    /// Fixed origin facts verified independently of current checkpoint progress.
-    recovery: Option<abci::recovery::RecoveryOrigin>,
+    /// Fixed start facts verified independently of current checkpoint progress.
+    recovery: Option<abci::recovery::RecoveryStart>,
     /// Exact settled execution height.
     height: u64,
     /// Exact settled execution hash binding every ancestry header.
@@ -229,13 +229,13 @@ struct ForwardState {
     parent_signers: Option<Validators>,
     /// The set that signs x + 1.
     signers: Validators,
-    /// The origin list's set, which signs o + 2 whatever o's state holds.
-    origin: Validators,
+    /// The generation key list's set, which signs o + 2 whatever o's state holds.
+    generation_set: Validators,
     /// Current authenticated L1 anchor: the parent's.
     anchor: AnchorState,
     /// Previous certified block used to check last_commit and BFT parent links.
     previous: Option<CertifiedBlock>,
-    /// Maximum anchor age in seconds, fixed at the generation origin.
+    /// Maximum anchor age in seconds, fixed at the generation start.
     max_anchor_age: u64,
 }
 
@@ -247,10 +247,10 @@ impl ForwardState {
             parent_state_root: start.parent.header.state_root,
             parent_signers: start.parent_signers.clone(),
             signers: start.signers.clone(),
-            origin: start.origin.clone(),
+            generation_set: start.generation_set.clone(),
             anchor: start.anchor.clone(),
             previous: start.previous.clone(),
-            max_anchor_age: crate::l1::snapshot_origin(snapshot)?.max_anchor_age,
+            max_anchor_age: crate::l1::snapshot_generation(snapshot)?.max_anchor_age,
         })
     }
 }
@@ -623,14 +623,14 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok((prefix.blocks, payload))
     }
 
-    /// The origin record's fallback key list and the set (each key at power 1) that signs o + 1
+    /// The generation record's fallback key list and the set (each key at power 1) that signs o + 1
     /// and o + 2. The list is read at R for a recovery generation, else at `anchor`.
-    async fn origin_set(
+    async fn generation_set(
         &self,
         snapshot: &LandingSnapshot,
         anchor: &AnchorState,
     ) -> Result<(FallbackKeys, Validators)> {
-        let origin_hash = crate::l1::snapshot_origin(snapshot)?.fallback_keys_hash;
+        let generation_keys_hash = crate::l1::snapshot_generation(snapshot)?.fallback_keys_hash;
         let (at, at_number) = match &snapshot.recovery {
             Some(_) => {
                 let r = recovery_anchor(snapshot)?;
@@ -638,7 +638,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             }
             None => (anchor.hash, anchor.number),
         };
-        let keys = self.fallback_list(origin_hash, at, at_number).await?;
+        let keys = self.fallback_list(generation_keys_hash, at, at_number).await?;
         let set = Validators::from_powers(&keys.validator_set())
             .map_err(|e| LanderError::Safety(e.to_string()))?;
         Ok((keys, set))
@@ -654,7 +654,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(keys)
     }
 
-    /// The batch's starting Inbox proof under `reference`; its genesis and origin records must
+    /// The batch's starting Inbox proof under `reference`; its genesis and generation records must
     /// equal the snapshot's, or the batch stops as `Safety`.
     async fn starting_inbox(
         &self,
@@ -662,7 +662,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         reference: &abci::RawL1Header,
     ) -> Result<abci::AnchorWitness> {
         let witness = self.l1.starting_inbox_witness(reference, snapshot.generation).await?;
-        let (genesis, origin) = crate::l1::verify_starting_inbox(
+        let (genesis, generation_record) = crate::l1::verify_starting_inbox(
             &witness,
             reference,
             snapshot.generation,
@@ -670,7 +670,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         )?;
         if genesis != snapshot.genesis ||
             genesis.config_hash != snapshot.config_hash ||
-            origin != crate::l1::snapshot_origin(snapshot)?
+            generation_record != crate::l1::snapshot_generation(snapshot)?
         {
             return Err(LanderError::Safety(
                 "starting Inbox proof under the reference header contradicts the snapshot".into(),
@@ -682,8 +682,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
     /// Reuse only a fully authenticated checkpoint whose source parent and proving root remain
     /// current. A failed refresh removes the entry.
     async fn checkpoint(&self, snapshot: &LandingSnapshot) -> Result<Arc<BatchStart>> {
-        if snapshot.checkpoint_height < snapshot.origin_height() {
-            return Err(LanderError::Safety("checkpoint predates generation origin".into()));
+        if snapshot.checkpoint_height < snapshot.start_height() {
+            return Err(LanderError::Safety("checkpoint predates generation start".into()));
         }
         let identity = CheckpointIdentity::from_snapshot(snapshot);
         if snapshot.recovery.is_some() {
@@ -755,12 +755,12 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             }
             None => 0,
         };
-        if snapshot.recovery.as_ref().is_some_and(|origin| {
-            parent.header.number == origin.height && parent.header.hash_slow() != origin.el_hash
+        if snapshot.recovery.as_ref().is_some_and(|recovery| {
+            parent.header.number == recovery.height && parent.header.hash_slow() != recovery.el_hash
         }) {
-            return Err(LanderError::Safety("execution history contradicts recovery origin".into()));
+            return Err(LanderError::Safety("execution history contradicts recovery start".into()));
         }
-        if parent.header.number == snapshot.origin_height() {
+        if parent.header.number == snapshot.start_height() {
             let (hash, root) = snapshot.recovery.as_ref().map_or(
                 (snapshot.genesis.genesis_hash, snapshot.genesis.genesis_state_root),
                 |r| (r.el_hash, r.state_root),
@@ -770,35 +770,34 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                     "genesis checkpoint hash/state root mismatch".into(),
                 ));
             }
-            let anchor = self.l1.origin_anchor(snapshot).await?;
-            let origin_number =
+            let anchor = self.l1.start_anchor(snapshot).await?;
+            let l1_start =
                 snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number);
-            if anchor.number != origin_number ||
-                anchor.inbox.recovery_generation != snapshot.generation
+            if anchor.number != l1_start || anchor.inbox.recovery_generation != snapshot.generation
             {
                 return Err(LanderError::Safety(
-                    "origin anchor differs from the generation's origin".into(),
+                    "start anchor differs from the generation's L1 start block".into(),
                 ));
             }
             self.check_proving_anchor_canonicality(&anchor).await?;
-            let (origin_keys, origin) = self.origin_set(snapshot, &anchor).await?;
+            let (generation_keys, generation_set) = self.generation_set(snapshot, &anchor).await?;
             return Ok(BatchStart {
                 parent,
                 anchor,
                 anchor_witness: None,
                 previous: None,
                 parent_signers: None,
-                signers: origin.clone(),
-                origin_keys,
-                origin,
+                signers: generation_set.clone(),
+                generation_keys,
+                generation_set,
             });
         }
         let pair = self.comet.block(snapshot.checkpoint_height).await?;
-        let envelope = crate::validate::verify_body_at_origin(
+        let envelope = crate::validate::verify_body_at_start(
             &pair,
             snapshot.checkpoint_height,
             parent.header.parent_hash,
-            snapshot.origin_height(),
+            snapshot.start_height(),
         )
         .map_err(|e| LanderError::Safety(e.to_string()))?;
         if B256::from_slice(pair.block.header.hash().as_bytes()) != snapshot.checkpoint_comet_hash {
@@ -820,7 +819,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             self.params.inbox,
         )?;
         self.check_proving_anchor_canonicality(&anchor).await?;
-        let (origin_keys, origin) = self.origin_set(snapshot, &anchor).await?;
+        let (generation_keys, generation_set) = self.generation_set(snapshot, &anchor).await?;
         let p = snapshot.checkpoint_height;
         let header = &pair.block.header;
         let parent_signers = self.archived_set(p, header.validators_hash, "validator", p).await?;
@@ -832,8 +831,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 .map_err(|e| LanderError::Configuration(e.to_string()))?,
         )
         .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let signers = if p < snapshot.origin_height() + 2 {
-            origin.clone()
+        let signers = if p < snapshot.start_height() + 2 {
+            generation_set.clone()
         } else {
             self.archived_set(p + 1, header.next_validators_hash, "next validator", p).await?
         };
@@ -847,8 +846,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             previous: Some(pair),
             parent_signers: Some(parent_signers),
             signers,
-            origin_keys,
-            origin,
+            generation_keys,
+            generation_set,
         })
     }
 
@@ -888,7 +887,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         if let Some(witness) = &envelope.anchor {
             return Ok(witness.clone());
         }
-        for height in (snapshot.origin_height() + 1..snapshot.checkpoint_height).rev() {
+        for height in (snapshot.start_height() + 1..snapshot.checkpoint_height).rev() {
             let pair = self.comet.block(height).await?;
             let envelope = match pair.block.data.as_slice() {
                 [tx] => abci::EtnaEnvelope::decode(tx).map_err(|e| {
@@ -935,12 +934,12 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         }
         codec::check_message_limits(pair, &self.limits)?;
         let height = pair.block.header.height.value();
-        let envelope = crate::validate::verify_structure_at_origin(
+        let envelope = crate::validate::verify_structure_at_start(
             pair,
             state.previous.as_ref(),
             height,
             state.parent.hash,
-            snapshot.origin_height(),
+            snapshot.start_height(),
         )
         .map_err(|e| LanderError::Safety(e.to_string()))?;
         // The structure check admits no LastCommit only at the generation's first block, and
@@ -1015,8 +1014,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         missing: &[Address],
     ) -> Result<(u128, Validators, Option<ParentReads>)> {
         let x = state.parent.number;
-        if x == snapshot.origin_height() {
-            return Ok((0, state.origin.clone(), None));
+        if x == snapshot.start_height() {
+            return Ok((0, state.generation_set.clone(), None));
         }
         let slots = crate::l1::staking_slots(missing);
         let witness = self.l1.staking_witness(state.parent.hash, &slots).await?;
@@ -1267,8 +1266,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 blocks.len()
             )));
         }
-        // The origin list signs p + 1 up to o + 2.
-        let validators_p1 = (snapshot.checkpoint_height >= snapshot.origin_height() + 2)
+        // The generation key list signs p + 1 up to o + 2.
+        let validators_p1 = (snapshot.checkpoint_height >= snapshot.start_height() + 2)
             .then(|| start.signers.members());
         let header_p = match &start.previous {
             Some(pair) => {
@@ -1289,7 +1288,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 parent_anchor: start.anchor.clone(),
                 starting_inbox_witness,
                 p_anchor_witness: start.anchor_witness.clone(),
-                origin_fallback_keys: start.origin_keys.clone(),
+                generation_keys: start.generation_keys.clone(),
                 header_p,
                 validators_p: start.parent_signers.as_ref().map(Validators::members),
                 validators_p1,
@@ -1306,7 +1305,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 statement_hash: hash,
             },
         };
-        request.batch.check_origin_sets().map_err(LanderError::Safety)?;
+        request.batch.check_generation_sets().map_err(LanderError::Safety)?;
         let journaled = request_bytes(&request)?;
         if journaled > self.request_budget {
             // A restart selects this prefix or a longer one again; only a lower cap selects a
@@ -1396,7 +1395,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBu
 }
 
 /// Reconstructs R's proof-bound anchor, whose canonicality a recovery generation's checkpoint
-/// rechecks and at which its origin key list is obtained.
+/// rechecks and at which its generation key list is obtained.
 pub(crate) fn recovery_anchor(snapshot: &LandingSnapshot) -> Result<AnchorState> {
     use alloy_rlp::Decodable;
     let bytes = snapshot
@@ -1636,8 +1635,8 @@ mod tests {
             self.fixture().execution_header(number).await
         }
 
-        async fn origin_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
-            self.fixture().origin_anchor(snapshot).await
+        async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
+            self.fixture().start_anchor(snapshot).await
         }
 
         async fn starting_inbox_witness(
@@ -1940,83 +1939,85 @@ mod tests {
         b.validate_checkpoint(&snapshot).await.unwrap();
         b.observe(&snapshot).await.unwrap();
         let start = b.checkpoint(&snapshot).await.unwrap();
-        let origin = &source.fixture().committees[&0].validators;
-        assert_eq!(&start.origin, origin);
-        assert_eq!(start.parent_signers.as_ref(), Some(origin));
-        assert_eq!(&start.signers, origin);
+        let generation_set = &source.fixture().committees[&0].validators;
+        assert_eq!(&start.generation_set, generation_set);
+        assert_eq!(start.parent_signers.as_ref(), Some(generation_set));
+        assert_eq!(&start.signers, generation_set);
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
     }
 
-    /// The initial set comes from the origin record's hash, not slot 278.
+    /// The initial set comes from the generation record's hash, not slot 278.
     #[tokio::test]
-    async fn initial_set_is_the_origin_list_at_power_one() {
+    async fn initial_set_is_the_generation_key_list_at_power_one() {
         let fixture = Fixture::new(18, 30);
-        let expected = Validators::from_powers(&fixture.origin_keys.validator_set()).unwrap();
-        assert!(fixture.origin_keys.validator_set().iter().all(|(_, power)| *power == 1));
+        let expected = Validators::from_powers(&fixture.generation_keys.validator_set()).unwrap();
+        assert!(fixture.generation_keys.validator_set().iter().all(|(_, power)| *power == 1));
         let source = TrackingSource::new(fixture);
         let snapshot = source.fixture().snapshot.clone();
         let start = source.builder(1).checkpoint(&snapshot).await.unwrap();
-        assert_eq!(start.origin.hash(), expected.hash());
-        assert_eq!(start.origin.total_voting_power(), 2);
+        assert_eq!(start.generation_set.hash(), expected.hash());
+        assert_eq!(start.generation_set.total_voting_power(), 2);
     }
 
-    /// The origin hash comes from origin word 4, even after `setFallbackKeys` moved slot 278.
+    /// The generation keys hash comes from generation record word 4, even after `setFallbackKeys`
+    /// moved slot 278.
     #[tokio::test]
-    async fn snapshot_takes_the_origin_hash_from_origin_word_4() {
+    async fn snapshot_takes_the_keys_hash_from_generation_word_4() {
         use abci::l1::layout::inbox;
         let other = crate::test_utils::consensus::fallback_keys(&[
             crate::test_utils::consensus::SigningKey::from_slice(&[7; 32]).unwrap(),
         ]);
         let mut fixture = Fixture::new(18, 30);
         fixture.fallback_lists.insert(other.hash(), other.clone());
-        let origin = fixture.origin_keys.clone();
+        let generation_keys = fixture.generation_keys.clone();
         let moved = [(inbox::slot(278), other.hash().into())];
         let number = fixture.anchors[&18].number;
         let witness = fixture.starting_witness_with_inbox_words(number, moved);
         let (_, record) =
             crate::l1::verify_starting_inbox(&witness, &witness.l1_header, 0, fixture.params.inbox)
                 .unwrap();
-        assert_eq!(record.fallback_keys_hash, origin.hash());
+        assert_eq!(record.fallback_keys_hash, generation_keys.hash());
 
         let snapshot = fixture.snapshot_with_inbox_words(moved);
         crate::l1::authenticate_snapshot(&snapshot, &fixture.params).unwrap();
         assert_eq!(
-            crate::l1::snapshot_origin(&snapshot).unwrap().fallback_keys_hash,
-            origin.hash()
+            crate::l1::snapshot_generation(&snapshot).unwrap().fallback_keys_hash,
+            generation_keys.hash()
         );
         let anchor = fixture.anchors[&18].clone();
         let source = TrackingSource::new(fixture);
-        let (keys, validators) = source.builder(1).origin_set(&snapshot, &anchor).await.unwrap();
-        let expected = Validators::from_powers(&origin.validator_set()).unwrap();
-        assert_eq!(keys, origin);
+        let (keys, validators) =
+            source.builder(1).generation_set(&snapshot, &anchor).await.unwrap();
+        let expected = Validators::from_powers(&generation_keys.validator_set()).unwrap();
+        assert_eq!(keys, generation_keys);
         assert_eq!(validators.hash(), expected.hash());
     }
 
     #[tokio::test]
-    async fn origin_list_is_read_once_by_its_hash() {
+    async fn generation_key_list_is_read_once_by_its_hash() {
         let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
         let source = TrackingSource::new(recovered);
         let b = source.builder(18);
         let snapshot = source.fixture().snapshot.clone();
-        let keys = crate::test_utils::consensus_mpt::recovery::origin_keys();
+        let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
         let expected = Validators::from_powers(&keys.validator_set()).unwrap();
         let start = b.checkpoint(&snapshot).await.unwrap();
-        assert_eq!(start.origin.hash(), expected.hash());
+        assert_eq!(start.generation_set.hash(), expected.hash());
         *b.checkpoint_cache.lock().await = None;
         let rebuilt = b.checkpoint(&snapshot).await.unwrap();
-        assert_eq!(rebuilt.origin.hash(), expected.hash());
+        assert_eq!(rebuilt.generation_set.hash(), expected.hash());
         assert_eq!(source.fixture().fallback_reads.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
-    async fn the_snapshot_binds_the_origin_list_hash() {
+    async fn the_snapshot_binds_the_generation_key_list_hash() {
         let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
         let source = TrackingSource::new(recovered);
         let mut snapshot = source.fixture().snapshot.clone();
         snapshot.recovery.as_mut().unwrap().fallback_keys_hash = B256::repeat_byte(0x99);
         let result = source.builder(18).validate_checkpoint(&snapshot).await;
         assert!(
-            matches!(&result, Err(LanderError::Safety(message)) if message.contains("recovery origin")),
+            matches!(&result, Err(LanderError::Safety(message)) if message.contains("recovery start")),
             "{:?}",
             result.err()
         );
@@ -2024,7 +2025,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unavailable_origin_list_leaves_the_start_temporary() {
+    async fn an_unavailable_generation_key_list_leaves_the_start_temporary() {
         let mut recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
         recovered.fallback_lists.clear();
         let source = TrackingSource::new(recovered);
@@ -2259,7 +2260,7 @@ mod tests {
                 })
                 .collect();
             batch.fallback_key_lists = vec![list.clone(); count as usize];
-            batch.origin_fallback_keys = list;
+            batch.generation_keys = list;
             batch.validators_p = Some(set.clone());
             batch.validators_p1 = Some(set);
             request
@@ -2563,10 +2564,10 @@ mod tests {
         assert!(error.to_string().contains(&violation.to_string()), "{error}");
     }
 
-    /// No reference header is below the generation's L1 origin (`L1_0`, or R after recovery).
+    /// No reference header is below the generation's L1 start block (`L1_0`, or R after recovery).
     #[tokio::test]
-    async fn no_reference_header_is_below_the_generations_l1_origin() {
-        // Generation two, recovered at R = 20 from c = 6, from its origin and from above it.
+    async fn no_reference_header_is_below_the_generations_l1_start_block() {
+        // Generation two, recovered at R = 20 from c = 6, from its start and from above it.
         for checkpoint in [6, 12] {
             let fixture = Arc::new(
                 crate::test_utils::consensus_mpt::recovery::fixture(8, checkpoint, 18).await,
@@ -2606,10 +2607,10 @@ mod tests {
         }
     }
 
-    /// `maxAnchorAge` comes from the origin record, not slot 282: a 1252 s anchor age passes
+    /// `maxAnchorAge` comes from the generation record, not slot 282: a 1252 s anchor age passes
     /// under a 2000 s record and fails under a 1251 s one.
     #[tokio::test]
-    async fn the_maximum_anchor_age_is_the_origin_records_whatever_slot_282_holds() {
+    async fn the_maximum_anchor_age_is_the_generation_records_whatever_slot_282_holds() {
         let fixture = Arc::new(Fixture::with_rewritten_slot_282(0, 6, 2000, 1251));
         builder(fixture.clone(), limits(6))
             .prepare(fixture.snapshot.clone())
@@ -2812,7 +2813,7 @@ mod tests {
     /// The starting slots are proven under the reference header, not p's anchor; a rewritten
     /// slot 282 stops nothing.
     #[tokio::test]
-    async fn origin_and_config_are_read_under_the_reference_root() {
+    async fn generation_and_config_are_read_under_the_reference_root() {
         use abci::l1::layout::inbox;
         let fixture = Arc::new(Fixture::new(22, 30));
         let request = builder(fixture.clone(), limits(6))
@@ -2836,10 +2837,10 @@ mod tests {
         ] {
             assert!(!slots.contains(&inbox::slot(slot)), "anchor or unread slot {slot}");
         }
-        let (genesis, origin) =
+        let (genesis, generation_record) =
             crate::l1::verify_starting_inbox(witness, &reference, 0, fixture.params.inbox).unwrap();
         assert_eq!(genesis, fixture.snapshot.genesis);
-        assert_eq!(origin, crate::l1::snapshot_origin(&fixture.snapshot).unwrap());
+        assert_eq!(generation_record, crate::l1::snapshot_generation(&fixture.snapshot).unwrap());
         // The same slots proven under p's anchor root do not stand in for the reference's.
         let p_anchor = fixture.l1_headers[&11].clone();
         let under_p = abci::AnchorWitness {
@@ -2852,13 +2853,13 @@ mod tests {
                 .is_err()
         );
 
-        let [_, _, _, origin_hash, origin_max_age] = inbox::origin_slots(0);
+        let [_, _, _, generation_keys_hash, generation_max_age] = inbox::generation_slots(0);
         let contradicts = "contradicts the snapshot";
         for (slot, value, why) in [
             (inbox::slot(inbox::CONFIG_HASH), U256::from(7), contradicts),
             (inbox::slot(inbox::START_BLOCK_HASH), U256::from(7), contradicts),
-            (origin_max_age, U256::from(7_201), contradicts),
-            (origin_hash, U256::from(7), contradicts),
+            (generation_max_age, U256::from(7_201), contradicts),
+            (generation_keys_hash, U256::from(7), contradicts),
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1), "in generation 1, not 0"),
         ] {
             let mut fixture = Fixture::new(22, 30);
@@ -3259,11 +3260,11 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(headers.iter().all(|h| h.number() < request.batch.snapshot.l1_block_number));
             let witness = &request.batch.starting_inbox_witness;
-            let (genesis, origin) =
+            let (genesis, generation_record) =
                 crate::l1::verify_starting_inbox(witness, &headers[0], 0, fixture.params.inbox)
                     .unwrap();
             assert_eq!(genesis, request.batch.snapshot.genesis);
-            assert_eq!(origin.fallback_keys_hash, fixture.origin_keys.hash());
+            assert_eq!(generation_record.fallback_keys_hash, fixture.generation_keys.hash());
             assert_eq!(
                 witness.inbox.storage.iter().map(|p| p.slot).collect::<Vec<_>>(),
                 crate::l1::starting_slots(request.batch.snapshot.generation)
@@ -3342,9 +3343,10 @@ mod tests {
             public_key(&seed_key(seed))
         }
 
-        /// Slots 278 (origin list hash) and 279 (`minimum` of the block number) of every L1 state.
+        /// Slots 278 (generation key list hash) and 279 (`minimum` of the block number) of every L1
+        /// state.
         fn anchor_minimum(minimum: impl Fn(u64) -> U256 + 'static) -> PlannedAnchorWords {
-            Box::new(move |number, origin| (origin.hash(), minimum(number)))
+            Box::new(move |number, generation_keys| (generation_keys.hash(), minimum(number)))
         }
 
         /// A minimum total stake of 1000 at L1 11 (heights 7 to 22), 2^256 − 1 elsewhere.
@@ -3356,18 +3358,21 @@ mod tests {
             Validators::from_powers(members).unwrap()
         }
 
-        /// The default candidate: origin key `i` at power `i + 1`.
-        fn default_candidate(origin: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
-            (1..).zip(origin.keys()).map(|(power, key)| (*key, power)).collect()
+        /// The default candidate: generation key `i` at power `i + 1`.
+        fn default_candidate(generation_keys: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
+            (1..).zip(generation_keys.keys()).map(|(power, key)| (*key, power)).collect()
         }
 
-        /// The candidate after `height`: origin key `i` at power `i + 1 + height`.
-        fn growing_members(height: u64, origin: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
-            (1..).zip(origin.keys()).map(|(power, key)| (*key, power + height)).collect()
+        /// The candidate after `height`: generation key `i` at power `i + 1 + height`.
+        fn growing_members(
+            height: u64,
+            generation_keys: &FallbackKeys,
+        ) -> Vec<(ConsensusKey, u64)> {
+            (1..).zip(generation_keys.keys()).map(|(power, key)| (*key, power + height)).collect()
         }
 
-        fn growing_candidate(height: u64, origin: &FallbackKeys) -> Vec<(B256, U256)> {
-            let members = growing_members(height, origin);
+        fn growing_candidate(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
+            let members = growing_members(height, generation_keys);
             candidate_words(U256::from(height), U256::from(1000 + height), &members)
         }
 
@@ -3407,11 +3412,11 @@ mod tests {
                 ..SigningPlan::default()
             };
             let fixture = Fixture::with_plan(6, 24, plan());
-            let origin = fixture.committees[&0].validators.clone();
-            let candidate = set(&default_candidate(&fixture.origin_keys));
-            assert_ne!(origin, candidate);
+            let generation_set = fixture.committees[&0].validators.clone();
+            let candidate = set(&default_candidate(&fixture.generation_keys));
+            assert_ne!(generation_set, candidate);
             for (height, expected) in
-                [(8, &origin), (9, &candidate), (24, &candidate), (25, &origin)]
+                [(8, &generation_set), (9, &candidate), (24, &candidate), (25, &generation_set)]
             {
                 assert_eq!(&fixture.signing_sets[&height].validators, expected, "height {height}");
             }
@@ -3448,7 +3453,7 @@ mod tests {
             };
             let fixture = Fixture::with_plan(18, 24, plan());
             for height in 3..=26 {
-                let expected = growing_members(height - 2, &fixture.origin_keys);
+                let expected = growing_members(height - 2, &fixture.generation_keys);
                 assert_eq!(fixture.signing_sets[&height].members, expected, "height {height}");
             }
             let deep = batch(&Arc::new(fixture), 6).await.unwrap();
@@ -3560,14 +3565,18 @@ mod tests {
                         anchor_words: anchor_minimum(move |number| {
                             if number == 11 { minimum } else { U256::MAX }
                         }),
-                        staking: Box::new(move |height, origin| {
-                            if height == 19 { words.clone() } else { staking_words(height, origin) }
+                        staking: Box::new(move |height, generation_keys| {
+                            if height == 19 {
+                                words.clone()
+                            } else {
+                                staking_words(height, generation_keys)
+                            }
                         }),
                         ..SigningPlan::default()
                     };
                 let fixture = Fixture::with_plan(18, 24, plan);
-                let origin = fixture.committees[&0].validators.clone();
-                let decided = signs.as_deref().map_or(origin, set);
+                let generation_set = fixture.committees[&0].validators.clone();
+                let decided = signs.as_deref().map_or(generation_set, set);
                 assert_eq!(fixture.signing_sets[&21].validators, decided, "{name}");
                 let fixture = Arc::new(fixture);
                 let state = forward_to(&fixture, 20).await.unwrap();
@@ -3578,26 +3587,26 @@ mod tests {
             }
         }
 
-        /// At p = o the origin list signs o + 1 and o + 2 even if o's snapshot is usable.
+        /// At p = o the generation key list signs o + 1 and o + 2 even if o's snapshot is usable.
         #[tokio::test]
-        async fn p_equal_o_uses_the_origin_list() {
+        async fn p_equal_o_uses_the_generation_key_list() {
             let plan = SigningPlan {
                 anchor_words: anchor_minimum(|_| U256::ZERO),
                 ..SigningPlan::default()
             };
             let fixture = Fixture::with_plan(0, 6, plan);
-            let origin = fixture.committees[&0].validators.clone();
-            let at_o = snapshot_of(&staking_words(0, &fixture.origin_keys));
+            let generation_set = fixture.committees[&0].validators.clone();
+            let at_o = snapshot_of(&staking_words(0, &fixture.generation_keys));
             assert!(abci::committee::usable_candidate(0, &at_o, U256::ZERO).is_some());
-            assert_eq!(fixture.signing_sets[&2].validators, origin);
-            let candidate = set(&default_candidate(&fixture.origin_keys));
+            assert_eq!(fixture.signing_sets[&2].validators, generation_set);
+            let candidate = set(&default_candidate(&fixture.generation_keys));
             assert_eq!(fixture.signing_sets[&3].validators, candidate);
             let source = TrackingSource::new(fixture);
             let b = source.builder(6);
             let snapshot = source.fixture().snapshot.clone();
             let start = b.checkpoint(&snapshot).await.unwrap();
             assert!(start.parent_signers.is_none());
-            assert_eq!(start.signers, origin);
+            assert_eq!(start.signers, generation_set);
             let request = b.prepare(snapshot).await.unwrap().unwrap();
             assert_eq!(request.batch.commit_heights, [2, 6]);
             let fixture = source.fixture();
@@ -3610,7 +3619,7 @@ mod tests {
             let snapshot = source.fixture().snapshot.clone();
             let start = b.checkpoint(&snapshot).await.unwrap();
             assert!(start.parent_signers.is_none());
-            assert_eq!(start.signers, set(&recovery::origin_keys().validator_set()));
+            assert_eq!(start.signers, set(&recovery::generation_keys().validator_set()));
             let request = b.prepare(snapshot).await.unwrap().unwrap();
             assert_eq!(request.batch.input.lastHeight, U256::from(12));
             assert_eq!(request.batch.commit_heights, [12]);
@@ -3620,18 +3629,19 @@ mod tests {
             assert_eq!(*source.staking_reads.lock().unwrap(), reads);
         }
 
-        /// At p = o + 1 the node's answer at p + 1 is never read: the origin list signs o + 2.
+        /// At p = o + 1 the node's answer at p + 1 is never read: the generation key list signs o +
+        /// 2.
         #[tokio::test]
-        async fn p_equal_o_plus_1_takes_p_plus_1_from_the_origin() {
-            let origin = set(&recovery::origin_keys().validator_set());
+        async fn p_equal_o_plus_1_takes_p_plus_1_from_the_generation_keys() {
+            let generation_set = set(&recovery::generation_keys().validator_set());
             let other = vec![(key(9), 1)];
             let mut recovered = recovery::fixture(8, 7, 12).await;
             recovered.validator_answers.insert(8, other.clone());
             let recovered = Arc::new(recovered);
             let b = builder(recovered.clone(), limits(12));
             let start = b.checkpoint(&recovered.snapshot).await.unwrap();
-            assert_eq!(start.parent_signers.as_ref(), Some(&origin));
-            assert_eq!(start.signers, origin);
+            assert_eq!(start.parent_signers.as_ref(), Some(&generation_set));
+            assert_eq!(start.signers, generation_set);
             assert!(b.prepare(recovered.snapshot.clone()).await.unwrap().is_some());
 
             let mut recovered = recovery::fixture(8, 7, 12).await;
@@ -3655,17 +3665,17 @@ mod tests {
                 ..SigningPlan::default()
             };
             let fixture = Fixture::with_plan(18, 24, plan);
-            let at_p = set(&growing_members(16, &fixture.origin_keys));
-            let at_p1 = set(&growing_members(17, &fixture.origin_keys));
-            let at_p2 = set(&growing_members(18, &fixture.origin_keys));
-            let origin = fixture.committees[&0].validators.clone();
-            assert!(at_p != origin && at_p1 != origin && at_p != at_p1);
+            let at_p = set(&growing_members(16, &fixture.generation_keys));
+            let at_p1 = set(&growing_members(17, &fixture.generation_keys));
+            let at_p2 = set(&growing_members(18, &fixture.generation_keys));
+            let generation_set = fixture.committees[&0].validators.clone();
+            assert!(at_p != generation_set && at_p1 != generation_set && at_p != at_p1);
             let fixture = Arc::new(fixture);
             let start =
                 builder(fixture.clone(), limits(6)).checkpoint(&fixture.snapshot).await.unwrap();
             assert_eq!(start.parent_signers.as_ref(), Some(&at_p));
             assert_eq!(start.signers, at_p1);
-            assert_eq!(start.origin, origin);
+            assert_eq!(start.generation_set, generation_set);
             let state = forward_to(&fixture, 19).await.unwrap();
             assert_eq!(state.parent_signers, Some(at_p1));
             assert_eq!(state.signers, at_p2);
@@ -3702,39 +3712,39 @@ mod tests {
             #[derive(Clone, Copy, Debug)]
             enum Signs {
                 Candidate,
-                Origin,
+                GenerationKeys,
                 Later,
             }
             let later = fallback_keys(&[0x41, 0x42, 0x43].map(seed_key));
             let plan = |minimum: u64, list: Option<B256>, stale: bool| SigningPlan {
                 extra_keys: vec![0x41, 0x42, 0x43],
                 lists: vec![later.clone()],
-                anchor_words: Box::new(move |number, origin| {
+                anchor_words: Box::new(move |number, generation_keys| {
                     if number == 11 {
-                        (list.unwrap_or_else(|| origin.hash()), U256::from(minimum))
+                        (list.unwrap_or_else(|| generation_keys.hash()), U256::from(minimum))
                     } else {
-                        (origin.hash(), U256::MAX)
+                        (generation_keys.hash(), U256::MAX)
                     }
                 }),
-                staking: Box::new(move |height, origin| {
+                staking: Box::new(move |height, generation_keys| {
                     let taken = if stale && height == 18 { 17 } else { height };
-                    let members = default_candidate(origin);
+                    let members = default_candidate(generation_keys);
                     candidate_words(U256::from(taken), U256::from(1000 + height), &members)
                 }),
                 ..SigningPlan::default()
             };
             for (minimum, list, stale, signs) in [
                 (1000, None, false, Signs::Candidate),
-                (1_000_000, None, false, Signs::Origin),
-                (1000, None, true, Signs::Origin),
+                (1_000_000, None, false, Signs::GenerationKeys),
+                (1000, None, true, Signs::GenerationKeys),
                 (1_000_000, Some(later.hash()), false, Signs::Later),
             ] {
                 let source =
                     TrackingSource::new(Fixture::with_plan(18, 24, plan(minimum, list, stale)));
                 let fixture = source.fixture();
                 let expected = match signs {
-                    Signs::Candidate => set(&default_candidate(&fixture.origin_keys)),
-                    Signs::Origin => fixture.committees[&0].validators.clone(),
+                    Signs::Candidate => set(&default_candidate(&fixture.generation_keys)),
+                    Signs::GenerationKeys => fixture.committees[&0].validators.clone(),
                     Signs::Later => set(&later.validator_set()),
                 };
                 assert_eq!(fixture.signing_sets[&20].validators, expected, "{signs:?}");
@@ -3767,7 +3777,7 @@ mod tests {
         #[tokio::test]
         async fn wrong_miss_bitmap_is_a_safety_error() {
             let plan = || SigningPlan {
-                origin_keys: 4,
+                generation_keys: 4,
                 missing: Box::new(|height| match height {
                     21 => vec![Missing::Absent(1)],
                     22 => vec![Missing::Nil(2)],
@@ -3778,7 +3788,12 @@ mod tests {
             let fixture = Fixture::with_plan(18, 22, plan());
             let seat = |height: u64, index: usize| {
                 let validator = &fixture.signing_sets[&(height - 1)].validators.validators()[index];
-                fixture.origin_keys.keys().iter().position(|key| *key == validator.pub_key).unwrap()
+                fixture
+                    .generation_keys
+                    .keys()
+                    .iter()
+                    .position(|key| *key == validator.pub_key)
+                    .unwrap()
             };
             let (at_21, at_22) = (1u128 << seat(21, 1), 1u128 << seat(22, 2));
             assert_eq!(header_bitmap(&fixture, 21), at_21);
@@ -3810,12 +3825,12 @@ mod tests {
         /// p + 1's `missBitmap` is over the set that signs p, with the seats of p's post-state.
         #[tokio::test]
         async fn miss_bitmap_of_p_plus_1_uses_the_set_of_p() {
-            /// Total stake 0 at 17; origin key `i` in seat `(i + height) mod 4`.
-            fn rotating(height: u64, origin: &FallbackKeys) -> Vec<(B256, U256)> {
+            /// Total stake 0 at 17; generation key `i` in seat `(i + height) mod 4`.
+            fn rotating(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
                 let total = if height == 17 { 0 } else { 1000 + height };
-                let members = default_candidate(origin);
+                let members = default_candidate(generation_keys);
                 let mut words = candidate_words(U256::from(height), U256::from(total), &members);
-                for (i, key) in (0u64..).zip(origin.keys()) {
+                for (i, key) in (0u64..).zip(generation_keys.keys()) {
                     let seat = U256::from((i + height) % 4);
                     words.push((
                         staking::key_to_seat_slot(key.address()),
@@ -3829,7 +3844,7 @@ mod tests {
                     18,
                     24,
                     SigningPlan {
-                        origin_keys: 4,
+                        generation_keys: 4,
                         anchor_words: anchor_minimum(usable_at_11),
                         staking: Box::new(rotating),
                         missing: Box::new(|height| {
@@ -3840,21 +3855,21 @@ mod tests {
                 )
             };
             let fixture = plan_fixture();
-            let candidate = set(&default_candidate(&fixture.origin_keys));
+            let candidate = set(&default_candidate(&fixture.generation_keys));
             assert_eq!(fixture.signing_sets[&18].validators, candidate);
             assert_eq!(fixture.signing_sets[&19].validators, fixture.committees[&0].validators);
             let absent = &candidate.validators()[1];
             assert_eq!(absent.power(), 3);
             let index = (0u64..)
-                .zip(fixture.origin_keys.keys())
+                .zip(fixture.generation_keys.keys())
                 .find_map(|(i, key)| (*key == absent.pub_key).then_some(i))
                 .unwrap();
             let at_p = 1u128 << ((index + 18) % 4);
             assert_eq!(header_bitmap(&fixture, 19), at_p);
-            // The second validator of 19's own set, the origin keys in address order.
+            // The second validator of 19's own set, the generation keys in address order.
             let second = &fixture.committees[&0].validators.validators()[1];
             let second = (0u64..)
-                .zip(fixture.origin_keys.keys())
+                .zip(fixture.generation_keys.keys())
                 .find_map(|(i, key)| (*key == second.pub_key).then_some(i))
                 .unwrap();
             let whole = batch(&Arc::new(fixture), 6).await.unwrap();
@@ -3879,7 +3894,7 @@ mod tests {
             }
         }
 
-        /// The precommits each LastCommit lacks, among seven origin keys.
+        /// The precommits each LastCommit lacks, among seven generation keys.
         fn missing_precommits(height: u64) -> Vec<Missing> {
             match height {
                 2 | 21 => vec![Missing::Absent(1)],
@@ -3905,12 +3920,12 @@ mod tests {
         #[tokio::test]
         async fn staking_reads_cover_p_plus_1_through_h_minus_1() {
             let plan = || SigningPlan {
-                origin_keys: 7,
+                generation_keys: 7,
                 missing: Box::new(missing_precommits),
                 ..SigningPlan::default()
             };
             let reads = |fixture: &Fixture, height: u64| {
-                let words = staking_words(height, &fixture.origin_keys)
+                let words = staking_words(height, &fixture.generation_keys)
                     .into_iter()
                     .collect::<BTreeMap<_, _>>();
                 let word = |slot| words.get(&slot).copied().unwrap_or_default();
@@ -3949,7 +3964,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn request_carries_the_sets_of_p_and_p_plus_1_above_the_origin() {
+        async fn request_carries_the_sets_of_p_and_p_plus_1_above_the_start() {
             let plan = || SigningPlan {
                 anchor_words: anchor_minimum(|_| U256::ZERO),
                 staking: Box::new(growing_candidate),
@@ -3959,32 +3974,34 @@ mod tests {
                 set.validators().iter().map(|v| (v.pub_key, v.power())).collect::<Vec<_>>()
             };
             let at_o = Fixture::with_plan(0, 4, plan());
-            let origin = at_o.origin_keys.clone();
+            let generation_keys = at_o.generation_keys.clone();
             let request = batch(&Arc::new(at_o), 4).await.unwrap();
-            assert_eq!(request.origin_fallback_keys, origin);
+            assert_eq!(request.generation_keys, generation_keys);
             assert_eq!((request.validators_p, request.validators_p1), (None, None));
 
             let deep = Fixture::with_plan(18, 22, plan());
-            let origin = deep.origin_keys.clone();
-            let (at_p, at_p1) =
-                (set(&growing_members(16, &origin)), set(&growing_members(17, &origin)));
+            let generation_keys = deep.generation_keys.clone();
+            let (at_p, at_p1) = (
+                set(&growing_members(16, &generation_keys)),
+                set(&growing_members(17, &generation_keys)),
+            );
             assert_eq!(
                 (&deep.signing_sets[&18].validators, &deep.signing_sets[&19].validators),
                 (&at_p, &at_p1)
             );
             let request = batch(&Arc::new(deep), 4).await.unwrap();
-            assert_eq!(request.origin_fallback_keys, origin);
+            assert_eq!(request.generation_keys, generation_keys);
             assert_eq!(request.validators_p, Some(ordered(&at_p)));
             assert_eq!(request.validators_p1, Some(ordered(&at_p1)));
 
-            let origin = set(&recovery::origin_keys().validator_set());
+            let generation_set = set(&recovery::generation_keys().validator_set());
             for (p, carries_p1) in [(7, false), (8, true)] {
                 let source = TrackingSource::new(recovery::fixture(8, p, 12).await);
                 let snapshot = source.fixture().snapshot.clone();
                 let request = source.builder(4).prepare(snapshot).await.unwrap().unwrap().batch;
-                assert_eq!(request.origin_fallback_keys, recovery::origin_keys(), "p = {p}");
-                assert_eq!(request.validators_p, Some(ordered(&origin)), "p = {p}");
-                let at_p1 = carries_p1.then(|| ordered(&origin));
+                assert_eq!(request.generation_keys, recovery::generation_keys(), "p = {p}");
+                assert_eq!(request.validators_p, Some(ordered(&generation_set)), "p = {p}");
+                let at_p1 = carries_p1.then(|| ordered(&generation_set));
                 assert_eq!(request.validators_p1, at_p1, "p = {p}");
             }
         }
@@ -3993,7 +4010,7 @@ mod tests {
         async fn request_carries_header_p_committing_the_sets_of_p_and_p_plus_1() {
             use prost::Message;
             let refused = |batch: &PreparedBatch, expected: &str| {
-                let reason = batch.check_origin_sets().unwrap_err();
+                let reason = batch.check_generation_sets().unwrap_err();
                 assert!(reason.contains(expected), "{expected}: {reason}");
                 let error = batch.verify_restored().unwrap_err();
                 assert!(
@@ -4065,7 +4082,7 @@ mod tests {
             assert_eq!(request.validators_p1, None);
             request.verify_restored().unwrap();
             let mut changed = request.clone();
-            changed.origin_fallback_keys = fallback_keys(&[seed_key(0x51)]);
+            changed.generation_keys = fallback_keys(&[seed_key(0x51)]);
             refused(&changed, "signs p + 1 differs from header(p)'s");
             let mut changed = request;
             changed.validators_p1 = changed.validators_p.clone();
@@ -4085,17 +4102,17 @@ mod tests {
             assert!(request.unwrap().fallback_key_lists.is_empty());
 
             let fixture = Fixture::with_plan(18, 24, SigningPlan::default());
-            let origin = fixture.origin_keys.clone();
+            let generation_keys = fixture.generation_keys.clone();
             let request = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(request.fallback_key_lists, [origin]);
+            assert_eq!(request.fallback_key_lists, [generation_keys]);
 
             let replaced = {
                 let later = later.clone();
                 SigningPlan {
                     extra_keys: vec![0x41, 0x42, 0x43],
                     lists: vec![later.clone()],
-                    anchor_words: Box::new(move |number, origin| {
-                        let list = if number == 11 { later.hash() } else { origin.hash() };
+                    anchor_words: Box::new(move |number, generation_keys| {
+                        let list = if number == 11 { later.hash() } else { generation_keys.hash() };
                         (list, U256::MAX)
                     }),
                     ..SigningPlan::default()
@@ -4104,7 +4121,7 @@ mod tests {
             let fixture = Fixture::with_plan(18, 24, replaced);
             assert_eq!(fixture.signing_sets[&24].validators, set(&later.validator_set()));
             assert_eq!(fixture.signing_sets[&25].validators, fixture.committees[&0].validators);
-            let mut expected = vec![fixture.origin_keys.clone(), later];
+            let mut expected = vec![fixture.generation_keys.clone(), later];
             expected.sort_by_key(FallbackKeys::hash);
             let request = batch(&Arc::new(fixture), 6).await.unwrap();
             assert_eq!(request.fallback_key_lists, expected);
@@ -4113,11 +4130,12 @@ mod tests {
         /// A switch between equal (key, power) sets is no commit height; a power change is.
         #[tokio::test]
         async fn commit_heights_include_only_set_changes() {
-            /// Origin keys at power 1, the first at 2 at height 20, with a total stake of 0 at 19.
-            fn flat(height: u64, origin: &FallbackKeys) -> Vec<(B256, U256)> {
+            /// Generation keys at power 1, the first at 2 at height 20, with a total stake of 0 at
+            /// 19.
+            fn flat(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
                 let total = if height == 19 { 0 } else { 1000 + height };
                 let members = (0..)
-                    .zip(origin.keys())
+                    .zip(generation_keys.keys())
                     .map(|(i, key)| (*key, if i == 0 && height == 20 { 2 } else { 1 }))
                     .collect::<Vec<_>>();
                 candidate_words(U256::from(height), U256::from(total), &members)
@@ -4128,14 +4146,17 @@ mod tests {
                 ..SigningPlan::default()
             };
             let fixture = Fixture::with_plan(18, 24, plan);
-            let origin = fixture.committees[&0].validators.clone();
+            let generation_set = fixture.committees[&0].validators.clone();
             for height in [19, 20, 21, 23, 24, 25] {
-                assert_eq!(fixture.signing_sets[&height].validators, origin, "height {height}");
+                assert_eq!(
+                    fixture.signing_sets[&height].validators, generation_set,
+                    "height {height}"
+                );
             }
-            assert_ne!(fixture.signing_sets[&22].validators, origin);
-            let at_19 = snapshot_of(&flat(19, &fixture.origin_keys));
+            assert_ne!(fixture.signing_sets[&22].validators, generation_set);
+            let at_19 = snapshot_of(&flat(19, &fixture.generation_keys));
             assert!(abci::committee::usable_candidate(19, &at_19, U256::from(1000)).is_none());
-            let at_20 = snapshot_of(&flat(20, &fixture.origin_keys));
+            let at_20 = snapshot_of(&flat(20, &fixture.generation_keys));
             assert!(abci::committee::usable_candidate(20, &at_20, U256::from(1000)).is_some());
             let heights = batch(&Arc::new(fixture), 6).await.unwrap().commit_heights;
             assert_eq!(heights, [21, 22, 24]);

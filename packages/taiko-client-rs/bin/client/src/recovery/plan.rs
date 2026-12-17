@@ -2,7 +2,7 @@
 use super::RecoveryCommandError;
 use abci::{
     ChainParams,
-    recovery::{RecoveryOrigin, RecoveryWitness},
+    recovery::{RecoveryStart, RecoveryWitness},
 };
 use alloy_primitives::{Address, Bytes, U256};
 use serde::{Deserialize, Serialize};
@@ -82,14 +82,15 @@ pub struct RecoveryPlan {
     /// Canonical RecoveryWitness RLP, including the latest observation.
     pub witness: Bytes,
     /// The verified generation boundary.
-    pub origin: RecoveryOrigin,
+    #[serde(rename = "origin")]
+    pub recovery: RecoveryStart,
     /// Exact Comet genesis JSON bytes.
     pub genesis: Bytes,
 }
 
 impl RecoveryPlan {
-    /// Refuses another schema, then checks that the deployment, origin and genesis are exactly
-    /// what the canonical witness proves.
+    /// Refuses another schema, then checks that the deployment, recovery start and genesis are
+    /// exactly what the canonical witness proves.
     pub fn validate(&self) -> Result<RecoveryWitness, RecoveryCommandError> {
         if self.schema_version != RECOVERY_PLAN_SCHEMA {
             return Err(RecoveryCommandError::Parse("plan schema"));
@@ -101,7 +102,7 @@ impl RecoveryPlan {
         if alloy_rlp::encode(&witness).as_slice() != self.witness.as_ref() ||
             abci::recovery::verify_recovery_witness(&witness, &params)
                 .map_err(|_| RecoveryCommandError::PlanMismatch)? !=
-                self.origin
+                self.recovery
         {
             return Err(RecoveryCommandError::PlanMismatch);
         }
@@ -112,7 +113,7 @@ impl RecoveryPlan {
         fixed.finalized_inbox = fixed.recovery_inbox.clone();
         let verified = abci::genesis::verify_original_genesis(&doc, &params)
             .map_err(|_| RecoveryCommandError::PlanMismatch)?;
-        if verified.recovery.as_ref() != Some(&self.origin) ||
+        if verified.recovery.as_ref() != Some(&self.recovery) ||
             doc.app_state != abci::genesis::AppStateJson::from(&fixed)
         {
             return Err(RecoveryCommandError::PlanMismatch);

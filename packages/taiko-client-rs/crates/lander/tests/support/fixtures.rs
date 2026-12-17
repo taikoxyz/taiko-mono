@@ -27,7 +27,7 @@ use lander::{
     committee::Validators,
     l1::{LandingSource, RpcLandingSource},
     validate::{
-        EnvelopeContext, commit_hash, verify_commit, verify_envelope, verify_structure_at_origin,
+        EnvelopeContext, commit_hash, verify_commit, verify_envelope, verify_structure_at_start,
     },
 };
 use sha2::{Digest, Sha256};
@@ -59,9 +59,9 @@ pub fn limits() -> Limits {
 pub struct FixtureChain {
     pub chain_id: String,
     pub keys: Vec<test_harness::ValidatorKey>,
-    pub origin: u64,
+    pub start: u64,
     /// The first block's grandparent timestamp; 0 at a genesis start.
-    pub origin_parent_timestamp: u64,
+    pub start_parent_timestamp: u64,
     pub blocks: Vec<CertifiedBlock>,
     pub headers: Vec<Header>,
     pub anchors: Vec<AnchorState>,
@@ -82,13 +82,10 @@ impl FixtureChain {
         )?;
         let members = fixture.fallback_keys.validator_set();
         let validators = Validators::from_powers(&members)?;
-        let origin = fixture.genesis.genesis_height;
-        ensure!(
-            fixture.parent_header.number == origin,
-            "the base header is not the start {origin}"
-        );
-        let genesis = ValState::genesis(origin, &members)?;
-        let origin_parent_timestamp = match origin.checked_sub(1) {
+        let start = fixture.genesis.genesis_height;
+        ensure!(fixture.parent_header.number == start, "the base header is not the start {start}");
+        let genesis = ValState::genesis(start, &members)?;
+        let start_parent_timestamp = match start.checked_sub(1) {
             Some(below) => {
                 fixture
                     .l2
@@ -109,8 +106,8 @@ impl FixtureChain {
                 generation: 0,
             })?,
             keys: fixture.keys.clone(),
-            origin,
-            origin_parent_timestamp,
+            start,
+            start_parent_timestamp,
             blocks: Vec::new(),
             headers: vec![fixture.parent_header.clone()],
             anchors: vec![anchor],
@@ -120,18 +117,18 @@ impl FixtureChain {
     }
 
     pub fn head(&self) -> u64 {
-        self.origin + self.blocks.len() as u64
+        self.start + self.blocks.len() as u64
     }
 
     fn index(&self, height: u64) -> usize {
-        usize::try_from(height - self.origin).expect("a fixture height")
+        usize::try_from(height - self.start).expect("a fixture height")
     }
 
     pub async fn extend(&mut self, fixture: &ContractFixture, last: u64) -> Result<()> {
         let source = RpcL1Source::new(fixture.anvil.provider.clone());
         while self.head() < last {
             let height = self.head() + 1;
-            let first = height == self.origin + 1;
+            let first = height == self.start + 1;
             let parent = self.headers.last().expect("start header");
             let parent_anchor = self.anchors.last().expect("start anchor");
             let raw = source.header(source.finalized_number().await?).await?;
@@ -159,7 +156,7 @@ impl FixtureChain {
                 base_fee: parent.base_fee_per_gas.expect("base fee"),
                 difficulty: parent.difficulty,
                 grandparent_timestamp: if self.headers.len() == 1 {
-                    self.origin_parent_timestamp
+                    self.start_parent_timestamp
                 } else {
                     self.headers[self.headers.len() - 2].timestamp
                 },
@@ -210,12 +207,12 @@ impl FixtureChain {
                 &self.keys,
             );
             verify_commit(&pair.commit, &pair.block.header, &self.validators, &self.chain_id)?;
-            verify_structure_at_origin(
+            verify_structure_at_start(
                 &pair,
                 self.blocks.last(),
                 height,
                 parent.hash_slow(),
-                self.origin,
+                self.start,
             )?;
             let signers = self.validators.entries();
             let facts = verify_envelope(
@@ -253,7 +250,7 @@ impl FixtureChain {
         let p = &fixture.anvil.provider;
         let source = RpcL1Source::new(p.clone());
         let state = source.header(p.get_block_number().await?).await?;
-        ensure!(last > self.origin && last <= self.head(), "fixture batch range");
+        ensure!(last > self.start && last <= self.head(), "fixture batch range");
         let pin = Some(BlockId::hash_canonical(state.hash()));
         let checkpoint = view(p, fixture.inbox, EtnaInbox::lastCheckpointCall {}, pin).await?;
         let inbox_witness = source
@@ -273,7 +270,7 @@ impl FixtureChain {
             recovery_witness: None,
             generation: 0,
             checkpoint_height: checkpoint.height.to(),
-            checkpoint_comet_hash: if checkpoint.height.to::<u64>() == self.origin {
+            checkpoint_comet_hash: if checkpoint.height.to::<u64>() == self.start {
                 B256::ZERO
             } else {
                 B256::from_slice(
@@ -294,8 +291,8 @@ impl FixtureChain {
         let chain = Arc::new(Self {
             chain_id: self.chain_id.clone(),
             keys: self.keys.clone(),
-            origin: self.origin,
-            origin_parent_timestamp: self.origin_parent_timestamp,
+            start: self.start,
+            start_parent_timestamp: self.start_parent_timestamp,
             blocks: self.blocks[..end].to_vec(),
             headers: self.headers[..=end].to_vec(),
             anchors: self.anchors[..=end].to_vec(),
@@ -427,14 +424,14 @@ impl lander::comet::CometSource for FixtureChain {
     }
     async fn block(&self, height: u64) -> lander::error::Result<CertifiedBlock> {
         height
-            .checked_sub(self.origin + 1)
+            .checked_sub(self.start + 1)
             .and_then(|index| self.blocks.get(usize::try_from(index).ok()?))
             .cloned()
             .ok_or_else(|| lander::error::LanderError::Unavailable("fixture block".into()))
     }
     async fn val_state(&self, height: u64) -> lander::error::Result<Vec<u8>> {
         height
-            .checked_sub(self.origin)
+            .checked_sub(self.start)
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| self.val_states.get(index))
             .map(ValState::encode)
@@ -449,7 +446,7 @@ impl lander::comet::CometSource for FixtureChain {
         height: u64,
     ) -> lander::error::Result<Vec<(abci::key::ConsensusKey, u64)>> {
         height
-            .checked_sub(self.origin + 1)
+            .checked_sub(self.start + 1)
             .and_then(|index| self.blocks.get(usize::try_from(index).ok()?))
             .map(|_| self.validators.validators().iter().map(|v| (v.pub_key, v.power())).collect())
             .ok_or_else(|| lander::error::LanderError::Unavailable("fixture validators".into()))
@@ -474,7 +471,7 @@ impl LandingSource for FixtureLanding {
             header: self.chain.headers[index].clone(),
             grandparent_timestamp: index
                 .checked_sub(1)
-                .map_or(self.chain.origin_parent_timestamp, |h| self.chain.headers[h].timestamp),
+                .map_or(self.chain.start_parent_timestamp, |h| self.chain.headers[h].timestamp),
         })
     }
     async fn start_proxy_witness(
@@ -485,18 +482,15 @@ impl LandingSource for FixtureLanding {
         self.rpc.start_proxy_witness(snapshot, proxy).await
     }
     async fn execution_header(&self, number: u64) -> lander::error::Result<Header> {
-        if number < self.chain.origin {
+        if number < self.chain.start {
             return self.rpc.execution_header(number).await;
         }
         self.chain.headers.get(self.chain.index(number)).cloned().ok_or_else(|| {
             lander::LanderError::Unavailable(format!("required execution history height {number}"))
         })
     }
-    async fn origin_anchor(
-        &self,
-        snapshot: &LandingSnapshot,
-    ) -> lander::error::Result<AnchorState> {
-        self.rpc.origin_anchor(snapshot).await
+    async fn start_anchor(&self, snapshot: &LandingSnapshot) -> lander::error::Result<AnchorState> {
+        self.rpc.start_anchor(snapshot).await
     }
     async fn starting_inbox_witness(
         &self,

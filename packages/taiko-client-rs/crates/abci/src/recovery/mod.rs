@@ -1,4 +1,4 @@
-//! Proof-checked fixed recovery origins and nonmutating own-L1 authentication.
+//! Proof-checked fixed recovery starts and nonmutating own-L1 authentication.
 
 /// Nonmutating discovery and own-L1 reauthentication.
 mod fetch;
@@ -16,10 +16,8 @@ pub use genesis::{
     RECOVERY_BOOTSTRAP_VERSION, RecoveryBootstrap, VerifiedBootstrap, build_recovery_genesis,
     recovery_parent,
 };
-pub(crate) use genesis::{
-    bootstrap_from, historical_anchor, origin_fallback_keys, recovery_anchor,
-};
-pub use types::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryOrigin, RecoveryWitness};
+pub(crate) use genesis::{bootstrap_from, generation_keys, historical_anchor, recovery_anchor};
+pub use types::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryStart, RecoveryWitness};
 pub(crate) use verify::{VerifiedRecovery, verify_recovery};
 pub use verify::{verify_recovery_deployment, verify_recovery_witness};
 
@@ -35,13 +33,13 @@ mod tests {
     use alloy_primitives::{B256, U256};
 
     #[test]
-    fn recovery_witness_binds_fixed_origin_and_its_fallback_keys_hash() {
+    fn recovery_witness_binds_fixed_start_and_its_fallback_keys_hash() {
         let (fx, _, _, witness) = fixture(1, 6, 1);
-        let origin = verify_recovery_witness(&witness, &fx.params).unwrap();
-        assert_eq!((origin.generation, origin.height, origin.l1_number), (1, 6, 100));
-        assert_eq!(origin.fallback_keys_hash, recovery_fallback_keys().hash());
-        assert_eq!(origin.state_root, B256::repeat_byte(0x55));
-        assert_eq!(origin.comet_hash, B256::repeat_byte(0xcc));
+        let recovery = verify_recovery_witness(&witness, &fx.params).unwrap();
+        assert_eq!((recovery.generation, recovery.height, recovery.l1_number), (1, 6, 100));
+        assert_eq!(recovery.fallback_keys_hash, recovery_fallback_keys().hash());
+        assert_eq!(recovery.state_root, B256::repeat_byte(0x55));
+        assert_eq!(recovery.comet_hash, B256::repeat_byte(0xcc));
     }
 
     #[test]
@@ -67,15 +65,15 @@ mod tests {
     #[test]
     fn recovery_accepts_a_retained_landing_at_any_height() {
         let (fx, _, _, witness) = fixture(1, 7, 1);
-        let origin = verify_recovery_witness(&witness, &fx.params).unwrap();
-        assert_eq!((origin.generation, origin.height, origin.l1_number), (1, 7, 100));
-        assert_eq!(origin.el_hash, witness.el_header.hash_slow());
+        let recovery = verify_recovery_witness(&witness, &fx.params).unwrap();
+        assert_eq!((recovery.generation, recovery.height, recovery.l1_number), (1, 7, 100));
+        assert_eq!(recovery.el_hash, witness.el_header.hash_slow());
     }
 
     #[test]
-    fn recovery_rejects_each_tampered_proven_origin_or_landing_word() {
+    fn recovery_rejects_each_tampered_proven_generation_or_landing_word() {
         let (fx, _, _, w) = fixture(1, 6, 1);
-        for slot in inbox::origin_slots(1).into_iter().chain(inbox::landing_record_slots(6)) {
+        for slot in inbox::generation_slots(1).into_iter().chain(inbox::landing_record_slots(6)) {
             for finalized in [false, true] {
                 let mut bad = w.clone();
                 let proof =
@@ -111,9 +109,9 @@ mod tests {
     fn recovery_accepts_zero_and_repeated_generation_with_older_landing() {
         for (generation, c) in [(1, 0), (2, 6), (2, 24)] {
             let (fx, _, _, w) = fixture(generation, c, generation);
-            let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-            assert_eq!(origin.height, c);
-            assert_eq!(origin.fallback_keys_hash, recovery_fallback_keys().hash());
+            let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+            assert_eq!(recovery.height, c);
+            assert_eq!(recovery.fallback_keys_hash, recovery_fallback_keys().hash());
         }
     }
 
@@ -140,7 +138,7 @@ mod tests {
         ));
     }
 
-    /// SYNC-9-7: a receding own-L1 finality answer is missing data, never an invalid origin.
+    /// SYNC-9-7: a receding own-L1 finality answer is missing data, never an invalid start.
     #[tokio::test]
     async fn recovery_recheck_reads_finality_once_and_receding_below_r_is_unavailable() {
         let (fx, l1, _, w) = fixture(1, 6, 1);
@@ -192,10 +190,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_recheck_preserves_fixed_origin_and_rejects_supersession() {
+    async fn recovery_recheck_preserves_fixed_start_and_rejects_supersession() {
         let (fx, l1, _, w) = fixture(2, 6, 2);
         check_recovery_canonicality(&l1, &fx.params, &w).await.unwrap();
-        // Missing mapping is not a legitimate origin at zero.
+        // Missing mapping is not a legitimate generation record at zero.
         assert!(authenticate_recovery(&l1, &fx.engine(), &fx.params, 3).await.is_err());
         let mut storage = fx.inbox_with(18);
         storage.recovery_generation = 3;
@@ -221,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_refuses_unsupported_rules_at_r_without_invalidating_fixed_origin() {
+    fn recovery_refuses_unsupported_rules_at_r_without_invalidating_fixed_start() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, mut w) = fixture(1, 0, 1);
         let state = changed_state(&fx, &w, &[(inbox::slot(293), U256::from(1) << 48)]);
@@ -235,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn later_rules_schedule_writes_preserve_the_fixed_recovery_origin() {
+    fn later_rules_schedule_writes_preserve_the_fixed_recovery_start() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, mut w) = fixture(1, 0, 1);
         let original = verify_recovery_witness(&w, &fx.params).unwrap();
@@ -247,15 +245,15 @@ mod tests {
     }
 
     #[test]
-    fn recovery_rejects_proven_missing_origins_and_reserved_packed_widths() {
+    fn recovery_rejects_proven_missing_generation_records_and_reserved_packed_widths() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, w) = fixture(1, 0, 1);
-        let origins = inbox::origin_slots(1);
+        let record_slots = inbox::generation_slots(1);
         let cases = vec![
-            origins.into_iter().map(|slot| (slot, U256::ZERO)).collect::<Vec<_>>(),
-            vec![(origins[0], U256::from(1) << 48)],
-            vec![(origins[1], U256::from(1) << 48)],
-            vec![(origins[2], U256::from(1) << 48)],
+            record_slots.into_iter().map(|slot| (slot, U256::ZERO)).collect::<Vec<_>>(),
+            vec![(record_slots[0], U256::from(1) << 48)],
+            vec![(record_slots[1], U256::from(1) << 48)],
+            vec![(record_slots[2], U256::from(1) << 48)],
             vec![(inbox::landing_record_slots(0)[0], U256::from(1) << 96)],
             vec![(inbox::landing_record_slots(0)[1], U256::ZERO)],
         ];
@@ -290,14 +288,14 @@ mod tests {
     }
 
     #[test]
-    fn origin_word_4_is_read_from_the_same_proof_and_must_be_nonzero() {
+    fn generation_word_4_is_read_from_the_same_proof_and_must_be_nonzero() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, w) = fixture(1, 6, 1);
-        let word = inbox::origin_slots(1)[3];
+        let word = inbox::generation_slots(1)[3];
         let proven = w.recovery_inbox.storage.iter().find(|p| p.slot == word).unwrap().value;
-        let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!(origin.fallback_keys_hash, B256::from(proven));
-        assert_ne!(origin.fallback_keys_hash, B256::ZERO);
+        let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+        assert_eq!(recovery.fallback_keys_hash, B256::from(proven));
+        assert_ne!(recovery.fallback_keys_hash, B256::ZERO);
 
         let other = changed_state(&fx, &w, &[(word, U256::from(7))]);
         let mut bad = w.clone();
@@ -319,29 +317,29 @@ mod tests {
 
     /// An upgrade may rewrite slot 282 before or after R.
     #[test]
-    fn recovery_takes_max_anchor_age_from_its_origin_record_never_from_slot_282() {
+    fn recovery_takes_max_anchor_age_from_its_generation_record_never_from_slot_282() {
         use crate::test_utils::RECOVERY_MAX_ANCHOR_AGE;
         let (fx, _, _, mut w) = fixture(1, 6, 1);
         let at_l1_0 =
             |slot| w.genesis.inbox.storage.iter().find(|p| p.slot == slot).map(|p| p.value);
         assert_eq!(at_l1_0(inbox::slot(inbox::MAX_ANCHOR_AGE)), None);
-        assert_eq!(at_l1_0(inbox::origin_slots(0)[4]), Some(U256::from(fx.max_anchor_age)));
-        let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!(origin.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
-        assert_ne!(origin.max_anchor_age, fx.max_anchor_age);
+        assert_eq!(at_l1_0(inbox::generation_slots(0)[4]), Some(U256::from(fx.max_anchor_age)));
+        let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+        assert_eq!(recovery.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
+        assert_ne!(recovery.max_anchor_age, fx.max_anchor_age);
 
         let rewritten = 1_152;
         let state =
             changed_state(&fx, &w, &[(inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(rewritten))]);
         observe_both(&fx, &mut w, &state);
-        assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), origin);
+        assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), recovery);
     }
 
     #[test]
     fn recovery_refuses_a_max_anchor_age_out_of_bounds_reserved_or_unbound() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, w) = fixture(1, 6, 1);
-        let fifth = inbox::origin_slots(1)[4];
+        let fifth = inbox::generation_slots(1)[4];
         for (word, reason) in [
             (U256::ZERO, "maximum anchor age"),
             (U256::from(1_151), "maximum anchor age"),
@@ -399,9 +397,9 @@ mod tests {
         let bytes = alloy_rlp::encode(&w);
         let decoded = RecoveryWitness::decode(&mut bytes.as_slice()).unwrap();
         assert_eq!(decoded, w);
-        let origin = verify_recovery_witness(&decoded, &fx.params).unwrap();
-        let encoded = serde_json::to_vec(&origin).unwrap();
-        assert_eq!(serde_json::from_slice::<RecoveryOrigin>(&encoded).unwrap(), origin);
+        let recovery = verify_recovery_witness(&decoded, &fx.params).unwrap();
+        let encoded = serde_json::to_vec(&recovery).unwrap();
+        assert_eq!(serde_json::from_slice::<RecoveryStart>(&encoded).unwrap(), recovery);
         let mut missing = w.clone();
         missing.finalized_inbox.storage.pop();
         assert!(verify_recovery_witness(&missing, &fx.params).is_err());
@@ -424,8 +422,8 @@ mod tests {
         l1.insert_block(l1_header(120, crate::test_utils::Fixture::l1_timestamp(120)), state);
         l1.set_finalized(120);
         check_recovery_canonicality(&l1, &fx.params, &w).await.unwrap();
-        let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!(origin.height, 6);
+        let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+        assert_eq!(recovery.height, 6);
     }
 
     #[tokio::test]
@@ -462,7 +460,7 @@ mod tests {
             };
             assert!(matches!(
                 authenticate_recovery(&l1, &engine, &fx.params, 1).await,
-                Err(RecoveryError::OriginNotHeld { height: 6, el_hash }) if el_hash == settled
+                Err(RecoveryError::StartNotHeld { height: 6, el_hash }) if el_hash == settled
             ));
         }
         let mut forged = w;
@@ -477,11 +475,14 @@ mod tests {
     async fn recovery_accepts_init_and_recovery_in_same_l1_block_without_relaxing_fresh_genesis() {
         use crate::test_utils::{Fixture, edit_l1_header};
         let (fx, l1, engine, mut w) = fixture(1, 0, 1);
-        let origins = inbox::origin_slots(1);
+        let record_slots = inbox::generation_slots(1);
         let state = changed_state(
             &fx,
             &w,
-            &[(origins[1], U256::from(64)), (origins[2], U256::from(Fixture::l1_timestamp(64)))],
+            &[
+                (record_slots[1], U256::from(64)),
+                (record_slots[2], U256::from(Fixture::l1_timestamp(64))),
+            ],
         );
         w.genesis.l1_header =
             l1.insert_block(l1_header(64, Fixture::l1_timestamp(64)), state.clone());
@@ -493,14 +494,14 @@ mod tests {
         l1.insert_header(w.finalized_header.clone());
         l1.state().states.insert(110, state.clone());
         w.finalized_inbox = state.witness(fx.params.inbox, &inbox::recovery_slots(1, 0));
-        let origin = verify_recovery_witness(&w, &fx.params).unwrap();
-        assert_eq!((origin.height, origin.l1_number), (0, 64));
+        let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
+        assert_eq!((recovery.height, recovery.l1_number), (0, 64));
         assert!(matches!(
             crate::genesis::verify_context(&w.genesis.l1_header, &w.genesis.inbox, &fx.params),
             Err(crate::GenesisError::UnsupportedRecovery(_))
         ));
         let fetched = authenticate_recovery(&l1, &engine, &fx.params, 1).await.unwrap();
-        assert_eq!(verify_recovery_witness(&fetched, &fx.params).unwrap(), origin);
+        assert_eq!(verify_recovery_witness(&fetched, &fx.params).unwrap(), recovery);
         let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
         let request = crate::test_utils::init_chain_request(&doc);
         let dir = tempfile::tempdir().unwrap();
@@ -513,7 +514,7 @@ mod tests {
         )
         .unwrap();
         app.handle(crate::wire::Request::InitChain(request)).await.unwrap();
-        assert_eq!(app.state().unwrap().origin_height(), 0);
+        assert_eq!(app.state().unwrap().start_height(), 0);
         assert_eq!(app.state().unwrap().anchor.number, 64);
         assert_eq!(app.state().unwrap().generation, 1);
     }

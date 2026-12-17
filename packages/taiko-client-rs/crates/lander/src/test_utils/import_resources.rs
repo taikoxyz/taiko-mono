@@ -105,10 +105,10 @@ fn read_package(dir: &Path) -> ImportPackage {
 
 // One real MPT observation, linked to the preceding one.
 fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> AnchorState {
-    let words = fallback_words(&fx.origin_keys);
+    let words = fallback_words(&fx.generation_keys);
     let state = state_with_words(
         &fx.params,
-        &fx.origin_keys,
+        &fx.generation_keys,
         words,
         endpoint,
         (&fx.snapshot.genesis, fx.timing),
@@ -144,7 +144,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     let w = s - window(s, period, u);
     let q0 = w - 1;
     let terminal_q = s - u;
-    let mut fx = Fixture::with_origin_keys(0, 0, 1);
+    let mut fx = Fixture::with_generation_keys(0, 0, 1);
     fx.params.unsettled_limit = u;
     // A real terminal state measures MDBX verification without executing the prefix.
     let original = test_harness::EtnaGenesis::build().unwrap();
@@ -153,14 +153,14 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     fx.snapshot.genesis.genesis_hash = original.hash;
     fx.snapshot.genesis.genesis_state_root = original.state_root;
     fx.snapshot.genesis.config_hash = fx.params.config_hash();
-    fx.timing.origin = 3_000_000;
-    fx.timing.slot_282 = fx.timing.origin;
+    fx.timing.max_anchor_age = 3_000_000;
+    fx.timing.slot_282 = fx.timing.max_anchor_age;
     fx.l1_headers.clear();
     fx.states.clear();
     let genesis = fx.headers[&0].hash_slow();
     let time = |h: u64| 100 + period * h;
-    let origin = observe(&mut fx, 10, 10, (0, genesis, B256::ZERO));
-    fx.anchors.insert(0, origin);
+    let start_anchor = observe(&mut fx, 10, 10, (0, genesis, B256::ZERO));
+    fx.anchors.insert(0, start_anchor);
     let mut vs = fx.val_states[&0].clone();
     assert_eq!(vs.current, vs.next);
     assert_eq!(vs.current.entries.len(), 1);
@@ -177,7 +177,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     // s's post-state is block zero's materialized state here.
     pkg.staking_witness =
         Some(original.account_witness(fx.params.staking, &crate::l1::staking_slots(&[])).unwrap());
-    pkg.fallback_keys = Some(fx.origin_keys.clone());
+    pkg.fallback_keys = Some(fx.generation_keys.clone());
     let mut frames = BufWriter::new(File::create_new(dir.join("blocks.jsonl")).unwrap());
     let keys = [SigningKey::from_slice(&[1; 32]).unwrap()];
     let validators = fx.committees[&0]
@@ -393,7 +393,7 @@ async fn verify(dir: &Path, s: u64, period: u64, u: u64) {
             "part_hash": parts.hash.to_string(),
             "part_total": parts.total,
             "state_root": headers.last().unwrap().state_root,
-            "genesis_hash": pkg.origin_header.as_ref().unwrap().hash_slow(),
+            "genesis_hash": pkg.start_header.as_ref().unwrap().hash_slow(),
             "finalized_hash": headers[0].hash_slow(),
             "l1_calls": calls.len(),
             "frames": count,

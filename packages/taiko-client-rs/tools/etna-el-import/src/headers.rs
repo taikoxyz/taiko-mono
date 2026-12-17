@@ -22,7 +22,7 @@ const HEIGHT_LIMIT: u64 = 1 << 48;
 pub struct ElTrust {
     /// L2 chain ID.
     pub chain_id: u64,
-    /// Original EL genesis hash, not a recovery generation's origin.
+    /// Original EL genesis hash, not a recovery generation's start.
     pub genesis_hash: B256,
     /// Landed terminal EL hash.
     pub terminal_hash: B256,
@@ -201,7 +201,7 @@ impl VerifiedHeaders<'_> {
         (self.manifest.finalized_height, self.manifest.finalized_hash)
     }
 
-    /// Original EL genesis hash, not the generation's origin o.
+    /// Original EL genesis hash, not the generation's start o.
     pub fn genesis_hash(&self) -> B256 {
         self.genesis_hash
     }

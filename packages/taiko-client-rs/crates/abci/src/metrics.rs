@@ -90,7 +90,7 @@ impl AbciMetrics {
         &METRICS.candidate_total_stake
     }
 
-    /// `abci_min_total_stake`: the head anchor's `minTotalStake`; 0 at a generation's origin.
+    /// `abci_min_total_stake`: the head anchor's `minTotalStake`; 0 at a generation's start.
     pub fn min_total_stake() -> &'static Gauge {
         &METRICS.min_total_stake
     }

@@ -172,13 +172,13 @@ pub enum RuleViolation {
         /// The block's anchor L1 block number.
         anchor: u64,
     },
-    /// The anchor L1 block precedes the current generation's L1 origin (spec 3.4 rule 3).
-    #[error("anchor {anchor} is below the generation's L1 origin {origin}")]
+    /// The anchor L1 block precedes the current generation's L1 start block (spec 3.4 rule 3).
+    #[error("anchor {anchor} is below the generation's L1 start block {l1_start}")]
     AnchorBeforeActivation {
         /// The block's anchor L1 block number.
         anchor: u64,
-        /// The current generation's L1 origin block number.
-        origin: u64,
+        /// The current generation's L1 start block number.
+        l1_start: u64,
     },
     /// The block is more than its generation's `maxAnchorAge` younger than its anchor L1 block.
     #[error("anchor is {age} s older than the block, above the maximum anchor age of {max} s")]
@@ -510,18 +510,18 @@ pub fn payload_attributes(
     attrs
 }
 
-/// Checks `anchor >= parent_anchor` and `anchor >= origin`, the generation's L1 origin. Lag is
-/// bounded by [`check_anchor_freshness`].
+/// Checks `anchor >= parent_anchor` and `anchor >= l1_start`, the generation's L1 start block. Lag
+/// is bounded by [`check_anchor_freshness`].
 pub fn check_anchor_progress(
     parent_anchor: u64,
     anchor: u64,
-    origin: u64,
+    l1_start: u64,
 ) -> Result<(), RuleViolation> {
     if anchor < parent_anchor {
         return Err(RuleViolation::AnchorRegressed { parent: parent_anchor, anchor });
     }
-    if anchor < origin {
-        return Err(RuleViolation::AnchorBeforeActivation { anchor, origin });
+    if anchor < l1_start {
+        return Err(RuleViolation::AnchorBeforeActivation { anchor, l1_start });
     }
     Ok(())
 }

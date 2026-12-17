@@ -46,7 +46,7 @@ fn public_rpc_and_wrapped_anchor_errors_never_render_endpoint_credentials() {
 
 /// An unavailable list is the node's own L1 fault: `Temporary`, without endpoint detail.
 #[tokio::test]
-async fn unavailable_origin_list_is_temporary() {
+async fn unavailable_generation_key_list_is_temporary() {
     let secret = "https://alice:password@example.invalid/api_key=secret";
     for logs in [json!([]), json!({"__rpc_error":{"code":-32005,"message":secret}})] {
         let provider = rpc(move |request| match request["method"].as_str().unwrap() {
@@ -594,7 +594,7 @@ fn nonzero_etna_start_requires_switch_configuration() {
     let landing = inbox::landing_record_slots(start);
     let planted = fixture.snapshot_with_inbox_words([
         (inbox::slot(inbox::GENESIS_PACKED), U256::from(start) | (U256::from(g.l1_0) << 48)),
-        (inbox::origin_slots(0)[0], U256::from(start)),
+        (inbox::generation_slots(0)[0], U256::from(start)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(start)),
         (landing[0], U256::from(start)),
         (landing[1], g.genesis_hash.into()),
@@ -627,7 +627,7 @@ fn nonzero_etna_start_requires_switch_configuration() {
 }
 
 #[test]
-fn snapshot_validates_the_origin_max_anchor_age_and_ignores_slot_282() {
+fn snapshot_validates_the_generation_max_anchor_age_and_ignores_slot_282() {
     use abci::l1::layout::inbox;
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(6, 6);
     let valid = U256::from(abci::MIN_MAX_ANCHOR_AGE);
@@ -642,19 +642,22 @@ fn snapshot_validates_the_origin_max_anchor_age_and_ignores_slot_282() {
     };
     for age in [0, abci::MIN_MAX_ANCHOR_AGE - 1] {
         let decoded = decode(fixture.snapshot_with_inbox_words([
-            (inbox::origin_slots(0)[4], U256::from(age)),
+            (inbox::generation_slots(0)[4], U256::from(age)),
             (inbox::slot(inbox::MAX_ANCHOR_AGE), valid),
         ]))
         .unwrap();
-        let error = super::snapshot_origin(&decoded).unwrap_err();
+        let error = super::snapshot_generation(&decoded).unwrap_err();
         assert!(matches!(error, LanderError::Configuration(_)), "{error}");
     }
     let decoded = decode(fixture.snapshot_with_inbox_words([
-        (inbox::origin_slots(0)[4], valid),
+        (inbox::generation_slots(0)[4], valid),
         (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::ZERO),
     ]))
     .unwrap();
-    assert_eq!(super::snapshot_origin(&decoded).unwrap().max_anchor_age, abci::MIN_MAX_ANCHOR_AGE);
+    assert_eq!(
+        super::snapshot_generation(&decoded).unwrap().max_anchor_age,
+        abci::MIN_MAX_ANCHOR_AGE
+    );
 }
 
 #[tokio::test]
@@ -960,9 +963,9 @@ fn r_witness(f: &crate::test_utils::consensus_mpt::Fixture) -> abci::AnchorWitne
     }
 }
 
-/// After a recovery the origin anchor is R, whatever the checkpoint's header names.
+/// After a recovery the start anchor is R, whatever the checkpoint's header names.
 #[tokio::test]
-async fn recovery_rpc_origin_anchor_reads_r() {
+async fn recovery_rpc_start_anchor_reads_r() {
     let f = crate::test_utils::consensus_mpt::recovery::fixture(6, 6, 12).await;
     let expected = crate::batch::recovery_anchor(&f.snapshot).unwrap();
     let witness = r_witness(&f);
@@ -983,7 +986,7 @@ async fn recovery_rpc_origin_anchor_reads_r() {
     })
     .await;
     let source = RpcLandingSource::new(l1.provider.clone(), l1.provider.clone(), f.params.clone());
-    let observed = source.origin_anchor(&f.snapshot).await.unwrap();
+    let observed = source.start_anchor(&f.snapshot).await.unwrap();
     assert_eq!(observed, expected);
     assert_eq!(observed.number, 20);
 }
@@ -1010,9 +1013,9 @@ async fn starting_witness_is_read_at_the_reference_hash() {
     let source = RpcLandingSource::new(l1.provider.clone(), l1.provider.clone(), f.params.clone());
     let witness = source.starting_inbox_witness(&reference, 2).await.unwrap();
     assert_eq!(witness, abci::AnchorWitness { l1_header: reference.clone(), inbox: served });
-    let (_, origin) =
+    let (_, generation_record) =
         crate::l1::verify_starting_inbox(&witness, &reference, 2, f.params.inbox).unwrap();
-    assert_eq!(origin, crate::l1::snapshot_origin(&f.snapshot).unwrap());
+    assert_eq!(generation_record, crate::l1::snapshot_generation(&f.snapshot).unwrap());
     assert_eq!(l1.requests.lock().unwrap().len(), 1);
 }
 
@@ -1257,10 +1260,10 @@ fn planted(
     )
 }
 
-/// The two origin keys (seats 0 and 1), then an address with no seat.
+/// The two generation keys (seats 0 and 1), then an address with no seat.
 fn missing_addresses(fixture: &crate::test_utils::consensus_mpt::Fixture) -> Vec<Address> {
     let mut missing =
-        fixture.origin_keys.keys().iter().map(|key| key.address()).collect::<Vec<_>>();
+        fixture.generation_keys.keys().iter().map(|key| key.address()).collect::<Vec<_>>();
     missing.push(Address::repeat_byte(0x99));
     missing
 }
@@ -1300,7 +1303,8 @@ async fn staking_witness_verifies_against_the_header_state_root() {
         assert_eq!(request["params"][1], json!(slots), "the exact slot list, in order");
         let proven =
             verify_staking_witness(header.state_root, staking, &witness, height, &missing).unwrap();
-        let expected = planted(full_width_staking_words(height, &fixture.origin_keys), &missing);
+        let expected =
+            planted(full_width_staking_words(height, &fixture.generation_keys), &missing);
         assert_eq!(proven, expected, "height {height}");
         assert_eq!(proven.0.snapshot_height, U256::from(height) | U256::from(1) << 255);
         assert_eq!(proven.0.total_stake, U256::MAX);
@@ -1363,7 +1367,7 @@ fn wrong_account_is_safety() {
     let fixture = Fixture::new(0, 4);
     let staking = fixture.params.staking;
     let other = Address::repeat_byte(0x55);
-    let words = staking_words(3, &fixture.origin_keys);
+    let words = staking_words(3, &fixture.generation_keys);
     let state = State::new(vec![(staking, words.clone()), (other, words)]);
     let missing = missing_addresses(&fixture);
     let slots = staking_slots(&missing);
@@ -1393,7 +1397,7 @@ fn absent_staking_account_reads_zero_words() {
     let missing = missing_addresses(&fixture);
     let slots = staking_slots(&missing);
     let state =
-        State::new(vec![(Address::repeat_byte(0x55), staking_words(5, &fixture.origin_keys))]);
+        State::new(vec![(Address::repeat_byte(0x55), staking_words(5, &fixture.generation_keys))]);
     let empty = State::new(vec![]);
     assert_eq!(empty.root, alloy_trie::EMPTY_ROOT_HASH);
     let zero = (
@@ -1407,7 +1411,8 @@ fn absent_staking_account_reads_zero_words() {
             let proven =
                 verify_staking_witness(state.root, staking, &witness, 5, &missing).unwrap();
             assert_eq!(proven, zero);
-            let decided = abci::committee::decide(5, &proven.0, U256::ZERO, &fixture.origin_keys);
+            let decided =
+                abci::committee::decide(5, &proven.0, U256::ZERO, &fixture.generation_keys);
             assert_eq!(decided.source, abci::committee::SignerSource::Fallback);
         }
     }
@@ -1426,7 +1431,7 @@ fn forged_absence_is_safety() {
     let root = fixture.headers[&3].state_root;
     let present = fixture.l2_states[&3].witness(staking, &slots);
     let other =
-        State::new(vec![(Address::repeat_byte(0x55), staking_words(3, &fixture.origin_keys))]);
+        State::new(vec![(Address::repeat_byte(0x55), staking_words(3, &fixture.generation_keys))]);
     let absent = other.witness(staking, &slots);
     verify_staking_witness(other.root, staking, &absent, 3, &missing).unwrap();
     let mut forgeries = vec![absent.clone()];

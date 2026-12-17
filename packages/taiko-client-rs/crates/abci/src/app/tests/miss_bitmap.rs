@@ -1,7 +1,7 @@
 //! Tests of a block's `missBitmap` against its LastCommit in every handler.
 //!
 //! Unless a test says otherwise, the next height is S + 6 and its parent is signed by the four
-//! origin fallback keys; each test sets one key-to-seat word per parent signer.
+//! generation keys; each test sets one key-to-seat word per parent signer.
 
 use std::time::Duration;
 
@@ -306,12 +306,12 @@ async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     for app in [&proposer, &validator, &cold] {
         assert!(storage_reads(app).is_empty(), "nobody is missing");
     }
-    let origin_set = comet_order(&fx.fallback_keys.validator_set()).unwrap();
-    assert_eq!(parent_members(&cold), members(&origin_set));
+    let generation_set = comet_order(&fx.fallback_keys.validator_set()).unwrap();
+    assert_eq!(parent_members(&cold), members(&generation_set));
 
     let mut other = initialized(&fx, dirs[3].path()).await;
     let mut req = prepare_req(&other, next_height(&other), bft_time(&other));
-    req.local_last_commit = Some(extended_commit_info(&commit_info(&origin_set, &[C; 4])));
+    req.local_last_commit = Some(extended_commit_info(&commit_info(&generation_set, &[C; 4])));
     let err = other.handle(Request::PrepareProposal(req)).await.expect_err("a safety halt");
     let expected = Rejection::LastCommit(LastCommitError::Length { expected: 0, got: 4 });
     assert!(matches!(&err, AbciError::SafetyHalt(m) if *m == expected.to_string()), "{err:?}");
@@ -345,8 +345,8 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     assert!(req.proposed_last_commit.as_ref().unwrap().votes.is_empty());
     finalize(&mut cold, finalize_req(&req)).await.expect("the cold node finalizes the block");
     decide(&mut proposer, &req).await;
-    let origin_set = comet_order(&recovery_fallback_keys().validator_set()).unwrap();
-    assert_eq!(parent_members(&proposer), members(&origin_set));
+    let generation_set = comet_order(&recovery_fallback_keys().validator_set()).unwrap();
+    assert_eq!(parent_members(&proposer), members(&generation_set));
 }
 
 /// RECOV-8-20a (8.md 20a.b): B's LastCommit lists the candidate that signed B − 1; B + 1's

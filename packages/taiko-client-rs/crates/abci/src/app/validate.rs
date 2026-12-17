@@ -26,8 +26,8 @@ pub struct ChainContext<'a> {
     pub max_anchor_age: u64,
     /// The chain's recovery generation.
     pub generation: u64,
-    /// Fixed authenticated generation origin; absent for generation zero.
-    pub recovery: Option<&'a crate::recovery::RecoveryOrigin>,
+    /// Fixed authenticated generation start; absent for generation zero.
+    pub recovery: Option<&'a crate::recovery::RecoveryStart>,
     /// The committed parent block; the block must be at `parent.number + 1`.
     pub parent: &'a ParentInfo,
     /// The parent's anchor and the Inbox facts proven at it.
@@ -38,13 +38,13 @@ pub struct ChainContext<'a> {
 
 impl ChainContext<'_> {
     /// Global boundary preceding this generation's first consensus block.
-    pub fn origin_height(&self) -> u64 {
-        self.recovery.map_or(self.genesis.genesis_height, |origin| origin.height)
+    pub fn start_height(&self) -> u64 {
+        self.recovery.map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
     /// Earliest L1 anchor allowed in this generation.
     pub fn anchor_floor(&self) -> u64 {
-        self.recovery.map_or(self.genesis.l1_0, |origin| origin.l1_number)
+        self.recovery.map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
     }
 }
 
@@ -425,7 +425,7 @@ fn candidate_anchor(
     height: u64,
     c: &Candidate<'_>,
 ) -> Result<AnchorState, Rejection> {
-    let first = chain.origin_height().checked_add(1) == Some(height);
+    let first = chain.start_height().checked_add(1) == Some(height);
     match c.anchor {
         None if first || c.extra_anchor != chain.anchor.number => {
             Err(Rejection::MissingAnchorWitness)

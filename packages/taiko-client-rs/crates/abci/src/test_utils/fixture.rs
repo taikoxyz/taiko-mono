@@ -36,28 +36,29 @@ use crate::{
 /// The knobs of a [`Fixture`]; [`GenesisSpec::new`] gives a valid default.
 #[derive(Clone, Debug)]
 pub(crate) struct GenesisSpec {
-    /// Number of origin fallback keys (test-key seeds `1..=n_validators`).
+    /// Number of generation keys (test-key seeds `1..=n_validators`).
     pub(crate) n_validators: usize,
     /// The Etna start S, the start block's L2 block number.
     pub(crate) genesis_height: u64,
     /// `L1_0`, the genesis's L1 block number.
     pub(crate) l1_0: u64,
-    /// `maxAnchorAge` of generation 0's origin record, in seconds.
+    /// `maxAnchorAge` of generation 0's record, in seconds.
     pub(crate) max_anchor_age: u64,
-    /// Slot 282 if rewritten after the start write (default: the origin record's word).
+    /// Slot 282 if rewritten after the start write (default: the generation record's word).
     pub(crate) slot_282: Option<u64>,
     /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
     pub(crate) recovery_generation: u64,
-    /// Overrides the origin record's fallback keys hash (default: the origin list's hash).
-    pub(crate) origin_hash: Option<B256>,
-    /// Overrides the origin fallback key list, making `n_validators` irrelevant.
-    pub(crate) origin_keys: Option<FallbackKeys>,
+    /// Overrides the generation record's fallback keys hash (default: the generation key list's
+    /// hash).
+    pub(crate) generation_keys_hash: Option<B256>,
+    /// Overrides the generation key list, making `n_validators` irrelevant.
+    pub(crate) generation_keys: Option<FallbackKeys>,
     /// The chain parameters (default: devnet).
     pub(crate) params: ChainParams,
 }
 
 impl GenesisSpec {
-    /// A valid genesis with `n_validators` origin fallback keys and devnet parameters, U = 12.
+    /// A valid genesis with `n_validators` generation keys and devnet parameters, U = 12.
     pub(crate) fn new(n_validators: usize) -> Self {
         Self {
             n_validators,
@@ -66,8 +67,8 @@ impl GenesisSpec {
             max_anchor_age: 7_200,
             slot_282: None,
             recovery_generation: 0,
-            origin_hash: None,
-            origin_keys: None,
+            generation_keys_hash: None,
+            generation_keys: None,
             params: ChainParams {
                 unsettled_limit: 12,
                 ..ChainParams::builtin(protocol::shasta::constants::TAIKO_DEVNET_CHAIN_ID).unwrap()
@@ -83,7 +84,7 @@ pub(crate) struct Fixture {
     pub(crate) params: ChainParams,
     /// The genesis record planted in the Inbox.
     pub(crate) genesis: GenesisRecord,
-    /// Maximum anchor age in generation 0’s origin record.
+    /// Maximum anchor age in generation 0’s record.
     pub(crate) max_anchor_age: u64,
     /// The Inbox storage at `L1_0`.
     pub(crate) inbox: InboxStorage,
@@ -91,7 +92,7 @@ pub(crate) struct Fixture {
     pub(crate) l1_state: TestState,
     /// The genesis witness.
     pub(crate) witness: GenesisWitness,
-    /// The origin fallback key list: the genesis validators, each at power 1.
+    /// The generation key list: the genesis validators, each at power 1.
     pub(crate) fallback_keys: FallbackKeys,
     /// The EL's canonical chain: `[S − 1, S]`, or `[S]` when `S = 0`.
     pub(crate) el_chain: Vec<Header>,
@@ -121,11 +122,11 @@ impl Fixture {
         let max_anchor_age = spec.max_anchor_age;
 
         let seeds: Vec<u64> = (1..=spec.n_validators as u64).collect();
-        let fallback_keys = spec.origin_keys.clone().unwrap_or_else(|| fallback_list(&seeds));
+        let fallback_keys = spec.generation_keys.clone().unwrap_or_else(|| fallback_list(&seeds));
         let inbox = InboxStorage {
             recovery_generation: spec.recovery_generation,
-            origin_fallback_keys_hash: spec.origin_hash.unwrap_or(fallback_keys.hash()),
-            origin_max_anchor_age: max_anchor_age,
+            generation_keys_hash: spec.generation_keys_hash.unwrap_or(fallback_keys.hash()),
+            generation_max_anchor_age: max_anchor_age,
             slot_282: spec.slot_282.unwrap_or(max_anchor_age),
             ..InboxStorage::genesis(genesis.clone(), fallback_keys.hash())
         };
@@ -164,7 +165,7 @@ impl Fixture {
         }
     }
 
-    /// An L1 finalized at `L1_0` whose Inbox serves the origin list.
+    /// An L1 finalized at `L1_0` whose Inbox serves the generation key list.
     pub(crate) fn l1(&self) -> MockL1 {
         let l1 = MockL1::new(self.genesis.l1_0);
         l1.insert_header(self.witness.l1_header.clone());
@@ -305,7 +306,7 @@ impl Fixture {
                     last_checkpoint_height: self.genesis.genesis_height,
                     last_checkpoint_hash: self.genesis.genesis_hash,
                     // The genesis witness proves neither slot 278 nor 279.
-                    fallback_keys_hash: self.inbox.origin_fallback_keys_hash,
+                    fallback_keys_hash: self.inbox.generation_keys_hash,
                     min_total_stake: U256::MAX,
                 },
             },
@@ -313,9 +314,9 @@ impl Fixture {
                 self.genesis.genesis_height,
                 &self.fallback_keys.validator_set(),
             )
-            .expect("the origin keys are a CometBFT validator set"),
+            .expect("the generation keys are a CometBFT validator set"),
             parent_signers: Vec::new(),
-            signers: crate::store::Signers::origin(&self.fallback_keys),
+            signers: crate::store::Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
         }
@@ -481,7 +482,8 @@ pub(crate) fn abci_consensus_params(
     }
 }
 
-/// The fallback key list of every [`recovery_fixture`]'s origin record: generation 0's two keys.
+/// The fallback key list of every [`recovery_fixture`]'s generation record: generation 0's two
+/// keys.
 pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
     super::fallback_list(&[1, 2])
 }
@@ -566,7 +568,7 @@ pub(crate) fn recovery_fixture_editing(
     // Slot 282 was rewritten before `recover`; generation 0's record keeps the earlier word.
     storage.slot_282 = RECOVERY_MAX_ANCHOR_AGE;
     let mut words = storage.slots();
-    words.extend(inbox::origin_slots(generation).into_iter().zip([
+    words.extend(inbox::generation_slots(generation).into_iter().zip([
         U256::from(c),
         U256::from(r),
         U256::from(Fixture::l1_timestamp(r)),
@@ -628,11 +630,11 @@ mod tests {
         let fx = Fixture::genesis(3);
         let root = fx.witness.l1_header.state_root();
         assert_eq!(root, fx.l1_state.state_root());
-        let (genesis, facts, origin) =
+        let (genesis, facts, generation_record) =
             verify_genesis_inbox(root, &fx.witness.inbox, fx.params.inbox).expect("inbox verifies");
         assert_eq!(genesis, fx.genesis);
         assert_eq!(facts.recovery_generation, 0);
-        assert_eq!(origin.fallback_keys_hash, fx.fallback_keys.hash());
+        assert_eq!(generation_record.fallback_keys_hash, fx.fallback_keys.hash());
         assert_eq!(fx.fallback_keys, fallback_list(&[1, 2, 3]));
         assert_eq!(fx.request.validators, validator_updates(&fx.fallback_keys.validator_set()));
         assert!(fx.request.validators.iter().all(|v| v.power.value() == 1));

@@ -44,7 +44,7 @@ struct Parts {
 
 /// The stock install report the authenticated window requires.
 fn expected_comet(v: &VerifiedImport) -> R<CometReport> {
-    let id = v.block_id().ok_or_else(|| bad("a fixed-origin import has no stock window"))?;
+    let id = v.block_id().ok_or_else(|| bad("a fixed-start import has no stock window"))?;
     let hash = |h: tendermint::Hash| B256::try_from(h.as_bytes()).map_err(bad);
     Ok(CometReport {
         first_height: v.first_height().ok_or_else(|| bad("missing first window height"))?,
@@ -120,19 +120,19 @@ pub(super) struct Manifest<'a> {
 impl<'a> Manifest<'a> {
     /// Take q and the headers only from the verified checkpoint.
     pub(super) fn new(p: &abci::ChainParams, v: &'a VerifiedImport) -> R<Self> {
-        // At a fixed recovery origin q comes from the R proof; AppState's anchor is the old
+        // At a fixed recovery start q comes from the R proof; AppState's anchor is the old
         // parent's (RECOV-8.4 input only).
         let fixed;
         let anchor = if v.first_height().is_none() &&
-            let Some(origin) = &v.state().recovery
+            let Some(recovery) = &v.state().recovery
         {
             fixed = abci::genesis::verify_original_genesis(v.genesis(), p).map_err(bad)?;
-            if fixed.anchor.inbox.recovery_generation != origin.generation ||
-                fixed.anchor.inbox.last_checkpoint_height != origin.height ||
-                fixed.anchor.inbox.last_checkpoint_hash != origin.el_hash
+            if fixed.anchor.inbox.recovery_generation != recovery.generation ||
+                fixed.anchor.inbox.last_checkpoint_height != recovery.height ||
+                fixed.anchor.inbox.last_checkpoint_hash != recovery.el_hash
             {
                 return Err(ImportError::Safety(
-                    "authenticated recovery R checkpoint contradicts fixed origin".into(),
+                    "authenticated recovery R checkpoint contradicts fixed start".into(),
                 ));
             }
             &fixed.anchor

@@ -70,7 +70,7 @@ pub enum RecoveryAction {
         #[arg(long)]
         home: Option<PathBuf>,
         /// This node's registered consensus public key, the 0x-prefixed compressed key that
-        /// `etna-signer keygen` printed, to check whether it is one of the plan's origin keys.
+        /// `etna-signer keygen` printed, to check whether it is one of the plan's generation keys.
         #[arg(long = "public-key", value_parser = parse_public_key)]
         public_key: Option<ConsensusKey>,
         /// Print the summary as JSON.

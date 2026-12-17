@@ -22,9 +22,9 @@ pub struct GenesisDoc {
     pub initial_height: String,
     /// The consensus parameters ([`GenesisConsensusParams::etna`]).
     pub consensus_params: GenesisConsensusParams,
-    /// The generation's initial set: the origin fallback keys, in list order, each at power 1.
+    /// The generation's initial set: the generation keys, in list order, each at power 1.
     pub validators: Vec<GenesisValidator>,
-    /// appHash(o) of the origin o (CONS-3.1-8, ENC-A-29b.e), uppercase hex.
+    /// appHash(o) of the start o (CONS-3.1-8, ENC-A-29b.e), uppercase hex.
     pub app_hash: String,
     /// The genesis witness, embedded as the JSON object `{"witness": "0x<hex>"}`.
     pub app_state: AppStateJson,

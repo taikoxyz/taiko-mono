@@ -19,7 +19,7 @@ use crate::{
     committee::{SignerSource, Unusable},
     fallback::FallbackKeys,
     key::ConsensusKey,
-    recovery::RecoveryOrigin,
+    recovery::RecoveryStart,
     types::{AnchorState, GenesisRecord, ParentInfo},
     valstate::{ValEntry, ValState},
 };
@@ -56,7 +56,7 @@ pub struct AppState {
     /// The authenticated recovery boundary: `None` exactly at generation zero. Required:
     /// `deserialize_with` stops serde from reading a missing key as `None`.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub recovery: Option<RecoveryOrigin>,
+    pub recovery: Option<RecoveryStart>,
     /// The landed checkpoint s and ELHash(s) a checkpoint import installed this store at
     /// (DATA-5.4-4); `None` for a store started by `InitChain`. Required, like `recovery`.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -65,8 +65,8 @@ pub struct AppState {
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
     pub genesis: GenesisRecord,
-    /// The generation's maximum anchor age in seconds, from its origin record
-    /// ([`RecoveryOrigin::max_anchor_age`]), never Inbox slot 282.
+    /// The generation's maximum anchor age in seconds, from its generation record
+    /// ([`RecoveryStart::max_anchor_age`]), never Inbox slot 282.
     pub max_anchor_age: u64,
     /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
     /// commit.
@@ -80,13 +80,13 @@ pub struct AppState {
     /// CometBFT's validator state after `last_height` (its `height` is `last_height`).
     pub val_state: ValState,
     /// The set that signs `last_height`, in CometBFT order (the next block's LastCommit); empty
-    /// at a generation's origin.
+    /// at a generation's start.
     pub parent_signers: Vec<ValEntry>,
     /// Where the sets that sign `last_height + 1` and `last_height + 2` come from. Node-local,
     /// outside the app hash.
     pub signers: Signers,
     /// The fallback key lists the node holds, keyed by hash: at most the anchor-proven list and
-    /// a recovery origin's. Node-local cache, outside the app hash.
+    /// a recovery start's. Node-local cache, outside the app hash.
     pub fallback_keys: BTreeMap<B256, FallbackKeys>,
 }
 
@@ -101,11 +101,11 @@ pub struct Signers {
 }
 
 impl Signers {
-    /// A generation's origin: its origin record's fallback keys `keys` sign its first two
+    /// A generation's start: its generation record's fallback keys `keys` sign its first two
     /// blocks.
-    pub fn origin(keys: &FallbackKeys) -> Self {
-        let origin = SignerStatus::origin(keys);
-        Self { next: origin, after: origin }
+    pub fn start(keys: &FallbackKeys) -> Self {
+        let start = SignerStatus::start(keys);
+        Self { next: start, after: start }
     }
 }
 
@@ -123,10 +123,10 @@ pub struct SignerStatus {
     #[serde(deserialize_with = "Option::deserialize")]
     pub snapshot_height: Option<u64>,
     /// The candidate's stored `snapshotTotalStake`, read whether or not it signs; `None` when no
-    /// snapshot was read (origin, `MinTotalStakeMax`, s + 1 after an import).
+    /// snapshot was read (start, `MinTotalStakeMax`, s + 1 after an import).
     #[serde(deserialize_with = "Option::deserialize")]
     pub total_stake: Option<U256>,
-    /// The `minTotalStake` the deciding block's anchor proves; `None` at a generation's origin.
+    /// The `minTotalStake` the deciding block's anchor proves; `None` at a generation's start.
     #[serde(deserialize_with = "Option::deserialize")]
     pub min_total_stake: Option<U256>,
     /// The hash of the fallback key list that signs, each key at power 1.
@@ -137,11 +137,11 @@ pub struct SignerStatus {
 }
 
 impl SignerStatus {
-    /// One of a generation's first two sets: its origin record's fallback key list `keys`.
-    pub fn origin(keys: &FallbackKeys) -> Self {
+    /// One of a generation's first two sets: its generation record's fallback key list `keys`.
+    pub fn start(keys: &FallbackKeys) -> Self {
         Self {
             source: SignerSource::Fallback,
-            fallback_reason: Some(FallbackReason::GenerationOrigin),
+            fallback_reason: Some(FallbackReason::GenerationStart),
             snapshot_height: None,
             total_stake: None,
             min_total_stake: None,
@@ -174,7 +174,7 @@ impl SignerStatus {
         Self {
             fallback_reason: Some(FallbackReason::MinTotalStakeMax),
             min_total_stake: Some(U256::MAX),
-            ..Self::origin(keys)
+            ..Self::start(keys)
         }
     }
 
@@ -189,7 +189,7 @@ impl SignerStatus {
             fallback_reason: Some(cause.into()),
             total_stake: Some(total_stake),
             min_total_stake: Some(min_total_stake),
-            ..Self::origin(keys)
+            ..Self::start(keys)
         }
     }
 }
@@ -199,7 +199,8 @@ impl SignerStatus {
 #[serde(rename_all = "snake_case")]
 pub enum FallbackReason {
     /// The set signs one of a generation's first two blocks.
-    GenerationOrigin,
+    #[serde(rename = "generation_origin")]
+    GenerationStart,
     /// The minimum total stake is `2^256 − 1` ([`Unusable::MinTotalStakeMax`]).
     MinTotalStakeMax,
     /// The deciding block's own block-start call did not write the snapshot
@@ -217,7 +218,7 @@ pub enum FallbackReason {
 impl FallbackReason {
     /// Every reason, in declaration order.
     pub const ALL: [Self; 6] = [
-        Self::GenerationOrigin,
+        Self::GenerationStart,
         Self::MinTotalStakeMax,
         Self::StaleSnapshot,
         Self::BelowMinTotalStake,
@@ -228,7 +229,7 @@ impl FallbackReason {
     /// The reason's name, as JSON writes it and metrics label it.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::GenerationOrigin => "generation_origin",
+            Self::GenerationStart => "generation_origin",
             Self::MinTotalStakeMax => "min_total_stake_max",
             Self::StaleSnapshot => "stale_snapshot",
             Self::BelowMinTotalStake => "below_min_total_stake",
@@ -261,8 +262,8 @@ pub struct ExecutionFloor {
 
 impl AppState {
     /// The fixed global L2 boundary preceding this generation's first block.
-    pub fn origin_height(&self) -> u64 {
-        self.recovery.as_ref().map_or(self.genesis.genesis_height, |origin| origin.height)
+    pub fn start_height(&self) -> u64 {
+        self.recovery.as_ref().map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
     /// The lowest height whose Comet block ID checkpoint trust may still read: the committed
@@ -271,14 +272,14 @@ impl AppState {
         self.anchor.inbox.last_checkpoint_height
     }
 
-    /// Whether this generation has actually committed a new Comet block after its origin.
+    /// Whether this generation has actually committed a new Comet block after its start.
     pub fn has_generation_commit(&self) -> bool {
-        self.last_height > self.origin_height()
+        self.last_height > self.start_height()
     }
 
     /// Earliest L1 anchor/snapshot allowed for a block in this generation.
     pub fn anchor_floor(&self) -> u64 {
-        self.recovery.as_ref().map_or(self.genesis.l1_0, |origin| origin.l1_number)
+        self.recovery.as_ref().map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
     }
 }
 
@@ -331,7 +332,7 @@ pub enum StoreError {
         /// Where the damage starts.
         offset: u64,
     },
-    /// Replaying the origin or a committed height produced a different validator state.
+    /// Replaying the start or a committed height produced a different validator state.
     #[error("conflicting durable validator state at height {0}")]
     ValStateConflict(u64),
     /// Replaying a committed height produced different validator updates.
@@ -832,10 +833,10 @@ mod tests {
             s.val_state.height = height;
             s
         };
-        let origin = at(0);
-        assert_eq!(origin.origin_height(), 0);
-        store.save(&origin).unwrap();
-        assert_eq!(fs::read(archived(0)).unwrap(), origin.val_state.encode());
+        let start = at(0);
+        assert_eq!(start.start_height(), 0);
+        store.save(&start).unwrap();
+        assert_eq!(fs::read(archived(0)).unwrap(), start.val_state.encode());
         let s = at(SEGMENT_HEIGHTS + 76);
         store.save_val_state(&s.val_state).unwrap();
         store.save(&s).unwrap();
@@ -949,7 +950,7 @@ mod tests {
 
     /// Refusals write nothing.
     #[test]
-    fn install_import_refuses_an_origin_state_and_a_different_installed_state() {
+    fn install_import_refuses_a_start_state_and_a_different_installed_state() {
         let fx = crate::test_utils::Fixture::genesis(1);
         let (state, _) = fx.imported_state(12, 12);
         let dir = tempfile::tempdir().unwrap();
@@ -959,9 +960,9 @@ mod tests {
             refused.execution_floor = Some(ExecutionFloor { number, hash });
             refused
         };
-        let mut origin = state.clone();
-        origin.execution_floor = None;
-        for refused in [origin, floor(11, state.parent.hash), floor(12, B256::repeat_byte(1))] {
+        let mut start = state.clone();
+        start.execution_floor = None;
+        for refused in [start, floor(11, state.parent.hash), floor(12, B256::repeat_byte(1))] {
             let error = store.install_import(&refused, None).expect_err("not a landed import");
             assert!(matches!(error, StoreError::Import(_)), "{error:?}");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -1418,10 +1419,10 @@ mod record_tests {
         const HEIGHTS: u64 = 5_000;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::volatile(dir.path().into());
-        let origin = SEGMENT_HEIGHTS - 24;
-        let mut state = val_state(origin, 1);
+        let start = SEGMENT_HEIGHTS - 24;
+        let mut state = val_state(start, 1);
         store.save_val_state(&state).unwrap();
-        for height in origin + 1..=origin + HEIGHTS {
+        for height in start + 1..=start + HEIGHTS {
             store.save_comet_hash(height, B256::with_last_byte(height as u8)).unwrap();
             store.save_val_updates(height, &[]).unwrap();
             store.save_execution_block(&execution_block(height)).unwrap();
@@ -1440,8 +1441,8 @@ mod record_tests {
             assert!((1..=bound).contains(&files), "{kind}: {files} files, bound {bound}");
         }
         assert!(names.len() <= 4 * bound, "{names:?}");
-        let head = origin + HEIGHTS;
-        for height in [origin + 1, SEGMENT_HEIGHTS, 3_333, head] {
+        let head = start + HEIGHTS;
+        for height in [start + 1, SEGMENT_HEIGHTS, 3_333, head] {
             let hash = B256::with_last_byte(height as u8);
             assert_eq!(store.load_comet_hash(height).unwrap(), Some(hash), "{height}");
             assert_eq!(store.load_val_updates(height).unwrap(), Record::Valid(vec![]), "{height}");
@@ -1456,12 +1457,12 @@ mod record_tests {
         let k = SEGMENT_HEIGHTS;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::volatile(dir.path().into());
-        let origin = k - 24;
+        let start = k - 24;
         let members = [(test_key(1), 10), (test_key(2), 20), (test_key(3), 30)];
-        let mut state = ValState::genesis(origin, &members).unwrap();
+        let mut state = ValState::genesis(start, &members).unwrap();
         store.save_val_state(&state).unwrap();
-        let mut states = BTreeMap::from([(origin, state.clone())]);
-        for height in origin + 1..=3 * k + 5 {
+        let mut states = BTreeMap::from([(start, state.clone())]);
+        for height in start + 1..=3 * k + 5 {
             let updates = match height {
                 1_500 => vec![(test_key(1), 0), (test_key(4), 40)],
                 2_100 => vec![(test_key(4), 7)],
@@ -1474,16 +1475,15 @@ mod record_tests {
             }
             states.insert(height, state.clone());
         }
-        assert_eq!(store.val_states().heights().unwrap(), [origin, k, 2 * k, 3 * k]);
+        assert_eq!(store.val_states().heights().unwrap(), [start, k, 2 * k, 3 * k]);
         let load = |height: u64| store.load_val_state(height).unwrap();
-        let sample =
-            [origin, origin + 1, k - 1, k, k + 1, 1_499, 1_500, 2 * k - 1, 2_100, 3 * k + 5];
+        let sample = [start, start + 1, k - 1, k, k + 1, 1_499, 1_500, 2 * k - 1, 2_100, 3 * k + 5];
         for height in sample {
             assert_eq!(load(height), Record::Valid(states[&height].clone()), "{height}");
         }
         let next = states[&2_100].next.entries.iter().map(|e| e.key).collect::<Vec<_>>();
         assert!(next.contains(&test_key(4)) && !next.contains(&test_key(1)), "{next:?}");
-        assert_eq!(load(origin - 1), Record::Missing, "no snapshot at or below it");
+        assert_eq!(load(start - 1), Record::Missing, "no snapshot at or below it");
 
         store.val_states().corrupt(2 * k);
         assert_eq!(load(2_500), Record::Valid(states[&2_500].clone()));
@@ -1493,7 +1493,7 @@ mod record_tests {
         assert_eq!(load(1_599), Record::Valid(states[&1_599].clone()));
         assert_eq!(load(3 * k + 1), Record::Valid(states[&(3 * k + 1)].clone()));
         store.val_states().corrupt(k);
-        store.val_states().corrupt(origin);
+        store.val_states().corrupt(start);
         let Record::Corrupt(reason) = load(1_500) else { panic!("no valid snapshot") };
         assert!(reason.contains(&format!("snapshot of height {k} is corrupt")), "{reason}");
     }

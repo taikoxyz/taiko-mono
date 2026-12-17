@@ -19,7 +19,7 @@ use crate::{
     test_utils::{L1Call, l1_header, recovery_fixture, test_options},
 };
 
-/// The recovery origin c of [`recovered`].
+/// The recovery start c of [`recovered`].
 const C: u64 = 6;
 
 /// A checkpoint above c that a recovered node has not reached, with its EL and Comet hashes.
@@ -38,12 +38,12 @@ async fn recovered(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEng
 async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
     let (fx, w, mut app) = recovered(dir).await;
     app.refresh_trust().await.unwrap();
-    assert_trusted_at_origin(&app, "after InitChain");
+    assert_trusted_at_start(&app, "after InitChain");
     (fx, w, app)
 }
 
 /// Asserts that `app` is ready at c with c + 1 as its eligible height.
-fn assert_trusted_at_origin(app: &App<MockL1, MockEngine>, when: &str) {
+fn assert_trusted_at_start(app: &App<MockL1, MockEngine>, when: &str) {
     let snapshot = app.trust.snapshot();
     assert!(snapshot.is_ready(), "{when}: {:?}", snapshot.reason);
     assert_eq!(snapshot.target.unwrap().height, C, "{when}");
@@ -71,8 +71,9 @@ fn flaps() -> [Flap; 8] {
         ("canonical hash", |l1| l1.state().canonical_script.push_back(Err(down("canonical hash")))),
         ("header", |l1| l1.state().header_fail = Some(down("header"))),
         ("Inbox proof", |l1| l1.state().proof_fail = Some(down("eth_getProof"))),
-        ("origin record proof", |l1| {
-            l1.state().proof_fail_slot = Some((inbox::origin_slots(1)[0], down("origin record")));
+        ("generation record proof", |l1| {
+            l1.state().proof_fail_slot =
+                Some((inbox::generation_slots(1)[0], down("generation record")));
         }),
         ("timeout", |l1| l1.state().delay = Some(Duration::from_secs(60))),
         ("behind R", |l1| l1.state().finalized = 99),
@@ -92,18 +93,18 @@ fn heal(l1: &MockL1) {
 }
 
 #[tokio::test]
-async fn recovery_origin_reports_the_origin_hash() {
+async fn recovery_start_reports_the_fallback_keys_hash() {
     let dir = tempfile::tempdir().unwrap();
     let (fx, w, app) = trusted(dir.path()).await;
-    let origin = crate::recovery::verify_recovery_witness(&w, &fx.params).unwrap();
+    let recovery = crate::recovery::verify_recovery_witness(&w, &fx.params).unwrap();
     let snapshot = app.trust.snapshot();
-    let reported = snapshot.recovery_origin.as_ref().expect("a recovery origin");
-    assert_eq!(reported.fallback_keys_hash, origin.fallback_keys_hash);
+    let reported = snapshot.recovery_start.as_ref().expect("a recovery start");
+    assert_eq!(reported.fallback_keys_hash, recovery.fallback_keys_hash);
     assert_eq!(reported.fallback_keys_hash, crate::test_utils::recovery_fallback_keys().hash());
     let wire = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(
         wire["recovery_origin"]["fallback_keys_hash"],
-        serde_json::to_value(origin.fallback_keys_hash).unwrap()
+        serde_json::to_value(recovery.fallback_keys_hash).unwrap()
     );
     assert!(wire["recovery_origin"].get("committee_hash").is_none());
 }
@@ -120,13 +121,13 @@ async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
         advance(&app, number);
         flap(app.l1());
         app.refresh_trust().await.unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_trusted_at_origin(&app, name);
+        assert_trusted_at_start(&app, name);
         assert!(app.store.fatal_evidence().unwrap().is_none(), "{name}");
         heal(app.l1());
         app.l1().set_finalized(number);
         tokio::time::advance(FOLLOW_RETRY_MAX).await;
         app.refresh_trust().await.unwrap();
-        assert_trusted_at_origin(&app, name);
+        assert_trusted_at_start(&app, name);
     }
     assert_eq!(app.trust.snapshot().session_id, session);
 }
@@ -150,7 +151,7 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
         heal(app.l1());
         app.l1().set_finalized(120);
         app.refresh_trust().await.unwrap();
-        assert_trusted_at_origin(&app, name);
+        assert_trusted_at_start(&app, name);
         // The next flap meets a new signer session's check.
         app.trust.begin_session();
     }
@@ -167,7 +168,7 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
     assert!(app.trust.snapshot().reason.unwrap().contains("recovery block"));
     app.l1().set_finalized(120);
     app.refresh_trust().await.unwrap();
-    assert_trusted_at_origin(&app, "back at 120");
+    assert_trusted_at_start(&app, "back at 120");
 }
 
 /// After the check a session reads only what generation zero's follow path does; a new signer
@@ -181,7 +182,7 @@ async fn a_recovery_session_authenticates_its_evidence_once() {
     app.refresh_trust().await.unwrap();
     let snapshot = app.trust.snapshot();
     assert_eq!(snapshot.phase, TrustPhase::CatchingUp, "{:?}", snapshot.reason);
-    assert!(snapshot.recovery_origin.is_some());
+    assert!(snapshot.recovery_start.is_some());
     let before = app.l1().calls().len();
     app.refresh_trust().await.unwrap();
     assert_eq!(app.l1().calls()[before..], [L1Call::Finalized], "catching up");
@@ -209,11 +210,11 @@ async fn a_recovery_session_authenticates_its_evidence_once() {
         ],
         "ready, newer finalized block"
     );
-    assert_trusted_at_origin(&app, "after following");
+    assert_trusted_at_start(&app, "after following");
     app.trust.begin_session();
     let before = app.l1().calls().len();
     app.refresh_trust().await.unwrap();
-    assert_trusted_at_origin(&app, "new session");
+    assert_trusted_at_start(&app, "new session");
     let r = w.recovery_header.number();
     assert!(app.l1().calls()[before..].contains(&L1Call::CanonicalHash(r)), "R checked again");
 }

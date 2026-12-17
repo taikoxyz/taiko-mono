@@ -38,8 +38,8 @@ pub const L2_CHAIN_ID: u64 = 167001;
 pub const MAX_ANCHOR_AGE: u64 = 7_200;
 /// Anvil's third development key: neither the lander nor the admin.
 pub const USER_KEY: &str = "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
-/// Anvil's fifth development account: the only account that may send `setOrigin`.
-pub const ORIGIN_MULTISIG: Address =
+/// Anvil's fifth development account: the only account that may send `setEtnaGenesis`.
+pub const GENESIS_SETTER: Address =
     alloy_primitives::address!("15d34AAf54267DB7D7c367839AAf71A00a2C6A65");
 /// A deployed protocol instance on one disposable Osaka anvil.
 pub struct ContractFixture {
@@ -68,7 +68,7 @@ pub struct Switching {
     pub unzen: Address,
     /// `ETNA_FORK_TIME` in L1 Unix seconds.
     pub fork_time: u64,
-    pub origin_multisig: Address,
+    pub genesis_setter: Address,
 }
 
 impl ContractFixture {
@@ -86,15 +86,15 @@ impl ContractFixture {
         Self::deploy_network(count, unsettled_limit, None).await
     }
 
-    /// A switching network whose start stays unwritten until [`ORIGIN_MULTISIG`] sends
-    /// `setOrigin`; `genesis` is that unwritten start (height 0, zero hash and root).
+    /// A switching network whose start stays unwritten until [`GENESIS_SETTER`] sends
+    /// `setEtnaGenesis`; `genesis` is that unwritten start (height 0, zero hash and root).
     pub async fn deploy_switching(fork_after: u64) -> Result<(Self, Switching)> {
         Self::deploy_network(1, 120, Some(fork_after)).await.map(|fixture| {
             let switch = fixture.params.switch.as_ref().expect("switching parameters");
             let switching = Switching {
                 unzen: switch.unzen_inbox,
                 fork_time: switch.fork_timestamp,
-                origin_multisig: ORIGIN_MULTISIG,
+                genesis_setter: GENESIS_SETTER,
             };
             (fixture, switching)
         })
@@ -169,9 +169,9 @@ impl ContractFixture {
             switch: switch.clone(),
             ..ChainParams::builtin(L2_CHAIN_ID)?
         };
-        let mut origin_keys: Vec<_> = keys.iter().map(|key| key.pubkey()).collect();
-        origin_keys.sort();
-        let fallback_keys = FallbackKeys::new(origin_keys)?;
+        let mut generation_keys: Vec<_> = keys.iter().map(|key| key.pubkey()).collect();
+        generation_keys.sort();
+        let fallback_keys = FallbackKeys::new(generation_keys)?;
         let l2 = StandaloneReth::start().await?;
         let parent_header = l2
             .provider
@@ -221,7 +221,7 @@ impl ContractFixture {
                         .map_or(0, |switch| switch.fork_timestamp)
                         .try_into()?,
                     // Set exactly on a switching network, as the constructor requires.
-                    genesisSetter: if switch.is_some() { ORIGIN_MULTISIG } else { Address::ZERO },
+                    genesisSetter: if switch.is_some() { GENESIS_SETTER } else { Address::ZERO },
                     proofVerifier: verifier,
                     signalService: signal,
                     etnaStaking: params.staking,

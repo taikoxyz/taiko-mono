@@ -49,11 +49,12 @@ pub struct InboxValues {
     pub last_checkpoint: Option<(u64, B256)>,
     /// Native Comet hash in the checkpoint landing record.
     pub checkpoint_comet_hash: Option<B256>,
-    /// The genesis record: slots 272–274 and 269, and generation 0's origin record (slot 290).
+    /// The genesis record: slots 272–274 and 269, and generation 0's record (slot 290).
     pub genesis: Option<GenesisRecord>,
-    /// Slot 282; with `genesis`, also generation 0's fifth origin word.
+    /// Slot 282; with `genesis`, also the fifth word of generation 0's record.
     pub max_anchor_age: Option<u64>,
-    /// Planted through the setter (slot 278); with `genesis`, also the fourth origin word.
+    /// Planted through the setter (slot 278); with `genesis`, also the fourth word of generation
+    /// 0's record.
     pub fallback_keys: Option<FallbackKeys>,
     /// `minTotalStake` at slot 279, the whole word, as anchor witnesses prove it.
     pub min_total_stake: Option<U256>,
@@ -81,15 +82,15 @@ impl InboxValues {
         }
         if let Some(a) = &self.genesis {
             let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
-            let origin = inbox::origin_slots(0);
+            let record_slots = inbox::generation_slots(0);
             w.push((slot(inbox::GENESIS_PACKED), packed));
-            w.push((origin[0], U256::from(a.genesis_height)));
-            w.push((origin[1], U256::from(a.l1_0)));
+            w.push((record_slots[0], U256::from(a.genesis_height)));
+            w.push((record_slots[1], U256::from(a.l1_0)));
             if let Some(keys) = &self.fallback_keys {
-                w.push((origin[3], keys.hash().into()));
+                w.push((record_slots[3], keys.hash().into()));
             }
             if let Some(age) = self.max_anchor_age {
-                w.push((origin[4], U256::from(age)));
+                w.push((record_slots[4], U256::from(age)));
             }
             w.push((slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()));
             w.push((slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()));
@@ -288,7 +289,8 @@ impl NextBlock {
     pub async fn plant_inbox(&mut self, v: &InboxValues) -> Result<()> {
         let mut writes = v.writes();
         if v.genesis.is_some() {
-            // The origin timestamp must equal the initialization block's; mining is paused.
+            // The generation record's timestamp must equal the initialization block's; mining is
+            // paused.
             let parent = self
                 .planter
                 .l1
@@ -302,7 +304,7 @@ impl NextBlock {
                 json!([timestamp]),
             )
             .await?;
-            writes.push((inbox::origin_slots(0)[2], U256::from(timestamp)));
+            writes.push((inbox::generation_slots(0)[2], U256::from(timestamp)));
         }
         let sent = self.planter.send_inbox(&writes, v.fallback_keys.as_ref()).await?;
         self.sent.extend(sent);
@@ -421,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_values_write_the_genesis_with_its_origin_and_max_anchor_age() {
+    fn inbox_values_write_the_genesis_with_its_generation_record_and_max_anchor_age() {
         let genesis = GenesisRecord {
             config_hash: B256::repeat_byte(9),
             genesis_height: 1,
@@ -437,22 +439,22 @@ mod tests {
             ..Default::default()
         };
         let packed = U256::from(1u64) | U256::from(2u64) << 48;
-        let origin = inbox::origin_slots(0);
+        let record_slots = inbox::generation_slots(0);
         assert_eq!(
             v.writes(),
             vec![
                 (inbox::slot(272), packed),
-                (origin[0], U256::from(1u64)),
-                (origin[1], U256::from(2u64)),
-                (origin[3], keys.hash().into()),
-                (origin[4], U256::from(11)),
+                (record_slots[0], U256::from(1u64)),
+                (record_slots[1], U256::from(2u64)),
+                (record_slots[3], keys.hash().into()),
+                (record_slots[4], U256::from(11)),
                 (inbox::slot(273), U256::from_be_bytes([5; 32])),
                 (inbox::slot(274), U256::from_be_bytes([6; 32])),
                 (inbox::slot(269), U256::from_be_bytes([9; 32])),
                 (inbox::slot(282), U256::from(11)),
             ]
         );
-        // Without the genesis record no origin record changes.
+        // Without the genesis record no generation record changes.
         let rewrite = InboxValues { max_anchor_age: Some(13), ..Default::default() };
         assert_eq!(rewrite.writes(), vec![(inbox::slot(282), U256::from(13))]);
     }

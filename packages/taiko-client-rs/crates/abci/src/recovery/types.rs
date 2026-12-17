@@ -1,4 +1,4 @@
-//! Versioned recovery evidence and its authenticated fixed origin.
+//! Versioned recovery evidence and its authenticated fixed start.
 
 use crate::{AccountWitness, EngineError, GenesisWitness, L1Error, RawL1Header};
 use alloy_consensus::Header;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub const RECOVERY_WITNESS_VERSION: u64 = 3;
 
 /// Complete recovery evidence; headers require independent own-L1 canonicality/finality.
-/// It proves only the origin's `fallbackKeysHash`, not the key list.
+/// It proves only the generation record's `fallbackKeysHash`, not the key list.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct RecoveryWitness {
     /// Encoding version; only [`RECOVERY_WITNESS_VERSION`] is supported.
@@ -36,7 +36,7 @@ pub struct RecoveryWitness {
 /// Verified fixed generation boundary, distinct from the latest checkpoint observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecoveryOrigin {
+pub struct RecoveryStart {
     /// Requested deployment generation.
     pub generation: u64,
     /// Global L2 height c, the retained checkpoint, at any height a landing ended.
@@ -51,9 +51,9 @@ pub struct RecoveryOrigin {
     pub state_root: B256,
     /// Retained old-generation Comet boundary hash, zero only at c = 0.
     pub comet_hash: B256,
-    /// The origin record's `fallbackKeysHash`, whose list signs c + 1 and c + 2. Never zero.
+    /// The generation record's `fallbackKeysHash`, whose list signs c + 1 and c + 2. Never zero.
     pub fallback_keys_hash: B256,
-    /// The generation's maximum anchor age in seconds, from the origin record.
+    /// The generation's maximum anchor age in seconds, from the generation record.
     pub max_anchor_age: u64,
 }
 
@@ -66,10 +66,10 @@ pub enum RecoveryError {
     /// The own EL does not hold the landing's settled block at c (RECOV-8.1-7). Unavailable
     /// input, never a contradiction.
     #[error(
-        "recovery input unavailable: the execution engine does not serve the settled block {el_hash} at recovery origin {height}"
+        "recovery input unavailable: the execution engine does not serve the settled block {el_hash} at recovery start {height}"
     )]
-    OriginNotHeld {
-        /// The recovery origin c.
+    StartNotHeld {
+        /// The recovery start c.
         height: u64,
         /// The retained landing's EL hash at c, authenticated on own finalized L1.
         el_hash: B256,

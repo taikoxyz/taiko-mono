@@ -770,17 +770,17 @@ fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
     next
 }
 
-/// The fallback key lists `next` keeps: the anchor-proven list and the recovery origin's, which
+/// The fallback key lists `next` keeps: the anchor-proven list and the recovery start's, which
 /// a restart requires. Node-local caches, outside the app hash.
 fn kept_fallback_keys(
     next: &AppState,
     anchored: Option<FallbackKeys>,
 ) -> BTreeMap<B256, FallbackKeys> {
-    let origin = next.recovery.as_ref().map(|origin| origin.fallback_keys_hash);
+    let generation_keys_hash = next.recovery.as_ref().map(|recovery| recovery.fallback_keys_hash);
     let mut kept: BTreeMap<_, _> = next
         .fallback_keys
         .iter()
-        .filter(|&(hash, _)| Some(*hash) == origin)
+        .filter(|&(hash, _)| Some(*hash) == generation_keys_hash)
         .map(|(hash, keys)| (*hash, keys.clone()))
         .collect();
     if let Some(keys) = anchored {

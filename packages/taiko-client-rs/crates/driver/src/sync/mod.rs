@@ -64,7 +64,7 @@ use tracing::{info, instrument};
 
 use crate::{
     config::DriverConfig,
-    driver::UnzenOrigin,
+    driver::UnzenEnd,
     error::DriverError,
     sync::{
         beacon::BeaconSyncer, checkpoint_resume_head::CheckpointResumeHead, event::EventSyncer,
@@ -129,13 +129,13 @@ impl SyncPipeline {
         self.event.clone()
     }
 
-    /// Finish checkpoint catch-up and serial Unzen derivation, then return the closed origin.
+    /// Finish checkpoint catch-up and serial Unzen derivation, then return the last Unzen block.
     /// No event task is spawned: returning awaits the sole proposal writer to finish.
     pub async fn run_until_etna(
         self,
         fork_timestamp: u64,
         receipt_path: &Path,
-    ) -> Result<UnzenOrigin, DriverError> {
+    ) -> Result<UnzenEnd, DriverError> {
         self.beacon.run().await?;
         self.event.run_until_etna(fork_timestamp, receipt_path).await.map_err(Into::into)
     }

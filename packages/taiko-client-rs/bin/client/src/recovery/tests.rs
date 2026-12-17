@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-/// The fixture's `L1_0`, where Inbox initialization stored the origin fallback key list.
+/// The fixture's `L1_0`, where Inbox initialization stored the generation key list.
 const L1_0: u64 = 64;
 /// The fixture's R, 21 log queries of 10,000 blocks above block 0.
 const R: u64 = 200_000;
@@ -38,7 +38,7 @@ struct Fixture {
     params: Deployment,
     witness: Bytes,
     blocks: Vec<Block>,
-    /// The origin record's list, returned by `getFallbackKeys()`.
+    /// The generation record's list, returned by `getFallbackKeys()`.
     fallback_keys: abci::fallback::FallbackKeys,
 }
 #[derive(Deserialize)]
@@ -203,7 +203,7 @@ impl Engine for ReadEngine {
         panic!("no forkchoice during prepare")
     }
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        panic!("prepare reads only the exact origin state, never the EL's finalized tag")
+        panic!("prepare reads only the exact start state, never the EL's finalized tag")
     }
     async fn historical_state_available(&self, h: B256) -> Result<bool, EngineError> {
         assert!(self.headers.iter().any(|p| p.hash_slow() == h));
@@ -274,32 +274,35 @@ impl Inputs {
 }
 
 #[tokio::test]
-async fn prepare_authenticates_fixed_origin_and_genesis() {
+async fn prepare_authenticates_fixed_start_and_genesis() {
     // RECOV-8.2-4, RECOV-8.4-2/7/9, START-10-15
     let source = Source::new();
     let params = source.params();
     let engine = ReadEngine::new(&source);
     let plan = prepare(&params, 1, source.clone(), &engine).await.unwrap();
-    assert_eq!((plan.origin.generation, plan.origin.height, plan.origin.l1_number), (1, 6, R));
+    assert_eq!(
+        (plan.recovery.generation, plan.recovery.height, plan.recovery.l1_number),
+        (1, 6, R)
+    );
     let doc: abci::GenesisDoc = serde_json::from_slice(&plan.genesis).unwrap();
     assert_eq!(doc.chain_id, abci::rules::chain_id_for(&params, 1).unwrap());
     assert_eq!(doc.chain_id.len(), 48);
     assert_eq!(doc.initial_height, "7"); // c + 1
-    // appHash(c) over the origin keys' genesis validator state, each at power 1.
+    // appHash(c) over the generation keys' genesis validator state, each at power 1.
     let keys = &source.fixture.fallback_keys;
-    assert_eq!(keys.hash(), plan.origin.fallback_keys_hash);
+    assert_eq!(keys.hash(), plan.recovery.fallback_keys_hash);
     let val_state =
-        abci::valstate::ValState::genesis(plan.origin.height, &keys.validator_set()).unwrap();
+        abci::valstate::ValState::genesis(plan.recovery.height, &keys.validator_set()).unwrap();
     assert_eq!(
         doc.app_hash,
         alloy_primitives::hex::encode_upper(abci::valstate::app_hash(
-            plan.origin.el_hash,
+            plan.recovery.el_hash,
             val_state.hash()
         ))
     );
     assert_eq!(
         doc.genesis_time,
-        tendermint::Time::from_unix_timestamp(plan.origin.l1_timestamp as i64, 0)
+        tendermint::Time::from_unix_timestamp(plan.recovery.l1_timestamp as i64, 0)
             .unwrap()
             .to_rfc3339()
     );
@@ -307,7 +310,7 @@ async fn prepare_authenticates_fixed_origin_and_genesis() {
         doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
     assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
     assert!(
-        engine.calls.lock().unwrap().contains(&format!("state:{}", plan.origin.el_hash)),
+        engine.calls.lock().unwrap().contains(&format!("state:{}", plan.recovery.el_hash)),
         "prepare requires usable EL state at c"
     );
     let dir = tempfile::tempdir().unwrap();
@@ -360,12 +363,12 @@ async fn prepare_later_checkpoint_keeps_fixed_genesis() {
     source.finalized.lock().unwrap().extend(std::iter::repeat_n(R + 20, 20));
     let later = prepare(&source.params(), 1, source.clone(), &engine).await.unwrap();
     assert_eq!(first.genesis, later.genesis);
-    assert_eq!(first.origin, later.origin);
+    assert_eq!(first.recovery, later.recovery);
     assert_ne!(first.witness, later.witness, "the latest observation is still recorded");
 }
 
 #[tokio::test]
-async fn prepare_requires_el_state_at_origin() {
+async fn prepare_requires_el_state_at_start() {
     // SYNC-9-16, RECOV-8.4-8
     let source = Source::new();
     let mut engine = ReadEngine::new(&source);
@@ -397,7 +400,7 @@ async fn prepare_reports_an_el_without_the_settled_block_at_c_as_missing() {
         assert!(
             matches!(
                 error,
-                RecoveryCommandError::OriginNotHeld { height: 6, el_hash } if el_hash == settled
+                RecoveryCommandError::StartNotHeld { height: 6, el_hash } if el_hash == settled
             ),
             "{error:?}"
         );
@@ -414,7 +417,7 @@ async fn prepare_reports_an_el_without_the_settled_block_at_c_as_missing() {
 
 /// 20 log queries of 7 s each: no deadline bounds the scan as a whole.
 #[tokio::test(start_paused = true)]
-async fn prepare_obtains_an_old_origin_list_from_logs_far_below_r() {
+async fn prepare_obtains_an_old_generation_key_list_from_logs_far_below_r() {
     let source =
         Arc::new(Source { pruned: true, log_delay: Duration::from_secs(7), ..Source::serving() });
     let engine = ReadEngine::new(&source);
@@ -426,7 +429,7 @@ async fn prepare_obtains_an_old_origin_list_from_logs_far_below_r() {
     assert_eq!(ranges[0], (R - 9_999, R));
     assert_eq!(ranges.last(), Some(&(1, 10_000)));
     let keys = &source.fixture.fallback_keys;
-    assert_eq!(plan.origin.fallback_keys_hash, keys.hash());
+    assert_eq!(plan.recovery.fallback_keys_hash, keys.hash());
     let doc: abci::GenesisDoc = serde_json::from_slice(&plan.genesis).unwrap();
     let validators: Vec<_> =
         doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
@@ -676,7 +679,7 @@ async fn status_is_offline_and_reports_install_state() {
     let x = inputs(VALIDATOR_TEMPLATE);
     let s = status(&plan, None, None).unwrap();
     assert_eq!(
-        (s.generation, s.origin_height, s.recovery_l1_block, s.observed_checkpoint_height),
+        (s.generation, s.start_height, s.recovery_l1_block, s.observed_checkpoint_height),
         (1, 6, R, 12)
     );
     assert_eq!(s.genesis_hash, keccak256(&plan.genesis));
@@ -695,14 +698,14 @@ async fn status_is_offline_and_reports_install_state() {
 }
 
 #[tokio::test]
-async fn status_lists_origin_keys_and_marks_the_local_key() {
+async fn status_lists_generation_keys_and_marks_the_local_key() {
     let source = Source::new();
     let plan = fixture_plan(&source).await;
     let keys = source.fixture.fallback_keys.keys().to_vec();
     let s = status(&plan, None, None).unwrap();
-    assert_eq!(s.fallback_keys_hash, plan.origin.fallback_keys_hash);
+    assert_eq!(s.fallback_keys_hash, plan.recovery.fallback_keys_hash);
     assert_eq!(s.fallback_keys_hash, source.fixture.fallback_keys.hash());
-    assert_eq!(s.origin_keys, keys);
+    assert_eq!(s.generation_keys, keys);
     let witness: RecoveryWitness = alloy_rlp::decode_exact(&plan.witness).unwrap();
     let slot = abci::l1::layout::inbox::slot(abci::l1::layout::inbox::MIN_TOTAL_STAKE);
     let at_r = witness.recovery_inbox.storage.iter().find(|word| word.slot == slot).unwrap();
@@ -710,10 +713,13 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     assert_eq!(at_r.value, U256::MAX);
     assert!(s.to_string().contains("minTotalStake at R: 2^256-1"), "{s}");
     assert_eq!(s.max_anchor_age, 5_400);
-    assert!(s.to_string().contains("Origin record: maxAnchorAge 5400 s"), "{s}");
-    assert_eq!(s.local_key_is_origin_key, None);
+    assert!(s.to_string().contains("Generation record: maxAnchorAge 5400 s"), "{s}");
+    assert_eq!(s.local_key_is_generation_key, None);
     for key in &keys {
-        assert_eq!(status(&plan, None, Some(*key)).unwrap().local_key_is_origin_key, Some(true));
+        assert_eq!(
+            status(&plan, None, Some(*key)).unwrap().local_key_is_generation_key,
+            Some(true)
+        );
     }
     // The secp256k1 generator, whose private key is 1, is not in the fixture's list.
     let other = abci::key::ConsensusKey::from_slice(&alloy_primitives::hex!(
@@ -721,15 +727,15 @@ async fn status_lists_origin_keys_and_marks_the_local_key() {
     ))
     .unwrap();
     assert!(!keys.contains(&other));
-    assert_eq!(status(&plan, None, Some(other)).unwrap().local_key_is_origin_key, Some(false));
+    assert_eq!(status(&plan, None, Some(other)).unwrap().local_key_is_generation_key, Some(false));
     let text = status(&plan, None, Some(keys[1])).unwrap().to_string();
     assert!(text.contains(&s.fallback_keys_hash.to_string()), "{text}");
     for key in &keys {
         assert!(text.lines().any(|line| line.trim() == key.to_string()), "{text}");
     }
-    assert!(text.contains("local key is an origin key"), "{text}");
+    assert!(text.contains("local key is a generation key"), "{text}");
     let text = status(&plan, None, Some(other)).unwrap().to_string();
-    assert!(text.contains("local key is not an origin key"), "{text}");
+    assert!(text.contains("local key is not a generation key"), "{text}");
     assert!(s.to_string().contains("local key unchecked"));
 }
 

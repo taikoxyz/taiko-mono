@@ -33,12 +33,12 @@ pub mod inbox {
     /// candidate usable.
     pub const MIN_TOTAL_STAKE: u64 = 279;
     /// `maxAnchorAge` in seconds (low 48 bits).
-    /// Never read by the node: blocks use the copy in their generation's origin record.
+    /// Never read by the node: blocks use the copy in their generation's record.
     pub const MAX_ANCHOR_AGE: u64 = 282;
     /// Checkpoint landing records, keyed by endpoint height (STOR-B-9).
     pub const LANDINGS: u64 = 285;
-    /// Immutable generation origin records, keyed by generation.
-    pub const ORIGINS: u64 = 290;
+    /// Immutable generation records, keyed by generation.
+    pub const GENERATIONS: u64 = 290;
     /// The rules schedule (STOR-B-15a); see [`RulesSchedule`].
     pub const RULES_SCHEDULE: u64 = 293;
 
@@ -130,19 +130,19 @@ pub mod inbox {
         }
     }
 
-    /// The five words of `generation`'s origin record at slot 290.
-    pub fn origin_slots(generation: u64) -> [B256; 5] {
-        mapping_words(ORIGINS, generation)
+    /// The five words of `generation`'s record at slot 290.
+    pub fn generation_slots(generation: u64) -> [B256; 5] {
+        mapping_words(GENERATIONS, generation)
     }
 
-    /// Decodes the words at [`origin_slots`], or `None` when one sets a reserved bit. A missing
+    /// Decodes the words at [`generation_slots`], or `None` when one sets a reserved bit. A missing
     /// record decodes as zero; rejecting it is the reader's job.
-    pub fn decode_origin_record(
+    pub fn decode_generation_record(
         [height, number, timestamp, fallback_keys_hash, max_anchor_age]: [U256; 5],
-    ) -> Option<etna_core::types::OriginRecord> {
+    ) -> Option<etna_core::types::GenerationRecord> {
         let limit = U256::from(1u64 << 48);
         (height < limit && number < limit && timestamp < limit && max_anchor_age < limit).then(
-            || etna_core::types::OriginRecord {
+            || etna_core::types::GenerationRecord {
                 start_height: height.to::<u64>(),
                 l1_number: number.to::<u64>(),
                 l1_timestamp: timestamp.to::<u64>(),
@@ -159,12 +159,12 @@ pub mod inbox {
         genesis_slots().into_iter().filter(|word| *word != generation).collect()
     }
 
-    /// Exact slot order for a recovery observation: deployment, anchor, origin record and the
+    /// Exact slot order for a recovery observation: deployment, anchor, generation record and the
     /// landing at `height`.
     pub fn recovery_slots(generation: u64, height: u64) -> Vec<B256> {
         let mut slots = deployment_slots();
         slots.extend(anchor_slots());
-        slots.extend(origin_slots(generation));
+        slots.extend(generation_slots(generation));
         slots.extend(landing_record_slots(height));
         slots
     }
@@ -192,7 +192,7 @@ pub mod inbox {
     }
 
     /// The genesis witness's slots, in this order. Slots 278, 279 and 282 are absent: they
-    /// change after initialization. The origin record fixes 278 and 282 for generation 0, and
+    /// change after initialization. The generation record fixes 278 and 282 for generation 0, and
     /// anchors prove 279.
     pub fn genesis_slots() -> Vec<B256> {
         let mut slots = [
@@ -205,7 +205,7 @@ pub mod inbox {
         ]
         .map(slot)
         .to_vec();
-        slots.extend(origin_slots(0));
+        slots.extend(generation_slots(0));
         slots
     }
 }
@@ -274,7 +274,7 @@ mod tests {
                 "min_total_stake" => inbox::MIN_TOTAL_STAKE,
                 "max_anchor_age" => inbox::MAX_ANCHOR_AGE,
                 "landings" => inbox::LANDINGS,
-                "generations" => inbox::ORIGINS,
+                "generations" => inbox::GENERATIONS,
                 // Governance authorization state is deliberately absent from node witnesses.
                 "recovery_nonce" => 292,
                 "rules_schedule" => inbox::RULES_SCHEDULE,
@@ -291,12 +291,12 @@ mod tests {
             let reserved = inbox::slot(reserved);
             assert!(!inbox::recovery_slots(1, 6).contains(&reserved), "{reserved}");
         }
-        let origin_slots: fn(u64) -> Vec<B256> =
-            |generation| inbox::origin_slots(generation).into();
+        let generation_slots: fn(u64) -> Vec<B256> =
+            |generation| inbox::generation_slots(generation).into();
         let landing_slots: fn(u64) -> Vec<B256> =
             |height| inbox::landing_record_slots(height).into();
         for (table, key, slots_fn) in [
-            ("generation_slots", "generation", origin_slots),
+            ("generation_slots", "generation", generation_slots),
             ("landing_slots", "height", landing_slots),
         ] {
             for case in vectors::at(&format!("/layout/inbox/{table}")).as_array().unwrap() {
@@ -313,47 +313,53 @@ mod tests {
     }
 
     #[test]
-    fn origin_record_is_five_consecutive_words() {
+    fn generation_record_is_five_consecutive_words() {
         for index in 0..vectors::len_at("/layout/inbox/generation_slots") {
             let path = format!("/layout/inbox/generation_slots/{index}");
             let generation = vectors::u64_at(&format!("{path}/generation"));
             let base = U256::from_be_bytes(vectors::b256_at(&format!("{path}/slots/0")).0);
             let expected = [0u64, 1, 2, 3, 4].map(|i| B256::from(base + U256::from(i)));
-            assert_eq!(inbox::origin_slots(generation), expected, "generation {generation}");
+            assert_eq!(inbox::generation_slots(generation), expected, "generation {generation}");
             assert_eq!(vectors::b256s_at(&format!("{path}/slots")), expected);
         }
     }
 
     #[test]
-    fn origin_record_decodes_four_uint48_words_and_a_whole_hash() {
+    fn generation_record_decodes_four_uint48_words_and_a_whole_hash() {
         for index in 0..vectors::len_at("/generation_words") {
             let field = |name: &str| vectors::u64_at(&format!("/generation_words/{index}/{name}"));
             let hash = vectors::b256_at(&format!("/generation_words/{index}/fallback_keys_hash"));
             let words = ["start_height", "l1_block_number", "l1_timestamp"].map(field);
             let max_anchor_age = field("max_anchor_age");
             assert_eq!(
-                inbox::decode_origin_record([
+                inbox::decode_generation_record([
                     U256::from(words[0]),
                     U256::from(words[1]),
                     U256::from(words[2]),
                     U256::from_be_bytes(hash.0),
                     U256::from(max_anchor_age),
                 ]),
-                Some(etna_core::types::OriginRecord {
+                Some(etna_core::types::GenerationRecord {
                     start_height: words[0],
                     l1_number: words[1],
                     l1_timestamp: words[2],
                     fallback_keys_hash: hash,
                     max_anchor_age,
                 }),
-                "origin words {index}"
+                "generation words {index}"
             );
         }
         let max48 = U256::from((1u64 << 48) - 1);
         let hash = U256::MAX;
         assert_eq!(
-            inbox::decode_origin_record([max48, U256::from(9), U256::from(10), hash, U256::ZERO]),
-            Some(etna_core::types::OriginRecord {
+            inbox::decode_generation_record([
+                max48,
+                U256::from(9),
+                U256::from(10),
+                hash,
+                U256::ZERO
+            ]),
+            Some(etna_core::types::GenerationRecord {
                 start_height: (1 << 48) - 1,
                 l1_number: 9,
                 l1_timestamp: 10,
@@ -364,7 +370,7 @@ mod tests {
         for index in [0, 1, 2, 4] {
             let mut words = [U256::from(1); 5];
             words[index] = U256::from(1) << 48;
-            assert_eq!(inbox::decode_origin_record(words), None, "word {index}");
+            assert_eq!(inbox::decode_generation_record(words), None, "word {index}");
         }
     }
     #[test]
@@ -379,7 +385,7 @@ mod tests {
         ]
         .map(|name| inbox::slot(vectors::u64_at(&format!("/layout/inbox/slots/{name}"))))
         .to_vec();
-        expected.extend(inbox::origin_slots(0));
+        expected.extend(inbox::generation_slots(0));
         assert_eq!(inbox::genesis_slots(), expected);
         for slot in [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE, inbox::MAX_ANCHOR_AGE] {
             assert!(!inbox::genesis_slots().contains(&inbox::slot(slot)), "{slot}");
@@ -399,12 +405,12 @@ mod tests {
             assert!(inbox::recovery_slots(2, 6).contains(&inbox::slot(mutable)), "{mutable}");
         }
         assert!(deployment.iter().all(|word| inbox::genesis_slots().contains(word)));
-        assert!(deployment.contains(&inbox::origin_slots(0)[3]));
-        assert!(deployment.contains(&inbox::origin_slots(0)[4]));
+        assert!(deployment.contains(&inbox::generation_slots(0)[3]));
+        assert!(deployment.contains(&inbox::generation_slots(0)[4]));
         assert!(!inbox::recovery_slots(2, 6).contains(&inbox::slot(inbox::MAX_ANCHOR_AGE)));
         let mut expected = deployment;
         expected.extend(inbox::anchor_slots());
-        expected.extend(inbox::origin_slots(2));
+        expected.extend(inbox::generation_slots(2));
         expected.extend(inbox::landing_record_slots(6));
         assert_eq!(inbox::recovery_slots(2, 6), expected);
     }
