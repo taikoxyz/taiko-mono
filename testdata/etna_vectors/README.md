@@ -144,7 +144,8 @@ python3 -I testdata/etna_vectors/generate.py
 `generate.py` holds the inputs, the packing table and the storage slot numbers, written from the
 specification. Every ABI encoding, hash and storage slot is computed by `cast`, independently of
 the contracts and of the node. Every literal in the specification's examples must reproduce, or
-generation stops. One Go module, in its own directory and never imported by the root module, is
+generation stops; the validator-set arithmetic examples are the exception, since only the node
+computes them. One Go module, in its own directory and never imported by the root module, is
 run with `go run` (a `GOFLAGS` in the environment, such as `-p=2`, is kept):
 
 - `votegen/` signs every vote with stock CometBFT v0.40.1 (`types.VoteSignBytes` and the
