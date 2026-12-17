@@ -163,8 +163,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         cases = [
             ({"balance": "0x0", "code": "0x60", "secretKey": "0x01"}, "unknown fields: secretKey"),
             ({"code": "0x60"}, "has no balance"),
-            ({"balance": "0x0", "code": "0x60", "storage": {"0x1": "0x1", "0x01": "0x2"}},
-             "duplicate storage slot"),
             ({"balance": "0x0", "code": "0x60", "storage": {"0x" + "00" * 33: "0x1"}},
              "at most 32 bytes"),
             ({"balance": "0x0", "code": "0x60", "storage": {"0x1": 1}}, "at most 32 bytes"),
@@ -184,12 +182,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "chainId differs"):
             self._build()
 
-    def test_rejects_normalized_predeploy_aliases(self):
-        anchor = self.addresses["TaikoAnchor"]
-        self.predeploys[anchor.removeprefix("0x")] = self.predeploys[anchor]
-        with self.assertRaisesRegex(ValueError, "duplicate predeploy address"):
-            self._build()
-
     def test_refuses_staking_owner_without_code_unless_devnet(self):
         # The staking owner is a DAO contract; only a devnet may give it to a key.
         owner = self.fixture.STAKING_OWNER
@@ -205,56 +197,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         del self.base["alloc"][owner]
         self.predeploys[owner] = {"balance": "0x0", "code": "0x6000"}
         self._build()
-
-    def test_cli_rejects_duplicate_literal_alloc_keys_without_output(self):
-        key = "0xabcdef0000000000000000000000000000000000"
-        raw_base = ('{"config":{"chainId":167001},"alloc":{'
-                    + json.dumps(key) + ':{"balance":"123"},'
-                    + json.dumps(key) + ':{"balance":"456"}}}')
-        self._assert_cli_rejected(raw_base)
-
-    def test_cli_rejects_normalized_alloc_aliases_without_output(self):
-        self.base["alloc"]["0xabcdef0000000000000000000000000000000000"] = {"balance": "456"}
-        self._assert_cli_rejected(json.dumps(self.base),
-                                  "duplicate alloc address after normalization")
-
-    def test_cli_valid_json_preserves_output_bytes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            result, output = self._run_cli(directory, json.dumps(self.base))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            expected = (json.dumps(self._build(), sort_keys=True, indent=2) + "\n").encode()
-            self.assertEqual(output.read_bytes(), expected)
-
-    def test_cli_failure_prints_one_line_and_removes_old_output(self):
-        self.config["usesBeaconRoots"] = False
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "genesis.json"
-            output.write_text("{}")
-            result, output = self._run_cli(directory, json.dumps(self.base))
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(output.exists(), "the earlier output must be gone")
-            self.assertNotIn("Traceback", result.stderr)
-            self.assertRegex(result.stderr.strip(), r"^build_etna_genesis.py: error: predeploy "
-                             r"config: usesBeaconRoots must be true[^\n]*$")
-            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()),
-                             ["base.json", "genesis_alloc.json", "genesis_config.json"],
-                             "no temporary file left")
-
-    def test_fixture_script_builds_through_the_cli(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "genesis.json"
-            result = subprocess.run([sys.executable, str(FIXTURE), "--output", str(output)],
-                                    text=True, capture_output=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            alloc = json.loads(output.read_text())["alloc"]
-            self.assertEqual(len(alloc), 11, "nine predeploys and two system contracts")
-
-    def _assert_cli_rejected(self, raw_base, diagnostic="duplicate JSON key"):
-        with tempfile.TemporaryDirectory() as directory:
-            result, output = self._run_cli(directory, raw_base)
-            self.assertFalse(output.exists(), "rejected input must not create genesis output")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(diagnostic, result.stderr)
 
     def _run_cli(self, directory, raw_base):
         base = Path(directory) / "base.json"

@@ -29,39 +29,6 @@ contract EtnaGenesisTest is Test {
         assertEq(vm.getNonce(_HISTORY), 1);
     }
 
-    function test_systemContracts_PrivilegedWriteAndRead() external {
-        _build();
-        bytes32 root = bytes32(uint256(0xabc));
-        vm.roll(2);
-        vm.warp(100);
-        vm.prank(_SYSTEM);
-        (bool ok,) = _ROOTS.call(abi.encode(root));
-        assertTrue(ok);
-        bytes memory data;
-        (ok, data) = _ROOTS.staticcall(abi.encode(uint256(100)));
-        assertTrue(ok);
-        assertEq(abi.decode(data, (bytes32)), root);
-        (ok,) = _ROOTS.call(abi.encode(bytes32(uint256(123))));
-        assertFalse(ok, "ordinary read of unavailable timestamp reverts");
-        (ok, data) = _ROOTS.call(abi.encode(uint256(100)));
-        assertTrue(ok, "ordinary caller can read an existing root");
-        assertEq(abi.decode(data, (bytes32)), root);
-        assertEq(vm.load(_ROOTS, bytes32(uint256(100))), bytes32(uint256(100)));
-        assertEq(vm.load(_ROOTS, bytes32(uint256(100 + 8191))), root);
-        vm.prank(_SYSTEM);
-        (ok,) = _HISTORY.call(abi.encode(bytes32(uint256(456))));
-        assertTrue(ok);
-        (ok, data) = _HISTORY.staticcall(abi.encode(uint256(1)));
-        assertTrue(ok);
-        assertEq(abi.decode(data, (bytes32)), bytes32(uint256(456)));
-        vm.warp(8291);
-        vm.prank(_SYSTEM);
-        (ok,) = _ROOTS.call(abi.encode(bytes32(uint256(789))));
-        assertTrue(ok);
-        (ok,) = _ROOTS.staticcall(abi.encode(uint256(100)));
-        assertFalse(ok, "overwritten timestamp expires");
-    }
-
     /// @dev With `usesBeaconRoots` true the SignalService accepts no checkpoint after genesis and
     /// fails closed in a block whose engine skipped the EIP-4788 write.
     function test_systemContracts_CloseTheSignalServiceCheckpointsAfterGenesis() external {

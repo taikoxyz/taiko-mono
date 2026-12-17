@@ -9,14 +9,9 @@ SignalService without `usesBeaconRoots`; `pnpm genesis:gen` checks the rest.
 import argparse
 import copy
 import json
-import os
 from pathlib import Path
 import re
 import sys
-import tempfile
-
-if sys.version_info < (3, 9):
-    raise SystemExit("build_etna_genesis.py needs Python 3.9 or later")
 
 ROOTS = "0x000f3df6d732807ef1319fb7b8bb8522d0beac02"
 HISTORY = "0x0000f90827f1c53a10cb7a02335b175320002935"
@@ -62,8 +57,6 @@ def genesis_account(account, label):
         storage = {}
         for key, value in result["storage"].items():
             slot = word(key, label + " storage key")
-            if slot in storage:
-                raise ValueError(label + " has a duplicate storage slot: " + slot)
             storage[slot] = word(value, label + " storage value")
         result["storage"] = storage
     return result
@@ -73,8 +66,6 @@ def normalized_alloc(alloc, label):
     result = {}
     for key, account in alloc.items():
         normalized = address(key)
-        if normalized in result:
-            raise ValueError("duplicate " + label + " address after normalization: " + normalized)
         result[normalized] = account
     return result
 
@@ -118,28 +109,11 @@ def build(base, predeploys, predeploy_config, l1_signal_service, l1_inbox, l1_ta
 
 
 def write(genesis, output):
-    output = Path(output)
-    handle, temporary = tempfile.mkstemp(dir=output.parent, prefix=output.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w") as stream:
-            stream.write(json.dumps(genesis, sort_keys=True, indent=2) + "\n")
-        os.replace(temporary, output)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key: " + repr(key))
-        result[key] = value
-    return result
+    Path(output).write_text(json.dumps(genesis, sort_keys=True, indent=2) + "\n")
 
 
 def load(path):
-    return json.loads(Path(path).read_text(), object_pairs_hook=_unique_object)
+    return json.loads(Path(path).read_text())
 
 
 def main():

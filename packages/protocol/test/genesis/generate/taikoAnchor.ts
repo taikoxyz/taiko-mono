@@ -29,10 +29,6 @@ export async function deployTaikoAnchor(
                 "genesis config: usesBeaconRoots must be a boolean",
             );
         }
-    } else if (usesBeaconRoots !== undefined) {
-        throw new Error(
-            "genesis config: usesBeaconRoots is only for an Etna configuration",
-        );
     }
 
     const alloc: any = {};

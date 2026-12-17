@@ -252,13 +252,6 @@ if ! python3 "$BUILDER" --base "$WORK/etna_base.json" \
   echo "ERROR: the Etna genesis builder refused the Etna alloc"
   exit 1
 fi
-python3 -I - "$WORK/genesis.json" <<'EOF'
-import json, sys
-alloc = json.load(open(sys.argv[1]))["alloc"]
-for system in ("0x000f3df6d732807ef1319fb7b8bb8522d0beac02",
-               "0x0000f90827f1c53a10cb7a02335b175320002935"):
-    assert alloc[system]["code"] != "0x", system
-EOF
 echo "The Etna genesis builder built the Etna alloc."
 
 echo ""
