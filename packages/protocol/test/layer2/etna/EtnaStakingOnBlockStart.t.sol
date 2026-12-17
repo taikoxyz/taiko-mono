@@ -115,7 +115,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     // ---------------------------------------------------------------
 
     /// @dev The count stays at 10 after the penalty, and all penalties of a call reach slashSink in
-    /// one transfer (vector 8 20.i).
+    /// one transfer.
     function test_onBlockStart_PenalizesAtMissLimitWithCeil() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 10;
@@ -232,7 +232,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_word(1), 3 * _M, "the total holds B and C");
     }
 
-    /// @dev Vector 8 20.h: 1.9m to 1.71m keeps power 1, so H's records equal H - 1's.
+    /// @dev 1.9m to 1.71m keeps power 1, so H's records equal H - 1's.
     function test_onBlockStart_PenaltyThatKeepsThePowerKeepsTheRecords() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.missLimit = 1;
@@ -660,10 +660,9 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Miss counts after a recovery whose first call fails (RECOV-8-59)
+    // Miss counts after a recovery whose first call fails
     // ---------------------------------------------------------------
 
-    /// @dev Vectors 8 59.e and 59.g.
     function test_onBlockStart_SetBitAfterAFailedCallContinuesTheCount() external {
         uint256 b = _failFirstCallOfNewGenerationAtCountThree();
         _blockStart(2, 1 << 1);
@@ -672,14 +671,12 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(staking.lastGeneration(), 2, "the new generation");
     }
 
-    /// @dev Vectors 8 59.e and 59.f.
     function test_onBlockStart_ClearBitAfterAFailedCallResetsTheCount() external {
         _failFirstCallOfNewGenerationAtCountThree();
         _blockStart(2, 0);
         assertEq(staking.missCount(1), 0, "a clear bit resets the count");
     }
 
-    /// @dev Vectors 8 59.e and 59.i (STAKE-4.1-13b).
     function test_onBlockStart_SeatRetakenAfterAFailedCallStartsAtZero() external {
         uint256 b = _failFirstCallOfNewGenerationAtCountThree();
         _requestExit(b);
@@ -696,8 +693,8 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Vector 8 59.e: seat 1 reaches count 3, then the new generation's first call (bitmap
-    /// 0, no LastCommit) runs out of gas and changes nothing (CONS-3.2-13).
+    /// @dev Seat 1 reaches count 3, then the new generation's first call (bitmap 0, no
+    /// LastCommit) runs out of gas and changes nothing.
     /// @return bondId_ The id of the bond in seat 1.
     function _failFirstCallOfNewGenerationAtCountThree() private returns (uint256 bondId_) {
         _register(_K1, Bob, _M);

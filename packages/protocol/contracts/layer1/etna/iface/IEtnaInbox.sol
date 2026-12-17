@@ -3,14 +3,14 @@ pragma solidity ^0.8.26;
 
 /// @title IEtnaInbox
 /// @notice The L1 Inbox of an Etna PoS chain.
-/// @dev Section numbers refer to the Etna specification; slots to its appendix B.
+/// @dev Slot numbers are the storage slots that hold each value.
 /// @custom:security-contact security@taiko.xyz
 interface IEtnaInbox {
     // ---------------------------------------------------------------
     // Structs
     // ---------------------------------------------------------------
 
-    /// @notice The immutable parameters of an Inbox implementation (spec 11).
+    /// @notice The immutable parameters of an Inbox implementation.
     struct Config {
         address proofVerifier;
         address signalService;
@@ -28,7 +28,7 @@ interface IEtnaInbox {
         uint64 unsettledLimit;
     }
 
-    /// @notice A DAO fallback key (spec 4.3): a SEC1 compressed secp256k1 key `ckPrefix ‖ ckX`.
+    /// @notice A DAO fallback key: a SEC1 compressed secp256k1 key `ckPrefix ‖ ckX`.
     struct FallbackKey {
         /// @notice 0x02 for an even Y, 0x03 for an odd Y.
         uint8 ckPrefix;
@@ -36,7 +36,7 @@ interface IEtnaInbox {
         bytes32 ckX;
     }
 
-    /// @notice The inputs of `init` (spec 10 step 5).
+    /// @notice The inputs of `init`.
     struct InitParams {
         /// @notice Non-zero on a new network; zero on a switching network.
         bytes32 genesisBlockHash;
@@ -48,7 +48,7 @@ interface IEtnaInbox {
         uint256 maxAnchorAge;
     }
 
-    /// @notice The public inputs of `land` (spec 6.1).
+    /// @notice The public inputs of `land`.
     struct LandInput {
         /// @notice `p`: the proof origin, a retained checkpoint at or below `c`.
         uint256 parentHeight;
@@ -79,7 +79,7 @@ interface IEtnaInbox {
         bytes32 startStateRoot;
     }
 
-    /// @notice The rules schedule (slot 293, spec 10.1); zero at initialization.
+    /// @notice The rules schedule (slot 293); zero at initialization.
     struct RulesSchedule {
         /// @notice The ruleset of blocks before `rulesTime`.
         uint48 activeRules;
@@ -102,16 +102,16 @@ interface IEtnaInbox {
         bytes32 cometHash;
     }
 
-    /// @notice The per-generation origin record (slot 290; spec 8.4). Written once.
+    /// @notice The per-generation origin record (slot 290). Written once.
     struct Origin {
         /// @notice The checkpoint height the generation starts from.
         uint256 startHeight;
         /// @notice `R` for a recovery generation, `L1_0` for generation 0.
         uint256 l1BlockNumber;
         uint256 l1Timestamp;
-        /// @notice Slot 278 when the record was written.
+        /// @notice The fallback key hash when the record was written.
         bytes32 fallbackKeysHash;
-        /// @notice Slot 282 when the record was written.
+        /// @notice The Inbox's `maxAnchorAge` when the record was written.
         uint48 maxAnchorAge;
     }
 
@@ -163,7 +163,7 @@ interface IEtnaInbox {
     /// @param newNonce The new nonce, oldNonce + 1.
     event RecoveryNonceInvalidated(uint256 oldNonce, uint256 newNonce);
 
-    /// @notice Emitted when governance recovery starts a new generation (spec 8).
+    /// @notice Emitted when governance recovery starts a new generation.
     /// @param newGeneration The new recovery generation.
     /// @param checkpointHeight `c`, the checkpoint the generation starts from.
     /// @param l1BlockNumber The number of the execution block `R`.
@@ -181,23 +181,23 @@ interface IEtnaInbox {
     // External Functions
     // ---------------------------------------------------------------
 
-    /// @notice Initializes the Inbox (spec 10 step 5).
+    /// @notice Initializes the Inbox.
     /// @dev Only the owner, by upgrading from the bootstrap implementation. On a new network it
     /// also performs the start write with S = 0; on a switching network `setOrigin` does.
     /// @param _params The initialization inputs.
     function init(InitParams calldata _params) external;
 
-    /// @notice Writes the Etna start S on a switching network (spec 10 step 5).
+    /// @notice Writes the Etna start S on a switching network.
     /// @dev Only `originMultisig()`. L1 does not check S against the Unzen finalized tip; nodes and
     /// guests reject a mismatch. Reverts on a new network.
     /// @param _s The Etna start S, the last Unzen block.
     function setOrigin(uint48 _s) external;
 
-    /// @notice Lands a proven batch: settles `(c, h]` with a proof covering `(p, h]` (spec 6.1).
+    /// @notice Lands a proven batch: settles `(c, h]` with a proof covering `(p, h]`.
     /// @dev Permissionless. `c` is read at execution.
     /// @param _input The batch's public inputs.
     /// @param _leaves The cut leaves of the heights p + 1, ..., h - 1, in height order.
-    /// @param _proof The two sub-proofs (spec 6.2).
+    /// @param _proof The two sub-proofs, both over the same landing statement.
     function land(
         LandInput calldata _input,
         bytes32[] calldata _leaves,
@@ -205,7 +205,7 @@ interface IEtnaInbox {
     )
         external;
 
-    /// @notice Starts a new recovery generation at the current checkpoint `c` (spec 8).
+    /// @notice Starts a new recovery generation at the current checkpoint `c`.
     /// @dev Only the owner.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _expectedC The checkpoint height the call was authorized for.
@@ -221,7 +221,7 @@ interface IEtnaInbox {
     )
         external;
 
-    /// @notice Schedules the next ruleset (spec 10.1).
+    /// @notice Schedules the next ruleset.
     /// @dev Owner only. An equal `_rules` reschedules the pending ruleset; `_time` = 2^48 - 1
     /// cancels it.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
@@ -234,25 +234,25 @@ interface IEtnaInbox {
     )
         external;
 
-    /// @notice Schedules, moves or cancels the planned stop (spec 10.1).
+    /// @notice Schedules, moves or cancels the planned stop.
     /// @dev Owner only.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _time The stop time, or 0 for no stop.
     function scheduleStop(uint48 _expectedGeneration, uint48 _time) external;
 
-    /// @notice Replaces the DAO fallback key set (spec 4.3).
+    /// @notice Replaces the DAO fallback key set.
     /// @dev Owner only; applies at once. 1 to 128 keys, strictly ascending by `ckPrefix ‖ ckX`.
     /// @param _keys The new list.
     function setFallbackKeys(FallbackKey[] calldata _keys) external;
 
     /// @notice Sets `minTotalStake`, the total stake a staking candidate needs to sign instead of
-    /// the fallback key set (spec 4.3).
+    /// the fallback key set.
     /// @dev Owner only; applies at once. 2^256 - 1 makes no staking candidate usable.
     /// @param _value The new threshold in token base units.
     function setMinTotalStake(uint256 _value) external;
 
     /// @notice Invalidates all unexecuted recovery authorizations carrying the current nonce.
-    /// @dev Owner only. Rollback upgrades must preserve and increment the nonce (spec 8.3).
+    /// @dev Owner only. Rollback upgrades must preserve and increment the nonce.
     /// @param _expectedRecoveryNonce The nonce to invalidate.
     function invalidateRecoveryNonce(uint256 _expectedRecoveryNonce) external;
 
@@ -268,7 +268,7 @@ interface IEtnaInbox {
     /// @return The recovery generation.
     function recoveryGeneration() external view returns (uint48);
 
-    /// @notice Returns the config hash (slot 269, appendix A).
+    /// @notice Returns the config hash (slot 269).
     /// @return The config hash; zero before initialization.
     function configHash() external view returns (bytes32);
 

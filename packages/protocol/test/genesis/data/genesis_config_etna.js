@@ -9,7 +9,7 @@ const PREMINT_PER_SEED_ACCOUNT = "1000000000000000000000000";
 
 module.exports = Object.assign({}, base, {
   chainId: CHAIN_ID,
-  // Etna SPEC START-10-5; script/layer2/build_etna_genesis.py refuses false.
+  // Required on a new Etna network; script/layer2/build_etna_genesis.py refuses false.
   usesBeaconRoots: true,
   contractAddresses: Object.getOwnPropertyDescriptor(
     base,

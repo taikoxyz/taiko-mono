@@ -105,7 +105,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Appendix A, rebuilt
+    // Landing hashes, rebuilt
     // ---------------------------------------------------------------
 
     /// @dev Under the stored generation.

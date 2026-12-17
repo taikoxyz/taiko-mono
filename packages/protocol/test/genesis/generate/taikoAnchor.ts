@@ -20,9 +20,9 @@ export async function deployTaikoAnchor(
 
     // An Etna network's L2 SignalService is the `EtnaSignalService`, which stores only state roots,
     // and its `usesBeaconRoots` immutable must be set: false keeps checkpoints as its only root
-    // source, and a new Etna network needs true (Etna SPEC START-10-5). The immutable is a bool,
-    // patched as a 32-byte word 0 or 1, so anything but a boolean is refused. Any other network
-    // keeps the `SignalService`, which has no such flag.
+    // source, and a new Etna network needs true. The immutable is a bool, patched as a 32-byte
+    // word 0 or 1, so anything but a boolean is refused. Any other network keeps the
+    // `SignalService`, which has no such flag.
     if (config.etna !== undefined) {
         if (typeof usesBeaconRoots !== "boolean") {
             throw new Error(

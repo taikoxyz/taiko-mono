@@ -10,7 +10,7 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 
 /// @title EtnaInboxFallbackKeysTest
-/// @notice The Inbox's DAO fallback key set and `minTotalStake` (spec 4.3, appendix A and B).
+/// @notice The Inbox's DAO fallback key set and `minTotalStake`.
 /// @dev K_i is the compressed key of private key i; `setUp` stores [K1].
 contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     /// @dev keccak256("FallbackKeysUpdated(bytes32,(uint8,bytes32)[])").

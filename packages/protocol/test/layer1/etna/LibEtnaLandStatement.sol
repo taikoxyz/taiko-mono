@@ -4,7 +4,7 @@ pragma solidity ^0.8.26;
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 
 /// @title LibEtnaLandStatement
-/// @notice Rebuilds the appendix A landing hashes independently of `EtnaInbox`.
+/// @notice Rebuilds the landing hashes independently of `EtnaInbox`.
 /// @dev The caller supplies every stored or immutable value, from the Inbox's getters or a model.
 library LibEtnaLandStatement {
     /// @dev The L1 chain id is `block.chainid`.

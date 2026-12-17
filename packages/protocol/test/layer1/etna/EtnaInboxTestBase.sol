@@ -45,11 +45,11 @@ contract MockLandProofVerifier is IProofVerifier {
 }
 
 /// @title EtnaInboxTestBase
-/// @notice Deploys the Etna contracts in the owner-initialized order (spec 10 steps 1 and 5).
+/// @notice Deploys the Etna contracts in the owner-initialized order.
 /// @dev The test contract owns both proxies.
 abstract contract EtnaInboxTestBase is CommonTest {
     // ---------------------------------------------------------------
-    // Inbox storage slots (spec appendix B)
+    // Inbox storage slots
     // ---------------------------------------------------------------
 
     uint256 internal constant INITIALIZATION_STATUS_SLOT = 258;
@@ -85,7 +85,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     /// @dev `U`, the maximum number of unsettled L2 blocks.
     uint64 internal constant UNSETTLED_LIMIT = 151_200;
     uint64 internal constant MAX_BATCH_BLOCKS = 1000;
-    /// @dev PARAM-11-6.
+    /// @dev The largest batch whose landing calldata fits one transaction.
     uint64 internal constant MAX_BATCH_BLOCKS_CAP = 12_953;
     address internal constant REMOTE_SIGNAL_SERVICE = address(0xdead);
 

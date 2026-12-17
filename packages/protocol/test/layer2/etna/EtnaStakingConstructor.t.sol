@@ -189,7 +189,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(EtnaStaking(proxy).minStake(), 3 * MIN_STAKE, "stored");
     }
 
-    /// @dev minStake has no bound tied to TAIKO's supply (STAKE-4.1-14a, START-10-12, PARAM-11-7).
+    /// @dev minStake has no bound tied to TAIKO's supply.
     function test_init_AcceptsMinStakeOfAnySizeFromVpUnit() external {
         IEtnaStaking.Config memory cfg = _config();
         assertEq(_deploy(cfg, 1_000_000 ether).minStake(), 1_000_000 ether, "the reference");
@@ -201,7 +201,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         _assertInitRejects(cfg, cfg.vpUnit - 1, "one below vpUnit");
     }
 
-    /// @dev Vector 12.g: both bounds are inclusive.
+    /// @dev Both bounds are inclusive.
     function test_init_AcceptsVpUnitAndMinStakeBothAtTheBound() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.vpUnit = 867_361_738;

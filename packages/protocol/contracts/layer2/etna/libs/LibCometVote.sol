@@ -6,7 +6,7 @@ import { Base64 } from "solady/src/utils/Base64.sol";
 
 /// @title LibCometVote
 /// @notice The Etna CometBFT chain id and vote sign bytes, from which the staking contract checks
-/// double-sign evidence (spec 3.1, 4.1, appendix A).
+/// double-sign evidence.
 /// @dev A secp256k1eth vote signature is over keccak256 of the sign bytes, so `ecrecover`
 /// recovers the validator's key address on L2.
 /// @custom:security-contact security@taiko.xyz
@@ -27,7 +27,7 @@ library LibCometVote {
     // Internal functions
     // ---------------------------------------------------------------
 
-    /// @dev The chain domain (appendix A).
+    /// @dev The chain domain, which binds the chain id to the chains, the Inbox and the generation.
     /// @param _l1ChainId The L1 chain id.
     /// @param _l2ChainId The Etna L2 chain id.
     /// @param _inbox The Etna Inbox proxy.
@@ -46,7 +46,7 @@ library LibCometVote {
         return keccak256(abi.encode(DOMAIN_TAG, _l1ChainId, _l2ChainId, _inbox, _generation));
     }
 
-    /// @dev The CometBFT chain id of a chain domain: "etna-" ‖ unpadded base64url (appendix A).
+    /// @dev The CometBFT chain id of a chain domain: "etna-" ‖ unpadded base64url.
     /// @param _chainDomain The chain domain.
     /// @return The chain id.
     function chainId(bytes32 _chainDomain) internal pure returns (bytes memory) {
@@ -91,7 +91,7 @@ library LibCometVote {
     }
 
     /// @dev The CometBFT `VoteSignBytes` of a vote: the uvarint-length-prefixed protobuf
-    /// `CanonicalVote` (appendix A). A present all-zero hash is distinct from an empty one.
+    /// `CanonicalVote`. A present all-zero hash is distinct from an empty one.
     /// @param _vote The vote; its generation and signature are not encoded.
     /// @param _chainId The chain id the vote is signed under, as returned by `chainId`.
     /// @return The sign bytes.

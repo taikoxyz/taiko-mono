@@ -2,16 +2,16 @@
 pragma solidity ^0.8.26;
 
 /// @title IEtnaStaking
-/// @notice The L2 staking contract the Etna candidate validator set comes from (spec 4.1, 4.2).
-/// @dev Nodes and guests read the snapshot from ERC-7201 storage `taiko.etna.staking`
-/// (appendix B), not through this interface.
+/// @notice The L2 staking contract the Etna candidate validator set comes from.
+/// @dev Nodes and guests read the snapshot from ERC-7201 storage `taiko.etna.staking`, not
+/// through this interface.
 /// @custom:security-contact security@taiko.xyz
 interface IEtnaStaking {
     // ---------------------------------------------------------------
     // Structs
     // ---------------------------------------------------------------
 
-    /// @notice The immutable parameters of a staking implementation (spec 11).
+    /// @notice The immutable parameters of a staking implementation.
     struct Config {
         /// @notice The bridged TAIKO token on L2.
         address token;
@@ -42,7 +42,7 @@ interface IEtnaStaking {
         address registrar;
     }
 
-    /// @notice A CometBFT vote submitted as double-sign evidence (spec 4.1, appendix A).
+    /// @notice A CometBFT vote submitted as double-sign evidence.
     struct Vote {
         /// @notice 1 for prevote, 2 for precommit.
         uint8 voteType;
@@ -66,7 +66,7 @@ interface IEtnaStaking {
         bytes signature;
     }
 
-    /// @notice An occupied record of the candidate snapshot (appendix A).
+    /// @notice An occupied record of the candidate snapshot.
     struct SeatMember {
         /// @notice Below 128.
         uint8 seat;
@@ -161,7 +161,7 @@ interface IEtnaStaking {
         uint8 voteType
     );
 
-    /// @notice Emitted when the DAO deducts principal and forces an exit (spec 4.4).
+    /// @notice Emitted when the DAO deducts principal and forces an exit.
     /// @param bondId The bond id.
     /// @param incidentId The DAO's attribution identifier; not globally unique.
     /// @param balanceBefore The bond's effStake at execution.
@@ -184,7 +184,7 @@ interface IEtnaStaking {
     // ---------------------------------------------------------------
 
     /// @notice Registers a consensus key with a stake pulled from the caller, who becomes the bond
-    /// owner; the new bond takes the lowest empty seat (spec 4.1).
+    /// owner; the new bond takes the lowest empty seat.
     /// @dev With a nonzero `registrar`, only a key it allowed can register.
     /// @param _publicKey The 33-byte SEC1 compressed consensus key.
     /// @param _amount The stake, approved by the caller.
@@ -198,25 +198,25 @@ interface IEtnaStaking {
         external
         returns (uint256 bondId_);
 
-    /// @notice Adds stake to a bond's effStake at once (spec 4.1).
+    /// @notice Adds stake to a bond's effStake at once.
     /// @dev Only the bond owner, with no exit set. A seatless bond reaching minStake takes a seat;
     /// with a nonzero `registrar`, only if its key is allowed.
     /// @param _bondId The bond id.
     /// @param _amount The positive TAIKO base units approved to this contract.
     function topUp(uint256 _bondId, uint256 _amount) external;
 
-    /// @notice Sets a bond's exit at the current L2 block and releases its seat (spec 4.1).
+    /// @notice Sets a bond's exit at the current L2 block and releases its seat.
     /// @dev Only the bond owner, with no exit set.
     /// @param _bondId The bond id.
     function requestExit(uint256 _bondId) external;
 
-    /// @notice Withdraws a bond once the withdrawal delay has passed since its exit (spec 4.1).
+    /// @notice Withdraws a bond once the withdrawal delay has passed since its exit.
     /// @dev With a positive effStake only the owner may call it; with zero effStake anyone may.
     /// @param _bondId The bond id.
     /// @param _to The recipient of the stake; unused when nothing is paid.
     function withdraw(uint256 _bondId, address _to) external;
 
-    /// @notice Slashes a bond's whole stake for a same-round double sign (spec 4.1).
+    /// @notice Slashes a bond's whole stake for a same-round double sign.
     /// @dev Callable by anyone, including the owner or signer, who receives the same bounty.
     /// @param _bondId The bond id.
     /// @param _voteA One vote.
@@ -228,7 +228,7 @@ interface IEtnaStaking {
     )
         external;
 
-    /// @notice Deducts a fixed fraction of a bond's principal and forces its exit (spec 4.4).
+    /// @notice Deducts a fixed fraction of a bond's principal and forces its exit.
     /// @dev Only the owner, the DAO on L2. No nonce: it stays executable until `_validUntil`.
     /// @param _bondId The bond id, including one with an exit set.
     /// @param _incidentId The published attribution identifier.
@@ -254,7 +254,7 @@ interface IEtnaStaking {
     function setKeyAllowed(address _ckAddr, bool _allowed) external;
 
     /// @notice The block-start call: counts missed signatures, applies their penalties and
-    /// releases, updates the snapshot height and refreshes the candidate when due (spec 4.2).
+    /// releases, updates the snapshot height and refreshes the candidate when due.
     /// @dev Only the system caller 0xfffffffffffffffffffffffffffffffffffffffe, at the start of
     /// every Etna block. Emits no events. A revert leaves the block valid.
     /// @param _generation The block's recovery generation.
@@ -279,7 +279,7 @@ interface IEtnaStaking {
     /// @return bondId_ The bond id; 0 if none.
     function bondInSeat(uint8 _seat) external view returns (bool occupied_, uint256 bondId_);
 
-    /// @notice Returns the candidate snapshot that `onBlockStart` last wrote (spec 4.2).
+    /// @notice Returns the candidate snapshot that `onBlockStart` last wrote.
     /// @return height_ `snapshotHeight`.
     /// @return totalStake_ `snapshotTotalStake`, the sum of the records' effStake.
     /// @return members_ The occupied snapshot seat records, in ascending seat order.
@@ -302,12 +302,12 @@ interface IEtnaStaking {
     /// @return The bond; all zero for an id never issued.
     function bondAt(uint256 _bondId) external view returns (Bond memory);
 
-    /// @notice Returns a bond id's lifetime forfeiture flag (spec 4.4).
+    /// @notice Returns a bond id's lifetime forfeiture flag.
     /// @param _bondId The bond id.
     /// @return Whether forfeiture already executed for this bond.
     function forfeited(uint256 _bondId) external view returns (bool);
 
-    /// @notice Returns a seat's count of consecutive missed signatures (spec 4.2).
+    /// @notice Returns a seat's count of consecutive missed signatures.
     /// @param _seat The seat.
     /// @return The miss count.
     function missCount(uint8 _seat) external view returns (uint16);

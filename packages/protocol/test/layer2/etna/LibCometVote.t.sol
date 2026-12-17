@@ -341,7 +341,7 @@ contract LibCometVoteTest is CommonTest, EtnaVectorReader {
         comet.checkRanges(_maxVote());
     }
 
-    /// @dev Appendix A encodes every int64 and int32 timestamp without a range check.
+    /// @dev The sign bytes encode every int64 and int32 timestamp without a range check.
     function test_checkRanges_AcceptsAnyTimestamp() external view {
         IEtnaStaking.Vote memory v = _baseVote();
         v.timestampSeconds = uint64(uint256(int256(type(int64).max)));

@@ -234,7 +234,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     // Every seat held at the reference configuration
     // ---------------------------------------------------------------
 
-    /// @dev Vector 14a.j: 128 * minStake is far below TAIKO's 10^27 supply.
+    /// @dev 128 * minStake is far below TAIKO's 10^27 supply.
     function test_register_ReferenceMinStakeFillsEverySeat() external {
         _deployReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
         assertLt(_REF_MIN_STAKE * _REF_N_MAX, 1e27, "below the supply");
@@ -248,7 +248,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(address(staking)), _REF_N_MAX * _REF_MIN_STAKE, "stake held");
     }
 
-    /// @dev Vector 14a.h.
     function test_register_RevertWhen_EverySeatHeldAtReferenceMinStake() external {
         _fillReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
         uint256 amount = 10 * _REF_MIN_STAKE;
@@ -270,7 +269,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _assertSeatsInOrder(_REF_N_MAX, "no seated bond moved");
     }
 
-    /// @dev Vector 14a.i: seats go in call order, whatever the stake.
+    /// @dev Seats go in call order, whatever the stake.
     function test_register_FreedSeatGoesToTheFirstCallWhateverItsStake() external {
         _fillReference(MISS_LIMIT, MISS_RELEASE_LIMIT);
         _requestExit(7);
@@ -306,7 +305,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         }
     }
 
-    /// @dev Vectors 14c.i and 16.g. missLimit 1, missReleaseLimit 2: the first miss drops B below
+    /// @dev missLimit 1, missReleaseLimit 2: the first miss drops B below
     /// minStake and releases it; the second releases A at the limit, still above minStake.
     function test_topUp_RevertWhen_EverySeatHeldAndTheBondWouldTakeOne() external {
         _deployReference(1, 2);

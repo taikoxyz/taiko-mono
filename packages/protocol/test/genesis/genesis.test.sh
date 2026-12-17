@@ -150,7 +150,7 @@ FOUNDRY_PROFILE=genesis forge test \
   --no-match-contract TestGenerateEtnaGenesis \
   --block-gas-limit 1000000000
 
-# The Etna genesis builder on real generator output (Etna SPEC 10 step 3). The generator must
+# The Etna genesis builder on real generator output. The generator must
 # refuse an Etna configuration without a boolean usesBeaconRoots or that breaks a staking parameter
 # rule or the devnet premint guard. The alloc generated from the example Etna devnet configuration,
 # data/genesis_config_etna.js, must build, and a node started from that genesis then runs

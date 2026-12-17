@@ -75,7 +75,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @notice The number of snapshot seat records, and the largest `nMax`.
     uint256 public constant MAX_SEATS = 128;
 
-    /// @dev Absolute block interval between full candidate stores (spec 4.2).
+    /// @dev Absolute block interval between full candidate stores.
     uint256 private constant _STORE_INTERVAL = 128;
 
     /// @dev `erc7201("taiko.etna.staking")`.

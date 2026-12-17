@@ -21,7 +21,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // Structs
     // ---------------------------------------------------------------
 
-    /// @dev The landing statement words in appendix A order.
+    /// @dev The landing statement words, in the order they are hashed.
     struct LandStatement {
         bytes32 tag;
         uint256 l1ChainId;
@@ -49,36 +49,35 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @notice The landing statement version emitted by `Landed`.
     uint8 public constant VERSION = 1;
 
-    /// @notice The maximum number of blobs of a landing (spec 6.1).
+    /// @notice The maximum number of blobs of a landing.
     uint256 public constant MAX_BLOBS = 6;
 
     /// @notice The slot 258 value once initialized.
     uint8 public constant INITIALIZED_STATUS = 3;
 
-    /// @dev The domain tag of the config hash (appendix A).
+    /// @dev The domain tag of the config hash.
     bytes32 private constant _CONFIG_TAG = bytes32("ETNA_CONFIG_V1");
 
-    /// @dev The domain tag of the fallback key hash (appendix A).
+    /// @dev The domain tag of the fallback key hash.
     bytes32 private constant _FALLBACK_KEYS_TAG = bytes32("ETNA_FALLBACK_KEYS_V1");
 
-    /// @dev The maximum number of fallback keys (spec 4.3).
+    /// @dev The maximum number of fallback keys.
     uint256 private constant _MAX_FALLBACK_KEYS = 128;
 
-    /// @dev The minimum `maxAnchorAge` in seconds (spec 10).
+    /// @dev The minimum `maxAnchorAge` in seconds.
     uint256 private constant _MIN_MAX_ANCHOR_AGE = 1152;
 
-    /// @dev The maximum `U` (spec 10).
+    /// @dev The maximum `U`.
     uint256 private constant _MAX_UNSETTLED_LIMIT = 262_144;
 
-    /// @dev The maximum `maxBatchBlocks` (spec 11): the largest B whose landing calldata (4 KiB
-    /// proof plus B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7623 floor of 40 gas
-    /// per byte.
+    /// @dev The maximum `maxBatchBlocks`: the largest B whose landing calldata (4 KiB proof plus
+    /// B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7623 floor of 40 gas per byte.
     uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 12_953;
 
-    /// @dev The domain tag of the landing statement (appendix A).
+    /// @dev The domain tag of the landing statement.
     bytes32 private constant _LAND_STATEMENT_TAG = bytes32("TAIKO_ETNA_LAND_V1");
 
-    /// @dev The domain tag of `cutHash` (appendix A).
+    /// @dev The domain tag of `cutHash`.
     bytes32 private constant _LAND_CUTS_TAG = bytes32("ETNA_LAND_CUTS_V1");
 
     uint256 private constant _HEIGHT_LIMIT = 2 ** 48;
@@ -283,7 +282,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         _writeStart(_s, unzen.lastFinalizedBlockHash, checkpoint.stateRoot);
     }
 
-    /// @notice Forwards the Unzen Inbox's checkpoints to the SignalService (START-10-5).
+    /// @notice Forwards the Unzen Inbox's checkpoints to the SignalService.
     /// @param _checkpoint The checkpoint the Unzen Inbox's `prove` saves.
     function saveCheckpoint(ICheckpointStore.Checkpoint calldata _checkpoint)
         external
@@ -305,11 +304,9 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         uint48 generation = _recoveryGeneration;
         uint256 c = _lastCheckpoint.height;
 
-        // Steps 1-3.
         Landing memory origin = _checkRangeAndOrigin(_input, c, generation);
         _checkLeaves(_input, _leaves, c);
 
-        // Steps 4 and 5.
         bytes32 cutHash = keccak256(
             abi.encode(
                 _LAND_CUTS_TAG,
@@ -323,7 +320,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             0, _hashLandStatement(_input, origin, generation, cutHash), _proof
         );
 
-        // Step 6.
         _settle(_input, c, generation, cutHash);
     }
 
@@ -546,7 +542,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // Private Functions
     // ---------------------------------------------------------------
 
-    /// @dev Spec 6.1 steps 1 and 2.
+    /// @dev Checks `(p, h]` against `c`, the generation's start and `maxBatchBlocks`, and that p
+    /// has a landing record this generation may build on.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height.
     /// @param _generation The recovery generation.
@@ -573,7 +570,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(origin_.generation == _generation || p == startHeight, ForeignGeneration());
     }
 
-    /// @dev Spec 6.1 step 3.
+    /// @dev Checks the leaf count and, when `c` lies inside `(p, h)`, the leaf at `c` against
+    /// its landing record.
     /// @param _input The landing inputs.
     /// @param _leaves The cut leaves of the heights p + 1, ..., h - 1.
     /// @param _c The checkpoint height.
@@ -622,7 +620,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         emit StartWritten(_height, _blockHash, _stateRoot);
     }
 
-    /// @dev Spec 8.3 checks.
+    /// @dev Checks the recovery authorization against the current state.
     /// @param _expectedGeneration The authorized generation.
     /// @param _expectedC The authorized checkpoint height.
     /// @param _expectedRecoveryNonce The authorized nonce.
@@ -649,14 +647,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(block.timestamp <= _validUntil, AuthorizationExpired());
         require(generation < type(uint48).max, ValueOverflow());
         newGeneration_ = generation + 1;
-        // RECOV-8.4-4.
+        // An origin record is written once.
         require(_origins[newGeneration_].l1BlockNumber == 0, OriginAlreadyWritten());
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
         );
     }
 
-    /// @dev Returns the schedule recovery writes (RECOV-8-47a).
+    /// @dev Returns the schedule recovery writes: no stop, and a nonzero `_rules` active at once.
     /// @param _rules Zero, or the new generation's ruleset.
     /// @return schedule_ The new rules schedule.
     function _recoveredRulesSchedule(uint48 _rules)
@@ -681,7 +679,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
                 << 48 | uint256(_schedule.rulesTime) << 96 | uint256(_schedule.stopTime) << 144);
     }
 
-    /// @dev Spec 6.1 steps 4 and 5.
+    /// @dev Builds the landing statement the proof must verify, and returns its hash.
     /// @param _input The landing inputs.
     /// @param _origin The landing record at p.
     /// @param _generation The recovery generation.
@@ -718,7 +716,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return keccak256(abi.encode(statement));
     }
 
-    /// @dev Spec 6.1 step 6.
+    /// @dev Records h as the new checkpoint and saves it to the SignalService.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height the landing settles on.
     /// @param _generation The recovery generation.
@@ -784,7 +782,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return keccak256(abi.encodePacked(hashes));
     }
 
-    /// @dev Spec 10.
+    /// @dev Checks the genesis hashes against the network kind and the `maxAnchorAge` bounds.
     /// @param _params The initialization inputs.
     function _validateInitParams(InitParams calldata _params) private view {
         bool newNetwork = unzenInbox == address(0);
@@ -802,7 +800,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
     }
 
-    /// @dev Spec 4.3.
+    /// @dev Checks 1 to 128 valid keys in strictly ascending order.
     /// @param _keys The fallback key list.
     function _checkFallbackKeys(FallbackKey[] calldata _keys) private view {
         uint256 count = _keys.length;

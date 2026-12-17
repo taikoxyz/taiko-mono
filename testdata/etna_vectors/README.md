@@ -3,9 +3,9 @@
 `vectors.json` holds the values that the Etna Inbox on L1, the `EtnaStaking` contract on L2, the
 Etna node and both proving guests must agree on byte for byte: storage layout, ABI encodings and hashes, signature and key formats,
 and the accept/reject cases of every boundary rule. Every implementation reads this one file
-instead of carrying its own copies of the literals. Section numbers below refer to the Etna
-specification; appendix A is the encodings and appendix B the storage layout (the Inbox on L1,
-the staking contract on L2).
+instead of carrying its own copies of the literals. The Spec column of the table below names the
+Etna specification sections each entry covers; A is the encodings appendix and B the storage
+layout appendix (the Inbox on L1, the staking contract on L2).
 
 Schema version is `"13"`; clients refuse any other value. All integers are decimal strings, so
 values above 2^53 survive every JSON parser. Hex values are `0x`-prefixed. JSON null appears in two
@@ -22,7 +22,7 @@ multisig sends and which takes only the height, and the DAO's `setFallbackKeys` 
 contract's `register`, `topUp`,
 `requestExit`, `withdraw`, the three-argument lifetime forfeiture `forfeit(bondId, incidentId,
 validUntil)`, the DAO's `setMinStake(value)`, the registrar's `setKeyAllowed(ckAddr, allowed)`, the block-start call `onBlockStart(generation, missBitmap)` and `slashDoubleSign`
-(the `votes.slash_abi` call) (spec 4.1, 4.4, 8, 10, 10.1). `governance_events` gives each
+(the `votes.slash_abi` call). `governance_events` gives each
 event's contract, topics and data: the Inbox's `FallbackKeysUpdated` (the list's hash indexed, the
 stored list as data), `MinTotalStakeUpdated`, `RecoveryNonceInvalidated`, the unindexed
 `RulesScheduleUpdated` (the packed slot-293 word) and `StartWritten`, `EtnaInitialized` (the config
@@ -41,16 +41,16 @@ below what a stake of at least `min_stake` gives), `registerDigest(owner)`, the 
 `ceil(balance × forfeitBps / 10,000)` from the bond's whole principal, including uint256 boundary
 balances.
 
-`validator_states` pins the ENC-A-29a.l encoding-only example: two entries per set,
+`validator_states` pins an encoding-only example: two entries per set,
 negative `int64` priorities sign-extended to 32 bytes, and both stored proposer indexes.
 Its 768-byte preimage hashes to
 `0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b`.
 Its synthetic keys do not establish CometBFT set ordering; that caveat applies to this example
 only: `val_state_chains` holds states that CometBFT v0.40.1 computed from real keys (see
-below). `app_hashes` pins ENC-A-29b.g: the three-word (96-byte) `ETNA_APP_HASH_V1` preimage of
+below). `app_hashes` pins the three-word (96-byte) `ETNA_APP_HASH_V1` preimage of
 EL hash `0x1111…11` and that validator-state hash, which hashes to
 `0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451`. Only the app hash commits
-the validator state: no cut leaf, slot 285 record or statement holds it (ENC-A-29a.m), and L1
+the validator state: no cut leaf, slot 285 record or statement holds it, and L1
 never reads it.
 
 ## Sections
@@ -82,9 +82,10 @@ never reads it.
 
 ### Validator-state chains
 
-`val_state_chains` is what a client must reproduce for SYNC-9-5c and DATA-5.4-3: the validator
-state after each height, from a generation's genesis on, applying the validator updates that
-FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no landing carries it.
+`val_state_chains` is what a client must reproduce, both when it commits each height's app hash
+and when it imports a checkpoint: the validator state after each height, from a generation's
+genesis on, applying the validator updates that FinalizeBlock returns. Its hash enters only the
+app hash (`app_hashes`); no landing carries it.
 
 - `keys` are c1–c12 (private keys 0xC1–0xCC) with `ck_prefix`, `ck_x`, `ck_y` and the
   secp256k1eth address `ck_addr` that orders a set. A set row is
@@ -101,12 +102,12 @@ FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no land
   and the set that signs H + 1: a joining member at its power, a leaving member at 0, a
   re-weighted member at its new power. A member whose power stays the same is not listed. The
   update changes only `next` at H; `current` at H + 1 holds the new set, which first signs
-  `activation_height` = H + 2 (4.3). Sending the whole new set instead, unchanged members at their
+  `activation_height` = H + 2. Sending the whole new set instead, unchanged members at their
   power, gives the same state, because CometBFT keeps an unchanged member's priority; `valgen/`
   checks this at every height. Every `current` and `next` has 1 to 128 members.
 - `gen0` is generation 0 from height 0, heights 0–48, with updates at 6 (add), 13 (remove), 20
   (re-weight), 27 (all three), 34 (add), 41 (remove the largest member, add a small one: the
-  update rescales) and 48. `gen1` is the recovery generation from c = 48 (8.4): a new genesis at
+  update rescales) and 48. `gen1` is the recovery generation from c = 48: a new genesis at
   48, heights 48–60. Generation 0's update returned at 48 is discarded with its state, and the
   next update is returned at 55. Both start from members of unequal powers, which exercise
   CometBFT's arithmetic; an Etna genesis gives each fallback key power 1. `bounds_a`, `bounds_b`
@@ -114,13 +115,13 @@ FinalizeBlock returns. Its hash enters only the app hash (`app_hashes`); no land
   of 2·total + 1 (rescale by 2), each inside `UpdateWithChangeSet` and inside
   `IncrementProposerPriority`, the latter also at a height without an update, and a centered sum
   of −1 over four members.
-- `fallback_genesis_to_candidate` is generation 0 as Etna derives it (4.3): the genesis is the
+- `fallback_genesis_to_candidate` is generation 0 as Etna derives it: the genesis is the
   fallback key set c1–c4, each at power 1, which signs 1 and 2. The update returned at 1 removes
   every fallback key and adds a usable candidate (c5, c6 and c7 at 30, 20 and 10), which signs
   from 3; c6 is re-weighted at 4 and c7 leaves at 6; at 8 one update removes the candidate and
   restores the fallback key set at power 1, which signs from 10. Each switch between the
   candidate and the fallback key set replaces the whole set through one update list.
-  `recovery_origin_keys` is generation 1 from a governance recovery at c = 10 (8.4): its genesis
+  `recovery_origin_keys` is generation 1 from a governance recovery at c = 10: its genesis
   is the new origin's fallback keys c8 and c9 at power 1, which sign 11 and 12, and the update
   returned at 11 replaces them with the candidate c5 at 30, which signs from 13.
 - `events` mark where a chain reaches these cases, as `valset_model.py` replays it. `rescale` is
@@ -247,19 +248,20 @@ directly; generation stops if it is missing):
 python3 -I testdata/etna_vectors/generate.py
 ```
 
-`generate.py` holds the inputs, the packing table and the storage slot numbers, written from
-appendices A and B. Every ABI encoding, hash and storage slot is computed by `cast`, independently
-of the contracts and of the node. Every literal of appendix A's vectors must reproduce, or
+`generate.py` holds the inputs, the packing table and the storage slot numbers, written from the
+specification. Every ABI encoding, hash and storage slot is computed by `cast`, independently of
+the contracts and of the node. Every literal in the specification's examples must reproduce, or
 generation stops. Two Go modules, each in its own directory and never imported by the root
 module, are run with `go run` (a `GOFLAGS` in the environment, such as `-p=2`, is kept):
 
 - `votegen/` signs every vote with stock CometBFT v0.40.1 (`types.VoteSignBytes` and the
   secp256k1eth key type). Generation stops if any sign-byte string differs from a separate Python
-  encoder written from appendix A; neither side is adjusted to match the other.
+  encoder written from the specification; neither side is adjusted to match the other.
 - `valgen/` computes the `val_state_chains` states with stock CometBFT v0.40.1 (above), and the
-  29a.n–p cases with `ValidatorSet.UpdateWithChangeSet` and `IncrementProposerPriority` on sets
-  built with the given priorities. Generation stops if any state differs from `valset_model.py`,
-  or any preimage or hash from `cast abi-encode` and `cast keccak` of its rows.
+  validator-set arithmetic examples with `ValidatorSet.UpdateWithChangeSet` and
+  `IncrementProposerPriority` on sets built with the given priorities. Generation stops if any
+  state differs from `valset_model.py`, or any preimage or hash from `cast abi-encode` and
+  `cast keccak` of its rows.
 
 Regeneration is deterministic: two runs produce identical bytes.
 

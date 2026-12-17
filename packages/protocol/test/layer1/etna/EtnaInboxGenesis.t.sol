@@ -71,7 +71,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _newInboxImpl(cfg);
     }
 
-    /// @dev START-10-18.
     function test_init_rejectsMaxBatchBlocks0() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = 0;
@@ -82,7 +81,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).maxBatchBlocks(), 1);
     }
 
-    /// @dev PARAM-11-6: the cap is the largest batch whose landing fits one transaction
+    /// @dev The cap is the largest batch whose landing fits one transaction
     /// (`test_maxBatchBlocksLimit_FitsOneTransaction`).
     function test_init_rejectsMaxBatchBlocksAboveCap() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
@@ -98,7 +97,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_newInboxImpl(cfg).maxBatchBlocks(), MAX_BATCH_BLOCKS_CAP);
     }
 
-    /// @dev PARAM-11-6: with a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,953 fits
+    /// @dev With a 4 KiB proof and every byte at the EIP-7623 floor, B = 12,953 fits
     /// 2^24 and B + 1 does not. `EtnaInboxLandTest` shows the floor, not execution, sets the gas.
     function test_maxBatchBlocksLimit_FitsOneTransaction() external pure {
         assertEq(_landFloorGas(MAX_BATCH_BLOCKS_CAP - 1), 16_776_360, "floor at the cap");

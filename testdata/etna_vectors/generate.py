@@ -6,8 +6,9 @@ Run from the repository root with `cast`, Go and the workspace's node_modules in
 
 ABI encodings, hashes and slots come from `cast`, independent of the contracts and the Rust client.
 Vote sign bytes and validator states come from stock CometBFT v0.40.1 (`votegen/`, `valgen/`) and
-must equal the Python encoder and `valset_model.py`. Every appendix A literal is recomputed and generation stops on a
-mismatch. Only inputs, the packing table and slot numbers are written by hand (appendices A, B).
+must equal the Python encoder and `valset_model.py`. Every literal the specification lists is
+recomputed and generation stops on a mismatch. Only inputs, the packing table and slot numbers are
+written by hand.
 All integers are decimal strings so that every value survives JSON parsing exactly.
 """
 
@@ -43,9 +44,9 @@ SECP_G = (
 )
 
 TAIKO = 10**18  # base units per TAIKO
-TAIKO_SUPPLY = 10**9 * TAIKO  # TAIKO's fixed total supply, 10^27 base units (4.3)
-MAX_TOTAL_VOTING_POWER = (2**63 - 1) // 8  # CometBFT's MaxTotalVotingPower, appendix A's MAX
-MAX_SIGNING_SET = 128  # the most members any set that signs a block has, whatever n_max is (4.3)
+TAIKO_SUPPLY = 10**9 * TAIKO  # TAIKO's fixed total supply, 10^27 base units
+MAX_TOTAL_VOTING_POWER = (2**63 - 1) // 8  # CometBFT's MaxTotalVotingPower
+MAX_SIGNING_SET = 128  # the most members any set that signs a block has, whatever n_max is
 
 
 def constant_address(prefix, suffix):
@@ -62,7 +63,7 @@ DEPLOYMENT = {
     "inbox": "0x1111111111111111111111111111111111111111",
     "staking": constant_address(L2_CHAIN_ID, 10_003),
     "token": constant_address(L2_CHAIN_ID, 7),
-    # Miss limits and penalty rates use the client's test devnet values, not spec 11's references.
+    # Miss limits and penalty rates use the client's test devnet values, not the spec's references.
     "min_stake": 1_000_000 * TAIKO,
     "vp_unit": 10**9,
     "n_max": 128,
@@ -81,7 +82,7 @@ DEPLOYMENT = {
 }
 assert DEPLOYMENT["staking"] == "0x1670010000000000000000000000000000010003"
 assert DEPLOYMENT["token"] == "0x1670010000000000000000000000000000000007"
-# The staking contract's deployment bounds (spec 11): constructor, and `init` for min_stake.
+# The staking contract's deployment bounds: constructor, and `init` for min_stake.
 assert DEPLOYMENT["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER) == 867_361_738
 assert DEPLOYMENT["min_stake"] >= DEPLOYMENT["vp_unit"]
 assert 1 <= DEPLOYMENT["n_max"] <= 128
@@ -95,7 +96,7 @@ assert (
 )
 OTHER_INBOX = "0x3333333333333333333333333333333333333333"
 
-# Registration (spec 4.1).
+# Registration.
 EIP712_DOMAIN_TYPE = (
     "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
 )
@@ -193,7 +194,7 @@ def on_curve(x, y):
 
 
 def decompress(public_key):
-    """Appendix A: `(ckX, ckY)` of a 33-byte `ckPrefix || ckX`, or `None` when it is rejected."""
+    """`(ckX, ckY)` of a 33-byte `ckPrefix || ckX`, or `None` when it is rejected."""
     if len(public_key) != 33 or public_key[0] not in (2, 3):
         return None
     x = int.from_bytes(public_key[1:], "big")
@@ -436,7 +437,7 @@ def register_digests(key_list):
 
 
 def pop_accepted(public_key, owner, pop_sig):
-    """Whether a registration by `owner` accepts this PoP (spec 4.1)."""
+    """Whether a registration by `owner` accepts this PoP."""
     decoded = decompress(bytes.fromhex(public_key[2:]))
     raw = bytes.fromhex(pop_sig[2:])
     if decoded is None or len(raw) != 65:
@@ -565,7 +566,7 @@ def fallback_keys_hash(keys):
 
 
 def validator_states():
-    """ENC-A-29a.l encoding-only example; synthetic keys do not assert canonical set order."""
+    """An encoding-only validator-state example, with synthetic keys in no canonical set order."""
     signature = (
         "f(bytes32,uint256,(uint8,bytes32,uint64,int64)[],uint256,"
         "(uint8,bytes32,uint64,int64)[],uint256)"
@@ -603,7 +604,7 @@ def validator_states():
 
 
 def app_hashes(states):
-    """ENC-A-29b.g: appHash(6) of EL hash 0x11..11 and 29a.l's validator-state hash."""
+    """appHash(6) of EL hash 0x11..11 and the `validator_states` example's hash."""
     (state,) = states
     block_hash = "0x" + "11" * 32
     preimage = abi_encode(
@@ -1017,7 +1018,7 @@ def length_delimited(tag_byte, payload):
 
 
 def vote_sign_bytes(vote, chain_id):
-    """Appendix A `voteSignBytes`, written from the spec text alone (not from CometBFT)."""
+    """`voteSignBytes`, written from the specification text alone (not from CometBFT)."""
     vote_type, height, round_ = (int(vote[k]) for k in ("voteType", "height", "round"))
     total, seconds, nanos = (
         int(vote[k]) for k in ("partsTotal", "timestampSeconds", "timestampNanos")
@@ -1108,7 +1109,7 @@ def block_id_of(vote):
 
 
 def double_sign_failure(key, chain_ids, a, b, current_generation):
-    """The first spec 4.1 `slashDoubleSign` check the pair fails at this deployment, or None."""
+    """The first `slashDoubleSign` check the pair fails at this deployment, or None."""
     va, vb = a["vote"], b["vote"]
     for rule, field in (
         ("different_type", "voteType"),
@@ -1395,7 +1396,7 @@ def keccak_stdin(data):
 
 
 def val_state_preimage(height, sets, key_info):
-    """Appendix A's preimage of valStateHash, encoded by `cast abi-encode`."""
+    """The preimage of valStateHash, encoded by `cast abi-encode`."""
 
     def array(entries):
         rows = []
@@ -1652,7 +1653,7 @@ def val_state_chains(domains):
     )
 
 
-# Packed words (appendix B), fields from the least-significant bit: vector key ->
+# Packed words, fields from the least-significant bit: vector key ->
 # (layout table, packing name, fields, ordinary values). Each also gets an all-max item.
 PACKED = {
     "inbox_272": (
@@ -1773,7 +1774,7 @@ def mapping_slots(key, slot, count):
 
 
 def layout():
-    """The node-facing storage layout of the Inbox (appendix B)."""
+    """The node-facing storage layout of the Inbox."""
     inbox = {
         "slots": INBOX_SLOTS,
         "reserved_slots": list(RESERVED_SLOTS),
@@ -1894,7 +1895,7 @@ def fallback_keys():
 
 
 def staking_base():
-    """T: `cast index-erc7201 taiko.etna.staking`, checked by hand and against appendix B."""
+    """T: `cast index-erc7201 taiko.etna.staking`, checked by hand and against the specification."""
     base = int(cast("index-erc7201", STAKING_NAMESPACE), 16)
     inner = int(keccak_text(STAKING_NAMESPACE), 16) - 1
     assert base == int(keccak(abi_encode("f(uint256)", inner)), 16) & ~0xFF
@@ -1929,7 +1930,7 @@ KEY_SEAT_WORDS = (
 
 
 def staking_layout(key_list):
-    """The L2 staking contract's storage words that nodes and guests read (appendix B)."""
+    """The L2 staking contract's storage words that nodes and guests read."""
     base = staking_base()
     addresses = [scalar_key(1)["ck_addr"], scalar_key(2)["ck_addr"]]
     addresses += [key["ck_addr"] for key in key_list[:4]]
@@ -1976,7 +1977,7 @@ def staking_layout(key_list):
 
 
 def miss_bitmap_of(first_block, validators):
-    """The missBitmap a block sets (spec 3.4 rule 6)."""
+    """The missBitmap a block sets."""
     if first_block:
         return 0
     bitmap = 0
@@ -2039,7 +2040,7 @@ CANDIDATE_WIDE_KEY = 0x200  # seat s of a 128-member candidate holds private key
 
 
 def candidate_unusable(height, height_word, total, records, threshold):
-    """The first reason the candidate decided at H is not usable (spec 4.3), or None."""
+    """The first reason the candidate decided at H is not usable, or None."""
     members = [(w1, w2) for _, (w1, w2) in sorted(records.items()) if w1 or w2]
     keys = [bytes([w2 & 0xFF]) + w1.to_bytes(32, "big") for w1, w2 in members]
     powers = [w2 >> 8 & U64_MAX for _, w2 in members]
@@ -2173,7 +2174,7 @@ BLOCK_START_GENERATION = 1
 
 
 def check_staking_params(params):
-    """The staking contract's deployment bounds (spec 11) on the fields a block-start case sets."""
+    """The staking contract's deployment bounds on the fields a block-start case sets."""
     assert params["vp_unit"] >= -(-TAIKO_SUPPLY // MAX_TOTAL_VOTING_POWER)
     assert params["min_stake"] >= params["vp_unit"]
     assert 1 <= params["n_max"] <= 128
@@ -2182,7 +2183,7 @@ def check_staking_params(params):
 
 
 def block_start_run(params, amounts, prior_bitmaps, bitmap):
-    """Model of registrations then onBlockStart calls on a fresh staking contract (spec 4.1, 4.2).
+    """Model of registrations then onBlockStart calls on a fresh staking contract.
 
     Prior calls may take penalties but must release no seat.
     """
@@ -2693,7 +2694,7 @@ def governance_events(key_list, cfg):
     return out
 
 
-# Appendix A's literal values as (field, value) of the example that recomputes each.
+# The specification's literal values as (field, value) of the example that recomputes each.
 APPENDIX_LITERALS = {
     "enc_a_10_f": ("extra_data", "0x64" + "00" * 28),
     "enc_a_10_h": (
@@ -2754,7 +2755,7 @@ def blob_example(data, description):
 
 
 def dynamic_tag_rejects(sources):
-    """ENC-A-5 5.j: each tagged preimage re-encoded with a dynamic-string tag, and its hash."""
+    """Each tagged preimage re-encoded with a dynamic-string tag, and its hash."""
     out = []
     for name, tag_name, path, preimage, accepted, encode_args in sources:
         assert preimage[2:66] == tag(tag_name)[2:], name
@@ -2780,7 +2781,7 @@ def dynamic_tag_rejects(sources):
     return out
 
 
-# ENC-A-29a 29a.n-p: name, vector, [key, power, priority] in set order, and changes.
+# Validator-set arithmetic examples: name, vector, [key, power, priority] in set order, and changes.
 # c1 is A and c2 is B (c1's address is lower).
 VAL_ARITHMETIC_CASES = (
     ("enc_a_29a_n", "ENC-A-29a 29a.n", (("c1", 1, -3), ("c2", 1, 2)), ()),
@@ -2803,7 +2804,8 @@ VAL_ARITHMETIC_LITERALS = {
 
 
 def val_arithmetic_examples():
-    """ENC-A-29a 29a.n-p step by step from `valset_model.py`, checked against CometBFT."""
+    """The validator-set arithmetic examples, step by step from `valset_model.py` and checked
+    against CometBFT."""
     keys = {k["name"]: k for k in val_state_keys() if k["name"] in ("c1", "c2", "c3", "c4")}
     address = {name: key["ck_addr"][2:] for name, key in keys.items()}
     assert address["c1"] < address["c2"]
@@ -2912,7 +2914,7 @@ def val_arithmetic_examples():
 
 def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vote_vectors,
                         extra_rows):
-    """Appendix A's literal examples, recomputed from the spec's own inputs."""
+    """The specification's literal examples, recomputed from its own inputs."""
     out = {}
     rows = {
         tuple(int(r[k]) for k in ("generation", "anchor_number", "miss_bitmap")): r
@@ -2972,7 +2974,7 @@ def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vot
         "vector": "ENC-A-23c 23c.a",
         **blob_example(b"\xff", "data is the single byte 0xff"),
     }
-    # 23c.b is too long to list: only its first five bytes and its hash.
+    # The full blob is too long to list: only its first five bytes and its hash.
     full = blob_encode(b"\xff" * BLOB_MAX_DATA)
     assert full[:5] == bytes.fromhex("3f0001fbfc")
     out["enc_a_23c_b"] = {

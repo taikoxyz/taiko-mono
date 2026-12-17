@@ -108,7 +108,6 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.assertEqual(alloc[anchor], self.predeploys[anchor])
 
     def test_rejects_a_signal_service_without_beacon_roots(self):
-        # Vector 5.v.
         for value in (False, 1, "true", "0x1", None):
             self.config["usesBeaconRoots"] = value
             self._assert_refused("predeploy config: usesBeaconRoots must be true on a new Etna "
@@ -117,7 +116,7 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self._assert_refused("usesBeaconRoots must be true")
 
     def test_accepts_any_base_genesis_timestamp(self):
-        # Vector 5.ab: no L2 contract holds the fork time.
+        # No L2 contract holds the fork time.
         for value in ("0x0", "0x64", 100):
             self.base["timestamp"] = value
             self.assertEqual(self._build()["timestamp"], value)

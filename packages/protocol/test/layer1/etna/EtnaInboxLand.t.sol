@@ -241,7 +241,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 1: range
+    // Range
     // ---------------------------------------------------------------
 
     function test_land_RevertWhen_AlreadySettled() external {
@@ -359,7 +359,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 2: origin record
+    // Origin record
     // ---------------------------------------------------------------
 
     function test_land_RevertWhen_OriginMissing() external {
@@ -381,7 +381,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 3: leaves
+    // Leaves
     // ---------------------------------------------------------------
 
     /// @dev The verifier rejects everything, so the leaf check must run before the proof.
@@ -429,7 +429,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 4: reference block and blobs
+    // Reference block and blobs
     // ---------------------------------------------------------------
 
     function test_land_ReadsTheReferenceFromBlockhash() external {
@@ -563,7 +563,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Step 5: proof, atomicity, lock and calls
+    // Proof, atomicity, lock and calls
     // ---------------------------------------------------------------
 
     function test_land_RevertWhen_ProofRejected_RollsBackEverything() external {

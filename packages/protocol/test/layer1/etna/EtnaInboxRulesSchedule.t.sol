@@ -5,8 +5,7 @@ import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 
 /// @title EtnaInboxRulesScheduleTest
-/// @notice The rules schedule in slot 293 (spec 10.1); vector numbers are those of
-/// rules/vectors/10.1.md and 8.md 47a. M is `maxAnchorAge`.
+/// @notice The rules schedule in slot 293. M is `maxAnchorAge`.
 contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     uint256 private constant _NOW = 1_000_000;
     uint256 private constant _M = MAX_ANCHOR_AGE;
@@ -21,16 +20,15 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // scheduleRules (START-10.1-5a)
+    // scheduleRules
     // ---------------------------------------------------------------
 
-    /// @dev 5a.a, 5a.b.
     function test_scheduleRules_SchedulesTheNextRuleset() external {
         _expectScheduleRulesRevert(1, _NOW + _M - 1, IEtnaInbox.InvalidScheduleTime.selector);
         _scheduleRules(1, _NOW + _M, [uint256(0), 1, _NOW + _M, 0]);
     }
 
-    /// @dev 5a.c, 5a.d, 5a.e, 5a.i, 5a.j: 2^48 - 1 cancels; a cancelled number is never reused.
+    /// @dev 2^48 - 1 cancels; a cancelled number is never reused.
     function test_scheduleRules_ReschedulesCancelsAndReplaces() external {
         uint256 t = _NOW + _M + 100;
         _plant([uint256(0), 1, t, 0]);
@@ -42,7 +40,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _scheduleRules(3, _NOW + _M, [uint256(0), 3, _NOW + _M, 0]);
     }
 
-    /// @dev 5a.f, 5a.g, 5a.k.
     function test_scheduleRules_RevertWhen_PendingRulesetIsLockedOrNumberSkips() external {
         _plant([uint256(0), 1, _NOW + _M, 0]);
         _expectScheduleRulesRevert(1, _NOW + _M + 3600, IEtnaInbox.RulesLocked.selector);
@@ -53,24 +50,22 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleRulesRevert(5, _NOW + _M, IEtnaInbox.InvalidRules.selector);
     }
 
-    /// @dev 5a.h, 5a.l, 5c.e: a call that fails after the promotion keeps nothing.
+    /// @dev A call that fails after the promotion keeps nothing.
     function test_scheduleRules_PromotesDueRulesetFirst() external {
         _plant([uint256(0), 1, _NOW, 0]);
         _expectScheduleRulesRevert(0, _NOW + _M, IEtnaInbox.InvalidRules.selector);
         _scheduleRules(2, _NOW + _M, [uint256(1), 2, _NOW + _M, 0]);
     }
 
-    /// @dev 5c.f.
     function test_scheduleRules_RevertWhen_NextRulesetWouldOverflow() external {
         _plant([uint256(0), _MAX, _MAX, 0]);
         _expectScheduleRulesRevert(0, _NOW + _M, IEtnaInbox.InvalidRules.selector);
     }
 
     // ---------------------------------------------------------------
-    // scheduleStop (START-10.1-5b)
+    // scheduleStop
     // ---------------------------------------------------------------
 
-    /// @dev 5b.a, 5b.b, 5b.f.
     function test_scheduleStop_anyTime() external {
         _plant([uint256(1), 2, _MAX, 0]);
         _expectScheduleStopRevert(_NOW + _M - 1, IEtnaInbox.InvalidStop.selector);
@@ -84,7 +79,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         }
     }
 
-    /// @dev 5b.c, 5b.d.
     function test_scheduleStop_MovesAndCancels() external {
         uint256 stop = _NOW + _M + 100;
         _plant([uint256(0), 0, 0, stop]);
@@ -92,7 +86,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _scheduleStop(0, [uint256(0), 0, 0, 0]);
     }
 
-    /// @dev 5b.e.
     function test_scheduleStop_RevertWhen_StopIsLocked() external {
         _plant([uint256(0), 0, 0, _NOW + _M]);
         _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
@@ -100,17 +93,15 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleStopRevert(_NOW + _M + 100, IEtnaInbox.StopLocked.selector);
     }
 
-    /// @dev 5b.e, ACCEPTANCE 10.1 item 2.
     function test_scheduleStop_CancelsOneSecondBeforeTheLock() external {
         _plant([uint256(0), 0, 0, _NOW + _M + 1]);
         _scheduleStop(0, [uint256(0), 0, 0, 0]);
     }
 
     // ---------------------------------------------------------------
-    // Callers (START-10.1-5c)
+    // Callers
     // ---------------------------------------------------------------
 
-    /// @dev 5c.a.
     function test_schedule_RevertWhen_NotOwnerOrNotInitialized() external {
         vm.startPrank(Bob);
         vm.expectRevert("Ownable: caller is not the owner");
@@ -127,7 +118,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _inbox().scheduleStop(0, uint48(_NOW + _M));
     }
 
-    /// @dev 5c.g: the generation is checked before the schedule, so a locked ruleset still
+    /// @dev The generation is checked before the schedule, so a locked ruleset still
     /// reports the mismatch.
     function test_schedule_RevertWhen_AuthorizedForAnEarlierGeneration() external {
         _recover(0, [uint256(0), 0, 0, 0]);
@@ -141,7 +132,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleStopRevert(_NOW + _M, IEtnaInbox.GenerationMismatch.selector);
     }
 
-    /// @dev 5c.h: the stop is far ahead, so only the generation rejects the cancellation.
+    /// @dev The stop is far ahead, so only the generation rejects the cancellation.
     function test_scheduleStop_RevertWhen_CancellationIsForAnEarlierGeneration() external {
         _plant([uint256(0), 0, 0, _NOW + 10 * _M]);
         _inbox().recover(0, 0, 0, _NOW, 0);
@@ -150,7 +141,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleRulesRevert(0, _MAX, IEtnaInbox.GenerationMismatch.selector);
     }
 
-    /// @dev 5c.i.
     function test_schedule_AuthorizedForTheCurrentGeneration() external {
         _recover(0, [uint256(0), 0, 0, 0]);
         _g = 1;
@@ -160,10 +150,9 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // maxAnchorAge from the origin record (START-10.1-5c, RECOV-8.4-3)
+    // maxAnchorAge from the origin record
     // ---------------------------------------------------------------
 
-    /// @dev 5c.j, 5c.l, 8.4 3.f, 11 5.k.
     function test_schedule_KeepsTheOriginRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
         // Longer: the record's M admits what 3M would refuse.
         _rewriteSlot282(3 * _M);
@@ -185,7 +174,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
     }
 
-    /// @dev 8 47.f, 47.g, 10 16a.g, B 13.k, 13.l.
     function test_recover_CopiesTheRewrittenSlot282ForTheNextGeneration() external {
         uint256 m1 = 3 * _M;
         _rewriteSlot282(m1);
@@ -217,23 +205,20 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // recover (RECOV-8-47a)
+    // recover
     // ---------------------------------------------------------------
 
-    /// @dev 47a.a.
     function test_recover_ClearsTheStopAndKeepsThePendingRuleset() external {
         uint256 t = _NOW + 3600;
         _plant([uint256(1), 2, t, _NOW + 60]);
         _recover(0, [uint256(1), 2, t, 0]);
     }
 
-    /// @dev 47a.b.
     function test_recover_InstallsTheNextRuleset() external {
         _plant([uint256(1), 2, _NOW + 3600, _NOW + 60]);
         _recover(3, [uint256(3), 3, 0, 0]);
     }
 
-    /// @dev 47a.c, 47a.d.
     function test_recover_RevertWhen_RulesIsNotNextPlusOne() external {
         _plant([uint256(1), 2, _NOW + 3600, 0]);
         _expectRecoverRevert(2);

@@ -62,8 +62,8 @@ contract EtnaGenesisTest is Test {
         assertFalse(ok, "overwritten timestamp expires");
     }
 
-    /// @dev Vector 5.aa: with `usesBeaconRoots` true the SignalService accepts no checkpoint after
-    /// genesis and fails closed in a block whose engine skipped the EIP-4788 write.
+    /// @dev With `usesBeaconRoots` true the SignalService accepts no checkpoint after genesis and
+    /// fails closed in a block whose engine skipped the EIP-4788 write.
     function test_systemContracts_CloseTheSignalServiceCheckpointsAfterGenesis() external {
         _build();
         address anchor = makeAddr("anchor");

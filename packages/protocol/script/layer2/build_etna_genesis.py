@@ -3,7 +3,7 @@
 
 Overlays the `pnpm genesis:gen` predeploys and the EIP-4788 and EIP-2935 system contracts on the
 base genesis and drops its stateRoot. Refuses inputs that disagree with each other, or an L2
-SignalService without `usesBeaconRoots` (START-10-5); `pnpm genesis:gen` checks the rest.
+SignalService without `usesBeaconRoots`; `pnpm genesis:gen` checks the rest.
 """
 
 import argparse

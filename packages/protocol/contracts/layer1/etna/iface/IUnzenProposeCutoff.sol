@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 /// @title IUnzenProposeCutoff
-/// @notice The Unzen Inbox's propose cutoff, read by `EtnaInbox.setOrigin` (START-10-5d).
+/// @notice The Unzen Inbox's propose cutoff, read by `EtnaInbox.setOrigin`.
 /// @custom:security-contact security@taiko.xyz
 interface IUnzenProposeCutoff {
     /// @notice Returns the L1 timestamp from which `propose` reverts.

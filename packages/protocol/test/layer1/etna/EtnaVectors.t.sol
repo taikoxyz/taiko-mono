@@ -12,7 +12,7 @@ import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaVectorsTest
-/// @notice Pins the Etna Inbox storage layout (spec appendix B) and encodings (appendix A) to
+/// @notice Pins the Etna Inbox storage layout and encodings to
 /// `testdata/etna_vectors/vectors.json`, the file the Etna node and guests read.
 /// @dev Each test loads the file into memory (`j`); it is too large to keep in storage.
 contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
@@ -682,7 +682,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     }
 
     // ---------------------------------------------------------------
-    // Appendix A literals
+    // Encoding literals
     // ---------------------------------------------------------------
 
     /// @dev Each literal is rebuilt in Solidity and compared with the spec and the vector file.

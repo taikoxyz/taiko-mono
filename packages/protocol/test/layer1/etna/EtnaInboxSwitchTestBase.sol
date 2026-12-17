@@ -9,7 +9,7 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
 /// @title EtnaInboxSwitchTestBase
-/// @notice An Inbox on a network that switches from Unzen (SWITCH.md), initialized with a mock
+/// @notice An Inbox on a network that switches from Unzen, initialized with a mock
 /// Unzen Inbox, its start not yet written.
 abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
     /// @dev The Etna start, the last Unzen block.

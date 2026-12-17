@@ -17,7 +17,7 @@ import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title DeployEtnaDevnetTest
-/// @notice Runs `DeployEtnaDevnet` in the owner-initialized order (spec 10).
+/// @notice Runs `DeployEtnaDevnet` in the owner-initialized order.
 contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     uint256 private constant _DEPLOYER_PK = 0xe7aa;
 
@@ -329,7 +329,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         return vm.toString(abi.encodePacked(_key.ckPrefix, _key.ckX));
     }
 
-    /// @dev Runs step 1 and exports INBOX_PROXY and SIGNAL_SERVICE.
+    /// @dev Runs `deployInboxProxy()` and exports INBOX_PROXY and SIGNAL_SERVICE.
     function _deployProxy() private returns (address proxy_) {
         address signals;
         (proxy_, signals) = _deployment.deployInboxProxy();
@@ -464,7 +464,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         );
     }
 
-    /// @dev The config hash (appendix A) over the environment's values.
+    /// @dev The config hash over the environment's values.
     function _configHash() private pure returns (bytes32) {
         return keccak256(
             abi.encode(

@@ -9,7 +9,7 @@ import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 
 /// @title EtnaInboxRecoverTest
-/// @notice Governance recovery (spec 8 steps 1-4, 8.3, 8.4) and landing across generations.
+/// @notice Governance recovery and landing across generations.
 contract EtnaInboxRecoverTest is EtnaLandTestBase {
     /// @dev R2 is for a second recovery at the same c.
     uint256 private constant _LEAN_R = 11;
@@ -186,7 +186,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _assertOrigin(_TWO_POW_48, 0, 0, 0, 0, 0);
     }
 
-    /// @dev RECOV-8.4-4: simulates an upgrade that wrote the next origin without advancing the
+    /// @dev Simulates an upgrade that wrote the next origin without advancing the
     /// generation.
     function test_recover_RevertWhen_NextOriginAlreadyWritten() external {
         uint256 slot = _originSlot(1);

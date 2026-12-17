@@ -6,7 +6,7 @@ import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
-/// @dev Pins the staking storage that appendix B fixes, and the bond records and seat table that
+/// @dev Pins the fixed staking storage that nodes read, and the bond records and seat table that
 /// follow it in the namespace, to their raw slots.
 contract EtnaStakingLayoutTest is EtnaStakingTestBase {
     /// @dev K_i is the key of private key i.

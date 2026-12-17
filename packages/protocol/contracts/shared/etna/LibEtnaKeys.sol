@@ -3,7 +3,7 @@ pragma solidity ^0.8.26;
 
 /// @title LibEtnaKeys
 /// @notice The secp256k1 consensus-key and signature checks of the Etna staking contract on L2
-/// and the Inbox's fallback keys on L1 (spec 4.1, 4.3, appendix A).
+/// and the Inbox's fallback keys on L1.
 /// @custom:security-contact security@taiko.xyz
 library LibEtnaKeys {
     // ---------------------------------------------------------------
@@ -46,7 +46,7 @@ library LibEtnaKeys {
         y_ = decompress(prefix_, x_);
     }
 
-    /// @dev Derives the Y coordinate of the point with the given X and SEC1 prefix (appendix A).
+    /// @dev Derives the Y coordinate of the point with the given X and SEC1 prefix.
     /// @param _prefix The SEC1 prefix: 0x02 for an even Y, 0x03 for an odd Y.
     /// @param _x The X coordinate.
     /// @return y_ The Y coordinate, below p, whose parity matches the prefix.

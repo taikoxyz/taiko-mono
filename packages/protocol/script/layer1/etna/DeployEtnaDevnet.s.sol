@@ -12,20 +12,20 @@ import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
 /// @title DeployEtnaDevnet
-/// @notice Deploys a new Etna chain from L2 block 0 (spec 10):
+/// @notice Deploys a new Etna chain from L2 block 0:
 /// 1. `deployInboxProxy()`, then export INBOX_PROXY and SIGNAL_SERVICE.
 /// 2. Build the L2 genesis with `script/layer2/build_etna_genesis.py`.
 /// 3. `deployInbox()`.
 /// @dev Environment:
 /// - PRIVATE_KEY; CONTRACT_OWNER (optional, defaults to the deployer).
 /// - L1_CHAIN_ID, L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING.
-/// - INBOX_PROXY, SIGNAL_SERVICE: outputs of step 1.
+/// - INBOX_PROXY, SIGNAL_SERVICE: outputs of `deployInboxProxy()`.
 /// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS.
 /// - GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
 /// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
 /// - ETNA_MIN_TOTAL_STAKE (token base units).
-/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks
-///   (PARAM-11-5), which nothing on chain checks.
+/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which nothing
+///   on chain checks.
 /// - ETNA_UNSETTLED_LIMIT: optional U; defaults to `DEFAULT_UNSETTLED_LIMIT`.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
@@ -37,7 +37,7 @@ contract DeployEtnaDevnet is Script {
     // External & Public Functions
     // ---------------------------------------------------------------
 
-    /// @notice Deploys the Inbox proxy on its bootstrap and the L1 SignalService (step 1).
+    /// @notice Deploys the Inbox proxy on its bootstrap and the L1 SignalService.
     /// @return proxy_ The Inbox proxy, owned by CONTRACT_OWNER or the deployer.
     /// @return signalService_ The L1 SignalService proxy, with the same owner.
     function deployInboxProxy() external returns (address proxy_, address signalService_) {
@@ -69,7 +69,7 @@ contract DeployEtnaDevnet is Script {
         console2.log("Export INBOX_PROXY and SIGNAL_SERVICE, then build the L2 genesis.");
     }
 
-    /// @notice Deploys `EtnaInbox` and upgrades the proxy if the deployer owns it (step 3).
+    /// @notice Deploys `EtnaInbox` and upgrades the proxy if the deployer owns it.
     /// @return inboxImpl_ The `EtnaInbox` implementation.
     function deployInbox() external returns (address inboxImpl_) {
         uint256 privateKey = _privateKey();

@@ -4,7 +4,7 @@ pragma solidity ^0.8.26;
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 
 /// @title MockUnzenInbox
-/// @notice The only Unzen Inbox calls the EtnaInbox makes (START-10-5a, LAND-6.1-8a).
+/// @notice The only Unzen Inbox calls the EtnaInbox makes.
 contract MockUnzenInbox {
     IInbox.CoreState internal _state;
     uint48 internal _proposeCutoff;

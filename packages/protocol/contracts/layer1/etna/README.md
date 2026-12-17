@@ -1,43 +1,42 @@
 # Etna contracts
 
-Section numbers refer to the [Etna specification][spec].
+These contracts implement the [Etna specification][spec].
 
 ## Contracts
 
 L1, in this directory:
 
-- `iface/IEtnaInbox.sol`, `impl/EtnaInbox.sol`: `init` and the Etna start write (spec 10), `land`
-  (6.1), governance `recover` (8, 8.3, 8.4), the DAO fallback key set and `minTotalStake` (4.3),
-  the rules schedule (10.1) and Inbox slots 258–293 (appendix B).
+- `iface/IEtnaInbox.sol`, `impl/EtnaInbox.sol`: `init` and the Etna start write, `land`,
+  governance `recover`, the DAO fallback key set and `minTotalStake`, the rules schedule and Inbox
+  slots 258–293.
 - `iface/IUnzenProposeCutoff.sol`: the `proposeCutoff()` getter the upgraded Unzen Inbox exposes
   and `setOrigin` reads.
 - `impl/EtnaInboxBootstrap.sol`: the Inbox proxy's first implementation; it only sets the owner, so
-  the proxy address exists before the L2 `EtnaStaking` that fixes it (10 step 1).
+  the proxy address exists before the L2 `EtnaStaking` that fixes it.
 
 L2 and shared, under `contracts/`:
 
 - `layer2/etna/iface/IEtnaStaking.sol`, `layer2/etna/EtnaStaking.sol`: bonds, seats, the
-  block-start call `onBlockStart`, double-sign slashing and DAO forfeiture (4.1, 4.2, 4.4), the
-  owner's `minStake` setter, the registrar's consensus-key allowlist and the staking storage of
-  appendix B. The interface has no imports, so clients can copy it.
+  block-start call `onBlockStart`, double-sign slashing and DAO forfeiture, the owner's `minStake`
+  setter, the registrar's consensus-key allowlist and the fixed staking storage that nodes read.
+  The interface has no imports, so clients can copy it.
 - `layer2/etna/libs/LibCometVote.sol`: `chainDomain`, the 48-byte CometBFT `chain_id` and the
-  CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against (3.1, 4.1,
-  appendix A).
+  CometBFT v0.40.1 vote sign bytes that double-sign evidence is checked against.
 - `shared/signal/EtnaSignalService.sol`: the root-only SignalService that L1 and L2 share; the
   immutable `usesBeaconRoots` is false on L1 and true on L2.
 - `shared/etna/LibEtnaKeys.sol`: 33-byte secp256k1 key decompression, `ckAddr` and 65-byte low-s
   signature recovery, for staking registration and double-sign checks and for the Inbox's fallback
-  key checks (4.1, 4.3, appendix A).
+  key checks.
 
 ## Choices the spec leaves open
 
 - The Inbox proxy starts on `EtnaInboxBootstrap`, so its address exists before the `EtnaStaking`
   that fixes it. The owner then calls `upgradeToAndCall(EtnaInbox, init(...))`, and `init` also
   requires the owner. Slot 258 then reads 3.
-- The stored fallback key list is a dynamic array at slot 275, which appendix B leaves unused, two
-  words per key from keccak256(275). No anchor witness proves it, and clients do not read it as
-  storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and accept it only
-  if its hash equals slot 278.
+- The stored fallback key list is a dynamic array at slot 275, which the fixed layout leaves
+  unused, two words per key from keccak256(275). No anchor witness proves it, and clients do not
+  read it as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and
+  accept it only if its hash equals slot 278.
 - The events: `FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys)` and
   `MinTotalStakeUpdated(uint256 value)`, which `init` emits in that order, as the setters would;
   `Landed` carries `VERSION = 1`; `Recovered` carries the new generation, c, R's number and
@@ -46,7 +45,7 @@ L2 and shared, under `contracts/`:
 - `originMultisig` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
 - U and the `EtnaStaking` address are Inbox immutables with views, so `init` computes the config
-  hash from them instead of taking it as an input, and a value outside the spec bounds cannot be
+  hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
 - The first three fields of a slot 290 origin record are each below 2^48.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
@@ -59,10 +58,10 @@ L2 and shared, under `contracts/`:
   signature with V in {0, 1}. Their timestamp seconds are an int64 and their nanoseconds an int32,
   each with any value and no range check, so double-sign evidence is accepted even at a timestamp
   stock CometBFT would not sign.
-- The staking storage that appendix B does not name (bond records, the key-to-bond lookup, the bond
-  count, the seat table, the miss counts, the occupancy bitmap, the last generation, the last full
-  store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401, the key
-  allowlist at T + 402 and its epoch at T + 403) follows the named words in the same namespace.
+- The staking storage that the fixed layout does not name (bond records, the key-to-bond lookup,
+  the bond count, the seat table, the miss counts, the occupancy bitmap, the last generation, the
+  last full store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401, the
+  key allowlist at T + 402 and its epoch at T + 403) follows the named words in the same namespace.
 - `cleanSeats` marks the snapshot records that still match their live seats, and a full store
   rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
   clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
@@ -155,23 +154,22 @@ cast call --rpc-url "$L2_RPC" --block 0 "$ETNA_STAKING" 'inbox()(address)'
 (ETNA_UNSETTLED_LIMIT, 151,200 if unset, empty or zero), then upgrades and initializes the proxy
 with the fallback keys (ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE if the deployer owns it, or
 logs that call for the owner. Use the same U for the genesis and the Inbox: the config hash commits
-it, and the withdrawal bound depends on it. No contract checks two spec 11 bounds. The operator must
-set `withdrawalDelay` to at least U + 129 + an evidence window that covers getting a double-sign
-report included, detecting a bad landing and executing its rollback (suggested no less than seven
-days). The operator must also set `MAX_ANCHOR_AGE` above the L1 finality delay. That delay is the
-age the newest finalized L1 block reaches just before the next finalization while L1 finalizes on
-schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for slots missed at
-an epoch boundary and for nodes' delay in importing that finalization.
-`init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that
-proposers can keep an anchor until the next multiple of 64 (CONS-3.3-4), a deployment also adds
-the time 64 blocks take (256 s at 4-second blocks), with an allowance for slower blocks and for
-a proposer that picks an earlier finalized block (spec 11, PARAM-11-5); a value without this
-addition is valid, and anchors then move sooner, when they age out. `forfeitBps` is an explicit
-deployment input in [1, 10,000], with no production default. The deployment manifest must also pin
-independent `C_CAP_MIN` and a conservative per-TAIKO `P_REF` in the same currency, with its source,
-haircut, expiry, review frequency and responsible owner, from which the DAO chooses `minTotalStake`.
-These are launch acceptance checks, not a price oracle or a consensus or signing gate; see SPEC 4.3,
-4.4 and 11 and ACCEPTANCE 4.
+it, and the withdrawal bound depends on it. No contract checks two deployment bounds. The operator
+must set `withdrawalDelay` to at least U + 129 + an evidence window that covers getting a
+double-sign report included, detecting a bad landing and executing its rollback (suggested no less
+than seven days). The operator must also set `MAX_ANCHOR_AGE` above the L1 finality delay. That
+delay is the age the newest finalized L1 block reaches just before the next finalization while L1
+finalizes on schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for
+slots missed at an epoch boundary and for nodes' delay in importing that finalization.
+`init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that proposers
+can keep an anchor until the next multiple of 64, a deployment also adds the time 64 blocks take
+(256 s at 4-second blocks), with an allowance for slower blocks and for a proposer that picks an
+earlier finalized block; a value without this addition is valid, and anchors then move sooner,
+when they age out. `forfeitBps` is an explicit deployment input in [1, 10,000], with no production
+default. The deployment manifest must also pin independent `C_CAP_MIN` and a conservative
+per-TAIKO `P_REF` in the same currency, with its source, haircut, expiry, review frequency and
+responsible owner, from which the DAO chooses `minTotalStake`.
+These are launch acceptance checks, not a price oracle or a consensus or signing gate.
 
 ## Tests
 
