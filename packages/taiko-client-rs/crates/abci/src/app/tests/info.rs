@@ -537,12 +537,12 @@ fn prior_state_schema_is_refused() {
         )
     };
     let mut old = fx.expected_state();
-    old.schema_version = 23;
+    old.schema_version = 24;
     store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 23 is refused");
+    let err = open(&store).expect_err("schema 24 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 23 (expected 24)"),
+            if msg == "unsupported app state schema 24 (expected 25)"),
         "{err:?}"
     );
 
@@ -691,7 +691,7 @@ async fn signers_query_round_trips() {
         serde_json::json!({
             "next": {
                 "source": "fallback",
-                "fallback_reason": "generation_origin",
+                "fallback_reason": "generation_start",
                 "snapshot_height": null,
                 "total_stake": null,
                 "min_total_stake": null,

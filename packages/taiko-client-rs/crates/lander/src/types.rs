@@ -356,7 +356,6 @@ pub struct PreparedBatch {
     #[serde(with = "rlp_serde_option")]
     pub p_anchor_witness: Option<AnchorWitness>,
     /// The generation record's fallback key list, which signs o + 1 and o + 2 at power 1 each.
-    #[serde(rename = "origin_fallback_keys")]
     pub generation_keys: FallbackKeys,
     /// Canonical protobuf of header(p), hashing to `checkpoint_comet_hash`; present exactly
     /// when p is above o.

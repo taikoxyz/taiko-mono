@@ -286,7 +286,7 @@ under the new generation.
 
 `/status` (field `signers`) and the ABCI query `/signers` report where the sets that sign the
 next two heights come from, as `next` and `after`: the source (`candidate` or `fallback`), the
-reason the fallback keys sign (`generation_origin` for a generation's first two blocks,
+reason the fallback keys sign (`generation_start` for a generation's first two blocks,
 `min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `imported`
 for an s + 1 set whose cause a checkpoint import cannot know), the candidate's stored total stake
 (none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the

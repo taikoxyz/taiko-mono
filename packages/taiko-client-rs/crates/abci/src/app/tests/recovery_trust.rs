@@ -103,10 +103,10 @@ async fn recovery_start_reports_the_fallback_keys_hash() {
     assert_eq!(reported.fallback_keys_hash, crate::test_utils::recovery_fallback_keys().hash());
     let wire = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(
-        wire["recovery_origin"]["fallback_keys_hash"],
+        wire["recovery_start"]["fallback_keys_hash"],
         serde_json::to_value(recovery.fallback_keys_hash).unwrap()
     );
-    assert!(wire["recovery_origin"].get("committee_hash").is_none());
+    assert!(wire["recovery_start"].get("committee_hash").is_none());
 }
 
 /// SYNC-9-6a 6a.g, RECOV-8-5: each read fails while a newer finalized block is to be followed.

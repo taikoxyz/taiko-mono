@@ -72,10 +72,7 @@ impl EtnaHandoffSubCommand {
         let driver =
             Driver::new(build_config(common, &self.driver_flags, &self.unzen_flags)).await?;
         let derived = driver
-            .run_until_etna(
-                switch.fork_timestamp,
-                common.engine_control_dir.join("unzen-origin.json"),
-            )
+            .run_until_etna(switch.fork_timestamp, common.engine_control_dir.join("unzen-end.json"))
             .await?;
         let switch_genesis = SwitchGenesis {
             l1_number: derived.finalized_l1_number,

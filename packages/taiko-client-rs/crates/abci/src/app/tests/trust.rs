@@ -78,7 +78,7 @@ async fn trust_query_is_closed_and_available_before_init() {
             "session_id",
             "chain_id",
             "generation",
-            "recovery_origin",
+            "recovery_start",
             "phase",
             "target",
             "committed_head",

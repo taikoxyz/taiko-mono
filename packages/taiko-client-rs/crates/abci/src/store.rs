@@ -39,7 +39,7 @@ pub const STATE_FILE: &str = "abci-state.json";
 pub const TMP_FILE: &str = "abci-state.json.tmp";
 
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 24;
+pub const STATE_SCHEMA_VERSION: u32 = 25;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,7 +199,6 @@ impl SignerStatus {
 #[serde(rename_all = "snake_case")]
 pub enum FallbackReason {
     /// The set signs one of a generation's first two blocks.
-    #[serde(rename = "generation_origin")]
     GenerationStart,
     /// The minimum total stake is `2^256 − 1` ([`Unusable::MinTotalStakeMax`]).
     MinTotalStakeMax,
@@ -229,7 +228,7 @@ impl FallbackReason {
     /// The reason's name, as JSON writes it and metrics label it.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::GenerationStart => "generation_origin",
+            Self::GenerationStart => "generation_start",
             Self::MinTotalStakeMax => "min_total_stake_max",
             Self::StaleSnapshot => "stale_snapshot",
             Self::BelowMinTotalStake => "below_min_total_stake",

@@ -323,9 +323,9 @@ async fn prepare_authenticates_fixed_start_and_genesis() {
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     let mut keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["deployment", "genesis", "origin", "schema_version", "witness"]);
-    assert_eq!(value["schema_version"], 4);
-    assert_eq!(value["origin"]["max_anchor_age"], 5_400);
+    assert_eq!(keys, ["deployment", "genesis", "recovery", "schema_version", "witness"]);
+    assert_eq!(value["schema_version"], 5);
+    assert_eq!(value["recovery"]["max_anchor_age"], 5_400);
     let torn = dir.path().join("torn.json");
     let bytes = std::fs::read(&out).unwrap();
     std::fs::write(&torn, &bytes[..bytes.len() / 2]).unwrap();
@@ -453,9 +453,9 @@ async fn prepare_reports_a_timed_out_list_read_as_missing() {
 async fn plan_refuses_other_schemas() {
     let source = Source::new();
     let plan = fixture_plan(&source).await;
-    assert_eq!(plan.schema_version, 4);
+    assert_eq!(plan.schema_version, 5);
     plan.validate().unwrap();
-    for version in [0, 1, 2, 3, 5] {
+    for version in [0, 1, 2, 3, 4, 6] {
         assert!(matches!(
             RecoveryPlan { schema_version: version, ..plan.clone() }.validate(),
             Err(RecoveryCommandError::Parse("plan schema"))
@@ -467,7 +467,7 @@ async fn plan_refuses_other_schemas() {
     unversioned.as_object_mut().unwrap().remove("schema_version");
     let mut old = value.clone();
     old["schema_version"] = 3.into();
-    old["origin"].as_object_mut().unwrap().remove("max_anchor_age");
+    old["recovery"].as_object_mut().unwrap().remove("max_anchor_age");
     for (name, value) in [("unversioned", unversioned), ("previous", old), ("current", value)] {
         let path = dir.path().join(format!("{name}.json"));
         std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();

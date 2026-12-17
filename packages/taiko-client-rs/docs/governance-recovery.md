@@ -135,7 +135,7 @@ their own, in sync with the chain and with its signer running, and no party hold
 them.
 
 `status` shows what the plan fixes ([step 3](#3-install-the-new-stores)): the
-`fallback_keys_hash` and `origin_keys` that sign c+1 and c+2, the generation record's
+`fallback_keys_hash` and `generation_keys` that sign c+1 and c+2, the generation record's
 `max_anchor_age`, the `min_total_stake` that the
 proof at R holds (`2^256 - 1` after the first sequence), and, with `--public-key`, whether this
 node's key is a generation key. The holder of a generation key runs its validator on the new
@@ -203,7 +203,7 @@ is no invalid evidence: take the settled EL state at c first
 
 `prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
 with the other operators (ACC §2.2): every honest node of the generation has the same genesis.
-Check that `fallback_keys_hash` and `origin_keys` are the list the DAO's proposal left in slot
+Check that `fallback_keys_hash` and `generation_keys` are the list the DAO's proposal left in slot
 278, `max_anchor_age` is the value slot 282 held when `recover`
 executed, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes
 the genesis or the recovery start, only `observed_checkpoint_height`.
@@ -246,12 +246,12 @@ at 12.
 {
   "generation": 1,
   "chain_id": "etna-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "origin_height": 6,
+  "start_height": 6,
   "recovery_l1_block": 100,
   "genesis_time": "2026-11-08T00:00:00Z",
   "genesis_hash": "0x1111111111111111111111111111111111111111111111111111111111111111",
   "fallback_keys_hash": "0xbd6806e914fa7e29c76343f854f99a4c6471b6feeb453d2b2fc6574d94379a4a",
-  "origin_keys": [
+  "generation_keys": [
     "0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
     "0x02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
   ],
@@ -259,12 +259,12 @@ at 12.
   "min_total_stake": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
   "observed_checkpoint_height": 12,
   "installed": true,
-  "local_key_is_origin_key": true
+  "local_key_is_generation_key": true
 }
 ```
 
 `status` reads only the plan and the home's `genesis.json`; it never queries a running service.
-`local_key_is_origin_key` says whether `--public-key` is one of `origin_keys`, and is `null`
+`local_key_is_generation_key` says whether `--public-key` is one of `generation_keys`, and is `null`
 without it. `min_total_stake` is the value at R, shown for comparison only: each block of the
 new generation reads it from its own anchor.
 

@@ -15,7 +15,6 @@ pub struct RecoveryStatus {
     /// The generation's full Comet chain ID.
     pub chain_id: String,
     /// Fixed retained L2 start c.
-    #[serde(rename = "origin_height")]
     pub start_height: u64,
     /// Fixed L1 recovery execution block R.
     pub recovery_l1_block: u64,
@@ -26,7 +25,6 @@ pub struct RecoveryStatus {
     /// The generation record's `fallbackKeysHash` (slot 278 at `recover`).
     pub fallback_keys_hash: B256,
     /// The keys of that list, ascending: the genesis validators at power 1.
-    #[serde(rename = "origin_keys")]
     pub generation_keys: Vec<ConsensusKey>,
     /// The generation record's `maxAnchorAge`, in seconds.
     pub max_anchor_age: u64,
@@ -37,7 +35,6 @@ pub struct RecoveryStatus {
     /// Whether the given home holds this plan's genesis.json; absent without a home.
     pub installed: Option<bool>,
     /// Whether the given public key is one of [`Self::generation_keys`]; absent without a key.
-    #[serde(rename = "local_key_is_origin_key")]
     pub local_key_is_generation_key: Option<bool>,
 }
 

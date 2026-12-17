@@ -125,7 +125,7 @@ async fn gauges_follow_a_mode_switch() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let start = &["generation_origin"];
+    let start = &["generation_start"];
     assert_eq!(signing_gauges(), gauges((1, 1), start, start, 0, 0), "nothing decided yet");
 
     let members = [(test_key(11), 5), (test_key(12), 7)];

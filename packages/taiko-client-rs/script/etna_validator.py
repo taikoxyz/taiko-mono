@@ -44,7 +44,7 @@ APP_LIFECYCLE_STOPS = ("ABCI server stopped", "app worker stopped", "checkpoint 
 SIGNER_SOCKET_PREFIX = "signer-"
 SIGNER_SOCKET_SUFFIX = ".sock"
 MAX_UNIX_SOCKET_PATH = 103  # macOS sun_path holds 104 bytes with the terminating NUL
-# Trust-control version; every response carries recovery_origin (null for generation zero).
+# Trust-control version; every response carries recovery_start (null for generation zero).
 CONTROL_SCHEMA = 2
 # Signer exit for lost or uncertain signing state (RECOV-8.2-3); other exits restart the pair,
 # up to SIGNER_CRASH_LIMIT within SIGNER_CRASH_WINDOW seconds (SYNC-9-14).
@@ -780,7 +780,7 @@ class Supervisor:
             value = json.loads(data)
             if (value.get("schema_version") != CONTROL_SCHEMA
                     or not isinstance(value.get("session_id"), str)
-                    or "recovery_origin" not in value):
+                    or "recovery_start" not in value):
                 raise ValueError("invalid private observation schema")
             return value
 

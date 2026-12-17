@@ -119,7 +119,7 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
             assert_eq!(private_trust["schema_version"], 2);
             assert_eq!(private_trust["generation"], 1);
             assert_eq!(private_trust["phase"], "ready");
-            assert_eq!(private_trust["recovery_origin"]["height"], 6);
+            assert_eq!(private_trust["recovery_start"]["height"], 6);
             let first = c.cmt.call("block", &[("height", "7".into())]).await?;
             let first_comet: tendermint::Block = serde_json::from_value(first["block"].clone())?;
             assert_eq!(first_comet.header.height.value(), 7);

@@ -212,7 +212,7 @@ mod tests {
             "session_id",
             "chain_id",
             "generation",
-            "recovery_origin",
+            "recovery_start",
             "phase",
             "target",
             "committed_head",
@@ -245,8 +245,8 @@ mod tests {
         BufReader::new(stream).read_until(b'\n', &mut line).await.unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
         assert_eq!(wire["schema_version"], CONTROL_SCHEMA_VERSION);
-        assert!(wire.as_object().unwrap().contains_key("recovery_origin"));
-        assert!(wire["recovery_origin"].is_null());
+        assert!(wire.as_object().unwrap().contains_key("recovery_start"));
+        assert!(wire["recovery_start"].is_null());
         assert!(exchange(&path, b"{\"schema_version\":3,\"op\":\"observe\"}\n").await.is_err());
         task.abort();
     }

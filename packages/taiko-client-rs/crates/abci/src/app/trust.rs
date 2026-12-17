@@ -130,7 +130,6 @@ pub struct TrustSnapshot {
     /// Verified AppState generation; absent before InitChain.
     pub generation: Option<u64>,
     /// Recovery evidence summary; null for generation zero and before authentication.
-    #[serde(rename = "recovery_origin")]
     pub recovery_start: Option<RecoveryTrustStart>,
     /// Current phase; only [`TrustPhase::Ready`] authorizes signing (SYNC-9-10/9-15).
     pub phase: TrustPhase,

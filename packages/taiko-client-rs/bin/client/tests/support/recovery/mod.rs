@@ -259,7 +259,7 @@ impl Commands {
         self.cli(args, &format!("prepare-{generation}")).await?;
         let report = self.status(&plan, None, &format!("status-{generation}")).await?;
         ensure!(
-            report["origin_height"] == self.start_height && report["generation"] == generation,
+            report["start_height"] == self.start_height && report["generation"] == generation,
             "prepare must retain the actual start: {report}"
         );
         Ok(plan)

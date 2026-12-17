@@ -190,8 +190,8 @@ async fn import_accepts_preimage_for_s_minus_1() {
 async fn import_refuses_other_package_schemas() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
     let honest = import_package(&fx, 6).await;
-    assert_eq!(IMPORT_SCHEMA, 5);
-    for schema in [1, 2, 3, 4, 6] {
+    assert_eq!(IMPORT_SCHEMA, 6);
+    for schema in [1, 2, 3, 4, 5, 7] {
         let old = ImportPackage { schema, ..honest.clone() };
         let result =
             authenticate_import(&old, frames(&fx, 6).into_iter(), &fx.params, &OwnL1(fx.clone()))

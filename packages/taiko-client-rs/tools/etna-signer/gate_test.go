@@ -164,13 +164,13 @@ func control(t *testing.T, reply func(map[string]any) any) string {
 }
 
 // snapshot is a trust reply for session "test:7" at eligible height 1; the supervisor's observe
-// requires recovery_origin.
+// requires recovery_start.
 func snapshot(ready bool) map[string]any {
 	return snapshotAt(ready, 1)
 }
 
 func snapshotAt(ready bool, eligible uint64) map[string]any {
-	return map[string]any{"schema_version": controlSchema, "session_id": "test:7", "chain_id": chain, "phase": map[bool]string{true: "ready", false: "catching_up"}[ready], "eligible_height": eligible, "reason": nil, "recovery_origin": nil}
+	return map[string]any{"schema_version": controlSchema, "session_id": "test:7", "chain_id": chain, "phase": map[bool]string{true: "ready", false: "catching_up"}[ready], "eligible_height": eligible, "reason": nil, "recovery_start": nil}
 }
 
 // filePV is one validator initialized as an operator does, admitted for testComet.
@@ -209,7 +209,7 @@ func recoveredSnapshot(g uint64) map[string]any {
 	value["target"] = map[string]any{"l1_number": 10, "l1_hash": "0x" + strings.Repeat("a", 64), "height": 6, "hash": hash, "comet_hash": comet, "generation": g, "inbox": "0x" + strings.Repeat("1", 40)}
 	value["committed_head"] = map[string]any{"height": 6, "hash": hash}
 	value["trusted_consensus_head"] = map[string]any{"height": 6, "hash": hash}
-	value["recovery_origin"] = map[string]any{"generation": g, "height": 6, "l1_number": 9, "l1_hash": "0x" + strings.Repeat("a", 64), "l1_timestamp": 100, "el_hash": hash, "comet_hash": comet, "fallback_keys_hash": "0x" + strings.Repeat("d", 64)}
+	value["recovery_start"] = map[string]any{"generation": g, "height": 6, "l1_number": 9, "l1_hash": "0x" + strings.Repeat("a", 64), "l1_timestamp": 100, "el_hash": hash, "comet_hash": comet, "fallback_keys_hash": "0x" + strings.Repeat("d", 64)}
 	return value
 }
 

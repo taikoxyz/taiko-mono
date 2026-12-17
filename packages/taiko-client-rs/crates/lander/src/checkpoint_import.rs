@@ -79,7 +79,7 @@ pub enum ImportError {
 }
 
 /// The only supported [`ImportPackage::schema`]; older versions are refused, with no migration.
-pub const IMPORT_SCHEMA: u32 = 5;
+pub const IMPORT_SCHEMA: u32 = 6;
 
 /// An import package: `package.json` holds everything but the EL headers
 /// (`execution_headers.jsonl`); block payloads are streamed separately.
@@ -94,7 +94,7 @@ pub struct ImportPackage {
     pub checkpoint_height: u64,
     /// Fixed start EL header, independently bound by genesis or the recovery witness.
     /// A later generation-zero import whose window starts above the start can omit it.
-    #[serde(rename = "origin_header", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_header: Option<Header>,
     /// Historical start context needed across recovery restart; absent for generation zero.
     pub recovery_bootstrap: Option<abci::recovery::RecoveryBootstrap>,

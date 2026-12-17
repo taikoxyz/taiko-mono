@@ -89,7 +89,7 @@ class TrustPeer:
                 response = dict(schema_version=2, session_id=self.session, chain_id=self.chain,
                                 generation=self.generation, phase=self.phase, target=None,
                                 committed_head=None, trusted_consensus_head=None, reason=None,
-                                recovery_origin=self.recovery if self.ready else None)
+                                recovery_start=self.recovery if self.ready else None)
                 response.update(self.extra)
                 self.observations.append(response)
                 held = self.observation_hold
@@ -486,7 +486,7 @@ class SupervisorLifecycle(TrustPeer):
         runtime = object.__new__(module.Supervisor)
         runtime.chain = self.chain
         ready = dict(schema_version=2, session_id=self.session, chain_id=self.chain,
-                     generation=self.generation, recovery_origin=self.recovery, phase="ready",
+                     generation=self.generation, recovery_start=self.recovery, phase="ready",
                      target=None, committed_head=None, trusted_consensus_head=None, reason=None)
         self.assertTrue(runtime.ready(ready))
         for phase in ("acquiring", "catching_up", "halted", "Ready", "", None):
@@ -494,7 +494,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertFalse(runtime.ready({key: value for key, value in ready.items() if key != "phase"}))
         self.assertFalse(runtime.ready(dict(ready, chain_id="other-chain")))
         self.assertFalse(runtime.ready({key: value for key, value in ready.items() if key != "chain_id"}))
-        recovered = dict(ready, generation=3, recovery_origin=dict(generation=3, height=6))
+        recovered = dict(ready, generation=3, recovery_start=dict(generation=3, height=6))
         self.assertTrue(runtime.ready(recovered))
 
     def test_initial_transport_session_does_not_restart_healthy_comet(self):
@@ -1952,7 +1952,7 @@ class SupervisorUnitTests(unittest.TestCase):
                 peer, _ = server.accept()
                 with peer:
                     requests.append(json.loads(peer.makefile("rb").readline()))
-                    reply = dict(schema_version=version, session_id="session", recovery_origin=None)
+                    reply = dict(schema_version=version, session_id="session", recovery_start=None)
                     peer.sendall((json.dumps(reply) + "\n").encode())
 
             for version in (2, 1):
@@ -2014,7 +2014,7 @@ class SupervisorUnitTests(unittest.TestCase):
             runtime.events, runtime.prior_observation = runtime.store / "absent-denial.json", None
             runtime.observe = lambda: dict(
                 schema_version=2, session_id="old-session", phase="halted", chain_id="old-chain",
-                generation=0, reason="recovery generation 0 superseded by 1", recovery_origin=None)
+                generation=0, reason="recovery generation 0 superseded by 1", recovery_start=None)
             runtime.tick()
             reason = b"terminal app trust or deployment identity\n"
             self.assertEqual(runtime.latch.read_bytes(), reason)

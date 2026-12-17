@@ -906,10 +906,10 @@ async fn recovered_trust_summary_uses_verified_recovery_header() {
     let snapshot = app.trust_handle().snapshot();
     assert!(snapshot.is_ready());
     let wire = serde_json::to_value(&snapshot).unwrap();
-    assert_eq!(wire["recovery_origin"]["generation"], 1);
-    assert_eq!(wire["recovery_origin"]["height"], 6);
+    assert_eq!(wire["recovery_start"]["generation"], 1);
+    assert_eq!(wire["recovery_start"]["height"], 6);
     assert_eq!(
-        wire["recovery_origin"]["l1_hash"],
+        wire["recovery_start"]["l1_hash"],
         serde_json::to_value(w.recovery_header.hash()).unwrap()
     );
 }
