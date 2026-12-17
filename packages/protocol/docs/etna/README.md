@@ -80,11 +80,12 @@ The Etna block-production and validation rules are in
   A failed call at H selects fallback for H + 2. Misses and the live seat
   mapping still update between snapshots.
 - **Anchors:** every block reads L1 through its anchor, a finalized L1 block.
-  Proposers move the anchor at the first multiple of 64 after a newer L1
-  block finalizes and keep it in between while it still serves the block
-  (3.3), so the anchor moves about once per L1 epoch, and L1 → L2 messages,
-  DAO changes and landed checkpoints reach L2 within 64 blocks of finalizing
-  on L1. This is the proposer's rule, not a validity rule. The
+  Proposers ordinarily adopt a newer finalized L1 block at the next multiple
+  of 64, or at the one after when their L1 node has only just shown it as
+  finalized, and keep the anchor in between while it still serves the block
+  (3.3). The anchor thus moves about once per L1 epoch, and L1 → L2 messages,
+  DAO changes and landed checkpoints reach L2 when it does. This is the
+  proposer's rule, not a validity rule. The
   guests authenticate every anchor on a chain of L1 headers that ends at the
   landing's reference block. Headers are joined by parent hashes or by the
   block hashes L1 keeps in state (EIP-2935); one such link reaches back up to
