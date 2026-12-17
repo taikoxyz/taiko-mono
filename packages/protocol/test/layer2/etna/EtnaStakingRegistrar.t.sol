@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
@@ -13,6 +14,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
     uint256 private constant _K2 = 2;
 
     address private constant _REGISTRAR = address(0x5E57);
+    address private constant _NEXT_REGISTRAR = address(0x5E58);
 
     uint256 private constant _M = MIN_STAKE;
 
@@ -152,5 +154,42 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         staking.topUp(bondId, 1);
         _assertSeatOfBond(bondId, true, 0, "seated again");
         assertEq(staking.bondAt(bondId).effStake, 2 * _M, "at the raised value");
+    }
+
+    // ---------------------------------------------------------------
+    // Replacing the registrar
+    // ---------------------------------------------------------------
+
+    /// @dev An upgrade to a new registrar drops every earlier allowance; a held seat stays.
+    function test_upgrade_NewRegistrarStartsFromAnEmptyList() external {
+        _allowKey(_K1);
+        uint256 bondId = _register(_K1, Bob, _M);
+        _allowKey(_K2);
+
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.registrar = _NEXT_REGISTRAR;
+        address next = address(new EtnaStaking(cfg));
+        vm.prank(STAKING_OWNER);
+        staking.upgradeTo(next);
+
+        assertEq(staking.registrar(), _NEXT_REGISTRAR, "replaced");
+        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1 no longer allowed");
+        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K2)), "K2 no longer allowed");
+        _assertSeatOfBond(bondId, true, 0, "the seated bond keeps its seat");
+
+        _fund(Carol, _M);
+        bytes memory publicKey = EtnaTestKeys.publicKey(_K2);
+        bytes memory pop = EtnaVoteKeys.popSig(_K2, staking, Carol);
+        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.prank(Carol);
+        staking.register(publicKey, _M, pop);
+
+        vm.expectRevert(IEtnaStaking.NotRegistrar.selector);
+        vm.prank(_REGISTRAR);
+        staking.setKeyAllowed(EtnaTestKeys.ckAddr(_K2), true);
+
+        _allowKey(_K2);
+        vm.prank(Carol);
+        assertEq(staking.register(publicKey, _M, pop), 1, "K2 registers once allowed again");
     }
 }

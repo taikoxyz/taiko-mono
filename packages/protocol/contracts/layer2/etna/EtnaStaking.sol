@@ -56,7 +56,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 minStake;
         /// @dev Bit s is set only if record s still describes the live seat. Zero on upgrade.
         uint128 cleanSeats;
-        mapping(address ckAddr => bool allowed) allowedKeys;
+        /// @dev Keyed by registrar, so an upgrade that replaces it starts from an empty list.
+        mapping(address registrar => mapping(address ckAddr => bool allowed)) allowedKeys;
     }
 
     // ---------------------------------------------------------------
@@ -349,7 +350,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function setKeyAllowed(address _ckAddr, bool _allowed) external {
         require(msg.sender == registrar, NotRegistrar());
-        _stakingStorage().allowedKeys[_ckAddr] = _allowed;
+        _stakingStorage().allowedKeys[msg.sender][_ckAddr] = _allowed;
         emit KeyAllowedSet(_ckAddr, _allowed);
     }
 
@@ -441,7 +442,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function keyAllowed(address _ckAddr) external view returns (bool) {
-        return _stakingStorage().allowedKeys[_ckAddr];
+        return _stakingStorage().allowedKeys[registrar][_ckAddr];
     }
 
     /// @inheritdoc IEtnaStaking
@@ -552,7 +553,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         private
         returns (uint8 seat_)
     {
-        require(registrar == address(0) || $.allowedKeys[_ckAddr], KeyNotAllowed());
+        require(registrar == address(0) || $.allowedKeys[registrar][_ckAddr], KeyNotAllowed());
         uint256 occupied = $.occupied;
         uint256 empty = ~occupied & ((uint256(1) << nMax) - 1);
         require(empty != 0, NoEmptySeat());
