@@ -17,7 +17,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// 2. Build the L2 genesis with `script/layer2/build_etna_genesis.py`.
 /// 3. `deployInbox()`.
 /// @dev Environment:
-/// - PRIVATE_KEY; CONTRACT_OWNER (optional, defaults to the deployer).
+/// - PRIVATE_KEY.
 /// - L1_CHAIN_ID, L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING.
 /// - INBOX_PROXY, SIGNAL_SERVICE: outputs of `deployInboxProxy()`.
 /// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS.
@@ -26,23 +26,20 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// - ETNA_MIN_TOTAL_STAKE (token base units).
 /// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which nothing
 ///   on chain checks.
-/// - ETNA_UNSETTLED_LIMIT: optional U; defaults to `DEFAULT_UNSETTLED_LIMIT`.
+/// - ETNA_UNSETTLED_LIMIT: U.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnet is Script {
-    /// @notice Default U: seven days of 4-second blocks.
-    uint64 public constant DEFAULT_UNSETTLED_LIMIT = 151_200;
-
     // ---------------------------------------------------------------
     // External & Public Functions
     // ---------------------------------------------------------------
 
     /// @notice Deploys the Inbox proxy on its bootstrap and the L1 SignalService.
-    /// @return proxy_ The Inbox proxy, owned by CONTRACT_OWNER or the deployer.
+    /// @return proxy_ The Inbox proxy, owned by the deployer.
     /// @return signalService_ The L1 SignalService proxy, with the same owner.
     function deployInboxProxy() external returns (address proxy_, address signalService_) {
         uint256 privateKey = _privateKey();
-        address owner = _owner(privateKey);
+        address owner = vm.addr(privateKey);
         require(vm.envUint("L1_CHAIN_ID") == block.chainid, L1ChainIdMismatch());
         address remoteSignalService = vm.envAddress("REMOTE_SIGNAL_SERVICE");
         require(
@@ -69,7 +66,7 @@ contract DeployEtnaDevnet is Script {
         console2.log("Export INBOX_PROXY and SIGNAL_SERVICE, then build the L2 genesis.");
     }
 
-    /// @notice Deploys `EtnaInbox` and upgrades the proxy if the deployer owns it.
+    /// @notice Deploys `EtnaInbox`, then upgrades and initializes the proxy.
     /// @return inboxImpl_ The `EtnaInbox` implementation.
     function deployInbox() external returns (address inboxImpl_) {
         uint256 privateKey = _privateKey();
@@ -78,24 +75,15 @@ contract DeployEtnaDevnet is Script {
         require(config.signalService.code.length != 0, SignalServiceHasNoCode());
         require(config.proofVerifier.code.length != 0, ProofVerifierHasNoCode());
         require(vm.envUint("L1_CHAIN_ID") == block.chainid, L1ChainIdMismatch());
-        bool deployerOwnsProxy = EssentialContract(proxy).owner() == vm.addr(privateKey);
 
         vm.startBroadcast(privateKey);
         inboxImpl_ = address(new EtnaInbox(config));
-        if (deployerOwnsProxy) {
-            EssentialContract(proxy).upgradeToAndCall(inboxImpl_, _initCall());
-        }
+        EssentialContract(proxy).upgradeToAndCall(inboxImpl_, _initCall());
         vm.stopBroadcast();
 
         console2.log("EtnaInbox implementation:", inboxImpl_);
         console2.log("EtnaInbox proxy:", proxy);
-        if (deployerOwnsProxy) {
-            console2.log("  upgraded and initialized by its owner, the deployer");
-        } else {
-            console2.log("  owner:", EssentialContract(proxy).owner());
-            console2.log("  still on the bootstrap; its owner must send it this call:");
-            console2.logBytes(ownerInitCall(inboxImpl_));
-        }
+        console2.log("  upgraded and initialized by its owner, the deployer");
     }
 
     /// @notice Returns the genesis generator's L2 SignalService proxy address for a chain.
@@ -114,13 +102,6 @@ contract DeployEtnaDevnet is Script {
         return _l2ConstantAddress(_l2ChainId, 0x10003);
     }
 
-    /// @notice Returns the `upgradeToAndCall` the Inbox proxy owner sends to INBOX_PROXY.
-    /// @param _inboxImpl The `EtnaInbox` implementation.
-    /// @return The calldata.
-    function ownerInitCall(address _inboxImpl) public view returns (bytes memory) {
-        return abi.encodeCall(EtnaInbox.upgradeToAndCall, (_inboxImpl, _initCall()));
-    }
-
     // ---------------------------------------------------------------
     // Internal & Private Functions
     // ---------------------------------------------------------------
@@ -131,14 +112,6 @@ contract DeployEtnaDevnet is Script {
         uint256 key = vm.envUint("PRIVATE_KEY");
         require(key != 0, InvalidPrivateKey());
         return key;
-    }
-
-    /// @dev Reads CONTRACT_OWNER, falling back to the deployer when unset, empty or zero.
-    /// @param _key The deployment key.
-    /// @return The owner.
-    function _owner(uint256 _key) internal view returns (address) {
-        address owner = _isSet("CONTRACT_OWNER") ? vm.envAddress("CONTRACT_OWNER") : address(0);
-        return owner == address(0) ? vm.addr(_key) : owner;
     }
 
     /// @dev Reads the Inbox configuration. ETNA_STAKING must be the genesis predeploy for
@@ -157,15 +130,8 @@ contract DeployEtnaDevnet is Script {
             unzenInbox: address(0),
             etnaForkTime: 0,
             genesisSetter: address(0),
-            unsettledLimit: _unsettledLimit()
+            unsettledLimit: _envUint64("ETNA_UNSETTLED_LIMIT")
         });
-    }
-
-    /// @dev Reads ETNA_UNSETTLED_LIMIT, defaulting to `DEFAULT_UNSETTLED_LIMIT` when unset or zero.
-    /// @return The maximum number of unsettled L2 blocks.
-    function _unsettledLimit() internal view returns (uint64) {
-        uint256 limit = _isSet("ETNA_UNSETTLED_LIMIT") ? vm.envUint("ETNA_UNSETTLED_LIMIT") : 0;
-        return limit == 0 ? DEFAULT_UNSETTLED_LIMIT : SafeCast.toUint64(limit);
     }
 
     /// @dev Encodes `init` over the genesis environment.
@@ -227,13 +193,6 @@ contract DeployEtnaDevnet is Script {
             ++digits;
         }
         return address(uint160(prefix << (4 * (40 - digits))) | _id);
-    }
-
-    /// @dev Unlike `vm.envOr`, lets the caller revert on a malformed value.
-    /// @param _name The variable name.
-    /// @return Whether the variable is set and non-empty.
-    function _isSet(string memory _name) private view returns (bool) {
-        return vm.envExists(_name) && bytes(vm.envString(_name)).length != 0;
     }
 
     // ---------------------------------------------------------------
