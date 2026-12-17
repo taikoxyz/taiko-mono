@@ -163,8 +163,8 @@ age the newest finalized L1 block reaches just before the next finalization whil
 schedule (three epochs, 1152 s, on Ethereum), plus the deployment's allowance for slots missed at
 an epoch boundary and for nodes' delay in importing that finalization.
 `init` checks only the 1152 s floor, and on Ethereum 1152 s itself is too low. So that
-proposers can keep an anchor until the next multiple of 1,024 (CONS-3.3-4), a deployment also adds
-the time 1,024 blocks take (4,096 s at 4-second blocks), with an allowance for slower blocks and for
+proposers can keep an anchor until the next multiple of 64 (CONS-3.3-4), a deployment also adds
+the time 64 blocks take (256 s at 4-second blocks), with an allowance for slower blocks and for
 a proposer that picks an earlier finalized block (spec 11, PARAM-11-5); a value without this
 addition is valid, and anchors then move sooner, when they age out. `forfeitBps` is an explicit
 deployment input in [1, 10,000], with no production default. The deployment manifest must also pin

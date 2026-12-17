@@ -24,7 +24,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// - GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
 /// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
 /// - ETNA_MIN_TOTAL_STAKE (token base units).
-/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 1,024 L2 blocks
+/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks
 ///   (PARAM-11-5), which nothing on chain checks.
 /// - ETNA_UNSETTLED_LIMIT: optional U; defaults to `DEFAULT_UNSETTLED_LIMIT`.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
