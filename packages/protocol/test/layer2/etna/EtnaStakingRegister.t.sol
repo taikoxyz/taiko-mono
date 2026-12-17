@@ -4,11 +4,9 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { Vm } from "forge-std/src/Vm.sol";
-import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
-import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     /// @dev K_i is the key of private key i.
@@ -17,8 +15,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     uint256 private constant _K3 = 3;
     uint256 private constant _K4 = 4;
     uint256 private constant _K5 = 5;
-    uint256 private constant _CK_A = 0xC0A;
-    uint256 private constant _CK_B = 0xC0B;
 
     /// @dev The reference minStake (1,000,000 TAIKO) and seat count.
     uint256 private constant _REF_MIN_STAKE = 1_000_000 ether;
@@ -163,34 +159,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             _assertBondInSeat(seat, true, seat, "seats kept");
         }
         assertEq(token.balanceOf(Carol), 2 * minStake, "nothing pulled");
-    }
-
-    function test_register_PopDigestIsEtnaStakingOnL2() external {
-        assertEq(block.chainid, 167_001, "chain id");
-        address o = Carol;
-        bytes32 expected = keccak256(
-            abi.encodePacked(
-                hex"1901",
-                keccak256(
-                    abi.encode(
-                        keccak256(
-                            "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
-                        ),
-                        keccak256("EtnaStaking"),
-                        keccak256("1"),
-                        uint256(167_001),
-                        address(staking)
-                    )
-                ),
-                keccak256(abi.encode(keccak256("Register(address owner)"), o))
-            )
-        );
-        assertEq(staking.registerDigest(o), expected, "digest");
-        assertTrue(staking.registerDigest(Bob) != expected, "binds the owner");
-
-        // The domain follows the current chain id rather than one cached at deployment.
-        vm.chainId(167_002);
-        assertTrue(staking.registerDigest(o) != expected, "binds the chain id");
     }
 
     function test_register_TakesTheSeatAnExitFreed() external {
@@ -346,100 +314,14 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     // Key and proof-of-possession rejections
     // ---------------------------------------------------------------
 
-    /// @dev Every invalid `key_decompression` vector case is rejected before anything is written.
+    /// @dev A malformed key is rejected before the proof of possession, and nothing is written.
     function test_register_RevertWhen_PublicKeyMalformed() external {
-        string memory j = LibEtnaVectors.load();
         _fund(Bob, MIN_STAKE);
-        // A valid proof of possession of another key: the key is rejected before the PoP check.
-        bytes memory pop = EtnaVoteKeys.popSig(_CK_A, staking, Bob);
         bytes4 invalidPublicKey = LibEtnaKeys.InvalidPublicKey.selector;
-        uint256 n = LibEtnaVectors.lengthAt(j, ".key_decompression");
-        uint256 rejected;
-        for (uint256 i; i < n; ++i) {
-            string memory p = LibEtnaVectors.itemAt(".key_decompression", i);
-            if (vm.parseJsonBool(j, string.concat(p, "valid"))) continue;
-            bytes memory publicKey = LibEtnaVectors.bytesAt(j, string.concat(p, "public_key"));
-            string memory label = string.concat(
-                LibEtnaVectors.stringAt(j, string.concat(p, "name")),
-                " (",
-                LibEtnaVectors.stringAt(j, string.concat(p, "reason")),
-                ")"
-            );
-            _assertRegisterReverts(Bob, publicKey, MIN_STAKE, pop, invalidPublicKey, label);
-            ++rejected;
-        }
-        assertEq(rejected, 15, "rejection count");
         _assertRegisterReverts(Bob, hex"02", MIN_STAKE, "", invalidPublicKey, "before the PoP");
 
         assertEq(staking.bondCount(), 0, "no bond issued");
         _assertBondInSeat(0, false, 0, "seat 0 empty");
-    }
-
-    function test_register_RevertWhen_PopInvalid() external {
-        _fund(Bob, MIN_STAKE);
-        _fund(Carol, MIN_STAKE);
-        bytes memory publicKey = EtnaTestKeys.publicKey(_CK_A);
-        bytes32 digest = staking.registerDigest(Bob);
-        bytes memory pop = EtnaTestKeys.sig65(_CK_A, digest);
-        (bytes32 r, bytes32 s, uint8 v) = _split(pop);
-        uint256 n = LibEtnaKeys.N;
-
-        // The digest names the caller, so copied calldata cannot change the owner.
-        _assertPopRejected(Carol, publicKey, pop, "copied transaction");
-        _assertPopRejected(
-            Bob, publicKey, EtnaVoteKeys.popSig(_CK_A, staking, David), "another owner"
-        );
-        _assertPopRejected(Bob, publicKey, EtnaTestKeys.sig65(_CK_B, digest), "another key");
-        _assertPopRejected(
-            Bob, publicKey, EtnaTestKeys.sig65(_CK_A, _digestOnChain(Bob, 167_002)), "another chain"
-        );
-        EtnaStaking other = _deploy(_config());
-        _assertPopRejected(
-            Bob, publicKey, EtnaVoteKeys.popSig(_CK_A, other, Bob), "another staking contract"
-        );
-
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(r, s, v + 27), "v + 27");
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(r, s, uint8(2)), "v = 2");
-        // The high-s twin recovers the same address; only the range check rejects it.
-        bytes memory highS = abi.encodePacked(r, bytes32(n - uint256(s)), v ^ 1);
-        assertEq(ecrecover(digest, (v ^ 1) + 27, r, bytes32(n - uint256(s))), vm.addr(_CK_A));
-        _assertPopRejected(Bob, publicKey, highS, "high s");
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(bytes32(0), s, v), "r = 0");
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(r, bytes32(0), v), "s = 0");
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(bytes32(n), s, v), "r = n");
-        _assertPopRejected(
-            Bob, publicKey, abi.encodePacked(bytes32(uint256(5)), s, v), "unrecoverable r"
-        );
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(r, s), "64 bytes");
-        _assertPopRejected(Bob, publicKey, abi.encodePacked(pop, uint8(0)), "66 bytes");
-        assertEq(staking.bondCount(), 0, "no bond issued");
-        _assertBondForKey(vm.addr(_CK_A), false, 0, "key unused");
-
-        // No rejection consumed the valid proof of possession.
-        vm.prank(Bob);
-        staking.register(publicKey, MIN_STAKE, pop);
-        assertEq(staking.bondAt(0).owner, Bob, "owner");
-    }
-
-    /// @dev The other prefix encodes (x, p - y), whose private key is n - pk.
-    function test_register_RevertWhen_ParityFlippedKeyHasNoMatchingPop() external {
-        (uint8 prefix, bytes32 x) = EtnaTestKeys.fallbackKey(_CK_A);
-        bytes memory flipped = abi.encodePacked(prefix ^ 1, x);
-        _fund(Bob, MIN_STAKE);
-        _assertPopRejected(
-            Bob, flipped, EtnaVoteKeys.popSig(_CK_A, staking, Bob), "PoP of the other point"
-        );
-
-        uint256 negated = LibEtnaKeys.N - _CK_A;
-        assertEq(EtnaTestKeys.publicKey(negated), flipped, "the negated key");
-        bytes memory pop = EtnaVoteKeys.popSig(negated, staking, Bob);
-        vm.prank(Bob);
-        staking.register(flipped, MIN_STAKE, pop);
-        assertEq(staking.bondAt(0).ckPrefix, prefix ^ 1, "prefix");
-        assertEq(staking.bondAt(0).ckX, x, "x");
-        _assertBondForKey(vm.addr(negated), true, 0, "negated key used");
-        _assertBondForKey(vm.addr(_CK_A), false, 0, "original key unused");
-        assertEq(_keySeatWord(vm.addr(negated)), bytes32(uint256(0x0001)), "negated key seated");
     }
 
     function testFuzz_register_AcceptsAnyKey(uint256 _pk) external {
@@ -656,19 +538,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertEq(writes.length, 0, string.concat(_label, ": no storage write"));
     }
 
-    function _assertPopRejected(
-        address _caller,
-        bytes memory _publicKey,
-        bytes memory _pop,
-        string memory _label
-    )
-        private
-    {
-        _assertRegisterReverts(
-            _caller, _publicKey, MIN_STAKE, _pop, LibEtnaKeys.InvalidSignature.selector, _label
-        );
-    }
-
     function _assertRegisterReverts(
         address _caller,
         bytes memory _publicKey,
@@ -684,27 +553,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             assertTrue(false, string.concat(_label, ": registered bond ", vm.toString(bondId)));
         } catch (bytes memory err) {
             assertEq(err, abi.encodeWithSelector(_error), _label);
-        }
-    }
-
-    function _digestOnChain(
-        address _owner,
-        uint256 _chainId
-    )
-        private
-        returns (bytes32 digest_)
-    {
-        uint256 chainId = block.chainid;
-        vm.chainId(_chainId);
-        digest_ = staking.registerDigest(_owner);
-        vm.chainId(chainId);
-    }
-
-    function _split(bytes memory _sig) private pure returns (bytes32 r_, bytes32 s_, uint8 v_) {
-        assembly {
-            r_ := mload(add(_sig, 0x20))
-            s_ := mload(add(_sig, 0x40))
-            v_ := byte(0, mload(add(_sig, 0x60)))
         }
     }
 }

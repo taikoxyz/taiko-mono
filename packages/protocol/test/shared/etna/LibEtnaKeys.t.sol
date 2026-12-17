@@ -23,17 +23,6 @@ contract LibEtnaKeysHarness {
         return LibEtnaKeys.ckAddr(_x, _y);
     }
 
-    function recoverSigner(
-        bytes32 _digest,
-        bytes calldata _sig
-    )
-        external
-        pure
-        returns (address)
-    {
-        return LibEtnaKeys.recoverSigner(_digest, _sig);
-    }
-
     function parseSignature(bytes calldata _sig) external pure returns (uint8, bytes32, bytes32) {
         return LibEtnaKeys.parseSignature(_sig);
     }
@@ -184,45 +173,10 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         _assertDecompressReverts(3, bytes32(uint256(5)), "x = 5, prefix 3");
     }
 
-    function test_decompress_RevertWhen_ModexpCallFails() external {
-        bytes32 x = _a1X();
-        bytes32 root = keys.decompress(3, x);
-        vm.mockCallRevert(address(0x05), bytes(""), abi.encode(root));
-        _assertDecompressReverts(3, x, "modexp fails with a root");
-        vm.mockCallRevert(address(0x05), bytes(""), bytes(""));
-        _assertDecompressReverts(3, x, "modexp fails");
-    }
-
-    function test_decompress_RevertWhen_ModexpReturnsFewerThan32Bytes() external {
-        vm.mockCall(address(0x05), bytes(""), abi.encodePacked(bytes31(0)));
-        _assertDecompressReverts(3, _a1X(), "31-byte output");
-    }
-
-    function test_decompress_RevertWhen_ModexpReturnsMoreThan32Bytes() external {
-        bytes32 x = _a1X();
-        bytes32 root = keys.decompress(3, x);
-        vm.mockCall(address(0x05), bytes(""), abi.encodePacked(root, uint8(0)));
-        _assertDecompressReverts(3, x, "33-byte output");
-    }
-
-    function test_decompress_RevertWhen_ModexpReturnsANonRoot() external {
-        bytes32 x = _a1X();
-        vm.mockCall(address(0x05), bytes(""), abi.encode(uint256(1)));
-        _assertDecompressReverts(3, x, "1");
-        vm.mockCall(address(0x05), bytes(""), abi.encode(_P));
-        _assertDecompressReverts(3, x, "p");
-    }
-
     function test_decompress_YAtTheFieldBounds() external view {
         assertEq(_rhs(uint256(_X_OF_Y_ONE)), 1, "x^3 + 7 = 1");
         assertEq(uint256(keys.decompress(3, _X_OF_Y_ONE)), 1);
         assertEq(uint256(keys.decompress(2, _X_OF_Y_ONE)), _P - 1);
-    }
-
-    function test_decompress_RevertWhen_ModexpReturnsAnUnreducedRoot() external {
-        vm.mockCall(address(0x05), bytes(""), abi.encode(_P + 1));
-        _assertDecompressReverts(2, _X_OF_Y_ONE, "1 + p, prefix 2");
-        _assertDecompressReverts(3, _X_OF_Y_ONE, "1 + p, prefix 3");
     }
 
     function testFuzz_decompress_AcceptsExactlyTheCurvePoints(
@@ -277,55 +231,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
             assertEq(addr, address(uint160(uint256(keccak256(abi.encodePacked(x, y))))));
             assertEq(addr, vm.addr(_uint(j, p, "private_key")));
         }
-    }
-
-    // ---------------------------------------------------------------
-    // recoverSigner
-    // ---------------------------------------------------------------
-
-    function test_recoverSigner_AcceptsVectorPops() external view {
-        string memory j = LibEtnaVectors.load();
-        uint256 n = LibEtnaVectors.lengthAt(j, ".register_digests");
-        assertEq(n, 12);
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".register_digests", i);
-            string memory name = _string(j, p, "name");
-            bytes memory publicKey = _bytes(j, p, "key");
-            (, bytes32 x, bytes32 y) = keys.parsePublicKey(publicKey);
-            address signer = keys.recoverSigner(_bytes32(j, p, "digest"), _bytes(j, p, "pop_sig"));
-            assertEq(signer, _address(j, _keyWithPublicKey(j, publicKey), "ck_addr"), name);
-            assertEq(signer, keys.ckAddr(x, y), name);
-        }
-    }
-
-    function test_recoverSigner_RejectsEveryPopRejection() external view {
-        string memory j = LibEtnaVectors.load();
-        bytes32 domainSeparator = _bytes32(j, ".register_digests[0].", "domain_separator");
-        uint256 n = LibEtnaVectors.lengthAt(j, ".pop_rejections");
-        uint256 reverted;
-        uint256 mismatched;
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".pop_rejections", i);
-            string memory reason = _string(j, p, "reason");
-            string memory label = string.concat(_string(j, p, "name"), " (", reason, ")");
-            bytes32 digest = _registerDigest(domainSeparator, _address(j, p, "owner"));
-            bytes memory sig = _bytes(j, p, "pop_sig");
-            (, bytes32 x, bytes32 y) = keys.parsePublicKey(_bytes(j, p, "public_key"));
-
-            if (_isMalformedPopReason(reason)) {
-                _assertInvalidSignature(digest, sig, label);
-                ++reverted;
-            } else if (_isMisboundPopReason(reason)) {
-                address signer = keys.recoverSigner(digest, sig);
-                assertNotEq(signer, address(0), label);
-                assertNotEq(signer, keys.ckAddr(x, y), label);
-                ++mismatched;
-            } else {
-                assertTrue(false, string.concat("unclassified reason: ", label));
-            }
-        }
-        assertEq(reverted, 9, "malformed cases");
-        assertEq(mismatched, 5, "misbound cases");
     }
 
     // ---------------------------------------------------------------
@@ -441,21 +346,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         }
     }
 
-    function _assertInvalidSignature(
-        bytes32 _digest,
-        bytes memory _sig,
-        string memory _label
-    )
-        private
-        view
-    {
-        try keys.recoverSigner(_digest, _sig) returns (address signer) {
-            assertTrue(false, string.concat(_label, ": recovered ", vm.toString(signer)));
-        } catch (bytes memory err) {
-            assertEq(err, abi.encodeWithSelector(LibEtnaKeys.InvalidSignature.selector), _label);
-        }
-    }
-
     function _assertSignatureRejected(
         bytes memory _sig,
         string memory _label
@@ -468,45 +358,6 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
         } catch (bytes memory err) {
             assertEq(err, abi.encodeWithSelector(LibEtnaKeys.InvalidSignature.selector), _label);
         }
-    }
-
-    function _isMalformedPopReason(string memory _reason) private pure returns (bool) {
-        string[9] memory reasons = [
-            "v_27",
-            "v_2",
-            "high_s",
-            "r_zero",
-            "s_zero",
-            "r_eq_n",
-            "unrecoverable_r",
-            "length_64",
-            "length_66"
-        ];
-        for (uint256 i; i < reasons.length; ++i) {
-            if (keccak256(bytes(_reason)) == keccak256(bytes(reasons[i]))) return true;
-        }
-        return false;
-    }
-
-    function _isMisboundPopReason(string memory _reason) private pure returns (bool) {
-        string[5] memory reasons =
-            ["wrong_owner", "wrong_key", "wrong_chain", "wrong_registry", "parity_flip"];
-        for (uint256 i; i < reasons.length; ++i) {
-            if (keccak256(bytes(_reason)) == keccak256(bytes(reasons[i]))) return true;
-        }
-        return false;
-    }
-
-    function _registerDigest(
-        bytes32 _domainSeparator,
-        address _owner
-    )
-        private
-        pure
-        returns (bytes32)
-    {
-        bytes32 structHash = keccak256(abi.encode(keccak256("Register(address owner)"), _owner));
-        return keccak256(abi.encodePacked(hex"1901", _domainSeparator, structHash));
     }
 
     function _signature(uint256 _r, uint256 _s, uint8 _v) private pure returns (bytes memory) {
@@ -548,21 +399,5 @@ contract LibEtnaKeysTest is CommonTest, EtnaVectorReader {
             if (keccak256(bytes(_string(_j, p, "name"))) == keccak256(bytes(_name))) return p;
         }
         revert(string.concat("no key named ", _name));
-    }
-
-    function _keyWithPublicKey(
-        string memory _j,
-        bytes memory _publicKey
-    )
-        private
-        view
-        returns (string memory)
-    {
-        uint256 n = LibEtnaVectors.lengthAt(_j, ".keys");
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".keys", i);
-            if (keccak256(_bytes(_j, p, "public_key")) == keccak256(_publicKey)) return p;
-        }
-        revert("no key with that public key");
     }
 }

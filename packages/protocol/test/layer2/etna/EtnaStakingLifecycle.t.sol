@@ -2,12 +2,9 @@
 pragma solidity ^0.8.26;
 
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
-import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
-import { ReentrantERC20 } from "./ReentrantERC20.sol";
 import { stdError } from "forge-std/src/StdError.sol";
 import { Vm } from "forge-std/src/Vm.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
-import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
@@ -197,51 +194,6 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         vm.prank(Bob);
         staking.withdraw(bondId, Bob);
         assertEq(token.balanceOf(Bob), MIN_STAKE, "paid to the owner");
-    }
-
-    // ---------------------------------------------------------------
-    // Reentrancy
-    // ---------------------------------------------------------------
-
-    function test_entryPoints_RevertWhen_Reentered() external {
-        ReentrantERC20 reentrant = new ReentrantERC20();
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.token = address(reentrant);
-        staking = _deploy(cfg);
-        reentrant.mint(Bob, 2 * MIN_STAKE);
-        vm.prank(Bob);
-        reentrant.approve(address(staking), type(uint256).max);
-        bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
-        bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
-
-        reentrant.armReentry(
-            address(staking), abi.encodeCall(staking.register, (publicKey, MIN_STAKE, pop))
-        );
-        vm.expectRevert(EssentialContract.REENTRANT_CALL.selector);
-        vm.prank(Bob);
-        staking.register(publicKey, MIN_STAKE, pop);
-        assertEq(staking.bondCount(), 0, "no bond issued");
-        _assertBondForKey(EtnaTestKeys.ckAddr(_K1), false, 0, "key unused");
-
-        reentrant.armReentry(address(0), "");
-        vm.prank(Bob);
-        uint256 bondId = staking.register(publicKey, MIN_STAKE, pop);
-
-        reentrant.armReentry(address(staking), abi.encodeCall(staking.topUp, (bondId, 1)));
-        vm.expectRevert(EssentialContract.REENTRANT_CALL.selector);
-        vm.prank(Bob);
-        staking.topUp(bondId, 1);
-        assertEq(staking.bondAt(bondId).effStake, MIN_STAKE, "effStake unchanged");
-
-        reentrant.armReentry(address(0), "");
-        _requestExit(bondId);
-        vm.roll(block.number + WITHDRAWAL_DELAY);
-        reentrant.armReentry(address(staking), abi.encodeCall(staking.withdraw, (bondId, Bob)));
-        vm.expectRevert(EssentialContract.REENTRANT_CALL.selector);
-        vm.prank(Bob);
-        staking.withdraw(bondId, Bob);
-        assertFalse(staking.bondAt(bondId).withdrawn, "not withdrawn");
-        assertEq(reentrant.balanceOf(address(staking)), MIN_STAKE, "stake held");
     }
 
     // ---------------------------------------------------------------

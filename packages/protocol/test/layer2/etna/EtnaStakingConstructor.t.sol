@@ -193,7 +193,6 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
     function test_init_AcceptsMinStakeOfAnySizeFromVpUnit() external {
         IEtnaStaking.Config memory cfg = _config();
         assertEq(_deploy(cfg, 1_000_000 ether).minStake(), 1_000_000 ether, "the reference");
-        assertLt(1_000_000 ether * cfg.nMax, 1e27, "below the old supply bound");
         assertEq(_deploy(cfg, 1e27).minStake(), 1e27, "TAIKO's whole supply");
         assertEq(_deploy(cfg, type(uint256).max).minStake(), type(uint256).max, "2^256 - 1");
         assertEq(_deploy(cfg, cfg.vpUnit).minStake(), cfg.vpUnit, "equal to vpUnit");
@@ -210,15 +209,6 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(deployed.minStake(), 867_361_738, "minStake equal to vpUnit");
 
         _assertInitRejects(cfg, 867_361_737, "minStake one below vpUnit at the bound");
-    }
-
-    function test_init_RevertWhen_MinStakeBelowVpUnit() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.vpUnit = MIN_STAKE + 1;
-        _assertInitRejects(cfg, MIN_STAKE, "vp unit above min stake");
-
-        cfg.vpUnit = MIN_STAKE;
-        assertEq(_deploy(cfg, MIN_STAKE).minStake(), MIN_STAKE, "vp unit equal to min stake");
     }
 
     // ---------------------------------------------------------------

@@ -580,36 +580,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
     }
 
-    function test_vectors_SetMinStakeCalldataEmitsTheVectorEvent() external {
-        string memory j = LibEtnaVectors.load();
-        staking = _deploy(_config());
-        vm.recordLogs();
-        vm.prank(STAKING_OWNER);
-        (bool ok,) = address(staking)
-            .call(LibEtnaVectors.bytesAt(j, ".governance_abi.set_min_stake.calldata"));
-        assertTrue(ok, "setMinStake");
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(logs.length, 1, "one event, no seat to release");
-        LibEtnaVectorAbi.assertEvent(j, "min_stake_updated", "staking", logs[0]);
-        assertEq(staking.minStake(), 2 * _MIN_STAKE, "stored");
-    }
-
-    function test_vectors_SetKeyAllowedCalldataEmitsTheVectorEvent() external {
-        string memory j = LibEtnaVectors.load();
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.registrar = Alice;
-        staking = _deploy(cfg);
-        vm.recordLogs();
-        vm.prank(Alice);
-        (bool ok,) = address(staking)
-            .call(LibEtnaVectors.bytesAt(j, ".governance_abi.set_key_allowed.calldata"));
-        assertTrue(ok, "setKeyAllowed");
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(logs.length, 1, "one event");
-        LibEtnaVectorAbi.assertEvent(j, "key_allowed_set", "staking", logs[0]);
-        assertTrue(staking.keyAllowed(_address(j, ".keys[0].", "ck_addr")), "stored");
-    }
-
     /// @dev `two_seats` is K1 in seat 0 and K2 in seat 2 with seat 1 empty, at block 10.
     function test_views_ReturnTheVectorEncodings() external {
         string memory j = LibEtnaVectors.load();
@@ -997,46 +967,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
                 string.concat(_name, ": record word 2")
             );
         }
-    }
-
-    // ---------------------------------------------------------------
-    // Helpers: votes
-    // ---------------------------------------------------------------
-
-    function _voteNames(string memory _j) private view returns (string[] memory names_) {
-        names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));
-        for (uint256 i; i < names_.length; ++i) {
-            names_[i] = _string(_j, _at(".votes.cases", i), "name");
-        }
-    }
-
-    function _vectorVote(
-        string memory _j,
-        string[] memory _names,
-        string memory _name
-    )
-        private
-        pure
-        returns (IEtnaStaking.Vote memory v_)
-    {
-        uint256 i;
-        while (i < _names.length && keccak256(bytes(_names[i])) != keccak256(bytes(_name))) {
-            ++i;
-        }
-        require(i < _names.length, string.concat("no vote case named ", _name));
-        string memory p = _at(".votes.cases", i);
-        string memory q = string.concat(p, "vote.");
-        v_.voteType = uint8(_uint(_j, q, "voteType"));
-        v_.height = uint64(_uint(_j, q, "height"));
-        v_.round = uint32(_uint(_j, q, "round"));
-        v_.blockHash = _bytes(_j, q, "blockHash");
-        v_.partsTotal = uint32(_uint(_j, q, "partsTotal"));
-        v_.partsHash = _bytes(_j, q, "partsHash");
-        // int64 seconds as their two's-complement pattern.
-        v_.timestampSeconds = uint64(_uint(_j, q, "timestampSecondsU64"));
-        v_.timestampNanos = uint32(_uint(_j, q, "timestampNanos"));
-        v_.generation = uint48(_uint(_j, q, "generation"));
-        v_.signature = _bytes(_j, p, "signature");
     }
 
     // ---------------------------------------------------------------

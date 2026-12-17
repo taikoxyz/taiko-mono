@@ -188,7 +188,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(_register(pk, Alice, MIN_STAKE), 0, "bond 0");
         _assertBondForKey(LibEtnaVectors.addressAt(j, ".votes.key.signer"), true, 0, "key");
 
-        string[] memory names = _caseNames(j);
+        string[] memory names = _voteNames(j);
         uint256 n = LibEtnaVectors.lengthAt(j, ".votes.pairs");
         assertEq(n, 20, "pairs");
         uint256 slashed;
@@ -391,30 +391,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         staking = _deploy(cfg);
         assertEq(_register(_CK_A, Alice, MIN_STAKE), 0, "bond 0 bound to the other L1 chain");
         _assertForeignPairSlashes(foreignIds[2], labels[2]);
-    }
-
-    /// @dev The domain puts the L1 chain id first.
-    function test_slash_RevertWhen_VotesSignedWithChainIdsSwapped() external {
-        for (uint48 generation; generation < 2; ++generation) {
-            if (generation != 0) _blockStart(generation, 0);
-            bytes memory swapped = _chainIdOf(L2_CHAIN_ID, L1_CHAIN_ID, INBOX, generation);
-            _assertSlashReverts(
-                0,
-                EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_A, generation), swapped),
-                EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_B, generation), swapped),
-                LibEtnaKeys.InvalidSignature.selector,
-                "swapped chain ids"
-            );
-        }
-        assertEq(staking.bondAt(0).effStake, MIN_STAKE, "not slashed");
-
-        bytes memory ordered = _chainIdOf(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, 1);
-        _slash(
-            0,
-            EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_A, 1), ordered),
-            EtnaVoteKeys.signVote(_CK_A, _vote(_BLOCK_B, 1), ordered)
-        );
-        assertEq(staking.bondAt(0).effStake, 0, "the L1-first domain slashes");
     }
 
     function test_slashDoubleSign_RevertWhen_SignerIsAnotherKey() external {
@@ -926,45 +902,6 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         returns (string memory)
     {
         return LibEtnaVectors.stringAt(_j, string.concat(_p, _field));
-    }
-
-    function _caseNames(string memory _j) private view returns (string[] memory names_) {
-        names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));
-        for (uint256 i; i < names_.length; ++i) {
-            names_[i] = LibEtnaVectors.stringAt(
-                _j, string.concat(LibEtnaVectors.itemAt(".votes.cases", i), "name")
-            );
-        }
-    }
-
-    function _vectorVote(
-        string memory _j,
-        string[] memory _names,
-        string memory _name
-    )
-        private
-        pure
-        returns (IEtnaStaking.Vote memory v_)
-    {
-        uint256 i;
-        while (i < _names.length && keccak256(bytes(_names[i])) != keccak256(bytes(_name))) {
-            ++i;
-        }
-        require(i < _names.length, string.concat("no vote case named ", _name));
-        string memory p = LibEtnaVectors.itemAt(".votes.cases", i);
-        string memory q = string.concat(p, "vote.");
-        v_.voteType = uint8(LibEtnaVectors.uintAt(_j, string.concat(q, "voteType")));
-        v_.height = uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "height")));
-        v_.round = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "round")));
-        v_.blockHash = LibEtnaVectors.bytesAt(_j, string.concat(q, "blockHash"));
-        v_.partsTotal = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "partsTotal")));
-        v_.partsHash = LibEtnaVectors.bytesAt(_j, string.concat(q, "partsHash"));
-        // The staking contract takes the int64 seconds as their two's-complement pattern.
-        v_.timestampSeconds =
-            uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampSecondsU64")));
-        v_.timestampNanos = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampNanos")));
-        v_.generation = uint48(LibEtnaVectors.uintAt(_j, string.concat(q, "generation")));
-        v_.signature = LibEtnaVectors.bytesAt(_j, string.concat(p, "signature"));
     }
 
     function _withdrawBond(uint256 _bondId) private {

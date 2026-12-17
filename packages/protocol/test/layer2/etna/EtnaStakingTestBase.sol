@@ -8,6 +8,7 @@ import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { TestERC20 } from "test/mocks/TestERC20.sol";
 import { CommonTest } from "test/shared/CommonTest.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
+import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaStakingTestBase
 /// @notice Deploys a staking proxy on chain 167001 with the reference parameters, staking a
@@ -150,6 +151,46 @@ abstract contract EtnaStakingTestBase is CommonTest {
         vm.roll(block.number + 1);
         vm.prank(SYSTEM_CALLER);
         staking.onBlockStart{ gas: BLOCK_START_GAS }(_generation, _missBitmap);
+    }
+
+    /// @dev The names of the `votes.cases` vectors, in order.
+    function _voteNames(string memory _j) internal view returns (string[] memory names_) {
+        names_ = new string[](LibEtnaVectors.lengthAt(_j, ".votes.cases"));
+        for (uint256 i; i < names_.length; ++i) {
+            names_[i] = LibEtnaVectors.stringAt(
+                _j, string.concat(LibEtnaVectors.itemAt(".votes.cases", i), "name")
+            );
+        }
+    }
+
+    function _vectorVote(
+        string memory _j,
+        string[] memory _names,
+        string memory _name
+    )
+        internal
+        pure
+        returns (IEtnaStaking.Vote memory v_)
+    {
+        uint256 i;
+        while (i < _names.length && keccak256(bytes(_names[i])) != keccak256(bytes(_name))) {
+            ++i;
+        }
+        require(i < _names.length, string.concat("no vote case named ", _name));
+        string memory p = LibEtnaVectors.itemAt(".votes.cases", i);
+        string memory q = string.concat(p, "vote.");
+        v_.voteType = uint8(LibEtnaVectors.uintAt(_j, string.concat(q, "voteType")));
+        v_.height = uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "height")));
+        v_.round = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "round")));
+        v_.blockHash = LibEtnaVectors.bytesAt(_j, string.concat(q, "blockHash"));
+        v_.partsTotal = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "partsTotal")));
+        v_.partsHash = LibEtnaVectors.bytesAt(_j, string.concat(q, "partsHash"));
+        // The staking contract takes the int64 seconds as their two's-complement pattern.
+        v_.timestampSeconds =
+            uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampSecondsU64")));
+        v_.timestampNanos = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampNanos")));
+        v_.generation = uint48(LibEtnaVectors.uintAt(_j, string.concat(q, "generation")));
+        v_.signature = LibEtnaVectors.bytesAt(_j, string.concat(p, "signature"));
     }
 
     /// @dev `keccak256(abi.encode(uint256(keccak256(_namespace)) - 1)) & ~0xff`.

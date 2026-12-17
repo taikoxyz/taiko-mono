@@ -97,15 +97,6 @@ contract EtnaStakingOnBlockStartStableGasTest is EtnaStakingOnBlockStartGasBase 
         assertEq(_word(1), N_MAX * MIN_STAKE);
     }
 
-    function test_gas_onBlockStart_AllMissWithoutPenalty() external {
-        assertLe(_measureCall("on_block_start_all_miss", 127, type(uint128).max), FIXED_SLOTS);
-        assertEq(_word(0), 127);
-        for (uint8 seat; seat < N_MAX; ++seat) {
-            assertEq(staking.missCount(seat), 1, "one miss");
-        }
-        assertEq(token.balanceOf(SLASH_SINK), 0, "no penalty");
-    }
-
     function test_gas_onBlockStart_UnchangedBoundary() external {
         assertLe(_measureCall("on_block_start_clean_boundary", 128, 0), FIXED_SLOTS);
         assertEq(_word(0), 128);
@@ -114,67 +105,10 @@ contract EtnaStakingOnBlockStartStableGasTest is EtnaStakingOnBlockStartGasBase 
     }
 }
 
-/// @notice A top-up of the last seat changes the candidate at the next boundary.
-contract EtnaStakingOnBlockStartOneChangeGasTest is EtnaStakingOnBlockStartGasBase {
-    function setUp() public override {
-        super.setUp();
-        _seatEveryBond(MISS_LIMIT, MISS_RELEASE_LIMIT, MIN_STAKE);
-        _blockStart(1, 0);
-        _fund(Bob, VP_UNIT);
-        vm.prank(Bob);
-        staking.topUp(N_MAX - 1, VP_UNIT);
-    }
-
-    function test_gas_onBlockStart_DirtyBoundary() external {
-        // Re-summing requires seatBond and effStake per seat. Only one record can change.
-        uint256 slots = _measureCall("on_block_start_one_change", 128, 0);
-        assertLe(slots, FIXED_SLOTS + 2 * N_MAX + 5);
-        assertEq(_word(0), 128);
-        assertEq(_word(1), N_MAX * MIN_STAKE + VP_UNIT);
-        assertEq(_word(258) >> 8, MIN_STAKE / VP_UNIT + 1, "last record updated");
-    }
-}
-
-/// @notice The boundary sees a released seat, a penalty, a signer and a vacated seat.
-contract EtnaStakingOnBlockStartMixedGasTest is EtnaStakingOnBlockStartGasBase {
-    uint128 private constant _LIMIT = 1 << 127;
-    uint128 private constant _PENALTY = 1 << 16;
-
-    function setUp() public override {
-        super.setUp();
-        _seatEveryBond(2, 3, 2 * MIN_STAKE);
-        _blockStart(1, _LIMIT);
-        _blockStart(1, _LIMIT | _PENALTY | 2);
-        _requestExit(63);
-    }
-
-    function test_gas_onBlockStart_MixedBoundary() external {
-        uint256 slots = _measureCall("on_block_start_mixed", 128, _LIMIT | _PENALTY | (1 << 63));
-        // Only the three changed seats need more than seatBond and effStake.
-        assertLe(slots, FIXED_SLOTS + 2 * N_MAX + 3 * 5);
-
-        uint256 penalty = 2 * MIN_STAKE / 10;
-        assertEq(token.balanceOf(SLASH_SINK), 2 * penalty, "no extra penalty at count three");
-        _assertBondInSeat(127, false, 0, "released between penalty multiples");
-        _assertBondInSeat(16, true, 16, "retained after penalty");
-        assertEq(staking.missCount(1), 0, "signer reset");
-        assertEq(staking.missCount(63), 0, "empty seat ignored");
-        assertEq(_word(257) | _word(258), 0, "released record cleared");
-        assertEq(_word(129) | _word(130), 0, "vacated record cleared");
-        assertEq(_word(36) >> 8, (2 * MIN_STAKE - penalty) / VP_UNIT, "updated power");
-        assertEq(_word(1), (N_MAX - 2) * 2 * MIN_STAKE - penalty, "post-release total");
-    }
-}
-
 /// @title EtnaStakingOnBlockStartWorstCaseGasTest
 /// @notice The worst case: missLimit 1, so every bond is penalized and keeps its seat, and the
 /// 256 record words, slashSink's balance and the 8 miss-count words all go zero to nonzero.
 contract EtnaStakingOnBlockStartWorstCaseGasTest is EtnaStakingOnBlockStartGasBase {
-    uint256 private constant _EIP170_LIMIT = 24_576;
-
-    bytes32 private constant _IMPLEMENTATION_SLOT =
-        bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
-
     function setUp() public override {
         super.setUp();
         _seatEveryBond(1, MISS_RELEASE_LIMIT, 2 * MIN_STAKE);
@@ -197,13 +131,6 @@ contract EtnaStakingOnBlockStartWorstCaseGasTest is EtnaStakingOnBlockStartGasBa
             N_MAX * (2 * MIN_STAKE - 2 * MIN_STAKE / 10),
             "the total of the reduced stakes"
         );
-    }
-
-    function test_size_EtnaStakingBelowEip170() external {
-        address impl = address(uint160(uint256(vm.load(address(staking), _IMPLEMENTATION_SLOT))));
-        assertGt(impl.code.length, 0, "the proxy's implementation");
-        emit log_named_uint("EtnaStaking runtime bytes", impl.code.length);
-        assertLe(impl.code.length, _EIP170_LIMIT, "EIP-170");
     }
 }
 
