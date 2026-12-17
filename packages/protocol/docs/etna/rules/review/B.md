@@ -14,7 +14,7 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 
 **Where exactly do the 285 and 290 records live?**
 
-**Text.** "285 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c and generation; words 2/3 are EL/Comet hashes." "290 | Fixed per-generation origin mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash,the slot 282 word), the first three each a uint256 word with height/block/timestamp range checks, the fourth the value of slot 278 and the fifth the word of slot 282, both as they are when the record is written; store five consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
+**Text.** "285 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c and generation; words 2/3 are EL/Comet hashes." "290 | Fixed generation mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash,the slot 282 word), the first three each a uint256 word with height/block/timestamp range checks, the fourth the value of slot 278 and the fifth the word of slot 282, both as they are when the record is written; store five consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
 
 **Why it matters.** Nodes must read both records — 285 for a checkpoint's EL/Comet hashes (section 9), 290 for startup, recovery and proving (8.4) — but Appendix B never states their element-slot derivation or key encoding. A Solidity mapping element is `keccak256(abi.encode(key, slot))`; an array element is `keccak256(slot) + i·size`; the two are different slots. The appendix states the mapping form for the staking contract's key-to-seat mapping but leaves 285 and 290, which it also calls mappings, without one, and it does not say how the key (a height, a generation) is encoded. Two implementations can read different slots and both claim to implement this appendix, and no layout check would catch it.
 
@@ -67,10 +67,10 @@ Raised by: DeepSeek-V4.1-Flash (dantaik)
 
 **"Never pruned" — requirement or promise?**
 
-**Text.** "Retain original recovery-origin records; proof origin p never replaces actual parent. Historical parent links and old-p records serve overlapping proofs and public reconstruction and are never pruned."
+**Text.** "Retain original generation-start records; the proof's parent p never replaces actual parent. Historical parent links and old-p records serve overlapping proofs and public reconstruction and are never pruned."
 
 **Why it matters.** Retaining old records is what makes overlapping proofs work (6.2 item 10, 6.3), but the sentence states no consequence if a record is missing and no retention bound. If an implementation, a state-replacement upgrade or a rebuild loses an old-p record, it is not stated whether the proof is invalid, whether the node halts, or whether this is only an operational promise about expected operation.
 
-**Would close it.** State that a proof whose origin record or parent link is missing is invalid, and say whether any landing record may ever be deleted.
+**Would close it.** State that a proof whose parent record or parent link is missing is invalid, and say whether any landing record may ever be deleted.
 
 Raised by: DeepSeek-V4.1-Flash (dantaik)
