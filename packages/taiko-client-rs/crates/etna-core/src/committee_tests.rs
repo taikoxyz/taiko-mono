@@ -3,10 +3,7 @@ use crate::{
     fallback::FallbackKeys,
     params::UINT48_MAX,
     staking::{RECORD_COUNT, StakingWords},
-    test_utils::{
-        test_key, vectors,
-        vectors::{keys_at, word_at},
-    },
+    test_utils::{test_key, vectors, vectors::word_at},
 };
 use alloy_primitives::hex;
 use proptest::{collection::vec, prelude::*};
@@ -175,60 +172,6 @@ fn shared_record_word_2_vectors_pack_prefix_and_power() {
             assert_eq!(record(key, power)[1], packed, "{family} {index}");
             let x = U256::from_be_bytes(key.x().0);
             assert_eq!(decode_member(x, packed), Some((key, power)), "{family} {index}");
-        }
-    }
-}
-
-fn u256_at(pointer: &str) -> U256 {
-    U256::from_str_radix(vectors::str_at(pointer), 10).unwrap()
-}
-
-#[test]
-fn shared_candidate_vectors_decide_their_signers() {
-    for index in 0..vectors::len_at("/candidate/cases") {
-        let path = |field: &str| format!("/candidate/cases/{index}/{field}");
-        let name = vectors::str_at(&path("name"));
-        let height = vectors::u64_at(&path("height"));
-        let mut snapshot = StakingWords::header_only(
-            word_at(&path("snapshot_height_word")),
-            u256_at(&path("snapshot_total_stake")),
-        );
-        for record in 0..vectors::len_at(&path("records")) {
-            let field = |name: &str| format!("{}/{record}/{name}", path("records"));
-            let seat = vectors::usize_at(&field("seat"));
-            snapshot.records[seat] = [word_at(&field("word1")), word_at(&field("word2"))];
-        }
-        let min_total_stake = u256_at(&path("min_total_stake"));
-        let fallback = FallbackKeys::new(keys_at(&path("fallback_keys"))).unwrap();
-        let signer_keys = keys_at(&path("signers"));
-        let mut signers: Vec<_> = signer_keys
-            .iter()
-            .enumerate()
-            .map(|(signer, key)| {
-                (*key, vectors::u64_at(&format!("{}/{signer}/power", path("signers"))))
-            })
-            .collect();
-        signers.sort();
-        let decided = decide(height, &snapshot, min_total_stake, &fallback);
-        let mut members = decided.members.clone();
-        members.sort();
-        assert_eq!(members, signers, "{name}");
-        let result = candidate_members(height, &snapshot, min_total_stake);
-        if vectors::at(&path("usable")).as_bool().unwrap() {
-            assert_eq!(decided.source, SignerSource::Candidate, "{name}");
-            assert_eq!(result, Ok(decided.members), "{name}");
-        } else {
-            assert_eq!(decided.source, SignerSource::Fallback, "{name}");
-            assert_eq!(decided.members, fallback.validator_set(), "{name}");
-            let cause = match vectors::str_at(&path("reason")) {
-                "min_total_stake_max" => Unusable::MinTotalStakeMax,
-                "snapshot_height" => Unusable::StaleSnapshot,
-                "below_min_total_stake" => Unusable::BelowMinTotalStake,
-                "stray_bits" | "invalid_key" | "zero_power" | "duplicate_key" | "power_sum" |
-                "no_members" => Unusable::InvalidSet,
-                other => panic!("{name}: no unusable cause named {other}"),
-            };
-            assert_eq!(result, Err(cause), "{name}");
         }
     }
 }

@@ -7,7 +7,7 @@
 # the committed files.
 set -euo pipefail
 
-PINNED_REVISION=fffb5075dbcfaa0bbb231b3023b01bd7d6424ec1
+PINNED_REVISION=c965168d4613e82776ccbb5d6f2b3240e8a9f6ec
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROTOCOL_CHECKOUT="$(cd "${1:?usage: gen_lander_artifacts.sh <taiko-mono-checkout>}" && pwd)"
@@ -119,7 +119,7 @@ for name, (profile, relative) in artifacts.items():
 vectors_dir = "testdata/etna_vectors"
 source_vectors, client_vectors = checkout / vectors_dir, client.parents[1] / vectors_dir
 client_vectors.mkdir(parents=True, exist_ok=True)
-# Include tracked generator helpers such as valgen/, not build/cache files left in the
+# Include tracked generator helpers such as votegen/, not build/cache files left in the
 # checkout. Relative names keep the manifest reproducible as the vector suite grows.
 tracked_vectors = subprocess.check_output(
     ["git", "ls-files", "-z", "--", vectors_dir], cwd=checkout

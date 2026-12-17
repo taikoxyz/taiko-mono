@@ -37,11 +37,6 @@ pub(crate) fn u64_at(pointer: &str) -> u64 {
     str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
 }
 
-/// The decimal integer at `pointer`.
-pub(crate) fn usize_at(pointer: &str) -> usize {
-    str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
-}
-
 /// The 32-byte hex word at `pointer`.
 pub(crate) fn b256_at(pointer: &str) -> B256 {
     str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))

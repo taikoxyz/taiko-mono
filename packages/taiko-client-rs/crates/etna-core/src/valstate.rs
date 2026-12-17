@@ -1042,53 +1042,49 @@ mod tests {
         }
     }
 
-    /// `ENC-A-29a.l` in the protocol's shared vectors file.
-    const SHARED_VECTOR: &str = "/validator_states/0";
-
-    fn shared_field(name: &str) -> String {
-        format!("{SHARED_VECTOR}/{name}")
-    }
-
-    fn shared_vector_state() -> ValState {
-        use crate::test_utils::vectors::{b256_at, len_at, str_at, u64_at, usize_at};
-        let set = |name: &str| ValSet {
-            entries: (0..len_at(&shared_field(name)))
-                .map(|i| {
-                    let field = |field: &str| shared_field(&format!("{name}/{i}/{field}"));
-                    let prefix = u8::try_from(u64_at(&field("ck_prefix"))).unwrap();
-                    let x = b256_at(&field("ck_x"));
-                    ValEntry {
-                        key: ConsensusKey::from_slice(&[&[prefix][..], x.as_slice()].concat())
-                            .unwrap(),
-                        power: str_at(&field("voting_power")).parse().unwrap(),
-                        priority: str_at(&field("proposer_priority")).parse().unwrap(),
-                    }
-                })
-                .collect(),
-            proposer: usize_at(&shared_field(&format!("{name}_proposer"))),
+    /// The state of example `ENC-A-29a.l`: two members whose keys have x = 1 and x = 2.
+    fn example_state() -> ValState {
+        let key = |prefix: u8, x: u8| {
+            let mut bytes = [0; 33];
+            bytes[0] = prefix;
+            bytes[32] = x;
+            ConsensusKey::from_slice(&bytes).unwrap()
         };
-        ValState {
-            height: u64_at(&shared_field("height")),
-            current: set("current"),
-            next: set("next"),
-        }
+        let set = |priorities: [i64; 2], proposer| ValSet {
+            entries: vec![
+                ValEntry { key: key(2, 1), power: 10, priority: priorities[0] },
+                ValEntry { key: key(3, 2), power: 10, priority: priorities[1] },
+            ],
+            proposer,
+        };
+        ValState { height: 6, current: set([-5, 5], 1), next: set([5, -5], 0) }
     }
 
+    // The first hash is the example's; `cast` computed the other two from the same encoding
+    // with the proposers changed.
     #[test]
-    fn hash_matches_the_shared_enc_a_29a_vector() {
-        use crate::test_utils::vectors::{b256_at, str_at};
-        assert_eq!(str_at(&shared_field("name")), "ENC-A-29a.l");
-        let mut state = shared_vector_state();
-        let preimage = hex::decode(str_at(&shared_field("preimage"))).unwrap();
-        assert_eq!(state.encode(), preimage);
+    fn hash_matches_the_enc_a_29a_example() {
+        use alloy_primitives::b256;
+        let mut state = example_state();
+        let preimage = state.encode();
+        assert_eq!(preimage.len(), 768);
         assert_eq!(ValState::decode(&preimage), Ok(state.clone()));
-        assert_eq!(state.hash(), b256_at(&shared_field("hash")));
+        assert_eq!(
+            state.hash(),
+            b256!("368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b")
+        );
         state.current.proposer = 0;
         state.next.proposer = 0;
-        assert_eq!(state.hash(), b256_at(&shared_field("changed_current_proposer_hash")));
+        assert_eq!(
+            state.hash(),
+            b256!("588b4676269a2f51fc3310c20ad915828ec9ae5bb9f3099c4be43054b6429e1b")
+        );
         state.current.proposer = 1;
         state.next.proposer = 1;
-        assert_eq!(state.hash(), b256_at(&shared_field("changed_next_proposer_hash")));
+        assert_eq!(
+            state.hash(),
+            b256!("2c7893e7eadea5b4bb0d1bbf7e70f38db98775a52a5a6b46e809e25181bb387e")
+        );
     }
 
     #[test]
@@ -1110,7 +1106,7 @@ mod tests {
 
     #[test]
     fn decode_rejects_non_canonical_bytes() {
-        let state = shared_vector_state();
+        let state = example_state();
         let k1 = state.current.entries[0].key;
         let bytes = state.encode();
         // Words: head 0..6, current length 6, current entry i at 7 + 4i..11 + 4i.

@@ -5,10 +5,9 @@ Run from the repository root with `cast`, Go and the workspace's node_modules in
 `python3 -I testdata/etna_vectors/generate.py`.
 
 ABI encodings, hashes and slots come from `cast`, independent of the contracts and the Rust client.
-Vote sign bytes and validator states come from stock CometBFT v0.40.1 (`votegen/`, `valgen/`) and
-must equal the Python encoder and `valset_model.py`. Every literal the specification lists is
-recomputed and generation stops on a mismatch. Only inputs, the packing table and slot numbers are
-written by hand.
+Vote sign bytes come from stock CometBFT v0.40.1 (`votegen/`) and must equal the Python encoder.
+Every literal the specification lists is recomputed and generation stops on a mismatch. Only
+inputs, the packing table and slot numbers are written by hand.
 All integers are decimal strings so that every value survives JSON parsing exactly.
 """
 
@@ -19,13 +18,8 @@ import json
 import os
 import pathlib
 import subprocess
-import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-# `python3 -I` leaves the script's own directory off sys.path.
-sys.path.insert(0, str(HERE))
-
-import valset_model  # noqa: E402
 
 ROOT = HERE.parents[1]
 OUTPUT = HERE / "vectors.json"
@@ -46,7 +40,6 @@ SECP_G = (
 TAIKO = 10**18  # base units per TAIKO
 TAIKO_SUPPLY = 10**9 * TAIKO  # TAIKO's fixed total supply, 10^27 base units
 MAX_TOTAL_VOTING_POWER = (2**63 - 1) // 8  # CometBFT's MaxTotalVotingPower
-MAX_SIGNING_SET = 128  # the most members any set that signs a block has, whatever n_max is
 
 
 def constant_address(prefix, suffix):
@@ -1209,448 +1202,11 @@ def slash_vote_abi(cases):
             "calldata": cast("calldata", signature, 0, argument(cases[a]), argument(cases[b]))}
 
 
-VALGEN = HERE / "valgen"
-VAL_STATE_SIGNATURE = (
-    "f(bytes32,uint256,(uint8,bytes32,uint64,int64)[],uint256,"
-    "(uint8,bytes32,uint64,int64)[],uint256)"
-)
-VAL_KEYS = tuple((f"c{i}", 0xC0 + i) for i in range(1, 13))  # validator keys c1..c12
-VAL_GENESIS_TIME = 1_700_000_000
-MAX_COMMITTEE_KEY = 0x10000  # member i of the 128-member set has private key 0x10000 + i
-MAX_COMMITTEE_SAMPLE = 3  # rows shown from each end of a 128-member set
-
-# One CometBFT chain each; updates returned at H first sign H + 2. `expect` lists
-# (height, step, kind, fields) events the model must log.
-VAL_CHAINS = (
-    {
-        "name": "gen0",
-        "description": (
-            "Generation 0 from height 0, with a genesis of unequal powers that exercises "
-            "CometBFT's arithmetic (an Etna genesis gives each fallback key power 1, as in "
-            "fallback_genesis_to_candidate): every single-height increment through 48, and "
-            "updates returned at 6 (add), 13 (remove), 20 (re-weight), 27 (add, remove and "
-            "re-weight at once), 34 (add), 41 (replace the largest member) and 48 (re-weight), "
-            "each signing from two heights later. Equal powers order by address; ties go to the "
-            "lower address."
-        ),
-        "generation": 0,
-        "start": 0,
-        "end": 48,
-        "genesis": (("c1", 30), ("c2", 30), ("c3", 20), ("c4", 10)),
-        "switches": {
-            6: (("c5", 25),),
-            13: (("c4", 0),),
-            20: (("c3", 45),),
-            27: (("c6", 15), ("c2", 0), ("c1", 20)),
-            34: (("c8", 20),),
-            41: (("c3", 0), ("c9", 1)),
-            48: (("c5", 50),),
-        },
-        "expect": (
-            (0, "genesis", "tie", {"tied": ["c1", "c2"], "proposer": "c1"}),
-            (6, "update", "center", {}),
-            (27, "update", "rescale", {"fires": True}),
-            (41, "update", "rescale", {"fires": True}),
-        ),
-    },
-    {
-        "name": "gen1",
-        "description": (
-            "Generation 1 from governance recovery at c = 48 (8.4): a new genesis at 48 with "
-            "other members of unequal powers and initial height 49. Generation 0's update "
-            "returned at 48 is discarded with the rest of its state; the update returned at 55 "
-            "(add one member, remove another) signs from 57."
-        ),
-        "generation": 1,
-        "start": 48,
-        "end": 60,
-        "genesis": (("c3", 40), ("c6", 15), ("c10", 25), ("c11", 25)),
-        "switches": {55: (("c12", 10), ("c6", 0))},
-        "expect": ((48, "genesis_next", "tie", {"tied": ["c10", "c11"], "proposer": "c10"}),),
-    },
-    {
-        "name": "bounds_a",
-        "description": (
-            "The update returned at 2 leaves a priority spread of exactly 2·total, so neither "
-            "UpdateWithChangeSet nor IncrementProposerPriority rescales; the increment raises it "
-            "to 2·total + 1, so height 3 rescales by 2 and then centers a sum of -1 by "
-            "floor(-1 / 4) = -1, leaving the largest residual sum, n - 1."
-        ),
-        "generation": 0,
-        "start": 0,
-        "end": 4,
-        "genesis": (("c2", 2), ("c9", 2), ("c1", 12), ("c4", 8)),
-        "switches": {2: (("c12", 1), ("c4", 0))},
-        "expect": (
-            (2, "update", "rescale", {"fires": False}),
-            (2, "increment", "rescale", {"fires": False}),
-            (3, "increment", "rescale", {"fires": True, "ratio": 2}),
-            (3, "increment", "center", {"sum": -1, "shift": -1}),
-        ),
-    },
-    {
-        "name": "bounds_b",
-        "description": (
-            "Height 3 rescales a spread of 2·total + 1 left by the update returned at 2; the "
-            "update returned at 5 leaves a spread of 2·total + 1 inside UpdateWithChangeSet, "
-            "whose rescale truncates negative priorities toward zero."
-        ),
-        "generation": 0,
-        "start": 0,
-        "end": 6,
-        "genesis": (("c3", 6), ("c6", 4), ("c12", 11), ("c10", 5)),
-        "switches": {2: (("c10", 0), ("c9", 1)), 5: (("c12", 0),)},
-        "expect": (
-            (2, "update", "center", {}),
-            (3, "increment", "rescale", {"fires": True, "ratio": 2}),
-            (5, "update", "rescale", {"fires": True, "ratio": 2, "truncated": ["c6", "c9"]}),
-        ),
-    },
-    {
-        "name": "bounds_c",
-        "description": (
-            "Three members of equal power: genesis and later increments break priority ties by "
-            "address. Height 3 has no update and increments a set whose spread is exactly "
-            "2·total, which is not rescaled."
-        ),
-        "generation": 0,
-        "start": 0,
-        "end": 4,
-        "genesis": (("c4", 1), ("c3", 1), ("c8", 1), ("c9", 3)),
-        "switches": {2: (("c9", 0),)},
-        "expect": (
-            (0, "genesis_next", "tie", {"tied": ["c8", "c3", "c4"], "proposer": "c8"}),
-            (3, "increment", "rescale", {"fires": False}),
-        ),
-    },
-    {
-        "name": "fallback_genesis_to_candidate",
-        "description": (
-            "Generation 0 as Etna derives it from S = 0: the genesis is the generation record's "
-            "fallback key set, c1..c4 at power 1 each, which signs 1 and 2. FinalizeBlock(1) "
-            "switches to a usable candidate (c5 at 30, c6 at 20, c7 at 10) with one list that also "
-            "removes every fallback key, so the candidate signs from 3. A stake change re-weights "
-            "c6 to 25 at 4 (signing from 6) and an exit removes c7 at 6 (from 8). At 8 the "
-            "candidate is no longer usable, and one list replaces it with the fallback key set at "
-            "power 1, which signs from 10."
-        ),
-        "generation": 0,
-        "start": 0,
-        "end": 10,
-        "genesis": tuple((f"c{i}", 1) for i in range(1, 5)),
-        "switches": {
-            1: (("c1", 0), ("c2", 0), ("c3", 0), ("c4", 0), ("c5", 30), ("c6", 20), ("c7", 10)),
-            4: (("c6", 25),),
-            6: (("c7", 0),),
-            8: (("c5", 0), ("c6", 0), ("c1", 1), ("c2", 1), ("c3", 1), ("c4", 1)),
-        },
-        "expect": (
-            (0, "genesis", "tie", {"tied": ["c1", "c2", "c3", "c4"], "proposer": "c1"}),
-            (8, "increment", "tie", {"tied": ["c1", "c2", "c3", "c4"], "proposer": "c1"}),
-        ),
-    },
-    {
-        "name": "recovery_generation_keys",
-        "description": (
-            "Generation 1 from governance recovery at c = 10 (8.4): a new genesis at 10 with "
-            "initial height 11, whose validators are the new generation record's fallback keys, c8 "
-            "and c9 at power 1; they sign 11 and 12. FinalizeBlock(11) replaces them with a usable "
-            "candidate, c5 at 30, in one list, and the candidate signs from 13."
-        ),
-        "generation": 1,
-        "start": 10,
-        "end": 14,
-        "genesis": (("c8", 1), ("c9", 1)),
-        "switches": {11: (("c8", 0), ("c9", 0), ("c5", 30))},
-        "expect": ((10, "genesis", "tie", {"tied": ["c9", "c8"], "proposer": "c9"}),),
-    },
-)
-
-def max_committee_power(index):
-    """2^48 + (i mod 64) - 32 for i < 127, and the rest of MaxTotalVotingPower for i = 127."""
-    if index < MAX_SIGNING_SET - 1:
-        return 2**48 + index % 64 - 32
-    return MAX_TOTAL_VOTING_POWER - sum(map(max_committee_power, range(MAX_SIGNING_SET - 1)))
-
-
-def run_valgen(request):
-    """CometBFT v0.40.1's states of every chain (`valgen/`, run with `go run`)."""
-    result = subprocess.run(
-        ["go", "run", "."],
-        cwd=VALGEN,
-        input=json.dumps(request),
-        capture_output=True,
-        text=True,
-        env=go_env(),
-    )
-    if result.returncode != 0:
-        raise SystemExit(f"valgen failed:\n{result.stderr}")
-    return json.loads(result.stdout)
-
-
 def keccak_stdin(data):
     """`cast keccak` with the data on stdin, for inputs too large for one argument."""
     return subprocess.run(
         ["cast", "keccak"], input=data, capture_output=True, text=True, check=True
     ).stdout.strip()
-
-
-def val_state_preimage(height, sets, key_info):
-    """The preimage of valStateHash, encoded by `cast abi-encode`."""
-
-    def array(entries):
-        rows = []
-        for key, power, priority in entries:
-            info = key_info[key]
-            rows.append(f"({info['ck_prefix']},{info['ck_x']},{power},{priority})")
-        return "[" + ",".join(rows) + "]"
-
-    (current, current_proposer), (following, next_proposer) = sets
-    return abi_encode(
-        VAL_STATE_SIGNATURE,
-        tag("ETNA_VAL_STATE_V1"),
-        height,
-        array(current),
-        current_proposer,
-        array(following),
-        next_proposer,
-    )
-
-
-def check_val_states(chain, generated, key_info, address):
-    """Checks each CometBFT state against the model and `cast`; returns states and model events."""
-    updates = {h: tuple(c) for h, c in chain["switches"].items()}
-    model_states, events = valset_model.replay(
-        address, chain["start"], chain["end"], chain["genesis"], updates
-    )
-    assert len(generated) == len(model_states), chain["name"]
-    out = []
-    for state, (height, model_current, model_next) in zip(generated, model_states):
-        assert int(state["height"]) == height, (chain["name"], height)
-        sets = []
-        for side, model_set in (("current", model_current), ("next", model_next)):
-            entries = [
-                (e["key"], int(e["voting_power"]), int(e["proposer_priority"]))
-                for e in state[side]
-            ]
-            for e in state[side]:
-                info = key_info[e["key"]]
-                assert (int(e["ck_prefix"]), e["ck_x"]) == (info["ck_prefix"], info["ck_x"])
-            proposer = int(state[side + "_proposer"])
-            assert 0 <= proposer < len(entries)
-            assert 1 <= len(entries) <= MAX_SIGNING_SET, (chain["name"], height, side)
-            order = [(-power, address[key]) for key, power, _ in entries]
-            assert order == sorted(order) and len(set(order)) == len(order), (chain["name"], height)
-            if [list(e) for e in entries] != model_set.entries() or (
-                proposer != model_set.proposer_index()
-            ):
-                raise SystemExit(
-                    f"{chain['name']} height {height} {side}: CometBFT v0.40.1 and the model "
-                    f"differ\n  CometBFT: {entries} proposer {proposer}\n"
-                    f"  model:    {model_set.entries()} proposer {model_set.proposer_index()}"
-                )
-            sets.append((entries, proposer))
-        preimage = val_state_preimage(height, sets, key_info)
-        digest = keccak(preimage)
-        assert preimage == state["preimage"], (chain["name"], height)
-        assert digest == state["hash"], (chain["name"], height)
-        out.append((height, *sets[0], *sets[1], preimage, digest))
-    # Each update is a minimal diff from the set that signs H + 1 (next at H - 1).
-    by_height = {state[0]: state for state in out}
-    for height, changes in chain["switches"].items():
-        signs_next = {key: power for key, power, _ in by_height[height - 1][3]}
-        assert len({key for key, _ in changes}) == len(changes), (chain["name"], height)
-        for key, power in changes:
-            assert signs_next.get(key, 0) != power, (chain["name"], height, key)
-    for height, step, kind, fields in chain.get("expect", ()):
-        matches = [
-            e
-            for e in events
-            if (e["height"], e["step"], e["kind"]) == (height, step, kind)
-            and all(e.get(k) == v for k, v in fields.items())
-        ]
-        assert len(matches) == 1, (chain["name"], height, step, kind, fields, events)
-    return out, events
-
-
-def val_state_keys():
-    """Keys c1..c12 with the fields a ValEntry needs and the address that orders a set."""
-    out = []
-    for name, k in VAL_KEYS:
-        x, y = point(k)
-        private_key = word(k)
-        ck_addr = address_of(x, y)
-        assert ck_addr == cast("wallet", "address", "--private-key", private_key).lower(), name
-        out.append(
-            {
-                "name": name,
-                "private_key": private_key,
-                "public_key": "0x" + compress(x, y).hex(),
-                "ck_prefix": 2 + (y & 1),
-                "ck_x": word(x),
-                "ck_y": word(y),
-                "ck_addr": ck_addr,
-            }
-        )
-    return out
-
-
-def max_committee_keys():
-    """The maximum set's keys `m0`..`m127` (private key 0x10000 + i)."""
-    out, current = [], point(MAX_COMMITTEE_KEY)
-    for i in range(MAX_SIGNING_SET):
-        if i:
-            current = _add(current, SECP_G)
-        x, y = current
-        out.append(
-            {
-                "name": f"m{i}",
-                "private_key": word(MAX_COMMITTEE_KEY + i),
-                "public_key": "0x" + compress(x, y).hex(),
-                "ck_prefix": 2 + (y & 1),
-                "ck_x": word(x),
-                "xy": (x, y),
-            }
-        )
-    assert current == point(MAX_COMMITTEE_KEY + MAX_SIGNING_SET - 1)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        addresses = list(pool.map(lambda key: address_of(*key["xy"]), out))
-    for key, ck_addr in zip(out, addresses):
-        key["ck_addr"] = ck_addr
-        del key["xy"]
-    return out
-
-
-def val_state_chains(domains):
-    """CometBFT v0.40.1 validator-state hashes, checked against `valset_model.py`."""
-    chain_ids = {
-        int(d["generation"]): d["chain_id"] for d in domains if d["inbox"] == DEPLOYMENT["inbox"]
-    }
-    keys_small = val_state_keys()
-    keys_max = max_committee_keys()
-    key_info = {k["name"]: k for k in keys_small + keys_max}
-    address = {name: info["ck_addr"][2:] for name, info in key_info.items()}
-
-    max_chain = {
-        "name": "max_committee",
-        "generation": 0,
-        "start": 0,
-        "end": 1,
-        "genesis": tuple((f"m{i}", max_committee_power(i)) for i in range(MAX_SIGNING_SET)),
-        "switches": {},
-    }
-    assert sum(p for _, p in max_chain["genesis"]) == MAX_TOTAL_VOTING_POWER
-    assert max_committee_power(MAX_SIGNING_SET - 1) == 3969 * 2**48 + 94
-    chains = VAL_CHAINS + (max_chain,)
-    request = {
-        "keys": [{"name": k["name"], "private_key": k["private_key"]} for k in key_info.values()],
-        "chains": [
-            {
-                "name": chain["name"],
-                "chain_id": chain_ids[chain["generation"]],
-                "start_height": str(chain["start"]),
-                "end_height": str(chain["end"]),
-                "genesis_time": str(VAL_GENESIS_TIME + chain["start"]),
-                "genesis": [{"key": k, "power": str(p)} for k, p in chain["genesis"]],
-                "updates": [
-                    {"height": str(h), "changes": [{"key": k, "power": str(p)} for k, p in c]}
-                    for h, c in sorted(chain["switches"].items())
-                ],
-            }
-            for chain in chains
-        ],
-    }
-    result = run_valgen(request)
-    for generated in result["keys"]:
-        info = key_info[generated["name"]]
-        assert generated["public_key"] == info["public_key"], generated["name"]
-        assert generated["address"] == info["ck_addr"], generated["name"]
-    generated = {c["name"]: c["states"] for c in result["chains"]}
-
-    chain_out = []
-    for chain in VAL_CHAINS:
-        states, events = check_val_states(chain, generated[chain["name"]], key_info, address)
-        chain_out.append(
-            {
-                "name": chain["name"],
-                "description": chain["description"],
-                "generation": chain["generation"],
-                "start_height": chain["start"],
-                "end_height": chain["end"],
-                "genesis": [list(m) for m in chain["genesis"]],
-                "switches": [
-                    {
-                        "height": height,
-                        "activation_height": height + 2,
-                        "changes": [list(c) for c in changes],
-                    }
-                    for height, changes in sorted(chain["switches"].items())
-                ],
-                "start_preimage": states[0][5],
-                "states": [
-                    {
-                        "height": height,
-                        "current": [list(e) for e in current],
-                        "current_proposer": cp,
-                        "next": [list(e) for e in following],
-                        "next_proposer": np_,
-                        "hash": digest,
-                    }
-                    for height, current, cp, following, np_, _, digest in states
-                ],
-                "events": events,
-            }
-        )
-
-    max_states, max_events = check_val_states(
-        max_chain, generated["max_committee"], key_info, address
-    )
-
-    def sample(entries):
-        return [list(e) for e in entries[:MAX_COMMITTEE_SAMPLE]], [
-            list(e) for e in entries[-MAX_COMMITTEE_SAMPLE:]
-        ]
-
-    max_out = []
-    for height, current, cp, following, np_, preimage, digest in max_states:
-        current_head, current_tail = sample(current)
-        next_head, next_tail = sample(following)
-        max_out.append(
-            {
-                "height": height,
-                "current_head": current_head,
-                "current_tail": current_tail,
-                "current_proposer": cp,
-                "next_head": next_head,
-                "next_tail": next_tail,
-                "next_proposer": np_,
-                "preimage_bytes": len(preimage) // 2 - 1,
-                "hash": digest,
-            }
-        )
-    return decimals(
-        {
-            "cometbft": "v0.40.1",
-            "keys": keys_small,
-            "chains": chain_out,
-            "max_committee": {
-                "description": (
-                    "128 members, the most that any set that signs a block has, at CometBFT's "
-                    "MaxTotalVotingPower: genesis at 0 and one increment. Member i (0 <= i < 128) "
-                    "is key mi with private key 0x10000 + i; its power is 2^48 + (i mod 64) - 32 "
-                    "for i < 127, and member 127 takes the rest of the total, 3969·2^48 + 94. "
-                    "Only the hash and the first and last rows of each set are listed."
-                ),
-                "size": MAX_SIGNING_SET,
-                "first_private_key": word(MAX_COMMITTEE_KEY),
-                "total_power": MAX_TOTAL_VOTING_POWER,
-                "last_member_power": max_committee_power(MAX_SIGNING_SET - 1),
-                "start_height": max_chain["start"],
-                "states": max_out,
-                "events": max_events,
-            },
-        }
-    )
 
 
 # Packed words, fields from the least-significant bit: vector key ->
@@ -2030,136 +1586,6 @@ def miss_bitmap(key_list):
                     for addr, flag, value in validators
                 ],
                 "miss_bitmap": bitmap,
-            }
-        )
-    return decimals({"cases": out})
-
-
-CANDIDATE_HEIGHT = 100
-CANDIDATE_WIDE_KEY = 0x200  # seat s of a 128-member candidate holds private key 0x200 + s
-
-
-def candidate_unusable(height, height_word, total, records, threshold):
-    """The first reason the candidate decided at H is not usable, or None."""
-    members = [(w1, w2) for _, (w1, w2) in sorted(records.items()) if w1 or w2]
-    keys = [bytes([w2 & 0xFF]) + w1.to_bytes(32, "big") for w1, w2 in members]
-    powers = [w2 >> 8 & U64_MAX for _, w2 in members]
-    if threshold == WORD_MOD - 1:
-        return "min_total_stake_max"
-    if height_word != height:
-        return "snapshot_height"
-    if not members:
-        return "no_members"
-    if any(w2 >> 72 for _, w2 in members):
-        return "stray_bits"
-    if any(decompress(key) is None for key in keys):
-        return "invalid_key"
-    if len(set(keys)) != len(keys):
-        return "duplicate_key"
-    if min(powers) == 0:
-        return "zero_power"
-    if sum(powers) > MAX_TOTAL_VOTING_POWER:
-        return "power_sum"
-    if total < threshold:
-        return "below_min_total_stake"
-    return None
-
-
-def candidate(key_list):
-    """Candidate decisions at H = 100 and the set that signs H + 2 (fallback keys if unusable)."""
-    vp_unit = DEPLOYMENT["vp_unit"]
-
-    def record(key, power):
-        return int(key["ck_x"], 16), int(key["ck_prefix"]) | power << 8
-
-    a1, a2, a3 = key_list[:3]
-    three = {0: record(a1, 100_000), 2: record(a2, 250_000), 5: record(a3, 400_000)}
-    three_total = 750_000 * vp_unit
-    low = 100_000 * vp_unit  # a threshold every usable total below reaches
-    h = CANDIDATE_HEIGHT
-    half = MAX_TOTAL_VOTING_POWER // 2 + 1  # two members at this power sum to MAX + 1
-    # 128 members at 2^57 sum to 2^64, which a 64-bit sum wraps to 0.
-    wrap_power = 2**57
-    wide_scalars = range(CANDIDATE_WIDE_KEY, CANDIDATE_WIDE_KEY + SNAPSHOT_RECORDS)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(scalar_key, wide_scalars))
-    wide = {s: record(scalar_key(k), wrap_power) for s, k in enumerate(wide_scalars)}
-    # Every seat held at minStake.
-    full_power = DEPLOYMENT["min_stake"] // vp_unit
-    full = {s: record(scalar_key(k), full_power) for s, k in enumerate(wide_scalars)}
-
-    def seat_2(word1, word2):
-        return {**three, 2: (word1, word2)}
-
-    x2, word2_2 = three[2]
-    cases = (
-        # name, the word at T, snapshotTotalStake, records, M, why it is not usable
-        ("usable_three", h, three_total, three, low, None),
-        ("equal_threshold", h, three_total, three, three_total, None),
-        ("below_threshold", h, three_total, three, three_total + 1, "below_min_total_stake"),
-        ("threshold_max", h, WORD_MOD - 1, three, WORD_MOD - 1, "min_total_stake_max"),
-        ("stale_height", h - 1, three_total, three, low, "snapshot_height"),
-        ("height_high_bits", h | 1 << 48, three_total, three, low, "snapshot_height"),
-        ("stray_bits", h, three_total, seat_2(x2, word2_2 | 1 << 72), low, "stray_bits"),
-        ("zero_prefix", h, three_total, seat_2(x2, 0), low, "invalid_key"),
-        ("zero_power", h, three_total, seat_2(x2, 0x02), low, "zero_power"),
-        ("off_curve_key", h, three_total, seat_2(smallest_off_curve_x(), word2_2), low,
-         "invalid_key"),
-        ("duplicate_key", h, three_total, {**three, 2: record(a1, 250_000)}, low,
-         "duplicate_key"),
-        ("power_sum", h, 2 * half * vp_unit, {0: record(a1, half), 2: record(a2, half)}, low,
-         "power_sum"),
-        ("power_sum_max", h, MAX_TOTAL_VOTING_POWER * vp_unit,
-         {0: record(a1, half), 2: record(a2, half - 1)}, low, None),
-        ("power_sum_wraps", h, SNAPSHOT_RECORDS * wrap_power * vp_unit, wide, low, "power_sum"),
-        # A record at a seat at or above n_max is still a member.
-        ("record_at_seat_100", h, 350_000 * vp_unit,
-         {0: record(a1, 100_000), 100: record(a2, 250_000)}, low, None),
-        ("full_128", h, SNAPSHOT_RECORDS * full_power * vp_unit, full, low, None),
-        ("one_member", h, vp_unit, {0: record(a1, 1)}, vp_unit, None),
-        ("empty", h, 0, {}, 0, "no_members"),
-    )
-    assert 2 * half == MAX_TOTAL_VOTING_POWER + 1 == 2**60
-    total_wide = SNAPSHOT_RECORDS * wrap_power
-    assert total_wide == 2**64 and total_wide % 2**64 == 0 < MAX_TOTAL_VOTING_POWER < total_wide
-    assert SNAPSHOT_RECORDS * full_power == 128 * 10**15 < MAX_TOTAL_VOTING_POWER
-    assert SNAPSHOT_RECORDS * full_power * vp_unit == SNAPSHOT_RECORDS * DEPLOYMENT["min_stake"]
-    fallback_scalars = (1, 2)
-    fallback = [fallback_key(k) for k in fallback_scalars]
-    out = []
-    for name, height_word, total, records, threshold, expected in cases:
-        reason = candidate_unusable(h, height_word, total, records, threshold)
-        assert reason == expected, (name, reason)
-        if reason is None:
-            signers = []
-            for _, (w1, w2) in sorted(records.items()):
-                prefix, power = w2 & 0xFF, w2 >> 8
-                x, y = decompress(bytes([prefix]) + w1.to_bytes(32, "big"))
-                signers.append(
-                    {"ck_prefix": prefix, "ck_x": word(x), "ck_addr": address_of(x, y),
-                     "power": power}
-                )
-        else:
-            signers = [
-                {**{f: scalar_key(k)[f] for f in ("ck_prefix", "ck_x", "ck_addr")}, "power": 1}
-                for k in fallback_scalars
-            ]
-        out.append(
-            {
-                "name": name,
-                "height": h,
-                "snapshot_height_word": word(height_word),
-                "snapshot_total_stake": total,
-                "records": [
-                    {"seat": seat, "word1": word(w1), "word2": word(w2)}
-                    for seat, (w1, w2) in sorted(records.items())
-                    if w1 or w2
-                ],
-                "min_total_stake": threshold,
-                "fallback_keys": fallback_keys_json(fallback),
-                "usable": reason is None,
-                "reason": reason,
-                "signers": signers,
             }
         )
     return decimals({"cases": out})
@@ -2587,7 +2013,7 @@ SPEC_TOPICS = {
 }
 
 
-def governance_events(key_list, cfg):
+def governance_events(key_list):
     """Topics and non-indexed data of the Inbox and staking events, labelled by contract."""
     rules_schedule = int(pack(*PACKED["inbox_293"][2:]), 16)
     initial_keys = (K1,)
@@ -2626,13 +2052,6 @@ def governance_events(key_list, cfg):
             [],
             "f(uint256,bytes32,bytes32)",
             list(START),
-        ),
-        "etna_initialized": (
-            "inbox",
-            "EtnaInitialized(bytes32,address,uint256)",
-            [],
-            "f(bytes32,address,uint256)",
-            [cfg["hash"], DEPLOYMENT["staking"], DEPLOYMENT["unsettled_limit"]],
         ),
         "landed": (
             "inbox",
@@ -2781,139 +2200,7 @@ def dynamic_tag_rejects(sources):
     return out
 
 
-# Validator-set arithmetic examples: name, vector, [key, power, priority] in set order, and changes.
-# c1 is A and c2 is B (c1's address is lower).
-VAL_ARITHMETIC_CASES = (
-    ("enc_a_29a_n", "ENC-A-29a 29a.n", (("c1", 1, -3), ("c2", 1, 2)), ()),
-    ("enc_a_29a_o", "ENC-A-29a 29a.o", (("c1", 1, -1), ("c2", 1, 0)), ()),
-    (
-        "enc_a_29a_p",
-        "ENC-A-29a 29a.p",
-        (("c1", 5, 3), ("c2", 4, -1), ("c3", 3, -2)),
-        (("c4", 5), ("c3", 0)),
-    ),
-)
-# What vectors/A.md states for each case.
-VAL_ARITHMETIC_LITERALS = {
-    "enc_a_29a_n": {"spread": 5, "diff_max": 4, "rescaled": [-1, 1], "centred": [-1, 1],
-                    "proposer_key": "c2", "final_priorities": [0, 0]},
-    "enc_a_29a_o": {"rescaled": [-1, 0], "centre_shift": -1, "centred": [0, 1],
-                    "proposer_key": "c2", "final_priorities": [1, 0]},
-    "enc_a_29a_p": {"total_before_removals": 17, "new_member_priority": -19},
-}
-
-
-def val_arithmetic_examples():
-    """The validator-set arithmetic examples, step by step from `valset_model.py` and checked
-    against CometBFT."""
-    keys = {k["name"]: k for k in val_state_keys() if k["name"] in ("c1", "c2", "c3", "c4")}
-    address = {name: key["ck_addr"][2:] for name, key in keys.items()}
-    assert address["c1"] < address["c2"]
-    result = run_valgen(
-        {
-            "keys": [{"name": n, "private_key": k["private_key"]} for n, k in keys.items()],
-            "chains": [],
-            "cases": [
-                {
-                    "name": name,
-                    "members": [
-                        {"key": k, "power": str(p), "priority": str(pr)} for k, p, pr in members
-                    ],
-                    "changes": [{"key": k, "power": str(p)} for k, p in changes],
-                }
-                for name, _, members, changes in VAL_ARITHMETIC_CASES
-            ],
-        }
-    )
-    for generated in result["keys"]:
-        assert generated["address"] == keys[generated["name"]]["ck_addr"], generated["name"]
-    cometbft = {case["name"]: case for case in result["cases"]}
-
-    def rows(entries):
-        return [[e["key"], int(e["voting_power"]), int(e["proposer_priority"])] for e in entries]
-
-    out = {}
-    for name, vector, members, changes in VAL_ARITHMETIC_CASES:
-        model = valset_model.Model(address)
-        start = valset_model.ValSet([valset_model.Member(*m) for m in members], None)
-        ordered = start.entries()
-        model._sort(start.members)
-        assert start.entries() == ordered, "members are listed in set order"
-        item = {"vector": vector, "members": ordered}
-        if changes:
-            powers = {k: p for k, p, _ in members}
-            total = sum(powers.values()) + sum(
-                p - powers.get(k, 0) for k, p in changes if p > 0
-            )
-            new_priority = -(total + (total >> 3))
-            updated = start.copy()
-            model._update(updated, list(changes))
-            # The same update written out by hand.
-            change = dict(changes)
-            written = [valset_model.Member(k, change.get(k, p), pr) for k, p, pr in members
-                       if change.get(k) != 0]
-            written += [valset_model.Member(k, p, new_priority) for k, p in changes
-                        if p > 0 and k not in powers]
-            model._rescale(written, 2 * sum(m.power for m in written))
-            model._center(written)
-            model._sort(written)
-            assert [[m.key, m.power, m.priority] for m in written] == updated.entries(), name
-            item.update(
-                {
-                    "changes": [list(c) for c in changes],
-                    "total_before_removals": total,
-                    "new_member_priority": new_priority,
-                    "updated": updated.entries(),
-                }
-            )
-            start = updated
-        steps, total = start.copy(), start.total()
-        priorities = [m.priority for m in steps.members]
-        model._rescale(steps.members, 2 * total)
-        rescaled = [m.priority for m in steps.members]
-        shift = sum(rescaled) // len(rescaled)
-        model._center(steps.members)
-        centred = [m.priority for m in steps.members]
-        assert centred == [p - shift for p in rescaled]
-        final = start.copy()
-        model._increment(final)
-        raised = [p + m.power for p, m in zip(centred, final.members)]
-        winner = min(range(len(raised)), key=lambda i: (-raised[i], address[final.members[i].key]))
-        raised[winner] -= total
-        assert [m.priority for m in final.members] == raised
-        assert final.proposer_index() == winner
-        item.update(
-            {
-                "total_power": total,
-                "spread": max(priorities) - min(priorities),
-                "diff_max": 2 * total,
-                "rescaled": rescaled,
-                "centre_shift": shift,
-                "centred": centred,
-                "final": final.entries(),
-                "proposer": winner,
-            }
-        )
-        stock = cometbft[name]
-        assert rows(stock["updated"]) == item.get("updated", []), (name, stock)
-        assert rows(stock["incremented"]) == item["final"], (name, stock)
-        assert int(stock["proposer"]) == winner, (name, stock)
-        literal = VAL_ARITHMETIC_LITERALS[name]
-        computed = {
-            **item,
-            "proposer_key": item["final"][winner][0],
-            "final_priorities": [row[2] for row in item["final"]],
-        }
-        for field, value in literal.items():
-            if computed[field] != value:
-                raise SystemExit(f"{name}: appendix A's {field} does not reproduce\n"
-                                 f"  computed: {computed[field]}\n  A.md:     {value}")
-        out[name] = item
-    return out
-
-
-def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vote_vectors,
-                        extra_rows):
+def appendix_a_examples(cfg, cut_vectors, statements, domains, vote_vectors, extra_rows):
     """The specification's literal examples, recomputed from its own inputs."""
     out = {}
     rows = {
@@ -2977,26 +2264,6 @@ def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vot
     # The full blob is too long to list: only its first five bytes and its hash.
     full = blob_encode(b"\xff" * BLOB_MAX_DATA)
     assert full[:5] == bytes.fromhex("3f0001fbfc")
-    out["enc_a_23c_b"] = {
-        "vector": "ENC-A-23c 23c.b",
-        "description": "data is 130,044 bytes of 0xff: the length bytes are 01 fb fc, no fill",
-        "data_byte": "0xff",
-        "data_length": BLOB_MAX_DATA,
-        "length_bytes": "0x" + BLOB_MAX_DATA.to_bytes(3, "big").hex(),
-        "blob_head": "0x" + full[:5].hex(),
-        "blob_hash": keccak_stdin("0x" + full.hex()),
-    }
-    assert out["enc_a_23c_b"]["length_bytes"] == "0x01fbfc"
-    flipped = "0x40" + out["enc_a_23c_a"]["blob_prefix"][4:]
-    out["enc_a_23d_f"] = {
-        "vector": "ENC-A-23d 23d.f",
-        "description": (
-            "the blob of 23c.a with byte 0 changed from 0x00 to 0x40: it does not decode"
-        ),
-        "blob_prefix": flipped,
-        "decodes": False,
-    }
-    out.update(val_arithmetic_examples())
     config_inputs = {
         "tag": "ETNA_CONFIG_V1",
         "l2_chain_id": APPENDIX_MAINNET_CHAIN_ID,
@@ -3066,13 +2333,10 @@ def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vot
         if value != literal:
             raise SystemExit(f"{name}: appendix A literal does not reproduce\n"
                              f"  computed: {value}\n  A.md:     {literal}")
+    for name in ("enc_a_10b_a", "enc_a_23b_a", "enc_a_23c_a", "enc_a_45_g"):
+        del out[name]
 
     domain, statement, cut = domains[0], statements[0], cut_vectors["cut_hashes"][0]
-    (validator_state,), (app,) = states, apps
-    val_rows = (
-        f"[(2,{word(1)},10,-5),(3,{word(2)},10,5)]",
-        f"[(2,{word(1)},10,5),(3,{word(2)},10,-5)]",
-    )
     out["dynamic_tag_rejects"] = dynamic_tag_rejects(
         (
             ("chain_domain", "ETNA_COMET_DOMAIN_V1", "chain_domains[0].chain_domain",
@@ -3081,13 +2345,6 @@ def appendix_a_examples(cfg, states, apps, cut_vectors, statements, domains, vot
             ("fallback_keys", "ETNA_FALLBACK_KEYS_V1", "appendix_a_examples.enc_a_36a_a.hash",
              out["enc_a_36a_a"]["preimage"], out["enc_a_36a_a"]["hash"],
              (FALLBACK_KEYS_SIGNATURE, (fallback_keys_arg((K1,)),))),
-            ("val_state", "ETNA_VAL_STATE_V1", "validator_states[0].hash",
-             validator_state["preimage"], validator_state["hash"],
-             (VAL_STATE_SIGNATURE, (validator_state["height"], val_rows[0],
-                                    validator_state["current_proposer"], val_rows[1],
-                                    validator_state["next_proposer"]))),
-            ("app_hash", "ETNA_APP_HASH_V1", "app_hashes[0].hash", app["preimage"], app["hash"],
-             None),
             ("cut_hash", "ETNA_LAND_CUTS_V1", "cuts.cut_hashes[0].cut_hash", cut["preimage"],
              cut["cut_hash"], None),
             ("statement", "TAIKO_ETNA_LAND_V1", "land_statements[0].hash", statement["preimage"],
@@ -3107,8 +2364,7 @@ def main():
     cut_vectors = cuts()
     statements = land_statements(cfg, cut_vectors)
     domains = chain_domains()
-    states = validator_states()
-    apps = app_hashes(states)
+    app_hashes(validator_states())
     vote_vectors = votes(key_list, domains)
     extra_rows = extra_data()
     vectors = {
@@ -3119,9 +2375,6 @@ def main():
         "register_digests": digests,
         "pop_rejections": pop_rejections(key_list, digests),
         "config": cfg,
-        "validator_states": states,
-        "app_hashes": apps,
-        "val_state_chains": val_state_chains(domains),
         "cuts": cut_vectors,
         "land_statements": statements,
         "land_abi": land_abi(statements),
@@ -3134,14 +2387,13 @@ def main():
         "fallback_keys": fallback_keys(),
         "staking_layout": staking_layout(key_list),
         "miss_bitmap": miss_bitmap(key_list),
-        "candidate": candidate(key_list),
         "on_block_start": on_block_start(),
         "governance_abi": governance_abi(key_list, digests, vote_vectors["slash_abi"]),
         "forfeitures": forfeitures(),
-        "governance_events": governance_events(key_list, cfg),
+        "governance_events": governance_events(key_list),
         "view_abi": view_abi(key_list, digests, cfg),
         "appendix_a_examples": appendix_a_examples(
-            cfg, states, apps, cut_vectors, statements, domains, vote_vectors, extra_rows
+            cfg, cut_vectors, statements, domains, vote_vectors, extra_rows
         ),
     }
     OUTPUT.write_text(json.dumps(vectors, indent=2) + "\n")

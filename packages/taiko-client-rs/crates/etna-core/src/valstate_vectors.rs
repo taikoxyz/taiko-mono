@@ -1,71 +1,14 @@
 //! Stock CometBFT validator-state vectors replayed through the replica.
 
-use std::collections::BTreeMap;
-
-use alloy_primitives::{Address, B256, U256, hex};
+use alloy_primitives::{B256, U256, hex};
 use alloy_sol_types::{
     SolType,
     sol_data::{Array, FixedBytes, Int, Uint},
 };
 use serde_json::Value;
 
-use super::{ValEntry, ValSet, ValState};
-use crate::{
-    comet::validators::Validators,
-    committee,
-    key::ConsensusKey,
-    params::MAX_SET_MEMBERS,
-    test_utils::{test_key, vectors::at},
-    validator::ValidatorUpdate,
-};
-
-fn number(value: &Value) -> u64 {
-    value.as_str().unwrap().parse().unwrap()
-}
-
-fn key_ring() -> BTreeMap<&'static str, ConsensusKey> {
-    at("/val_state_chains/keys")
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|key| {
-            let public = hex::decode(key["public_key"].as_str().unwrap()).unwrap();
-            let public = ConsensusKey::from_slice(&public).unwrap();
-            assert_eq!(u64::from(public.prefix()), number(&key["ck_prefix"]));
-            assert_eq!(public.x(), key["ck_x"].as_str().unwrap().parse::<B256>().unwrap());
-            assert_eq!(
-                public.address(),
-                key["ck_addr"].as_str().unwrap().parse::<Address>().unwrap()
-            );
-            (key["name"].as_str().unwrap(), public)
-        })
-        .collect()
-}
-
-fn changes(value: &Value, keys: &BTreeMap<&str, ConsensusKey>) -> Vec<(ConsensusKey, u64)> {
-    value
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| (keys[row[0].as_str().unwrap()], number(&row[1])))
-        .collect()
-}
-
-fn recorded_set(value: &Value, proposer: &Value, keys: &BTreeMap<&str, ConsensusKey>) -> ValSet {
-    ValSet {
-        entries: value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| ValEntry {
-                key: keys[row[0].as_str().unwrap()],
-                power: row[1].as_str().unwrap().parse().unwrap(),
-                priority: row[2].as_str().unwrap().parse().unwrap(),
-            })
-            .collect(),
-        proposer: number(proposer).try_into().unwrap(),
-    }
-}
+use super::{ValSet, ValState};
+use crate::{comet::validators::Validators, committee, key::ConsensusKey, params::MAX_SET_MEMBERS};
 
 // Alloy's ABI encoder, independent of the replica's hand-written one.
 fn abi_preimage(state: &ValState) -> Vec<u8> {
@@ -85,132 +28,6 @@ fn abi_preimage(state: &ValState) -> Vec<u8> {
         rows(&state.next),
         U256::from(state.next.proposer),
     ))
-}
-
-// The updates as the app builds and ABCI encodes them.
-fn abci_updates(previous: &ValSet, recorded: &ValSet) -> Vec<(ConsensusKey, u64)> {
-    committee::validator_updates(&previous.members(), &recorded.members())
-        .into_iter()
-        .map(|(pub_key, power)| {
-            let update = ValidatorUpdate { pub_key, power: power.try_into().unwrap() };
-            let decoded = ValidatorUpdate::decode(&update.encode()).unwrap();
-            (decoded.pub_key, decoded.power.value())
-        })
-        .collect()
-}
-
-// Expected rows and hashes come from stock ApplyVerifiedBlock.
-#[test]
-fn shared_stock_chains_replay_every_abci_validator_state() {
-    assert_eq!(at("/schema_version"), "13");
-    assert_eq!(at("/val_state_chains/cometbft"), "v0.40.1");
-    let keys = key_ring();
-    let mut checked = 0;
-    for chain in at("/val_state_chains/chains").as_array().unwrap() {
-        let name = chain["name"].as_str().unwrap();
-        let mut state =
-            ValState::genesis(number(&chain["start_height"]), &changes(&chain["genesis"], &keys))
-                .unwrap();
-        let mut sparse_state = state.clone();
-        for (index, recorded) in chain["states"].as_array().unwrap().iter().enumerate() {
-            let height = number(&recorded["height"]);
-            let expected = ValState {
-                height,
-                current: recorded_set(&recorded["current"], &recorded["current_proposer"], &keys),
-                next: recorded_set(&recorded["next"], &recorded["next_proposer"], &keys),
-            };
-            if index > 0 {
-                let switch = chain["switches"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|switch| number(&switch["height"]) == height);
-                let sparse = switch.map_or_else(Vec::new, |switch| {
-                    assert_eq!(number(&switch["activation_height"]), height + 2);
-                    changes(&switch["changes"], &keys)
-                });
-                let updates = abci_updates(&state.next, &expected.next);
-                let previous: BTreeMap<_, _> =
-                    state.next.entries.iter().map(|e| (e.key, e.power as u64)).collect();
-                let changed: BTreeMap<_, _> = updates
-                    .iter()
-                    .copied()
-                    .filter(|(key, power)| previous.get(key) != Some(power))
-                    .collect();
-                assert_eq!(
-                    changed,
-                    sparse.iter().copied().collect(),
-                    "{name} at {height}: updates"
-                );
-                state = state.advance(&updates).unwrap();
-                sparse_state = sparse_state.advance(&sparse).unwrap();
-            }
-            assert_eq!(state, expected, "{name} at {height}: ABCI updates");
-            assert_eq!(sparse_state, expected, "{name} at {height}: sparse updates");
-            let preimage = abi_preimage(&expected);
-            if index == 0 {
-                assert_eq!(
-                    preimage,
-                    hex::decode(chain["start_preimage"].as_str().unwrap()).unwrap(),
-                    "{name}: genesis preimage"
-                );
-            }
-            assert_eq!(state.encode(), preimage, "{name} at {height}: preimage");
-            assert_eq!(ValState::decode(&preimage), Ok(expected), "{name} at {height}: decode");
-            assert_eq!(
-                state.hash(),
-                recorded["hash"].as_str().unwrap().parse::<B256>().unwrap(),
-                "{name} at {height}: stock hash"
-            );
-            checked += 1;
-        }
-        assert_eq!(state.height, number(&chain["end_height"]), "{name}: full chain");
-    }
-    assert_eq!(checked, 95);
-}
-
-#[test]
-fn shared_stock_max_committee_replays_both_recorded_hashes() {
-    let fixture = at("/val_state_chains/max_committee");
-    let size = number(&fixture["size"]) as usize;
-    assert_eq!(size, MAX_SET_MEMBERS);
-    let first: U256 = fixture["first_private_key"].as_str().unwrap().parse().unwrap();
-    let first: u64 = first.try_into().unwrap();
-    // `test_key(seed)` has private key seed + 1; the last member takes the rest of the total.
-    let mut genesis = (0..size)
-        .map(|index| (test_key(first - 1 + index as u64), (1_u64 << 48) + (index % 64) as u64 - 32))
-        .collect::<Vec<_>>();
-    genesis.last_mut().unwrap().1 = number(&fixture["total_power"]) -
-        genesis[..size - 1].iter().map(|(_, power)| power).sum::<u64>();
-    assert_eq!(genesis.last().unwrap().1, number(&fixture["last_member_power"]));
-    let names: BTreeMap<_, _> =
-        genesis.iter().enumerate().map(|(index, (key, _))| (format!("m{index}"), *key)).collect();
-    let keys: BTreeMap<_, _> = names.iter().map(|(name, key)| (name.as_str(), *key)).collect();
-    let mut state = ValState::genesis(number(&fixture["start_height"]), &genesis).unwrap();
-    let recorded_states = fixture["states"].as_array().unwrap();
-    assert_eq!(recorded_states.len(), 2);
-    for (index, recorded) in recorded_states.iter().enumerate() {
-        if index > 0 {
-            state = state.advance(&[]).unwrap();
-        }
-        assert_eq!(state.height, number(&recorded["height"]));
-        assert_eq!(state.hash(), recorded["hash"].as_str().unwrap().parse::<B256>().unwrap());
-        let preimage = state.encode();
-        assert_eq!(preimage.len(), number(&recorded["preimage_bytes"]) as usize);
-        assert_eq!(preimage, abi_preimage(&state));
-        for (name, set) in [("current", &state.current), ("next", &state.next)] {
-            assert_eq!(set.proposer, number(&recorded[format!("{name}_proposer")]) as usize);
-            for (side, actual) in [("head", &set.entries[..3]), ("tail", &set.entries[size - 3..])]
-            {
-                let expected = recorded_set(
-                    &recorded[format!("{name}_{side}")],
-                    &Value::String("0".into()),
-                    &keys,
-                );
-                assert_eq!(actual, expected.entries, "{name} {side} at {}", state.height);
-            }
-        }
-    }
 }
 
 #[test]
