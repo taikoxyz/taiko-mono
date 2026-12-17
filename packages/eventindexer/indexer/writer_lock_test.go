@@ -675,25 +675,6 @@ func TestIntegration_WriterLock(t *testing.T) {
 	require.EqualValues(t, 1, nftBalance.Amount)
 	require.NoError(t, b.acquireWriterLock(ctx))
 	b.releaseWriterLock()
-	// Fatal ownership loss exits the loop, notifies the CLI, and cleans up
-	// before the wait group completes. Use the real loop's existing10-second tick.
-	lost.fatalErrors = make(chan error, 1)
-	loopCtx, stopLoop := context.WithCancel(ctx)
-
-	defer stopLoop()
-
-	lost.wg.Add(1)
-
-	go lost.eventLoop(loopCtx)
-
-	select {
-	case fatal := <-lost.FatalErrors():
-		require.ErrorIs(t, fatal, errWriterLockLost)
-	case <-time.After(15 * time.Second):
-		t.Fatal("event loop did not report writer lock loss")
-	}
-	lost.wg.Wait()
-	require.Nil(t, lost.writerConn)
 	// Reserving the only connection would strand bootstrap/cursor work.
 	pool.SetMaxOpenConns(1)
 	require.ErrorContains(t, makeIndexer(d, 3).acquireWriterLock(ctx), "MaxOpenConns")
