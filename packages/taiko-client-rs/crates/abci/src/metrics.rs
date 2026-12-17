@@ -97,7 +97,7 @@ impl AbciMetrics {
 
     /// `abci_l1_finality_lag`: own L1 finalized number minus the committed anchor's. Up to 32 is
     /// normal: L1 finalizes 32 blocks at a time, and the anchor catches up at the next multiple of
-    /// 64 (CONS-3.3-4).
+    /// 64 after `--anchor.hold` (CONS-3.3-4).
     pub fn l1_finality_lag() -> &'static IntGauge {
         &METRICS.l1_finality_lag
     }

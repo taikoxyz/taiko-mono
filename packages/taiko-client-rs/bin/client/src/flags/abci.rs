@@ -97,8 +97,8 @@ pub struct AbciArgs {
         help = "How long after its own L1 node first shows a block as finalized the proposer \
                 waits before moving the anchor to it, so validators slightly behind accept the \
                 proposal, in seconds (0-3600; 0 moves to the newest finalized block at once). \
-                The anchor moves at the first multiple of 64 blocks after a newer L1 block is \
-                finalized, or sooner when it stops serving the block"
+                The anchor moves only at multiples of 64 blocks, or sooner when it stops serving \
+                the block"
     )]
     pub anchor_hold_secs: u64,
 }
