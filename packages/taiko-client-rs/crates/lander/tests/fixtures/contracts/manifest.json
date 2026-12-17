@@ -731,20 +731,20 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "342d282b358fb26d7eca350a07d3e89ea3a083290f0f8d2b62c307895e138193",
+      "sha256": "f66ef515cd00fc7dc5ee7603c5cff2f17edb4ebc04f0652c0fc0d281a7615145",
       "sourceArtifact": "packages/protocol/out/layer2/EtnaStaking.sol/EtnaStaking.json",
       "sources": {
         "contracts/layer2/etna/EtnaStaking.sol": {
-          "keccak256": "0x117a2c4aadc8c23aaec924b1c5454ffdbf6d9fdd4be882fc329703927a29d20e",
-          "sha256": "31af23fc24ff4a708ab96a62aba3b056598f06bece8fcf075e4f02c495cb2a5a"
+          "keccak256": "0xdd35aff02db38d51b00b976463d1b6204168b68d970567fcea08bb52fba3640e",
+          "sha256": "6b59dfc845c3cdbba79c45056de7326d30893bee9722d63526b342746fda3b19"
         },
         "contracts/layer2/etna/EtnaStaking_Layout.sol": {
           "keccak256": "0x845d499dfd2fa74437744388de9705f80f10aba0227f1653f26ddc807dce7ad6",
           "sha256": "88fb8a8579c96c2fcfb16c1d9c9b2046cbb89f8cbb9f54856cdd08a56443897c"
         },
         "contracts/layer2/etna/iface/IEtnaStaking.sol": {
-          "keccak256": "0x552f7f5fa905e5edf0cd45ea3a12ff910a6f1da67fd973b5b45b733cbd8793b5",
-          "sha256": "21c729d907c0bc142bf5c17490d878f88d768dfb79cb5ee1ed91db4b15ffe563"
+          "keccak256": "0xf38a0b30dd00b848f0b3f5d05a0bc7552b40c26e9983e47aed61082f35a53dbd",
+          "sha256": "e280f5a2ddc677ab9b854efad2d0f7bdfc8461bd0e5fc1c35226b16f0a988c8d"
         },
         "contracts/layer2/etna/libs/LibCometVote.sol": {
           "keccak256": "0x34fe351d4911f350bc1ac6bfb7dcd4a56d2591e627b3041c4241daaed596392f",
@@ -1559,16 +1559,16 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "00a3d8030554ad75111678f98944fde59d37ee8e",
+  "protocolRevision": "4c4af244eaebbe763be847b3822081dfee2fcef4",
   "vectors": {
     "files": {
-      "README.md": "3a450f3f4fb5cbfce037614cb834c89ae365b05cc73edb93e56645f7f35ec62d",
-      "generate.py": "5fcc66677d1f3cf36b4ac4cf905a31989befc03aec7fd48aa63d756a4b1dbf7b",
+      "README.md": "199a4a3d7b6ec7bcfef2535712782d82ccac71ec5eb01a625392106cfc1a97c3",
+      "generate.py": "c803e5c9bcf57ae2ac495f03967d0bc96924b2afb8e0e84e9f95ccd8d2ac867b",
       "valgen/go.mod": "c55913173ed3d9b81e3c5e2f156d285b19e138700ef0ef2a26799e1b11eab0bd",
       "valgen/go.sum": "5ef13c9cca0313e84146da888e1fdcb5ee0900699ff2bf07f09887f2b663ed5e",
       "valgen/main.go": "f841804b1f5fea4bfec417087dde59840e842f75a1504260f01ce06040a25ef0",
       "valset_model.py": "f9b7b54dfd837f0c170473cb117719ea1e78c0fe521b7bf88eba612dfe51221f",
-      "vectors.json": "7282eab52878c79353648d66f0bec117e24766ae2e017fdda80f0abe37dc9ac4",
+      "vectors.json": "e17a6fcdffc7f6600d1c48b2da8222a8b9f2ad02091221fd65d2a4fddca72bcf",
       "votegen/go.mod": "97c4ec529963575b3b4dca276dc68181bf742b763b1e7226b98f72e69a1f85ed",
       "votegen/go.sum": "f93d7221c7a718d44edf583e8ac76f2cab70e517ea5f085bc35fd610eae6fa2d",
       "votegen/main.go": "8d980d5f930773728a680a5738096d9a7c88899ba674bbb8a0a456d4f76eede2"

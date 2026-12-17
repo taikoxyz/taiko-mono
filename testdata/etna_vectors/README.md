@@ -21,7 +21,7 @@ schedule calls `scheduleRules(expectedGeneration, rules, time)` and
 multisig sends and which takes only the height, and the DAO's `setFallbackKeys` and `setMinTotalStake`; and the staking
 contract's `register`, `topUp`,
 `requestExit`, `withdraw`, the three-argument lifetime forfeiture `forfeit(bondId, incidentId,
-validUntil)`, the DAO's `setMinStake(value)`, the block-start call `onBlockStart(generation, missBitmap)` and `slashDoubleSign`
+validUntil)`, the DAO's `setMinStake(value)`, the registrar's `setKeyAllowed(ckAddr, allowed)`, the block-start call `onBlockStart(generation, missBitmap)` and `slashDoubleSign`
 (the `votes.slash_abi` call) (spec 4.1, 4.4, 8, 10, 10.1). `governance_events` gives each
 event's contract, topics and data: the Inbox's `FallbackKeysUpdated` (the list's hash indexed, the
 stored list as data), `MinTotalStakeUpdated`, `RecoveryNonceInvalidated`, the unindexed
@@ -30,7 +30,7 @@ hash, the staking proxy and U), `Landed` (its three heights indexed) and
 `Recovered` (the new generation indexed, then c, the L1 block number and timestamp, the new
 origin's fallback key hash); and the staking contract's
 `TopUpDeposited(bondId, amount)` and `Forfeited(bondId, incidentId, balanceBefore, penalty)` (the
-bond id indexed) and `MinStakeUpdated(value)`. `view_abi` gives the calldata and return data of the Inbox's `configHash()`,
+bond id indexed), `MinStakeUpdated(value)` and `KeyAllowedSet(ckAddr, allowed)` (the key's address indexed). `view_abi` gives the calldata and return data of the Inbox's `configHash()`,
 `etnaStaking()`, `unsettledLimit()`, `getFallbackKeys()`, `fallbackKeysHash()`, `minTotalStake()`
 and `etnaStart()`, which returns (0, 0) before the start write; the Unzen Inbox's
 `proposeCutoff()` (contract `unzen_inbox`), 0 until a cutoff is installed; and the staking

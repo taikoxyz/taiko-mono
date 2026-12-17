@@ -1,10 +1,10 @@
 {
   "artifacts": {
-    "devnet-genesis.json": "e4af109a8ce1b0c30dde750279795014a420f0d26678d54c427a8b943fb8c020",
+    "devnet-genesis.json": "1a317f9344693fb228ca12a9a9ed4283fb8d6d5df8f0867b50dbd21041324902",
     "system-runtimes.json": "dfc49844adf1e81f88b4fdc1fd342f104c8d6c240aeee8e0f0a23c5a2837b304"
   },
   "generator": "script/gen_test_harness_artifacts.sh",
-  "protocolRevision": "00a3d8030554ad75111678f98944fde59d37ee8e",
+  "protocolRevision": "4c4af244eaebbe763be847b3822081dfee2fcef4",
   "revision": "e254ab89022b46c9bb7eb04d2143b2ab8a0823de",
   "sources": {
     "crates/chainspec/src/genesis/devnet.json": "213f446a01b718ca32fad18039d53aa04235fd4886b215a9be24e76a58f727db",

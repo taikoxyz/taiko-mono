@@ -12595,6 +12595,12 @@
       "selector": "0x8c80fd90",
       "calldata": "0x8c80fd9000000000000000000000000000000000000000000001a784379d99db42000000"
     },
+    "set_key_allowed": {
+      "contract": "staking",
+      "signature": "setKeyAllowed(address,bool)",
+      "selector": "0xb4dfd83b",
+      "calldata": "0xb4dfd83b000000000000000000000000d2431ca38735c2fd438e2caa23f094191d89675b0000000000000000000000000000000000000000000000000000000000000001"
+    },
     "on_block_start": {
       "contract": "staking",
       "signature": "onBlockStart(uint48,uint128)",
@@ -12741,6 +12747,15 @@
       "topic0": "0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef",
       "indexed_topics": [],
       "data": "0x00000000000000000000000000000000000000000001a784379d99db42000000"
+    },
+    "key_allowed_set": {
+      "contract": "staking",
+      "signature": "KeyAllowedSet(address,bool)",
+      "topic0": "0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671",
+      "indexed_topics": [
+        "0x000000000000000000000000d2431ca38735c2fd438e2caa23f094191d89675b"
+      ],
+      "data": "0x0000000000000000000000000000000000000000000000000000000000000001"
     }
   },
   "view_abi": {

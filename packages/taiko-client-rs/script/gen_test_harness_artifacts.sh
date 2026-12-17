@@ -91,11 +91,12 @@ GENESIS_DATA="$PROTOCOL/test/genesis/data"
 # The harness devnet: chain 167001 on an anvil L1 (chain 31337, the generator's default), the Inbox
 # at the client's built-in devnet address, where the harness installs it, and L1 SignalService and
 # TAIKO addresses that only fill the L2 predeploys' references (the harness deploys neither on
-# L1). EtnaStaking keeps the example's parameters except a missLimit and a missReleaseLimit that a
-# test reaches in seconds: a seat that keeps missing is penalized at 10 and 20 misses, and at 30 it
-# is penalized again and released. Each of anvil's first four dev accounts, which the alethia-reth
-# devnet genesis funds with ETH, gets a premint of three minStakes: enough to register a validator
-# key with two and still top the bond up.
+# L1). EtnaStaking keeps the example's parameters except a zero registrar, which keeps registration
+# open to any key, and a missLimit and a missReleaseLimit that a test reaches in seconds: a seat
+# that keeps missing is penalized at 10 and 20 misses, and at 30 it is penalized again and released.
+# Each of anvil's first four dev accounts, which the alethia-reth devnet genesis funds with ETH,
+# gets a premint of three minStakes: enough to register a validator key with two and still top the
+# bond up.
 L1_SIGNAL_SERVICE=0x00000000000000000000000000000000E7A10005
 L1_INBOX=0x00000000000000000000000000000000E7A10001
 L1_TAIKO_TOKEN=0x00000000000000000000000000000000E7A10007
@@ -109,6 +110,7 @@ config.etna = {
   l1TaikoToken: "$L1_TAIKO_TOKEN",
   missLimit: "10",
   missReleaseLimit: "30",
+  registrar: "0x0000000000000000000000000000000000000000",
   premint: [
     "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
     "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
