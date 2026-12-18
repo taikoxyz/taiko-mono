@@ -96,7 +96,7 @@ type PreconfBlockAPIServer struct {
 	rpc                           *rpc.Client
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
-	highestUnsafeL2PayloadBlockID uint64
+	highestUnsafeL2PayloadBlockID atomic.Uint64
 	latestBuiltBlockTimestamp     atomic.Uint64
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
@@ -164,23 +164,23 @@ func New(
 	}
 
 	server := &PreconfBlockAPIServer{
-		echo:                          echo.New(),
-		anchorValidator:               anchorValidator,
-		chainSyncer:                   chainSyncer,
-		ws:                            &webSocketSever{rpc: cli, clients: make(map[*websocket.Conn]struct{})},
-		rpc:                           cli,
-		envelopesCache:                newEnvelopeQueue(),
-		preconfOperatorAddress:        preconfOperatorAddress,
-		lookahead:                     &Lookahead{},
-		mutex:                         sync.Mutex{},
-		blockRequestsCache:            blockRequestsCache,
-		sequencingEndedForEpochCache:  endOfSequencingCache,
-		latestSeenProposalCh:          latestSeenProposalCh,
-		responseSeenCache:             responseSeenCache,
-		highestUnsafeL2PayloadBlockID: head.NumberU64(),
-		syncReady:                     false,
+		echo:                         echo.New(),
+		anchorValidator:              anchorValidator,
+		chainSyncer:                  chainSyncer,
+		ws:                           &webSocketSever{rpc: cli, clients: make(map[*websocket.Conn]struct{})},
+		rpc:                          cli,
+		envelopesCache:               newEnvelopeQueue(),
+		preconfOperatorAddress:       preconfOperatorAddress,
+		lookahead:                    &Lookahead{},
+		mutex:                        sync.Mutex{},
+		blockRequestsCache:           blockRequestsCache,
+		sequencingEndedForEpochCache: endOfSequencingCache,
+		latestSeenProposalCh:         latestSeenProposalCh,
+		responseSeenCache:            responseSeenCache,
+		syncReady:                    false,
 	}
 
+	server.highestUnsafeL2PayloadBlockID.Store(head.NumberU64())
 	server.echo.HideBanner = true
 	server.configureMiddleware([]string{cors})
 	server.configureRoutes()
@@ -1345,23 +1345,23 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 
 	// If the latest seen proposal is reorged, reset the highest unsafe L2 payload block ID.
 	if s.latestSeenProposal.PreconfChainReorged {
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.highestUnsafeL2PayloadBlockID.Store(proposal.LastBlockID)
 		log.Info(
 			"Latest block ID seen in event is reorged, reset the highest unsafe L2 payload block ID",
 			"proposalId", proposal.Shasta().GetEventData().Id,
-			"highestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
+			"highestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID.Load(),
 		)
 
 		metrics.DriverReorgsByProposalCounter.Inc()
-	} else if proposal.LastBlockID > s.highestUnsafeL2PayloadBlockID {
+	} else if proposal.LastBlockID > s.highestUnsafeL2PayloadBlockID.Load() {
 		// Always keep highestUnsafeL2PayloadBlockID in sync with the canonical chain tip.
 		log.Info(
 			"Advancing highest unsafe L2 payload block ID to canonical tip",
 			"proposalId", proposal.Shasta().GetEventData().Id,
-			"previousHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
+			"previousHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID.Load(),
 			"newHighestUnsafeL2PayloadBlockID", proposal.LastBlockID,
 		)
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.highestUnsafeL2PayloadBlockID.Store(proposal.LastBlockID)
 	}
 }
 
@@ -1535,7 +1535,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 
 	// If the block number is greater than the highest unsafe L2 payload block ID,
 	// update the highest unsafe L2 payload block ID.
-	if uint64(msg.ExecutionPayload.BlockNumber) > s.highestUnsafeL2PayloadBlockID {
+	if uint64(msg.ExecutionPayload.BlockNumber) > s.highestUnsafeL2PayloadBlockID.Load() {
 		s.updateHighestUnsafeL2Payload(uint64(msg.ExecutionPayload.BlockNumber))
 	}
 
@@ -1573,20 +1573,20 @@ func envelopeFromMessage(msg *eth.ExecutionPayloadEnvelope) *preconf.Envelope {
 
 // updateHighestUnsafeL2Payload updates the highest unsafe L2 payload block ID.
 func (s *PreconfBlockAPIServer) updateHighestUnsafeL2Payload(blockID uint64) {
-	if blockID > s.highestUnsafeL2PayloadBlockID {
+	if blockID > s.highestUnsafeL2PayloadBlockID.Load() {
 		log.Info(
 			"Updating highest unsafe L2 payload block ID",
 			"blockID", blockID,
-			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
+			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID.Load(),
 		)
 	} else {
 		log.Info(
 			"Reorging highest unsafe L2 payload blockID",
 			"blockID", blockID,
-			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
+			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID.Load(),
 		)
 	}
-	s.highestUnsafeL2PayloadBlockID = blockID
+	s.highestUnsafeL2PayloadBlockID.Store(blockID)
 	metrics.DriverHighestPreconfUnsafePayloadGauge.Set(float64(blockID))
 }
 
@@ -1643,7 +1643,7 @@ func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
 // late belongs to a branch the node already replaced.
 func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
 	return max(
-		s.highestUnsafeL2PayloadBlockID,
+		s.highestUnsafeL2PayloadBlockID.Load(),
 		s.envelopesCache.highestUnattached(now.Add(-unattachedPayloadTTL), s.latestBuiltBlockTimestamp.Load()),
 	)
 }

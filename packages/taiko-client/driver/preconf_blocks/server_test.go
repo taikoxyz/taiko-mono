@@ -111,7 +111,8 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 		}}
 	}
-	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), highestUnsafeL2PayloadBlockID: 10}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue()}
+	server.highestUnsafeL2PayloadBlockID.Store(10)
 	start := time.Now()
 	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
 
@@ -143,7 +144,7 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	server.cacheUnattachedGossip(newEnvelope(18, 141), "peer", at(300))
 	require.Equal(t, uint64(18), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 
-	server.highestUnsafeL2PayloadBlockID = 19
+	server.highestUnsafeL2PayloadBlockID.Store(19)
 	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 
 	// A response caches a block before its gossip arrives, and no signature covers the response's timestamp.
@@ -255,7 +256,7 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
 	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
-	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
+	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID.Load())
 }
 
 type PreconfBlockAPIServerTestSuite struct {
