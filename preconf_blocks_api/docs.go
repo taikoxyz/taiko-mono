@@ -218,7 +218,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "highestUnsafeL2PayloadBlockID": {
-                    "description": "@param highestUnsafeL2PayloadBlockID uint64 the highest preconfirmation block ID that the server\n@param has received from the P2P network, if its zero, it means the current server has not received\n@param any preconfirmation block from the P2P network yet.",
+                    "description": "HighestUnsafeL2PayloadBlockID includes fresh broadcasts waiting for a parent.",
                     "type": "integer"
                 },
                 "lookahead": {
