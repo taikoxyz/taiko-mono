@@ -2,6 +2,7 @@ package preconfblocks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -453,6 +454,40 @@ func (s *PreconfBlockAPIServerTestSuite) TestImportMissingAncientsSkipsRequestWi
 	// `Contains` check would short-circuit every later payload asking for the same parent.
 	s.False(s.s.blockRequestsCache.Contains(parentHash))
 	s.Equal(s.requestTopic(), topicPeers.lastTopic)
+}
+
+func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsBehind() {
+	head, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(head.Number.Uint64(), s.status().HighestUnsafeL2PayloadBlockID)
+
+	// A peer gossips a block two heights above the local head, building on a parent this node
+	// never received, as happens when the node restarts while the other operator keeps sequencing.
+	ahead := head.Number.Uint64() + 2
+	quit, err := s.s.TryImportingPayload(context.Background(), nil, &eth.ExecutionPayloadEnvelope{
+		ExecutionPayload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(ahead),
+			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
+			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
+			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+		},
+	}, peer.ID("remote"))
+	s.Nil(err)
+	s.True(quit)
+
+	// Catalyst only sequences when its L2 head equals this ID, so reporting the local head here
+	// would let the operator build on a chain the network has already extended.
+	s.Equal(ahead, s.status().HighestUnsafeL2PayloadBlockID)
+}
+
+// status returns the server's /status response.
+func (s *PreconfBlockAPIServerTestSuite) status() Status {
+	rec := httptest.NewRecorder()
+	s.Nil(s.s.GetStatus(echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/status", nil), rec)))
+
+	var status Status
+	s.Nil(json.Unmarshal(rec.Body.Bytes(), &status))
+	return status
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestHasPreconfBlockRequestPeers() {
