@@ -124,15 +124,20 @@ impl SharedPreconfState {
         pending.insert(payload.block_hash, (payload.block_number, payload.timestamp));
     }
 
-    /// Return the highest of the execution head and unexpired pending gossip, dropping gossip the
-    /// head has reached.
+    /// Drop pending gossip at or below a height the chain has reached.
+    pub(crate) async fn retire_pending_gossip(&self, height: u64) {
+        self.pending_gossip.lock().await.retain(|_, (pending, _)| *pending > height);
+    }
+
+    /// Return the highest of the execution head and unexpired pending gossip.
     pub(crate) async fn highest_unsafe(&self, head: Option<u64>, now: u64) -> u64 {
+        if let Some(head) = head {
+            self.retire_pending_gossip(head).await;
+        }
         let head = self.reconcile_reported_head(head);
         let mut pending = self.pending_gossip.lock().await;
-        pending.retain(|_, (height, timestamp)| {
-            *height > head && now.saturating_sub(*timestamp) < L1_EPOCH_DURATION_SECS
-        });
-        pending.values().map(|(height, _)| *height).max().unwrap_or(head)
+        pending.retain(|_, (_, timestamp)| now.saturating_sub(*timestamp) < L1_EPOCH_DURATION_SECS);
+        pending.values().fold(head, |highest, (height, _)| highest.max(*height))
     }
 
     /// Record `head` and return it; on `None`, return the last recorded head.

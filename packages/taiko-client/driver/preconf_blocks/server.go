@@ -349,6 +349,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
+	s.trackPendingGossip(msg.ExecutionPayload, from)
 
 	// Check if we are ready to insert preconfirmation blocks.
 	if !s.syncReady {
@@ -360,7 +361,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
 		s.tryPutEnvelopeIntoCache(msg, from)
-		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 
@@ -372,7 +372,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 
 	if progress.IsSyncing() {
 		s.tryPutEnvelopeIntoCache(msg, from)
-		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 
@@ -388,7 +387,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		return fmt.Errorf("failed to try importing payload: %w", err)
 	}
 	if quit {
-		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 

@@ -69,6 +69,9 @@ impl WhitelistPreconfirmationImporter {
                             "progressed",
                         );
                         self.cache.remove(&hash);
+                        self.state
+                            .retire_pending_gossip(entry.execution_payload.block_number)
+                            .await;
                         progressed = true;
                     }
                     Ok(false) => {
