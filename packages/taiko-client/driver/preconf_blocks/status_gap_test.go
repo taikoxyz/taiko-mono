@@ -1,7 +1,9 @@
 package preconfblocks
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -13,14 +15,26 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
+
+type insertFunc func([]*preconf.Envelope) ([]*types.Header, error)
+
+func (insert insertFunc) InsertPreconfBlocksFromEnvelopes(
+	_ context.Context,
+	envelopes []*preconf.Envelope,
+	_ bool,
+) ([]*types.Header, error) {
+	return insert(envelopes)
+}
 
 func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
 	s := &PreconfBlockAPIServer{
@@ -127,9 +141,8 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 
 	s.updateHighestUnsafeL2Payload(350)
 	require.Equal(t, uint64(460), height())
-	s.retireReachedGossip(older.BlockHash)
-	s.retireReachedGossip(tip.BlockHash)
-	s.updateHighestUnsafeL2Payload(460)
+	s.reachBlock(older.BlockHash, 400)
+	s.reachBlock(tip.BlockHash, 460)
 	require.Equal(t, uint64(460), height())
 	s.updateHighestUnsafeL2Payload(99)
 	require.Equal(t, uint64(99), height())
@@ -202,6 +215,62 @@ func TestStatusRetiresOnlyBroadcastsThisNodeReached(t *testing.T) {
 		require.NoError(t, err)
 		s.recordLatestSeenProposal(seenProposal(459, true))
 		require.Equal(t, uint64(460), reportedHead(t, s), "canonical=%v", canonical)
+	}
+}
+
+// A response for 461 pulls its cached parent 460 from the cache. 460 inserts and 461 fails, so
+// nothing after the ancestor import publishes the head.
+func TestStatusCoversImportedAncestorWhenItsChildFails(t *testing.T) {
+	s := newStatusTestServer(459)
+	parent := &types.Header{Number: big.NewInt(459), Difficulty: big.NewInt(1), Extra: []byte{}}
+	ancestor := &types.Header{
+		Number: big.NewInt(460), Difficulty: big.NewInt(1), Extra: []byte{}, ParentHash: parent.Hash(),
+	}
+	useStatusTestEL(t, s, 459, parent)
+	var err error
+	s.blockRequestsCache, err = lru.New[common.Hash, struct{}](maxTrackedPayloads)
+	require.NoError(t, err)
+	broadcast := cachePayload(s, 460, ancestor.Hash(), uint64(time.Now().Unix()))
+	broadcast.ParentHash = parent.Hash()
+	s.trackPendingGossip(broadcast, "remote")
+	failed := errors.New("insert failed")
+	s.chainSyncer = insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
+		if envelopes[0].Payload.BlockHash == ancestor.Hash() {
+			return []*types.Header{ancestor}, nil
+		}
+		return nil, failed
+	})
+	child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 461, ParentHash: ancestor.Hash(), BlockHash: common.Hash{0x61},
+	}}
+
+	_, err = s.TryImportingPayload(
+		t.Context(), &rawdb.L1Origin{BlockID: parent.Number, L2BlockHash: parent.Hash()}, child, "remote",
+	)
+	require.ErrorIs(t, err, failed)
+	require.Equal(t, uint64(460), reportedHead(t, s))
+}
+
+// The tracked head can lag blocks in the chain, for example while a proposal notice waits in the
+// queue. A late broadcast for 460 then finds it covered by the head L1 origin, or canonical.
+func TestStatusCoversRetiredGossipAboveTheTrackedHead(t *testing.T) {
+	for _, headL1Origin := range []uint64{460, 458} {
+		s := newStatusTestServer(458)
+		parent := &types.Header{Number: big.NewInt(459), Difficulty: big.NewInt(1), Extra: []byte{}}
+		inChain := &types.Header{
+			Number: big.NewInt(460), Difficulty: big.NewInt(1), Extra: []byte{}, ParentHash: parent.Hash(),
+		}
+		useStatusTestEL(t, s, headL1Origin, parent, inChain)
+		late := cachePayload(s, 460, inChain.Hash(), uint64(time.Now().Unix()))
+		late.ParentHash = parent.Hash()
+		s.trackPendingGossip(late, "remote")
+		msg := &eth.ExecutionPayloadEnvelope{ExecutionPayload: late}
+
+		if origin, err := s.checkMessageBlockNumber(t.Context(), msg); err == nil {
+			_, err = s.TryImportingPayload(t.Context(), origin, msg, "remote")
+			require.NoError(t, err)
+		}
+		require.Equal(t, uint64(460), reportedHead(t, s), "headL1Origin=%d", headL1Origin)
 	}
 }
 

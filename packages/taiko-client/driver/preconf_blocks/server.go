@@ -977,7 +977,7 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 		if idx > 0 {
 			currentPayload = childPayloads[idx-1]
 			for _, envelope := range childPayloads[:idx] {
-				s.retireReachedGossip(envelope.Payload.BlockHash)
+				s.reachBlock(envelope.Payload.BlockHash, uint64(envelope.Payload.BlockNumber))
 			}
 			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
 			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
@@ -1512,7 +1512,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"hash", msg.ExecutionPayload.BlockHash.Hex(),
 				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 			)
-			s.retireReachedGossip(msg.ExecutionPayload.BlockHash)
+			s.reachBlock(msg.ExecutionPayload.BlockHash, uint64(msg.ExecutionPayload.BlockNumber))
 			return true, nil
 		} else {
 			log.Info(
@@ -1534,12 +1534,6 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 		false,
 	); err != nil {
 		return false, fmt.Errorf("failed to insert preconfirmation block from P2P network: %w", err)
-	}
-
-	// If the block number is greater than the highest unsafe L2 payload block ID,
-	// update the highest unsafe L2 payload block ID.
-	if uint64(msg.ExecutionPayload.BlockNumber) > s.highestUnsafeL2PayloadBlockID {
-		s.updateHighestUnsafeL2Payload(uint64(msg.ExecutionPayload.BlockNumber))
 	}
 
 	// If the block number is less than or equal to the highest unsafe L2 payload block ID,
@@ -1611,9 +1605,14 @@ func (s *PreconfBlockAPIServer) retirePendingGossip(blockID uint64) {
 	})
 }
 
-// retireReachedGossip drops the pending gossip of a block on this node's chain. A broadcast at the
+// reachBlock records a block on this node's chain. It raises the unsafe head to the block first, so
+// /status never drops below the chain, then retires the block's pending gossip. A broadcast at the
 // same height on another fork stays, since that fork may still replace this node's chain.
-func (s *PreconfBlockAPIServer) retireReachedGossip(hash common.Hash) {
+func (s *PreconfBlockAPIServer) reachBlock(hash common.Hash, blockID uint64) {
+	if blockID > s.highestUnsafeL2PayloadBlockID {
+		s.updateHighestUnsafeL2Payload(blockID)
+	}
+
 	s.statusMutex.Lock()
 	defer s.statusMutex.Unlock()
 
@@ -1636,7 +1635,7 @@ func (s *PreconfBlockAPIServer) retireConfirmedGossip(ctx context.Context, headL
 	for hash, blockID := range covered {
 		header, err := s.rpc.L2.HeaderByNumber(ctx, new(big.Int).SetUint64(blockID))
 		if err == nil && header.Hash() == hash {
-			s.retireReachedGossip(hash)
+			s.reachBlock(hash, blockID)
 		}
 	}
 }
@@ -1692,7 +1691,7 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 
 	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
 	for _, header := range headers {
-		s.retireReachedGossip(header.Hash())
+		s.reachBlock(header.Hash(), header.Number.Uint64())
 	}
 
 	// Drop a cached envelope whose payload does not build its block hash, so later imports from
