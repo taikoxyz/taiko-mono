@@ -3,8 +3,8 @@ pragma solidity ^0.8.26;
 
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
-import { IUnzenProposeCutoff } from "src/layer1/etna/iface/IUnzenProposeCutoff.sol";
 import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
@@ -90,7 +90,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         _assertView(j, "fallback_keys_hash", "inbox", IEtnaInbox.fallbackKeysHash.selector);
         _assertView(j, "min_total_stake", "inbox", IEtnaInbox.minTotalStake.selector);
         _assertView(j, "etna_start", "inbox", IEtnaInbox.etnaStart.selector);
-        _assertView(j, "propose_cutoff", "unzen_inbox", IUnzenProposeCutoff.proposeCutoff.selector);
+        _assertView(j, "propose_cutoff", "unzen_inbox", IInbox.proposeCutoff.selector);
         // The Unzen cutoff is one uint48 word: the installed cutoff, or 0.
         string memory cutoff = ".view_abi.propose_cutoff.results";
         assertEq(LibEtnaVectors.lengthAt(j, cutoff), 2, "cutoff results");

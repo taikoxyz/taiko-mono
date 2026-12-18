@@ -98,7 +98,7 @@ abstract contract InboxTestBase is CommonTest {
     }
 
     function _deployInbox() internal virtual returns (Inbox) {
-        address impl = address(new Inbox(config));
+        address impl = address(new Inbox(config, 0, 0));
         return _deployProxy(impl);
     }
 

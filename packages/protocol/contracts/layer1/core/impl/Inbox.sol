@@ -120,6 +120,12 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// becomes permissionless
     uint8 internal immutable _permissionlessInclusionMultiplier;
 
+    /// @inheritdoc IInbox
+    uint48 public immutable override proposeCutoff;
+
+    /// @inheritdoc IForcedInclusionStore
+    uint48 public immutable override forcedInclusionCutoff;
+
     // ---------------------------------------------------------------
     // State Variables
     // ---------------------------------------------------------------
@@ -149,9 +155,17 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     // ---------------------------------------------------------------
 
     /// @notice Initializes the Inbox contract
-    /// @param _config Configuration struct containing all constructor parameters
-    constructor(Config memory _config) {
+    /// @param _config The Inbox configuration.
+    /// @param _proposeCutoff L1 timestamp when proposals close, or zero for no switch.
+    /// @param _forcedInclusionCutoff L1 timestamp when forced inclusions close, or zero for no switch.
+    constructor(Config memory _config, uint48 _proposeCutoff, uint48 _forcedInclusionCutoff) {
         LibInboxSetup.validateConfig(_config);
+        require(
+            _forcedInclusionCutoff == 0
+                ? _proposeCutoff == 0
+                : uint256(_forcedInclusionCutoff) + _config.forcedInclusionDelay < _proposeCutoff,
+            InvalidCutoffs()
+        );
 
         _proofVerifier = IProofVerifier(_config.proofVerifier);
         _proposerChecker = IProposerChecker(_config.proposerChecker);
@@ -170,6 +184,8 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
         _forcedInclusionFeeInGwei = _config.forcedInclusionFeeInGwei;
         _forcedInclusionFeeDoubleThreshold = _config.forcedInclusionFeeDoubleThreshold;
         _permissionlessInclusionMultiplier = _config.permissionlessInclusionMultiplier;
+        proposeCutoff = _proposeCutoff;
+        forcedInclusionCutoff = _forcedInclusionCutoff;
     }
 
     // ---------------------------------------------------------------
@@ -268,6 +284,8 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// NOTE: This function can only be called once per block to prevent spams that can fill the
     /// ring buffer.
     function propose(bytes calldata _lookahead, bytes calldata _data) external nonReentrant {
+        require(proposeCutoff == 0 || block.timestamp < proposeCutoff, ProposalsClosed());
+
         unchecked {
             ProposeInput memory input = LibCodec.decodeProposeInput(_data);
             _validateProposeInput(input);
@@ -429,6 +447,11 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// submitted to make sure blocks have been produced already and the derivation can use the
     /// parent's block timestamp.
     function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference) external payable {
+        require(
+            forcedInclusionCutoff == 0 || block.timestamp < forcedInclusionCutoff,
+            ForcedInclusionsClosed()
+        );
+
         bytes32 proposalHash = _proposalHashes[1];
         require(proposalHash != bytes32(0), IncorrectProposalCount());
 
@@ -819,14 +842,17 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     error DeadlineExceeded();
     error EmptyBatch();
     error FirstProposalIdTooLarge();
+    error ForcedInclusionsClosed();
     error IncorrectProposalCount();
     error InsufficientBond();
+    error InvalidCutoffs();
     error InvalidRecoveryState();
     error LastProposalAlreadyFinalized();
     error LastProposalHashMismatch();
     error LastProposalIdTooLarge();
     error NotEnoughCapacity();
     error ParentBlockHashMismatch();
+    error ProposalsClosed();
     error ProverNotWhitelisted();
     error UnprocessedForcedInclusionIsDue();
 }

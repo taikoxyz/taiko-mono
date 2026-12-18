@@ -39,6 +39,16 @@ These contracts implement the [Etna specification][spec].
 
 ## Deployment
 
+### Switch from Unzen
+
+For the [switch proposal](../../../docs/etna/SWITCH.md), read the Unzen proxy's `getConfig()`
+and set `config.signalService` to the EtnaInbox proxy so the last proofs forward their checkpoints.
+Deploy the Unzen implementation with
+`new Inbox(config, ETNA_FORK_TIME - PROPOSE_MARGIN, ETNA_FORK_TIME - FI_MARGIN)`.
+Both cutoffs are immutable L1 timestamps. Verify them through `proposeCutoff()` and
+`forcedInclusionCutoff()` on the upgraded proxy. The default mainnet and devnet deployments
+pass two zeros to keep both entry points open.
+
 ### New network
 
 `script/layer1/etna/DeployEtnaDevnet.s.sol` deploys a new network in the owner-initialized order: the

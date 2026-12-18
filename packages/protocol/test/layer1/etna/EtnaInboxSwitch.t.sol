@@ -3,8 +3,8 @@ pragma solidity ^0.8.26;
 
 import { EtnaInboxSwitchTestBase } from "./EtnaInboxSwitchTestBase.sol";
 import { MockUnzenInbox } from "./MockUnzenInbox.sol";
+import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
-import { IUnzenProposeCutoff } from "src/layer1/etna/iface/IUnzenProposeCutoff.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
@@ -106,7 +106,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
             abi.encodeWithSelector(ICheckpointStore.saveCheckpoint.selector),
             0
         );
-        vm.expectCall(address(unzen), abi.encodeCall(IUnzenProposeCutoff.proposeCutoff, ()));
+        vm.expectCall(address(unzen), abi.encodeCall(IInbox.proposeCutoff, ()));
         vm.expectCall(address(unzen), abi.encodeCall(MockUnzenInbox.getCoreState, ()));
         vm.expectCall(
             address(signalService), abi.encodeCall(ICheckpointStore.getCheckpoint, (uint48(S)))

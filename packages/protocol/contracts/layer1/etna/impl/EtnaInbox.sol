@@ -2,7 +2,6 @@
 pragma solidity ^0.8.26;
 
 import { IEtnaInbox } from "../iface/IEtnaInbox.sol";
-import { IUnzenProposeCutoff } from "../iface/IUnzenProposeCutoff.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
@@ -263,7 +262,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(_s != 0, InvalidStart());
         require(block.timestamp >= etnaForkTime, BeforeEtnaForkTime());
 
-        uint48 cutoff = IUnzenProposeCutoff(unzenInbox).proposeCutoff();
+        uint48 cutoff = IInbox(unzenInbox).proposeCutoff();
         require(cutoff != 0 && block.timestamp >= cutoff, ProposalsNotClosed());
 
         IInbox.CoreState memory unzen = IInbox(unzenInbox).getCoreState();

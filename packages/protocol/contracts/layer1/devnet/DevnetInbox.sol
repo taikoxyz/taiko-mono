@@ -27,7 +27,8 @@ contract DevnetInbox is Inbox {
         address _bondToken
     )
         // See `MainnetInbox.sol` for details on the configuration.
-        Inbox(Config({
+        Inbox(
+            Config({
                 proofVerifier: _proofVerifier,
                 proposerChecker: _proposerChecker,
                 proverWhitelist: _proverWhitelist,
@@ -45,6 +46,9 @@ contract DevnetInbox is Inbox {
                 forcedInclusionFeeInGwei: 1_000_000,
                 forcedInclusionFeeDoubleThreshold: 50,
                 permissionlessInclusionMultiplier: 160
-            }))
+            }),
+            0,
+            0
+        )
     { }
 }

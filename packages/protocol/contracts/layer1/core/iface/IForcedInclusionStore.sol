@@ -19,9 +19,15 @@ interface IForcedInclusionStore {
 
     /// @notice Saves a forced inclusion request
     /// A priority fee must be paid to the contract
-    /// @dev Only one blob reference can be saved per forced inclusion
+    /// @dev Only one blob reference can be saved per forced inclusion. Reverts at or after
+    /// a nonzero `forcedInclusionCutoff`.
     /// @param _blobReference The blob locator that contains the transaction data
     function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference) external payable;
+
+    /// @notice Returns the L1 timestamp from which `saveForcedInclusion` reverts.
+    /// @dev Zero means no cutoff is installed.
+    /// @return The forced inclusion cutoff in Unix seconds.
+    function forcedInclusionCutoff() external view returns (uint48);
 
     /// @notice Returns the current dynamic forced inclusion fee based on queue size
     /// The fee scales linearly with queue size using the formula:
