@@ -388,6 +388,38 @@ func TestChildImportUsesGossipPayloadOverEarlierResponse(t *testing.T) {
 	require.Len(t, syncer.inserted, 1)
 }
 
+func TestMismatchedResponseKeepsGossipRecord(t *testing.T) {
+	head := &preconf.Envelope{Payload: &eth.ExecutionPayload{BlockNumber: 4, BlockHash: common.Hash{4}}}
+	gossip := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 9,
+		BlockHash:   common.Hash{9},
+		ParentHash:  common.Hash{8},
+		Timestamp:   109,
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}
+	syncer := &signedPayloadChainSyncer{
+		signed: map[common.Hash]eth.ExecutionPayload{gossip.ExecutionPayload.BlockHash: *gossip.ExecutionPayload},
+	}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
+	server.highestUnsafeL2PayloadBlockID.Store(4)
+	now := time.Now()
+
+	server.cacheUnattachedGossip(gossip, "peer", now)
+	require.Equal(t, uint64(9), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
+
+	// A peer copies block 9's hash and hash signature into a response for block 5 on the local head.
+	server.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 5,
+		BlockHash:   gossip.ExecutionPayload.BlockHash,
+		ParentHash:  head.Payload.BlockHash,
+		Timestamp:   105,
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}, "peer")
+	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), head))
+	require.Equal(t, uint64(9), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
+	require.Empty(t, syncer.inserted)
+}
+
 type PreconfBlockAPIServerTestSuite struct {
 	testutils.ClientTestSuite
 	s *PreconfBlockAPIServer
