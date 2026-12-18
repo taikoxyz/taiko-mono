@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.1](https://github.com/taikoxyz/taiko-mono/compare/relayer-v0.14.0...relayer-v0.14.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **relayer:** index processed messages by hash and preserve checkpoints on replay ([#22522](https://github.com/taikoxyz/taiko-mono/issues/22522)) ([b87e0ca](https://github.com/taikoxyz/taiko-mono/commit/b87e0ca653fe8c2bea4a454c7eccfe7438ca01a0))
+* **relayer:** read the indexer backoff retry interval as seconds ([#22502](https://github.com/taikoxyz/taiko-mono/issues/22502)) ([e0d88f3](https://github.com/taikoxyz/taiko-mono/commit/e0d88f3b3c65f2c4e1245cb845d11163be01882a))
+
 ## [0.14.0](https://github.com/taikoxyz/taiko-mono/compare/relayer-v0.13.2...relayer-v0.14.0) (2026-11-29)
 
 
