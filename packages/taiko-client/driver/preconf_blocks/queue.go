@@ -3,6 +3,7 @@ package preconfblocks
 import (
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
@@ -20,6 +21,9 @@ const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
 type envelopeQueueItem struct {
 	id       uint64
 	envelope *preconf.Envelope
+	// unattachedAt is when signed gossip delivered this envelope while it could not be attached to the
+	// local chain, and zero for envelopes cached for any other reason.
+	unattachedAt time.Time
 }
 
 // envelopeQueue tracks the latest envelopes from the P2P gossip messages.
@@ -39,16 +43,42 @@ func newEnvelopeQueue() *envelopeQueue {
 
 // put inserts a new envelope item into the queue at the given id.
 func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
+	q.putItem(&envelopeQueueItem{id: id, envelope: envelope})
+}
+
+// putUnattached inserts a new envelope item that signed gossip delivered at receivedAt while it could
+// not be attached to the local chain.
+func (q *envelopeQueue) putUnattached(id uint64, envelope *preconf.Envelope, receivedAt time.Time) {
+	q.putItem(&envelopeQueueItem{id: id, envelope: envelope, unattachedAt: receivedAt})
+}
+
+// putItem inserts the given item at the front of the queue, evicting the oldest one.
+func (q *envelopeQueue) putItem(item *envelopeQueueItem) {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
 	copy(q.envelopes[1:], q.envelopes)
-	q.envelopes[0] = &envelopeQueueItem{
-		id:       id,
-		envelope: envelope,
-	}
+	q.envelopes[0] = item
 	q.totalCached++
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
+}
+
+// highestUnattached returns the highest ID among envelopes that arrived unattached after since and carry
+// a payload timestamp above minTimestamp, or zero if there are none.
+func (q *envelopeQueue) highestUnattached(since time.Time, minTimestamp uint64) uint64 {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+
+	var highest uint64
+	for _, item := range q.envelopes {
+		if item == nil {
+			break // no more items
+		}
+		if item.unattachedAt.After(since) && uint64(item.envelope.Payload.Timestamp) > minTimestamp {
+			highest = max(highest, item.id)
+		}
+	}
+	return highest
 }
 
 // remove deletes the envelope with the given id and hash from the queue, if it is tracked.

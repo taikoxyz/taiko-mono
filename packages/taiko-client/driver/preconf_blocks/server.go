@@ -71,13 +71,6 @@ const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 // sequencing for good.
 const unattachedPayloadTTL = 2 * time.Minute
 
-// unattachedPayload is a peer's block that could not be attached to the local chain.
-type unattachedPayload struct {
-	blockID    uint64
-	timestamp  uint64
-	receivedAt time.Time
-}
-
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
@@ -104,7 +97,6 @@ type PreconfBlockAPIServer struct {
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID uint64
-	highestUnattachedPayload      atomic.Pointer[unattachedPayload]
 	latestBuiltBlockTimestamp     atomic.Uint64
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
@@ -362,7 +354,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
-		s.cacheUnattachedEnvelope(msg, from)
+		s.cacheUnattachedGossip(msg, from, time.Now())
 		return nil
 	}
 
@@ -373,7 +365,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	}
 
 	if progress.IsSyncing() {
-		s.cacheUnattachedEnvelope(msg, from)
+		s.cacheUnattachedGossip(msg, from, time.Now())
 		return nil
 	}
 
@@ -384,7 +376,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	}
 
 	// Try to import the payload into the L2 EE chain, if can't, cache it.
-	quit, err := s.TryImportingPayload(ctx, headL1Origin, msg, from)
+	quit, err := s.TryImportingPayload(ctx, headL1Origin, msg, from, true)
 	if err != nil {
 		return fmt.Errorf("failed to try importing payload: %w", err)
 	}
@@ -466,7 +458,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
-		s.cacheUnattachedEnvelope(msg, from)
+		s.tryPutEnvelopeIntoCache(msg, from)
 		return nil
 	}
 
@@ -505,7 +497,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	}
 
 	// Try to import the payload into the L2 EE chain, if can't, cache it.
-	cached, err := s.TryImportingPayload(ctx, headL1Origin, msg, from)
+	cached, err := s.TryImportingPayload(ctx, headL1Origin, msg, from, false)
 	if err != nil {
 		return fmt.Errorf("failed to try importing payload: %w", err)
 	}
@@ -1377,11 +1369,14 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 // If the parent block is not in the canonical chain, it will try to find all the missing ancients from the cache
 // and import them. If it can't find all the missing ancients, it will cache the payload.
 // If the block already exists in the canonical chain, it will ignore the message.
+// fromGossip is true for payloads from the blocks topic, whose signature covers the whole payload. A
+// response signature covers only the block hash, so its block number is unverified until execution.
 func (s *PreconfBlockAPIServer) TryImportingPayload(
 	ctx context.Context,
 	headL1Origin *rawdb.L1Origin,
 	msg *eth.ExecutionPayloadEnvelope,
 	from peer.ID,
+	fromGossip bool,
 ) (bool, error) {
 	// Check if the parent block is in the canonical chain, if not, we try to
 	// find all the missing ancients from the cache and import them, if we can't, then we cache the message.
@@ -1490,7 +1485,11 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"reason", err,
 			)
 
-			s.cacheUnattachedEnvelope(msg, from)
+			if fromGossip {
+				s.cacheUnattachedGossip(msg, from, time.Now())
+			} else {
+				s.tryPutEnvelopeIntoCache(msg, from)
+			}
 
 			return true, nil
 		}
@@ -1593,6 +1592,29 @@ func (s *PreconfBlockAPIServer) updateHighestUnsafeL2Payload(blockID uint64) {
 
 // tryPutEnvelopeIntoCache tries to put the given payload into the cache, if it is not already cached.
 func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloadEnvelope, from peer.ID) {
+	s.putEnvelopeIntoCache(msg, from, time.Time{})
+}
+
+// cacheUnattachedGossip caches a signed gossip envelope that cannot be attached to the local chain yet,
+// recording receivedAt unless the envelope is already cached or is a replay from the local cache.
+func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
+	msg *eth.ExecutionPayloadEnvelope,
+	from peer.ID,
+	receivedAt time.Time,
+) {
+	if from == "" {
+		receivedAt = time.Time{}
+	}
+	s.putEnvelopeIntoCache(msg, from, receivedAt)
+}
+
+// putEnvelopeIntoCache puts the given payload into the cache if it is not already cached, marking it
+// unattached at unattachedAt unless that is zero.
+func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
+	msg *eth.ExecutionPayloadEnvelope,
+	from peer.ID,
+	unattachedAt time.Time,
+) {
 	id := uint64(msg.ExecutionPayload.BlockNumber)
 	h := msg.ExecutionPayload.BlockHash
 	if s.envelopesCache.hasExact(id, h) {
@@ -1610,48 +1632,25 @@ func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloa
 		"blockID", id,
 		"blockHash", h.Hex(),
 		"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
+		"unattached", !unattachedAt.IsZero(),
 	)
 
-	s.envelopesCache.put(id, envelopeFromMessage(msg))
+	if unattachedAt.IsZero() {
+		s.envelopesCache.put(id, envelopeFromMessage(msg))
+	} else {
+		s.envelopesCache.putUnattached(id, envelopeFromMessage(msg), unattachedAt)
+	}
 }
 
-// cacheUnattachedEnvelope caches an envelope that cannot be attached to the local chain yet and, when
-// a peer sent it, records it as the highest unattached payload unless a higher one still counts.
-func (s *PreconfBlockAPIServer) cacheUnattachedEnvelope(msg *eth.ExecutionPayloadEnvelope, from peer.ID) {
-	s.tryPutEnvelopeIntoCache(msg, from)
-	if from == "" {
-		return
-	}
-
-	now := time.Now()
-	blockID := uint64(msg.ExecutionPayload.BlockNumber)
-	if highest := s.highestUnattachedPayload.Load(); s.counts(highest, now) && highest.blockID > blockID {
-		return
-	}
-	s.highestUnattachedPayload.Store(&unattachedPayload{
-		blockID:    blockID,
-		timestamp:  uint64(msg.ExecutionPayload.Timestamp),
-		receivedAt: now,
-	})
-}
-
-// highestKnownUnsafeL2PayloadBlockID returns the unattached block ID if it counts and is above the
-// local chain, or else highestUnsafeL2PayloadBlockID.
+// highestKnownUnsafeL2PayloadBlockID returns the highest block ID among highestUnsafeL2PayloadBlockID
+// and the cached unattached gossip received within unattachedPayloadTTL of now that is newer than the
+// latest block this node built. Once this node has built on its head, an older peer block that arrives
+// late belongs to a branch the node already replaced.
 func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
-	highest := s.highestUnsafeL2PayloadBlockID
-	if unattached := s.highestUnattachedPayload.Load(); s.counts(unattached, now) && unattached.blockID > highest {
-		return unattached.blockID
-	}
-	return highest
-}
-
-// counts reports whether p is non-nil, was received within unattachedPayloadTTL of now, and is newer
-// than the latest block this node built. Once this node has built on its head, an older peer block
-// that arrives late belongs to a branch the node already replaced.
-func (s *PreconfBlockAPIServer) counts(p *unattachedPayload, now time.Time) bool {
-	return p != nil &&
-		now.Sub(p.receivedAt) < unattachedPayloadTTL &&
-		p.timestamp > s.latestBuiltBlockTimestamp.Load()
+	return max(
+		s.highestUnsafeL2PayloadBlockID,
+		s.envelopesCache.highestUnattached(now.Add(-unattachedPayloadTTL), s.latestBuiltBlockTimestamp.Load()),
+	)
 }
 
 // insertPreconfBlocksFromEnvelopes inserts the given preconfirmation block envelopes into the L2 EE chain.

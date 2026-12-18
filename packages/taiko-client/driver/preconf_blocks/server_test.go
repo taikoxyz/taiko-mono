@@ -112,34 +112,39 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 		}}
 	}
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), highestUnsafeL2PayloadBlockID: 10}
+	start := time.Now()
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
 
-	server.cacheUnattachedEnvelope(newEnvelope(15, 115), "")
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+	server.cacheUnattachedGossip(newEnvelope(16, 116), "", at(0))
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(0)))
 
-	server.cacheUnattachedEnvelope(newEnvelope(15, 115), "peer")
-	server.cacheUnattachedEnvelope(newEnvelope(12, 112), "peer")
-	require.Equal(t, uint64(15), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now().Add(unattachedPayloadTTL)))
+	block15, block12 := newEnvelope(15, 115), newEnvelope(12, 112)
+	server.cacheUnattachedGossip(block15, "peer", at(0))
+	server.cacheUnattachedGossip(block15, "peer", at(90))
+	server.cacheUnattachedGossip(block12, "peer", at(110))
+	require.Equal(t, uint64(15), server.highestKnownUnsafeL2PayloadBlockID(at(110)))
+	require.Equal(t, uint64(12), server.highestKnownUnsafeL2PayloadBlockID(at(121)))
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(230)))
 
-	server.highestUnattachedPayload.Store(&unattachedPayload{
-		blockID:    15,
-		timestamp:  115,
-		receivedAt: time.Now().Add(-unattachedPayloadTTL),
-	})
-	server.cacheUnattachedEnvelope(newEnvelope(12, 112), "peer")
-	require.Equal(t, uint64(12), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+	server.chainSyncer = &stubPreconfBlockChainSyncer{err: &preconf.BlockHashMismatchError{
+		BlockID:  12,
+		Expected: block12.ExecutionPayload.BlockHash,
+	}}
+	envelopes := []*preconf.Envelope{envelopeFromMessage(block12)}
+	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), envelopes, true)
+	require.Error(t, err)
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(121)))
 
-	server.highestUnsafeL2PayloadBlockID = 13
-	require.Equal(t, uint64(13), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
-
-	// This node built block 14, then a peer block from the branch it replaced arrives late.
-	server.highestUnsafeL2PayloadBlockID = 14
+	// This node built a block at timestamp 140, then a peer block from the branch it replaced arrives late.
 	server.latestBuiltBlockTimestamp.Store(140)
-	server.cacheUnattachedEnvelope(newEnvelope(20, 120), "peer")
-	require.Equal(t, uint64(14), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+	server.cacheUnattachedGossip(newEnvelope(20, 120), "peer", at(300))
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 
-	server.cacheUnattachedEnvelope(newEnvelope(18, 141), "peer")
-	require.Equal(t, uint64(18), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+	server.cacheUnattachedGossip(newEnvelope(18, 141), "peer", at(300))
+	require.Equal(t, uint64(18), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+
+	server.highestUnsafeL2PayloadBlockID = 19
+	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
 type stubPreconfBlockChainSyncer struct {
@@ -505,15 +510,23 @@ func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsB
 	// The other operator kept sequencing while this node restarted, so the peer's block builds on a
 	// parent this node never received.
 	ahead := head.Number.Uint64() + 2
-	quit, err := s.s.TryImportingPayload(context.Background(), nil, &eth.ExecutionPayloadEnvelope{
-		ExecutionPayload: &eth.ExecutionPayload{
-			BlockNumber: eth.Uint64Quantity(ahead),
+	unattached := func(id uint64) *eth.ExecutionPayloadEnvelope {
+		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(id),
 			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
 			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
-			Timestamp:   eth.Uint64Quantity(head.Time + 2),
+			Timestamp:   eth.Uint64Quantity(head.Time + id - head.Number.Uint64()),
 			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
-		},
-	}, peer.ID("remote"))
+		}}
+	}
+
+	// A response is signed over its block hash only, so its block number proves nothing until executed.
+	quit, err := s.s.TryImportingPayload(context.Background(), nil, unattached(ahead+10), peer.ID("remote"), false)
+	s.Nil(err)
+	s.True(quit)
+	s.Equal(head.Number.Uint64(), s.status().HighestUnsafeL2PayloadBlockID)
+
+	quit, err = s.s.TryImportingPayload(context.Background(), nil, unattached(ahead), peer.ID("remote"), true)
 	s.Nil(err)
 	s.True(quit)
 
