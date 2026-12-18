@@ -195,14 +195,14 @@ func TestLateGossipKeepsCacheOrder(t *testing.T) {
 	require.Equal(t, childB.ExecutionPayload.BlockHash, children[0].Payload.BlockHash)
 }
 
-func TestUnattachedGossipForgetsExpiredRecords(t *testing.T) {
+func TestUnattachedGossipFullStoreRecordsNewGossip(t *testing.T) {
 	var records unattachedGossip
 	start := time.Now()
 	for i := range uint64(maxTrackedPayloads) {
 		records.record(&eth.ExecutionPayload{BlockNumber: eth.Uint64Quantity(i), BlockHash: testutils.RandomHash()}, start)
 	}
 
-	// A full store still records new gossip once the earlier records have expired.
+	// Expired records stay to catch replays, so a full store forgets the record received first.
 	later := start.Add(unattachedPayloadTTL)
 	records.record(&eth.ExecutionPayload{BlockNumber: 1000, BlockHash: testutils.RandomHash(), Timestamp: 1}, later)
 	require.Equal(t, uint64(1000), records.highest(start, 0))

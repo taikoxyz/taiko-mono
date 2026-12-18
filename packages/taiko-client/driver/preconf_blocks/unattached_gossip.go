@@ -23,22 +23,30 @@ type unattachedGossip struct {
 	lock    sync.RWMutex
 }
 
-// record remembers the payload as received at receivedAt, unless it is remembered already or the store is
-// full, and forgets the records older than unattachedPayloadTTL.
+// record remembers the payload as received at receivedAt, unless it is remembered already. A record stays
+// after its TTL, so a replay of the same block cannot restart it, and a full store forgets the record
+// received first.
 func (u *unattachedGossip) record(payload *eth.ExecutionPayload, receivedAt time.Time) {
 	u.lock.Lock()
 	defer u.lock.Unlock()
 
-	for hash, record := range u.records {
-		if !record.receivedAt.After(receivedAt.Add(-unattachedPayloadTTL)) {
-			delete(u.records, hash)
-		}
-	}
-	if _, ok := u.records[payload.BlockHash]; ok || len(u.records) >= maxTrackedPayloads {
+	if _, ok := u.records[payload.BlockHash]; ok {
 		return
 	}
 	if u.records == nil {
 		u.records = make(map[common.Hash]unattachedGossipRecord)
+	}
+	if len(u.records) >= maxTrackedPayloads {
+		var (
+			first   common.Hash
+			firstAt time.Time
+		)
+		for hash, record := range u.records {
+			if firstAt.IsZero() || record.receivedAt.Before(firstAt) {
+				first, firstAt = hash, record.receivedAt
+			}
+		}
+		delete(u.records, first)
 	}
 	u.records[payload.BlockHash] = unattachedGossipRecord{
 		id:         uint64(payload.BlockNumber),
