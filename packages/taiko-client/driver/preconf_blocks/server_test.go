@@ -168,18 +168,18 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	require.Equal(t, uint64(22), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
-func TestUnattachedGossipUpgradeKeepsReplayTarget(t *testing.T) {
-	newEnvelope := func(id uint64) *eth.ExecutionPayloadEnvelope {
+func TestUnattachedGossipUpgradeKeepsCacheOrder(t *testing.T) {
+	newEnvelope := func(id uint64, parentHash common.Hash) *eth.ExecutionPayloadEnvelope {
 		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
 			BlockNumber: eth.Uint64Quantity(id),
 			BlockHash:   testutils.RandomHash(),
-			ParentHash:  testutils.RandomHash(),
+			ParentHash:  parentHash,
 			Timestamp:   eth.Uint64Quantity(100 + id),
 			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 		}}
 	}
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue()}
-	block10, block11 := newEnvelope(10), newEnvelope(11)
+	block10, block11 := newEnvelope(10, testutils.RandomHash()), newEnvelope(11, testutils.RandomHash())
 
 	// Before the server is sync-ready, a response caches block 10, then gossip delivers block 11 and a late
 	// copy of block 10.
@@ -189,6 +189,19 @@ func TestUnattachedGossipUpgradeKeepsReplayTarget(t *testing.T) {
 
 	// ImportPendingBlocksFromCache replays only this envelope, and derivation may already cover block 10.
 	require.Equal(t, block11.ExecutionPayload.BlockNumber, server.envelopesCache.getLatestEnvelope().Payload.BlockNumber)
+
+	// Block 11 of a second chain is missing. A response caches its child A, then gossip delivers a sibling B
+	// and a late copy of A.
+	parentHash := testutils.RandomHash()
+	childA, childB := newEnvelope(12, parentHash), newEnvelope(12, parentHash)
+	server.tryPutEnvelopeIntoCache(childA, "peer")
+	server.cacheUnattachedGossip(childB, "peer", time.Now())
+	server.cacheUnattachedGossip(childA, "peer", time.Now())
+
+	// ImportChildBlocksFromCache imports the first of equally long forks, which the upgrade must not change.
+	children := server.envelopesCache.getChildren(11, parentHash)
+	require.Len(t, children, 1)
+	require.Equal(t, childB.ExecutionPayload.BlockHash, children[0].Payload.BlockHash)
 }
 
 type stubPreconfBlockChainSyncer struct {
