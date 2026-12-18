@@ -101,6 +101,36 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 	require.False(t, server.envelopesCache.hasExact(1, hash))
 }
 
+func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
+	newEnvelope := func(id uint64) *eth.ExecutionPayloadEnvelope {
+		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(id),
+			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
+			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
+			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+		}}
+	}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), highestUnsafeL2PayloadBlockID: 10}
+
+	server.cacheUnattachedEnvelope(newEnvelope(15), "")
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+
+	server.cacheUnattachedEnvelope(newEnvelope(15), "peer")
+	server.cacheUnattachedEnvelope(newEnvelope(12), "peer")
+	require.Equal(t, uint64(15), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now().Add(unattachedPayloadTTL)))
+
+	server.highestUnattachedPayload.Store(&unattachedPayload{
+		blockID:    15,
+		receivedAt: time.Now().Add(-unattachedPayloadTTL),
+	})
+	server.cacheUnattachedEnvelope(newEnvelope(12), "peer")
+	require.Equal(t, uint64(12), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+
+	server.highestUnsafeL2PayloadBlockID = 13
+	require.Equal(t, uint64(13), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+}
+
 type stubPreconfBlockChainSyncer struct {
 	err error
 }
@@ -461,8 +491,8 @@ func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsB
 	s.Nil(err)
 	s.Equal(head.Number.Uint64(), s.status().HighestUnsafeL2PayloadBlockID)
 
-	// A peer gossips a block two heights above the local head, building on a parent this node
-	// never received, as happens when the node restarts while the other operator keeps sequencing.
+	// The other operator kept sequencing while this node restarted, so the peer's block builds on a
+	// parent this node never received.
 	ahead := head.Number.Uint64() + 2
 	quit, err := s.s.TryImportingPayload(context.Background(), nil, &eth.ExecutionPayloadEnvelope{
 		ExecutionPayload: &eth.ExecutionPayload{

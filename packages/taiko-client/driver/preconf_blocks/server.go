@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
@@ -64,6 +65,18 @@ const shutdownImminenceMarginSlots = uint64(8)
 // preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
 const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 
+// unattachedPayloadTTL is how long an unattached peer block keeps this node reporting itself behind it.
+// It outlasts a hand-over, so a node that missed the previous operator's blocks waits for them instead
+// of sequencing on a stale head, and it is bounded, so a block that never arrives cannot stop
+// sequencing for good.
+const unattachedPayloadTTL = 2 * time.Minute
+
+// unattachedPayload is a peer's block that could not be attached to the local chain.
+type unattachedPayload struct {
+	blockID    uint64
+	receivedAt time.Time
+}
+
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
@@ -90,6 +103,7 @@ type PreconfBlockAPIServer struct {
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID uint64
+	highestUnattachedPayload      atomic.Pointer[unattachedPayload]
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
 	p2pSigner           p2p.Signer
@@ -346,7 +360,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
-		s.tryPutEnvelopeIntoCache(msg, from)
+		s.cacheUnattachedEnvelope(msg, from)
 		return nil
 	}
 
@@ -357,7 +371,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	}
 
 	if progress.IsSyncing() {
-		s.tryPutEnvelopeIntoCache(msg, from)
+		s.cacheUnattachedEnvelope(msg, from)
 		return nil
 	}
 
@@ -450,7 +464,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
-		s.tryPutEnvelopeIntoCache(msg, from)
+		s.cacheUnattachedEnvelope(msg, from)
 		return nil
 	}
 
@@ -1474,7 +1488,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"reason", err,
 			)
 
-			s.tryPutEnvelopeIntoCache(msg, from)
+			s.cacheUnattachedEnvelope(msg, from)
 
 			return true, nil
 		}
@@ -1597,6 +1611,37 @@ func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloa
 	)
 
 	s.envelopesCache.put(id, envelopeFromMessage(msg))
+}
+
+// cacheUnattachedEnvelope caches an envelope that cannot be attached to the local chain yet and, when
+// a peer sent it, records it as the highest unattached payload unless a higher one is still fresh.
+func (s *PreconfBlockAPIServer) cacheUnattachedEnvelope(msg *eth.ExecutionPayloadEnvelope, from peer.ID) {
+	s.tryPutEnvelopeIntoCache(msg, from)
+	if from == "" {
+		return
+	}
+
+	now := time.Now()
+	blockID := uint64(msg.ExecutionPayload.BlockNumber)
+	if highest := s.highestUnattachedPayload.Load(); highest.isFresh(now) && highest.blockID > blockID {
+		return
+	}
+	s.highestUnattachedPayload.Store(&unattachedPayload{blockID: blockID, receivedAt: now})
+}
+
+// highestKnownUnsafeL2PayloadBlockID returns the fresh unattached block ID if it is above the local
+// chain, or else highestUnsafeL2PayloadBlockID.
+func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
+	highest := s.highestUnsafeL2PayloadBlockID
+	if unattached := s.highestUnattachedPayload.Load(); unattached.isFresh(now) && unattached.blockID > highest {
+		return unattached.blockID
+	}
+	return highest
+}
+
+// isFresh reports whether p is non-nil and was received within unattachedPayloadTTL of now.
+func (p *unattachedPayload) isFresh(now time.Time) bool {
+	return p != nil && now.Sub(p.receivedAt) < unattachedPayloadTTL
 }
 
 // insertPreconfBlocksFromEnvelopes inserts the given preconfirmation block envelopes into the L2 EE chain.
