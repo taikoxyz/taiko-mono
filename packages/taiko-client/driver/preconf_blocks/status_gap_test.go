@@ -2,6 +2,7 @@ package preconfblocks
 
 import (
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,9 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
+	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -102,5 +106,23 @@ func TestStatusKeepsGossipReceivedBeforeRewind(t *testing.T) {
 	require.Equal(t, uint64(461), reportedHead(t, s))
 
 	s.updateHighestUnsafeL2Payload(458)
+	require.Equal(t, uint64(460), reportedHead(t, s))
+}
+
+func TestStatusKeepsGossipThroughQueuedProposals(t *testing.T) {
+	s := newStatusTestServer(459)
+	s.trackPendingGossip(cachePayload(s, 460, common.Hash{1}, uint64(time.Now().Unix())), "remote")
+	proposal := func(lastBlockID uint64, reorged bool) *encoding.LastSeenProposal {
+		return &encoding.LastSeenProposal{
+			TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
+				&shastaBindings.ShastaInboxClientProposed{Id: big.NewInt(1)}, uint64(time.Now().Unix()),
+			),
+			PreconfChainReorged: reorged,
+			LastBlockID:         lastBlockID,
+		}
+	}
+
+	s.recordLatestSeenProposal(proposal(461, false))
+	s.recordLatestSeenProposal(proposal(458, true))
 	require.Equal(t, uint64(460), reportedHead(t, s))
 }
