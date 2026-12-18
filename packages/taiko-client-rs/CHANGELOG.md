@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.5.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-rs-v2.4.0...taiko-alethia-client-rs-v2.5.0) (2026-12-18)
+
+
+### Features
+
+* **taiko-client,taiko-client-rs:** include pending broadcasts in Go and Rust preconfirmation status ([#22534](https://github.com/taikoxyz/taiko-mono/issues/22534)) ([cdfd602](https://github.com/taikoxyz/taiko-mono/commit/cdfd602a1b4633d54e0fbbfd6db6bb45fe76a6f1))
+
+
+### Chores
+
+* **repo,protocol,taiko-client-rs:** replace agent instruction text with CI checks ([#22501](https://github.com/taikoxyz/taiko-mono/issues/22501)) ([2a2daa5](https://github.com/taikoxyz/taiko-mono/commit/2a2daa5ea29b33f66bc121b24dfc61065b9586d7))
+
 ## [2.4.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-rs-v2.3.0...taiko-alethia-client-rs-v2.4.0) (2026-12-01)
 
 
