@@ -208,6 +208,29 @@ func TestUnattachedGossipForgetsExpiredRecords(t *testing.T) {
 	require.Equal(t, uint64(1000), records.highest(start, 0))
 }
 
+func TestUnattachedGossipReplayKeepsFirstReceipt(t *testing.T) {
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue()}
+	server.highestUnsafeL2PayloadBlockID.Store(10)
+	block := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 12,
+		BlockHash:   testutils.RandomHash(),
+		ParentHash:  testutils.RandomHash(),
+		Timestamp:   112,
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}
+	start := time.Now()
+	known := func(at time.Time) uint64 { return server.highestKnownUnsafeL2PayloadBlockID(context.Background(), at) }
+
+	server.cacheUnattachedGossip(block, "peer", start)
+	require.Equal(t, uint64(12), known(start))
+
+	// op-node forgets a gossip message after 65 s and accepts the same block up to 11 times, so any peer can
+	// deliver it again after its record has expired.
+	replay := start.Add(unattachedPayloadTTL + time.Second)
+	server.cacheUnattachedGossip(block, "peer", replay)
+	require.Equal(t, uint64(10), known(replay))
+}
+
 type stubPreconfBlockChainSyncer struct {
 	err error
 }
