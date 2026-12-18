@@ -32,10 +32,10 @@ _Which four words: [ENC-A-36](#enc-a-36)._
 
 | Vector     | Setup                                                                    | Expected                         |
 | ---------- | ------------------------------------------------------------------------ | -------------------------------- |
-| 3.a accept | the slot-261 record at any height is three words                         | matches                          |
+| 3.a accept | the slot-257 record at any height is three words                         | matches                          |
 | 3.b accept | the start record at S (block 0 on a new network) is three words          | matches (no exemption is stated) |
-| 3.c reject | a slot-261 record of four words, for example with a validator-state hash | violates ENC-A-3                 |
-| 3.d reject | a slot-261 record of two words                                           | violates ENC-A-3                 |
+| 3.c reject | a slot-257 record of four words, for example with a validator-state hash | violates ENC-A-3                 |
+| 3.d reject | a slot-257 record of two words                                           | violates ENC-A-3                 |
 
 _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
@@ -43,8 +43,8 @@ _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
 | Vector      | Setup                                                                     | Expected                                       |
 | ----------- | ------------------------------------------------------------------------- | ---------------------------------------------- |
-| 4a.a accept | a new guest image is registered in the verifier and slot 264 is unchanged | the ruleset applied to each block is unchanged |
-| 4a.b accept | clients are upgraded and slot 264 is unchanged                            | the ruleset applied to each block is unchanged |
+| 4a.a accept | a new guest image is registered in the verifier and slot 260 is unchanged | the ruleset applied to each block is unchanged |
+| 4a.b accept | clients are upgraded and slot 260 is unchanged                            | the ruleset applied to each block is unchanged |
 | 4a.c reject | registering an image alone changes the rules applied to later blocks      | violates ENC-A-4a                              |
 | 4a.d reject | changing client software alone changes the rules applied to later blocks  | violates ENC-A-4a                              |
 | 4a.e accept | guest-image acceptance is the verifier's accepted set (6.2)               | conforms                                       |
@@ -317,10 +317,10 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 | Vector       | Setup                                                                      | Expected                                                                             |
 | ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 25a.a accept | anchor witness proves slots `[251, 253, 254, 258, 259, 264]` in that order | matches                                                                              |
-| 25a.b reject | anchor slots are `[251, 254, 253, 258, 259, 264]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
-| 25a.c reject | the anchor witness omits 258, 259 or 264, or adds 252 or 263               | violates ENC-A-25a ("exactly")                                                       |
-| 25a.g reject | anchor slots are `[251, 253, 254, 259, 258, 264]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 25a.a accept | anchor witness proves slots `[251, 253, 254, 255, 256, 260]` in that order | matches                                                                              |
+| 25a.b reject | anchor slots are `[251, 254, 253, 255, 256, 260]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 25a.c reject | the anchor witness omits 255, 256 or 260, or adds 252 or 259               | violates ENC-A-25a ("exactly")                                                       |
+| 25a.g reject | anchor slots are `[251, 253, 254, 256, 255, 260]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
 
 ## ENC-A-26a
 
@@ -358,7 +358,7 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 | 29a.j reject | a proposer index counts from seat order instead of the set's own order                                                                                                                                                                                                                                                                                                                                                                                                      | violates ENC-A-29a                                                                                            |
 | 29a.k accept | x = o, a generation's start height: current(o) and next(o) are the two sets CometBFT builds from that generation's genesis                                                                                                                                                                                                                                                                                                                                                  | matches                                                                                                       |
 | 29a.l accept | x = 6; current = [(2, 0x0000000000000000000000000000000000000000000000000000000000000001, 10, −5), (3, 0x0000000000000000000000000000000000000000000000000000000000000002, 10, 5)] with currentProposer 1; next = [(2, 0x0000000000000000000000000000000000000000000000000000000000000001, 10, 5), (3, 0x0000000000000000000000000000000000000000000000000000000000000002, 10, −5)] with nextProposer 0; the encoding is 768 bytes (six head words, then 9 words per array) | valStateHash = `0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b`                           |
-| 29a.m reject | a cut leaf, a slot 261 record or the statement carries `valStateHash`                                                                                                                                                                                                                                                                                                                                                                                                       | violates ENC-A-29a ("no L1 record, cut or statement holds valStateHash")                                      |
+| 29a.m reject | a cut leaf, a slot 257 record or the statement carries `valStateHash`                                                                                                                                                                                                                                                                                                                                                                                                       | violates ENC-A-29a ("no L1 record, cut or statement holds valStateHash")                                      |
 | 29a.n accept | equal power 1 for addresses A < B, priorities (−3, 2), one increment                                                                                                                                                                                                                                                                                                                                                                                                        | spread 5 exceeds 4, rescale toward zero to (−1, 1), centre to (−1, 1); B wins and final priorities are (0, 0) |
 | 29a.o accept | same members with priorities (−1, 0), no update, spread below the rescale threshold, one increment                                                                                                                                                                                                                                                                                                                                                                          | the average floors to −1, centred priorities are (0, 1), B wins and final priorities are (1, 0)               |
 | 29a.p accept | an update adds a new member and removes another; power after additions and reweights but before removals is 17                                                                                                                                                                                                                                                                                                                                                              | new priority starts at −19 before rescaling and centering                                                     |
@@ -424,9 +424,9 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 | Vector      | Setup                                                                          | Expected                       |
 | ----------- | ------------------------------------------------------------------------------ | ------------------------------ |
-| 34.a accept | `c > p`: `leaves[c-p-1]` equals `cutLeaf(c)` computed from c's slot 261 record | matches                        |
+| 34.a accept | `c > p`: `leaves[c-p-1]` equals `cutLeaf(c)` computed from c's slot 257 record | matches                        |
 | 34.b reject | `c > p` and the leaf equals `cutLeaf(c')` for another height `c'`              | violates ENC-A-34              |
-| 34.c reject | `c > p` and the leaf is computed from a record other than c's slot 261         | violates ENC-A-34              |
+| 34.c reject | `c > p` and the leaf is computed from a record other than c's slot 257         | violates ENC-A-34              |
 | 34.d accept | `c == p`: the overlap check does not apply                                     | the text conditions on `c > p` |
 | 34.e reject | `c > p` and the indexed leaf is not the required one                           | violates ENC-A-34              |
 

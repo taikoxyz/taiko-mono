@@ -12,31 +12,32 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 
 ## Q-B-1
 
-**Where exactly do the 261 and 262 records live?**
+**Where exactly do the 257 and 258 records live?**
 
-**Text.** "261 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c and generation; words 2/3 are EL/Comet hashes." "262 | Fixed generation mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash,the slot 260 word), the first three each a uint256 word with height/block/timestamp range checks, the fourth the value of slot 258 and the fifth the word of slot 260, both as they are when the record is written; store five consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
+**Text.** "257 | landing mapping, lastHeight → three words: word 1 packs actual parentHeight=c and generation; words 2/3 are EL/Comet hashes." "258 | Fixed generation mapping: (startHeight,l1BlockNumber,l1Timestamp,fallbackKeysHash,maxAnchorAge), the first three each a uint256 word with height/block/timestamp range checks, the fourth the value of slot 255 and the fifth the Inbox implementation's `maxAnchorAge` (seconds), both as they are when the record is written; store five consecutive words from the mapping base keyed by generation." For the staking contract, STOR-B-21 states the derivation: "the key-to-seat mapping at T + 2, whose element for a `ckAddr` is at `keccak256(abi.encode(ckAddr, T + 2))`".
 
-**Why it matters.** Nodes must read both records — 261 for a checkpoint's EL/Comet hashes (section 9), 262 for startup, recovery and proving (8.4) — but Appendix B never states their element-slot derivation or key encoding. A Solidity mapping element is `keccak256(abi.encode(key, slot))`; an array element is `keccak256(slot) + i·size`; the two are different slots. The appendix states the mapping form for the staking contract's key-to-seat mapping but leaves 261 and 262, which it also calls mappings, without one, and it does not say how the key (a height, a generation) is encoded. Two implementations can read different slots and both claim to implement this appendix, and no layout check would catch it.
+**Why it matters.** Nodes must read both records — 257 for a checkpoint's EL/Comet hashes (section 9), 258 for startup, recovery and proving (8.4) — but Appendix B never states their element-slot derivation or key encoding. A Solidity mapping element is `keccak256(abi.encode(key, slot))`; an array element is `keccak256(slot) + i·size`; the two are different slots. The appendix states the mapping form for the staking contract's key-to-seat mapping but leaves 257 and 258, which it also calls mappings, without one, and it does not say how the key (a height, a generation) is encoded. Two implementations can read different slots and both claim to implement this appendix, and no layout check would catch it.
 
-**Would close it.** State the derivation for 261 and 262 as it is stated for the key-to-seat mapping — the element base is `keccak256(abi.encode(key, slot))` with the key as a uint256, and the value is three (261) or five (262) consecutive words from that base — and say which of the structures at 261 and 262 are mappings and which are arrays.
+**Would close it.** State the derivation for 257 and 258 as it is stated for the key-to-seat mapping — the element base is `keccak256(abi.encode(key, slot))` with the key as a uint256, and the value is three (257) or five (258) consecutive words from that base — and say which of the structures at 257 and 258 are mappings and which are arrays.
 
 Raised by: DeepSeek-V4.1-Flash (dantaik)
-Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 261 has three words)
-Raised by: Claude Opus 5.5 (davidtaikocha) (amended: slot 262 has four words, the fourth `fallbackKeysHash`; STOR-B-21's key-to-seat derivation is the model)
-Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 262 has five words, the fifth the slot 260 word)
+Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 257 has three words)
+Raised by: Claude Opus 5.5 (davidtaikocha) (amended: slot 258 has four words, the fourth `fallbackKeysHash`; STOR-B-21's key-to-seat derivation is the model)
+Raised by: Claude Fable 5.2 (davidtaikocha) (amended: slot 258 has five words, the fifth the `maxAnchorAge` word)
 
 ## Q-B-2
 
 **Unlisted slots have no disposition**
 
-**Text.** The table assigns 251–264.
+**Text.** The table assigns 251–260.
 
-**Why it matters.** Slots 265 and above are not assigned. A node or a future Inbox version may use them, and the appendix does not say whether that is the "other layouts are neither decoded nor migrated in place" case or free space. An upgrade can therefore silently place a value in a slot that a reader assumed was unused.
+**Why it matters.** Slots 261 and above are not assigned. A node or a future Inbox version may use them, and the appendix does not say whether that is the "other layouts are neither decoded nor migrated in place" case or free space. An upgrade can therefore silently place a value in a slot that a reader assumed was unused.
 
 **Would close it.** Add a rule — any slot not listed is neither read nor written — or enumerate the free ranges explicitly.
 
 Raised by: DeepSeek-V4.1-Flash (dantaik)
 Raised by: Claude Opus 5.5 (davidtaikocha) (amended: the compact layout assigns 251–264 and reserves no slot)
+Raised by: Claude Opus 5.5 (davidtaikocha) (amended: the start-record and `maxAnchorAge` slots leave; the table assigns 251–260)
 
 ## Q-B-3
 
