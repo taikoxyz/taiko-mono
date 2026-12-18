@@ -63,6 +63,7 @@ From the repository root:
 ```bash
 nvm install
 nvm use
+npm install --global corepack
 corepack enable pnpm
 pnpm install
 ```
