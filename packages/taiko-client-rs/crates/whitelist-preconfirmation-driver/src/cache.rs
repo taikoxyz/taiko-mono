@@ -130,7 +130,12 @@ impl SharedPreconfState {
     }
 
     /// Return the highest of the execution head and unexpired pending gossip.
-    pub(crate) async fn highest_unsafe(&self, head: Option<u64>, now: u64) -> u64 {
+    pub(crate) async fn highest_unsafe(
+        &self,
+        read_head: impl Future<Output = Option<u64>>,
+        now: u64,
+    ) -> u64 {
+        let head = read_head.await;
         if let Some(head) = head {
             self.retire_pending_gossip(head).await;
         }
@@ -270,7 +275,7 @@ impl RequestThrottle {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{future::ready, sync::Arc};
 
     use alloy_primitives::{Address, Bloom, Bytes, U256};
     use alloy_rpc_types_engine::ExecutionPayloadV1;
@@ -407,11 +412,11 @@ mod tests {
         state.record_pending_gossip(&tip, now).await;
         state.record_pending_gossip(&older, now).await;
 
-        assert_eq!(state.highest_unsafe(Some(100), now).await, 460);
-        assert_eq!(state.highest_unsafe(Some(450), now).await, 460);
-        assert_eq!(state.highest_unsafe(None, now).await, 460);
-        assert_eq!(state.highest_unsafe(Some(460), now).await, 460);
-        assert_eq!(state.highest_unsafe(Some(390), now).await, 390);
+        assert_eq!(state.highest_unsafe(ready(Some(100)), now).await, 460);
+        assert_eq!(state.highest_unsafe(ready(Some(450)), now).await, 460);
+        assert_eq!(state.highest_unsafe(ready(None), now).await, 460);
+        assert_eq!(state.highest_unsafe(ready(Some(460)), now).await, 460);
+        assert_eq!(state.highest_unsafe(ready(Some(390)), now).await, 390);
     }
 
     #[tokio::test]
@@ -421,8 +426,22 @@ mod tests {
         let now = tip.execution_payload.timestamp;
         state.record_pending_gossip(&tip, now).await;
 
-        assert_eq!(state.highest_unsafe(None, now).await, 461);
-        assert_eq!(state.highest_unsafe(Some(458), now).await, 460);
+        assert_eq!(state.highest_unsafe(ready(None), now).await, 461);
+        assert_eq!(state.highest_unsafe(ready(Some(458)), now).await, 460);
+    }
+
+    #[tokio::test]
+    async fn status_keeps_pending_gossip_recorded_during_a_head_read() {
+        let state = SharedPreconfState::new(461);
+        let tip = sample_envelope(B256::repeat_byte(1), 460);
+        let now = tip.execution_payload.timestamp;
+        let stale_read = async {
+            state.record_pending_gossip(&tip, now).await;
+            Some(461)
+        };
+
+        assert_eq!(state.highest_unsafe(stale_read, now).await, 461);
+        assert_eq!(state.highest_unsafe(ready(Some(458)), now).await, 460);
     }
 
     #[tokio::test]
@@ -432,10 +451,10 @@ mod tests {
         let now = tip.execution_payload.timestamp;
 
         state.record_pending_gossip(&tip, now - SECONDS_PER_SLOT - 1).await;
-        assert_eq!(state.highest_unsafe(Some(100), now).await, 100);
+        assert_eq!(state.highest_unsafe(ready(Some(100)), now).await, 100);
         state.record_pending_gossip(&tip, now).await;
-        assert_eq!(state.highest_unsafe(None, now + L1_EPOCH_DURATION_SECS - 1).await, 460);
-        assert_eq!(state.highest_unsafe(None, now + L1_EPOCH_DURATION_SECS).await, 100);
+        assert_eq!(state.highest_unsafe(ready(None), now + L1_EPOCH_DURATION_SECS - 1).await, 460);
+        assert_eq!(state.highest_unsafe(ready(None), now + L1_EPOCH_DURATION_SECS).await, 100);
     }
 
     #[tokio::test]

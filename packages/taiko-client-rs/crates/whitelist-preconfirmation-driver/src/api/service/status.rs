@@ -7,19 +7,21 @@ impl WhitelistApiService {
     pub(super) async fn get_status_snapshot(&self) -> Result<ApiStatus> {
         // Current L2 execution head, best-effort: a failed read yields `None` and the most
         // recently observed head is reported instead.
-        let l2_head = self
-            .rpc
-            .l2_provider
-            .get_block_by_number(BlockNumberOrTag::Latest)
-            .await
-            .ok()
-            .flatten()
-            .map(|block| block.header.number);
-
+        let l2_head = async {
+            let head = self
+                .rpc
+                .l2_provider
+                .get_block_by_number(BlockNumberOrTag::Latest)
+                .await
+                .ok()
+                .flatten()
+                .map(|block| block.header.number);
+            if head.is_none() {
+                warn!("L2 head unreadable; using cached status");
+            }
+            head
+        };
         let highest_unsafe = self.state.highest_unsafe(l2_head, unix_seconds()).await;
-        if l2_head.is_none() {
-            warn!(reported = highest_unsafe, "L2 head unreadable; using cached status");
-        }
 
         let current_epoch = self.beacon_client.current_epoch();
         let end_of_sequencing_block_hash = self

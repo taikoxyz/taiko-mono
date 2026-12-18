@@ -95,3 +95,12 @@ func TestStatusKeepsPendingGossipThroughCacheEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusKeepsGossipReceivedBeforeRewind(t *testing.T) {
+	s := newStatusTestServer(461)
+	s.trackPendingGossip(cachePayload(s, 460, common.Hash{1}, uint64(time.Now().Unix())), "remote")
+	require.Equal(t, uint64(461), reportedHead(t, s))
+
+	s.updateHighestUnsafeL2Payload(458)
+	require.Equal(t, uint64(460), reportedHead(t, s))
+}
