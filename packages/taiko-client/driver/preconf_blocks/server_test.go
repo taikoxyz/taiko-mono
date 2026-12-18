@@ -202,7 +202,7 @@ func TestUnattachedGossipFullStoreRecordsNewGossip(t *testing.T) {
 		records.record(&eth.ExecutionPayload{BlockNumber: eth.Uint64Quantity(i), BlockHash: testutils.RandomHash()}, start)
 	}
 
-	// Expired records stay to catch replays, so a full store forgets the record received first.
+	// A full store of expired records forgets the record received first to make room.
 	later := start.Add(unattachedPayloadTTL)
 	records.record(&eth.ExecutionPayload{BlockNumber: 1000, BlockHash: testutils.RandomHash(), Timestamp: 1}, later)
 	require.Equal(t, uint64(1000), records.highest(start, 0))
@@ -332,7 +332,8 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID.Load())
 }
 
-// signedPayloadChainSyncer builds each block hash only from the payload that the block's gossip signs.
+// signedPayloadChainSyncer inserts envelopes in order, and fails with a block hash mismatch on the
+// first envelope whose payload differs from the signed payload for its hash.
 type signedPayloadChainSyncer struct {
 	signed   map[common.Hash]eth.ExecutionPayload
 	inserted []*preconf.Envelope
@@ -380,7 +381,7 @@ func TestChildImportUsesGossipPayloadOverEarlierResponse(t *testing.T) {
 	server.cacheUnattachedGossip(gossip, "peer", now)
 	require.Equal(t, uint64(6), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
 
-	// Block 5 arrives, and the import of its cached child must build the payload the gossip signs.
+	// Block 5 arrives, so the import of cached block 6 must use the gossip payload.
 	server.highestUnsafeL2PayloadBlockID.Store(5)
 	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
 	require.Equal(t, uint64(6), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
