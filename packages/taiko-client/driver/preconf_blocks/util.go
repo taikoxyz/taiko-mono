@@ -17,7 +17,6 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
@@ -134,17 +133,21 @@ func headerToEnvelope(
 
 // checkMessageBlockNumber checks if the block number of the message is greater than the
 // current head L1 origin block ID, if there is no head L1 origin stored in L2 EE, it returns nil.
-func checkMessageBlockNumber(
+// It also retires pending gossip that the head L1 origin confirms.
+func (s *PreconfBlockAPIServer) checkMessageBlockNumber(
 	ctx context.Context,
-	rpc *rpc.Client,
 	msg *eth.ExecutionPayloadEnvelope,
 ) (*rawdb.L1Origin, error) {
-	headL1Origin, err := rpc.L2.HeadL1Origin(ctx)
+	headL1Origin, err := s.rpc.L2.HeadL1Origin(ctx)
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return nil, fmt.Errorf("failed to fetch head L1 origin: %w", err)
 	}
+	if headL1Origin == nil {
+		return nil, nil
+	}
+	s.retireConfirmedGossip(ctx, headL1Origin.BlockID.Uint64())
 
-	if headL1Origin != nil && uint64(msg.ExecutionPayload.BlockNumber) <= headL1Origin.BlockID.Uint64() {
+	if uint64(msg.ExecutionPayload.BlockNumber) <= headL1Origin.BlockID.Uint64() {
 		return nil, fmt.Errorf(
 			"preconfirmation block ID (%d) is less than or equal to the current head L1 origin block ID (%d)",
 			msg.ExecutionPayload.BlockNumber,
