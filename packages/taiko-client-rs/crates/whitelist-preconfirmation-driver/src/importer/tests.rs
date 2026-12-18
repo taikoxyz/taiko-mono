@@ -618,3 +618,206 @@ fn should_not_enable_preconf_imports_when_proposals_exist_without_origin() {
 fn should_not_enable_preconf_imports_when_next_proposal_id_unknown() {
     assert!(!should_enable_preconf_imports(false, None));
 }
+
+#[tokio::test]
+async fn status_reports_signed_payload_waiting_for_parent() {
+    use crate::{
+        api::{
+            WhitelistApiServer, WhitelistApiServerConfig, WhitelistApiService,
+            WhitelistApiServiceParams,
+        },
+        cache::SharedPreconfState,
+        codec::{DecodedUnsafePayload, block_signing_hash, encode_envelope_ssz},
+        importer::{WhitelistPreconfirmationImporter, WhitelistPreconfirmationImporterParams},
+        network::{NetworkCommand, NetworkEvent, handler::GossipsubInboundState},
+    };
+    use alloy_provider::ProviderBuilder;
+    use arc_swap::ArcSwap;
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    use bindings::{anchor::Anchor::AnchorInstance, inbox::Inbox::InboxInstance};
+    use driver::{DriverConfig, EventSyncer};
+    use libp2p::{PeerId, gossipsub::MessageAcceptance};
+    use rpc::{
+        SubscriptionSource,
+        beacon::BeaconClient,
+        client::{Client, ClientConfig, ShastaProtocolInstance},
+    };
+    use serde_json::{Value, json};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    use tokio::{net::TcpListener, sync::mpsc};
+
+    let head = Arc::new(AtomicU64::new(100));
+    let rpc_head = head.clone();
+    let app = Router::new()
+        .route("/eth/v1/beacon/genesis", get(|| async { Json(json!({"data":{"genesis_time":"0"}})) }))
+        .route("/eth/v1/config/spec", get(|| async { Json(json!({"data":{"SECONDS_PER_SLOT":"12","SLOTS_PER_EPOCH":"32"}})) }))
+        .route("/", post(move |Json(req):Json<Value>| async move {
+            let result = match req["method"].as_str().unwrap() {
+                "taiko_headL1Origin" => json!({"blockID":"0x64","l2BlockHash":B256::ZERO,"buildPayloadArgsID":(vec![0u8;8]),"isForcedInclusion":false,"signature":format!("0x{}", "00".repeat(65))}),
+                "eth_getBlockByNumber" if req["params"][0] == "latest" => {
+                    let mut block = alloy_rpc_types::Block::<TxEnvelope>::default();
+                    block.header.number = rpc_head.load(Ordering::Relaxed);
+                    json!(block)
+                }
+                "eth_getBlockByNumber" => Value::Null,
+                method => panic!("unexpected RPC {method}"),
+            };
+            Json(json!({"id": req["id"], "jsonrpc":"2.0", "result": result}))
+        }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = reqwest::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let chain_id = 167_013;
+    let cfg = DriverConfig::new(
+        ClientConfig {
+            l1_provider_source: SubscriptionSource::Http(url.clone()),
+            l2_provider_url: url.clone(),
+            l2_auth_provider_url: url.clone(),
+            jwt_secret: Default::default(),
+            inbox_address: Address::ZERO,
+        },
+        Duration::from_secs(1),
+        url.clone(),
+        None,
+        None,
+        true,
+    );
+    let l1_provider = ProviderBuilder::new().connect_http(url.clone());
+    let l2_provider = ProviderBuilder::default().connect_http(url.clone());
+    let rpc = Client {
+        chain_id,
+        shasta: ShastaProtocolInstance {
+            inbox: InboxInstance::new(Address::ZERO, l1_provider.clone()),
+            anchor: AnchorInstance::new(sample_anchor_address(), l2_provider.clone()),
+        },
+        l1_provider,
+        l2_auth_provider: l2_provider.clone(),
+        l2_provider,
+    };
+    let beacon_client = Arc::new(BeaconClient::new(url).await.unwrap());
+    let event_syncer = Arc::new(EventSyncer::new(&cfg, rpc.clone()).await.unwrap());
+    let state = SharedPreconfState::new(95);
+    let (network_command_tx, mut rx) = mpsc::channel(8);
+    let signer = PrivateKeySigner::random();
+    let operator_set = Arc::new(ArcSwap::from_pointee([signer.address()].into()));
+    let mut inbound = GossipsubInboundState::new(chain_id, operator_set.clone());
+    let api = WhitelistApiService::new(WhitelistApiServiceParams {
+        rpc: rpc.clone(),
+        event_syncer: event_syncer.clone(),
+        chain_id,
+        signer: signer.clone(),
+        network_command_tx: network_command_tx.clone(),
+        beacon_client: beacon_client.clone(),
+        operator_set,
+        state: state.clone(),
+    });
+    let mut importer =
+        WhitelistPreconfirmationImporter::new(WhitelistPreconfirmationImporterParams {
+            rpc,
+            event_syncer,
+            chain_id,
+            network_command_tx,
+            beacon_client,
+            state,
+        });
+    let server = WhitelistApiServer::start(
+        WhitelistApiServerConfig {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        },
+        Arc::new(api),
+    )
+    .await
+    .unwrap();
+    let status = || async {
+        reqwest::get(format!("{}/status", server.http_url()))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["highestUnsafeL2PayloadBlockID"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(status().await, 100);
+
+    let tx = signed_anchor_tx_bytes(
+        &FixedKSigner::golden_touch().unwrap(),
+        chain_id,
+        sample_anchor_address(),
+        *ANCHOR_V4_SELECTOR,
+    );
+    let mut envelope =
+        sample_execution_payload_with_transactions(vec![encode_compressed_tx_list(vec![tx])]);
+    envelope.execution_payload.timestamp =
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    envelope.execution_payload.block_number = 460;
+    let block_hash = envelope.execution_payload.block_hash;
+    envelope.signature = Some(
+        signer
+            .sign_hash_sync(&block_signing_hash(chain_id, block_hash.as_slice()))
+            .unwrap()
+            .as_rsy(),
+    );
+    let payload_bytes = encode_envelope_ssz(&envelope);
+    let wire_signature =
+        signer.sign_hash_sync(&block_signing_hash(chain_id, &payload_bytes)).unwrap().as_rsy();
+    let payload = DecodedUnsafePayload { envelope, wire_signature, payload_bytes };
+    assert!(matches!(inbound.validate_preconf_blocks(&payload), MessageAcceptance::Accept));
+    importer
+        .handle_event(NetworkEvent::UnsafePayload { from: PeerId::random(), payload })
+        .await
+        .unwrap();
+    assert!(matches!(rx.try_recv().unwrap(), NetworkCommand::PublishUnsafeRequest { .. }));
+    assert_eq!(status().await, 460);
+
+    head.store(450, Ordering::Relaxed);
+    assert_eq!(status().await, 460);
+    head.store(461, Ordering::Relaxed);
+    assert_eq!(status().await, 461);
+    head.store(300, Ordering::Relaxed);
+    assert_eq!(status().await, 300);
+
+    let tx = signed_anchor_tx_bytes(
+        &FixedKSigner::golden_touch().unwrap(),
+        chain_id,
+        sample_anchor_address(),
+        *ANCHOR_V4_SELECTOR,
+    );
+    let mut reply =
+        sample_execution_payload_with_transactions(vec![encode_compressed_tx_list(vec![tx])]);
+    reply.execution_payload.timestamp =
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    reply.execution_payload.block_number = 660;
+    reply.execution_payload.block_hash = B256::repeat_byte(9);
+    reply.execution_payload.parent_hash = B256::repeat_byte(8);
+    reply.signature = Some(
+        signer
+            .sign_hash_sync(&block_signing_hash(
+                chain_id,
+                reply.execution_payload.block_hash.as_slice(),
+            ))
+            .unwrap()
+            .as_rsy(),
+    );
+    assert!(matches!(inbound.validate_response(&reply), MessageAcceptance::Accept));
+    importer
+        .handle_event(NetworkEvent::UnsafeResponse { from: PeerId::random(), envelope: reply })
+        .await
+        .unwrap();
+    assert!(matches!(rx.try_recv().unwrap(), NetworkCommand::PublishUnsafeRequest { .. }));
+    assert_eq!(status().await, 300);
+    server.stop().await;
+}
