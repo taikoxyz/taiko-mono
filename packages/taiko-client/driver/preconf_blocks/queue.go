@@ -41,26 +41,32 @@ func newEnvelopeQueue() *envelopeQueue {
 	}
 }
 
-// put inserts a new envelope item into the queue at the given id.
-func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
-	q.putItem(&envelopeQueueItem{id: id, envelope: envelope})
-}
-
-// putUnattached inserts a new envelope item that signed gossip delivered at receivedAt while it could
-// not be attached to the local chain.
-func (q *envelopeQueue) putUnattached(id uint64, envelope *preconf.Envelope, receivedAt time.Time) {
-	q.putItem(&envelopeQueueItem{id: id, envelope: envelope, unattachedAt: receivedAt})
-}
-
-// putItem inserts the given item at the front of the queue, evicting the oldest one.
-func (q *envelopeQueue) putItem(item *envelopeQueueItem) {
+// put inserts the envelope at the front of the queue, evicting the oldest one, unless the queue already
+// tracks the block, and reports whether the queue changed. unattachedAt is zero unless signed gossip
+// delivered the envelope. The first such gossip of a tracked block without an unattachedAt replaces the
+// tracked envelope, whose payload may have come from a response that only signs the block hash.
+func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt time.Time) bool {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
+	for _, item := range q.envelopes {
+		if item == nil {
+			break // no more items
+		}
+		if item.id == id && item.envelope.Payload.BlockHash == envelope.Payload.BlockHash {
+			if unattachedAt.IsZero() || !item.unattachedAt.IsZero() {
+				return false
+			}
+			item.envelope, item.unattachedAt = envelope, unattachedAt
+			return true
+		}
+	}
+
 	copy(q.envelopes[1:], q.envelopes)
-	q.envelopes[0] = item
+	q.envelopes[0] = &envelopeQueueItem{id: id, envelope: envelope, unattachedAt: unattachedAt}
 	q.totalCached++
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
+	return true
 }
 
 // highestUnattached returns the highest ID among envelopes that arrived unattached after since and carry

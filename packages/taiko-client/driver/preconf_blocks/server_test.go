@@ -184,8 +184,8 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 			&preconf.BlockHashMismatchError{BlockID: 2, Expected: common.Hash{2}, Actual: common.Hash{4}},
 		)},
 	}
-	server.envelopesCache.put(2, mismatched)
-	server.envelopesCache.put(3, other)
+	server.envelopesCache.put(2, mismatched, time.Time{})
+	server.envelopesCache.put(3, other, time.Time{})
 
 	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{mismatched, other}, true)
 	var mismatch *preconf.BlockHashMismatchError
@@ -248,7 +248,7 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	syncer := &recordingChainSyncer{mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true}}
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
 	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
-		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
+		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope, time.Time{})
 	}
 	require.Equal(t, []*preconf.Envelope{a2, d3}, server.envelopesCache.getChildren(1, parent.Payload.BlockHash))
 

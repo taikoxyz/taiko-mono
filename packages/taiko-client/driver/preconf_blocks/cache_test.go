@@ -42,7 +42,7 @@ func (s *CacheTestSuite) TestOrphanBlockDetectionWithoutGetBlockByHash() {
 		Signature:        &[65]byte{},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(1, env1)
+	cache.put(1, env1, time.Time{})
 
 	// Cache block 2A (canonical)
 	env2A := &preconf.Envelope{
@@ -55,7 +55,7 @@ func (s *CacheTestSuite) TestOrphanBlockDetectionWithoutGetBlockByHash() {
 		Signature:        &[65]byte{},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(2, env2A)
+	cache.put(2, env2A, time.Time{})
 
 	// Cache block 2B (orphan - different hash at same height)
 	env2B := &preconf.Envelope{
@@ -68,7 +68,7 @@ func (s *CacheTestSuite) TestOrphanBlockDetectionWithoutGetBlockByHash() {
 		Signature:        &[65]byte{1, 2, 3},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(2, env2B)
+	cache.put(2, env2B, time.Time{})
 
 	// Verify orphan detection works by checking cached parent
 	cachedParent := cache.get(2, block2BHash)
@@ -106,7 +106,7 @@ func (s *CacheTestSuite) TestL1OriginUpdateUsingCachedData() {
 		IsForcedInclusion: true,
 		HeaderDifficulty:  common.Big1,
 	}
-	cache.put(parentBlockNum, parentEnv)
+	cache.put(parentBlockNum, parentEnv, time.Time{})
 
 	// Verify cached data is retrievable
 	cached := cache.get(parentBlockNum, parentHash)
@@ -146,7 +146,7 @@ func (s *CacheTestSuite) TestEnvelopeCachingFlow() {
 		Signature:        &[65]byte{1},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(blockNum, env1)
+	cache.put(blockNum, env1, time.Time{})
 	s.True(cache.hasExact(blockNum, blockHash))
 
 	// Test: Cache another envelope at different height
@@ -162,7 +162,7 @@ func (s *CacheTestSuite) TestEnvelopeCachingFlow() {
 		Signature:        &[65]byte{2},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(blockNum2, env2)
+	cache.put(blockNum2, env2, time.Time{})
 	s.True(cache.hasExact(blockNum2, blockHash2))
 
 	// Test: Cache third envelope
@@ -178,7 +178,7 @@ func (s *CacheTestSuite) TestEnvelopeCachingFlow() {
 		Signature:        &[65]byte{3},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(blockNum3, env3)
+	cache.put(blockNum3, env3, time.Time{})
 	s.True(cache.hasExact(blockNum3, blockHash3))
 
 	// Verify all envelopes are retrievable
@@ -213,7 +213,7 @@ func (s *CacheTestSuite) TestCachedParentForOrphanHandling() {
 		Signature:        &[65]byte{10, 11, 12},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(parentBlockNum, parentEnvA)
+	cache.put(parentBlockNum, parentEnvA, time.Time{})
 
 	// Cache parent version B (orphan - reorged out)
 	parentEnvB := &preconf.Envelope{
@@ -229,7 +229,7 @@ func (s *CacheTestSuite) TestCachedParentForOrphanHandling() {
 		Signature:        &[65]byte{20, 21, 22},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(parentBlockNum, parentEnvB)
+	cache.put(parentBlockNum, parentEnvB, time.Time{})
 
 	// Child building on orphaned parent B
 	childParentHash := parentHashB
@@ -273,7 +273,7 @@ func (s *CacheTestSuite) TestDuplicateCachingPrevention() {
 	}
 
 	// First insertion
-	cache.put(blockNum, env)
+	cache.put(blockNum, env, time.Time{})
 	initialCount := cache.totalCached
 	s.Equal(uint64(1), initialCount)
 	s.True(cache.hasExact(blockNum, blockHash))
@@ -289,7 +289,7 @@ func (s *CacheTestSuite) TestDuplicateCachingPrevention() {
 		Signature:        &[65]byte{1, 2, 3},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(blockNum, env2)
+	cache.put(blockNum, env2, time.Time{})
 
 	// hasExact should still work
 	s.True(cache.hasExact(blockNum, blockHash))

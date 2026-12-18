@@ -1204,7 +1204,7 @@ func (s *PreconfBlockAPIServer) canShutdownLocked(globalSlot uint64) bool {
 
 // PutPayloadsCache puts the given payload into the payload cache queue, should ONLY be used in testing.
 func (s *PreconfBlockAPIServer) PutPayloadsCache(id uint64, payload *preconf.Envelope) {
-	s.envelopesCache.put(id, payload)
+	s.envelopesCache.put(id, payload, time.Time{})
 }
 
 // GetSequencingEndedForEpoch returns the last block's hash for the given epoch.
@@ -1596,7 +1596,8 @@ func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloa
 }
 
 // cacheUnattachedGossip caches a signed gossip envelope that cannot be attached to the local chain yet,
-// recording receivedAt unless the envelope is already cached or is a replay from the local cache.
+// recording receivedAt unless gossip already delivered the block or the envelope is a replay from the
+// local cache.
 func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
 	msg *eth.ExecutionPayloadEnvelope,
 	from peer.ID,
@@ -1608,8 +1609,8 @@ func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
 	s.putEnvelopeIntoCache(msg, from, receivedAt)
 }
 
-// putEnvelopeIntoCache puts the given payload into the cache if it is not already cached, marking it
-// unattached at unattachedAt unless that is zero.
+// putEnvelopeIntoCache puts the given payload into the cache, marking it unattached at unattachedAt
+// unless that is zero.
 func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
 	msg *eth.ExecutionPayloadEnvelope,
 	from peer.ID,
@@ -1617,12 +1618,12 @@ func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
 ) {
 	id := uint64(msg.ExecutionPayload.BlockNumber)
 	h := msg.ExecutionPayload.BlockHash
-	if s.envelopesCache.hasExact(id, h) {
+	if err := encoding.ValidateShastaExtraData(msg.ExecutionPayload.ExtraData); err != nil {
+		log.Warn("Skipping cache for invalid preconfirmation extra data", "blockID", id, "blockHash", h.Hex(), "error", err)
 		return
 	}
 
-	if err := encoding.ValidateShastaExtraData(msg.ExecutionPayload.ExtraData); err != nil {
-		log.Warn("Skipping cache for invalid preconfirmation extra data", "blockID", id, "blockHash", h.Hex(), "error", err)
+	if !s.envelopesCache.put(id, envelopeFromMessage(msg), unattachedAt) {
 		return
 	}
 
@@ -1634,12 +1635,6 @@ func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
 		"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		"unattached", !unattachedAt.IsZero(),
 	)
-
-	if unattachedAt.IsZero() {
-		s.envelopesCache.put(id, envelopeFromMessage(msg))
-	} else {
-		s.envelopesCache.putUnattached(id, envelopeFromMessage(msg), unattachedAt)
-	}
 }
 
 // highestKnownUnsafeL2PayloadBlockID returns the highest block ID among highestUnsafeL2PayloadBlockID
