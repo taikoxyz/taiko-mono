@@ -97,8 +97,8 @@ type PreconfBlockAPIServer struct {
 	// WebSocket server for preconfirmation block notifications
 	ws *webSocketSever
 	// Lookahead information for the current and next operator
-	lookahead      *Lookahead
-	lookaheadMutex sync.Mutex
+	lookahead   *Lookahead
+	statusMutex sync.Mutex
 	// Cache
 	envelopesCache               *envelopeQueue
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
@@ -347,6 +347,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 		)
 		s.tryPutEnvelopeIntoCache(msg, from)
+		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 
@@ -358,6 +359,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 
 	if progress.IsSyncing() {
 		s.tryPutEnvelopeIntoCache(msg, from)
+		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 
@@ -373,6 +375,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		return fmt.Errorf("failed to try importing payload: %w", err)
 	}
 	if quit {
+		s.trackPendingGossip(msg.ExecutionPayload, from)
 		return nil
 	}
 
@@ -1096,8 +1099,8 @@ func (s *PreconfBlockAPIServer) P2PSequencerAddress() common.Address {
 
 // P2PSequencerAddresses implements the p2p.PreconfGossipRuntimeConfig interface.
 func (s *PreconfBlockAPIServer) P2PSequencerAddresses() []common.Address {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	log.Debug(
 		"Operator addresses as P2P sequencer",
@@ -1113,16 +1116,16 @@ func (s *PreconfBlockAPIServer) P2PSequencerAddresses() []common.Address {
 
 // UpdateLookahead updates the lookahead information.
 func (s *PreconfBlockAPIServer) UpdateLookahead(lookahead *Lookahead) {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	s.lookahead = lookahead
 }
 
 // GetLookahead updates the lookahead information.
 func (s *PreconfBlockAPIServer) GetLookahead() *Lookahead {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	return s.lookahead
 }
@@ -1130,8 +1133,8 @@ func (s *PreconfBlockAPIServer) GetLookahead() *Lookahead {
 // CheckLookaheadHandover returns nil if globalSlot (absolute L1 slot) falls inside
 // this operator's current or next scheduled sequencing window.
 func (s *PreconfBlockAPIServer) CheckLookaheadHandover(globalSlot uint64) error {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	if s.lookahead == nil || s.rpc.L1Beacon == nil {
 		log.Warn("Lookahead information not initialized, allowing by default")
@@ -1165,13 +1168,13 @@ func (s *PreconfBlockAPIServer) CheckLookaheadHandover(globalSlot uint64) error 
 // for the live slot. Returns true when lookahead state is uninitialized
 // (the driver hasn't loaded sequencing duties yet, so there's nothing to drop).
 func (s *PreconfBlockAPIServer) CanShutdown(globalSlot uint64) bool {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 	return s.canShutdownLocked(globalSlot)
 }
 
 // canShutdownLocked is the lock-held variant of CanShutdown for callers that
-// already hold s.lookaheadMutex.
+// already hold s.statusMutex.
 //
 // A range blocks shutdown from shutdownImminenceMarginSlots before its start
 // until its end: a SIGTERM landing just before a sequencing window would
@@ -1337,7 +1340,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 
 	// If the latest seen proposal is reorged, reset the highest unsafe L2 payload block ID.
 	if s.latestSeenProposal.PreconfChainReorged {
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.setUnsafeHead(proposal.LastBlockID)
 		log.Info(
 			"Latest block ID seen in event is reorged, reset the highest unsafe L2 payload block ID",
 			"proposalId", proposal.Shasta().GetEventData().Id,
@@ -1353,7 +1356,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 			"previousHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 			"newHighestUnsafeL2PayloadBlockID", proposal.LastBlockID,
 		)
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.setUnsafeHead(proposal.LastBlockID)
 	}
 }
 
@@ -1571,8 +1574,25 @@ func (s *PreconfBlockAPIServer) updateHighestUnsafeL2Payload(blockID uint64) {
 			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 		)
 	}
-	s.highestUnsafeL2PayloadBlockID = blockID
+	s.setUnsafeHead(blockID)
 	metrics.DriverHighestPreconfUnsafePayloadGauge.Set(float64(blockID))
+}
+
+func (s *PreconfBlockAPIServer) setUnsafeHead(blockID uint64) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	// A rollback must not turn previously imported blocks back into pending gossip.
+	if blockID < s.highestUnsafeL2PayloadBlockID {
+		s.envelopesCache.clearPendingThrough(s.highestUnsafeL2PayloadBlockID)
+	}
+	s.highestUnsafeL2PayloadBlockID = blockID
+}
+
+func (s *PreconfBlockAPIServer) trackPendingGossip(payload *eth.ExecutionPayload, from peer.ID) {
+	if from != "" && uint64(payload.BlockNumber) > s.highestUnsafeL2PayloadBlockID {
+		s.envelopesCache.markPending(payload, uint64(time.Now().Unix()))
+	}
 }
 
 // tryPutEnvelopeIntoCache tries to put the given payload into the cache, if it is not already cached.

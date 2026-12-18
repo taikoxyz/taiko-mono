@@ -16,9 +16,9 @@ impl WhitelistApiService {
             .flatten()
             .map(|block| block.header.number);
 
-        let highest_unsafe = self.state.reconcile_reported_head(l2_head);
+        let highest_unsafe = self.state.highest_unsafe(l2_head, unix_seconds()).await;
         if l2_head.is_none() {
-            warn!(reported = highest_unsafe, "L2 head unreadable; reporting last observed head");
+            warn!(reported = highest_unsafe, "L2 head unreadable; using cached status");
         }
 
         let current_epoch = self.beacon_client.current_epoch();

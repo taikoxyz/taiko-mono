@@ -330,9 +330,7 @@ type Status struct {
 	Lookahead *Lookahead `json:"lookahead"`
 	// @param totalCached uint64 the total number of cached envelopes after the start of the server.
 	TotalCached uint64 `json:"totalCached"`
-	// @param highestUnsafeL2PayloadBlockID uint64 the highest preconfirmation block ID that the server
-	// @param has received from the P2P network, if its zero, it means the current server has not received
-	// @param any preconfirmation block from the P2P network yet.
+	// HighestUnsafeL2PayloadBlockID includes fresh broadcasts waiting for a parent.
 	HighestUnsafeL2PayloadBlockID uint64 `json:"highestUnsafeL2PayloadBlockID"`
 	// @param whether the current epoch has received an end of sequencing block marker
 	EndOfSequencingBlockHash string `json:"endOfSequencingBlockHash"`
@@ -349,9 +347,10 @@ type Status struct {
 //	@Success		200	{object} Status
 //	@Router			/status [get]
 func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
+	total, highest := s.envelopesCache.status(s.highestUnsafeL2PayloadBlockID, uint64(time.Now().Unix()))
 	endOfSequencingBlockHash := common.Hash{}
 
 	if s.rpc.L1Beacon != nil {
@@ -374,8 +373,8 @@ func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
 			"nextOperator", s.lookahead.NextOperator.Hex(),
 			"currRanges", s.lookahead.CurrRanges,
 			"nextRanges", s.lookahead.NextRanges,
-			"totalCached", s.envelopesCache.getTotalCached(),
-			"highestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
+			"totalCached", total,
+			"highestUnsafeL2PayloadBlockID", highest,
 			"endOfSequencingBlockHash", endOfSequencingBlockHash.Hex(),
 			"currEpoch", s.rpc.L1Beacon.CurrentEpoch(),
 			"canShutdown", canShutdown,
@@ -384,8 +383,8 @@ func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
 
 	return c.JSON(http.StatusOK, Status{
 		Lookahead:                     s.lookahead,
-		TotalCached:                   s.envelopesCache.getTotalCached(),
-		HighestUnsafeL2PayloadBlockID: s.highestUnsafeL2PayloadBlockID,
+		TotalCached:                   total,
+		HighestUnsafeL2PayloadBlockID: highest,
 		EndOfSequencingBlockHash:      endOfSequencingBlockHash.Hex(),
 		CanShutdown:                   canShutdown,
 	})

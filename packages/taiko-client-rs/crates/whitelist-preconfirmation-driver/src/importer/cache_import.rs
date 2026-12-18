@@ -68,11 +68,10 @@ impl WhitelistPreconfirmationImporter {
                         WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                             "progressed",
                         );
-                        self.cache.remove(&hash);
-                        progressed = true;
                     }
                     Ok(false) => {
                         WhitelistPreconfirmationDriverMetrics::inc_cache_import_result("deferred");
+                        continue;
                     }
                     Err(err) => match classify_cached_import_error(&err) {
                         CachedImportDisposition::Defer => {
@@ -84,6 +83,7 @@ impl WhitelistPreconfirmationImporter {
                                 error = %err,
                                 "deferring cached whitelist preconfirmation payload import for retry"
                             );
+                            continue;
                         }
                         CachedImportDisposition::Drop => {
                             WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
@@ -94,8 +94,6 @@ impl WhitelistPreconfirmationImporter {
                                 error = %err,
                                 "dropping cached whitelist preconfirmation payload after invalid import"
                             );
-                            self.cache.remove(&hash);
-                            progressed = true;
                         }
                         CachedImportDisposition::Propagate => {
                             WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
@@ -106,6 +104,9 @@ impl WhitelistPreconfirmationImporter {
                         }
                     },
                 }
+                self.cache.remove(&hash);
+                self.state.remove_pending_gossip(&hash).await;
+                progressed = true;
             }
 
             if !progressed {

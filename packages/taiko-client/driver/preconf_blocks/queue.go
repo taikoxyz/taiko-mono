@@ -11,6 +11,11 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 )
 
+const (
+	l1SlotSeconds  = 12
+	l1EpochSeconds = 32 * l1SlotSeconds
+)
+
 // maxTrackedPayloads is the maximum number of prepared envelopes the execution
 // engine tracks before evicting old ones.
 const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
@@ -18,8 +23,9 @@ const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
 // envelopeQueueItem represents an id->envelope tuple to store until it's retrieved
 // or evicted.
 type envelopeQueueItem struct {
-	id       uint64
-	envelope *preconf.Envelope
+	id           uint64
+	envelope     *preconf.Envelope
+	pendingUntil uint64
 }
 
 // envelopeQueue tracks the latest envelopes from the P2P gossip messages.
@@ -73,12 +79,19 @@ func (q *envelopeQueue) get(id uint64, hash common.Hash) *preconf.Envelope {
 	q.lock.RLock()
 	defer q.lock.RUnlock()
 
+	if item := q.findLocked(id, hash); item != nil {
+		return item.envelope
+	}
+	return nil
+}
+
+func (q *envelopeQueue) findLocked(id uint64, hash common.Hash) *envelopeQueueItem {
 	for _, item := range q.envelopes {
 		if item == nil {
 			return nil // no more items
 		}
 		if item.id == id && item.envelope.Payload.BlockHash == hash {
-			return item.envelope
+			return item
 		}
 	}
 	return nil
@@ -128,18 +141,7 @@ func (q *envelopeQueue) getChildren(parentID uint64, parentHash common.Hash) []*
 
 // hasExact checks if a particular envelope (by id and hash) is already tracked.
 func (q *envelopeQueue) hasExact(id uint64, hash common.Hash) bool {
-	q.lock.RLock()
-	defer q.lock.RUnlock()
-
-	for _, item := range q.envelopes {
-		if item == nil {
-			return false
-		}
-		if item.id == id && item.envelope.Payload.BlockHash == hash {
-			return true
-		}
-	}
-	return false
+	return q.get(id, hash) != nil
 }
 
 // getLatestEnvelope retrieves the latest envelope stored in the queue.
@@ -154,10 +156,44 @@ func (q *envelopeQueue) getLatestEnvelope() *preconf.Envelope {
 	return q.envelopes[0].envelope
 }
 
-// getTotalCached retrieves the total number of cached envelopes after the initialization of the queue.
-func (q *envelopeQueue) getTotalCached() uint64 {
+// Only preconfBlocks authenticates the height and timestamp. A response signs just the hash.
+func (q *envelopeQueue) markPending(payload *eth.ExecutionPayload, now uint64) {
+	timestamp := uint64(payload.Timestamp)
+	if timestamp > now+l1SlotSeconds || timestamp+l1EpochSeconds <= now {
+		return
+	}
+
+	q.lock.Lock()
+	defer q.lock.Unlock()
+	if item := q.findLocked(uint64(payload.BlockNumber), payload.BlockHash); item != nil {
+		item.pendingUntil = timestamp + l1EpochSeconds
+	}
+}
+
+func (q *envelopeQueue) status(head, now uint64) (total, highest uint64) {
 	q.lock.RLock()
 	defer q.lock.RUnlock()
+	highest = head
+	for _, item := range q.envelopes {
+		if item == nil {
+			break
+		}
+		if item.pendingUntil > now {
+			highest = max(highest, item.id)
+		}
+	}
+	return q.totalCached, highest
+}
 
-	return q.totalCached
+func (q *envelopeQueue) clearPendingThrough(head uint64) {
+	q.lock.Lock()
+	defer q.lock.Unlock()
+	for _, item := range q.envelopes {
+		if item == nil {
+			return
+		}
+		if item.id <= head {
+			item.pendingUntil = 0
+		}
+	}
 }
