@@ -96,7 +96,7 @@ The Etna block-production and validation rules are in
   suffix (c,h]. A landing may end at any height, and `land` carries one leaf for
   every height strictly inside (p,h); each leaf binds its height, EL hash and Comet
   hash. Before checking proofs, `land` compares the leaf at c (when c > p)
-  with c's slot 285 record. The other leaves are bound through cutHash
+  with c's slot 257 record. The other leaves are bound through cutHash
   in the proofs. The guests derive every signing set under 4.3 and check each
   block's `missBitmap` against its LastCommit. They verify commit signatures
   for h and each block whose successor has a different signing set.
@@ -150,8 +150,8 @@ The Etna block-production and validation rules are in
   message, the DAO may immediately forfeit a fixed fraction of a bond's
   remaining principal once and force exit; this has an expiry and lifetime
   replay flag, but no forfeiture nonce or revocation entry point.
-- **Recovery:** the owner calls `recover` with the expected generation, c and
-  recovery nonce, an authorization deadline and an
+- **Recovery:** the owner calls `recover` with the expected c and recovery
+  nonce, an authorization deadline and an
   optional ruleset for the new generation. For recovery, the Inbox keeps only
   the authorization nonce, with no recovery queue or stall timer; explicit
   invalidation and verifier-failure rollback advance it. The settled prefix
