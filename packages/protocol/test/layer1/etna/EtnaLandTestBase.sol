@@ -274,12 +274,12 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         vm.store(inboxProxy, bytes32(_slot), _word);
     }
 
-    /// @dev The first of the three slot 285 words of `landings[_height]`.
+    /// @dev The first of the three slot 261 words of `landings[_height]`.
     function _landingSlot(uint256 _height) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_height, LANDINGS_SLOT)));
     }
 
-    /// @dev The first of the five slot 290 words of `generations[_generation]`.
+    /// @dev The first of the five slot 262 words of `generations[_generation]`.
     function _generationSlot(uint256 _generation) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
     }
@@ -313,7 +313,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     }
 
     /// @dev As an Inbox upgrade would: no Inbox function writes the slot after `init`.
-    function _rewriteSlot282(uint256 _maxAnchorAge) internal {
+    function _rewriteSlot260(uint256 _maxAnchorAge) internal {
         _storeInboxWord(MAX_ANCHOR_AGE_SLOT, bytes32(_maxAnchorAge));
     }
 
@@ -333,19 +333,19 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         assertEq(
             _inboxWord(slot),
             _landingWord1(_expected.parentHeight, _expected.generation),
-            "slot 285 word 1"
+            "slot 261 word 1"
         );
-        assertEq(_inboxWord(slot + 1), _expected.elHash, "slot 285 word 2");
-        assertEq(_inboxWord(slot + 2), _expected.cometHash, "slot 285 word 3");
-        assertEq(_inboxWord(slot + 3), 0, "no slot 285 word 4");
+        assertEq(_inboxWord(slot + 1), _expected.elHash, "slot 261 word 2");
+        assertEq(_inboxWord(slot + 2), _expected.cometHash, "slot 261 word 3");
+        assertEq(_inboxWord(slot + 3), 0, "no slot 261 word 4");
     }
 
     function _assertCheckpoint(uint256 _height, bytes32 _blockHash) internal view {
         IEtnaInbox.LandedCheckpoint memory checkpoint = _inbox().lastCheckpoint();
         assertEq(checkpoint.height, _height, "checkpoint height");
         assertEq(checkpoint.blockHash, _blockHash, "checkpoint hash");
-        assertEq(uint256(_inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT)), _height, "slot 270");
-        assertEq(_inboxWord(LAST_CHECKPOINT_HASH_SLOT), _blockHash, "slot 271");
+        assertEq(uint256(_inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT)), _height, "slot 253");
+        assertEq(_inboxWord(LAST_CHECKPOINT_HASH_SLOT), _blockHash, "slot 254");
     }
 
     // ---------------------------------------------------------------

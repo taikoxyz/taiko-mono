@@ -47,7 +47,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _recover(0, 12);
 
         assertEq(_inbox().recoveryGeneration(), 1, "generation");
-        assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), bytes32(uint256(1)), "slot 268");
+        assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), bytes32(uint256(1)), "slot 251");
         _assertDefaultGeneration(1, 12, 50, 1000);
         assertEq(_inbox().generationStartHeight(), 12, "generationStartHeight");
         _assertGeneration(
@@ -225,7 +225,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     }
 
     // ---------------------------------------------------------------
-    // Calls, selector and reserved storage
+    // Calls, selector and untouched storage
     // ---------------------------------------------------------------
 
     function test_recover_MakesNoExternalCall() external {
@@ -398,16 +398,15 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         }
     }
 
-    /// @dev Slots 258-284 except the generation, landings and checkpoints at 0, 6, 12,
+    /// @dev Slots 252-260 and 265, the landings and checkpoints at 0, 6 and 12, and
     /// generations(0).
     function _settledWords() private view returns (bytes32[] memory words_) {
-        words_ = new bytes32[](26 + 9 + 9 + 5);
+        words_ = new bytes32[](10 + 9 + 9 + 5);
         uint256 n;
-        for (uint256 slot = INITIALIZATION_STATUS_SLOT; slot <= RESERVED_SLOT_284; ++slot) {
-            if (slot != RECOVERY_GENERATION_SLOT) {
-                words_[n++] = _inboxWord(slot);
-            }
+        for (uint256 slot = CONFIG_HASH_SLOT; slot <= MAX_ANCHOR_AGE_SLOT; ++slot) {
+            words_[n++] = _inboxWord(slot);
         }
+        words_[n++] = _inboxWord(FALLBACK_KEYS_SLOT);
         for (uint256 h; h <= 12; h += 6) {
             for (uint256 w; w < 3; ++w) {
                 words_[n++] = _inboxWord(_landingSlot(h) + w);
@@ -423,7 +422,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(n, words_.length, "settled words");
     }
 
-    /// @dev `_assertGeneration` of a record written while slots 278 and 282 held the base's values.
+    /// @dev `_assertGeneration` of a record written while slots 258 and 260 held the base's values.
     function _assertDefaultGeneration(
         uint256 _generation,
         uint256 _startHeight,
@@ -443,7 +442,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Checks all five words of the slot 290 record.
+    /// @dev Checks all five words of the slot 262 record.
     function _assertGeneration(
         uint256 _generation,
         uint256 _startHeight,
@@ -456,10 +455,10 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         view
     {
         uint256 slot = _generationSlot(_generation);
-        assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 290 word 1");
-        assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 290 word 2");
-        assertEq(uint256(_inboxWord(slot + 2)), _l1Timestamp, "slot 290 word 3");
-        assertEq(_inboxWord(slot + 3), _fallbackKeysHash, "slot 290 word 4");
-        assertEq(uint256(_inboxWord(slot + 4)), _maxAnchorAge, "slot 290 word 5");
+        assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 262 word 1");
+        assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 262 word 2");
+        assertEq(uint256(_inboxWord(slot + 2)), _l1Timestamp, "slot 262 word 3");
+        assertEq(_inboxWord(slot + 3), _fallbackKeysHash, "slot 262 word 4");
+        assertEq(uint256(_inboxWord(slot + 4)), _maxAnchorAge, "slot 262 word 5");
     }
 }

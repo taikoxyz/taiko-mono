@@ -62,14 +62,14 @@ interface IEtnaInbox {
         uint256 l1ReferenceBlockNumber;
     }
 
-    /// @notice The landed checkpoint `c` (slots 270/271).
+    /// @notice The landed checkpoint `c` (slots 253/254).
     struct LandedCheckpoint {
         uint48 height;
         /// @notice The EL block hash.
         bytes32 blockHash;
     }
 
-    /// @notice The start record (slots 272-274).
+    /// @notice The start record (slots 255-257).
     struct GenesisRecord {
         /// @notice The Etna start S: block 0 on a new network, the last Unzen block otherwise.
         uint48 genesisHeight;
@@ -79,7 +79,7 @@ interface IEtnaInbox {
         bytes32 startStateRoot;
     }
 
-    /// @notice The rules schedule (slot 293); zero at initialization.
+    /// @notice The rules schedule (slot 264); zero at initialization.
     struct RulesSchedule {
         /// @notice The ruleset of blocks before `rulesTime`.
         uint48 activeRules;
@@ -91,7 +91,7 @@ interface IEtnaInbox {
         uint48 stopTime;
     }
 
-    /// @notice The landing record of a height (slot 285); never pruned.
+    /// @notice The landing record of a height (slot 261); never pruned.
     struct Landing {
         /// @notice The checkpoint `c` the landing settled on, not the proof's parent.
         uint48 parentHeight;
@@ -102,7 +102,7 @@ interface IEtnaInbox {
         bytes32 cometHash;
     }
 
-    /// @notice A generation's record (slot 290). Written once.
+    /// @notice A generation's record (slot 262). Written once.
     struct Generation {
         /// @notice The checkpoint height the generation starts from.
         uint256 startHeight;
@@ -126,7 +126,7 @@ interface IEtnaInbox {
     event StartWritten(uint256 height, bytes32 blockHash, bytes32 stateRoot);
 
     /// @notice Emitted by `setFallbackKeys` and by `activate`.
-    /// @param fallbackKeysHash The new fallback key hash (slot 278).
+    /// @param fallbackKeysHash The new fallback key hash (slot 258).
     /// @param keys The stored list.
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
@@ -135,7 +135,7 @@ interface IEtnaInbox {
     event MinTotalStakeUpdated(uint256 value);
 
     /// @notice Emitted by `scheduleRules`, `scheduleStop` and `recover`.
-    /// @param value The new slot 293 word, packed as in `RulesSchedule`.
+    /// @param value The new slot 264 word, packed as in `RulesSchedule`.
     event RulesScheduleUpdated(uint256 value);
 
     /// @notice Emitted when `land` settles `(c, h]` with a proof covering `(p, h]`.
@@ -204,7 +204,7 @@ interface IEtnaInbox {
     /// @dev Only the owner.
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _expectedC The checkpoint height the call was authorized for.
-    /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 292).
+    /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 263).
     /// @param _validUntil The inclusive L1 Unix timestamp deadline in seconds.
     /// @param _rules Zero, or the ruleset the new generation runs from its first block.
     function recover(
@@ -252,53 +252,53 @@ interface IEtnaInbox {
     function invalidateRecoveryNonce(uint256 _expectedRecoveryNonce) external;
 
     /// @notice Returns the recovery authorization nonce.
-    /// @return nonce_ Slot 292, initially zero.
+    /// @return nonce_ Slot 263, initially zero.
     function recoveryNonce() external view returns (uint256 nonce_);
 
     /// @notice Returns whether `activate` has run.
     /// @return Whether the Inbox is initialized.
     function isInitialized() external view returns (bool);
 
-    /// @notice Returns the recovery generation (slot 268).
+    /// @notice Returns the recovery generation (slot 251).
     /// @return The recovery generation.
     function recoveryGeneration() external view returns (uint48);
 
-    /// @notice Returns the config hash (slot 269).
+    /// @notice Returns the config hash (slot 252).
     /// @return The config hash; zero before initialization.
     function configHash() external view returns (bytes32);
 
-    /// @notice Returns the latest landed checkpoint `c` (slots 270/271).
+    /// @notice Returns the latest landed checkpoint `c` (slots 253/254).
     /// @return The checkpoint.
     function lastCheckpoint() external view returns (LandedCheckpoint memory);
 
     /// @notice Returns the Etna start S and its hash.
-    /// @return height_ S (slot 272).
+    /// @return height_ S (slot 255).
     /// @return blockHash_ The EL block hash of S; zero exactly before the start write.
     function etnaStart() external view returns (uint48 height_, bytes32 blockHash_);
 
-    /// @notice Returns the stored fallback key list (slot 275).
+    /// @notice Returns the stored fallback key list (slot 265).
     /// @return The list; empty before initialization.
     function getFallbackKeys() external view returns (FallbackKey[] memory);
 
-    /// @notice Returns the fallback key hash (slot 278).
+    /// @notice Returns the fallback key hash (slot 258).
     /// @return The hash of `getFallbackKeys()`; zero before initialization.
     function fallbackKeysHash() external view returns (bytes32);
 
-    /// @notice Returns `minTotalStake` (slot 279).
+    /// @notice Returns `minTotalStake` (slot 259).
     /// @return The threshold in token base units.
     function minTotalStake() external view returns (uint256);
 
-    /// @notice Returns the maximum anchor age in seconds (slot 282).
+    /// @notice Returns the maximum anchor age in seconds (slot 260).
     /// @dev The value the next generation record copies; a generation uses its own record's value.
     /// @return The maximum anchor age; zero before initialization.
     function maxAnchorAge() external view returns (uint48);
 
-    /// @notice Returns the landing record of an L2 height (slot 285).
+    /// @notice Returns the landing record of an L2 height (slot 261).
     /// @param _height The L2 height.
     /// @return The record; all zero if no landing ended at `_height`.
     function landings(uint256 _height) external view returns (Landing memory);
 
-    /// @notice Returns the `startHeight` of the slot 290 record of `recoveryGeneration()`.
+    /// @notice Returns the `startHeight` of the slot 262 record of `recoveryGeneration()`.
     /// @dev Reverts with `StartNotWritten` before the start write.
     /// @return The start height.
     function generationStartHeight() external view returns (uint256);

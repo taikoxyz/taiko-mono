@@ -85,8 +85,8 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         IEtnaInbox.LandedCheckpoint memory checkpoint = inbox.lastCheckpoint();
         assertEq(checkpoint.height, c, "c is the last landed height");
         assertEq(checkpoint.blockHash, handler.cutAt(c).elHash, "c's block hash");
-        assertEq(uint256(_word(LAST_CHECKPOINT_HEIGHT_SLOT)), c, "slot 270");
-        assertEq(_word(LAST_CHECKPOINT_HASH_SLOT), checkpoint.blockHash, "slot 271");
+        assertEq(uint256(_word(LAST_CHECKPOINT_HEIGHT_SLOT)), c, "slot 253");
+        assertEq(_word(LAST_CHECKPOINT_HASH_SLOT), checkpoint.blockHash, "slot 254");
 
         for (uint256 i; i < count; ++i) {
             uint256 height = handler.checkpointAt(i);
@@ -131,7 +131,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         uint48 generation = inbox.recoveryGeneration();
         assertEq(generation, handler.recoveries(), "one generation per recovery");
         assertEq(generation, handler.ghostGeneration(), "the model's generation");
-        assertEq(uint256(_word(RECOVERY_GENERATION_SLOT)), generation, "slot 268");
+        assertEq(uint256(_word(RECOVERY_GENERATION_SLOT)), generation, "slot 251");
         for (uint256 g; g <= generation; ++g) {
             _assertGeneration(g, handler.generationAt(g));
         }
@@ -143,36 +143,32 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertLe(inbox.generationStartHeight(), inbox.lastCheckpoint().height, "start <= c");
     }
 
-    /// @notice 4. The unused and reserved slots stay zero.
-    function invariant_reservedSlotsStayZero() external view {
+    /// @notice 4. The storage gap stays zero.
+    function invariant_gapStaysZero() external view {
         _assertModelHeld();
-        _assertZero(251, 257);
-        _assertZero(259, 267);
-        _assertZero(276, 277);
-        _assertZero(280, 281);
-        _assertZero(RESERVED_SLOT_283, RESERVED_SLOT_284);
-        _assertZero(RESERVED_SLOT_286, RESERVED_SLOT_289);
-        _assertZero(RESERVED_SLOT_291, RESERVED_SLOT_291);
+        for (uint256 slot = FIRST_GAP_SLOT; slot <= 300; ++slot) {
+            assertEq(_word(slot), bytes32(0), "gap slot is zero");
+        }
     }
 
-    /// @notice 5. Slot 278 hashes the stored list; the list and `minTotalStake` match the model.
-    function invariant_slot278IsTheHashOfTheStoredList() external view {
+    /// @notice 5. Slot 258 hashes the stored list; the list and `minTotalStake` match the model.
+    function invariant_slot258IsTheHashOfTheStoredList() external view {
         _assertModelHeld();
         IEtnaInbox.FallbackKey[] memory stored = inbox.getFallbackKeys();
         assertEq(abi.encode(stored), abi.encode(handler.ghostFallbackKeys()), "the model's list");
         bytes32 hash = keccak256(abi.encode(FALLBACK_KEYS_TAG, stored));
-        assertEq(_word(FALLBACK_KEYS_HASH_SLOT), hash, "slot 278 hashes the stored list");
+        assertEq(_word(FALLBACK_KEYS_HASH_SLOT), hash, "slot 258 hashes the stored list");
         assertEq(inbox.fallbackKeysHash(), hash, "fallbackKeysHash()");
         assertEq(hash, handler.ghostFallbackKeysHash(), "the model's hash");
-        assertEq(uint256(_word(FALLBACK_KEYS_SLOT)), stored.length, "slot 275 length");
-        assertEq(uint256(_word(MIN_TOTAL_STAKE_SLOT)), handler.ghostMinTotalStake(), "slot 279");
+        assertEq(uint256(_word(FALLBACK_KEYS_SLOT)), stored.length, "slot 265 length");
+        assertEq(uint256(_word(MIN_TOTAL_STAKE_SLOT)), handler.ghostMinTotalStake(), "slot 259");
         assertEq(inbox.minTotalStake(), handler.ghostMinTotalStake(), "minTotalStake()");
     }
 
     function _assertModelHeld() internal view {
-        assertEq(inbox.maxAnchorAge(), handler.ghostMaxAnchorAge(), "slot 282");
+        assertEq(inbox.maxAnchorAge(), handler.ghostMaxAnchorAge(), "slot 260");
         assertEq(inbox.recoveryNonce(), handler.ghostRecoveryNonce(), "modelled recovery nonce");
-        assertEq(uint256(_word(292)), handler.ghostRecoveryNonce(), "slot 292 nonce");
+        assertEq(uint256(_word(263)), handler.ghostRecoveryNonce(), "slot 263 nonce");
         for (uint8 p; p <= uint8(type(EtnaInboxHandler.Property).max); ++p) {
             EtnaInboxHandler.Property property = EtnaInboxHandler.Property(p);
             assertEq(handler.violations(property), 0, handler.firstViolation(property));
@@ -195,11 +191,11 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(
             uint256(_word(slot)),
             uint256(_expected.parentHeight) | (uint256(_expected.generation) << 48),
-            "slot 285 word 1"
+            "slot 261 word 1"
         );
-        assertEq(_word(slot + 1), _expected.elHash, "slot 285 word 2");
-        assertEq(_word(slot + 2), _expected.cometHash, "slot 285 word 3");
-        assertEq(_word(slot + 3), 0, "no slot 285 word 4");
+        assertEq(_word(slot + 1), _expected.elHash, "slot 261 word 2");
+        assertEq(_word(slot + 2), _expected.cometHash, "slot 261 word 3");
+        assertEq(_word(slot + 3), 0, "no slot 261 word 4");
     }
 
     function _assertGeneration(
@@ -210,17 +206,11 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         view
     {
         uint256 slot = uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
-        assertEq(uint256(_word(slot)), _expected.startHeight, "slot 290 word 1");
-        assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 290 word 2");
-        assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 290 word 3");
-        assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 290 word 4");
-        assertEq(uint256(_word(slot + 4)), _expected.maxAnchorAge, "slot 290 word 5");
-    }
-
-    function _assertZero(uint256 _first, uint256 _last) internal view {
-        for (uint256 slot = _first; slot <= _last; ++slot) {
-            assertEq(_word(slot), bytes32(0), "reserved slot is zero");
-        }
+        assertEq(uint256(_word(slot)), _expected.startHeight, "slot 262 word 1");
+        assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 262 word 2");
+        assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 262 word 3");
+        assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 262 word 4");
+        assertEq(uint256(_word(slot + 4)), _expected.maxAnchorAge, "slot 262 word 5");
     }
 
     function _word(uint256 _slot) internal view returns (bytes32) {

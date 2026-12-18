@@ -141,7 +141,7 @@ contract EtnaInboxHandler is CommonBase {
     uint48 public ghostGeneration;
     uint256 public ghostRecoveryNonce;
     mapping(uint256 generation => IEtnaInbox.Generation) internal _generations;
-    /// @dev Slot 282, which only an Inbox upgrade rewrites.
+    /// @dev Slot 260, which only an Inbox upgrade rewrites.
     uint48 public ghostMaxAnchorAge;
 
     IEtnaInbox.FallbackKey[] internal _fallbackKeys;
@@ -310,10 +310,10 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @notice Models an Inbox upgrade rewriting slot 282 with values `init` would accept.
+    /// @notice Models an Inbox upgrade rewriting slot 260 with values `init` would accept.
     function rewriteMaxAnchorAge(uint256 _seed) external {
         ghostMaxAnchorAge = uint48(1152 + _seed % (uint256(type(uint48).max) - 1151));
-        vm.store(address(inbox), bytes32(uint256(282)), bytes32(uint256(ghostMaxAnchorAge)));
+        vm.store(address(inbox), bytes32(uint256(260)), bytes32(uint256(ghostMaxAnchorAge)));
     }
 
     /// @notice Advances the L1 block and time.

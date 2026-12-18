@@ -247,7 +247,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         vm.expectRevert(_error);
         _deployment.activateInbox();
         _assertNothingBroadcast(nonce);
-        assertEq(vm.load(_proxy, bytes32(INITIALIZATION_STATUS_SLOT)), 0, "not activated");
+        assertEq(vm.load(_proxy, bytes32(CONFIG_HASH_SLOT)), 0, "not activated");
     }
 
     function _assertNothingBroadcast(uint64 _nonce) private {

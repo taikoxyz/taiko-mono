@@ -104,11 +104,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(EssentialContract(inboxProxy).owner(), address(this), "owner");
         assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "runs EtnaInbox");
         assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "not activated");
-        assertEq(
-            uint256(vm.load(inboxProxy, bytes32(INITIALIZATION_STATUS_SLOT))),
-            0,
-            "slot 258 stays zero"
-        );
+        assertEq(_load(CONFIG_HASH_SLOT), 0, "slot 252 stays zero");
         assertEq(uint8(_load(0)), 1, "initializer version");
     }
 
@@ -140,27 +136,23 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         emit IEtnaInbox.StartWritten(0, GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT);
         _upgradeAndActivate(inboxImpl, _defaultInitParams());
 
-        assertEq(_load(INITIALIZATION_STATUS_SLOT), 3, "258");
-        assertEq(_load(RECOVERY_GENERATION_SLOT), 0, "268");
-        assertEq(bytes32(_load(CONFIG_HASH_SLOT)), _DEFAULT_CONFIG_HASH, "269");
-        assertEq(_load(LAST_CHECKPOINT_HEIGHT_SLOT), 0, "270");
-        assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "271");
-        assertEq(_load(GENESIS_PACKED_SLOT), 0 | l1Block << 48, "272");
-        assertEq(_load(GENESIS_PACKED_SLOT) >> 96, 0, "272: every bit from 96 up is zero");
-        assertEq(bytes32(_load(GENESIS_BLOCK_HASH_SLOT)), GENESIS_BLOCK_HASH, "273");
-        assertEq(bytes32(_load(GENESIS_STATE_ROOT_SLOT)), GENESIS_STATE_ROOT, "274");
-        assertEq(_load(FALLBACK_KEYS_SLOT), keys.length, "275: the list's length");
-        assertEq(bytes32(_load(278)), keysHash, "278");
-        assertEq(bytes32(_load(278)), IEtnaInbox(inboxProxy).fallbackKeysHash(), "278 view");
-        assertEq(_load(279), _defaultInitParams().minTotalStake, "279");
-        assertEq(_load(279), IEtnaInbox(inboxProxy).minTotalStake(), "279 view");
-        assertEq(_load(MAX_ANCHOR_AGE_SLOT), MAX_ANCHOR_AGE, "282");
-        assertEq(_load(RESERVED_SLOT_284), 0, "284");
+        assertEq(_load(RECOVERY_GENERATION_SLOT), 0, "251");
+        assertEq(bytes32(_load(CONFIG_HASH_SLOT)), _DEFAULT_CONFIG_HASH, "252");
+        assertEq(_load(LAST_CHECKPOINT_HEIGHT_SLOT), 0, "253");
+        assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "254");
+        assertEq(_load(GENESIS_PACKED_SLOT), 0 | l1Block << 48, "255");
+        assertEq(_load(GENESIS_PACKED_SLOT) >> 96, 0, "255: every bit from 96 up is zero");
+        assertEq(bytes32(_load(GENESIS_BLOCK_HASH_SLOT)), GENESIS_BLOCK_HASH, "256");
+        assertEq(bytes32(_load(GENESIS_STATE_ROOT_SLOT)), GENESIS_STATE_ROOT, "257");
+        assertEq(_load(FALLBACK_KEYS_SLOT), keys.length, "265: the list's length");
+        assertEq(bytes32(_load(258)), keysHash, "258");
+        assertEq(bytes32(_load(258)), IEtnaInbox(inboxProxy).fallbackKeysHash(), "258 view");
+        assertEq(_load(259), _defaultInitParams().minTotalStake, "259");
+        assertEq(_load(259), IEtnaInbox(inboxProxy).minTotalStake(), "259 view");
+        assertEq(_load(MAX_ANCHOR_AGE_SLOT), MAX_ANCHOR_AGE, "260");
         for (uint256 slot = 251; slot < 301; ++slot) {
-            if (slot == INITIALIZATION_STATUS_SLOT || slot == CONFIG_HASH_SLOT) continue;
-            if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= FALLBACK_KEYS_SLOT) continue;
-            if (slot == FALLBACK_KEYS_HASH_SLOT || slot == MIN_TOTAL_STAKE_SLOT) continue;
-            if (slot == MAX_ANCHOR_AGE_SLOT) continue;
+            if (slot == CONFIG_HASH_SLOT || slot == FALLBACK_KEYS_SLOT) continue;
+            if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= MAX_ANCHOR_AGE_SLOT) continue;
             assertEq(_load(slot), 0, string.concat("slot ", vm.toString(slot)));
         }
         // `reinitializer(2)`: `init`'s `initializer` left version 1.
@@ -191,7 +183,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
                 bytes32(uint256(keccak256(abi.encode(uint256(0), GENERATIONS_SLOT))) + 4)
             ),
             bytes32(_load(MAX_ANCHOR_AGE_SLOT)),
-            "generations(0) word 5 is the slot 282 word"
+            "generations(0) word 5 is the slot 260 word"
         );
         assertEq(inbox.generationStartHeight(), 0, "generationStartHeight");
         assertTrue(inbox.isInitialized(), "isInitialized");
@@ -297,7 +289,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_activate_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
         _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
-        assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "no partial write");
+        assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
 
         vm.roll(_TWO_POW_48 - 1);
         _upgradeAndActivate(inboxImpl, _defaultInitParams());
@@ -308,7 +300,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_activate_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
         _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
-        assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "no partial write");
+        assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
 
         vm.warp(_TWO_POW_48 - 1);
         _upgradeAndActivate(inboxImpl, _defaultInitParams());
@@ -324,13 +316,12 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         IEtnaInbox(inboxProxy).activate(_defaultInitParams());
 
         assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "isInitialized");
-        assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "258");
-        assertEq(_load(CONFIG_HASH_SLOT), 0, "269");
-        assertEq(_load(LAST_CHECKPOINT_HASH_SLOT), 0, "271");
-        assertEq(_load(GENESIS_PACKED_SLOT), 0, "272");
-        assertEq(_load(FALLBACK_KEYS_SLOT), 0, "275");
-        assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "278");
-        assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "279");
+        assertEq(_load(CONFIG_HASH_SLOT), 0, "252");
+        assertEq(_load(LAST_CHECKPOINT_HASH_SLOT), 0, "254");
+        assertEq(_load(GENESIS_PACKED_SLOT), 0, "255");
+        assertEq(_load(FALLBACK_KEYS_SLOT), 0, "265");
+        assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "258");
+        assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "259");
         assertEq(IEtnaInbox(inboxProxy).landings(0).elHash, 0, "landings(0)");
         assertEq(_generationRecord(0).l1BlockNumber, 0, "generations(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");

@@ -67,27 +67,27 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _storeInbox(j, "max_anchor_age", bytes32(_probe48("max_anchor_age")));
         _storeInbox(j, "recovery_nonce", _probe("recovery_nonce"));
 
-        assertEq(inbox.recoveryGeneration(), _probe48("recovery_generation"), "268");
-        assertEq(inbox.configHash(), _probe("config_hash"), "269");
-        assertEq(inbox.lastCheckpoint().height, _probe48("last_checkpoint_height"), "270");
-        assertEq(inbox.lastCheckpoint().blockHash, _probe("last_checkpoint_hash"), "271");
-        assertEq(inbox.fallbackKeysHash(), _probe("fallback_keys_hash"), "278");
-        assertEq(inbox.minTotalStake(), uint256(_probe("min_total_stake")), "279 full uint256");
-        assertEq(inbox.maxAnchorAge(), _probe48("max_anchor_age"), "282");
-        assertEq(inbox.recoveryNonce(), uint256(_probe("recovery_nonce")), "292 full uint256");
+        assertEq(inbox.recoveryGeneration(), _probe48("recovery_generation"), "251");
+        assertEq(inbox.configHash(), _probe("config_hash"), "252");
+        assertEq(inbox.lastCheckpoint().height, _probe48("last_checkpoint_height"), "253");
+        assertEq(inbox.lastCheckpoint().blockHash, _probe("last_checkpoint_hash"), "254");
+        assertEq(inbox.fallbackKeysHash(), _probe("fallback_keys_hash"), "258");
+        assertEq(inbox.minTotalStake(), uint256(_probe("min_total_stake")), "259 full uint256");
+        assertEq(inbox.maxAnchorAge(), _probe48("max_anchor_age"), "260");
+        assertEq(inbox.recoveryNonce(), uint256(_probe("recovery_nonce")), "263 full uint256");
     }
 
     function test_layout_InboxPackedWordsDecodeAtVectorOffsets() external view {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "rules_schedule"), RULES_SCHEDULE_SLOT);
-        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_293"), 2);
+        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_264"), 2);
         for (uint256 i; i < 2; ++i) {
-            string memory p = _at(".packed_words.inbox_293", i);
+            string memory p = _at(".packed_words.inbox_264", i);
             _assertRulesSchedule(j, p);
         }
     }
 
-    function test_layout_Slot272PacksStartAndL1Block() external {
+    function test_layout_Slot255PacksStartAndL1Block() external {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "genesis_packed"), GENESIS_PACKED_SLOT);
         string memory lanes = ".layout.inbox.packing.genesis_packed.";
@@ -95,9 +95,9 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(_uint(j, lanes, "genesis_height.bits"), 48, "S width");
         assertEq(_uint(j, lanes, "l1_block.offset"), 48, "L1_0 offset");
         assertEq(_uint(j, lanes, "l1_block.bits"), 48, "L1_0 width");
-        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_272"), 2);
+        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_255"), 2);
         for (uint256 i; i < 2; ++i) {
-            string memory p = _at(".packed_words.inbox_272", i);
+            string memory p = _at(".packed_words.inbox_255", i);
             uint256 word = uint256(_bytes32(j, p, "word"));
             uint256 start = _uint(j, p, "genesis_height");
             uint256 l1Block = _uint(j, p, "l1_block");
@@ -109,7 +109,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
 
         _storeInbox(j, "genesis_packed", bytes32(0));
-        vm.roll(_uint(j, _at(".packed_words.inbox_272", 0), "l1_block"));
+        vm.roll(_uint(j, _at(".packed_words.inbox_255", 0), "l1_block"));
         inbox.activate(_defaultInitParams());
         assertEq(
             vm.load(inboxProxy, bytes32(GENESIS_PACKED_SLOT)),
@@ -131,7 +131,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             string memory p = _at(landings, k);
             uint256 height = _uint(j, p, "height");
             bytes32 first = _mappingSlots(j, p, height, LANDINGS_SLOT, 3);
-            string memory w = _at(".packed_words.inbox_285_word1", k % 2);
+            string memory w = _at(".packed_words.inbox_261_word1", k % 2);
             assertEq(
                 uint256(_bytes32(j, w, "word")),
                 _uint(j, w, "parent_height") | (_uint(j, w, "generation") << 48),
@@ -186,41 +186,17 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         );
     }
 
-    function test_layout_InitializationStatusSlot() external {
-        string memory j = LibEtnaVectors.load();
-        uint256 slot = _inboxSlot(j, "initialization_status");
-        assertEq(slot, INITIALIZATION_STATUS_SLOT);
-        uint256 status = _uint(j, ".layout.inbox.", "initialized_status");
-        assertEq(status, 3);
-        assertEq(status, EtnaInbox(inboxProxy).INITIALIZED_STATUS());
-
+    function test_layout_InitializedExactlyWhenTheConfigHashIsNonzero() external {
+        uint256 slot = _inboxSlot(LibEtnaVectors.load(), "config_hash");
         assertFalse(inbox.isInitialized(), "zero");
-        vm.store(inboxProxy, bytes32(slot), bytes32(status - 1));
-        assertFalse(inbox.isInitialized(), "status - 1");
-        vm.store(inboxProxy, bytes32(slot), bytes32(status));
-        assertTrue(inbox.isInitialized(), "status");
-    }
-
-    function test_layout_ReservedSlotsStayZero() external {
-        string memory j = LibEtnaVectors.load();
-        string memory list = ".layout.inbox.reserved_slots";
-        uint256[9] memory expected = [uint256(280), 281, 283, 284, 286, 287, 288, 289, 291];
-        assertEq(LibEtnaVectors.lengthAt(j, list), expected.length, "reserved slot count");
-        uint256[] memory reserved = new uint256[](expected.length);
-        for (uint256 i; i < expected.length; ++i) {
-            reserved[i] = LibEtnaVectors.uintAt(j, string.concat(list, "[", vm.toString(i), "]"));
-            assertEq(reserved[i], expected[i], "reserved slot");
-        }
-        _assertZero(reserved, "before init");
-
-        inbox.activate(_defaultInitParams());
-        _assertZero(reserved, "after init");
+        vm.store(inboxProxy, bytes32(slot), bytes32(uint256(1)));
+        assertTrue(inbox.isInitialized(), "nonzero");
     }
 
     function test_layout_AnchorSlotsInWitnessOrder() external {
         string memory j = LibEtnaVectors.load();
         string memory anchor = ".layout.inbox.anchor_slots";
-        uint256[6] memory expected = [uint256(268), 270, 271, 278, 279, 293];
+        uint256[6] memory expected = [uint256(251), 253, 254, 258, 259, 264];
         string[6] memory names = [
             "recovery_generation",
             "last_checkpoint_height",
@@ -237,7 +213,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             assertEq(slots[i], _inboxSlot(j, names[i]), names[i]);
         }
 
-        string memory rules = _at(".packed_words.inbox_293", 0);
+        string memory rules = _at(".packed_words.inbox_264", 0);
         vm.store(inboxProxy, bytes32(slots[0]), bytes32(_probe48("anchor generation")));
         vm.store(inboxProxy, bytes32(slots[1]), bytes32(_probe48("anchor height")));
         vm.store(inboxProxy, bytes32(slots[2]), _probe("anchor hash"));
@@ -289,7 +265,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 expected = _bytes32(j, ".config.", "hash");
-        assertEq(vm.load(inboxProxy, bytes32(CONFIG_HASH_SLOT)), expected, "slot 269");
+        assertEq(vm.load(inboxProxy, bytes32(CONFIG_HASH_SLOT)), expected, "slot 252");
         assertEq(inbox.configHash(), expected, "configHash");
 
         string[3] memory names = ["config_hash", "etna_staking", "unsettled_limit"];
@@ -550,23 +526,13 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // ---------------------------------------------------------------
 
     function _assertRulesSchedule(string memory _j, string memory _p) private pure {
-        assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 293 high bits");
+        assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 264 high bits");
         assertEq(
             uint256(_bytes32(_j, _p, "word")),
             _uint(_j, _p, "active_rules") | _uint(_j, _p, "next_rules") << 48
                 | _uint(_j, _p, "rules_time") << 96 | _uint(_j, _p, "stop_time") << 144,
             "packing"
         );
-    }
-
-    function _assertZero(uint256[] memory _slots, string memory _label) private view {
-        for (uint256 i; i < _slots.length; ++i) {
-            assertEq(
-                vm.load(inboxProxy, bytes32(_slots[i])),
-                bytes32(0),
-                string.concat(_label, ": slot ", vm.toString(_slots[i]))
-            );
-        }
     }
 
     // ---------------------------------------------------------------
@@ -787,11 +753,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         vm.setBlockhash(ref, _bytes32(_j, _in, "l1_reference_block_hash"));
         vm.blobhashes(_bytes32Array(_j, _in, "blob_hashes"));
 
-        vm.store(
-            at_,
-            bytes32(_inboxSlot(_j, "initialization_status")),
-            bytes32(_uint(_j, ".layout.inbox.", "initialized_status"))
-        );
         bytes32 configHash = _bytes32(_j, _in, "config_hash");
         assertEq(configHash, _bytes32(_j, ".config.", "hash"), "config hash");
         vm.store(at_, bytes32(_inboxSlot(_j, "config_hash")), configHash);

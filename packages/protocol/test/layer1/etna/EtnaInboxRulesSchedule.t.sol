@@ -5,7 +5,7 @@ import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 
 /// @title EtnaInboxRulesScheduleTest
-/// @notice The rules schedule in slot 293. M is `maxAnchorAge`.
+/// @notice The rules schedule in slot 264. M is `maxAnchorAge`.
 contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     uint256 private constant _NOW = 1_000_000;
     uint256 private constant _M = MAX_ANCHOR_AGE;
@@ -152,15 +152,15 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     // maxAnchorAge from the generation record
     // ---------------------------------------------------------------
 
-    function test_schedule_KeepsTheGenerationRecordMaxAnchorAgeAfterSlot282IsRewritten() external {
+    function test_schedule_KeepsTheGenerationRecordMaxAnchorAgeAfterSlot260IsRewritten() external {
         // Longer: the record's M admits what 3M would refuse.
-        _rewriteSlot282(3 * _M);
+        _rewriteSlot260(3 * _M);
         _scheduleRules(1, _NOW + _M, [uint256(0), 1, _NOW + _M, 0]);
         _expectScheduleStopRevert(_NOW + _M - 1, IEtnaInbox.InvalidStop.selector);
         _scheduleStop(_NOW + _M, [uint256(0), 1, _NOW + _M, _NOW + _M]);
 
         // Shorter: the record's M refuses what 1152 s would admit, and still locks.
-        _rewriteSlot282(1152);
+        _rewriteSlot260(1152);
         _plant([uint256(0), 0, 0, 0]);
         _expectScheduleStopRevert(_NOW + 1152, IEtnaInbox.InvalidStop.selector);
         _expectScheduleRulesRevert(1, _NOW + 1152, IEtnaInbox.InvalidScheduleTime.selector);
@@ -170,12 +170,12 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleStopRevert(0, IEtnaInbox.StopLocked.selector);
 
         assertEq(_generationRecord(0).maxAnchorAge, _M, "record keeps its maxAnchorAge");
-        assertEq(_inbox().maxAnchorAge(), 1152, "slot 282 holds the rewrite");
+        assertEq(_inbox().maxAnchorAge(), 1152, "slot 260 holds the rewrite");
     }
 
-    function test_recover_CopiesTheRewrittenSlot282ForTheNextGeneration() external {
+    function test_recover_CopiesTheRewrittenSlot260ForTheNextGeneration() external {
         uint256 m1 = 3 * _M;
-        _rewriteSlot282(m1);
+        _rewriteSlot260(m1);
         _scheduleStop(_NOW + _M, [uint256(0), 0, 0, _NOW + _M]);
 
         _recover(0, [uint256(0), 0, 0, 0]);
@@ -183,7 +183,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         assertEq(
             _inboxWord(_generationSlot(1) + 4),
             _inboxWord(MAX_ANCHOR_AGE_SLOT),
-            "generations(1) word 5 is slot 282 at the recovery"
+            "generations(1) word 5 is slot 260 at the recovery"
         );
         assertEq(
             uint256(_inboxWord(_generationSlot(0) + 4)),
@@ -193,7 +193,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         _expectScheduleStopRevert(_NOW + m1 - 1, IEtnaInbox.InvalidStop.selector);
         _scheduleStop(_NOW + m1, [uint256(0), 0, 0, _NOW + m1]);
 
-        _rewriteSlot282(_M);
+        _rewriteSlot260(_M);
         assertEq(
             uint256(_inboxWord(_generationSlot(1) + 4)),
             m1,
@@ -231,7 +231,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev The packed slot 293 word of `_s` = (activeRules, nextRules, rulesTime, stopTime).
+    /// @dev The packed slot 264 word of `_s` = (activeRules, nextRules, rulesTime, stopTime).
     function _pack(uint256[4] memory _s) private pure returns (uint256) {
         return _s[0] | _s[1] << 48 | _s[2] << 96 | _s[3] << 144;
     }
@@ -241,7 +241,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
     }
 
     function _assertSchedule(uint256[4] memory _s) private view {
-        assertEq(uint256(_inboxWord(RULES_SCHEDULE_SLOT)), _pack(_s), "slot 293");
+        assertEq(uint256(_inboxWord(RULES_SCHEDULE_SLOT)), _pack(_s), "slot 264");
     }
 
     function _scheduleRules(
@@ -276,7 +276,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         vm.expectRevert(_selector);
         _inbox().scheduleRules(_g, _rules, uint48(_time));
         assertEq(vm.getRecordedLogs().length, 0, "no schedule update");
-        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 293 unchanged");
+        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 264 unchanged");
     }
 
     function _expectScheduleStopRevert(uint256 _time, bytes4 _selector) private {
@@ -285,7 +285,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         vm.expectRevert(_selector);
         _inbox().scheduleStop(_g, uint48(_time));
         assertEq(vm.getRecordedLogs().length, 0, "no schedule update");
-        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 293 unchanged");
+        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 264 unchanged");
     }
 
     function _recover(uint48 _rules, uint256[4] memory _expected) private {
@@ -300,7 +300,7 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         bytes32 before = _inboxWord(RULES_SCHEDULE_SLOT);
         vm.expectRevert(IEtnaInbox.InvalidRules.selector);
         _inbox().recover(0, 0, 0, _NOW, _rules);
-        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 293 unchanged");
+        assertEq(_inboxWord(RULES_SCHEDULE_SLOT), before, "slot 264 unchanged");
         assertEq(_inbox().recoveryGeneration(), 0, "no recovery");
     }
 }

@@ -36,9 +36,9 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _inbox().setFallbackKeys(keys);
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);
         _inbox().setMinTotalStake(1);
-        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT)), 0, "slot 275");
-        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), 0, "slot 278");
-        assertEq(vm.load(inboxProxy, bytes32(MIN_TOTAL_STAKE_SLOT)), 0, "slot 279");
+        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT)), 0, "slot 265");
+        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), 0, "slot 258");
+        assertEq(vm.load(inboxProxy, bytes32(MIN_TOTAL_STAKE_SLOT)), 0, "slot 259");
     }
 
     function test_setters_IgnorePause() external {
@@ -98,7 +98,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
 
         _inbox().setFallbackKeys(_list(3));
 
-        assertEq(_inbox().fallbackKeysHash(), _fallbackKeysHash(_list(3)), "slot 278 moved on");
+        assertEq(_inbox().fallbackKeysHash(), _fallbackKeysHash(_list(3)), "slot 258 moved on");
         for (uint256 w; w < 4; ++w) {
             assertEq(_generationWord(0, w), before[w], "generations(0) unchanged");
             assertEq(_generationWord(1, w), before[4 + w], "generations(1) unchanged");
@@ -120,12 +120,12 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _inbox().recover(0, 0, 0, type(uint256).max, 0);
     }
 
-    /// @dev Checks the getter and the raw words: two per key from keccak256(275).
+    /// @dev Checks the getter and the raw words: two per key from keccak256(265).
     function _assertStoredList(IEtnaInbox.FallbackKey[] memory _keys) private view {
         IEtnaInbox.FallbackKey[] memory stored = _inbox().getFallbackKeys();
         assertEq(stored.length, _keys.length, "getFallbackKeys() length");
         assertEq(
-            uint256(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT))), _keys.length, "slot 275"
+            uint256(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT))), _keys.length, "slot 265"
         );
         uint256 base = uint256(keccak256(abi.encode(FALLBACK_KEYS_SLOT)));
         for (uint256 i; i < _keys.length; ++i) {

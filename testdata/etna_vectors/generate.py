@@ -511,7 +511,7 @@ def config_preimage(l2_chain_id, staking, unsettled_limit):
 
 
 def config():
-    """`configHash` (Inbox slot 269) of the deployment."""
+    """`configHash` (Inbox slot 252) of the deployment."""
     inputs = {
         "tag": "ETNA_CONFIG_V1",
         "l2_chain_id": DEPLOYMENT["l2_chain_id"],
@@ -1212,19 +1212,19 @@ def keccak_stdin(data):
 # Packed words, fields from the least-significant bit: vector key ->
 # (layout table, packing name, fields, ordinary values). Each also gets an all-max item.
 PACKED = {
-    "inbox_272": (
+    "inbox_255": (
         "inbox",
         "genesis_packed",
         ("genesis_height", "l1_block"),
         (6, 19_000_000),
     ),
-    "inbox_285_word1": (
+    "inbox_261_word1": (
         "inbox",
         "landing_word1",
         ("parent_height", "generation"),
         (12, 1),
     ),
-    "inbox_293": (
+    "inbox_264": (
         "inbox",
         "rules_schedule",
         ("active_rules", "next_rules", "rules_time", "stop_time"),
@@ -1278,8 +1278,8 @@ def packed_words():
         ]
     # Unused high bits stay zero.
     for key, width in (
-        ("inbox_285_word1", 96),
-        ("inbox_293", 192),
+        ("inbox_261_word1", 96),
+        ("inbox_264", 192),
         ("staking_key_seat", 16),
         ("staking_record_word2", 72),
     ):
@@ -1290,7 +1290,7 @@ def packed_words():
 
 
 def generation_words():
-    """Slot 290 generation records copy maxAnchorAge from slot 282 when written."""
+    """Slot 262 generation records copy maxAnchorAge from slot 260 when written."""
     fields = ("generation", "start_height", "l1_block_number", "l1_timestamp",
               "fallback_keys_hash", "max_anchor_age")
     cases = (
@@ -1301,26 +1301,24 @@ def generation_words():
 
 
 INBOX_SLOTS = {
-    "initialization_status": 258,
-    "recovery_generation": 268,
-    "config_hash": 269,
-    "last_checkpoint_height": 270,
-    "last_checkpoint_hash": 271,
-    "genesis_packed": 272,
-    "genesis_block_hash": 273,
-    "genesis_state_root": 274,
-    "fallback_keys_hash": 278,
-    "min_total_stake": 279,
-    "max_anchor_age": 282,
-    "landings": 285,
-    "generations": 290,
-    "recovery_nonce": 292,
-    "rules_schedule": 293,
+    "recovery_generation": 251,
+    "config_hash": 252,
+    "last_checkpoint_height": 253,
+    "last_checkpoint_hash": 254,
+    "genesis_packed": 255,
+    "genesis_block_hash": 256,
+    "genesis_state_root": 257,
+    "fallback_keys_hash": 258,
+    "min_total_stake": 259,
+    "max_anchor_age": 260,
+    "landings": 261,
+    "generations": 262,
+    "recovery_nonce": 263,
+    "rules_schedule": 264,
 }
-RESERVED_SLOTS = (280, 281, 283, 284, 286, 287, 288, 289, 291)
 # The anchor witness's slots in proof order.
-ANCHOR_SLOTS = (268, 270, 271, 278, 279, 293)
-assert not set(INBOX_SLOTS.values()) & set(RESERVED_SLOTS)
+ANCHOR_SLOTS = (251, 253, 254, 258, 259, 264)
+assert sorted(INBOX_SLOTS.values()) == list(range(251, 265))
 assert set(ANCHOR_SLOTS) <= set(INBOX_SLOTS.values())
 
 
@@ -1333,9 +1331,7 @@ def layout():
     """The node-facing storage layout of the Inbox."""
     inbox = {
         "slots": INBOX_SLOTS,
-        "reserved_slots": list(RESERVED_SLOTS),
         "packing": packing("inbox"),
-        "initialized_status": 3,
         "anchor_slots": list(ANCHOR_SLOTS),
         "landing_slots": [
             {"height": h, "slots": mapping_slots(h, INBOX_SLOTS["landings"], 3)}
@@ -2015,7 +2011,7 @@ SPEC_TOPICS = {
 
 def governance_events(key_list):
     """Topics and non-indexed data of the Inbox and staking events, labelled by contract."""
-    rules_schedule = int(pack(*PACKED["inbox_293"][2:]), 16)
+    rules_schedule = int(pack(*PACKED["inbox_264"][2:]), 16)
     initial_keys = (K1,)
     definitions = {
         "fallback_keys_updated": (

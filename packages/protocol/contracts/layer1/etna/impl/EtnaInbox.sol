@@ -51,9 +51,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @notice The maximum number of blobs of a landing.
     uint256 public constant MAX_BLOBS = 6;
 
-    /// @notice The slot 258 value once initialized.
-    uint8 public constant INITIALIZED_STATUS = 3;
-
     /// @dev The domain tag of the config hash.
     bytes32 private constant _CONFIG_TAG = bytes32("ETNA_CONFIG_V1");
 
@@ -121,67 +118,43 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // State Variables
     // ---------------------------------------------------------------
 
-    /// @dev Slots 251-257: reserved.
-    uint256[7] private __reserved251;
-
-    /// @dev Slot 258.
-    uint8 private _initStatus;
-
-    /// @dev Slots 259-267: reserved.
-    uint256[9] private __reserved259;
-
-    /// @dev Slot 268.
+    /// @dev Slot 251.
     uint48 private _recoveryGeneration;
 
-    /// @dev Slot 269.
+    /// @dev Slot 252. Nonzero exactly when the Inbox is initialized.
     bytes32 private _configHash;
 
-    /// @dev Slots 270-271.
+    /// @dev Slots 253-254.
     LandedCheckpoint private _lastCheckpoint;
 
-    /// @dev Slots 272-274.
+    /// @dev Slots 255-257.
     GenesisRecord private _genesis;
 
-    /// @dev Slot 275.
-    FallbackKey[] private _fallbackKeys;
-
-    /// @dev Slots 276-277: unused.
-    uint256[2] private __reserved276;
-
-    /// @dev Slot 278.
+    /// @dev Slot 258.
     bytes32 private _fallbackKeysHash;
 
-    /// @dev Slot 279.
+    /// @dev Slot 259.
     uint256 private _minTotalStake;
 
-    /// @dev Slots 280-281: reserved.
-    uint256[2] private __reserved280;
-
-    /// @dev Slot 282.
+    /// @dev Slot 260.
     uint48 private _maxAnchorAge;
 
-    /// @dev Slots 283-284: reserved.
-    uint256[2] private __reserved283;
-
-    /// @dev Slot 285.
+    /// @dev Slot 261.
     mapping(uint256 height => Landing landing) private _landings;
 
-    /// @dev Slots 286-289: reserved.
-    uint256[4] private __reserved286;
-
-    /// @dev Slot 290.
+    /// @dev Slot 262.
     mapping(uint256 generation => Generation record) private _generations;
 
-    /// @dev Slot 291: reserved.
-    uint256 private __reserved291;
-
-    /// @dev Slot 292.
+    /// @dev Slot 263.
     uint256 private _recoveryNonce;
 
-    /// @dev Slot 293.
+    /// @dev Slot 264.
     RulesSchedule private _rulesSchedule;
 
-    uint256[7] private __gap;
+    /// @dev Slot 265.
+    FallbackKey[] private _fallbackKeys;
+
+    uint256[35] private __gap;
 
     // ---------------------------------------------------------------
     // Constructor
@@ -240,7 +213,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             abi.encode(_CONFIG_TAG, uint256(l2ChainId), etnaStaking, uint256(unsettledLimit))
         );
 
-        _initStatus = INITIALIZED_STATUS;
         _configHash = hash;
         _maxAnchorAge = uint48(_params.maxAnchorAge);
         _storeFallbackKeys(_params.fallbackKeys);
@@ -262,7 +234,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @inheritdoc IEtnaInbox
     function setEtnaGenesis(uint48 _s) external nonReentrant {
         require(msg.sender == genesisSetter, NotGenesisSetter());
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         require(_genesis.startBlockHash == 0, StartAlreadyWritten());
         require(unzenInbox != address(0) && etnaForkTime != 0, NotSwitching());
         require(_s != 0, InvalidStart());
@@ -403,14 +375,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     function setFallbackKeys(FallbackKey[] calldata _keys) external onlyOwner {
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         _checkFallbackKeys(_keys);
         _storeFallbackKeys(_keys);
     }
 
     /// @inheritdoc IEtnaInbox
     function setMinTotalStake(uint256 _value) external onlyOwner {
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         _minTotalStake = _value;
         emit MinTotalStakeUpdated(_value);
     }
@@ -421,7 +393,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         onlyOwner
         nonReentrant
     {
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
         uint256 nextNonce = _recoveryNonce + 1;
         _recoveryNonce = nextNonce;
@@ -435,7 +407,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     function isInitialized() external view returns (bool) {
-        return _initStatus == INITIALIZED_STATUS;
+        return _configHash != 0;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -612,7 +584,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         view
         returns (uint48 c_, uint48 newGeneration_)
     {
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         require(_genesis.startBlockHash != 0, StartNotWritten());
         uint48 generation = _recoveryGeneration;
         require(_expectedGeneration == generation, GenerationMismatch());
@@ -807,7 +779,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @param _expectedGeneration The recovery generation the call was authorized for.
     function _checkScheduleCall(uint48 _expectedGeneration) private view {
-        require(_initStatus == INITIALIZED_STATUS, NotInitialized());
+        require(_configHash != 0, NotInitialized());
         require(_expectedGeneration == _recoveryGeneration, GenerationMismatch());
     }
 

@@ -51,28 +51,24 @@ abstract contract EtnaInboxTestBase is CommonTest {
     // Inbox storage slots
     // ---------------------------------------------------------------
 
-    uint256 internal constant INITIALIZATION_STATUS_SLOT = 258;
-    uint256 internal constant RECOVERY_GENERATION_SLOT = 268;
-    uint256 internal constant CONFIG_HASH_SLOT = 269;
-    uint256 internal constant LAST_CHECKPOINT_HEIGHT_SLOT = 270;
-    uint256 internal constant LAST_CHECKPOINT_HASH_SLOT = 271;
-    uint256 internal constant GENESIS_PACKED_SLOT = 272;
-    uint256 internal constant GENESIS_BLOCK_HASH_SLOT = 273;
-    uint256 internal constant GENESIS_STATE_ROOT_SLOT = 274;
-    /// @dev Length here; entries two words each from keccak256(275).
-    uint256 internal constant FALLBACK_KEYS_SLOT = 275;
-    uint256 internal constant FALLBACK_KEYS_HASH_SLOT = 278;
-    uint256 internal constant MIN_TOTAL_STAKE_SLOT = 279;
-    uint256 internal constant MAX_ANCHOR_AGE_SLOT = 282;
-    uint256 internal constant RESERVED_SLOT_283 = 283;
-    uint256 internal constant RESERVED_SLOT_284 = 284;
-    uint256 internal constant LANDINGS_SLOT = 285;
-    uint256 internal constant RESERVED_SLOT_286 = 286;
-    uint256 internal constant RESERVED_SLOT_289 = 289;
-    uint256 internal constant GENERATIONS_SLOT = 290;
-    uint256 internal constant RESERVED_SLOT_291 = 291;
-    uint256 internal constant RECOVERY_NONCE_SLOT = 292;
-    uint256 internal constant RULES_SCHEDULE_SLOT = 293;
+    uint256 internal constant RECOVERY_GENERATION_SLOT = 251;
+    uint256 internal constant CONFIG_HASH_SLOT = 252;
+    uint256 internal constant LAST_CHECKPOINT_HEIGHT_SLOT = 253;
+    uint256 internal constant LAST_CHECKPOINT_HASH_SLOT = 254;
+    uint256 internal constant GENESIS_PACKED_SLOT = 255;
+    uint256 internal constant GENESIS_BLOCK_HASH_SLOT = 256;
+    uint256 internal constant GENESIS_STATE_ROOT_SLOT = 257;
+    uint256 internal constant FALLBACK_KEYS_HASH_SLOT = 258;
+    uint256 internal constant MIN_TOTAL_STAKE_SLOT = 259;
+    uint256 internal constant MAX_ANCHOR_AGE_SLOT = 260;
+    uint256 internal constant LANDINGS_SLOT = 261;
+    uint256 internal constant GENERATIONS_SLOT = 262;
+    uint256 internal constant RECOVERY_NONCE_SLOT = 263;
+    uint256 internal constant RULES_SCHEDULE_SLOT = 264;
+    /// @dev Length here; entries two words each from keccak256(265).
+    uint256 internal constant FALLBACK_KEYS_SLOT = 265;
+    /// @dev Slots 266-300, the gap, which nothing writes.
+    uint256 internal constant FIRST_GAP_SLOT = 266;
 
     // ---------------------------------------------------------------
     // Deployment parameters
@@ -99,7 +95,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint8 internal constant K1_PREFIX = 0x02;
     bytes32 internal constant K1_X =
         0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798;
-    /// @dev Nonzero so that slot 279 shows the write.
+    /// @dev Nonzero so that slot 259 shows the write.
     uint256 internal constant MIN_TOTAL_STAKE = 100_000_000 ether;
 
     bytes32 internal constant FALLBACK_KEYS_TAG = bytes32("ETNA_FALLBACK_KEYS_V1");
@@ -248,7 +244,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
         return keccak256(abi.encode(FALLBACK_KEYS_TAG, _entries));
     }
 
-    /// @dev The five slot 290 words of `_generations[_generation]`.
+    /// @dev The five slot 262 words of `_generations[_generation]`.
     function _generationRecord(uint256 _generation)
         internal
         view
@@ -262,7 +258,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
         record_.maxAnchorAge = uint48(uint256(vm.load(inboxProxy, bytes32(slot + 4))));
     }
 
-    /// @dev The packed slot 293 word.
+    /// @dev The packed slot 264 word.
     function _rulesSchedule() internal view returns (IEtnaInbox.RulesSchedule memory) {
         uint256 word = uint256(vm.load(inboxProxy, bytes32(RULES_SCHEDULE_SLOT)));
         return IEtnaInbox.RulesSchedule({

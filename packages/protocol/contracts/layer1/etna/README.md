@@ -6,15 +6,15 @@ These contracts implement the [Etna specification][spec].
 
 - The Inbox proxy is deployed on `EtnaInbox` with `init(owner)`, as the Unzen Inbox is, so its
   address exists before the `EtnaStaking` that fixes it. `init` sets only the owner. Inbox
-  initialization is `activate`, which only the owner can call; slot 258 then reads 3. Until then,
-  besides `activate` and the owner's upgrade, ownership and pause calls, only the checkpoint
-  forwarder, which accepts only the Unzen Inbox, can change state. A switching network's proxy
-  exists before `ETNA_FORK_TIME` is set, so the scheduling proposal calls
-  `upgradeToAndCall(EtnaInbox, activate(...))` with the implementation that holds it.
-- The stored fallback key list is a dynamic array at slot 275, which the fixed layout leaves
-  unused, two words per key from keccak256(275). No anchor witness proves it, and clients do not
-  read it as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and
-  accept it only if its hash equals slot 278.
+  initialization is `activate`, which only the owner can call and which makes the config hash in
+  slot 252 nonzero. Until then, besides `activate` and the owner's upgrade, ownership and pause
+  calls, only the checkpoint forwarder, which accepts only the Unzen Inbox, can change state. A
+  switching network's proxy exists before `ETNA_FORK_TIME` is set, so the scheduling proposal
+  calls `upgradeToAndCall(EtnaInbox, activate(...))` with the implementation that holds it.
+- The stored fallback key list is a dynamic array at slot 265, after the slots the layout names,
+  two words per key from keccak256(265). No anchor witness proves it, and clients do not read it
+  as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and accept it
+  only if its hash equals slot 258.
 - `Recovered` carries the new generation, c, R's number and timestamp and the new generation
   record's fallback key hash.
 - `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
