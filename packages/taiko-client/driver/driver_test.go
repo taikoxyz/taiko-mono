@@ -680,6 +680,22 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.Equal(l1Origin2.Signature, l1Origin3.Signature)
 	s.Equal(l1Origin2.IsForcedInclusion, l1Origin3.IsForcedInclusion)
 	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
+
+	// A batch that fails part way returns the headers of the blocks it inserted before the failure.
+	headers, err := s.d.ChainSyncer().EventSyncer().BlocksInserter().InsertPreconfBlocksFromEnvelopes(
+		context.Background(),
+		[]*preconf.Envelope{
+			{Payload: newEnvelope(common.Hash{}).ExecutionPayload, HeaderDifficulty: l2Head1.Difficulty},
+			{Payload: mismatchEnvelope.ExecutionPayload, HeaderDifficulty: l2Head1.Difficulty},
+		},
+		false,
+	)
+	s.ErrorAs(err, &mismatch)
+	l2Head4, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.NotEqual(l2Head2.Hash(), l2Head4.Hash())
+	s.Require().Len(headers, 1)
+	s.Equal(l2Head4.Hash(), headers[0].Hash())
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithInvalidPayload() {

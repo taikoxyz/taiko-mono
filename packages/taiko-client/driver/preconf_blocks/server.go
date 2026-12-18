@@ -77,6 +77,8 @@ type pendingGossip struct {
 
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
+	// InsertPreconfBlocksFromEnvelopes inserts the envelopes in order. When an insertion fails, it returns
+	// the headers of the blocks inserted before it with the error.
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
 }
 
@@ -976,9 +978,6 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 		}
 		if idx > 0 {
 			currentPayload = childPayloads[idx-1]
-			for _, envelope := range childPayloads[:idx] {
-				s.reachBlock(envelope.Payload.BlockHash, uint64(envelope.Payload.BlockNumber))
-			}
 			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
 			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
 		}

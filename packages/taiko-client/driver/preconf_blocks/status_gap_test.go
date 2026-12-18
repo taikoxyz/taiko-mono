@@ -251,6 +251,43 @@ func TestStatusCoversImportedAncestorWhenItsChildFails(t *testing.T) {
 	require.Equal(t, uint64(460), reportedHead(t, s))
 }
 
+// A cached ancestor batch inserts 460 and then fails at 461. The broadcast for 460 still retires, so
+// a later rewind to 459 shows in /status.
+func TestStatusRetiresAncestorsInsertedBeforeTheBatchFails(t *testing.T) {
+	s := newStatusTestServer(459)
+	parent := &types.Header{Number: big.NewInt(459), Difficulty: big.NewInt(1), Extra: []byte{}}
+	inserted := &types.Header{
+		Number: big.NewInt(460), Difficulty: big.NewInt(1), Extra: []byte{}, ParentHash: parent.Hash(),
+	}
+	useStatusTestEL(t, s, 459, parent)
+	var err error
+	s.blockRequestsCache, err = lru.New[common.Hash, struct{}](maxTrackedPayloads)
+	require.NoError(t, err)
+	now := uint64(time.Now().Unix())
+	broadcast := cachePayload(s, 460, inserted.Hash(), now)
+	broadcast.ParentHash = parent.Hash()
+	s.trackPendingGossip(broadcast, "remote")
+	mismatched := cachePayload(s, 461, common.Hash{0x61}, now)
+	mismatched.ParentHash = inserted.Hash()
+	s.chainSyncer = insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
+		require.Len(t, envelopes, 2)
+		return []*types.Header{inserted}, &preconf.BlockHashMismatchError{
+			BlockID: 461, Expected: mismatched.BlockHash, Actual: common.Hash{0xfe},
+		}
+	})
+	child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 462, ParentHash: mismatched.BlockHash, BlockHash: common.Hash{0x62},
+	}}
+
+	_, err = s.TryImportingPayload(
+		t.Context(), &rawdb.L1Origin{BlockID: parent.Number, L2BlockHash: parent.Hash()}, child, "remote",
+	)
+	require.NoError(t, err)
+	require.Equal(t, uint64(460), reportedHead(t, s))
+	s.recordLatestSeenProposal(seenProposal(459, true))
+	require.Equal(t, uint64(459), reportedHead(t, s))
+}
+
 // The tracked head can lag blocks in the chain, for example while a proposal notice waits in the
 // queue. A late broadcast for 460 then finds it covered by the head L1 origin, or canonical.
 func TestStatusCoversRetiredGossipAboveTheTrackedHead(t *testing.T) {
