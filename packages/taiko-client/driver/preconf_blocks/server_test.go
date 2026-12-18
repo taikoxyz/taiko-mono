@@ -157,14 +157,11 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	server.cacheUnattachedGossip(block21, "peer", at(300))
 	require.Equal(t, uint64(21), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 
-	// The cache is full and a response's envelope is its oldest entry when the same block's gossip arrives.
-	block22 := newEnvelope(22, 143)
-	server.tryPutEnvelopeIntoCache(block22, "peer")
-	for range maxTrackedPayloads - 1 {
-		server.envelopesCache.put(11, envelopeFromMessage(newEnvelope(11, 111)), time.Time{})
+	// Backfilling missing ancestors through responses turns the whole envelope cache over within the TTL.
+	server.cacheUnattachedGossip(newEnvelope(22, 143), "peer", at(300))
+	for range maxTrackedPayloads {
+		server.tryPutEnvelopeIntoCache(newEnvelope(11, 111), "peer")
 	}
-	server.cacheUnattachedGossip(block22, "peer", at(300))
-	server.envelopesCache.put(11, envelopeFromMessage(newEnvelope(11, 111)), time.Time{})
 	require.Equal(t, uint64(22), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
