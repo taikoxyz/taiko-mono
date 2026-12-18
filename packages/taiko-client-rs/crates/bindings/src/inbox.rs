@@ -4309,6 +4309,7 @@ interface Inbox {
     error NoWithdrawalRequested();
     error NotEnoughCapacity();
     error ParentBlockHashMismatch();
+    error ProposalsClosed();
     error ProverNotWhitelisted();
     error REENTRANT_CALL();
     error UnprocessedForcedInclusionIsDue();
@@ -4336,7 +4337,7 @@ interface Inbox {
     event WithdrawalCancelled(address indexed account);
     event WithdrawalRequested(address indexed account, uint48 withdrawableAt);
 
-    constructor(IInbox.Config _config);
+    constructor(IInbox.Config _config, uint48 _proposeCutoff);
 
     function acceptOwnership() external;
     function activate(bytes32 _lastPacayaBlockHash) external;
@@ -4367,6 +4368,7 @@ interface Inbox {
     function paused() external view returns (bool);
     function pendingOwner() external view returns (address);
     function propose(bytes memory _lookahead, bytes memory _data) external;
+    function proposeCutoff() external view returns (uint48);
     function prove(bytes memory _data, bytes memory _proof) external;
     function proxiableUUID() external view returns (bytes32);
     function renounceOwnership() external;
@@ -4478,6 +4480,11 @@ interface Inbox {
             "internalType": "uint8"
           }
         ]
+      },
+      {
+        "name": "_proposeCutoff",
+        "type": "uint48",
+        "internalType": "uint48"
       }
     ],
     "stateMutability": "nonpayable"
@@ -5396,6 +5403,19 @@ interface Inbox {
   },
   {
     "type": "function",
+    "name": "proposeCutoff",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint48",
+        "internalType": "uint48"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "prove",
     "inputs": [
       {
@@ -6106,6 +6126,11 @@ interface Inbox {
   {
     "type": "error",
     "name": "ParentBlockHashMismatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ProposalsClosed",
     "inputs": []
   },
   {
@@ -7913,6 +7938,80 @@ error ParentBlockHashMismatch();
             > as alloy_sol_types::SolType>::Token<'a>;
             const SIGNATURE: &'static str = "ParentBlockHashMismatch()";
             const SELECTOR: [u8; 4] = [25u8, 128u8, 112u8, 179u8];
+            #[inline]
+            fn new<'a>(
+                tuple: <Self::Parameters<'a> as alloy_sol_types::SolType>::RustType,
+            ) -> Self {
+                tuple.into()
+            }
+            #[inline]
+            fn tokenize(&self) -> Self::Token<'_> {
+                ()
+            }
+            #[inline]
+            fn abi_decode_raw_validate(data: &[u8]) -> alloy_sol_types::Result<Self> {
+                <Self::Parameters<
+                    '_,
+                > as alloy_sol_types::SolType>::abi_decode_sequence_validate(data)
+                    .map(Self::new)
+            }
+        }
+    };
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[derive(Default, Debug, PartialEq, Eq, Hash)]
+    /**Custom error with signature `ProposalsClosed()` and selector `0xebf52629`.
+```solidity
+error ProposalsClosed();
+```*/
+    #[allow(non_camel_case_types, non_snake_case, clippy::pub_underscore_fields)]
+    #[derive(Clone)]
+    pub struct ProposalsClosed;
+    #[allow(
+        non_camel_case_types,
+        non_snake_case,
+        clippy::pub_underscore_fields,
+        clippy::style
+    )]
+    const _: () = {
+        use alloy::sol_types as alloy_sol_types;
+        #[doc(hidden)]
+        #[allow(dead_code)]
+        type UnderlyingSolTuple<'a> = ();
+        #[doc(hidden)]
+        type UnderlyingRustTuple<'a> = ();
+        #[cfg(test)]
+        #[allow(dead_code, unreachable_patterns)]
+        fn _type_assertion(
+            _t: alloy_sol_types::private::AssertTypeEq<UnderlyingRustTuple>,
+        ) {
+            match _t {
+                alloy_sol_types::private::AssertTypeEq::<
+                    <UnderlyingSolTuple as alloy_sol_types::SolType>::RustType,
+                >(_) => {}
+            }
+        }
+        #[automatically_derived]
+        #[doc(hidden)]
+        impl ::core::convert::From<ProposalsClosed> for UnderlyingRustTuple<'_> {
+            fn from(value: ProposalsClosed) -> Self {
+                ()
+            }
+        }
+        #[automatically_derived]
+        #[doc(hidden)]
+        impl ::core::convert::From<UnderlyingRustTuple<'_>> for ProposalsClosed {
+            fn from(tuple: UnderlyingRustTuple<'_>) -> Self {
+                Self
+            }
+        }
+        #[automatically_derived]
+        impl alloy_sol_types::SolError for ProposalsClosed {
+            type Parameters<'a> = UnderlyingSolTuple<'a>;
+            type Token<'a> = <Self::Parameters<
+                'a,
+            > as alloy_sol_types::SolType>::Token<'a>;
+            const SIGNATURE: &'static str = "ProposalsClosed()";
+            const SELECTOR: [u8; 4] = [235u8, 245u8, 38u8, 41u8];
             #[inline]
             fn new<'a>(
                 tuple: <Self::Parameters<'a> as alloy_sol_types::SolType>::RustType,
@@ -10611,23 +10710,29 @@ event WithdrawalRequested(address indexed account, uint48 withdrawableAt);
     };
     /**Constructor`.
 ```solidity
-constructor(IInbox.Config _config);
+constructor(IInbox.Config _config, uint48 _proposeCutoff);
 ```*/
     #[allow(non_camel_case_types, non_snake_case, clippy::pub_underscore_fields)]
     #[derive(Clone)]
     pub struct constructorCall {
         #[allow(missing_docs)]
         pub _config: <IInbox::Config as alloy::sol_types::SolType>::RustType,
+        #[allow(missing_docs)]
+        pub _proposeCutoff: alloy::sol_types::private::primitives::aliases::U48,
     }
     const _: () = {
         use alloy::sol_types as alloy_sol_types;
         {
             #[doc(hidden)]
             #[allow(dead_code)]
-            type UnderlyingSolTuple<'a> = (IInbox::Config,);
+            type UnderlyingSolTuple<'a> = (
+                IInbox::Config,
+                alloy::sol_types::sol_data::Uint<48>,
+            );
             #[doc(hidden)]
             type UnderlyingRustTuple<'a> = (
                 <IInbox::Config as alloy::sol_types::SolType>::RustType,
+                alloy::sol_types::private::primitives::aliases::U48,
             );
             #[cfg(test)]
             #[allow(dead_code, unreachable_patterns)]
@@ -10644,20 +10749,23 @@ constructor(IInbox.Config _config);
             #[doc(hidden)]
             impl ::core::convert::From<constructorCall> for UnderlyingRustTuple<'_> {
                 fn from(value: constructorCall) -> Self {
-                    (value._config,)
+                    (value._config, value._proposeCutoff)
                 }
             }
             #[automatically_derived]
             #[doc(hidden)]
             impl ::core::convert::From<UnderlyingRustTuple<'_>> for constructorCall {
                 fn from(tuple: UnderlyingRustTuple<'_>) -> Self {
-                    Self { _config: tuple.0 }
+                    Self {
+                        _config: tuple.0,
+                        _proposeCutoff: tuple.1,
+                    }
                 }
             }
         }
         #[automatically_derived]
         impl alloy_sol_types::SolConstructor for constructorCall {
-            type Parameters<'a> = (IInbox::Config,);
+            type Parameters<'a> = (IInbox::Config, alloy::sol_types::sol_data::Uint<48>);
             type Token<'a> = <Self::Parameters<
                 'a,
             > as alloy_sol_types::SolType>::Token<'a>;
@@ -10669,7 +10777,14 @@ constructor(IInbox.Config _config);
             }
             #[inline]
             fn tokenize(&self) -> Self::Token<'_> {
-                (<IInbox::Config as alloy_sol_types::SolType>::tokenize(&self._config),)
+                (
+                    <IInbox::Config as alloy_sol_types::SolType>::tokenize(
+                        &self._config,
+                    ),
+                    <alloy::sol_types::sol_data::Uint<
+                        48,
+                    > as alloy_sol_types::SolType>::tokenize(&self._proposeCutoff),
+                )
             }
         }
     };
@@ -15058,6 +15173,153 @@ function propose(bytes memory _lookahead, bytes memory _data) external;
     };
     #[derive(serde::Serialize, serde::Deserialize)]
     #[derive(Default, Debug, PartialEq, Eq, Hash)]
+    /**Function with signature `proposeCutoff()` and selector `0x74bf4e3e`.
+```solidity
+function proposeCutoff() external view returns (uint48);
+```*/
+    #[allow(non_camel_case_types, non_snake_case, clippy::pub_underscore_fields)]
+    #[derive(Clone)]
+    pub struct proposeCutoffCall;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[derive(Default, Debug, PartialEq, Eq, Hash)]
+    ///Container type for the return parameters of the [`proposeCutoff()`](proposeCutoffCall) function.
+    #[allow(non_camel_case_types, non_snake_case, clippy::pub_underscore_fields)]
+    #[derive(Clone)]
+    pub struct proposeCutoffReturn {
+        #[allow(missing_docs)]
+        pub _0: alloy::sol_types::private::primitives::aliases::U48,
+    }
+    #[allow(
+        non_camel_case_types,
+        non_snake_case,
+        clippy::pub_underscore_fields,
+        clippy::style
+    )]
+    const _: () = {
+        use alloy::sol_types as alloy_sol_types;
+        {
+            #[doc(hidden)]
+            #[allow(dead_code)]
+            type UnderlyingSolTuple<'a> = ();
+            #[doc(hidden)]
+            type UnderlyingRustTuple<'a> = ();
+            #[cfg(test)]
+            #[allow(dead_code, unreachable_patterns)]
+            fn _type_assertion(
+                _t: alloy_sol_types::private::AssertTypeEq<UnderlyingRustTuple>,
+            ) {
+                match _t {
+                    alloy_sol_types::private::AssertTypeEq::<
+                        <UnderlyingSolTuple as alloy_sol_types::SolType>::RustType,
+                    >(_) => {}
+                }
+            }
+            #[automatically_derived]
+            #[doc(hidden)]
+            impl ::core::convert::From<proposeCutoffCall> for UnderlyingRustTuple<'_> {
+                fn from(value: proposeCutoffCall) -> Self {
+                    ()
+                }
+            }
+            #[automatically_derived]
+            #[doc(hidden)]
+            impl ::core::convert::From<UnderlyingRustTuple<'_>> for proposeCutoffCall {
+                fn from(tuple: UnderlyingRustTuple<'_>) -> Self {
+                    Self
+                }
+            }
+        }
+        {
+            #[doc(hidden)]
+            #[allow(dead_code)]
+            type UnderlyingSolTuple<'a> = (alloy::sol_types::sol_data::Uint<48>,);
+            #[doc(hidden)]
+            type UnderlyingRustTuple<'a> = (
+                alloy::sol_types::private::primitives::aliases::U48,
+            );
+            #[cfg(test)]
+            #[allow(dead_code, unreachable_patterns)]
+            fn _type_assertion(
+                _t: alloy_sol_types::private::AssertTypeEq<UnderlyingRustTuple>,
+            ) {
+                match _t {
+                    alloy_sol_types::private::AssertTypeEq::<
+                        <UnderlyingSolTuple as alloy_sol_types::SolType>::RustType,
+                    >(_) => {}
+                }
+            }
+            #[automatically_derived]
+            #[doc(hidden)]
+            impl ::core::convert::From<proposeCutoffReturn> for UnderlyingRustTuple<'_> {
+                fn from(value: proposeCutoffReturn) -> Self {
+                    (value._0,)
+                }
+            }
+            #[automatically_derived]
+            #[doc(hidden)]
+            impl ::core::convert::From<UnderlyingRustTuple<'_>> for proposeCutoffReturn {
+                fn from(tuple: UnderlyingRustTuple<'_>) -> Self {
+                    Self { _0: tuple.0 }
+                }
+            }
+        }
+        #[automatically_derived]
+        impl alloy_sol_types::SolCall for proposeCutoffCall {
+            type Parameters<'a> = ();
+            type Token<'a> = <Self::Parameters<
+                'a,
+            > as alloy_sol_types::SolType>::Token<'a>;
+            type Return = alloy::sol_types::private::primitives::aliases::U48;
+            type ReturnTuple<'a> = (alloy::sol_types::sol_data::Uint<48>,);
+            type ReturnToken<'a> = <Self::ReturnTuple<
+                'a,
+            > as alloy_sol_types::SolType>::Token<'a>;
+            const SIGNATURE: &'static str = "proposeCutoff()";
+            const SELECTOR: [u8; 4] = [116u8, 191u8, 78u8, 62u8];
+            #[inline]
+            fn new<'a>(
+                tuple: <Self::Parameters<'a> as alloy_sol_types::SolType>::RustType,
+            ) -> Self {
+                tuple.into()
+            }
+            #[inline]
+            fn tokenize(&self) -> Self::Token<'_> {
+                ()
+            }
+            #[inline]
+            fn tokenize_returns(ret: &Self::Return) -> Self::ReturnToken<'_> {
+                (
+                    <alloy::sol_types::sol_data::Uint<
+                        48,
+                    > as alloy_sol_types::SolType>::tokenize(ret),
+                )
+            }
+            #[inline]
+            fn abi_decode_returns(data: &[u8]) -> alloy_sol_types::Result<Self::Return> {
+                <Self::ReturnTuple<
+                    '_,
+                > as alloy_sol_types::SolType>::abi_decode_sequence(data)
+                    .map(|r| {
+                        let r: proposeCutoffReturn = r.into();
+                        r._0
+                    })
+            }
+            #[inline]
+            fn abi_decode_returns_validate(
+                data: &[u8],
+            ) -> alloy_sol_types::Result<Self::Return> {
+                <Self::ReturnTuple<
+                    '_,
+                > as alloy_sol_types::SolType>::abi_decode_sequence_validate(data)
+                    .map(|r| {
+                        let r: proposeCutoffReturn = r.into();
+                        r._0
+                    })
+            }
+        }
+    };
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[derive(Default, Debug, PartialEq, Eq, Hash)]
     /**Function with signature `prove(bytes,bytes)` and selector `0xea191743`.
 ```solidity
 function prove(bytes memory _data, bytes memory _proof) external;
@@ -16755,6 +17017,8 @@ function withdraw(address _to, uint64 _amount) external;
         #[allow(missing_docs)]
         propose(proposeCall),
         #[allow(missing_docs)]
+        proposeCutoff(proposeCutoffCall),
+        #[allow(missing_docs)]
         prove(proveCall),
         #[allow(missing_docs)]
         proxiableUUID(proxiableUUIDCall),
@@ -16804,6 +17068,7 @@ function withdraw(address _to, uint64 _amount) external;
             [92u8, 204u8, 23u8, 24u8],
             [106u8, 166u8, 160u8, 26u8],
             [113u8, 80u8, 24u8, 166u8],
+            [116u8, 191u8, 78u8, 62u8],
             [121u8, 186u8, 80u8, 151u8],
             [132u8, 86u8, 203u8, 89u8],
             [138u8, 191u8, 96u8, 119u8],
@@ -16847,6 +17112,7 @@ function withdraw(address _to, uint64 _amount) external;
             ::core::stringify!(getForcedInclusionState),
             ::core::stringify!(getCoreState),
             ::core::stringify!(renounceOwnership),
+            ::core::stringify!(proposeCutoff),
             ::core::stringify!(acceptOwnership),
             ::core::stringify!(pause),
             ::core::stringify!(r#impl),
@@ -16890,6 +17156,7 @@ function withdraw(address _to, uint64 _amount) external;
             <getForcedInclusionStateCall as alloy_sol_types::SolCall>::SIGNATURE,
             <getCoreStateCall as alloy_sol_types::SolCall>::SIGNATURE,
             <renounceOwnershipCall as alloy_sol_types::SolCall>::SIGNATURE,
+            <proposeCutoffCall as alloy_sol_types::SolCall>::SIGNATURE,
             <acceptOwnershipCall as alloy_sol_types::SolCall>::SIGNATURE,
             <pauseCall as alloy_sol_types::SolCall>::SIGNATURE,
             <implCall as alloy_sol_types::SolCall>::SIGNATURE,
@@ -16937,7 +17204,7 @@ function withdraw(address _to, uint64 _amount) external;
     impl alloy_sol_types::SolInterface for InboxCalls {
         const NAME: &'static str = "InboxCalls";
         const MIN_DATA_LENGTH: usize = 0usize;
-        const COUNT: usize = 40usize;
+        const COUNT: usize = 41usize;
         #[inline]
         fn selector(&self) -> [u8; 4] {
             match self {
@@ -17006,6 +17273,9 @@ function withdraw(address _to, uint64 _amount) external;
                     <pendingOwnerCall as alloy_sol_types::SolCall>::SELECTOR
                 }
                 Self::propose(_) => <proposeCall as alloy_sol_types::SolCall>::SELECTOR,
+                Self::proposeCutoff(_) => {
+                    <proposeCutoffCall as alloy_sol_types::SolCall>::SELECTOR
+                }
                 Self::prove(_) => <proveCall as alloy_sol_types::SolCall>::SELECTOR,
                 Self::proxiableUUID(_) => {
                     <proxiableUUIDCall as alloy_sol_types::SolCall>::SELECTOR
@@ -17218,6 +17488,17 @@ function withdraw(address _to, uint64 _amount) external;
                             .map(InboxCalls::renounceOwnership)
                     }
                     renounceOwnership
+                },
+                {
+                    fn proposeCutoff(
+                        data: &[u8],
+                    ) -> alloy_sol_types::Result<InboxCalls> {
+                        <proposeCutoffCall as alloy_sol_types::SolCall>::abi_decode_raw(
+                                data,
+                            )
+                            .map(InboxCalls::proposeCutoff)
+                    }
+                    proposeCutoff
                 },
                 {
                     fn acceptOwnership(
@@ -17620,6 +17901,17 @@ function withdraw(address _to, uint64 _amount) external;
                     renounceOwnership
                 },
                 {
+                    fn proposeCutoff(
+                        data: &[u8],
+                    ) -> alloy_sol_types::Result<InboxCalls> {
+                        <proposeCutoffCall as alloy_sol_types::SolCall>::abi_decode_raw_validate(
+                                data,
+                            )
+                            .map(InboxCalls::proposeCutoff)
+                    }
+                    proposeCutoff
+                },
+                {
                     fn acceptOwnership(
                         data: &[u8],
                     ) -> alloy_sol_types::Result<InboxCalls> {
@@ -17961,6 +18253,11 @@ function withdraw(address _to, uint64 _amount) external;
                 Self::propose(inner) => {
                     <proposeCall as alloy_sol_types::SolCall>::abi_encoded_size(inner)
                 }
+                Self::proposeCutoff(inner) => {
+                    <proposeCutoffCall as alloy_sol_types::SolCall>::abi_encoded_size(
+                        inner,
+                    )
+                }
                 Self::prove(inner) => {
                     <proveCall as alloy_sol_types::SolCall>::abi_encoded_size(inner)
                 }
@@ -18155,6 +18452,12 @@ function withdraw(address _to, uint64 _amount) external;
                 Self::propose(inner) => {
                     <proposeCall as alloy_sol_types::SolCall>::abi_encode_raw(inner, out)
                 }
+                Self::proposeCutoff(inner) => {
+                    <proposeCutoffCall as alloy_sol_types::SolCall>::abi_encode_raw(
+                        inner,
+                        out,
+                    )
+                }
                 Self::prove(inner) => {
                     <proveCall as alloy_sol_types::SolCall>::abi_encode_raw(inner, out)
                 }
@@ -18272,6 +18575,8 @@ function withdraw(address _to, uint64 _amount) external;
         #[allow(missing_docs)]
         ParentBlockHashMismatch(ParentBlockHashMismatch),
         #[allow(missing_docs)]
+        ProposalsClosed(ProposalsClosed),
+        #[allow(missing_docs)]
         ProverNotWhitelisted(ProverNotWhitelisted),
         #[allow(missing_docs)]
         REENTRANT_CALL(REENTRANT_CALL),
@@ -18316,6 +18621,7 @@ function withdraw(address _to, uint64 _amount) external;
             [230u8, 196u8, 36u8, 123u8],
             [233u8, 44u8, 70u8, 159u8],
             [234u8, 171u8, 172u8, 155u8],
+            [235u8, 245u8, 38u8, 41u8],
             [236u8, 115u8, 41u8, 89u8],
             [243u8, 122u8, 139u8, 19u8],
             [247u8, 101u8, 244u8, 94u8],
@@ -18349,6 +18655,7 @@ function withdraw(address _to, uint64 _amount) external;
             ::core::stringify!(InvalidAddress),
             ::core::stringify!(InsufficientBond),
             ::core::stringify!(NotEnoughCapacity),
+            ::core::stringify!(ProposalsClosed),
             ::core::stringify!(ZERO_VALUE),
             ::core::stringify!(IncorrectProposalCount),
             ::core::stringify!(BlobNotFound),
@@ -18382,6 +18689,7 @@ function withdraw(address _to, uint64 _amount) external;
             <InvalidAddress as alloy_sol_types::SolError>::SIGNATURE,
             <InsufficientBond as alloy_sol_types::SolError>::SIGNATURE,
             <NotEnoughCapacity as alloy_sol_types::SolError>::SIGNATURE,
+            <ProposalsClosed as alloy_sol_types::SolError>::SIGNATURE,
             <ZERO_VALUE as alloy_sol_types::SolError>::SIGNATURE,
             <IncorrectProposalCount as alloy_sol_types::SolError>::SIGNATURE,
             <BlobNotFound as alloy_sol_types::SolError>::SIGNATURE,
@@ -18414,7 +18722,7 @@ function withdraw(address _to, uint64 _amount) external;
     impl alloy_sol_types::SolInterface for InboxErrors {
         const NAME: &'static str = "InboxErrors";
         const MIN_DATA_LENGTH: usize = 0usize;
-        const COUNT: usize = 30usize;
+        const COUNT: usize = 31usize;
         #[inline]
         fn selector(&self) -> [u8; 4] {
             match self {
@@ -18487,6 +18795,9 @@ function withdraw(address _to, uint64 _amount) external;
                 }
                 Self::ParentBlockHashMismatch(_) => {
                     <ParentBlockHashMismatch as alloy_sol_types::SolError>::SELECTOR
+                }
+                Self::ProposalsClosed(_) => {
+                    <ProposalsClosed as alloy_sol_types::SolError>::SELECTOR
                 }
                 Self::ProverNotWhitelisted(_) => {
                     <ProverNotWhitelisted as alloy_sol_types::SolError>::SELECTOR
@@ -18780,6 +19091,17 @@ function withdraw(address _to, uint64 _amount) external;
                             .map(InboxErrors::NotEnoughCapacity)
                     }
                     NotEnoughCapacity
+                },
+                {
+                    fn ProposalsClosed(
+                        data: &[u8],
+                    ) -> alloy_sol_types::Result<InboxErrors> {
+                        <ProposalsClosed as alloy_sol_types::SolError>::abi_decode_raw(
+                                data,
+                            )
+                            .map(InboxErrors::ProposalsClosed)
+                    }
+                    ProposalsClosed
                 },
                 {
                     fn ZERO_VALUE(data: &[u8]) -> alloy_sol_types::Result<InboxErrors> {
@@ -19120,6 +19442,17 @@ function withdraw(address _to, uint64 _amount) external;
                     NotEnoughCapacity
                 },
                 {
+                    fn ProposalsClosed(
+                        data: &[u8],
+                    ) -> alloy_sol_types::Result<InboxErrors> {
+                        <ProposalsClosed as alloy_sol_types::SolError>::abi_decode_raw_validate(
+                                data,
+                            )
+                            .map(InboxErrors::ProposalsClosed)
+                    }
+                    ProposalsClosed
+                },
+                {
                     fn ZERO_VALUE(data: &[u8]) -> alloy_sol_types::Result<InboxErrors> {
                         <ZERO_VALUE as alloy_sol_types::SolError>::abi_decode_raw_validate(
                                 data,
@@ -19307,6 +19640,11 @@ function withdraw(address _to, uint64 _amount) external;
                         inner,
                     )
                 }
+                Self::ProposalsClosed(inner) => {
+                    <ProposalsClosed as alloy_sol_types::SolError>::abi_encoded_size(
+                        inner,
+                    )
+                }
                 Self::ProverNotWhitelisted(inner) => {
                     <ProverNotWhitelisted as alloy_sol_types::SolError>::abi_encoded_size(
                         inner,
@@ -19472,6 +19810,12 @@ function withdraw(address _to, uint64 _amount) external;
                 }
                 Self::ParentBlockHashMismatch(inner) => {
                     <ParentBlockHashMismatch as alloy_sol_types::SolError>::abi_encode_raw(
+                        inner,
+                        out,
+                    )
+                }
+                Self::ProposalsClosed(inner) => {
+                    <ProposalsClosed as alloy_sol_types::SolError>::abi_encode_raw(
                         inner,
                         out,
                     )
@@ -20305,6 +20649,12 @@ See the [wrapper's documentation](`InboxInstance`) for more details.*/
             _data: alloy::sol_types::private::Bytes,
         ) -> alloy_contract::SolCallBuilder<&P, proposeCall, N> {
             self.call_builder(&proposeCall { _lookahead, _data })
+        }
+        ///Creates a new call builder for the [`proposeCutoff`] function.
+        pub fn proposeCutoff(
+            &self,
+        ) -> alloy_contract::SolCallBuilder<&P, proposeCutoffCall, N> {
+            self.call_builder(&proposeCutoffCall)
         }
         ///Creates a new call builder for the [`prove`] function.
         pub fn prove(

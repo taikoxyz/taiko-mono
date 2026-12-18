@@ -16,7 +16,6 @@ use anyhow::{Context, Result, ensure};
 use std::process::Command;
 use test_harness::{StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mine_l1_blocks};
 
-sol!(EtnaInboxBootstrap, "../../crates/lander/tests/fixtures/contracts/EtnaInboxBootstrap.json");
 sol!(EtnaInbox, "../../crates/lander/tests/fixtures/contracts/EtnaInbox.json");
 /// Kept apart from EtnaInbox: both ABIs declare `ICheckpointStore`.
 mod signal_service {
@@ -109,16 +108,6 @@ impl ContractFixture {
         let p = &anvil.provider;
         let owner = dev_signer().address();
         let admin = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".parse()?;
-        let bootstrap =
-            deploy(p, owner, include_str!("../fixtures/contracts/EtnaInboxBootstrap.json"), vec![])
-                .await?;
-        let inbox = proxy(
-            p,
-            owner,
-            bootstrap,
-            EtnaInboxBootstrap::initCall { _owner: owner }.abi_encode().into(),
-        )
-        .await?;
         let l1_chain_id: U256 = p.raw_request("eth_chainId".into(), ()).await?;
         let signer_storage = tempfile::Builder::new().prefix("etna-signer-").tempdir_in("/tmp")?;
         let binary = test_harness::signer_binary()?;
@@ -161,14 +150,7 @@ impl ContractFixture {
             }),
             _ => None,
         };
-        let params = ChainParams {
-            inbox,
-            l1_chain_id,
-            unsettled_limit,
-            fee_recipient: Address::repeat_byte(0x77),
-            switch: switch.clone(),
-            ..ChainParams::builtin(L2_CHAIN_ID)?
-        };
+        let builtin = ChainParams::builtin(L2_CHAIN_ID)?;
         let mut generation_keys: Vec<_> = keys.iter().map(|key| key.pubkey()).collect();
         generation_keys.sort();
         let fallback_keys = FallbackKeys::new(generation_keys)?;
@@ -188,24 +170,12 @@ impl ContractFixture {
             vec![],
         )
         .await?;
-        // L1 runs the root-only SignalService, which never reads L1's own beacon roots.
-        let signal_impl = deploy(
-            p,
-            owner,
-            include_str!("../fixtures/contracts/EtnaSignalService.json"),
-            EtnaSignalService::constructorCall {
-                _syncer: inbox,
-                _remote: Address::repeat_byte(0xdd),
-                _pauser: owner,
-                _usesBeaconRoots: false,
-            }
-            .abi_encode(),
-        )
-        .await?;
+        // The SignalService and the Inbox name each other: the SignalService first authorizes the
+        // owner, and its upgrade below authorizes the Inbox proxy.
         let signal = proxy(
             p,
             owner,
-            signal_impl,
+            deploy_signal_service(p, owner, owner).await?,
             EtnaSignalService::initCall { _owner: owner }.abi_encode().into(),
         )
         .await?;
@@ -224,15 +194,34 @@ impl ContractFixture {
                     genesisSetter: if switch.is_some() { GENESIS_SETTER } else { Address::ZERO },
                     proofVerifier: verifier,
                     signalService: signal,
-                    etnaStaking: params.staking,
+                    etnaStaking: builtin.staking,
                     l2ChainId: L2_CHAIN_ID,
                     maxBatchBlocks: 1000,
-                    unsettledLimit: params.unsettled_limit,
+                    unsettledLimit: unsettled_limit,
                 },
             }
             .abi_encode(),
         )
         .await?;
+        let inbox =
+            proxy(p, owner, inbox_impl, EtnaInbox::initCall { _owner: owner }.abi_encode().into())
+                .await?;
+        let signal_impl = deploy_signal_service(p, owner, inbox).await?;
+        transact(
+            p,
+            owner,
+            signal,
+            EtnaSignalService::upgradeToCall { newImplementation: signal_impl }.abi_encode(),
+        )
+        .await?;
+        let params = ChainParams {
+            inbox,
+            l1_chain_id,
+            unsettled_limit,
+            fee_recipient: Address::repeat_byte(0x77),
+            switch: switch.clone(),
+            ..builtin
+        };
         let (start_hash, start_root) = if switch.is_some() {
             (B256::ZERO, B256::ZERO)
         } else {
@@ -250,21 +239,13 @@ impl ContractFixture {
             minTotalStake: U256::MAX,
             maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
         };
-        let initialized = transact(
-            p,
-            owner,
-            inbox,
-            EtnaInbox::upgradeToAndCallCall {
-                _newImplementation: inbox_impl,
-                _data: EtnaInbox::initCall { _params: input }.abi_encode().into(),
-            }
-            .abi_encode(),
-        )
-        .await?;
+        let activated =
+            transact(p, owner, inbox, EtnaInbox::activateCall { _params: input }.abi_encode())
+                .await?;
         let genesis = GenesisRecord {
             config_hash: params.config_hash(),
             genesis_height: 0,
-            l1_0: initialized.block_number.context("owner init block")?,
+            l1_0: activated.block_number.context("activation block")?,
             genesis_hash: start_hash,
             genesis_state_root: start_root,
         };
@@ -413,6 +394,27 @@ pub async fn transact(
         receipt.transaction_hash
     );
     Ok(receipt)
+}
+
+/// L1 runs the root-only SignalService, which never reads L1's own beacon roots.
+async fn deploy_signal_service(
+    provider: &RootProvider,
+    from: Address,
+    syncer: Address,
+) -> Result<Address> {
+    deploy(
+        provider,
+        from,
+        include_str!("../fixtures/contracts/EtnaSignalService.json"),
+        EtnaSignalService::constructorCall {
+            _syncer: syncer,
+            _remote: Address::repeat_byte(0xdd),
+            _pauser: from,
+            _usesBeaconRoots: false,
+        }
+        .abi_encode(),
+    )
+    .await
 }
 
 async fn proxy(

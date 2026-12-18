@@ -7,7 +7,7 @@
 # the committed files.
 set -euo pipefail
 
-PINNED_REVISION=c965168d4613e82776ccbb5d6f2b3240e8a9f6ec
+PINNED_REVISION=5300e28a0cbc1dedcfbea71c824b4063f723f67c
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROTOCOL_CHECKOUT="$(cd "${1:?usage: gen_lander_artifacts.sh <taiko-mono-checkout>}" && pwd)"
@@ -24,7 +24,6 @@ if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
 (cd "$PROTOCOL_CHECKOUT" && pnpm install "${INSTALL_FLAGS[@]}")
 (cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
     contracts/layer1/etna/impl/EtnaInbox.sol \
-    contracts/layer1/etna/impl/EtnaInboxBootstrap.sol \
     contracts/shared/signal/EtnaSignalService.sol test/layer1/etna/EtnaInboxTestBase.sol \
     test/layer1/etna/MockUnzenInbox.sol \
     --build-info)
@@ -56,7 +55,6 @@ def write_fixture(path, data):
 # Name -> (Foundry profile, artifact path under that profile's output).
 artifacts = {
     "EtnaInbox": ("layer1", "EtnaInbox.sol/EtnaInbox.json"),
-    "EtnaInboxBootstrap": ("layer1", "EtnaInboxBootstrap.sol/EtnaInboxBootstrap.json"),
     # The root-only SignalService that L1 runs on an Etna network.
     "EtnaSignalService": ("layer1", "EtnaSignalService.sol/EtnaSignalService.json"),
     "MockLandProofVerifier": ("layer1", "EtnaInboxTestBase.sol/MockLandProofVerifier.json"),
