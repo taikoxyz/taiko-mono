@@ -3,7 +3,6 @@ package preconfblocks
 import (
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
@@ -21,19 +20,12 @@ const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
 type envelopeQueueItem struct {
 	id       uint64
 	envelope *preconf.Envelope
-	// unattachedAt is when signed gossip delivered this envelope while it could not be attached to the
-	// local chain, and zero for envelopes cached for any other reason.
-	unattachedAt time.Time
-	// touched orders items for eviction. It is set when the block is cached and again when gossip records
-	// it as unattached.
-	touched uint64
 }
 
 // envelopeQueue tracks the latest envelopes from the P2P gossip messages.
 type envelopeQueue struct {
 	envelopes   []*envelopeQueueItem
 	totalCached uint64
-	touches     uint64
 	lock        sync.RWMutex
 }
 
@@ -45,61 +37,18 @@ func newEnvelopeQueue() *envelopeQueue {
 	}
 }
 
-// put inserts the envelope at the front of the queue unless the queue already tracks the block, and
-// reports whether the queue changed. A full queue evicts the item touched longest ago. unattachedAt is zero
-// unless signed gossip delivered the envelope. The first such gossip of a tracked block without an
-// unattachedAt replaces the tracked envelope in place, since its payload may have come from a response
-// that only signs the block hash, and touches it so that eviction cannot cut its record short.
-func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt time.Time) bool {
+// put inserts a new envelope item into the queue at the given id.
+func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
-	for _, item := range q.envelopes {
-		if item == nil {
-			break // no more items
-		}
-		if item.id == id && item.envelope.Payload.BlockHash == envelope.Payload.BlockHash {
-			if unattachedAt.IsZero() || !item.unattachedAt.IsZero() {
-				return false
-			}
-			q.touches++
-			item.envelope, item.unattachedAt, item.touched = envelope, unattachedAt, q.touches
-			return true
-		}
+	copy(q.envelopes[1:], q.envelopes)
+	q.envelopes[0] = &envelopeQueueItem{
+		id:       id,
+		envelope: envelope,
 	}
-
-	vacated := len(q.envelopes) - 1 // free unless the queue is full
-	if q.envelopes[vacated] != nil {
-		for i, item := range q.envelopes {
-			if item.touched < q.envelopes[vacated].touched {
-				vacated = i
-			}
-		}
-	}
-	copy(q.envelopes[1:vacated+1], q.envelopes[:vacated])
-	q.touches++
-	q.envelopes[0] = &envelopeQueueItem{id: id, envelope: envelope, unattachedAt: unattachedAt, touched: q.touches}
 	q.totalCached++
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
-	return true
-}
-
-// highestUnattached returns the highest ID among envelopes that arrived unattached after since and carry
-// a payload timestamp above minTimestamp, or zero if there are none.
-func (q *envelopeQueue) highestUnattached(since time.Time, minTimestamp uint64) uint64 {
-	q.lock.RLock()
-	defer q.lock.RUnlock()
-
-	var highest uint64
-	for _, item := range q.envelopes {
-		if item == nil {
-			break // no more items
-		}
-		if item.unattachedAt.After(since) && uint64(item.envelope.Payload.Timestamp) > minTimestamp {
-			highest = max(highest, item.id)
-		}
-	}
-	return highest
 }
 
 // remove deletes the envelope with the given id and hash from the queue, if it is tracked.

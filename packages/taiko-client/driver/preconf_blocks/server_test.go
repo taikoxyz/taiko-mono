@@ -165,7 +165,7 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	require.Equal(t, uint64(22), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
-func TestUnattachedGossipUpgradeKeepsCacheOrder(t *testing.T) {
+func TestLateGossipKeepsCacheOrder(t *testing.T) {
 	newEnvelope := func(id uint64, parentHash common.Hash) *eth.ExecutionPayloadEnvelope {
 		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
 			BlockNumber: eth.Uint64Quantity(id),
@@ -195,10 +195,23 @@ func TestUnattachedGossipUpgradeKeepsCacheOrder(t *testing.T) {
 	server.cacheUnattachedGossip(childB, "peer", time.Now())
 	server.cacheUnattachedGossip(childA, "peer", time.Now())
 
-	// ImportChildBlocksFromCache imports the first of equally long forks, which the upgrade must not change.
+	// ImportChildBlocksFromCache imports the first of equally long forks, which the late copy must not change.
 	children := server.envelopesCache.getChildren(11, parentHash)
 	require.Len(t, children, 1)
 	require.Equal(t, childB.ExecutionPayload.BlockHash, children[0].Payload.BlockHash)
+}
+
+func TestUnattachedGossipForgetsExpiredRecords(t *testing.T) {
+	var records unattachedGossip
+	start := time.Now()
+	for i := range uint64(maxTrackedPayloads) {
+		records.record(&eth.ExecutionPayload{BlockNumber: eth.Uint64Quantity(i), BlockHash: testutils.RandomHash()}, start)
+	}
+
+	// A full store still records new gossip once the earlier records have expired.
+	later := start.Add(unattachedPayloadTTL)
+	records.record(&eth.ExecutionPayload{BlockNumber: 1000, BlockHash: testutils.RandomHash(), Timestamp: 1}, later)
+	require.Equal(t, uint64(1000), records.highest(start, 0))
 }
 
 type stubPreconfBlockChainSyncer struct {
@@ -228,8 +241,8 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 			&preconf.BlockHashMismatchError{BlockID: 2, Expected: common.Hash{2}, Actual: common.Hash{4}},
 		)},
 	}
-	server.envelopesCache.put(2, mismatched, time.Time{})
-	server.envelopesCache.put(3, other, time.Time{})
+	server.envelopesCache.put(2, mismatched)
+	server.envelopesCache.put(3, other)
 
 	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{mismatched, other}, true)
 	var mismatch *preconf.BlockHashMismatchError
@@ -292,7 +305,7 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	syncer := &recordingChainSyncer{mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true}}
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
 	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
-		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope, time.Time{})
+		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
 	}
 	require.Equal(t, []*preconf.Envelope{a2, d3}, server.envelopesCache.getChildren(1, parent.Payload.BlockHash))
 

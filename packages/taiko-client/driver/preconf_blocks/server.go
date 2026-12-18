@@ -109,6 +109,7 @@ type PreconfBlockAPIServer struct {
 	lookaheadMutex sync.Mutex
 	// Cache
 	envelopesCache               *envelopeQueue
+	unattachedGossip             unattachedGossip
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
 	sequencingEndedForEpochCache *lru.Cache[uint64, common.Hash]
 	responseSeenCache            *lru.Cache[common.Hash, time.Time]
@@ -1207,7 +1208,7 @@ func (s *PreconfBlockAPIServer) canShutdownLocked(globalSlot uint64) bool {
 
 // PutPayloadsCache puts the given payload into the payload cache queue, should ONLY be used in testing.
 func (s *PreconfBlockAPIServer) PutPayloadsCache(id uint64, payload *preconf.Envelope) {
-	s.envelopesCache.put(id, payload, time.Time{})
+	s.envelopesCache.put(id, payload)
 }
 
 // GetSequencingEndedForEpoch returns the last block's hash for the given epoch.
@@ -1595,38 +1596,14 @@ func (s *PreconfBlockAPIServer) updateHighestUnsafeL2Payload(blockID uint64) {
 
 // tryPutEnvelopeIntoCache tries to put the given payload into the cache, if it is not already cached.
 func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloadEnvelope, from peer.ID) {
-	s.putEnvelopeIntoCache(msg, from, time.Time{})
-}
-
-// cacheUnattachedGossip caches a signed gossip envelope that cannot be attached to the local chain yet,
-// recording receivedAt unless gossip already delivered the block or the envelope is a replay from the
-// local cache.
-func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
-	msg *eth.ExecutionPayloadEnvelope,
-	from peer.ID,
-	receivedAt time.Time,
-) {
-	if from == "" {
-		receivedAt = time.Time{}
-	}
-	s.putEnvelopeIntoCache(msg, from, receivedAt)
-}
-
-// putEnvelopeIntoCache puts the given payload into the cache, marking it unattached at unattachedAt
-// unless that is zero.
-func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
-	msg *eth.ExecutionPayloadEnvelope,
-	from peer.ID,
-	unattachedAt time.Time,
-) {
 	id := uint64(msg.ExecutionPayload.BlockNumber)
 	h := msg.ExecutionPayload.BlockHash
-	if err := encoding.ValidateShastaExtraData(msg.ExecutionPayload.ExtraData); err != nil {
-		log.Warn("Skipping cache for invalid preconfirmation extra data", "blockID", id, "blockHash", h.Hex(), "error", err)
+	if s.envelopesCache.hasExact(id, h) {
 		return
 	}
 
-	if !s.envelopesCache.put(id, envelopeFromMessage(msg), unattachedAt) {
+	if err := encoding.ValidateShastaExtraData(msg.ExecutionPayload.ExtraData); err != nil {
+		log.Warn("Skipping cache for invalid preconfirmation extra data", "blockID", id, "blockHash", h.Hex(), "error", err)
 		return
 	}
 
@@ -1636,18 +1613,32 @@ func (s *PreconfBlockAPIServer) putEnvelopeIntoCache(
 		"blockID", id,
 		"blockHash", h.Hex(),
 		"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-		"unattached", !unattachedAt.IsZero(),
 	)
+
+	s.envelopesCache.put(id, envelopeFromMessage(msg))
+}
+
+// cacheUnattachedGossip caches a signed gossip envelope that cannot be attached to the local chain yet and
+// records it as received at receivedAt, unless the envelope is a replay from the local cache.
+func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
+	msg *eth.ExecutionPayloadEnvelope,
+	from peer.ID,
+	receivedAt time.Time,
+) {
+	s.tryPutEnvelopeIntoCache(msg, from)
+	if from != "" {
+		s.unattachedGossip.record(msg.ExecutionPayload, receivedAt)
+	}
 }
 
 // highestKnownUnsafeL2PayloadBlockID returns the highest block ID among highestUnsafeL2PayloadBlockID
-// and the cached unattached gossip received within unattachedPayloadTTL of now that is newer than the
-// latest block this node built. Once this node has built on its head, an older peer block that arrives
-// late belongs to a branch the node already replaced.
+// and the unattached gossip received within unattachedPayloadTTL of now that is newer than the latest
+// block this node built. Once this node has built on its head, an older peer block that arrives late
+// belongs to a branch the node already replaced.
 func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
 	return max(
 		s.highestUnsafeL2PayloadBlockID.Load(),
-		s.envelopesCache.highestUnattached(now.Add(-unattachedPayloadTTL), s.latestBuiltBlockTimestamp.Load()),
+		s.unattachedGossip.highest(now.Add(-unattachedPayloadTTL), s.latestBuiltBlockTimestamp.Load()),
 	)
 }
 
@@ -1674,6 +1665,7 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 			"builtHash", mismatch.Actual.Hex(),
 		)
 		s.envelopesCache.remove(mismatch.BlockID, mismatch.Expected)
+		s.unattachedGossip.remove(mismatch.Expected)
 	}
 
 	return headers, err

@@ -2,7 +2,6 @@ package preconfblocks
 
 import (
 	"math/rand"
-	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
@@ -23,7 +22,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheGet() {
 		},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(uint64(payload.Payload.BlockNumber), payload, time.Time{})
+	cache.put(uint64(payload.Payload.BlockNumber), payload)
 	payloadCached := cache.get(uint64(payload.Payload.BlockNumber), payload.Payload.BlockHash)
 	s.Equal(payload, payloadCached)
 	s.True(cache.hasExact(uint64(payload.Payload.BlockNumber), payload.Payload.BlockHash))
@@ -53,7 +52,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheGetLongestChildren() {
 			}
 			payloads[i] = payload
 			parent = payload
-			cache.put(uint64(payload.Payload.BlockNumber), payload, time.Time{})
+			cache.put(uint64(payload.Payload.BlockNumber), payload)
 		}
 		return payloads
 	}
@@ -95,7 +94,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheRemove() {
 				BlockHash:   testutils.RandomHash(),
 			},
 		}
-		cache.put(uint64(envelopes[i].Payload.BlockNumber), envelopes[i], time.Time{})
+		cache.put(uint64(envelopes[i].Payload.BlockNumber), envelopes[i])
 	}
 
 	cache.remove(uint64(envelopes[1].Payload.BlockNumber), envelopes[1].Payload.BlockHash)
