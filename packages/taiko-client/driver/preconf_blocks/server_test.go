@@ -145,6 +145,16 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 
 	server.highestUnsafeL2PayloadBlockID = 19
 	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+
+	// A response caches a block before its gossip arrives, and no signature covers the response's timestamp.
+	block21 := newEnvelope(21, 142)
+	response := *block21.ExecutionPayload
+	response.Timestamp = 0
+	server.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: &response}, "peer")
+	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+
+	server.cacheUnattachedGossip(block21, "peer", at(300))
+	require.Equal(t, uint64(21), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
 type stubPreconfBlockChainSyncer struct {
@@ -510,23 +520,22 @@ func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsB
 	// The other operator kept sequencing while this node restarted, so the peer's block builds on a
 	// parent this node never received.
 	ahead := head.Number.Uint64() + 2
-	unattached := func(id uint64) *eth.ExecutionPayloadEnvelope {
-		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
-			BlockNumber: eth.Uint64Quantity(id),
-			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
-			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
-			Timestamp:   eth.Uint64Quantity(head.Time + id - head.Number.Uint64()),
-			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
-		}}
-	}
+	block := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: eth.Uint64Quantity(ahead),
+		BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
+		ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
+		Timestamp:   eth.Uint64Quantity(head.Time + 2),
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}
 
 	// A response is signed over its block hash only, so its block number proves nothing until executed.
-	quit, err := s.s.TryImportingPayload(context.Background(), nil, unattached(ahead+10), peer.ID("remote"), false)
+	quit, err := s.s.TryImportingPayload(context.Background(), nil, block, peer.ID("remote"), false)
 	s.Nil(err)
 	s.True(quit)
 	s.Equal(head.Number.Uint64(), s.status().HighestUnsafeL2PayloadBlockID)
 
-	quit, err = s.s.TryImportingPayload(context.Background(), nil, unattached(ahead), peer.ID("remote"), true)
+	// The gossip and response topics are consumed independently, so the same block's gossip can come second.
+	quit, err = s.s.TryImportingPayload(context.Background(), nil, block, peer.ID("remote"), true)
 	s.Nil(err)
 	s.True(quit)
 
