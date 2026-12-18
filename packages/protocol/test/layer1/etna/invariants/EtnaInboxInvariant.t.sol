@@ -30,7 +30,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
 
         IEtnaInbox.Config memory config = _defaultConfig();
         config.maxBatchBlocks = BATCH_LIMIT;
-        _upgradeAndInit(_newInboxImpl(config), _defaultInitParams());
+        _upgradeAndActivate(_newInboxImpl(config), _defaultInitParams());
         inbox = EtnaInbox(inboxProxy);
 
         // Rebuilt, not read back.

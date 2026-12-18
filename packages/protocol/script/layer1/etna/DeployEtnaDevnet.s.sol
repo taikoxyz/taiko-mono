@@ -6,7 +6,6 @@ import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import { Script, console2 } from "forge-std/src/Script.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
-import { EtnaInboxBootstrap } from "src/layer1/etna/impl/EtnaInboxBootstrap.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -15,18 +14,17 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// @notice Deploys a new Etna chain from L2 block 0:
 /// 1. `deployInboxProxy()`, then export INBOX_PROXY and SIGNAL_SERVICE.
 /// 2. Build the L2 genesis with `script/layer2/build_etna_genesis.py`.
-/// 3. `deployInbox()`.
+/// 3. `activateInbox()`.
 /// @dev Environment:
-/// - PRIVATE_KEY.
-/// - L1_CHAIN_ID, L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING.
-/// - INBOX_PROXY, SIGNAL_SERVICE: outputs of `deployInboxProxy()`.
-/// - ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS.
-/// - GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
-/// - ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
-/// - ETNA_MIN_TOTAL_STAKE (token base units).
-/// - MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which nothing
-///   on chain checks.
-/// - ETNA_UNSETTLED_LIMIT: U.
+/// - PRIVATE_KEY, L1_CHAIN_ID.
+/// - Step 1: L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING,
+///   ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS and ETNA_UNSETTLED_LIMIT (U).
+/// - Step 3: INBOX_PROXY, an output of step 1.
+/// - Step 3: GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
+/// - Step 3: ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
+/// - Step 3: ETNA_MIN_TOTAL_STAKE (token base units).
+/// - Step 3: MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which
+///   nothing on chain checks.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnet is Script {
@@ -34,8 +32,10 @@ contract DeployEtnaDevnet is Script {
     // External & Public Functions
     // ---------------------------------------------------------------
 
-    /// @notice Deploys the Inbox proxy on its bootstrap and the L1 SignalService.
-    /// @return proxy_ The Inbox proxy, owned by the deployer.
+    /// @notice Deploys the L1 SignalService and the Inbox proxy on `EtnaInbox`, whose `init`
+    /// sets only the owner. As `DeployProtocolOnL1` does, the SignalService first authorizes the
+    /// deployer and is upgraded to authorize the Inbox proxy once it exists.
+    /// @return proxy_ The Inbox proxy, owned by the deployer and not yet activated.
     /// @return signalService_ The L1 SignalService proxy, with the same owner.
     function deployInboxProxy() external returns (address proxy_, address signalService_) {
         uint256 privateKey = _privateKey();
@@ -46,44 +46,46 @@ contract DeployEtnaDevnet is Script {
             remoteSignalService == l2SignalServiceAddress(_envUint64("L2_CHAIN_ID")),
             RemoteSignalServiceMismatch()
         );
+        IEtnaInbox.Config memory config = _inboxConfig();
+        require(config.proofVerifier.code.length != 0, ProofVerifierHasNoCode());
 
         vm.startBroadcast(privateKey);
-        address bootstrap = address(new EtnaInboxBootstrap());
-        proxy_ = address(
-            new ERC1967Proxy(bootstrap, abi.encodeCall(EtnaInboxBootstrap.init, (owner)))
+        signalService_ = address(
+            new ERC1967Proxy(
+                address(new EtnaSignalService(owner, remoteSignalService, address(0), false)),
+                abi.encodeCall(SignalService.init, (owner))
+            )
         );
-        address signalImpl =
-            address(new EtnaSignalService(proxy_, remoteSignalService, address(0), false));
-        signalService_ =
-            address(new ERC1967Proxy(signalImpl, abi.encodeCall(SignalService.init, (owner))));
+        config.signalService = signalService_;
+        address inboxImpl = address(new EtnaInbox(config));
+        proxy_ = address(new ERC1967Proxy(inboxImpl, abi.encodeCall(EtnaInbox.init, (owner))));
+        EssentialContract(signalService_)
+            .upgradeTo(
+                address(new EtnaSignalService(proxy_, remoteSignalService, address(0), false))
+            );
         vm.stopBroadcast();
 
-        console2.log("EtnaInbox proxy (bootstrap):", proxy_);
-        console2.log("  bootstrap implementation:", bootstrap);
+        console2.log("EtnaInbox proxy:", proxy_);
+        console2.log("  implementation:", inboxImpl);
         console2.log("  owner:", owner);
         console2.log("SignalService proxy:", signalService_);
         console2.log("  owner:", owner);
         console2.log("Export INBOX_PROXY and SIGNAL_SERVICE, then build the L2 genesis.");
     }
 
-    /// @notice Deploys `EtnaInbox`, then upgrades and initializes the proxy.
-    /// @return inboxImpl_ The `EtnaInbox` implementation.
-    function deployInbox() external returns (address inboxImpl_) {
+    /// @notice Activates the Inbox proxy with the L2 genesis, as its owner.
+    function activateInbox() external {
         uint256 privateKey = _privateKey();
         address proxy = vm.envAddress("INBOX_PROXY");
-        IEtnaInbox.Config memory config = _inboxConfig();
-        require(config.signalService.code.length != 0, SignalServiceHasNoCode());
-        require(config.proofVerifier.code.length != 0, ProofVerifierHasNoCode());
         require(vm.envUint("L1_CHAIN_ID") == block.chainid, L1ChainIdMismatch());
+        IEtnaInbox.InitParams memory params = _initParams();
 
         vm.startBroadcast(privateKey);
-        inboxImpl_ = address(new EtnaInbox(config));
-        EssentialContract(proxy).upgradeToAndCall(inboxImpl_, _initCall());
+        IEtnaInbox(proxy).activate(params);
         vm.stopBroadcast();
 
-        console2.log("EtnaInbox implementation:", inboxImpl_);
         console2.log("EtnaInbox proxy:", proxy);
-        console2.log("  upgraded and initialized by its owner, the deployer");
+        console2.log("  activated by its owner, the deployer");
     }
 
     /// @notice Returns the genesis generator's L2 SignalService proxy address for a chain.
@@ -116,14 +118,14 @@ contract DeployEtnaDevnet is Script {
 
     /// @dev Reads the Inbox configuration. ETNA_STAKING must be the genesis predeploy for
     /// L2_CHAIN_ID.
-    /// @return The Inbox configuration.
+    /// @return The Inbox configuration, with no SignalService yet.
     function _inboxConfig() internal view returns (IEtnaInbox.Config memory) {
         address etnaStaking = vm.envAddress("ETNA_STAKING");
         uint64 l2ChainId = _envUint64("L2_CHAIN_ID");
         require(etnaStaking == l2EtnaStakingAddress(l2ChainId), EtnaStakingMismatch());
         return IEtnaInbox.Config({
             proofVerifier: vm.envAddress("ETNA_PROOF_VERIFIER"),
-            signalService: vm.envAddress("SIGNAL_SERVICE"),
+            signalService: address(0),
             etnaStaking: etnaStaking,
             l2ChainId: l2ChainId,
             maxBatchBlocks: _envUint64("MAX_BATCH_BLOCKS"),
@@ -134,17 +136,16 @@ contract DeployEtnaDevnet is Script {
         });
     }
 
-    /// @dev Encodes `init` over the genesis environment.
-    /// @return The `init` calldata.
-    function _initCall() internal view returns (bytes memory) {
-        IEtnaInbox.InitParams memory params = IEtnaInbox.InitParams({
+    /// @dev Reads the `activate` inputs from the genesis environment.
+    /// @return The `activate` inputs.
+    function _initParams() internal view returns (IEtnaInbox.InitParams memory) {
+        return IEtnaInbox.InitParams({
             genesisBlockHash: vm.envBytes32("GENESIS_BLOCK_HASH"),
             genesisStateRoot: vm.envBytes32("GENESIS_STATE_ROOT"),
             fallbackKeys: _fallbackKeys(),
             minTotalStake: vm.envUint("ETNA_MIN_TOTAL_STAKE"),
             maxAnchorAge: vm.envUint("MAX_ANCHOR_AGE")
         });
-        return abi.encodeCall(EtnaInbox.init, (params));
     }
 
     /// @dev Reads ETNA_FALLBACK_KEYS.
@@ -204,6 +205,5 @@ contract DeployEtnaDevnet is Script {
     error RemoteSignalServiceMismatch();
     error EtnaStakingMismatch();
     error ProofVerifierHasNoCode();
-    error SignalServiceHasNoCode();
     error InvalidFallbackKeyLength();
 }

@@ -459,10 +459,9 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         signalService.getCheckpoint(6);
     }
 
-    /// @dev c = 0 forces p = 0, and landings[0] is unwritten before `init`.
+    /// @dev c = 0 forces p = 0, and landings[0] is unwritten before `activate`.
     function test_land_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
-        _inbox().upgradeTo(address(inboxImpl));
         assertFalse(_inbox().isInitialized(), "not initialized");
 
         vm.blobhashes(blobHashes);

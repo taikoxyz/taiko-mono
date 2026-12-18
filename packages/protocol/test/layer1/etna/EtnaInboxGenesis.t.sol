@@ -5,7 +5,6 @@ import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
-import { EtnaInboxBootstrap } from "src/layer1/etna/impl/EtnaInboxBootstrap.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -71,7 +70,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _newInboxImpl(cfg);
     }
 
-    function test_init_rejectsMaxBatchBlocks0() external {
+    function test_activate_rejectsMaxBatchBlocks0() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = 0;
         vm.expectRevert(IEtnaInbox.InvalidMaxBatchBlocks.selector);
@@ -83,7 +82,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
     /// @dev The cap is the largest batch whose landing fits one transaction
     /// (`EtnaInboxLandTest.test_land_AtTheBatchCapFitsOneTransaction`).
-    function test_init_rejectsMaxBatchBlocksAboveCap() external {
+    function test_activate_rejectsMaxBatchBlocksAboveCap() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = MAX_BATCH_BLOCKS_CAP + 1;
         vm.expectRevert(IEtnaInbox.InvalidMaxBatchBlocks.selector);
@@ -98,35 +97,37 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     }
 
     // ---------------------------------------------------------------
-    // bootstrap
+    // init
     // ---------------------------------------------------------------
 
-    function test_bootstrap_SetsOwnerAndReportsUninitialized() external view {
+    function test_init_SetsOnlyTheOwner() external view {
         assertEq(EssentialContract(inboxProxy).owner(), address(this), "owner");
+        assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "runs EtnaInbox");
+        assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "not activated");
         assertEq(
             uint256(vm.load(inboxProxy, bytes32(INITIALIZATION_STATUS_SLOT))),
             0,
             "slot 258 stays zero"
         );
+        assertEq(uint8(_load(0)), 1, "initializer version");
     }
 
-    function test_bootstrap_RevertWhen_InitializedTwice() external {
+    function test_init_RevertWhen_CalledTwice() external {
         vm.expectRevert("Initializable: contract is already initialized");
-        EtnaInboxBootstrap(inboxProxy).init(Alice);
+        EtnaInbox(inboxProxy).init(Alice);
         assertEq(EssentialContract(inboxProxy).owner(), address(this), "owner unchanged");
     }
 
-    function test_bootstrap_ImplementationCannotBeInitialized() external {
-        EtnaInboxBootstrap impl = new EtnaInboxBootstrap();
+    function test_init_RevertWhen_ImplementationIsCalledDirectly() external {
         vm.expectRevert("Initializable: contract is already initialized");
-        impl.init(address(this));
+        inboxImpl.init(address(this));
     }
 
     // ---------------------------------------------------------------
-    // init
+    // activate
     // ---------------------------------------------------------------
 
-    function test_init_WritesAppendixBInitialValues() external {
+    function test_activate_WritesAppendixBInitialValues() external {
         uint256 l1Block = block.number;
         IEtnaInbox.FallbackKey[] memory keys = _defaultInitParams().fallbackKeys;
         bytes32 keysHash = keccak256(abi.encode(bytes32("ETNA_FALLBACK_KEYS_V1"), keys));
@@ -137,7 +138,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         emit IEtnaInbox.MinTotalStakeUpdated(_defaultInitParams().minTotalStake);
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.StartWritten(0, GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT);
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
 
         assertEq(_load(INITIALIZATION_STATUS_SLOT), 3, "258");
         assertEq(_load(RECOVERY_GENERATION_SLOT), 0, "268");
@@ -162,7 +163,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
             if (slot == MAX_ANCHOR_AGE_SLOT) continue;
             assertEq(_load(slot), 0, string.concat("slot ", vm.toString(slot)));
         }
-        // `reinitializer(2)`: the bootstrap's `initializer` left version 1.
+        // `reinitializer(2)`: `init`'s `initializer` left version 1.
         assertEq(uint8(_load(0)), 2, "initializer version");
 
         IEtnaInbox inbox = IEtnaInbox(inboxProxy);
@@ -207,30 +208,29 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(checkpoint.stateRoot, GENESIS_STATE_ROOT, "checkpoint state root");
     }
 
-    function test_init_RevertWhen_CallerIsNotOwner() external {
+    function test_activate_RevertWhen_CallerIsNotOwner() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
 
         vm.prank(Bob);
         vm.expectRevert("Ownable: caller is not the owner");
         EssentialContract(inboxProxy)
-            .upgradeToAndCall(address(inboxImpl), abi.encodeCall(EtnaInbox.init, (params)));
+            .upgradeToAndCall(address(inboxImpl), abi.encodeCall(EtnaInbox.activate, (params)));
 
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         vm.prank(Bob);
         vm.expectRevert("Ownable: caller is not the owner");
-        IEtnaInbox(inboxProxy).init(params);
+        IEtnaInbox(inboxProxy).activate(params);
         assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "not initialized by Bob");
 
-        // A proxy deployed straight onto `EtnaInbox` has no owner, so nobody can initialize it.
+        // A proxy that skips `init` has no owner, so nobody can activate it.
         vm.expectRevert("Ownable: caller is not the owner");
-        new ERC1967Proxy(address(inboxImpl), abi.encodeCall(EtnaInbox.init, (params)));
+        new ERC1967Proxy(address(inboxImpl), abi.encodeCall(EtnaInbox.activate, (params)));
 
-        IEtnaInbox(inboxProxy).init(params);
+        IEtnaInbox(inboxProxy).activate(params);
         assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "initialized by the owner");
     }
 
     function test_inbox_rejectsEther() external {
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
         IEtnaInbox.LandInput memory input;
         _assertRejectsEther(abi.encodeCall(IEtnaInbox.land, (input, new bytes32[](0), "")), "land");
         _assertRejectsEther(
@@ -253,26 +253,26 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(EssentialContract(inboxProxy).impl(), address(newImpl), "upgraded");
     }
 
-    function test_init_RevertWhen_ImplementationIsCalledDirectly() external {
+    function test_activate_RevertWhen_ImplementationIsCalledDirectly() external {
         vm.expectRevert("Initializable: contract is already initialized");
-        inboxImpl.init(_defaultInitParams());
+        inboxImpl.activate(_defaultInitParams());
     }
 
-    function test_init_RevertWhen_CalledTwice() external {
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+    function test_activate_RevertWhen_CalledTwice() external {
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
 
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.genesisBlockHash = keccak256("another genesis");
         vm.expectRevert("Initializable: contract is already initialized");
-        IEtnaInbox(inboxProxy).init(params);
+        IEtnaInbox(inboxProxy).activate(params);
         EtnaInbox newImpl = _newInboxImpl(_defaultConfig());
         vm.expectRevert("Initializable: contract is already initialized");
-        _upgradeAndInit(newImpl, params);
+        _upgradeAndActivate(newImpl, params);
 
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "genesis kept");
     }
 
-    function test_init_RevertWhen_MaxAnchorAgeOutOfRange() external {
+    function test_activate_RevertWhen_MaxAnchorAgeOutOfRange() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.maxAnchorAge = 1151;
         _assertInitRejects(params, IEtnaInbox.InvalidMaxAnchorAge.selector);
@@ -284,7 +284,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _assertInitAccepts(params);
     }
 
-    function test_init_RevertWhen_GenesisHashOrStateRootZero() external {
+    function test_activate_RevertWhen_GenesisHashOrStateRootZero() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.genesisBlockHash = 0;
         _assertInitRejects(params, IEtnaInbox.InvalidGenesis.selector);
@@ -294,34 +294,34 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _assertInitRejects(params, IEtnaInbox.InvalidGenesis.selector);
     }
 
-    function test_init_RevertWhen_L1BlockOverflows48Bits() external {
+    function test_activate_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
         _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
         assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "no partial write");
 
         vm.roll(_TWO_POW_48 - 1);
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
         assertEq(_load(GENESIS_PACKED_SLOT) >> 48, _TWO_POW_48 - 1, "L1_0");
         assertEq(_generationRecord(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)");
     }
 
-    function test_init_RevertWhen_TimestampOverflows48Bits() external {
+    function test_activate_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
         _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
         assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "no partial write");
 
         vm.warp(_TWO_POW_48 - 1);
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
         assertEq(_generationRecord(0).l1Timestamp, _TWO_POW_48 - 1, "generations(0)");
     }
 
-    function test_init_RollsBackIfSignalCheckpointCannotBeSaved() external {
+    function test_activate_RollsBackIfSignalCheckpointCannotBeSaved() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.signalService = address(_deploySignalService(Bob));
         EssentialContract(inboxProxy).upgradeTo(address(_newInboxImpl(cfg)));
 
         vm.expectRevert(SignalService.SS_UNAUTHORIZED.selector);
-        IEtnaInbox(inboxProxy).init(_defaultInitParams());
+        IEtnaInbox(inboxProxy).activate(_defaultInitParams());
 
         assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "isInitialized");
         assertEq(_load(INITIALIZATION_STATUS_SLOT), 0, "258");
@@ -335,22 +335,19 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(_generationRecord(0).l1BlockNumber, 0, "generations(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");
 
-        _upgradeAndInit(inboxImpl, _defaultInitParams());
+        _upgradeAndActivate(inboxImpl, _defaultInitParams());
         assertTrue(IEtnaInbox(inboxProxy).isInitialized(), "initialized after the fix");
     }
 
-    function test_init_RevertWhen_EtherSent() external {
-        address bootstrap = EssentialContract(inboxProxy).impl();
-        bytes memory initCall = abi.encodeCall(EtnaInbox.init, (_defaultInitParams()));
+    function test_activate_RevertWhen_EtherSent() external {
+        bytes memory activateCall = abi.encodeCall(EtnaInbox.activate, (_defaultInitParams()));
         vm.deal(address(this), 2);
 
-        vm.expectRevert("Address: low-level delegate call failed");
-        EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(inboxImpl), initCall);
-        assertEq(EssentialContract(inboxProxy).impl(), bootstrap, "still on the bootstrap");
+        vm.expectRevert(IEtnaInbox.EtherNotAccepted.selector);
+        EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(inboxImpl), activateCall);
 
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
-        (bool ok,) = inboxProxy.call{ value: 1 }(initCall);
-        assertFalse(ok, "payable init");
+        (bool ok,) = inboxProxy.call{ value: 1 }(activateCall);
+        assertFalse(ok, "payable activate");
         assertFalse(IEtnaInbox(inboxProxy).isInitialized(), "not initialized");
         assertEq(inboxProxy.balance, 0, "no ETH kept");
     }
@@ -366,13 +363,13 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         private
     {
         vm.expectRevert(_selector);
-        _upgradeAndInit(inboxImpl, _params);
+        _upgradeAndActivate(inboxImpl, _params);
     }
 
     /// @dev Initializes, checks the stored parameters, then restores the uninitialized state.
     function _assertInitAccepts(IEtnaInbox.InitParams memory _params) private {
         uint256 fresh = vm.snapshotState();
-        _upgradeAndInit(inboxImpl, _params);
+        _upgradeAndActivate(inboxImpl, _params);
         IEtnaInbox inbox = IEtnaInbox(inboxProxy);
         assertTrue(inbox.isInitialized(), "initialized");
         assertEq(inbox.configHash(), _DEFAULT_CONFIG_HASH, "config hash");

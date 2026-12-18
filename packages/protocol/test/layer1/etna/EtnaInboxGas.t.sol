@@ -163,8 +163,8 @@ contract EtnaInboxFallbackRecoveryGasTest is EtnaFallbackRecoveryGasBase {
 }
 
 /// @title EtnaInboxInit128KeysGasTest
-/// @notice The upgrade from the bootstrap implementation that calls `init` with 128 keys, sent
-/// alone through the DAO. The switch proposal carrying it with other actions is not measured.
+/// @notice The upgrade that calls `activate` with 128 keys, sent alone through the DAO. The switch
+/// proposal carrying it with other actions is not measured.
 contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
     bytes internal initData;
     bytes32 internal keysHash;
@@ -176,7 +176,7 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
         keysHash = _fallbackKeysHash(params.fallbackKeys);
         initData = abi.encodeCall(
             EtnaInbox.upgradeToAndCall,
-            (address(inboxImpl), abi.encodeCall(EtnaInbox.init, (params)))
+            (address(inboxImpl), abi.encodeCall(EtnaInbox.activate, (params)))
         );
     }
 

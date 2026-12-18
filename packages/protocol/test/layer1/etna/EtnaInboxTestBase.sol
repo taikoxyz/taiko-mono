@@ -4,7 +4,6 @@ pragma solidity ^0.8.26;
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
-import { EtnaInboxBootstrap } from "src/layer1/etna/impl/EtnaInboxBootstrap.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
@@ -119,7 +118,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
         _deployFreshInbox(_initializeOnSetUp());
     }
 
-    /// @dev If false, the proxy stays on its bootstrap implementation.
+    /// @dev If false, the proxy runs `EtnaInbox` with only its owner set.
     function _initializeOnSetUp() internal pure virtual returns (bool) {
         return true;
     }
@@ -128,7 +127,9 @@ abstract contract EtnaInboxTestBase is CommonTest {
         _deployFreshInbox(_defaultConfig(), _defaultInitParams(), _initialize);
     }
 
-    /// @dev `_config.signalService` is overwritten with this deployment's SignalService.
+    /// @dev Deploys in the order of `DeployEtnaDevnet`: the SignalService authorizes this test
+    /// until the Inbox proxy exists. `_config.signalService` is overwritten with this deployment's
+    /// SignalService.
     function _deployFreshInbox(
         IEtnaInbox.Config memory _config,
         IEtnaInbox.InitParams memory _params,
@@ -136,31 +137,27 @@ abstract contract EtnaInboxTestBase is CommonTest {
     )
         internal
     {
-        inboxProxy = _deployInboxProxy();
-        signalService = _deploySignalService(inboxProxy);
-
+        signalService = _deploySignalService(address(this));
         _config.signalService = address(signalService);
         inboxImpl = _newInboxImpl(_config);
-        if (_initialize) _upgradeAndInit(inboxImpl, _params);
+        inboxProxy = address(
+            new ERC1967Proxy(address(inboxImpl), abi.encodeCall(EtnaInbox.init, (address(this))))
+        );
+        EssentialContract(address(signalService))
+            .upgradeTo(
+                address(new EtnaSignalService(inboxProxy, REMOTE_SIGNAL_SERVICE, address(0), false))
+            );
+        if (_initialize) _upgradeAndActivate(inboxImpl, _params);
     }
 
-    function _upgradeAndInit(
+    function _upgradeAndActivate(
         EtnaInbox _impl,
         IEtnaInbox.InitParams memory _params
     )
         internal
     {
         EssentialContract(inboxProxy)
-            .upgradeToAndCall(address(_impl), abi.encodeCall(EtnaInbox.init, (_params)));
-    }
-
-    function _deployInboxProxy() internal returns (address) {
-        return address(
-            new ERC1967Proxy(
-                address(new EtnaInboxBootstrap()),
-                abi.encodeCall(EtnaInboxBootstrap.init, (address(this)))
-            )
-        );
+            .upgradeToAndCall(address(_impl), abi.encodeCall(EtnaInbox.activate, (_params)));
     }
 
     function _deploySignalService(address _inbox) internal returns (EtnaSignalService) {

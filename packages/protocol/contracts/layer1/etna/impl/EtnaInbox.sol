@@ -225,8 +225,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // External Functions
     // ---------------------------------------------------------------
 
+    /// @notice Initializes the owner of the Inbox; `activate` initializes the rest.
+    /// @param _owner The owner of this contract.
+    function init(address _owner) external initializer {
+        __Essential_init(_owner);
+    }
+
     /// @inheritdoc IEtnaInbox
-    function init(InitParams calldata _params) external reinitializer(2) onlyOwner {
+    function activate(InitParams calldata _params) external reinitializer(2) onlyOwner {
         _validateInitParams(_params);
         _checkFallbackKeys(_params.fallbackKeys);
 

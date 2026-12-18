@@ -211,7 +211,6 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
     function test_recover_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
-        _inbox().upgradeTo(address(inboxImpl));
         assertFalse(_inbox().isInitialized(), "not initialized");
 
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);

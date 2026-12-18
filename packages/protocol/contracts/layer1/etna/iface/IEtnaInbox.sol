@@ -36,7 +36,7 @@ interface IEtnaInbox {
         bytes32 ckX;
     }
 
-    /// @notice The inputs of `init`.
+    /// @notice The inputs of `activate`.
     struct InitParams {
         /// @notice Non-zero on a new network; zero on a switching network.
         bytes32 genesisBlockHash;
@@ -119,18 +119,18 @@ interface IEtnaInbox {
     // Events
     // ---------------------------------------------------------------
 
-    /// @notice Emitted once, by the start write (`init` or `setEtnaGenesis`).
+    /// @notice Emitted once, by the start write (`activate` or `setEtnaGenesis`).
     /// @param height The Etna start S.
     /// @param blockHash The EL block hash of S.
     /// @param stateRoot The state root of S.
     event StartWritten(uint256 height, bytes32 blockHash, bytes32 stateRoot);
 
-    /// @notice Emitted by `setFallbackKeys` and by `init`.
+    /// @notice Emitted by `setFallbackKeys` and by `activate`.
     /// @param fallbackKeysHash The new fallback key hash (slot 278).
     /// @param keys The stored list.
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
-    /// @notice Emitted by `setMinTotalStake` and by `init`.
+    /// @notice Emitted by `setMinTotalStake` and by `activate`.
     /// @param value The new `minTotalStake`.
     event MinTotalStakeUpdated(uint256 value);
 
@@ -175,11 +175,12 @@ interface IEtnaInbox {
     // External Functions
     // ---------------------------------------------------------------
 
-    /// @notice Initializes the Inbox.
-    /// @dev Only the owner, by upgrading from the bootstrap implementation. On a new network it
-    /// also performs the start write with S = 0; on a switching network `setEtnaGenesis` does.
+    /// @notice Initializes the Inbox: writes the config hash, `maxAnchorAge`, the fallback key set
+    /// and `minTotalStake`.
+    /// @dev Only the owner, once. On a new network it also performs the start write with S = 0; on
+    /// a switching network `setEtnaGenesis` does.
     /// @param _params The initialization inputs.
-    function init(InitParams calldata _params) external;
+    function activate(InitParams calldata _params) external;
 
     /// @notice Writes the Etna start S on a switching network.
     /// @dev Only `genesisSetter()`. L1 does not check S against the Unzen finalized tip; nodes and
@@ -254,7 +255,7 @@ interface IEtnaInbox {
     /// @return nonce_ Slot 292, initially zero.
     function recoveryNonce() external view returns (uint256 nonce_);
 
-    /// @notice Returns whether `init` has run.
+    /// @notice Returns whether `activate` has run.
     /// @return Whether the Inbox is initialized.
     function isInitialized() external view returns (bool);
 

@@ -25,7 +25,7 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
         EtnaInboxTestBase.setUp();
         unzen = new MockUnzenInbox();
         inboxImpl = _newInboxImpl(_switchConfig());
-        _upgradeAndInit(inboxImpl, _switchInitParams());
+        _upgradeAndActivate(inboxImpl, _switchInitParams());
         vm.roll(LEAN_REFERENCE_BLOCK + 1);
         _setReference(LEAN_REFERENCE_BLOCK, LEAN_REFERENCE_HASH);
         _setBlobCount(2);

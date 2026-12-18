@@ -25,7 +25,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
 
     function setUp() public virtual override {
         super.setUp();
-        _upgradeAndInit(inboxImpl, _leanInitParams());
+        _upgradeAndActivate(inboxImpl, _leanInitParams());
         vm.roll(LEAN_REFERENCE_BLOCK + 1);
         _setReference(LEAN_REFERENCE_BLOCK, LEAN_REFERENCE_HASH);
         _setBlobCount(2);

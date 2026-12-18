@@ -31,7 +31,6 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
 
     function test_setters_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         IEtnaInbox.FallbackKey[] memory keys = _list(2);
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);
         _inbox().setFallbackKeys(keys);

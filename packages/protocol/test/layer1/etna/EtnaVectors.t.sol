@@ -26,7 +26,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
     function setUp() public override {
         super.setUp();
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         inbox = IEtnaInbox(inboxProxy);
     }
 
@@ -111,7 +110,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
         _storeInbox(j, "genesis_packed", bytes32(0));
         vm.roll(_uint(j, _at(".packed_words.inbox_272", 0), "l1_block"));
-        inbox.init(_defaultInitParams());
+        inbox.activate(_defaultInitParams());
         assertEq(
             vm.load(inboxProxy, bytes32(GENESIS_PACKED_SLOT)),
             bytes32(block.number << 48),
@@ -214,7 +213,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
         _assertZero(reserved, "before init");
 
-        inbox.init(_defaultInitParams());
+        inbox.activate(_defaultInitParams());
         _assertZero(reserved, "after init");
     }
 
@@ -286,7 +285,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.minTotalStake = type(uint256).max;
         vm.recordLogs();
-        inbox.init(params);
+        inbox.activate(params);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32 expected = _bytes32(j, ".config.", "hash");
@@ -447,7 +446,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(
             LibEtnaVectors.tagAt(j, ".fallback_keys.tag"), FALLBACK_KEYS_TAG, "fallback key tag"
         );
-        inbox.init(_defaultInitParams());
+        inbox.activate(_defaultInitParams());
         string memory list = ".fallback_keys.accepted";
         uint256 n = LibEtnaVectors.lengthAt(j, list);
         assertEq(n, 4, "accepted lists");
@@ -519,13 +518,13 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             IEtnaInbox.InitParams memory params = _defaultInitParams();
             params.fallbackKeys = lists[i];
             vm.expectRevert(errors[i]);
-            inbox.init(params);
+            inbox.activate(params);
         }
         assertEq(counts[0], 2, "count");
         assertEq(counts[1], 3, "order");
         assertEq(counts[2], 3, "key");
 
-        inbox.init(_defaultInitParams());
+        inbox.activate(_defaultInitParams());
         for (uint256 i; i < n; ++i) {
             vm.expectRevert(errors[i]);
             inbox.setFallbackKeys(lists[i]);

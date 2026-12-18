@@ -4,9 +4,13 @@ These contracts implement the [Etna specification][spec].
 
 ## Choices the spec leaves open
 
-- The Inbox proxy starts on `EtnaInboxBootstrap`, so its address exists before the `EtnaStaking`
-  that fixes it. The owner then calls `upgradeToAndCall(EtnaInbox, init(...))`, and `init` also
-  requires the owner. Slot 258 then reads 3.
+- The Inbox proxy is deployed on `EtnaInbox` with `init(owner)`, as the Unzen Inbox is, so its
+  address exists before the `EtnaStaking` that fixes it. `init` sets only the owner. Inbox
+  initialization is `activate`, which only the owner can call; slot 258 then reads 3. Until then,
+  besides `activate` and the owner's upgrade, ownership and pause calls, only the checkpoint
+  forwarder, which accepts only the Unzen Inbox, can change state. A switching network's proxy
+  exists before `ETNA_FORK_TIME` is set, so the scheduling proposal calls
+  `upgradeToAndCall(EtnaInbox, activate(...))` with the implementation that holds it.
 - The stored fallback key list is a dynamic array at slot 275, which the fixed layout leaves
   unused, two words per key from keccak256(275). No anchor witness proves it, and clients do not
   read it as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and
@@ -16,7 +20,7 @@ These contracts implement the [Etna specification][spec].
 - `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
 - `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
-- U and the `EtnaStaking` address are Inbox immutables with views, so `init` computes the config
+- U and the `EtnaStaking` address are Inbox immutables with views, so `activate` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
@@ -50,21 +54,23 @@ The default mainnet and devnet deployments pass zero to keep proposals open.
 
 ### New network
 
-`script/layer1/etna/DeployEtnaDevnet.s.sol` deploys a new network in the owner-initialized order: the
-Inbox proxy on its bootstrap with the L1 `EtnaSignalService` (`usesBeaconRoots` false), then the L2
-genesis with `EtnaStaking` fixing that proxy, then the owner's `upgradeToAndCall` with `init`. The
+`script/layer1/etna/DeployEtnaDevnet.s.sol` deploys a new network in the owner-activated order: the
+L1 `EtnaSignalService` (`usesBeaconRoots` false) and the Inbox proxy on `EtnaInbox`, then the L2
+genesis with `EtnaStaking` fixing that proxy, then the owner's `activate`. As in
+`DeployProtocolOnL1`, the SignalService authorizes the deployer until the Inbox proxy exists. The
 Inbox has zero `unzenInbox`, `etnaForkTime` and `genesisSetter`; its NatSpec lists every
 environment variable. Run from `packages/protocol`:
 
 ```bash
 export FOUNDRY_PROFILE=layer1 S=script/layer1/etna/DeployEtnaDevnet.s.sol:DeployEtnaDevnet
 # REMOTE_SIGNAL_SERVICE is the L2 SignalService predeploy, which must be the generator's address
-# for L2_CHAIN_ID; L1_CHAIN_ID must be this L1. Export INBOX_PROXY and SIGNAL_SERVICE.
+# for L2_CHAIN_ID; L1_CHAIN_ID must be this L1. ETNA_STAKING is the generator's EtnaStaking proxy
+# for L2_CHAIN_ID and ETNA_UNSETTLED_LIMIT the U the genesis will use. Export INBOX_PROXY and
+# SIGNAL_SERVICE.
 forge script $S --sig 'deployInboxProxy()' --rpc-url "$L1_RPC" --broadcast
-# Build the L2 genesis (below) and compute block 0's hash and state root with the EL. Export
-# ETNA_STAKING, the generator's EtnaStaking proxy for L2_CHAIN_ID, the fallback keys and
-# minTotalStake, and ETNA_UNSETTLED_LIMIT, the U the genesis used.
-forge script $S --sig 'deployInbox()' --rpc-url "$L1_RPC" --broadcast
+# Build the L2 genesis (below) and compute block 0's hash and state root with the EL. Export them,
+# the fallback keys and minTotalStake.
+forge script $S --sig 'activateInbox()' --rpc-url "$L1_RPC" --broadcast
 ```
 
 The L2 genesis of a new network needs the Etna L2 predeploys:
@@ -121,8 +127,8 @@ cast call --rpc-url "$L2_RPC" --block 0 "$L2_SIGNAL_SERVICE" 'usesBeaconRoots()(
 cast call --rpc-url "$L2_RPC" --block 0 "$ETNA_STAKING" 'inbox()(address)'
 ```
 
-`deployInbox()` deploys the `EtnaInbox` implementation over SIGNAL_SERVICE with ETNA_STAKING and U
-(ETNA_UNSETTLED_LIMIT), then upgrades and initializes the proxy with the fallback keys
+`deployInboxProxy()` deploys the `EtnaInbox` implementation with ETNA_STAKING and U
+(ETNA_UNSETTLED_LIMIT). `activateInbox()` activates the proxy with the fallback keys
 (ETNA_FALLBACK_KEYS) and ETNA_MIN_TOTAL_STAKE. Use the same U for the genesis and the Inbox: the
 config hash commits it, and the withdrawal bound depends on it.
 

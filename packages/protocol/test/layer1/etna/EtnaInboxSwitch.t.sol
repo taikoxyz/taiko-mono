@@ -51,15 +51,15 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         IEtnaInbox.InitParams memory params = _switchInitParams();
         params.genesisBlockHash = _startHash();
         vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
-        _upgradeAndInit(inboxImpl, params);
+        _upgradeAndActivate(inboxImpl, params);
         params = _switchInitParams();
         params.genesisStateRoot = _startStateRoot();
         vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
-        _upgradeAndInit(inboxImpl, params);
+        _upgradeAndActivate(inboxImpl, params);
 
         _deployFreshInbox(_defaultConfig(), _switchInitParams(), false);
         vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
-        _upgradeAndInit(inboxImpl, _switchInitParams());
+        _upgradeAndActivate(inboxImpl, _switchInitParams());
     }
 
     function test_constructor_RevertWhen_SwitchConfigIsMixed() external {
@@ -148,7 +148,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S, _startHash());
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
-        _inbox().upgradeTo(address(inboxImpl));
         _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
     }
 
@@ -226,7 +225,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
-        _inbox().upgradeTo(address(inboxImpl));
         vm.warp(FORK_TIME);
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotInitialized.selector);
 
@@ -359,7 +357,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertSignalCheckpoint(S, _startStateRoot());
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         assertFalse(_inbox().isInitialized(), "uninitialized");
         _forwardUnzenCheckpoint(S, _startHash(), _startStateRoot());
         _assertSignalCheckpoint(S, _startStateRoot());

@@ -83,7 +83,6 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
 
     function test_invalidateRecoveryNonce_RevertWhen_Uninitialized() external {
         _deployFreshInbox(false);
-        EssentialContract(inboxProxy).upgradeTo(address(inboxImpl));
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);
         _inbox().invalidateRecoveryNonce(0);
     }

@@ -8,7 +8,6 @@ import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { LibL2HoodiAddrs } from "src/layer2/hoodi/LibL2HoodiAddrs.sol";
 import { LibL2Addrs } from "src/layer2/mainnet/LibL2Addrs.sol";
-import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { EtnaSignalService } from "src/shared/signal/EtnaSignalService.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -39,14 +38,13 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     /// gas is unmetered because ten deployments exceed the 80M block gas limit.
     function test_deployment_OrderAndRejections() external {
         vm.pauseGasMetering();
-        _deploysTheBootstrapProxyFirst();
-        _ownerInitializesAndLandsBlockSix();
+        _deploysTheInboxProxyFirst();
+        _ownerActivatesTheInbox();
         _RevertWhen_EtnaStakingIsNotTheGeneratorAddress();
         _RevertWhen_L1ChainIdMismatch();
         _RevertWhen_ProxyStepOnAnotherL1OrRemote();
         _RevertWhen_ProofVerifierHasNoCode();
-        _RevertWhen_SignalServiceHasNoCode();
-        _initCallReadsFallbackKeysAndMinTotalStake();
+        _activationReadsFallbackKeysAndMinTotalStake();
     }
 
     modifier withEnvironment() {
@@ -59,7 +57,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     function _setEnvironment() private {
         vm.setEnv("PRIVATE_KEY", vm.toString(_DEPLOYER_PK));
         vm.setEnv("INBOX_PROXY", vm.toString(address(0)));
-        vm.setEnv("SIGNAL_SERVICE", vm.toString(address(0)));
         vm.setEnv("L2_CHAIN_ID", vm.toString(L2_CHAIN_ID));
         vm.setEnv("ETNA_STAKING", vm.toString(ETNA_STAKING));
         vm.setEnv("ETNA_UNSETTLED_LIMIT", vm.toString(UNSETTLED_LIMIT));
@@ -80,15 +77,30 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     // Scenarios
     // ---------------------------------------------------------------
 
-    function _deploysTheBootstrapProxyFirst() private withEnvironment {
+    function _deploysTheInboxProxyFirst() private withEnvironment {
+        uint64 nonce = vm.getNonce(_scriptDeployer);
         (address proxy, address signals) = _deployment.deployInboxProxy();
-        assertEq(EssentialContract(proxy).owner(), _scriptDeployer, "default owner");
+        assertEq(vm.getNonce(_scriptDeployer), nonce + 6, "five CREATEs and the upgrade call");
+
+        EtnaInbox inbox = EtnaInbox(proxy);
+        assertEq(
+            _implementation(proxy),
+            vm.computeCreateAddress(_scriptDeployer, nonce + 2),
+            "proxy runs EtnaInbox"
+        );
+        assertEq(inbox.owner(), _scriptDeployer, "default owner");
+        assertFalse(inbox.isInitialized(), "not activated");
+        _assertImmutables(inbox, signals);
+
         assertEq(SignalService(signals).owner(), _scriptDeployer, "default owner");
         assertEq(SignalService(signals).pauser(), address(0), "no pauser besides the owner");
         assertFalse(EtnaSignalService(signals).usesBeaconRoots(), "usesBeaconRoots");
         ICheckpointStore.Checkpoint memory checkpoint = ICheckpointStore.Checkpoint({
             blockNumber: 1, blockHash: bytes32(uint256(1)), stateRoot: bytes32(uint256(2))
         });
+        vm.prank(_scriptDeployer);
+        vm.expectRevert(SignalService.SS_UNAUTHORIZED.selector);
+        SignalService(signals).saveCheckpoint(checkpoint);
         vm.prank(Alice);
         vm.expectRevert(SignalService.SS_UNAUTHORIZED.selector);
         SignalService(signals).saveCheckpoint(checkpoint);
@@ -96,41 +108,41 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         SignalService(signals).saveCheckpoint(checkpoint);
     }
 
-    function _ownerInitializesAndLandsBlockSix() private withEnvironment {
+    function _ownerActivatesTheInbox() private withEnvironment {
         address proxy = _deployProxy();
-        address signals = vm.envAddress("SIGNAL_SERVICE");
+        address impl = _implementation(proxy);
 
         uint64 nonce = vm.getNonce(_scriptDeployer);
-        address impl = _deployment.deployInbox();
-        assertEq(vm.getNonce(_scriptDeployer), nonce + 2, "one CREATE and the upgrade call");
-        assertEq(impl, vm.computeCreateAddress(_scriptDeployer, nonce), "the Inbox");
+        _deployment.activateInbox();
+        assertEq(vm.getNonce(_scriptDeployer), nonce + 1, "one call");
 
         EtnaInbox inbox = EtnaInbox(proxy);
-        assertTrue(inbox.isInitialized(), "initialized by the upgrade call");
-        assertEq(_implementation(proxy), impl, "proxy runs EtnaInbox");
+        assertTrue(inbox.isInitialized(), "activated");
+        assertEq(_implementation(proxy), impl, "implementation kept");
         assertEq(inbox.owner(), _scriptDeployer, "owner kept");
-        assertEq(SignalService(signals).owner(), _scriptDeployer, "SignalService owner");
-        _assertImmutables(inbox, signals);
-        _assertGenesis(inbox, SignalService(signals));
+        _assertGenesis(inbox, SignalService(inbox.signalService()));
     }
 
     function _RevertWhen_EtnaStakingIsNotTheGeneratorAddress() private withEnvironment {
-        address proxy = _deployProxy();
         bytes4 mismatch = DeployEtnaDevnet.EtnaStakingMismatch.selector;
         vm.setEnv("ETNA_STAKING", vm.toString(_deployment.l2EtnaStakingAddress(L2_CHAIN_ID + 1)));
-        _expectRejectedBeforeBroadcast(proxy, mismatch);
+        _expectProxyStepRejected(mismatch);
         vm.setEnv("ETNA_STAKING", vm.toString(address(0)));
-        _expectRejectedBeforeBroadcast(proxy, mismatch);
+        _expectProxyStepRejected(mismatch);
 
         vm.setEnv("ETNA_STAKING", vm.toString(ETNA_STAKING));
         vm.setEnv("L2_CHAIN_ID", vm.toString(L2_CHAIN_ID + 1));
-        _expectRejectedBeforeBroadcast(proxy, mismatch);
+        vm.setEnv(
+            "REMOTE_SIGNAL_SERVICE",
+            vm.toString(_deployment.l2SignalServiceAddress(L2_CHAIN_ID + 1))
+        );
+        _expectProxyStepRejected(mismatch);
     }
 
     function _RevertWhen_L1ChainIdMismatch() private withEnvironment {
         address proxy = _deployProxy();
         vm.setEnv("L1_CHAIN_ID", vm.toString(block.chainid + 1));
-        _expectRejectedBeforeBroadcast(proxy, DeployEtnaDevnet.L1ChainIdMismatch.selector);
+        _expectActivationRejected(proxy, DeployEtnaDevnet.L1ChainIdMismatch.selector);
     }
 
     function _RevertWhen_ProxyStepOnAnotherL1OrRemote() private withEnvironment {
@@ -188,18 +200,11 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     }
 
     function _RevertWhen_ProofVerifierHasNoCode() private withEnvironment {
-        address proxy = _deployProxy();
         vm.setEnv("ETNA_PROOF_VERIFIER", vm.toString(Carol));
-        _expectRejectedBeforeBroadcast(proxy, DeployEtnaDevnet.ProofVerifierHasNoCode.selector);
+        _expectProxyStepRejected(DeployEtnaDevnet.ProofVerifierHasNoCode.selector);
     }
 
-    function _RevertWhen_SignalServiceHasNoCode() private withEnvironment {
-        address proxy = _deployProxy();
-        vm.setEnv("SIGNAL_SERVICE", vm.toString(Carol));
-        _expectRejectedBeforeBroadcast(proxy, DeployEtnaDevnet.SignalServiceHasNoCode.selector);
-    }
-
-    function _initCallReadsFallbackKeysAndMinTotalStake() private withEnvironment {
+    function _activationReadsFallbackKeysAndMinTotalStake() private withEnvironment {
         uint256[] memory pks = new uint256[](2);
         (pks[0], pks[1]) = (1, 2);
         IEtnaInbox.FallbackKey[] memory keys = _keys(pks);
@@ -207,13 +212,13 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         vm.setEnv("ETNA_MIN_TOTAL_STAKE", "1000000000000000000000000000");
 
         address proxy = _deployProxy();
-        _deployment.deployInbox();
+        _deployment.activateInbox();
         assertEq(EtnaInbox(proxy).fallbackKeysHash(), _fallbackKeysHash(keys), "[K1, K2]");
         assertEq(EtnaInbox(proxy).minTotalStake(), 1e27, "10^27");
 
         proxy = _deployProxy();
         vm.setEnv("ETNA_FALLBACK_KEYS", string.concat(_hexKey(keys[0]), ",", vm.toString(K1_X)));
-        _expectInitRejected(proxy, DeployEtnaDevnet.InvalidFallbackKeyLength.selector);
+        _expectActivationRejected(proxy, DeployEtnaDevnet.InvalidFallbackKeyLength.selector);
     }
 
     // ---------------------------------------------------------------
@@ -224,33 +229,31 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         return vm.toString(abi.encodePacked(_key.ckPrefix, _key.ckX));
     }
 
-    /// @dev Runs `deployInboxProxy()` and exports INBOX_PROXY and SIGNAL_SERVICE.
+    /// @dev Runs `deployInboxProxy()` and exports INBOX_PROXY.
     function _deployProxy() private returns (address proxy_) {
-        address signals;
-        (proxy_, signals) = _deployment.deployInboxProxy();
+        (proxy_,) = _deployment.deployInboxProxy();
         vm.setEnv("INBOX_PROXY", vm.toString(proxy_));
-        vm.setEnv("SIGNAL_SERVICE", vm.toString(signals));
     }
 
-    function _expectRejectedBeforeBroadcast(address _proxy, bytes4 _error) private {
+    function _expectProxyStepRejected(bytes4 _error) private {
         uint64 nonce = vm.getNonce(_scriptDeployer);
         vm.expectRevert(_error);
-        _deployment.deployInbox();
-        (VmSafe.CallerMode mode,,) = vm.readCallers();
-        assertEq(uint256(mode), uint256(VmSafe.CallerMode.None), "broadcast never started");
-        assertEq(vm.getNonce(_scriptDeployer), nonce, "nothing deployed");
-        assertEq(
-            vm.load(_proxy, bytes32(INITIALIZATION_STATUS_SLOT)), 0, "proxy stays on the bootstrap"
-        );
+        _deployment.deployInboxProxy();
+        _assertNothingBroadcast(nonce);
     }
 
-    function _expectInitRejected(address _proxy, bytes4 _error) private {
-        address bootstrap = _implementation(_proxy);
+    function _expectActivationRejected(address _proxy, bytes4 _error) private {
+        uint64 nonce = vm.getNonce(_scriptDeployer);
         vm.expectRevert(_error);
-        _deployment.deployInbox();
+        _deployment.activateInbox();
+        _assertNothingBroadcast(nonce);
+        assertEq(vm.load(_proxy, bytes32(INITIALIZATION_STATUS_SLOT)), 0, "not activated");
+    }
+
+    function _assertNothingBroadcast(uint64 _nonce) private {
         (VmSafe.CallerMode mode,,) = vm.readCallers();
-        if (mode == VmSafe.CallerMode.RecurrentBroadcast) vm.stopBroadcast();
-        assertEq(_implementation(_proxy), bootstrap, "bootstrap implementation kept");
+        assertEq(uint256(mode), uint256(VmSafe.CallerMode.None), "broadcast never started");
+        assertEq(vm.getNonce(_scriptDeployer), _nonce, "nothing sent");
     }
 
     function _assertImmutables(EtnaInbox _inbox, address _signals) private view {

@@ -111,7 +111,6 @@ contract EtnaInboxRulesScheduleTest is EtnaLandTestBase {
         vm.stopPrank();
 
         _deployFreshInbox(false);
-        _inbox().upgradeTo(address(inboxImpl));
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);
         _inbox().scheduleRules(0, 1, uint48(_NOW + _M));
         vm.expectRevert(IEtnaInbox.NotInitialized.selector);
