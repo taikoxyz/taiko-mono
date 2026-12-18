@@ -115,17 +115,20 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	server.highestUnsafeL2PayloadBlockID.Store(10)
 	start := time.Now()
 	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	known := func(seconds int) uint64 {
+		return server.highestKnownUnsafeL2PayloadBlockID(context.Background(), at(seconds))
+	}
 
 	server.cacheUnattachedGossip(newEnvelope(16, 116), "", at(0))
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(0)))
+	require.Equal(t, uint64(10), known(0))
 
 	block15, block12 := newEnvelope(15, 115), newEnvelope(12, 112)
 	server.cacheUnattachedGossip(block15, "peer", at(0))
 	server.cacheUnattachedGossip(block15, "peer", at(90))
 	server.cacheUnattachedGossip(block12, "peer", at(110))
-	require.Equal(t, uint64(15), server.highestKnownUnsafeL2PayloadBlockID(at(110)))
-	require.Equal(t, uint64(12), server.highestKnownUnsafeL2PayloadBlockID(at(121)))
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(230)))
+	require.Equal(t, uint64(15), known(110))
+	require.Equal(t, uint64(12), known(121))
+	require.Equal(t, uint64(10), known(230))
 
 	server.chainSyncer = &stubPreconfBlockChainSyncer{err: &preconf.BlockHashMismatchError{
 		BlockID:  12,
@@ -134,35 +137,25 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	envelopes := []*preconf.Envelope{envelopeFromMessage(block12)}
 	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), envelopes, true)
 	require.Error(t, err)
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(121)))
-
-	// This node built a block at timestamp 140, then a peer block from the branch it replaced arrives late.
-	server.latestBuiltBlockTimestamp.Store(140)
-	server.cacheUnattachedGossip(newEnvelope(20, 120), "peer", at(300))
-	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
-
-	server.cacheUnattachedGossip(newEnvelope(18, 141), "peer", at(300))
-	require.Equal(t, uint64(18), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+	require.Equal(t, uint64(10), known(121))
 
 	server.highestUnsafeL2PayloadBlockID.Store(19)
-	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+	require.Equal(t, uint64(19), known(300))
 
-	// A response caches a block before its gossip arrives, and no signature covers the response's timestamp.
+	// A response caches a block before its gossip arrives.
 	block21 := newEnvelope(21, 142)
-	response := *block21.ExecutionPayload
-	response.Timestamp = 0
-	server.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: &response}, "peer")
-	require.Equal(t, uint64(19), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+	server.tryPutEnvelopeIntoCache(block21, "peer")
+	require.Equal(t, uint64(19), known(300))
 
 	server.cacheUnattachedGossip(block21, "peer", at(300))
-	require.Equal(t, uint64(21), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+	require.Equal(t, uint64(21), known(300))
 
 	// Backfilling missing ancestors through responses turns the whole envelope cache over within the TTL.
 	server.cacheUnattachedGossip(newEnvelope(22, 143), "peer", at(300))
 	for range maxTrackedPayloads {
 		server.tryPutEnvelopeIntoCache(newEnvelope(11, 111), "peer")
 	}
-	require.Equal(t, uint64(22), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
+	require.Equal(t, uint64(22), known(300))
 }
 
 func TestLateGossipKeepsCacheOrder(t *testing.T) {
@@ -599,6 +592,46 @@ func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsB
 	// Catalyst only sequences when its L2 head equals this ID, so reporting the local head here
 	// would let the operator build on a chain the network has already extended.
 	s.Equal(ahead, s.status().HighestUnsafeL2PayloadBlockID)
+}
+
+func (s *PreconfBlockAPIServerTestSuite) TestStatusSkipsOlderGossipOnlyWhileBuiltBlockIsCanonical() {
+	head, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+	gossip := func(id, timestamp uint64) {
+		quit, err := s.s.TryImportingPayload(context.Background(), nil, &eth.ExecutionPayloadEnvelope{
+			ExecutionPayload: &eth.ExecutionPayload{
+				BlockNumber: eth.Uint64Quantity(id),
+				BlockHash:   testutils.RandomHash(),
+				ParentHash:  testutils.RandomHash(),
+				Timestamp:   eth.Uint64Quantity(timestamp),
+				ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+			},
+		}, peer.ID("remote"), true)
+		s.Nil(err)
+		s.True(quit)
+	}
+
+	// This node built the head, then a block from the branch it replaced arrives late.
+	s.s.latestBuiltBlock.Store(head)
+	gossip(head.Number.Uint64()+5, head.Time)
+	s.Equal(head.Number.Uint64(), s.status().HighestUnsafeL2PayloadBlockID)
+
+	// A P2P reorg replaced this node's block with another one at the same height.
+	replaced := types.CopyHeader(head)
+	replaced.Extra = append(replaced.Extra, 1)
+	s.s.latestBuiltBlock.Store(replaced)
+	s.Equal(head.Number.Uint64()+5, s.status().HighestUnsafeL2PayloadBlockID)
+
+	// An L1 proposal rolled the chain back below this node's block.
+	rolledBack := types.CopyHeader(head)
+	rolledBack.Number = new(big.Int).Add(head.Number, common.Big1)
+	s.s.latestBuiltBlock.Store(rolledBack)
+	s.Equal(head.Number.Uint64()+5, s.status().HighestUnsafeL2PayloadBlockID)
+
+	// While the built block is canonical, newer gossip still counts.
+	s.s.latestBuiltBlock.Store(head)
+	gossip(head.Number.Uint64()+6, head.Time+1)
+	s.Equal(head.Number.Uint64()+6, s.status().HighestUnsafeL2PayloadBlockID)
 }
 
 // status returns the server's /status response.

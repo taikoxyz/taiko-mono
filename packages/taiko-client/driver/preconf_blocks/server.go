@@ -97,7 +97,7 @@ type PreconfBlockAPIServer struct {
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID atomic.Uint64
-	latestBuiltBlockTimestamp     atomic.Uint64
+	latestBuiltBlock              atomic.Pointer[types.Header]
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
 	p2pSigner           p2p.Signer
@@ -1632,14 +1632,29 @@ func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
 }
 
 // highestKnownUnsafeL2PayloadBlockID returns the highest block ID among highestUnsafeL2PayloadBlockID
-// and the unattached gossip received within unattachedPayloadTTL of now that is newer than the latest
-// block this node built. Once this node has built on its head, an older peer block that arrives late
-// belongs to a branch the node already replaced.
-func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
-	return max(
-		s.highestUnsafeL2PayloadBlockID.Load(),
-		s.unattachedGossip.highest(now.Add(-unattachedPayloadTTL), s.latestBuiltBlockTimestamp.Load()),
-	)
+// and the unattached gossip received within unattachedPayloadTTL of now. While the latest block this node
+// built is canonical, gossip no newer than it is left out, since it belongs to a branch the node replaced.
+func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(ctx context.Context, now time.Time) uint64 {
+	local := s.highestUnsafeL2PayloadBlockID.Load()
+	since := now.Add(-unattachedPayloadTTL)
+	if s.unattachedGossip.highest(since, 0) <= local {
+		return local
+	}
+	return max(local, s.unattachedGossip.highest(since, s.canonicalBuiltBlockTimestamp(ctx)))
+}
+
+// canonicalBuiltBlockTimestamp returns the timestamp of the latest block this node built, or zero if
+// there is none or a reorg has replaced it.
+func (s *PreconfBlockAPIServer) canonicalBuiltBlockTimestamp(ctx context.Context) uint64 {
+	built := s.latestBuiltBlock.Load()
+	if built == nil {
+		return 0
+	}
+	canonical, err := s.rpc.L2.HeaderByNumber(ctx, built.Number)
+	if err != nil || canonical.Hash() != built.Hash() {
+		return 0
+	}
+	return built.Time
 }
 
 // insertPreconfBlocksFromEnvelopes inserts the given preconfirmation block envelopes into the L2 EE chain.
