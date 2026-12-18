@@ -808,8 +808,11 @@ func (s *PreconfBlockAPIServer) ImportMissingAncientsFromCache(
 				}
 
 				if progress.IsSyncing() {
-					log.Debug("Parent payload not in the cache, but the node is syncing, skip publishing L2Request")
-					return nil
+					return fmt.Errorf(
+						"parent payload not in the cache while the L2 execution engine is syncing, number %d, hash %s",
+						parentNum,
+						currentPayload.Payload.ParentHash.Hex(),
+					)
 				}
 
 				publishRequest := func() {
