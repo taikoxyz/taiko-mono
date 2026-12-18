@@ -1619,13 +1619,17 @@ func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloa
 }
 
 // cacheUnattachedGossip caches a signed gossip envelope that cannot be attached to the local chain yet and
-// records it as received at receivedAt, unless the envelope is a replay from the local cache.
+// records it as received at receivedAt, unless the envelope is a replay from the local cache. The gossip
+// signature covers the whole payload while a response signature covers only the block hash, so the gossip
+// replaces a cached envelope of the same block in place.
 func (s *PreconfBlockAPIServer) cacheUnattachedGossip(
 	msg *eth.ExecutionPayloadEnvelope,
 	from peer.ID,
 	receivedAt time.Time,
 ) {
-	s.tryPutEnvelopeIntoCache(msg, from)
+	if !s.envelopesCache.replace(uint64(msg.ExecutionPayload.BlockNumber), envelopeFromMessage(msg)) {
+		s.tryPutEnvelopeIntoCache(msg, from)
+	}
 	if from != "" {
 		s.unattachedGossip.record(msg.ExecutionPayload, receivedAt)
 	}

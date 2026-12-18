@@ -51,6 +51,24 @@ func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
 }
 
+// replace swaps in the envelope for the tracked block with the same id and hash, keeping its place in the
+// queue, and reports whether the queue tracks that block.
+func (q *envelopeQueue) replace(id uint64, envelope *preconf.Envelope) bool {
+	q.lock.Lock()
+	defer q.lock.Unlock()
+
+	for _, item := range q.envelopes {
+		if item == nil {
+			return false // no more items
+		}
+		if item.id == id && item.envelope.Payload.BlockHash == envelope.Payload.BlockHash {
+			item.envelope = envelope
+			return true
+		}
+	}
+	return false
+}
+
 // remove deletes the envelope with the given id and hash from the queue, if it is tracked.
 func (q *envelopeQueue) remove(id uint64, hash common.Hash) {
 	q.lock.Lock()
