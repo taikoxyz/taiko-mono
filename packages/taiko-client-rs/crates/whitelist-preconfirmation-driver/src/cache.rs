@@ -410,6 +410,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_keeps_pending_gossip_when_head_is_unreadable() {
+        let state = SharedPreconfState::new(461);
+        let tip = sample_envelope(B256::repeat_byte(1), 460);
+        let now = tip.execution_payload.timestamp;
+        state.record_pending_gossip(&tip, now).await;
+
+        assert_eq!(state.highest_unsafe(None, now).await, 461);
+        assert_eq!(state.highest_unsafe(Some(458), now).await, 460);
+    }
+
+    #[tokio::test]
     async fn status_ignores_expired_and_future_gossip() {
         let state = SharedPreconfState::new(100);
         let tip = sample_envelope(B256::repeat_byte(1), 460);
