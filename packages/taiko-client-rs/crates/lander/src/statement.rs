@@ -3,11 +3,12 @@
 use crate::{contracts::IEtnaInbox::LandInput, types::LandingSnapshot};
 use alloy_primitives::{B256, U256, keccak256};
 
-/// Byte length of the static seventeen-word public statement preimage.
-pub(crate) const PREIMAGE_BYTES: usize = 17 * 32;
+/// Byte length of the static fifteen-word public statement preimage.
+pub(crate) const PREIMAGE_BYTES: usize = 15 * 32;
 
-/// Hash Solidity's packed ordered bytes32 blob list, with no array offset or length words.
-pub fn blob_hashes_hash(hashes: &[B256]) -> B256 {
+/// Hash Solidity's packed ordered bytes32 list, with no array offset or length words. The blob
+/// hashes and the cut leaves of a statement are both hashed this way.
+pub fn packed_hash(hashes: &[B256]) -> B256 {
     keccak256(hashes.iter().flat_map(|h| h.as_slice()).copied().collect::<Vec<_>>())
 }
 
@@ -16,23 +17,7 @@ pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256) -> B256 {
     keccak256([U256::from(height).to_be_bytes::<32>(), el_hash.0, comet_hash.0].concat())
 }
 
-/// Commitment to the leaves strictly inside (p, h) (ENC-A-30..32); empty hashes as keccak256("").
-pub fn cut_hash(generation: u64, parent: U256, last: U256, leaves: &[B256]) -> B256 {
-    let mut tag = [0u8; 32];
-    tag[..b"ETNA_LAND_CUTS_V1".len()].copy_from_slice(b"ETNA_LAND_CUTS_V1");
-    keccak256(
-        [
-            tag,
-            U256::from(generation).to_be_bytes::<32>(),
-            parent.to_be_bytes::<32>(),
-            last.to_be_bytes::<32>(),
-            blob_hashes_hash(leaves).0,
-        ]
-        .concat(),
-    )
-}
-
-/// Encode the seventeen static ABI words of the Inbox V1 statement. The parent words are the
+/// Encode the fifteen static ABI words of the Inbox V1 statement. The parent words are the
 /// stored record of parent p: `snapshot` is the batch's, not the latest checkpoint's.
 pub fn preimage(
     snapshot: &LandingSnapshot,
@@ -48,7 +33,6 @@ pub fn preimage(
     let words = [
         tag,
         snapshot.l1_chain_id.to_be_bytes::<32>(),
-        U256::from(snapshot.l2_chain_id).to_be_bytes::<32>(),
         inbox,
         U256::from(snapshot.generation).to_be_bytes::<32>(),
         input.parentHeight.to_be_bytes::<32>(),
@@ -59,10 +43,9 @@ pub fn preimage(
         input.lastBlockHash.0,
         input.lastCometHash.0,
         input.lastStateRoot.0,
-        input.l1ReferenceBlockNumber.to_be_bytes::<32>(),
         reference_hash.0,
-        blob_hashes_hash(blob_hashes).0,
-        cut_hash(snapshot.generation, input.parentHeight, input.lastHeight, leaves).0,
+        packed_hash(blob_hashes).0,
+        packed_hash(leaves).0,
     ];
     let mut out = [0; PREIMAGE_BYTES];
     for (word, target) in words.iter().zip(out.as_chunks_mut::<32>().0.iter_mut()) {
@@ -93,7 +76,6 @@ mod tests {
         let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
         let mut snapshot = request().batch.snapshot;
         snapshot.l1_chain_id = vectors::u256_at(&path("l1_chain_id"));
-        snapshot.l2_chain_id = vectors::u64_at(&path("l2_chain_id"));
         snapshot.inbox = vectors::address_at(&path("inbox"));
         snapshot.generation = vectors::u64_at(&path("generation"));
         snapshot.checkpoint_height = vectors::u64_at(&path("parent_height"));
@@ -127,10 +109,10 @@ mod tests {
             .collect()
     }
 
-    /// The preimage is 17 static words (544 bytes) with no staking word.
+    /// The preimage is 15 static words (480 bytes) with no staking word.
     #[test]
-    fn statement_is_17_words() {
-        assert_eq!(PREIMAGE_BYTES, 544);
+    fn statement_is_15_words() {
+        assert_eq!(PREIMAGE_BYTES, 480);
         for index in 0..vectors::len_at("/land_statements") {
             let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
             assert_eq!(
@@ -145,7 +127,7 @@ mod tests {
                 leaves.len() as u64,
                 vectors::u64_at(&path("last_height")) - vectors::u64_at(&path("parent_height")) - 1
             );
-            let cut = cut_hash(snapshot.generation, input.parentHeight, input.lastHeight, &leaves);
+            let cut = packed_hash(&leaves);
             assert_eq!(cut, vectors::b256_at(&path("cut_hash")));
             let number = |key: &str| vectors::u256_at(&path(key)).to_be_bytes::<32>();
             let hash_word = |key: &str| vectors::b256_at(&path(key)).0;
@@ -155,7 +137,6 @@ mod tests {
             let expected = [
                 tag,
                 number("l1_chain_id"),
-                number("l2_chain_id"),
                 vectors::address_at(&path("inbox")).into_word().0,
                 number("generation"),
                 number("parent_height"),
@@ -166,15 +147,14 @@ mod tests {
                 hash_word("last_block_hash"),
                 hash_word("last_comet_hash"),
                 hash_word("last_state_root"),
-                number("l1_reference_block_number"),
                 hash_word("l1_reference_block_hash"),
                 vectors::b256_at(&format!("/land_statements/{index}/blob_hashes_hash")).0,
                 cut.0,
             ]
             .concat();
-            assert_eq!(expected.len(), 17 * 32);
+            assert_eq!(expected.len(), 15 * 32);
             let encoded = preimage(&snapshot, &input, reference, &blobs, &leaves);
-            assert_eq!(encoded.len(), 17 * 32);
+            assert_eq!(encoded.len(), 15 * 32);
             assert_eq!(encoded.as_slice(), expected.as_slice(), "statement {index}");
             assert_eq!(
                 encoded.as_slice(),
@@ -184,7 +164,7 @@ mod tests {
             assert_eq!(hash(&snapshot, &input, reference, &blobs, &leaves), expected_hash);
             assert_eq!(keccak256(&expected), expected_hash);
             assert_eq!(
-                blob_hashes_hash(&blobs),
+                packed_hash(&blobs),
                 vectors::b256_at(&format!("/land_statements/{index}/blob_hashes_hash"))
             );
         }
@@ -199,7 +179,6 @@ mod tests {
             types::{Limits, SidecarMode},
         };
         use std::sync::Arc;
-        // The shared single-block vector (p = 17, h = 18).
         let single = (0..vectors::len_at("/cuts/cut_hashes"))
             .find(|index| {
                 let at =
@@ -209,16 +188,7 @@ mod tests {
             .expect("a single-block cut hash vector");
         let path = |field: &str| format!("/cuts/cut_hashes/{single}/{field}");
         assert!(vectors::b256s_at(&path("leaves")).is_empty());
-        assert_eq!(vectors::b256_at(&path("leaves_hash")), keccak256([]));
-        assert_eq!(
-            cut_hash(
-                vectors::u64_at(&path("generation")),
-                vectors::u256_at(&path("parent_height")),
-                vectors::u256_at(&path("last_height")),
-                &[]
-            ),
-            vectors::b256_at(&path("cut_hash"))
-        );
+        assert_eq!(vectors::b256_at(&path("cut_hash")), keccak256([]));
         let fixture = Arc::new(Fixture::new(7, 8));
         let builder = BatchBuilder::new(
             fixture.clone(),
@@ -243,18 +213,6 @@ mod tests {
         assert_eq!(batch.input.lastHeight, U256::from(8));
         assert_eq!(batch.blocks.len(), 1);
         assert!(batch.leaves.is_empty());
-        let mut tag = [0u8; 32];
-        tag[..b"ETNA_LAND_CUTS_V1".len()].copy_from_slice(b"ETNA_LAND_CUTS_V1");
-        let expected = keccak256(
-            [
-                tag,
-                U256::from(batch.snapshot.generation).to_be_bytes::<32>(),
-                U256::from(7).to_be_bytes::<32>(),
-                U256::from(8).to_be_bytes::<32>(),
-                keccak256([]).0,
-            ]
-            .concat(),
-        );
         let reference =
             abci::RawL1Header::from_raw(batch.reference_headers[0].clone()).unwrap().hash();
         let encoded = preimage(
@@ -264,7 +222,7 @@ mod tests {
             &batch.blobs.versioned_hashes,
             &batch.leaves,
         );
-        assert_eq!(&encoded[PREIMAGE_BYTES - 32..], expected.as_slice());
+        assert_eq!(&encoded[PREIMAGE_BYTES - 32..], keccak256([]).as_slice());
         assert_eq!(keccak256(encoded), batch.statement_hash);
         batch.verify_restored().unwrap();
     }
@@ -338,14 +296,12 @@ mod tests {
         for index in 0..vectors::len_at("/cuts/cut_hashes") {
             let path = |field: &str| format!("/cuts/cut_hashes/{index}/{field}");
             let leaves = vectors::b256s_at(&path("leaves"));
-            assert_eq!(blob_hashes_hash(&leaves), vectors::b256_at(&path("leaves_hash")));
             assert_eq!(
-                cut_hash(
-                    vectors::u64_at(&path("generation")),
-                    vectors::u256_at(&path("parent_height")),
-                    vectors::u256_at(&path("last_height")),
-                    &leaves
-                ),
+                leaves.iter().flat_map(|leaf| leaf.0).collect::<Vec<_>>(),
+                vectors::bytes_at(&path("preimage")).as_ref()
+            );
+            assert_eq!(
+                packed_hash(&leaves),
                 vectors::b256_at(&path("cut_hash")),
                 "{}",
                 vectors::str_at(&path("name")),
@@ -358,7 +314,7 @@ mod tests {
     fn every_static_word_and_blob_order_is_bound() {
         let (snapshot, input, reference, blobs) = vector(1);
         let encoded = preimage(&snapshot, &input, reference, &blobs, &leaves(1));
-        for word in 1..17 {
+        for word in 1..15 {
             let mut snapshot = snapshot.clone();
             let mut input = input.clone();
             let mut reference = reference;
@@ -366,21 +322,19 @@ mod tests {
             let mut cuts = leaves(1);
             match word {
                 1 => snapshot.l1_chain_id ^= U256::from(1) << 200,
-                2 => snapshot.l2_chain_id ^= 1,
-                3 => snapshot.inbox[0] ^= 1,
-                4 => snapshot.generation ^= 1,
-                5 => input.parentHeight ^= U256::from(1),
-                6 => snapshot.checkpoint_hash[0] ^= 1,
-                7 => snapshot.checkpoint_comet_hash[0] ^= 1,
-                8 => snapshot.config_hash[0] ^= 1,
-                9 => input.lastHeight ^= U256::from(1),
-                10 => input.lastBlockHash[0] ^= 1,
-                11 => input.lastCometHash[0] ^= 1,
-                12 => input.lastStateRoot[0] ^= 1,
-                13 => input.l1ReferenceBlockNumber ^= U256::from(1),
-                14 => reference[0] ^= 1,
-                15 => blobs[0][0] ^= 1,
-                16 => cuts[0][0] ^= 1,
+                2 => snapshot.inbox[0] ^= 1,
+                3 => snapshot.generation ^= 1,
+                4 => input.parentHeight ^= U256::from(1),
+                5 => snapshot.checkpoint_hash[0] ^= 1,
+                6 => snapshot.checkpoint_comet_hash[0] ^= 1,
+                7 => snapshot.config_hash[0] ^= 1,
+                8 => input.lastHeight ^= U256::from(1),
+                9 => input.lastBlockHash[0] ^= 1,
+                10 => input.lastCometHash[0] ^= 1,
+                11 => input.lastStateRoot[0] ^= 1,
+                12 => reference[0] ^= 1,
+                13 => blobs[0][0] ^= 1,
+                14 => cuts[0][0] ^= 1,
                 _ => unreachable!(),
             }
             let changed = preimage(&snapshot, &input, reference, &blobs, &cuts);

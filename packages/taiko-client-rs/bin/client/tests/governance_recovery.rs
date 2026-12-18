@@ -88,7 +88,7 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
             let old_hrs = fs::read(&old_hrs_path)?;
             let old_key = fs::read(&old_key_path)?;
             let old_wal = fs::read(&old_wal_path)?;
-            recover_and_finalize(&f, 0, 6).await?;
+            recover_and_finalize(&f, 6).await?;
             let plan = commands.prepare_command(1).await?;
             assert_eq!(
                 f.l2.provider
@@ -349,7 +349,7 @@ async fn recovery_generation_starts_on_generation_keys() -> Result<()> {
         assert!(start < test_harness::next_full_store(x));
         assert_eq!(staking.snapshot(BlockId::number(start)).await?.1, U256::ZERO);
         c.stop_node(0).await?;
-        recover_and_finalize(&f, 0, start).await?;
+        recover_and_finalize(&f, start).await?;
         commands.start_height = start;
         commands.lander = false;
         let plan = commands.prepare_command(1).await?;
@@ -421,7 +421,7 @@ async fn recovery_with_maximum_min_total_stake_stays_on_generation_keys() -> Res
         commands.land_to(&c.cmt, start).await?;
         mine_l1_blocks(p, 3).await?;
         c.stop_node(0).await?;
-        let (owner, recover) = recover_call(&f, 0, start).await?;
+        let (owner, recover) = recover_call(&f, start).await?;
         let maximum = EtnaInbox::setMinTotalStakeCall { _value: U256::MAX }.abi_encode();
         transact_in_one_block(p, &[(owner, f.inbox, maximum), (owner, f.inbox, recover)]).await?;
 
@@ -484,7 +484,7 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         c.stop_node(1).await?;
         let replacement = FallbackKeys::new(vec![f.keys[1].pubkey()])?;
         f.set_fallback_keys(&replacement).await?;
-        recover_and_finalize(&f, 0, start).await?;
+        recover_and_finalize(&f, start).await?;
         commands.start_height = start;
         commands.lander = false;
         let plan = commands.prepare_command(1).await?;
@@ -535,7 +535,7 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     let old_hrs = fs::read(&old_state)?;
     let old_wal = fs::read(c.comet_home(0).join("data/cs.wal/wal"))?;
     let result: Result<()> = async {
-        recover_and_finalize(&f, 0, 0).await?;
+        recover_and_finalize(&f, 0).await?;
         commands.lander = false;
         let first_plan = commands.prepare_command(1).await?;
         let first_installed = commands.install_command(&first_plan, "g1").await?;
@@ -547,7 +547,7 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         assert!(!first_domain.is_empty());
         let first_stores = snapshot(&[&first_installed.home, &first_installed.app])?;
         assert!(first_stores.iter().any(|(path, _)| path.ends_with("data/cs.wal/wal")));
-        recover_and_finalize(&f, 1, 0).await?;
+        recover_and_finalize(&f, 0).await?;
         commands.lander = true;
         let second_plan = commands.prepare_command(2).await?;
         assert_ne!(fs::read(&first_plan)?, fs::read(&second_plan)?);
@@ -649,7 +649,7 @@ async fn governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registere
         assert_eq!(runtime.read(remote)?, *bytes, "retained legacy input copied without rewriting");
     }
     let result: Result<()> = async {
-        recover_and_finalize(&f, 0, 0).await?;
+        recover_and_finalize(&f, 0).await?;
         runtime.prepare_and_install(&commands).await?;
         let mut node = runtime.start_recovered(&f, &commands).await?;
         wait_committed(&c.cmt, 1, &mut node).await?;

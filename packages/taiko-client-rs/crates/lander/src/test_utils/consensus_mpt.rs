@@ -209,7 +209,7 @@ pub struct SigningPlan {
     /// Seeds of further keys a candidate or a fallback list may hold.
     pub extra_keys: Vec<u8>,
     pub staking: PlannedStaking,
-    /// Words of slots 278 and 279 by L1 block number.
+    /// Words of slots 255 and 256 by L1 block number.
     pub anchor_words: PlannedAnchorWords,
     /// Further fallback key lists the L1 serves.
     pub lists: Vec<FallbackKeys>,
@@ -314,21 +314,20 @@ fn l1_header(number: u64, state: &State, parent: B256) -> RawL1Header {
     .unwrap()
 }
 
-/// Generation 0's maximum anchor age and the current value after any upgrade.
+/// Generation 0's maximum anchor age.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlantedTiming {
     /// The fifth word of generation 0's record.
     pub max_anchor_age: u64,
-    pub slot_282: u64,
 }
 
 impl Default for PlantedTiming {
     fn default() -> Self {
-        Self { max_anchor_age: 7_200, slot_282: 7_200 }
+        Self { max_anchor_age: 7_200 }
     }
 }
 
-/// L1 Inbox state at checkpoint (height, EL and Comet hashes).
+/// L1 Inbox state at checkpoint (height, EL and Comet hashes) of a chain that starts at S = 0.
 fn state_with_words(
     params: &ChainParams,
     generation_keys: &FallbackKeys,
@@ -338,16 +337,11 @@ fn state_with_words(
 ) -> State {
     let (height, hash, comet_hash) = endpoint;
     let mut slots = vec![
-        (inbox::slot(inbox::STATUS), U256::from(3)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HASH), hash.into()),
         (inbox::slot(inbox::FALLBACK_KEYS_HASH), fallback_keys_hash.into()),
         (inbox::slot(inbox::MIN_TOTAL_STAKE), min_total_stake),
         (inbox::slot(inbox::CONFIG_HASH), genesis.config_hash.into()),
-        (inbox::slot(inbox::GENESIS_PACKED), U256::from(genesis.l1_0) << 48),
-        (inbox::slot(inbox::START_BLOCK_HASH), genesis.genesis_hash.into()),
-        (inbox::slot(inbox::START_STATE_ROOT), genesis.genesis_state_root.into()),
-        (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(timing.slot_282)),
     ];
     let record = inbox::generation_slots(0);
     slots.extend([
@@ -357,6 +351,9 @@ fn state_with_words(
         (record[3], generation_keys.hash().into()),
         (record[4], U256::from(timing.max_anchor_age)),
     ]);
+    if height != 0 {
+        slots.push((inbox::landing_record_slots(0)[1], genesis.genesis_hash.into()));
+    }
     let landing = inbox::landing_record_slots(height);
     slots.extend([
         (landing[0], U256::ZERO),
@@ -366,7 +363,7 @@ fn state_with_words(
     State::new(vec![(params.inbox, slots)])
 }
 
-/// Slots 278 and 279: the list's hash and a minimum stake of 2^256 − 1, so no candidate signs.
+/// Slots 255 and 256: the list's hash and a minimum stake of 2^256 − 1, so no candidate signs.
 fn fallback_words(fallback: &FallbackKeys) -> (B256, U256) {
     (fallback.hash(), U256::MAX)
 }
@@ -421,7 +418,7 @@ impl Fixture {
         let comet = B256::from_slice(self.blocks[&height].block.header.hash().as_bytes());
         slots.insert(inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height));
         slots.insert(inbox::slot(inbox::LAST_CHECKPOINT_HASH), el.into());
-        slots.insert(inbox::slot(292), U256::from(recovery_nonce)); // STOR-B-15; not an anchor field.
+        slots.insert(inbox::slot(259), U256::from(recovery_nonce)); // STOR-B-15; not an anchor field.
         for (slot, word) in inbox::landing_record_slots(height).into_iter().zip([
             U256::from(parent),
             el.into(),
@@ -436,7 +433,7 @@ impl Fixture {
         self.l1_headers.insert(next, header.clone());
         self.snapshot = crate::l1::decode_snapshot(
             header,
-            state.witness(self.params.inbox, &crate::l1::snapshot_landing_slots(height)),
+            state.witness(self.params.inbox, &crate::l1::snapshot_landing_slots(0, height)),
             self.params.l1_chain_id,
             self.params.l2_chain_id,
             &self.params,
@@ -447,7 +444,7 @@ impl Fixture {
 
     /// Retain multiple landing records `(height, EL hash, Comet hash)` in the same finalized
     /// root, including deliberate hash-authenticated contradiction fixtures supplied by the
-    /// caller. Each keeps its packed word and writes the three-word slot 285 record.
+    /// caller. Each keeps its packed word and writes the three-word slot 257 record.
     pub fn import_landings(&mut self, records: &[(u64, B256, B256)]) {
         let number = self.snapshot.l1_block_number;
         let mut accounts = self.states[&number]
@@ -483,7 +480,7 @@ impl Fixture {
             header,
             state.witness(
                 self.params.inbox,
-                &crate::l1::snapshot_landing_slots(self.snapshot.checkpoint_height),
+                &crate::l1::snapshot_landing_slots(0, self.snapshot.checkpoint_height),
             ),
             self.params.l1_chain_id,
             self.params.l2_chain_id,
@@ -513,7 +510,7 @@ impl Fixture {
         let raw = l1_header(next, &state, self.l1_headers[&(next - 1)].hash());
         let witness = AnchorWitness {
             l1_header: raw.clone(),
-            inbox: state.witness(self.params.inbox, &crate::l1::starting_slots(0)),
+            inbox: state.witness(self.params.inbox, &crate::l1::starting_slots(0, 0)),
         };
         self.l1_headers.insert(next, raw);
         self.states.insert(next, state);
@@ -545,6 +542,9 @@ impl Fixture {
         slots.extend(words);
         let height =
             abci::l1::layout::word_u48(slots[&inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT)], 0);
+        let start = slots
+            .get(&inbox::generation_slots(0)[0])
+            .map_or(0, |word| abci::l1::layout::word_u48(*word, 0));
         let state = State::new(
             accounts
                 .into_iter()
@@ -557,7 +557,7 @@ impl Fixture {
             l1_block_hash: raw.hash(),
             l1_header: raw,
             inbox_witness: state
-                .witness(self.params.inbox, &crate::l1::snapshot_landing_slots(height)),
+                .witness(self.params.inbox, &crate::l1::snapshot_landing_slots(start, height)),
             ..self.snapshot.clone()
         }
     }
@@ -624,23 +624,13 @@ impl Fixture {
 
     /// Pick a BFT time that exercises a 1252 s initial anchor age in the freshness tests.
     pub fn with_max_anchor_age(checkpoint: u64, tip: u64, max_anchor_age: u64) -> Self {
-        Self::with_rewritten_slot_282(checkpoint, tip, max_anchor_age, max_anchor_age)
-    }
-
-    /// As [`Fixture::with_max_anchor_age`], with slot 282 rewritten to `slot_282`.
-    pub fn with_rewritten_slot_282(
-        checkpoint: u64,
-        tip: u64,
-        max_anchor_age: u64,
-        slot_282: u64,
-    ) -> Self {
         Self::build(
             checkpoint,
             tip,
             0,
             false,
             EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            PlantedTiming { max_anchor_age, slot_282 },
+            PlantedTiming { max_anchor_age },
             SigningPlan::default(),
         )
     }
@@ -744,7 +734,6 @@ impl Fixture {
             genesis_height: 0,
             l1_0: 10,
             genesis_hash: genesis_header.hash_slow(),
-            genesis_state_root: genesis_header.state_root,
         };
         let committees = BTreeMap::from([(0, FixtureCommittee::fallback(&generation_keys))]);
         let mut signing_sets =
@@ -985,7 +974,7 @@ impl Fixture {
             config_hash: genesis.config_hash,
             l1_header: snapshot_header,
             inbox_witness: snapshot_state
-                .witness(params.inbox, &crate::l1::snapshot_landing_slots(checkpoint)),
+                .witness(params.inbox, &crate::l1::snapshot_landing_slots(0, checkpoint)),
             genesis,
         };
         states.insert(snapshot_number, snapshot_state);
@@ -1089,9 +1078,10 @@ impl LandingSource for Fixture {
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
+        start_height: u64,
         generation: u64,
     ) -> Result<AnchorWitness> {
-        let slots = crate::l1::starting_slots(generation);
+        let slots = crate::l1::starting_slots(start_height, generation);
         let mut witness = self.states[&reference.number()].witness(self.params.inbox, &slots);
         let keys_hash_slot = inbox::generation_slots(generation)[3];
         match self.starting_proof_mutation {
@@ -1246,7 +1236,7 @@ mod readiness {
         fixture.snapshot.l1_block_hash = raw.hash();
         fixture.snapshot.l1_header = raw.clone();
         fixture.snapshot.inbox_witness =
-            state.witness(fixture.params.inbox, &crate::l1::snapshot_landing_slots(height));
+            state.witness(fixture.params.inbox, &crate::l1::snapshot_landing_slots(0, height));
         fixture.states.insert(number, state);
         fixture.l1_headers.insert(number, raw);
     }
@@ -1564,7 +1554,7 @@ pub(crate) async fn import_package(
         l1_header: fx.l1_headers[&fx.snapshot.genesis.l1_0].clone(),
         inbox: fx.import_witness(
             fx.params.inbox,
-            &abci::l1::layout::inbox::genesis_slots(),
+            &abci::l1::layout::inbox::genesis_slots(0),
             fx.snapshot.genesis.l1_0,
         ),
     };

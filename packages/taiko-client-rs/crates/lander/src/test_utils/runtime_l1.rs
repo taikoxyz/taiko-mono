@@ -206,7 +206,6 @@ fn snapshot(headers: &BTreeMap<u64, RawL1Header>) -> LandingSnapshot {
             genesis_height: 0,
             l1_0: 10,
             genesis_hash: B256::repeat_byte(1),
-            genesis_state_root: B256::repeat_byte(2),
         },
         config_hash: B256::repeat_byte(3),
         l1_header: headers[&20].clone(),
@@ -430,8 +429,11 @@ async fn snapshot_reorg_retries_with_coherent_hash_pinned_header_and_proof() {
                 json!({"blockHash": snapshot.l1_block_hash, "requireCanonical": true})
             );
             let fixed = crate::l1::snapshot_slots().len();
-            assert_eq!(fixed, 16);
-            assert!([fixed, fixed + 3].contains(&call["params"][1].as_array().unwrap().len()));
+            assert_eq!(fixed, 12);
+            assert!(
+                [fixed, fixed + 3, fixed + 6]
+                    .contains(&call["params"][1].as_array().unwrap().len())
+            );
         }
         let raw =
             calls.iter().filter(|call| call["method"] == "debug_getRawHeader").collect::<Vec<_>>();
@@ -522,7 +524,7 @@ fn snapshot_decodes_a_three_word_record_at_any_height() {
     for height in 1..=13u64 {
         let landing = inbox::landing_record_slots(height);
         let fourth = B256::from(U256::from_be_bytes(landing[2].0) + U256::from(1));
-        assert!(!super::snapshot_landing_slots(height).contains(&fourth));
+        assert!(!super::snapshot_landing_slots(0, height).contains(&fourth));
         let decode = |parent: u64, comet: u64| {
             let planted = fixture.snapshot_with_inbox_words([
                 (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
@@ -553,7 +555,7 @@ fn snapshot_decodes_the_shared_landing_word_and_rejects_each_contradictory_field
     use crate::test_utils::vectors;
     use abci::l1::layout::inbox;
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(18, 18);
-    let path = |field: &str| format!("/packed_words/inbox_285_word1/0/{field}");
+    let path = |field: &str| format!("/packed_words/inbox_257_word1/0/{field}");
     let word = U256::from_be_bytes(vectors::b256_at(&path("word")).0);
     let parent = vectors::u64_at(&path("parent_height"));
     let generation = vectors::u64_at(&path("generation"));
@@ -593,7 +595,6 @@ fn nonzero_etna_start_requires_switch_configuration() {
     let g = &fixture.snapshot.genesis;
     let landing = inbox::landing_record_slots(start);
     let planted = fixture.snapshot_with_inbox_words([
-        (inbox::slot(inbox::GENESIS_PACKED), U256::from(start) | (U256::from(g.l1_0) << 48)),
         (inbox::generation_slots(0)[0], U256::from(start)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(start)),
         (landing[0], U256::from(start)),
@@ -627,7 +628,7 @@ fn nonzero_etna_start_requires_switch_configuration() {
 }
 
 #[test]
-fn snapshot_validates_the_generation_max_anchor_age_and_ignores_slot_282() {
+fn snapshot_validates_the_generation_max_anchor_age() {
     use abci::l1::layout::inbox;
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(6, 6);
     let valid = U256::from(abci::MIN_MAX_ANCHOR_AGE);
@@ -641,19 +642,16 @@ fn snapshot_validates_the_generation_max_anchor_age_and_ignores_slot_282() {
         )
     };
     for age in [0, abci::MIN_MAX_ANCHOR_AGE - 1] {
-        let decoded = decode(fixture.snapshot_with_inbox_words([
-            (inbox::generation_slots(0)[4], U256::from(age)),
-            (inbox::slot(inbox::MAX_ANCHOR_AGE), valid),
-        ]))
+        let decoded = decode(
+            fixture.snapshot_with_inbox_words([(inbox::generation_slots(0)[4], U256::from(age))]),
+        )
         .unwrap();
         let error = super::snapshot_generation(&decoded).unwrap_err();
         assert!(matches!(error, LanderError::Configuration(_)), "{error}");
     }
-    let decoded = decode(fixture.snapshot_with_inbox_words([
-        (inbox::generation_slots(0)[4], valid),
-        (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::ZERO),
-    ]))
-    .unwrap();
+    let decoded =
+        decode(fixture.snapshot_with_inbox_words([(inbox::generation_slots(0)[4], valid)]))
+            .unwrap();
     assert_eq!(
         super::snapshot_generation(&decoded).unwrap().max_anchor_age,
         abci::MIN_MAX_ANCHOR_AGE
@@ -837,7 +835,7 @@ fn checkpoint_anchor_reads_only_the_extra_data_prefix() {
 
 /// Reads are pinned to the snapshot block; no pause flag is read.
 #[tokio::test]
-async fn v1_deployment_reads_only_checked_getters_and_max_batch_blocks() {
+async fn deployment_reads_only_checked_getters_and_max_batch_blocks() {
     use crate::contracts::IEtnaInbox;
     use alloy::sol_types::{SolCall, SolValue};
     use alloy_primitives::Bytes;
@@ -872,8 +870,6 @@ async fn v1_deployment_reads_only_checked_getters_and_max_batch_blocks() {
                         }
                     };
                 }
-                answer!(VERSIONCall, U256::from(if mode == 3 { 2 } else { 1 }));
-                answer!(isInitializedCall, true);
                 answer!(l2ChainIdCall, U256::from(chain_id));
                 answer!(configHashCall, if mode == 5 { B256::ZERO } else { config });
                 answer!(maxBatchBlocksCall, U256::from(120));
@@ -893,16 +889,14 @@ async fn v1_deployment_reads_only_checked_getters_and_max_batch_blocks() {
             source.deployment(snapshot).await.unwrap(),
             crate::l1::Deployment { max_batch_blocks: 120 }
         );
-        assert_eq!(calls() - before, 5, "exactly the five checked getters, no eth_getCode");
+        assert_eq!(calls() - before, 3, "exactly the three checked getters, no eth_getCode");
     }
     assert!(server.requests.lock().unwrap().iter().all(|request| request["method"] == "eth_call"));
-    for invalid in [3, 5] {
-        mode.store(invalid, Ordering::Relaxed);
-        assert!(matches!(
-            source.deployment(&fixture.snapshot).await,
-            Err(LanderError::Configuration(_))
-        ));
-    }
+    mode.store(5, Ordering::Relaxed);
+    assert!(matches!(
+        source.deployment(&fixture.snapshot).await,
+        Err(LanderError::Configuration(_))
+    ));
 }
 
 /// A `configHash()` over another staking proxy, U or L2 chain id is refused.
@@ -934,8 +928,6 @@ async fn deployment_with_another_config_hash_is_refused() {
                     }
                 };
             }
-            answer!(VERSIONCall, U256::from(1));
-            answer!(isInitializedCall, true);
             answer!(l2ChainIdCall, U256::from(chain_id));
             answer!(configHashCall, answered);
             answer!(maxBatchBlocksCall, U256::from(120));
@@ -995,7 +987,7 @@ async fn recovery_rpc_start_anchor_reads_r() {
 async fn starting_witness_is_read_at_the_reference_hash() {
     let f = crate::test_utils::consensus_mpt::recovery::fixture(6, 12, 18).await;
     let reference = f.l1_headers[&22].clone();
-    let slots = crate::l1::starting_slots(2);
+    let slots = crate::l1::starting_slots(0, 2);
     let served = f.import_witness(f.params.inbox, &slots, 22);
     let pin = reference.hash();
     let expected_slots = slots.clone();
@@ -1011,7 +1003,7 @@ async fn starting_witness_is_read_at_the_reference_hash() {
     })
     .await;
     let source = RpcLandingSource::new(l1.provider.clone(), l1.provider.clone(), f.params.clone());
-    let witness = source.starting_inbox_witness(&reference, 2).await.unwrap();
+    let witness = source.starting_inbox_witness(&reference, 0, 2).await.unwrap();
     assert_eq!(witness, abci::AnchorWitness { l1_header: reference.clone(), inbox: served });
     let (_, generation_record) =
         crate::l1::verify_starting_inbox(&witness, &reference, 2, f.params.inbox).unwrap();
@@ -1064,6 +1056,8 @@ async fn recovery_finality_waits_for_proven_generation_and_rejects_tampering() {
 
 /// The Etna start S of the start-checkpoint tests.
 const SWITCH_S: u64 = 7;
+/// The state root of the EL header at [`SWITCH_S`].
+const START_STATE_ROOT: B256 = B256::repeat_byte(2);
 const L1_SIGNAL_SERVICE: alloy_primitives::Address = alloy_primitives::Address::repeat_byte(0x43);
 
 /// What the L1 serves to the start-checkpoint check.
@@ -1087,10 +1081,9 @@ fn switch_case() -> (BTreeMap<u64, RawL1Header>, LandingSnapshot, ChainParams, S
         signal_service_implementation: alloy_primitives::Address::repeat_byte(0x42),
         staking_implementation: alloy_primitives::Address::repeat_byte(0x43),
     });
-    let genesis = &snapshot.genesis;
     let l1 = SwitchL1 {
         signal_service: L1_SIGNAL_SERVICE,
-        checkpoint: Some((SWITCH_S, B256::ZERO, genesis.genesis_state_root)),
+        checkpoint: Some((SWITCH_S, B256::ZERO, START_STATE_ROOT)),
     };
     (headers, snapshot, params, l1)
 }
@@ -1102,7 +1095,8 @@ async fn switch_rpc(
     pin: B256,
     l1: Arc<Mutex<SwitchL1>>,
 ) -> RpcFixture {
-    use crate::{contracts::IEtnaInbox, l1::ISwitchCheckpointStore};
+    use crate::contracts::IEtnaInbox;
+    use abci::switch::ISwitchCheckpointStore;
     use alloy::sol_types::{SolCall, SolValue};
     use alloy_primitives::{Address, Bytes, aliases::U48};
     rpc(move |request| {
@@ -1163,12 +1157,12 @@ async fn start_checkpoint_matches_s_and_its_state_root_without_unzen_reads() {
     let facts = Arc::new(Mutex::new(facts));
     let l1 = switch_rpc(headers, params.inbox, snapshot.l1_block_hash, facts).await;
     let source = abci::l1::source::RpcL1Source::new(l1.provider.clone());
-    super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap();
+    super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT).await.unwrap();
     assert_eq!(switch_calls(&l1, params.inbox), 1);
     assert_eq!(switch_calls(&l1, L1_SIGNAL_SERVICE), 1);
     assert_eq!(l1.requests.lock().unwrap().len(), 2, "only the two checkpoint reads");
     let fresh = ChainParams { switch: None, ..params.clone() };
-    super::verify_start_checkpoint(&source, &fresh, &snapshot).await.unwrap();
+    super::verify_start_checkpoint(&source, &fresh, &snapshot, START_STATE_ROOT).await.unwrap();
     assert_eq!(l1.requests.lock().unwrap().len(), 2);
 }
 
@@ -1184,12 +1178,16 @@ async fn start_checkpoint_reads_the_state_root_and_never_the_hash() {
     assert!(hash.is_zero(), "the root-only SignalService returns no hash");
     for any in [B256::ZERO, snapshot.genesis.genesis_hash, B256::repeat_byte(0x99)] {
         *facts.lock().unwrap() = SwitchL1 { checkpoint: Some((s, any, root)), ..honest.clone() };
-        super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap();
+        super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT)
+            .await
+            .unwrap();
     }
     let other = B256::repeat_byte(0x99);
     for hash in [B256::ZERO, snapshot.genesis.genesis_hash] {
         *facts.lock().unwrap() = SwitchL1 { checkpoint: Some((s, hash, other)), ..honest.clone() };
-        let error = super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap_err();
+        let error = super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT)
+            .await
+            .unwrap_err();
         assert!(matches!(error, LanderError::Safety(_)), "{error}");
     }
 }
@@ -1202,10 +1200,14 @@ async fn start_checkpoint_missing_is_retryable_and_a_zero_signal_service_is_refu
     let l1 = switch_rpc(headers, params.inbox, snapshot.l1_block_hash, facts.clone()).await;
     let source = abci::l1::source::RpcL1Source::new(l1.provider.clone());
     facts.lock().unwrap().checkpoint = None;
-    let error = super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap_err();
+    let error = super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT)
+        .await
+        .unwrap_err();
     assert!(matches!(error, LanderError::Temporary(_)), "{error}");
     *facts.lock().unwrap() = SwitchL1 { signal_service: alloy_primitives::Address::ZERO, ..honest };
-    let error = super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap_err();
+    let error = super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT)
+        .await
+        .unwrap_err();
     assert!(matches!(error, LanderError::Configuration(_)), "{error}");
 }
 
@@ -1225,7 +1227,9 @@ async fn start_checkpoint_halts_on_a_contradicting_checkpoint() {
     ];
     for contradiction in contradictions {
         *facts.lock().unwrap() = contradiction;
-        let error = super::verify_start_checkpoint(&source, &params, &snapshot).await.unwrap_err();
+        let error = super::verify_start_checkpoint(&source, &params, &snapshot, START_STATE_ROOT)
+            .await
+            .unwrap_err();
         assert!(matches!(error, LanderError::Safety(_)), "{error}");
     }
 }

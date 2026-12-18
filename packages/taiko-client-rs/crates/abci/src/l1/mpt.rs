@@ -305,12 +305,12 @@ mod tests {
                 U256::from(5u64),
                 keccak256(b"inbox code"),
                 vec![
-                    (slot(258), U256::from(3u64)),
-                    (slot(268), U256::from(2u64)),
-                    (slot(271), U256::from_be_bytes([0xab; 32])),
-                    (slot(270), U256::ZERO),
-                    (slot(278), U256::MAX),
-                    (slot(279), U256::MAX),
+                    (slot(252), U256::from(3u64)),
+                    (slot(251), U256::from(2u64)),
+                    (slot(254), U256::from_be_bytes([0xab; 32])),
+                    (slot(253), U256::ZERO),
+                    (slot(255), U256::MAX),
+                    (slot(256), U256::MAX),
                     (slot(999), U256::from(1u64)),
                 ],
             ),
@@ -338,13 +338,13 @@ mod tests {
         let slots = anchor_slots();
         let witness = state.witness(INBOX, &slots);
         let verified = verify_account_witness(state.state_root(), &witness, &slots).unwrap();
-        assert_eq!(verified.get(slot(268)), Some(U256::from(2u64)));
-        assert_eq!(verified.get(slot(270)), Some(U256::ZERO));
-        assert_eq!(verified.get(slot(271)), Some(U256::from_be_bytes([0xab; 32])));
-        assert_eq!(verified.get(slot(278)), Some(U256::MAX));
-        assert_eq!(verified.get(slot(279)), Some(U256::MAX));
-        assert_eq!(verified.get(slot(293)), Some(U256::ZERO), "an absent slot reads zero");
-        for unrequested in [258, 999] {
+        assert_eq!(verified.get(slot(251)), Some(U256::from(2u64)));
+        assert_eq!(verified.get(slot(253)), Some(U256::ZERO));
+        assert_eq!(verified.get(slot(254)), Some(U256::from_be_bytes([0xab; 32])));
+        assert_eq!(verified.get(slot(255)), Some(U256::MAX));
+        assert_eq!(verified.get(slot(256)), Some(U256::MAX));
+        assert_eq!(verified.get(slot(260)), Some(U256::ZERO), "an absent slot reads zero");
+        for unrequested in [252, 999] {
             assert_eq!(verified.get(slot(unrequested)), None, "unrequested slots are not exposed");
         }
     }
@@ -354,17 +354,17 @@ mod tests {
         let state = state();
         let witness = state.witness(INBOX, &[]);
         let verified = verify_account_witness(state.state_root(), &witness, &[]).unwrap();
-        assert_eq!(verified.get(slot(258)), None);
+        assert_eq!(verified.get(slot(252)), None);
     }
 
     #[test]
     fn accepts_zero_values_with_exclusion_proofs() {
         let state = state();
-        let slots = vec![slot(270), slot(12_345)];
+        let slots = vec![slot(253), slot(12_345)];
         let witness = state.witness(INBOX, &slots);
         assert!(witness.storage.iter().all(|p| p.value.is_zero()));
         let verified = verify_account_witness(state.state_root(), &witness, &slots).unwrap();
-        assert_eq!(verified.get(slot(270)), Some(U256::ZERO));
+        assert_eq!(verified.get(slot(253)), Some(U256::ZERO));
         assert_eq!(verified.get(slot(12_345)), Some(U256::ZERO));
     }
 
@@ -375,7 +375,7 @@ mod tests {
         let witness = state.witness(EMPTY, &slots);
         assert_eq!(witness.storage_root, EMPTY_ROOT_HASH);
         let verified = verify_account_witness(state.state_root(), &witness, &slots).unwrap();
-        assert_eq!(verified.get(slot(268)), Some(U256::ZERO));
+        assert_eq!(verified.get(slot(251)), Some(U256::ZERO));
     }
 
     #[test]
@@ -421,7 +421,7 @@ mod tests {
         let mut witness = state.witness(INBOX, &slots);
         witness.storage[0].value = U256::from(7u64);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(268)), "{err:?}");
+        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(251)), "{err:?}");
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
         let mut witness = state.witness(INBOX, &slots);
         witness.storage[4].value = U256::ZERO;
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(279)), "{err:?}");
+        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(256)), "{err:?}");
     }
 
     #[test]
@@ -441,7 +441,7 @@ mod tests {
         let mut witness = state.witness(INBOX, &slots);
         witness.storage[1].value = U256::from(1u64);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(270)), "{err:?}");
+        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(253)), "{err:?}");
     }
 
     #[test]
@@ -453,7 +453,7 @@ mod tests {
         witness.storage[0].proof = witness.storage[1].proof.clone();
         witness.storage[1].proof = first;
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(268)), "{err:?}");
+        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(251)), "{err:?}");
     }
 
     #[test]

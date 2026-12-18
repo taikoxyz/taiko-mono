@@ -39,7 +39,7 @@ pub const STATE_FILE: &str = "abci-state.json";
 pub const TMP_FILE: &str = "abci-state.json.tmp";
 
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 25;
+pub const STATE_SCHEMA_VERSION: u32 = 26;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ pub struct AppState {
     /// The Etna genesis record verified at `InitChain`.
     pub genesis: GenesisRecord,
     /// The generation's maximum anchor age in seconds, from its generation record
-    /// ([`RecoveryStart::max_anchor_age`]), never Inbox slot 282.
+    /// ([`RecoveryStart::max_anchor_age`]).
     pub max_anchor_age: u64,
     /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
     /// commit.
@@ -749,7 +749,6 @@ mod tests {
             genesis_height: 0,
             l1_0: 1_000,
             genesis_hash: B256::repeat_byte(0x66),
-            genesis_state_root: B256::repeat_byte(0x77),
         };
         AppState {
             schema_version: STATE_SCHEMA_VERSION,

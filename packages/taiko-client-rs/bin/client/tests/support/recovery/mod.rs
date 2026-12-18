@@ -420,18 +420,17 @@ pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
-pub async fn recover_and_finalize(f: &ContractFixture, generation: u64, c: u64) -> Result<()> {
+pub async fn recover_and_finalize(f: &ContractFixture, c: u64) -> Result<()> {
     let p = &f.anvil.provider;
-    let (owner, call) = recover_call(f, generation, c).await?;
+    let (owner, call) = recover_call(f, c).await?;
     transact(p, owner, f.inbox, call).await?;
     mine_l1_blocks(p, 3).await?;
     Ok(())
 }
 
-/// The Inbox owner and its `recover` calldata from `generation` at the landed checkpoint `c`.
+/// The Inbox owner and its `recover` calldata at the landed checkpoint `c`.
 pub async fn recover_call(
     f: &ContractFixture,
-    generation: u64,
     c: u64,
 ) -> Result<(alloy_primitives::Address, Vec<u8>)> {
     let p = &f.anvil.provider;
@@ -440,7 +439,6 @@ pub async fn recover_call(
         p.get_block_by_number(BlockNumberOrTag::Latest).await?.context("L1 head")?.header.timestamp;
     let owner = view(p, f.inbox, EtnaInbox::ownerCall {}, None).await?;
     let call = EtnaInbox::recoverCall {
-        _expectedGeneration: U48::from(generation),
         _expectedC: U256::from(c),
         _expectedRecoveryNonce: nonce,
         _validUntil: U256::from(now + 3600),

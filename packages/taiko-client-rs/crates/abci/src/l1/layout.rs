@@ -11,36 +11,26 @@ pub use etna_core::staking;
 pub mod inbox {
     use alloy_primitives::{B256, U256};
 
-    /// Inbox initialization status (`_initStatus`): `uint8`, bits 0–7.
-    pub const STATUS: u64 = 258;
     /// `recoveryGeneration`: `uint48`, bits 0–47.
-    pub const RECOVERY_GENERATION: u64 = 268;
+    pub const RECOVERY_GENERATION: u64 = 251;
+    /// The configuration hash over the L2 chain id, the `EtnaStaking` proxy and U; nonzero exactly
+    /// when the Inbox is initialized.
+    pub const CONFIG_HASH: u64 = 252;
     /// `lastCheckpoint.height`: `uint48`, bits 0–47.
-    pub const LAST_CHECKPOINT_HEIGHT: u64 = 270;
+    pub const LAST_CHECKPOINT_HEIGHT: u64 = 253;
     /// `lastCheckpoint.blockHash`: `bytes32`.
-    pub const LAST_CHECKPOINT_HASH: u64 = 271;
-    /// Packed `genesisHeight` (S, bits 0–47) and `l1Block` (L1_0, bits 48–95); rest reserved.
-    pub const GENESIS_PACKED: u64 = 272;
-    /// `startBlockHash`: the Etna start block's hash.
-    pub const START_BLOCK_HASH: u64 = 273;
-    /// `startStateRoot`: the Etna start block's state root.
-    pub const START_STATE_ROOT: u64 = 274;
-    /// The configuration hash over the L2 chain id, the `EtnaStaking` proxy and U.
-    pub const CONFIG_HASH: u64 = 269;
+    pub const LAST_CHECKPOINT_HASH: u64 = 254;
     /// `fallbackKeysHash`, a whole `bytes32`; mutable via `setFallbackKeys`.
-    pub const FALLBACK_KEYS_HASH: u64 = 278;
+    pub const FALLBACK_KEYS_HASH: u64 = 255;
     /// `minTotalStake`, a whole `uint256`; mutable via `setMinTotalStake`. 2^256 − 1 makes no
     /// candidate usable.
-    pub const MIN_TOTAL_STAKE: u64 = 279;
-    /// `maxAnchorAge` in seconds (low 48 bits).
-    /// Never read by the node: blocks use the copy in their generation's record.
-    pub const MAX_ANCHOR_AGE: u64 = 282;
+    pub const MIN_TOTAL_STAKE: u64 = 256;
     /// Checkpoint landing records, keyed by endpoint height (STOR-B-9).
-    pub const LANDINGS: u64 = 285;
-    /// Immutable generation records, keyed by generation.
-    pub const GENERATIONS: u64 = 290;
+    pub const LANDINGS: u64 = 257;
+    /// Immutable generation records, keyed by generation. Generation 0's holds S and `L1_0`.
+    pub const GENERATIONS: u64 = 258;
     /// The rules schedule (STOR-B-15a); see [`RulesSchedule`].
-    pub const RULES_SCHEDULE: u64 = 293;
+    pub const RULES_SCHEDULE: u64 = 260;
 
     /// The `N` consecutive words of a Solidity mapping element, wrapping as Solidity does.
     fn mapping_words<const N: usize>(mapping: u64, key: u64) -> [B256; N] {
@@ -51,12 +41,12 @@ pub mod inbox {
         std::array::from_fn(|offset| B256::from(base.wrapping_add(U256::from(offset))))
     }
 
-    /// The three words of the slot 285 record of the landed endpoint `height`.
+    /// The three words of the slot 257 record of the landed endpoint `height`.
     pub fn landing_record_slots(height: u64) -> [B256; 3] {
         mapping_words(LANDINGS, height)
     }
 
-    /// One decoded slot 285 record (STOR-B-9, ENC-A-3). The start write records parent S,
+    /// One decoded slot 257 record (STOR-B-9, ENC-A-3). The start write records parent S,
     /// generation 0 and Comet hash 0.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct LandingRecord {
@@ -97,7 +87,7 @@ pub mod inbox {
         }
     }
 
-    /// Decoded slot 293, the rules schedule (START-10.1-3e, STOR-B-15a).
+    /// Decoded slot 260, the rules schedule (START-10.1-3e, STOR-B-15a).
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct RulesSchedule {
         /// The ruleset a block runs under before `rules_time`.
@@ -111,10 +101,10 @@ pub mod inbox {
     }
 
     impl RulesSchedule {
-        /// The lowest reserved bit of slot 293.
+        /// The lowest reserved bit of slot 260.
         pub const RESERVED_BIT: usize = 192;
 
-        /// Decodes slot 293; reserved bits are the L1 witness verifier's to check.
+        /// Decodes slot 260; reserved bits are the L1 witness verifier's to check.
         pub fn decode(word: U256) -> Self {
             Self {
                 active_rules: super::word_u48(word, 0),
@@ -130,7 +120,7 @@ pub mod inbox {
         }
     }
 
-    /// The five words of `generation`'s record at slot 290.
+    /// The five words of `generation`'s record at slot 258.
     pub fn generation_slots(generation: u64) -> [B256; 5] {
         mapping_words(GENERATIONS, generation)
     }
@@ -152,11 +142,14 @@ pub mod inbox {
         )
     }
 
-    /// The words initialization fixes for good, which every recovery observation must still
-    /// show as at `L1_0`: the genesis slots except the generation.
+    /// The fixed-slot words that stay fixed once the start is written, which every recovery
+    /// observation must still show as at `L1_0`: the config hash and generation 0's record. S's
+    /// landing record also never changes, but its slots depend on S, so only the genesis witness
+    /// proves it.
     pub fn deployment_slots() -> Vec<B256> {
-        let generation = slot(RECOVERY_GENERATION);
-        genesis_slots().into_iter().filter(|word| *word != generation).collect()
+        let mut slots = vec![slot(CONFIG_HASH)];
+        slots.extend(generation_slots(0));
+        slots
     }
 
     /// Exact slot order for a recovery observation: deployment, anchor, generation record and the
@@ -168,9 +161,6 @@ pub mod inbox {
         slots.extend(landing_record_slots(height));
         slots
     }
-
-    /// Inbox status after genesis initialization.
-    pub const ETNA_ACTIVE: u8 = 3;
 
     /// The 32-byte storage slot for the plain slot number `n`.
     pub fn slot(n: u64) -> B256 {
@@ -191,21 +181,15 @@ pub mod inbox {
         .to_vec()
     }
 
-    /// The genesis witness's slots, in this order. Slots 278, 279 and 282 are absent: they
-    /// change after initialization. The generation record fixes 278 and 282 for generation 0, and
-    /// anchors prove 279.
-    pub fn genesis_slots() -> Vec<B256> {
-        let mut slots = [
-            STATUS,
-            RECOVERY_GENERATION,
-            GENESIS_PACKED,
-            START_BLOCK_HASH,
-            START_STATE_ROOT,
-            CONFIG_HASH,
-        ]
-        .map(slot)
-        .to_vec();
+    /// The genesis witness's slots for the Etna start `start_height`, in this order: the
+    /// recovery generation, the config hash, generation 0's record, which holds S and `L1_0`, and
+    /// S's landing record, which holds the start's hash. Slots 255 and 256 are absent: they change
+    /// after initialization. Generation 0's record fixes 255 for that generation, and anchors
+    /// prove 256.
+    pub fn genesis_slots(start_height: u64) -> Vec<B256> {
+        let mut slots = [RECOVERY_GENERATION, CONFIG_HASH].map(slot).to_vec();
         slots.extend(generation_slots(0));
+        slots.extend(landing_record_slots(start_height));
         slots
     }
 }
@@ -226,11 +210,6 @@ pub fn word_u32(word: U256, bit_offset: usize) -> u32 {
     (word >> bit_offset).wrapping_to::<u32>()
 }
 
-/// The `uint8` at `bit_offset` (low-order-first); bits past the word read as zero.
-pub fn word_u8(word: U256, bit_offset: usize) -> u8 {
-    (word >> bit_offset).wrapping_to::<u8>()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,16 +219,16 @@ mod tests {
     #[test]
     fn inbox_plain_slots_are_big_endian_numbers() {
         assert_eq!(
-            inbox::slot(inbox::STATUS),
-            b256!("0000000000000000000000000000000000000000000000000000000000000102")
+            inbox::slot(inbox::RECOVERY_GENERATION),
+            b256!("00000000000000000000000000000000000000000000000000000000000000fb")
         );
         assert_eq!(
             inbox::slot(inbox::FALLBACK_KEYS_HASH),
-            b256!("0000000000000000000000000000000000000000000000000000000000000116")
+            b256!("00000000000000000000000000000000000000000000000000000000000000ff")
         );
         assert_eq!(
             inbox::slot(inbox::MIN_TOTAL_STAKE),
-            b256!("0000000000000000000000000000000000000000000000000000000000000117")
+            b256!("0000000000000000000000000000000000000000000000000000000000000100")
         );
         assert_eq!(inbox::slot(0), B256::ZERO);
         assert_eq!(inbox::slot(u64::MAX), B256::from(U256::from(u64::MAX)));
@@ -259,38 +238,32 @@ mod tests {
     #[test]
     fn inbox_slots_match_the_shared_vectors() {
         let slots = vectors::at("/layout/inbox/slots").as_object().expect("named slots");
-        assert_eq!(slots.len(), 15);
+        assert_eq!(slots.len(), 10);
         for name in slots.keys() {
             let constant = match name.as_str() {
-                "initialization_status" => inbox::STATUS,
                 "recovery_generation" => inbox::RECOVERY_GENERATION,
                 "config_hash" => inbox::CONFIG_HASH,
                 "last_checkpoint_height" => inbox::LAST_CHECKPOINT_HEIGHT,
                 "last_checkpoint_hash" => inbox::LAST_CHECKPOINT_HASH,
-                "genesis_packed" => inbox::GENESIS_PACKED,
-                "genesis_block_hash" => inbox::START_BLOCK_HASH,
-                "genesis_state_root" => inbox::START_STATE_ROOT,
                 "fallback_keys_hash" => inbox::FALLBACK_KEYS_HASH,
                 "min_total_stake" => inbox::MIN_TOTAL_STAKE,
-                "max_anchor_age" => inbox::MAX_ANCHOR_AGE,
                 "landings" => inbox::LANDINGS,
                 "generations" => inbox::GENERATIONS,
                 // Governance authorization state is deliberately absent from node witnesses.
-                "recovery_nonce" => 292,
+                "recovery_nonce" => 259,
                 "rules_schedule" => inbox::RULES_SCHEDULE,
                 other => panic!("the node reads no Inbox slot named {other}"),
             };
             assert_eq!(constant, vectors::u64_at(&format!("/layout/inbox/slots/{name}")), "{name}");
         }
         assert_eq!(
-            u64::from(inbox::ETNA_ACTIVE),
-            vectors::u64_at("/layout/inbox/initialized_status")
+            inbox::anchor_slots(),
+            vectors::u64s_at("/layout/inbox/anchor_slots")
+                .into_iter()
+                .map(inbox::slot)
+                .collect::<Vec<_>>()
         );
-        assert!(!inbox::anchor_slots().contains(&inbox::slot(292)));
-        for reserved in vectors::u64s_at("/layout/inbox/reserved_slots") {
-            let reserved = inbox::slot(reserved);
-            assert!(!inbox::recovery_slots(1, 6).contains(&reserved), "{reserved}");
-        }
+        assert!(!inbox::recovery_slots(1, 6).contains(&inbox::slot(259)));
         let generation_slots: fn(u64) -> Vec<B256> =
             |generation| inbox::generation_slots(generation).into();
         let landing_slots: fn(u64) -> Vec<B256> =
@@ -374,26 +347,18 @@ mod tests {
         }
     }
     #[test]
-    fn genesis_slots_exclude_278_279_and_282() {
-        let mut expected: Vec<B256> = [
-            "initialization_status",
-            "recovery_generation",
-            "genesis_packed",
-            "genesis_block_hash",
-            "genesis_state_root",
-            "config_hash",
-        ]
-        .map(|name| inbox::slot(vectors::u64_at(&format!("/layout/inbox/slots/{name}"))))
-        .to_vec();
+    fn genesis_slots_hold_generation_zero_and_the_start_landing_but_not_255_or_256() {
+        let mut expected: Vec<B256> = ["recovery_generation", "config_hash"]
+            .map(|name| inbox::slot(vectors::u64_at(&format!("/layout/inbox/slots/{name}"))))
+            .to_vec();
         expected.extend(inbox::generation_slots(0));
-        assert_eq!(inbox::genesis_slots(), expected);
-        for slot in [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE, inbox::MAX_ANCHOR_AGE] {
-            assert!(!inbox::genesis_slots().contains(&inbox::slot(slot)), "{slot}");
+        expected.extend(inbox::landing_record_slots(40));
+        assert_eq!(inbox::genesis_slots(40), expected);
+        for slot in [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE] {
+            assert!(!inbox::genesis_slots(40).contains(&inbox::slot(slot)), "{slot}");
         }
-        assert_eq!(inbox::CONFIG_HASH, 269);
     }
 
-    /// Slot 282 is not read: an Inbox upgrade may rewrite it before a recovery.
     #[test]
     fn recovery_slots_keep_the_mutable_words_out_of_the_deployment_facts() {
         let deployment = inbox::deployment_slots();
@@ -404,10 +369,9 @@ mod tests {
             assert!(inbox::anchor_slots().contains(&inbox::slot(mutable)), "{mutable}");
             assert!(inbox::recovery_slots(2, 6).contains(&inbox::slot(mutable)), "{mutable}");
         }
-        assert!(deployment.iter().all(|word| inbox::genesis_slots().contains(word)));
+        assert!(deployment.iter().all(|word| inbox::genesis_slots(0).contains(word)));
         assert!(deployment.contains(&inbox::generation_slots(0)[3]));
         assert!(deployment.contains(&inbox::generation_slots(0)[4]));
-        assert!(!inbox::recovery_slots(2, 6).contains(&inbox::slot(inbox::MAX_ANCHOR_AGE)));
         let mut expected = deployment;
         expected.extend(inbox::anchor_slots());
         expected.extend(inbox::generation_slots(2));
@@ -509,11 +473,6 @@ mod tests {
         assert_eq!(word_u32(word, 64), 9);
         assert_eq!(word_u32(word, 96), 0xaaaa_aaaa);
 
-        // uint8 at bit 0 ignores higher bits; a field straddling the top reads zeros past bit 255.
-        let word = U256::from(0x1_03u64);
-        assert_eq!(word_u8(word, 0), 3);
-        assert_eq!(word_u8(word, 8), 1);
-        assert_eq!(word_u8(U256::MAX, 252), 0x0f);
         assert_eq!(word_u64(U256::MAX, 256), 0);
     }
 }

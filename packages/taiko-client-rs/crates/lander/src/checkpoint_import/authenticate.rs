@@ -72,11 +72,11 @@ where
         canonical(own_l1, header).await?;
     }
     let (start, start_hash) = (fixed.start_height(), fixed.start_hash());
-    if package.start_header.as_ref().is_some_and(|header| {
-        header.number != start ||
-            header.hash_slow() != start_hash ||
-            (fixed.recovery.is_none() && header.state_root != fixed.genesis.genesis_state_root)
-    }) {
+    if package
+        .start_header
+        .as_ref()
+        .is_some_and(|header| header.number != start || header.hash_slow() != start_hash)
+    {
         return Err(candidate("fixed start execution header mismatch"));
     }
     let (recovery_witness, start_anchor, start_parent) =
@@ -125,7 +125,7 @@ where
             }
             _ => return Err(candidate("recovery bootstrap presence differs from original genesis")),
         };
-    let landing =
+    let (landing, snapshot) =
         own_landing(own_l1, params, package.checkpoint_height, &fixed, recovery_witness).await?;
     // The start state InitChain persists for the same genesis (DATA-5.4-1, RECOV-8.4-7).
     let mut state = fixed
@@ -160,6 +160,14 @@ where
             return Err(candidate("start import must use fixed-genesis initialization"));
         }
         let headers = execution_prefix(package, &fixed, start, start, params)?;
+        if start == fixed.genesis.genesis_height {
+            let header = headers.last().expect("verified start prefix");
+            crate::l1::verify_start_checkpoint(own_l1, params, &snapshot, header.state_root)
+                .await
+                .map_err(
+                    |error| if error.is_retryable() { unavailable(error) } else { safety(error) },
+                )?;
+        }
         if fixed.recovery.is_none() {
             let header = headers.last().expect("verified start prefix");
             let preceding_time = headers.iter().rev().nth(1).map_or(0, |h| h.timestamp);
@@ -432,14 +440,15 @@ where
     })
 }
 
-/// Read the selected landing under the own-finalized state root, never a publisher root.
+/// Read the selected landing under the own-finalized state root, never a publisher root, and
+/// return it with the snapshot that authenticated it.
 async fn own_landing<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
     selected: u64,
     fixed: &abci::genesis::VerifiedGenesis,
     recovery_witness: Option<Bytes>,
-) -> Result<Landing, ImportError> {
+) -> Result<(Landing, crate::types::LandingSnapshot), ImportError> {
     let finalized = l1.finalized_number().await.map_err(own_error)?;
     let header = abci::l1::source::header_at(l1, finalized).await.map_err(own_error)?;
     own_canonical(l1, &header).await?;
@@ -453,8 +462,14 @@ async fn own_landing<L: L1Source + ?Sized>(
         storage.get(inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT)).expect("verified slot"),
         0,
     );
+    let etna_start =
+        word_u48(storage.get(inbox::generation_slots(0)[0]).expect("verified slot"), 0);
     let proof = l1
-        .account_witness(params.inbox, &crate::l1::snapshot_landing_slots(height), finalized)
+        .account_witness(
+            params.inbox,
+            &crate::l1::snapshot_landing_slots(etna_start, height),
+            finalized,
+        )
         .await
         .map_err(own_error)?;
     let mut snapshot = crate::l1::decode_snapshot(
@@ -485,19 +500,14 @@ async fn own_landing<L: L1Source + ?Sized>(
     {
         return Err(safety("selected initial landing contradicts fixed genesis"));
     }
-    if selected == fixed.genesis.genesis_height && params.switch.is_some() {
-        crate::l1::verify_start_checkpoint(l1, params, &snapshot).await.map_err(|error| {
-            if error.is_retryable() { unavailable(error) } else { safety(error) }
-        })?;
-    }
     if selected > start && selected < snapshot.checkpoint_height {
         verify_settled_suffix(l1, &snapshot, &landing, start).await?;
     }
     own_canonical(l1, &header).await?;
-    Ok(landing)
+    Ok((landing, snapshot))
 }
 
-/// Authenticate one slot-285 record's three words against the pinned finalized root.
+/// Authenticate one slot-257 record's three words against the pinned finalized root.
 async fn read_landing<L: L1Source + ?Sized>(
     l1: &L,
     inbox_address: alloy_primitives::Address,
@@ -525,7 +535,7 @@ async fn read_landing<L: L1Source + ?Sized>(
 
 /// Walk the settled parent links from the current frontier down to the selected height.
 ///
-/// A same-generation rollback can strand old slot-285 records, so only this chain counts.
+/// A same-generation rollback can strand old slot-257 records, so only this chain counts.
 async fn verify_settled_suffix<L: L1Source + ?Sized>(
     l1: &L,
     snapshot: &crate::LandingSnapshot,
@@ -680,9 +690,7 @@ fn execution_prefix(
         }
     }
     if let Some(header) = headers.iter().find(|h| h.number == start) &&
-        (header.hash_slow() != fixed.start_hash() ||
-            (fixed.recovery.is_none() &&
-                header.state_root != fixed.genesis.genesis_state_root))
+        header.hash_slow() != fixed.start_hash()
     {
         return Err(candidate("execution prefix contradicts fixed start"));
     }

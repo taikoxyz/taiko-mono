@@ -78,7 +78,7 @@ pub(super) fn observation(
             return Err(invalid("immutable deployment facts changed"));
         }
     }
-    let start = word_u48(word(&storage, inbox::slot(inbox::GENESIS_PACKED)), 0);
+    let start = word_u48(word(&storage, inbox::generation_slots(0)[0]), 0);
     let record = inbox::decode_generation_record(
         inbox::generation_slots(w.generation).map(|s| word(&storage, s)),
     )
@@ -185,8 +185,7 @@ pub(crate) fn verify_recovery(
     }
     if w.el_header.hash_slow() != observed.landing.el_hash ||
         (observed.record.start_height == context.genesis.genesis_height &&
-            (observed.landing.el_hash != context.genesis.genesis_hash ||
-                w.el_header.state_root != context.genesis.genesis_state_root))
+            observed.landing.el_hash != context.genesis.genesis_hash)
     {
         return Err(invalid("EL start header does not match retained landing"));
     }

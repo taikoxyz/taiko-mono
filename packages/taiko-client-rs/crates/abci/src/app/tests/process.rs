@@ -18,7 +18,7 @@ use crate::{
     envelope::{EnvelopeError, EtnaEnvelope},
     l1::L1Error,
     rules::RuleViolation,
-    test_utils::{GenesisSpec, edit_l1_header, test_key},
+    test_utils::{edit_l1_header, test_key},
 };
 
 /// One in-place header mutation.
@@ -38,7 +38,7 @@ async fn authenticated_rules_schedule_controls_proposal_admission() {
         let mut app = mid_epoch(&fx, dir.path(), 6).await;
         let mut accounts = filler_accounts();
         let mut account = inbox_account(fx.params.inbox, &fx.inbox);
-        account.4.push((crate::l1::layout::inbox::slot(293), word));
+        account.4.push((crate::l1::layout::inbox::slot(260), word));
         accounts.push(account);
         let state = TestState::new(accounts);
         let header = l1_header(66, Fixture::l1_timestamp(66));
@@ -516,26 +516,6 @@ async fn stale_anchor_proposal_is_rejected() {
     assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
 }
 
-/// An Inbox upgrade may rewrite slot 282 after the start write; the generation record still rules.
-#[tokio::test]
-async fn anchor_freshness_uses_the_generation_records_max_anchor_age_not_slot_282() {
-    let slot_282 = 1_152;
-    let fx = Fixture::build(GenesisSpec { slot_282: Some(slot_282), ..GenesisSpec::new(1) });
-    assert_eq!(fx.max_anchor_age, 7_200);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    assert_eq!(app.state().unwrap().max_anchor_age, fx.max_anchor_age);
-    set_anchor_age(&mut app, 7_200);
-    let env = hand_envelope(&app, None);
-    let (resp, _) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    set_anchor_age(&mut app, 7_201);
-    let env = hand_envelope(&app, None);
-    assert_eq!(
-        validate(&app, &env).map(|_| ()),
-        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: 7_201, max: 7_200 }))
-    );
-}
 /// Validity must not depend on the finalized head, or a retained proposal would expire.
 #[tokio::test]
 async fn finalized_head_advance_does_not_expire_proposal_or_require_cached_acceptance() {

@@ -408,14 +408,6 @@ async fn failing_pre_checks_propose_nothing() {
     let mut app = mid_epoch(&fx, dir.path(), fx.params.unsettled_limit).await;
     assert_eq!(refused(&mut app).await, "back_pressure");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
-
-    // The finalized Inbox is not (or no longer) active.
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let mut inbox = fx.inbox.clone();
-    inbox.status = 2;
-    fx.advance_l1(app.l1(), 66, &inbox);
-    assert!(propose(&mut app).await.anchor.is_some());
 }
 
 #[tokio::test]

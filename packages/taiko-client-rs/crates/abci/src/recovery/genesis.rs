@@ -183,13 +183,7 @@ pub(crate) async fn historical_anchor<L: L1Source + ?Sized>(
     params: &ChainParams,
     witness: &super::RecoveryWitness,
 ) -> Result<Option<alloy_primitives::Bytes>, RecoveryError> {
-    let start = witness
-        .genesis
-        .inbox
-        .storage
-        .iter()
-        .find(|proof| proof.slot == inbox::slot(inbox::GENESIS_PACKED))
-        .map(|proof| crate::l1::layout::word_u48(proof.value, 0))
+    let start = crate::l1::witness::claimed_start_height(&witness.genesis.inbox)
         .ok_or_else(|| invalid("missing deployment start slot"))?;
     let anchor = if witness.el_header.number == start {
         None

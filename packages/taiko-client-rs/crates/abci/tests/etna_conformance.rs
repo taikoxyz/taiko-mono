@@ -634,7 +634,6 @@ impl BlockCase {
             genesis_height: 0,
             l1_0: self.l1_0,
             genesis_hash: B256::repeat_byte(0x0e),
-            genesis_state_root: B256::repeat_byte(0x0f),
         };
         let (parent, parent_anchor) = (self.parent(), self.parent_anchor.anchor_state());
         let signers = comet_order(&self.signers).expect("a valid signing set");

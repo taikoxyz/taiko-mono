@@ -1,7 +1,7 @@
 {
   "artifact": {
     "path": "crates/test-harness/contracts/InboxSetter.json",
-    "sha256": "bdea60ac490f858d08c4ae19c144f492d1a3070a20752f4bfe76a19e223adc94"
+    "sha256": "fd34dbfc9a356a263b7b1297393d084256577b3d7554210bb09793f555e16a7a"
   },
   "compiler": {
     "version": "0.8.30+commit.73712a01"
@@ -29,8 +29,8 @@
     "remappings": []
   },
   "source": {
-    "keccak256": "0x5c8fcc855e378473914de4ec19a2ec194b294cd61235278297ef675dbb042039",
+    "keccak256": "0x02980ce5de3d2af858c2be9aae5d43d2b822b4d5f56dd93914723c63895c6abd",
     "path": "crates/test-harness/contracts/InboxSetter.sol",
-    "sha256": "e60b203c0bf221c966c0a590dc62079b23aa865efa9c8d87d7452efcd281d762"
+    "sha256": "497ebde8c67befc4b82a3ac94abf02da9169c16bf92dfe15c4cf8d3fd2eb8fac"
   }
 }

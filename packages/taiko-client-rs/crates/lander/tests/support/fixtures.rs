@@ -256,7 +256,10 @@ impl FixtureChain {
         let inbox_witness = source
             .account_witness(
                 fixture.inbox,
-                &lander::l1::snapshot_landing_slots(checkpoint.height.to()),
+                &lander::l1::snapshot_landing_slots(
+                    fixture.genesis.genesis_height,
+                    checkpoint.height.to(),
+                ),
                 state.number(),
             )
             .await?;
@@ -495,9 +498,10 @@ impl LandingSource for FixtureLanding {
     async fn starting_inbox_witness(
         &self,
         reference: &abci::RawL1Header,
+        start_height: u64,
         generation: u64,
     ) -> lander::error::Result<abci::AnchorWitness> {
-        self.rpc.starting_inbox_witness(reference, generation).await
+        self.rpc.starting_inbox_witness(reference, start_height, generation).await
     }
     async fn fallback_keys(
         &self,

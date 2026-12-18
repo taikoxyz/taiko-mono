@@ -9,9 +9,12 @@ use abci::{
         layout::{inbox, word_u48},
         mpt::{verify_account_absence, verify_account_witness},
         source::{L1Source as AnchorSource, RpcL1Source},
-        witness::{WitnessError, verify_anchor_witness, verify_genesis_inbox},
+        witness::{
+            WitnessError, claimed_start_height, verify_anchor_witness, verify_genesis_inbox,
+        },
     },
     staking::{self, StakingWords},
+    switch::StartCheckpointError,
 };
 use alloy::sol_types::SolCall;
 use alloy_consensus::Header;
@@ -28,23 +31,6 @@ use crate::{
     error::{LanderError, Result, sanitized_rpc_error},
     types::LandingSnapshot,
 };
-
-alloy::sol! {
-    /// SignalService's checkpoint read, which authenticates the Unzen state root at S.
-    interface ISwitchCheckpointStore {
-        /// Unzen's settled execution checkpoint.
-        struct Checkpoint {
-            /// Settled execution height.
-            uint48 blockNumber;
-            /// Always zero from the root-only SignalService; never read.
-            bytes32 blockHash;
-            /// Settled execution state root.
-            bytes32 stateRoot;
-        }
-        /// Read the checkpoint at exactly the requested height.
-        function getCheckpoint(uint48 blockNumber) external view returns (Checkpoint memory);
-    }
-}
 
 /// EIP-2935's block-hash retention window, as enforced by the pinned Inbox.
 const REFERENCE_WINDOW: u64 = 8191;
@@ -128,6 +114,7 @@ pub trait LandingSource: Send + Sync {
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
+        start_height: u64,
         generation: u64,
     ) -> Result<AnchorWitness>;
     /// The fallback key list hashing to `hash`, read at L1 block `at` (number `at_number`) with a
@@ -329,7 +316,9 @@ impl LandingSource for RpcLandingSource {
                 storage.get(inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT)).expect("verified slot"),
                 0,
             );
-            let landing_slots = snapshot_landing_slots(height);
+            let start =
+                word_u48(storage.get(inbox::generation_slots(0)[0]).expect("verified slot"), 0);
+            let landing_slots = snapshot_landing_slots(start, height);
             let witness = self
                 .anchors
                 .account_witness_hash_canonical(self.params.inbox, &landing_slots, raw.hash())
@@ -390,11 +379,6 @@ impl LandingSource for RpcLandingSource {
             }
             preceding.timestamp
         };
-        if header.number == snapshot.genesis.genesis_height &&
-            header.state_root != snapshot.genesis.genesis_state_root
-        {
-            return Err(LanderError::Safety("EL start state root contradicts Inbox".into()));
-        }
         Ok(ParentContext { header, grandparent_timestamp })
     }
 
@@ -427,13 +411,14 @@ impl LandingSource for RpcLandingSource {
     async fn starting_inbox_witness(
         &self,
         reference: &RawL1Header,
+        start_height: u64,
         generation: u64,
     ) -> Result<AnchorWitness> {
         let inbox = self
             .anchors
             .account_witness_hash_canonical(
                 self.params.inbox,
-                &starting_slots(generation),
+                &starting_slots(start_height, generation),
                 reference.hash(),
             )
             .await
@@ -479,8 +464,8 @@ impl LandingSource for RpcLandingSource {
         Ok(headers)
     }
 
-    /// Five `eth_call`s at one canonical L1 block; no code read, since no rule pins the
-    /// implementation.
+    /// Three `eth_call`s at one canonical L1 block; no code read, since no rule pins the
+    /// implementation. The matching config hash also shows the Inbox is initialized.
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment> {
         authenticate_snapshot(snapshot, &self.params)?;
         macro_rules! read {
@@ -500,17 +485,11 @@ impl LandingSource for RpcLandingSource {
                     .map_err(|_| LanderError::Configuration("invalid Inbox ABI response".into()))?
             }};
         }
-        let version = read!(VERSIONCall);
-        let initialized = read!(isInitializedCall);
         let chain = read!(l2ChainIdCall);
         let config = read!(configHashCall);
-        if version != 1 ||
-            !initialized ||
-            chain != snapshot.l2_chain_id ||
-            config != self.params.config_hash()
-        {
+        if chain != snapshot.l2_chain_id || config != self.params.config_hash() {
             return Err(LanderError::Configuration(
-                "Inbox V1 deployment/configuration mismatch".into(),
+                "Inbox deployment/configuration mismatch".into(),
             ));
         }
         Ok(Deployment { max_batch_blocks: read!(maxBatchBlocksCall) })
@@ -557,47 +536,36 @@ impl LandingSource for RpcLandingSource {
     }
 }
 
-/// On a switching network, checks that the L1 SignalService checkpoint at S holds the start
-/// record's state root. Only checkpoint import at s = S needs it; the hash field is always zero,
-/// so the import checks S's hash against the EL header. A failed read is retryable; a mismatch
+/// On a switching network, checks that the L1 SignalService checkpoint at S holds
+/// `start_state_root`, the state root of the EL header whose hash is the start's. Only checkpoint
+/// import at s = S needs it; the hash field is always zero. A failed read is retryable; a mismatch
 /// is `Safety`.
 pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
     l1: &L,
     params: &ChainParams,
     snapshot: &LandingSnapshot,
+    start_state_root: B256,
 ) -> Result<()> {
     if params.switch.is_none() {
         return Ok(());
     }
-    let bytes = l1
-        .call_at(
-            snapshot.inbox,
-            IEtnaInbox::signalServiceCall {}.abi_encode().into(),
-            snapshot.l1_block_hash,
-        )
-        .await
-        .map_err(anchor_error)?;
-    let signal = IEtnaInbox::signalServiceCall::abi_decode_returns(&bytes).map_err(|_| {
-        LanderError::Configuration("invalid Inbox signalService ABI response".into())
-    })?;
-    if signal.is_zero() {
-        return Err(LanderError::Configuration("Inbox SignalService is zero".into()));
-    }
-    let call = ISwitchCheckpointStore::getCheckpointCall {
-        blockNumber: alloy_primitives::aliases::U48::from(snapshot.genesis.genesis_height),
-    };
-    let bytes = l1
-        .call_at(signal, call.abi_encode().into(), snapshot.l1_block_hash)
-        .await
-        .map_err(anchor_error)?;
-    let checkpoint = ISwitchCheckpointStore::getCheckpointCall::abi_decode_returns(&bytes)
-        .map_err(|_| LanderError::Safety("invalid SignalService checkpoint ABI response".into()))?;
-    if checkpoint.blockNumber.to::<u64>() != snapshot.genesis.genesis_height ||
+    let start = snapshot.genesis.genesis_height;
+    let checkpoint =
+        abci::switch::start_checkpoint(l1, snapshot.inbox, start, snapshot.l1_block_hash)
+            .await
+            .map_err(|error| match error {
+                StartCheckpointError::L1(error) => anchor_error(error),
+                StartCheckpointError::InvalidSignalService => {
+                    LanderError::Configuration(error.to_string())
+                }
+                StartCheckpointError::InvalidCheckpoint => LanderError::Safety(error.to_string()),
+            })?;
+    if checkpoint.blockNumber.to::<u64>() != start ||
         checkpoint.stateRoot.is_zero() ||
-        checkpoint.stateRoot != snapshot.genesis.genesis_state_root
+        checkpoint.stateRoot != start_state_root
     {
         return Err(LanderError::Safety(
-            "SignalService checkpoint contradicts the start record's height or state root".into(),
+            "SignalService checkpoint contradicts the start's height or state root".into(),
         ));
     }
     Ok(())
@@ -605,26 +573,28 @@ pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
 
 /// Prove the deployment, generation 0's record and checkpoint. Read maxAnchorAge from that record.
 pub fn snapshot_slots() -> Vec<B256> {
-    let mut slots = inbox::genesis_slots();
+    let mut slots = inbox::deployment_slots();
     slots.extend(inbox::anchor_slots());
     slots.sort_unstable();
     slots.dedup();
     slots
 }
 
-/// The starting Inbox slots a batch proves under its reference header: the genesis slots and
-/// `generation`'s record (slot 290). No anchor slot and no slot 282.
-pub fn starting_slots(generation: u64) -> Vec<B256> {
-    let mut slots = inbox::genesis_slots();
+/// The starting Inbox slots a batch proves under its reference header: the genesis slots of the
+/// Etna start `start` and `generation`'s record (slot 258). No anchor slot.
+pub fn starting_slots(start: u64, generation: u64) -> Vec<B256> {
+    let mut slots = inbox::genesis_slots(start);
     slots.extend(inbox::generation_slots(generation));
     slots.sort_unstable();
     slots.dedup();
     slots
 }
 
-/// Fixed Inbox facts plus the exact retained landing record at the supplied checkpoint.
-pub fn snapshot_landing_slots(height: u64) -> Vec<B256> {
+/// Fixed Inbox facts plus the exact retained landing records at the Etna start `start` and at the
+/// supplied checkpoint.
+pub fn snapshot_landing_slots(start: u64, height: u64) -> Vec<B256> {
     let mut slots = snapshot_slots();
+    slots.extend(inbox::landing_record_slots(start));
     slots.extend(inbox::landing_record_slots(height));
     slots.sort_unstable();
     slots.dedup();
@@ -648,20 +618,23 @@ pub(crate) fn decode_snapshot(
         .find(|proof| proof.slot == inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT))
         .map(|proof| word_u48(proof.value, 0))
         .ok_or_else(|| LanderError::Safety("snapshot checkpoint slot missing".into()))?;
+    let start = claimed_start_height(&witness)
+        .ok_or_else(|| LanderError::Safety("snapshot start slot missing".into()))?;
     let storage =
-        verify_account_witness(raw.state_root(), &witness, &snapshot_landing_slots(height))
+        verify_account_witness(raw.state_root(), &witness, &snapshot_landing_slots(start, height))
             .map_err(|e| LanderError::Safety(format!("Inbox snapshot proof: {e}")))?;
     let word = |slot| storage.get(inbox::slot(slot)).expect("verified snapshot slot");
     let (genesis, _, _) = verify_genesis_inbox(
         raw.state_root(),
-        &project_witness(&witness, &inbox::genesis_slots()),
+        &project_witness(&witness, &inbox::genesis_slots(start)),
         params.inbox,
     )
     .map_err(|e| match e {
         WitnessError::Mpt(_) |
         WitnessError::WrongContract { .. } |
         WitnessError::ReservedBits { .. } |
-        WitnessError::InvalidGenerationRecord => {
+        WitnessError::InvalidGenerationRecord |
+        WitnessError::InvalidStartLanding => {
             LanderError::Safety(format!("snapshot genesis/generation proof: {e}"))
         }
         _ => LanderError::Configuration(format!("Inbox genesis record is invalid: {e}")),
@@ -671,9 +644,6 @@ pub(crate) fn decode_snapshot(
             "Inbox configuration hash differs from the built-in chain id, staking proxy and U"
                 .into(),
         ));
-    }
-    if genesis.genesis_state_root.is_zero() {
-        return Err(LanderError::Configuration("Inbox genesis record is invalid".into()));
     }
     if genesis.genesis_height != 0 && params.switch.is_none() {
         return Err(LanderError::Configuration(
@@ -686,7 +656,7 @@ pub(crate) fn decode_snapshot(
         ));
     }
     let generation = word_u48(word(inbox::RECOVERY_GENERATION), 0);
-    // Slot 285 record. A landing may end at any height, so only the Etna start bounds it.
+    // Slot 257 record. A landing may end at any height, so only the Etna start bounds it.
     let record = inbox::LandingRecord::decode(
         inbox::landing_record_slots(height)
             .map(|slot| storage.get(slot).expect("verified landing slot")),
@@ -720,8 +690,8 @@ pub(crate) fn decode_snapshot(
 /// Verifies a batch's starting Inbox proof under its reference header and returns the genesis
 /// record and `generation`'s record.
 ///
-/// These words are write-once (slot 282 is excluded), so the reference proves what every later
-/// block reads. Any failure is `Safety`.
+/// These words are write-once, so the reference proves what every later block reads. Any failure
+/// is `Safety`.
 pub fn verify_starting_inbox(
     witness: &AnchorWitness,
     reference: &RawL1Header,
@@ -735,9 +705,11 @@ pub fn verify_starting_inbox(
         return Err(LanderError::Safety("starting proof names another Inbox".into()));
     }
     let root = reference.state_root();
-    let storage = verify_account_witness(root, &witness.inbox, &starting_slots(generation))
+    let start = claimed_start_height(&witness.inbox)
+        .ok_or_else(|| LanderError::Safety("starting proof lacks the start slot".into()))?;
+    let storage = verify_account_witness(root, &witness.inbox, &starting_slots(start, generation))
         .map_err(|e| LanderError::Safety(format!("starting Inbox proof: {e}")))?;
-    let genesis_proof = project_witness(&witness.inbox, &inbox::genesis_slots());
+    let genesis_proof = project_witness(&witness.inbox, &inbox::genesis_slots(start));
     let (genesis, facts, _) = verify_genesis_inbox(root, &genesis_proof, inbox_address)
         .map_err(|e| LanderError::Safety(format!("starting genesis proof: {e}")))?;
     if facts.recovery_generation != generation {
@@ -760,7 +732,7 @@ pub fn verify_starting_inbox(
 
 /// Verifies the anchor witness of checkpoint p against p's EL header and returns its anchor.
 ///
-/// p's header (hash in slot 285) binds the anchor via extraData and `parentBeaconBlockRoot`, so
+/// p's header (hash in slot 257) binds the anchor via extraData and `parentBeaconBlockRoot`, so
 /// no L1 ancestry is needed. Every failure is `Safety`.
 pub(crate) fn verify_checkpoint_anchor(
     witness: &AnchorWitness,
@@ -809,10 +781,12 @@ pub(crate) fn snapshot_generation(snapshot: &LandingSnapshot) -> Result<Generati
         }),
         None if snapshot.generation == 0 => {
             let root = snapshot.l1_header.state_root();
-            let slots = snapshot_landing_slots(snapshot.checkpoint_height);
+            let start = snapshot.genesis.genesis_height;
+            let slots = snapshot_landing_slots(start, snapshot.checkpoint_height);
             verify_account_witness(root, &snapshot.inbox_witness, &slots)
                 .map_err(|e| LanderError::Safety(format!("Inbox snapshot proof: {e}")))?;
-            let genesis_proof = project_witness(&snapshot.inbox_witness, &inbox::genesis_slots());
+            let genesis_proof =
+                project_witness(&snapshot.inbox_witness, &inbox::genesis_slots(start));
             let (_, _, generation_record) =
                 verify_genesis_inbox(root, &genesis_proof, snapshot.inbox)
                     .map_err(|e| LanderError::Safety(format!("snapshot genesis proof: {e}")))?;

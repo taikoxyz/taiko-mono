@@ -50,7 +50,6 @@ pub(crate) fn verify_start_witness(
     };
     if parent_header.number != snapshot.genesis.genesis_height ||
         parent_header.hash_slow() != snapshot.genesis.genesis_hash ||
-        parent_header.state_root != snapshot.genesis.genesis_state_root ||
         parent_header.timestamp >= config.fork_timestamp
     {
         return Err(LanderError::Safety("start proxy witness contradicts the S header".into()));
@@ -175,7 +174,7 @@ pub struct LandingSnapshot {
     pub checkpoint_comet_hash: B256,
     /// Authenticated genesis record.
     pub genesis: GenesisRecord,
-    /// Configuration hash (slot 269).
+    /// Configuration hash (slot 252).
     pub config_hash: B256,
     /// Raw L1 header authenticating every snapshot storage field.
     #[serde(with = "rlp_serde")]
@@ -800,7 +799,6 @@ mod tests {
         let mut snapshot = snapshot.clone();
         snapshot.genesis.genesis_height = S;
         snapshot.genesis.genesis_hash = header.hash_slow();
-        snapshot.genesis.genesis_state_root = header.state_root;
         snapshot.checkpoint_height = S;
         snapshot.checkpoint_hash = header.hash_slow();
         snapshot

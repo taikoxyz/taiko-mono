@@ -263,8 +263,9 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         EtnaInbox::NotGenesisSetter::SELECTOR,
     )
     .await?;
-    let unwritten = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
-    assert_eq!((unwritten.height_.to::<u64>(), unwritten.blockHash_), (0, B256::ZERO));
+    let start_landing = EtnaInbox::landingsCall { _height: U256::from(S) };
+    let unwritten = view(&p, f.inbox, start_landing.clone(), None).await?;
+    assert_eq!(unwritten.elHash, B256::ZERO);
     let written = transact(&p, multisig, f.inbox, set_etna_genesis.clone()).await?;
     let l1_0 = written.block_number.context("start write block")?;
     let event = written.decoded_log::<EtnaInbox::StartWritten>().context("StartWritten")?;
@@ -272,8 +273,16 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         (event.data.height, event.data.blockHash, event.data.stateRoot),
         (U256::from(S), hash, root)
     );
-    let recorded = view(&p, f.inbox, EtnaInbox::etnaStartCall {}, None).await?;
-    assert_eq!((recorded.height_.to::<u64>(), recorded.blockHash_), (S, hash));
+    let recorded = view(&p, f.inbox, start_landing, None).await?;
+    assert_eq!(
+        (
+            recorded.parentHeight.to::<u64>(),
+            recorded.generation.to::<u64>(),
+            recorded.elHash,
+            recorded.cometHash
+        ),
+        (S, 0, hash, B256::ZERO)
+    );
     assert_eq!(f.checkpoint().await?, (S, hash));
     assert_reverts(
         &p,
@@ -296,13 +305,8 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     assert_eq!(snapshot.checkpoint_height, S);
     assert_eq!(snapshot.checkpoint_hash, hash);
     assert_eq!(
-        (
-            snapshot.genesis.genesis_height,
-            snapshot.genesis.genesis_hash,
-            snapshot.genesis.genesis_state_root,
-            snapshot.genesis.l1_0,
-        ),
-        (S, hash, root, l1_0)
+        (snapshot.genesis.genesis_height, snapshot.genesis.genesis_hash, snapshot.genesis.l1_0),
+        (S, hash, l1_0)
     );
     f.genesis = snapshot.genesis.clone();
     let doc = abci::build_genesis(&abci::RpcL1Source::new(p.clone()), &f.params).await?;

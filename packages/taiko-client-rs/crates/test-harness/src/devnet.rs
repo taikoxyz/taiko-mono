@@ -43,7 +43,7 @@ pub struct DevnetSpec {
     pub unsettled_limit: u64,
     /// CometBFT `timeout_commit`, in milliseconds.
     pub timeout_commit_ms: u64,
-    /// `maxAnchorAge`, in seconds, planted at Inbox slot 282.
+    /// `maxAnchorAge`, in seconds, planted in generation 0's record.
     pub max_anchor_age: u64,
 }
 

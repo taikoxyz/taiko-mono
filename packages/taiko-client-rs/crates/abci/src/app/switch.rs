@@ -9,7 +9,7 @@ use crate::{
     config::SwitchConfig,
     engine::Engine,
     l1::{L1Source, OwnFinality, RawL1Header, own_finality},
-    switch::l2_signal_service_address,
+    switch::{StartCheckpointError, l2_signal_service_address},
     types::GenesisRecord,
 };
 
@@ -125,11 +125,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             let implementation = within(
                 what,
                 self.opts.engine_timeout,
-                self.engine.proxy_implementation(
-                    proxy,
-                    genesis.genesis_hash,
-                    genesis.genesis_state_root,
-                ),
+                self.engine.proxy_implementation(proxy, genesis.genesis_hash, header.state_root),
             )
             .await?
             .ok_or_else(|| {
@@ -141,7 +137,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 )));
             }
         }
-        Ok(())
+        self.verify_start_checkpoint(genesis, &header, observation).await
     }
 
     /// Checks before every trust grant that the node's fork time equals the EtnaInbox's
@@ -183,16 +179,50 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// Checks the own header's identity, authenticated state root and pre-Etna timestamp.
+    /// Checks that the own EL header at S has the state root of the L1 SignalService checkpoint at
+    /// S in the own finalized L1 block `observation` (SYNC-9-5a).
+    async fn verify_start_checkpoint(
+        &self,
+        genesis: &GenesisRecord,
+        header: &Header,
+        observation: &RawL1Header,
+    ) -> Result<(), AbciError> {
+        let read = crate::switch::start_checkpoint(
+            self.l1(),
+            self.params.inbox,
+            genesis.genesis_height,
+            observation.hash(),
+        );
+        let read = async { Ok::<_, AbciError>(read.await) };
+        let checkpoint =
+            match within("L1 SignalService checkpoint", self.opts.l1_timeout, read).await? {
+                Ok(checkpoint) => checkpoint,
+                Err(StartCheckpointError::L1(error)) if !error.is_integrity_failure() => {
+                    return Err(AbciError::TrustControl(format!(
+                        "L1 SignalService checkpoint at the Etna start is unavailable: {error}"
+                    )));
+                }
+                Err(StartCheckpointError::L1(error)) => return Err(error.into()),
+                Err(error) => return Err(AbciError::SafetyHalt(error.to_string())),
+            };
+        if checkpoint.blockNumber.to::<u64>() != genesis.genesis_height ||
+            checkpoint.stateRoot != header.state_root
+        {
+            return Err(AbciError::SafetyHalt(
+                "own EL state root at the Etna start differs from the L1 SignalService checkpoint"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks the own header's identity and pre-Etna timestamp.
     pub(super) fn check_switch_header(
         &self,
         genesis: &GenesisRecord,
         header: &Header,
     ) -> Result<(), AbciError> {
-        if header.number != genesis.genesis_height ||
-            header.hash_slow() != genesis.genesis_hash ||
-            header.state_root != genesis.genesis_state_root
-        {
+        if header.number != genesis.genesis_height || header.hash_slow() != genesis.genesis_hash {
             return Err(AbciError::SafetyHalt("own EL header contradicts the Etna start".into()));
         }
         if self
@@ -218,12 +248,15 @@ mod tests {
     use crate::{
         config::SwitchConfig,
         store::Store,
-        switch::SwitchGenesis,
+        switch::{SwitchGenesis, signalServiceCall},
         test_utils::{EngineCall, Fixture, MockEngine, MockL1},
     };
 
     /// The built-in `EtnaStaking` implementation of [`switching_app`].
     const STAKING_IMPLEMENTATION: Address = Address::with_last_byte(0x56);
+
+    /// The L1 SignalService of [`switching_app`]'s Inbox.
+    const L1_SIGNAL_SERVICE: Address = Address::with_last_byte(0x57);
 
     /// A switching app at S = 1 with the start header in its EL.
     fn switching_app(
@@ -236,9 +269,15 @@ mod tests {
         let genesis = GenesisRecord {
             genesis_height: start.number,
             genesis_hash: start.hash_slow(),
-            genesis_state_root: start.state_root,
             ..fx.genesis.clone()
         };
+        let l1 = fx.l1();
+        l1.plant_start_checkpoint(
+            fx.params.inbox,
+            L1_SIGNAL_SERVICE,
+            start.number,
+            (start.number, start.state_root),
+        );
         let mut params = fx.params.clone();
         params.switch = Some(SwitchConfig {
             unzen_inbox: Address::with_last_byte(1),
@@ -254,7 +293,7 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
-            fx.l1(),
+            l1,
             MockEngine::with_chain([start]),
             params,
             Store::volatile(dir.path().to_owned()),
@@ -340,12 +379,63 @@ mod tests {
             .into_iter()
             .filter(|call| matches!(call, EngineCall::ProxyImplementation { .. }))
             .collect();
+        let state_root = app.engine().state().chain[&genesis.genesis_height].state_root;
         let at_s = |proxy| EngineCall::ProxyImplementation {
             proxy,
             hash: genesis.genesis_hash,
-            state_root: genesis.genesis_state_root,
+            state_root,
         };
         assert_eq!(reads, [at_s(signal_service), at_s(fx.params.staking)]);
+    }
+
+    /// SYNC-9-5a: the own header of S must carry the state root of the L1 SignalService
+    /// checkpoint at S, read through the Inbox's `signalService()` at the observation's hash.
+    #[tokio::test]
+    async fn switch_genesis_requires_the_l1_signal_service_checkpoint_state_root_at_s() {
+        let fx = Fixture::genesis(1);
+        let implementation = Address::with_last_byte(2);
+        let fork_timestamp = fx.el_chain[0].timestamp + 1;
+        let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
+        {
+            let mut engine = app.engine().state();
+            let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
+            engine.proxy_implementations.insert(signal_service, Ok(implementation));
+            engine.proxy_implementations.insert(fx.params.staking, Ok(STAKING_IMPLEMENTATION));
+        }
+        let state_root = app.engine().state().chain[&genesis.genesis_height].state_root;
+        let height = genesis.genesis_height;
+        let plant = |signal_service, checkpoint| {
+            app.l1().plant_start_checkpoint(fx.params.inbox, signal_service, height, checkpoint)
+        };
+        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
+        let halted = |result: Result<(), AbciError>, expected: &str| {
+            assert!(
+                matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
+                "{expected}: {result:?}"
+            );
+        };
+
+        verify().await.unwrap();
+        assert!(app.l1().calls().contains(&crate::test_utils::L1Call::CallAt {
+            address: fx.params.inbox,
+            input: signalServiceCall {}.abi_encode().into(),
+            hash: fx.witness.l1_header.hash(),
+        }));
+        plant(L1_SIGNAL_SERVICE, (height, B256::repeat_byte(0x5e)));
+        halted(verify().await, "L1 SignalService checkpoint");
+        plant(L1_SIGNAL_SERVICE, (height + 1, state_root));
+        halted(verify().await, "L1 SignalService checkpoint");
+        plant(Address::ZERO, (height, state_root));
+        halted(verify().await, "SignalService");
+        app.l1().state().call_answers.clear();
+        let result = verify().await;
+        assert!(
+            matches!(result, Err(AbciError::TrustControl(ref reason))
+            if reason.contains("unavailable")),
+            "{result:?}"
+        );
+        plant(L1_SIGNAL_SERVICE, (height, state_root));
+        verify().await.unwrap();
     }
 
     /// The designated multisig is trusted only for S's height, so a record pairing an earlier

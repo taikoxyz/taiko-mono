@@ -520,7 +520,6 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     let mut app = fx.app(dir.path());
     let early = fx.genesis.l1_0 - 1;
     let empty = InboxStorage {
-        status: 0,
         recovery_generation: 0,
         last_checkpoint_height: 0,
         last_checkpoint_hash: B256::ZERO,
@@ -528,7 +527,6 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
         genesis: None,
         generation_keys_hash: B256::ZERO,
         generation_max_anchor_age: 0,
-        slot_282: 0,
         fallback_keys_hash: B256::ZERO,
         min_total_stake: U256::ZERO,
     };
@@ -631,7 +629,7 @@ async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates
     let reads = app.l1().calls().into_iter().filter(|call| {
         matches!(call, L1Call::AccountWitness { slots, block: 66, .. } if slots.contains(&record))
     });
-    assert_eq!(reads.count(), 1, "one slot 285 read for that checkpoint");
+    assert_eq!(reads.count(), 1, "one slot 257 read for that checkpoint");
     let before = app.l1().calls().len();
     app.refresh_trust().await.unwrap();
     assert_eq!(app.l1().calls()[before..], [L1Call::Finalized]);
@@ -704,7 +702,7 @@ async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matc
     assert!(app.store.fatal_evidence().unwrap().is_none());
 }
 
-/// SYNC-9-6a 6a.r: an unavailable slot 285 record is reread at the same pinned L1 block.
+/// SYNC-9-6a 6a.r: an unavailable slot 257 record is reread at the same pinned L1 block.
 #[tokio::test]
 async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     let fx = Fixture::genesis(1);
@@ -719,7 +717,7 @@ async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     app.refresh_trust().await.unwrap();
     let snapshot = app.trust.snapshot();
     assert_eq!(snapshot.phase, TrustPhase::CatchingUp);
-    assert!(snapshot.reason.unwrap().contains("slot 285 record at L1 block 66"));
+    assert!(snapshot.reason.unwrap().contains("slot 257 record at L1 block 66"));
     fx.plant_l1_block(app.l1(), 67, &landed(&app, &fx, 2 * LANDED));
     app.l1().state().proof_fail_slot = None;
     app.refresh_trust().await.unwrap();
@@ -769,7 +767,7 @@ async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_ru
     }
 }
 
-/// SYNC-9-6a, SYNC-9-7: at startup an EL hash mismatch halts even before the slot 285 read.
+/// SYNC-9-6a, SYNC-9-7: at startup an EL hash mismatch halts even before the slot 257 read.
 #[tokio::test]
 async fn a_startup_el_mismatch_halts_while_the_record_is_unavailable() {
     let fx = Fixture::genesis(1);
@@ -965,6 +963,13 @@ async fn missing_staking_proof_keeps_trust_closed() {
         .state()
         .proxy_implementations
         .insert(fx.params.staking, Ok(staking_implementation));
+    let state_root = app.engine().state().chain[&S].state_root;
+    app.l1().plant_start_checkpoint(
+        fx.params.inbox,
+        Address::with_last_byte(0x57),
+        S,
+        (S, state_root),
+    );
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, S);
 }
@@ -1333,7 +1338,7 @@ fn finalize_inbox_with_word(
     app.l1().set_finalized(100);
 }
 
-/// SYNC-9-5 5.h: trust reads only the three-word slot 285 record, no validator state.
+/// SYNC-9-5 5.h: trust reads only the three-word slot 257 record, no validator state.
 #[tokio::test]
 async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_comparison() {
     for (checkpoint, fourth_word) in [(7, U256::ZERO), (8, U256::from_be_bytes([0x5a; 32]))] {
@@ -1367,19 +1372,19 @@ fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {
     assert_eq!(snapshot.target.unwrap().height, height);
 }
 
-/// STOR-B-23/24: a reserved bit in word 1 of the landing record or in slot 272 halts.
+/// STOR-B-23/24: a reserved bit in word 1 of the landing record or above generation 0's start
+/// height halts.
 #[tokio::test]
 async fn landing_record_with_a_reserved_bit_is_invalid() {
     let fx = Fixture::genesis(1);
     let height = fx.inbox.last_checkpoint_height;
     let start = fx.inbox.genesis.as_ref().unwrap();
-    let start_word = U256::from(start.genesis_height) | (U256::from(start.l1_0) << 48);
     for (slot, word) in [
         (
             inbox::landing_record_slots(height)[0],
             U256::from(height) | (U256::from(1) << inbox::LandingRecord::RESERVED_BIT),
         ),
-        (inbox::slot(inbox::GENESIS_PACKED), start_word | (U256::from(1) << 96)),
+        (inbox::generation_slots(0)[0], U256::from(start.genesis_height) | (U256::from(1) << 48)),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = initialized(&fx, dir.path()).await;

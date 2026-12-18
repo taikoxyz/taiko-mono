@@ -2,23 +2,22 @@
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
-/// The Etna genesis record read from the Inbox (slots 269, 272–274).
+/// The Etna genesis record read from the Inbox: the config hash (slot 252), S and `L1_0` from
+/// generation 0's record and the start's hash from S's landing record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenesisRecord {
-    /// [`config_hash`](crate::params::config_hash) (slot 269).
+    /// [`config_hash`](crate::params::config_hash) (slot 252).
     pub config_hash: B256,
     /// Start height S: 0 on a fresh network, the last Unzen height on a switch.
     pub genesis_height: u64,
-    /// `L1_0`: the L1 block of initialization; the minimum anchor.
+    /// `L1_0`: the L1 block of the start write; the minimum anchor.
     pub l1_0: u64,
-    /// L2 block hash at S.
+    /// L2 block hash at S, which commits its state root.
     pub genesis_hash: B256,
-    /// L2 state root at S.
-    pub genesis_state_root: B256,
 }
 
-/// A generation's record (slot 290), written once.
+/// A generation's record (slot 258), written once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationRecord {
@@ -30,6 +29,7 @@ pub struct GenerationRecord {
     pub l1_timestamp: u64,
     /// The fallback key list hash at writing; those keys sign o + 1 and o + 2.
     pub fallback_keys_hash: B256,
-    /// Maximum anchor age in seconds, copied from slot 282 when the generation record was written.
+    /// Maximum anchor age in seconds: the Inbox implementation's value when the record was
+    /// written.
     pub max_anchor_age: u64,
 }

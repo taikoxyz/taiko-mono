@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use tendermint::Time;
 
 use super::{AppStateJson, GenesisError, GenesisWitness};
-use crate::valstate::{ValState, ValStateError, app_hash};
+use crate::{
+    l1::layout::inbox,
+    valstate::{ValState, ValStateError, app_hash},
+};
 
 /// The CometBFT `genesis.json` of an Etna chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,17 +232,16 @@ impl GenesisDoc {
         validators: &[(ConsensusKey, u64)],
     ) -> Result<Self, GenesisError> {
         let genesis_time = genesis_time(w.l1_header.timestamp())?;
-        let word = |slot: u64| {
+        let word = |slot: B256| {
             w.inbox
                 .storage
                 .iter()
-                .find(|word| word.slot == crate::l1::layout::inbox::slot(slot))
+                .find(|word| word.slot == slot)
                 .expect("verified genesis slot")
                 .value
         };
-        let start_height =
-            crate::l1::layout::word_u48(word(crate::l1::layout::inbox::GENESIS_PACKED), 0);
-        let start_hash = B256::from(word(crate::l1::layout::inbox::START_BLOCK_HASH));
+        let start_height = crate::l1::layout::word_u48(word(inbox::generation_slots(0)[0]), 0);
+        let start_hash = B256::from(word(inbox::landing_record_slots(start_height)[1]));
         Ok(Self {
             genesis_time: genesis_time.to_rfc3339(),
             chain_id,

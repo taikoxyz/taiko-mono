@@ -11,7 +11,7 @@ use super::{
 };
 use crate::test_utils::{TestState, anchor_witness_in, filler_accounts, inbox_account, l1_header};
 
-/// Installs real proofs of slot 293 at the next finalized anchor.
+/// Installs real proofs of slot 260 at the next finalized anchor.
 fn install_schedule(
     fx: &Fixture,
     app: &App<MockL1, MockEngine>,
@@ -19,7 +19,7 @@ fn install_schedule(
 ) -> crate::AnchorWitness {
     let mut accounts = filler_accounts();
     let mut account = inbox_account(fx.params.inbox, &fx.inbox);
-    account.4.push((crate::l1::layout::inbox::slot(293), word));
+    account.4.push((crate::l1::layout::inbox::slot(260), word));
     accounts.push(account);
     let state = TestState::new(accounts);
     let header = l1_header(66, Fixture::l1_timestamp(66));

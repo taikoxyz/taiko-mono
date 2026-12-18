@@ -22,11 +22,12 @@ builds the same genesis (RECOV-8.4-7..9):
   (CONS-3.1-8), and the EL state must match c's authenticated hash and state root;
 - the validators are the keys of the fallback key list whose hash the new generation record holds,
   each at power 1, obtained by that hash from the node's own L1. The record holds the hash in
-  the Inbox's slot 278 when `recover` executes, so these generation keys sign c+1 and c+2 whatever
+  the Inbox's slot 255 when `recover` executes, so these generation keys sign c+1 and c+2 whatever
   list the DAO sets later;
-- each block uses the `maxAnchorAge` that `recover` copied from Inbox slot 282 to the generation
-  record's fifth word (RECOV-8.4-3). The minimum is 1152 seconds. An upgrade that changes
-  this limit must write slot 282 before it calls `recover` (START-10-16a).
+- each block uses the `maxAnchorAge` that `recover` copied from the Inbox implementation's
+  immutable to the generation record's fifth word (RECOV-8.4-3). The minimum is 1152 seconds. An
+  upgrade that changes this limit must install the new implementation before it calls `recover`
+  (START-10-16a).
 
 From c+3 on, each block's signers are decided as in any generation: the L2 staking contract's
 candidate when it is usable under the `minTotalStake` its deciding block's anchor proves,
@@ -41,9 +42,8 @@ its own HRS state from c+1 (RECOV-8.2-5/6). The app's InitChain repeats every ch
 makes, against its own L1 and EL.
 
 The Etna start is written once and never corrected (START-10-5c): a recovery at c = S starts
-from the start record itself, and every generation's witness must show the same start, hash and
-state root as the deployment proof at `L1_0`, and the same generation 0 generation record. Slot 282
-is not part of that comparison: an Inbox upgrade may have rewritten it since `L1_0`.
+from S's landing record, which holds the start's hash, and every generation's witness must show
+the same configuration hash and generation 0 record as the deployment proof at `L1_0`.
 
 ## The governance proposal
 
@@ -129,7 +129,7 @@ sequences:
   keys' hash, so the new keys sign c+1 and c+2 and every later block that the fallback key set
   signs.
 
-Before scheduling and executing either proposal, the DAO confirms that the keys slot 278 will
+Before scheduling and executing either proposal, the DAO confirms that the keys slot 255 will
 hold when `recover` executes are online: more than 2/3 of them each have a validator instance of
 their own, in sync with the chain and with its signer running, and no party holds 1/3 or more of
 them.
@@ -204,8 +204,8 @@ is no invalid evidence: take the settled EL state at c first
 `prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
 with the other operators (ACC §2.2): every honest node of the generation has the same genesis.
 Check that `fallback_keys_hash` and `generation_keys` are the list the DAO's proposal left in slot
-278, `max_anchor_age` is the value slot 282 held when `recover`
-executed, and `min_total_stake` the value it left in slot 279. A later checkpoint never changes
+255, `max_anchor_age` is the Inbox implementation's `maxAnchorAge()` when `recover`
+executed, and `min_total_stake` the value it left in slot 256. A later checkpoint never changes
 the genesis or the recovery start, only `observed_checkpoint_height`.
 
 ## 3. Install the new stores

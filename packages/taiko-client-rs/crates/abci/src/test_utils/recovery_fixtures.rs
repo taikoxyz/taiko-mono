@@ -136,10 +136,11 @@ fn rebuild_cli_recovery_fixture() {
                     let mut slots: Vec<B256> =
                         old_proof.storage.iter().map(|word| word.slot).collect();
                     if address == inbox_address {
-                        for slot in inbox::genesis_slots()
+                        for slot in inbox::genesis_slots(0)
                             .into_iter()
                             .chain(inbox::recovery_slots(1, 6))
                             .chain(inbox::anchor_slots())
+                            .chain(inbox::landing_record_slots(12))
                         {
                             if !slots.contains(&slot) {
                                 slots.push(slot);

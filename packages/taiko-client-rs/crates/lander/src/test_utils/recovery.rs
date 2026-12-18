@@ -59,7 +59,7 @@ fn fixture_with_invalid_initial_age(length: u64, checkpoint: u64, tip: u64) -> F
         0,
         false,
         EpochFixture { length, advances: false, checkpoint_hash: None },
-        PlantedTiming { max_anchor_age: 0, slot_282: 0 },
+        PlantedTiming { max_anchor_age: 0 },
         SigningPlan::default(),
     );
     recovered(base, length, checkpoint, tip, U256::MAX)
@@ -70,7 +70,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     let genesis = f.snapshot.genesis.clone();
     let genesis_witness = abci::GenesisWitness {
         l1_header: f.l1_headers[&10].clone(),
-        inbox: f.states[&10].witness(f.params.inbox, &inbox::genesis_slots()),
+        inbox: f.states[&10].witness(f.params.inbox, &inbox::genesis_slots(0)),
     };
     let old_el = f.headers[&6].clone();
     let old_comet = f.snapshot.checkpoint_comet_hash;
@@ -92,8 +92,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
             &f.generation_keys,
             fallback,
             (height, hash, comet),
-            // Slot 282 was rewritten before `recover` copied it into generation two's record.
-            (&genesis, PlantedTiming { slot_282: RECOVERY_MAX_ANCHOR_AGE, ..f.timing }),
+            (&genesis, f.timing),
         );
         let mut accounts = base
             .accounts
@@ -242,7 +241,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
         l1_block_hash: raw.hash(),
         l1_block_number: 23,
         inbox_witness: state
-            .witness(f.params.inbox, &crate::l1::snapshot_landing_slots(checkpoint)),
+            .witness(f.params.inbox, &crate::l1::snapshot_landing_slots(0, checkpoint)),
         ..f.snapshot
     };
     f
@@ -329,8 +328,8 @@ async fn recovered_start_binds_the_stored_parent_words() {
             &batch.blobs.versioned_hashes,
             &batch.leaves,
         );
-        assert_eq!(&words[6 * 32..7 * 32], recovery.el_hash.as_slice(), "length {length}");
-        assert_eq!(&words[7 * 32..8 * 32], recovery.comet_hash.as_slice(), "length {length}");
+        assert_eq!(&words[5 * 32..6 * 32], recovery.el_hash.as_slice(), "length {length}");
+        assert_eq!(&words[6 * 32..7 * 32], recovery.comet_hash.as_slice(), "length {length}");
         batch.verify_restored().unwrap();
     }
 }
@@ -407,7 +406,7 @@ async fn recovery_root_is_consumed_only_from_the_start() {
     }
 }
 
-/// Without R, the starting proof still carries generation two's record (slot 290).
+/// Without R, the starting proof still carries generation two's record (slot 258).
 #[tokio::test]
 async fn starting_witness_authenticates_the_generation_record() {
     let f = Arc::new(fixture(8, 12, 18).await);

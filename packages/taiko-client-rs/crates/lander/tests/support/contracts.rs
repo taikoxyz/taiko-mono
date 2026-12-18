@@ -198,6 +198,7 @@ impl ContractFixture {
                     l2ChainId: L2_CHAIN_ID,
                     maxBatchBlocks: 1000,
                     unsettledLimit: unsettled_limit,
+                    maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
                 },
             }
             .abi_encode(),
@@ -237,7 +238,6 @@ impl ContractFixture {
                 .collect(),
             // No candidate is ever usable: the fallback keys sign every block.
             minTotalStake: U256::MAX,
-            maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
         };
         let activated =
             transact(p, owner, inbox, EtnaInbox::activateCall { _params: input }.abi_encode())
@@ -247,7 +247,6 @@ impl ContractFixture {
             genesis_height: 0,
             l1_0: activated.block_number.context("activation block")?,
             genesis_hash: start_hash,
-            genesis_state_root: start_root,
         };
         mine_l1_blocks(p, 3).await?;
         ensure!(Self::checkpoint_at(p, inbox).await? == (0, start_hash), "real proxy checkpoint");

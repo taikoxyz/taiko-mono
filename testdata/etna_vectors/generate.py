@@ -85,7 +85,6 @@ assert DEPLOYMENT["slash_bounty_bps"] < 10_000 and 1 <= DEPLOYMENT["unsettled_li
 assert (
     DEPLOYMENT["unsettled_limit"] + 128 + 1 + DEPLOYMENT["evidence_window_blocks"]
     <= DEPLOYMENT["withdrawal_delay"]
-    < 2**48
 )
 OTHER_INBOX = "0x3333333333333333333333333333333333333333"
 
@@ -511,7 +510,7 @@ def config_preimage(l2_chain_id, staking, unsettled_limit):
 
 
 def config():
-    """`configHash` (Inbox slot 269) of the deployment."""
+    """`configHash` (Inbox slot 252) of the deployment."""
     inputs = {
         "tag": "ETNA_CONFIG_V1",
         "l2_chain_id": DEPLOYMENT["l2_chain_id"],
@@ -646,15 +645,15 @@ def cut_leaves(p, h):
     return [cut_leaf(x)[1] for x in range(p + 1, h)]
 
 
-# name, Etna start S, generation, p, h. S does not enter the hash.
+KECCAK_EMPTY = "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+# name, p, h
 CUT_CASES = (
-    ("g0_p0_h1", 0, 0, 0, 1),
-    ("g0_p0_h2", 0, 0, 0, 2),
-    ("g0_p0_h6", 0, 0, 0, 6),
-    ("g0_p0_h18", 0, 0, 0, 18),
-    ("g1_p6_h18", 0, 1, 6, 18),
-    ("g2_p17_h18", 0, 2, 17, 18),
-    ("s1000_g0_p1000_h1003", 1000, 0, 1000, 1003),
+    ("p0_h1", 0, 1),
+    ("p0_h2", 0, 2),
+    ("p0_h6", 0, 6),
+    ("p0_h18", 0, 18),
+    ("p6_h18", 6, 18),
+    ("p1000_h1003", 1000, 1003),
 )
 
 
@@ -664,48 +663,38 @@ def cuts():
         preimage, leaf = cut_leaf(x)
         table.append({**cut_at(x), "preimage": preimage, "leaf": leaf})
     cut_hashes = []
-    for name, start, generation, p, h in CUT_CASES:
-        assert start <= p < h
+    for name, p, h in CUT_CASES:
+        assert p < h
         leaves = cut_leaves(p, h)
         assert len(leaves) == h - p - 1
-        leaves_hash = keccak(concat(*leaves))
-        preimage = abi_encode(
-            "f(bytes32,uint256,uint256,uint256,bytes32)",
-            tag("ETNA_LAND_CUTS_V1"),
-            generation,
-            p,
-            h,
-            leaves_hash,
-        )
+        preimage = concat(*leaves)
         cut_hashes.append(
             {
                 "name": name,
-                "etna_start": start,
-                "generation": generation,
                 "parent_height": p,
                 "last_height": h,
                 "leaves": leaves,
-                "leaves_hash": leaves_hash,
                 "preimage": preimage,
                 "cut_hash": keccak(preimage),
             }
         )
+    (empty,) = [c for c in cut_hashes if not c["leaves"]]
+    assert empty["cut_hash"] == KECCAK_EMPTY
     return decimals({"table": table, "cut_hashes": cut_hashes})
 
 
-def cut_hash_for(cut_vectors, generation, p, h):
+def cut_hash_for(cut_vectors, p, h):
     (case,) = [
         c
         for c in cut_vectors["cut_hashes"]
-        if (int(c["generation"]), int(c["parent_height"]), int(c["last_height"]))
-        == (generation, p, h)
+        if (int(c["parent_height"]), int(c["last_height"])) == (p, h)
     ]
     return case["cut_hash"]
 
 
 STATEMENT_SIGNATURE = (
-    "f(bytes32,uint256,uint256,address,uint256,uint256,bytes32,bytes32,bytes32,uint256,"
-    "bytes32,bytes32,bytes32,uint256,bytes32,bytes32,bytes32)"
+    "f(bytes32,uint256,address,uint256,uint256,bytes32,bytes32,bytes32,uint256,"
+    "bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)"
 )
 STATEMENT_CASES = (
     # name, generation, p, h
@@ -715,14 +704,17 @@ STATEMENT_CASES = (
 
 
 def land_statements(config, cut_vectors):
-    """Landing statements (17 static words) with parent and terminal values from `cut_at`."""
+    """Landing statements (15 static words) with parent and terminal values from `cut_at`.
+
+    `l1_reference_block_number` is the `land` input that selects the reference block, not a
+    statement word.
+    """
     out = []
     for name, generation, p, h in STATEMENT_CASES:
         parent, last = cut_at(p), cut_at(h)
         inputs = {
             "tag": "TAIKO_ETNA_LAND_V1",
             "l1_chain_id": DEPLOYMENT["l1_chain_id"],
-            "l2_chain_id": DEPLOYMENT["l2_chain_id"],
             "inbox": DEPLOYMENT["inbox"],
             "generation": generation,
             "parent_height": p,
@@ -736,14 +728,13 @@ def land_statements(config, cut_vectors):
             "l1_reference_block_number": 19_000_000,
             "l1_reference_block_hash": word(0x44),
             "blob_hashes": ["0x01" + "aa" * 31, "0x01" + "bb" * 31],
-            "cut_hash": cut_hash_for(cut_vectors, generation, p, h),
+            "cut_hash": cut_hash_for(cut_vectors, p, h),
         }
         blob_hashes_hash = keccak(concat(*inputs["blob_hashes"]))
         preimage = abi_encode(
             STATEMENT_SIGNATURE,
             tag(inputs["tag"]),
             inputs["l1_chain_id"],
-            inputs["l2_chain_id"],
             inputs["inbox"],
             inputs["generation"],
             inputs["parent_height"],
@@ -754,12 +745,11 @@ def land_statements(config, cut_vectors):
             inputs["last_block_hash"],
             inputs["last_comet_hash"],
             inputs["last_state_root"],
-            inputs["l1_reference_block_number"],
             inputs["l1_reference_block_hash"],
             blob_hashes_hash,
             inputs["cut_hash"],
         )
-        assert len(preimage) == 2 + 2 * 544
+        assert len(preimage) == 2 + 2 * 480
         out.append(
             {
                 "name": name,
@@ -1044,7 +1034,10 @@ def vote_sign_bytes(vote, chain_id):
 
 
 def vote_inputs(chain_ids):
-    """Every vote case as `{name, vote, chain_id}`, with integers as decimal strings."""
+    """Every vote case as `{name, generation, vote, chain_id}`, with integers as decimal strings.
+
+    `generation` is the recovery generation of the chain id the vote is signed under.
+    """
     cases = []
     for name, vote_type, round_, block_id, generation, inbox in VOTE_CASES:
         overrides = VOTE_OVERRIDES.get(name, {})
@@ -1060,10 +1053,14 @@ def vote_inputs(chain_ids):
             "timestampSeconds": seconds,
             "timestampSecondsU64": seconds % 2**64,
             "timestampNanos": nanos,
-            "generation": generation,
         }
         cases.append(
-            {"name": name, "vote": decimals(vote), "chain_id": chain_ids[(inbox, generation)]}
+            {
+                "name": name,
+                "generation": str(generation),
+                "vote": decimals(vote),
+                "chain_id": chain_ids[(inbox, generation)],
+            }
         )
     return cases
 
@@ -1101,20 +1098,18 @@ def block_id_of(vote):
     return vote["blockHash"], vote["partsTotal"], vote["partsHash"]
 
 
-def double_sign_failure(key, chain_ids, a, b, current_generation):
-    """The first `slashDoubleSign` check the pair fails at this deployment, or None."""
+def double_sign_failure(key, chain_ids, a, b, generation, current_generation):
+    """The first `slashDoubleSign(generation, a, b)` check the pair fails, or None."""
     va, vb = a["vote"], b["vote"]
     for rule, field in (
         ("different_type", "voteType"),
         ("different_height", "height"),
         ("different_round", "round"),
-        ("different_generation", "generation"),
     ):
         if va[field] != vb[field]:
             return rule
     if block_id_of(va) == block_id_of(vb):
         return "same_block_id"
-    generation = int(va["generation"])
     if generation > current_generation:
         return "future_generation"
     chain_id = chain_ids[(DEPLOYMENT["inbox"], generation)]
@@ -1154,14 +1149,22 @@ def votes(key_list, domains):
     by_name = {case["name"]: case for case in cases}
     pairs = []
     for name, a, b, current_generation, reason in VOTE_PAIRS:
-        failure = double_sign_failure(key, chain_ids, by_name[a], by_name[b], current_generation)
-        expected = {"double_sign": None, "other_deployment": "signature"}.get(reason, reason)
+        generation = int(by_name[a]["generation"])
+        failure = double_sign_failure(
+            key, chain_ids, by_name[a], by_name[b], generation, current_generation
+        )
+        expected = {
+            "double_sign": None,
+            "other_deployment": "signature",
+            "different_generation": "signature",
+        }.get(reason, reason)
         assert failure == expected, (name, failure, reason)
         pairs.append(
             {
                 "name": name,
                 "a": a,
                 "b": b,
+                "generation": generation,
                 "double_sign": reason == "double_sign",
                 "reason": reason,
                 "current_generation": current_generation,
@@ -1187,17 +1190,17 @@ def votes(key_list, domains):
 
 def slash_vote_abi(cases):
     """The slashDoubleSign calldata, with a zero32 hash field present."""
-    vote_type = "(uint8,uint64,uint32,bytes,uint32,bytes,uint64,uint32,uint48,bytes)"
-    signature = "slashDoubleSign(uint256," + vote_type + "," + vote_type + ")"
+    vote_type = "(uint8,uint64,uint32,bytes,uint32,bytes,uint64,uint32,bytes)"
+    signature = "slashDoubleSign(uint48," + vote_type + "," + vote_type + ")"
     a, b = "precommit_a", "precommit_zero_parts_hash"
 
     def argument(case):
         vote = case["vote"]
         fields = ("voteType", "height", "round", "blockHash", "partsTotal", "partsHash",
-                  "timestampSecondsU64", "timestampNanos", "generation")
+                  "timestampSecondsU64", "timestampNanos")
         return "(" + ",".join(vote[field] for field in fields) + "," + case["signature"] + ")"
 
-    return {"signature": signature, "selector": cast("sig", signature), "bond_id": "0",
+    return {"signature": signature, "selector": cast("sig", signature), "generation": "0",
             "a": a, "b": b,
             "calldata": cast("calldata", signature, 0, argument(cases[a]), argument(cases[b]))}
 
@@ -1212,19 +1215,13 @@ def keccak_stdin(data):
 # Packed words, fields from the least-significant bit: vector key ->
 # (layout table, packing name, fields, ordinary values). Each also gets an all-max item.
 PACKED = {
-    "inbox_272": (
-        "inbox",
-        "genesis_packed",
-        ("genesis_height", "l1_block"),
-        (6, 19_000_000),
-    ),
-    "inbox_285_word1": (
+    "inbox_257_word1": (
         "inbox",
         "landing_word1",
         ("parent_height", "generation"),
         (12, 1),
     ),
-    "inbox_293": (
+    "inbox_260": (
         "inbox",
         "rules_schedule",
         ("active_rules", "next_rules", "rules_time", "stop_time"),
@@ -1278,8 +1275,8 @@ def packed_words():
         ]
     # Unused high bits stay zero.
     for key, width in (
-        ("inbox_285_word1", 96),
-        ("inbox_293", 192),
+        ("inbox_257_word1", 96),
+        ("inbox_260", 192),
         ("staking_key_seat", 16),
         ("staking_record_word2", 72),
     ):
@@ -1290,7 +1287,7 @@ def packed_words():
 
 
 def generation_words():
-    """Slot 290 generation records copy maxAnchorAge from slot 282 when written."""
+    """Slot 258 generation records copy the implementation's maxAnchorAge when written."""
     fields = ("generation", "start_height", "l1_block_number", "l1_timestamp",
               "fallback_keys_hash", "max_anchor_age")
     cases = (
@@ -1301,26 +1298,20 @@ def generation_words():
 
 
 INBOX_SLOTS = {
-    "initialization_status": 258,
-    "recovery_generation": 268,
-    "config_hash": 269,
-    "last_checkpoint_height": 270,
-    "last_checkpoint_hash": 271,
-    "genesis_packed": 272,
-    "genesis_block_hash": 273,
-    "genesis_state_root": 274,
-    "fallback_keys_hash": 278,
-    "min_total_stake": 279,
-    "max_anchor_age": 282,
-    "landings": 285,
-    "generations": 290,
-    "recovery_nonce": 292,
-    "rules_schedule": 293,
+    "recovery_generation": 251,
+    "config_hash": 252,
+    "last_checkpoint_height": 253,
+    "last_checkpoint_hash": 254,
+    "fallback_keys_hash": 255,
+    "min_total_stake": 256,
+    "landings": 257,
+    "generations": 258,
+    "recovery_nonce": 259,
+    "rules_schedule": 260,
 }
-RESERVED_SLOTS = (280, 281, 283, 284, 286, 287, 288, 289, 291)
 # The anchor witness's slots in proof order.
-ANCHOR_SLOTS = (268, 270, 271, 278, 279, 293)
-assert not set(INBOX_SLOTS.values()) & set(RESERVED_SLOTS)
+ANCHOR_SLOTS = (251, 253, 254, 255, 256, 260)
+assert sorted(INBOX_SLOTS.values()) == list(range(251, 261))
 assert set(ANCHOR_SLOTS) <= set(INBOX_SLOTS.values())
 
 
@@ -1333,9 +1324,7 @@ def layout():
     """The node-facing storage layout of the Inbox."""
     inbox = {
         "slots": INBOX_SLOTS,
-        "reserved_slots": list(RESERVED_SLOTS),
         "packing": packing("inbox"),
-        "initialized_status": 3,
         "anchor_slots": list(ANCHOR_SLOTS),
         "landing_slots": [
             {"height": h, "slots": mapping_slots(h, INBOX_SLOTS["landings"], 3)}
@@ -1774,8 +1763,8 @@ def governance_abi(key_list, digests, slash_abi):
     calls = {
         "recover": (
             "inbox",
-            "recover(uint48,uint256,uint256,uint256,uint48)",
-            [2, 12, 7, VALID_UNTIL, 4],
+            "recover(uint256,uint256,uint256,uint48)",
+            [12, 7, VALID_UNTIL, 4],
         ),
         "invalidate_recovery_nonce": ("inbox", "invalidateRecoveryNonce(uint256)", [7]),
         "schedule_rules": (
@@ -1821,7 +1810,6 @@ def governance_abi(key_list, digests, slash_abi):
         }
         for name, (contract, signature, args) in calls.items()
     }
-    assert out["recover"]["selector"] == "0xbbb7bb7e"
     assert out["on_block_start"]["calldata"] == on_block_start_calldata(1, 5)
     out["slash_double_sign"] = {
         "contract": "staking",
@@ -1907,13 +1895,6 @@ def view_abi(key_list, digests, cfg):
             "(uint256)",
             (("fallback_only", (MIN_TOTAL_STAKE,)), ("zero", (0,))),
         ),
-        "etna_start": (
-            "inbox",
-            "etnaStart()",
-            [],
-            "(uint48,bytes32)",
-            (("written", START[:2]), ("not_written", (0, word(0)))),
-        ),
         "propose_cutoff": (
             "unzen_inbox",
             "proposeCutoff()",
@@ -1927,13 +1908,6 @@ def view_abi(key_list, digests, cfg):
             [key_list[0]["ck_addr"]],
             found,
             (("bond_0", (True, 0)), ("unused_key", (False, 0))),
-        ),
-        "seat_of_bond": (
-            "staking",
-            "seatOfBond(uint256)",
-            [0],
-            "(bool,uint8)",
-            (("seat_0", (True, 0)), ("no_seat", (False, 0))),
         ),
         "bond_in_seat": (
             "staking",
@@ -1959,13 +1933,6 @@ def view_abi(key_list, digests, cfg):
             [OWNERS[0]],
             "(bytes32)",
             (("owner_aa", (registration["digest"],)),),
-        ),
-        "forfeited": (
-            "staking",
-            "forfeited(uint256)",
-            [0],
-            "(bool)",
-            (("forfeited", (True,)), ("not_forfeited", (False,))),
         ),
         "min_stake": (
             "staking",
@@ -2015,7 +1982,7 @@ SPEC_TOPICS = {
 
 def governance_events(key_list):
     """Topics and non-indexed data of the Inbox and staking events, labelled by contract."""
-    rules_schedule = int(pack(*PACKED["inbox_293"][2:]), 16)
+    rules_schedule = int(pack(*PACKED["inbox_260"][2:]), 16)
     initial_keys = (K1,)
     definitions = {
         "fallback_keys_updated": (
@@ -2034,10 +2001,10 @@ def governance_events(key_list):
         ),
         "recovery_nonce_invalidated": (
             "inbox",
-            "RecoveryNonceInvalidated(uint256,uint256)",
+            "RecoveryNonceInvalidated(uint256)",
             [],
-            "f(uint256,uint256)",
-            [7, 8],
+            "f(uint256)",
+            [7],
         ),
         "rules_schedule_updated": (
             "inbox",
@@ -2055,17 +2022,17 @@ def governance_events(key_list):
         ),
         "landed": (
             "inbox",
-            "Landed(uint256,uint256,uint256,bytes32,uint8)",
+            "Landed(uint256,uint256,uint256)",
             [word(0), word(6), word(12)],
-            "f(bytes32,uint8)",
-            [word(0x77), 1],
+            "f()",
+            [],
         ),
         "recovered": (
             "inbox",
-            "Recovered(uint48,uint256,uint256,uint256,bytes32)",
+            "Recovered(uint48,uint256)",
             [word(2)],
-            "f(uint256,uint256,uint256,bytes32)",
-            [12, 50, VALID_UNTIL, fallback_keys_hash(STORED_FALLBACK_KEYS)],
+            "f(uint256)",
+            [12],
         ),
         "top_up_deposited": (
             "staking",
@@ -2336,7 +2303,7 @@ def appendix_a_examples(cfg, cut_vectors, statements, domains, vote_vectors, ext
     for name in ("enc_a_10b_a", "enc_a_23b_a", "enc_a_23c_a", "enc_a_45_g"):
         del out[name]
 
-    domain, statement, cut = domains[0], statements[0], cut_vectors["cut_hashes"][0]
+    domain, statement = domains[0], statements[0]
     out["dynamic_tag_rejects"] = dynamic_tag_rejects(
         (
             ("chain_domain", "ETNA_COMET_DOMAIN_V1", "chain_domains[0].chain_domain",
@@ -2345,8 +2312,6 @@ def appendix_a_examples(cfg, cut_vectors, statements, domains, vote_vectors, ext
             ("fallback_keys", "ETNA_FALLBACK_KEYS_V1", "appendix_a_examples.enc_a_36a_a.hash",
              out["enc_a_36a_a"]["preimage"], out["enc_a_36a_a"]["hash"],
              (FALLBACK_KEYS_SIGNATURE, (fallback_keys_arg((K1,)),))),
-            ("cut_hash", "ETNA_LAND_CUTS_V1", "cuts.cut_hashes[0].cut_hash", cut["preimage"],
-             cut["cut_hash"], None),
             ("statement", "TAIKO_ETNA_LAND_V1", "land_statements[0].hash", statement["preimage"],
              statement["hash"], None),
         )

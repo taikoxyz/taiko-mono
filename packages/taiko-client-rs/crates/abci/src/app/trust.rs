@@ -43,20 +43,20 @@ pub struct CheckpointTarget {
     pub l1_number: u64,
     /// Hash of that L1 block's raw header.
     pub l1_hash: B256,
-    /// Checkpoint L2 height (slot 270).
+    /// Checkpoint L2 height (slot 253).
     pub height: u64,
-    /// Checkpoint L2 block hash (slot 271).
+    /// Checkpoint L2 block hash (slot 254).
     pub hash: B256,
-    /// Comet block ID from the slot 285 record (zero at S); `None` until read.
+    /// Comet block ID from the slot 257 record (zero at S); `None` until read.
     pub comet_hash: Option<B256>,
-    /// Authenticated recovery generation (slot 268).
+    /// Authenticated recovery generation (slot 251).
     pub generation: u64,
     /// Account whose storage proof authenticated this target.
     pub inbox: Address,
 }
 
 impl CheckpointTarget {
-    /// The checkpoint `anchor` proves at its own L1 block, before its slot 285 record is read.
+    /// The checkpoint `anchor` proves at its own L1 block, before its slot 257 record is read.
     pub(super) fn of_anchor(anchor: &AnchorState, inbox: Address) -> Self {
         Self {
             l1_number: anchor.number,
@@ -314,7 +314,7 @@ impl TrustHandle {
                 nonce,
                 counter: 0,
                 snapshot,
-                // The committed anchor gives the EL hash; the Comet hash waits for slot 285.
+                // The committed anchor gives the EL hash; the Comet hash waits for slot 257.
                 floor: state.map(|state| CheckpointTarget {
                     generation: state.generation,
                     ..CheckpointTarget::of_anchor(&state.anchor, state.inbox)
@@ -652,7 +652,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Ok(Outcome::Publish);
         }
         snapshot.phase = TrustPhase::CatchingUp;
-        // The EL comparison below never waits for the slot 285 record.
+        // The EL comparison below never waits for the slot 257 record.
         let mut record_wait = None;
         if target.comet_hash.is_none() {
             match self.read_landing(state, &target).await {
@@ -664,7 +664,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(error) if classify(&error) == ErrorClass::Contradiction => return Err(error),
                 Err(error) => {
                     record_wait = Some(bounded_reason(format!(
-                        "waiting for the checkpoint's slot 285 record at L1 block {}: {error}",
+                        "waiting for the checkpoint's slot 257 record at L1 block {}: {error}",
                         target.l1_number
                     )));
                 }
@@ -874,7 +874,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }))
     }
 
-    /// Authenticates `target`'s slot 285 record (STOR-B-9) at the L1 block that proved it and
+    /// Authenticates `target`'s slot 257 record (STOR-B-9) at the L1 block that proved it and
     /// returns its Comet block ID. A contradicting record is a safety halt.
     async fn read_landing(
         &self,
@@ -883,12 +883,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<B256, AbciError> {
         let header = self.pinned_header(target).await?;
         let record_slots = inbox::landing_record_slots(target.height);
+        let start_slot = inbox::generation_slots(0)[0];
         let mut slots = record_slots.to_vec();
-        slots.extend([
-            inbox::slot(inbox::GENESIS_PACKED),
-            inbox::slot(inbox::START_BLOCK_HASH),
-            inbox::slot(inbox::START_STATE_ROOT),
-        ]);
+        slots.push(start_slot);
         let landing = within(
             "trust landing proof",
             self.opts.l1_timeout,
@@ -904,15 +901,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             record_slots.map(|slot| storage.get(slot).expect("verified exact slots")),
         )
         .ok_or_else(|| AbciError::SafetyHalt("invalid checkpoint landing record".into()))?;
-        let genesis_word =
-            storage.get(inbox::slot(inbox::GENESIS_PACKED)).expect("verified genesis slot");
-        let start_height = word_u48(genesis_word, 0);
-        let start_hash = B256::from(
-            storage.get(inbox::slot(inbox::START_BLOCK_HASH)).expect("verified genesis slot"),
-        );
-        let start_root = B256::from(
-            storage.get(inbox::slot(inbox::START_STATE_ROOT)).expect("verified genesis slot"),
-        );
+        let start_word = storage.get(start_slot).expect("verified generation slot");
+        let start_height = word_u48(start_word, 0);
         let is_start = target.height == start_height;
         let retained_start = state.recovery.as_ref().is_some_and(|recovery| {
             target.generation == recovery.generation &&
@@ -923,17 +913,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
         });
         if landing.el_hash != target.hash ||
             (landing.generation != target.generation && !retained_start) ||
-            genesis_word >> 96 != alloy_primitives::U256::ZERO ||
-            !landing.valid_at(target.height, start_height) ||
-            (is_start && landing.el_hash != start_hash)
+            start_word >> 48 != alloy_primitives::U256::ZERO ||
+            !landing.valid_at(target.height, start_height)
         {
             return Err(AbciError::SafetyHalt("invalid checkpoint landing record".into()));
         }
         self.confirm_target_header(&header).await?;
         if is_start &&
             (state.genesis.genesis_height != start_height ||
-                state.genesis.genesis_hash != start_hash ||
-                state.genesis.genesis_state_root != start_root)
+                state.genesis.genesis_hash != landing.el_hash)
         {
             return Err(AbciError::SafetyHalt("authenticated Etna start changed".into()));
         }

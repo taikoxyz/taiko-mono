@@ -9,7 +9,6 @@ use std::{
 
 use abci::{
     ChainParams, ChainParamsExt, GenesisRecord, RpcL1Source, build_genesis, fallback::FallbackKeys,
-    l1::layout::inbox::ETNA_ACTIVE,
 };
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::{B256, U256};
@@ -147,9 +146,9 @@ pub(crate) async fn boot(
     // 2. The L2 genesis anchor and the chain parameters.
     let l2 = connect_http_with_timeout(reth[0].http.clone(), DEFAULT_HTTP_TIMEOUT);
     let chain_id = l2.get_chain_id().await?;
-    let (genesis_hash, genesis_state_root) = genesis_block(&l2).await?;
+    let genesis_hash = genesis_block(&l2).await?;
     for node in &reth[1..] {
-        let (other, _) =
+        let other =
             genesis_block(&connect_http_with_timeout(node.http.clone(), DEFAULT_HTTP_TIMEOUT))
                 .await?;
         ensure!(other == genesis_hash, "alethia-reth genesis hashes differ");
@@ -173,9 +172,7 @@ pub(crate) async fn boot(
         keys[..spec.fallback_keys].iter().map(|k| k.pubkey()).collect();
     generation_keys.sort();
     let fallback_keys = FallbackKeys::new(generation_keys)?;
-    let genesis =
-        plant_genesis(&planter, &params, spec, &fallback_keys, (genesis_hash, genesis_state_root))
-            .await?;
+    let genesis = plant_genesis(&planter, &params, spec, &fallback_keys, genesis_hash).await?;
     let l1_0 = genesis.l1_0;
     tracing::info!(l1_0, %genesis_hash, fallback_keys = %fallback_keys.hash(), "genesis planted");
 
@@ -289,13 +286,13 @@ pub(crate) async fn boot(
     Ok(Booted { lander, apps, signers, cmt, reth, l1, keys, params, genesis, planter })
 }
 
-/// The hash and state root of block 0 of the EL behind `l2`.
-async fn genesis_block(l2: &RootProvider) -> Result<(B256, B256)> {
+/// The hash of block 0 of the EL behind `l2`.
+async fn genesis_block(l2: &RootProvider) -> Result<B256> {
     let block = l2
         .get_block_by_number(BlockNumberOrTag::Number(0))
         .await?
         .context("alethia-reth has no block 0")?;
-    Ok((block.header.hash, block.header.state_root))
+    Ok(block.header.hash)
 }
 
 /// Plants the initialized Inbox into an L1 block `L1_0`; returns the genesis record. The minimum
@@ -305,19 +302,13 @@ async fn plant_genesis(
     params: &ChainParams,
     spec: &DevnetSpec,
     fallback_keys: &FallbackKeys,
-    (genesis_hash, genesis_state_root): (B256, B256),
+    genesis_hash: B256,
 ) -> Result<GenesisRecord> {
     let mut next = planter.next_block().await?;
     let l1_0 = next.number();
-    let genesis = GenesisRecord {
-        config_hash: params.config_hash(),
-        genesis_height: 0,
-        l1_0,
-        genesis_hash,
-        genesis_state_root,
-    };
+    let genesis =
+        GenesisRecord { config_hash: params.config_hash(), genesis_height: 0, l1_0, genesis_hash };
     next.plant_inbox(&InboxValues {
-        status: Some(ETNA_ACTIVE),
         recovery_generation: Some(0),
         last_checkpoint: Some((0, genesis_hash)),
         genesis: Some(genesis.clone()),

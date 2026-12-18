@@ -153,7 +153,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     let at_r = BlockId::number(r);
     let released = t.staking.bond(bond.id, at_r).await?;
     assert!(!released.holdsSeat, "the bond holds a seat at {r}");
-    assert!(!released.withdrawn, "the bond is withdrawn at {r}");
+    assert!(!released.owner.is_zero(), "the bond is withdrawn at {r}");
     assert_eq!(released.exitHeight.to::<u64>(), abci::UINT48_MAX, "an exit set at {r}");
     assert_eq!(released.effStake, stake, "the stake at {r}");
     let seat_word = |at| staking.key_seat_word(key.address(), at);
@@ -413,7 +413,7 @@ async fn every_fallback_key_precommits(t: &Takeover, from: u64) -> Result<()> {
     Ok(())
 }
 
-/// Plants `minTotalStake` (slot 279); returns its L1 block.
+/// Plants `minTotalStake` (slot 256); returns its L1 block.
 async fn plant_min_total_stake(devnet: &Devnet, value: U256) -> Result<u64> {
     devnet
         .planter()

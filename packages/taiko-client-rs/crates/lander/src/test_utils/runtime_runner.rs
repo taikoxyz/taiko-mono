@@ -236,6 +236,7 @@ impl LandingSource for MockL1 {
         &self,
         _: &abci::RawL1Header,
         _: u64,
+        _: u64,
     ) -> Result<abci::AnchorWitness> {
         unreachable!()
     }

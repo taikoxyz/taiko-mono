@@ -1,4 +1,4 @@
-//! Deployment-core ruleset selection and planned stops from authenticated Inbox slot 293.
+//! Deployment-core ruleset selection and planned stops from authenticated Inbox slot 260.
 
 use alloy_primitives::U256;
 

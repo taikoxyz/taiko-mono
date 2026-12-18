@@ -144,7 +144,7 @@ committed anchor proves (never below the generation's start height) through the 
 substitute CometBFT's `/validators` RPC: away from the heights where CometBFT stores a set in full,
 it rebuilds the proposer priorities in one bulk step, which can differ from the live state.
 
-The client implements ruleset 0 and authenticates the rules schedule in Inbox slot 293 at
+The client implements ruleset 0 and authenticates the rules schedule in Inbox slot 260 at
 each block's carried or inherited anchor. It selects rules by the block timestamp, refuses
 to propose or accept an unsupported ruleset, and waits for upgraded software during replay
 (spec section 10.1).
@@ -246,12 +246,12 @@ parameters. The required
 `--l1.http`; an explicit `l1_chain_id` TOML value must match, while an omitted value uses the RPC
 identity. L2 IDs are checked without truncation and values above uint64 are explicitly refused.
 All nodes must use the same chain parameters: genesis and every restart check them against the
-Inbox's configuration hash (slot 269, over the L2 chain id, the `EtnaStaking` proxy and U), and a
-built-in staking address that slot 269 does not commit is refused at startup. The Inbox address
+Inbox's configuration hash (slot 252, over the L2 chain id, the `EtnaStaking` proxy and U), and a
+built-in staking address that slot 252 does not commit is refused at startup. The Inbox address
 is also required in persisted state and checked again on restart. Fresh `InitChain` requires
 the exact L1_0 genesis time, canonical representable CometBFT consensus parameters, and an EL
-header at the Etna start S whose hash and state root match the start hash and the start state
-root. Recovered `InitChain` independently
+header at the Etna start S whose hash matches the start hash in S's landing record. Recovered
+`InitChain` independently
 verifies its authenticated c/R start and generation genesis; see the
 [recovery runbook](docs/governance-recovery.md).
 
@@ -375,9 +375,9 @@ Logs identify failed endpoints without exposing credentials or upstream response
 
 The public blob payload carries execution blocks only (spec section 5.2, Blob payload). The
 `land` input and statement are spec section 6.1 (land). At startup and for each batch the lander
-reads the Inbox's `VERSION`, initialization, L2 chain id, configuration hash and
-`maxBatchBlocks`. After proving and before sending it rechecks the checkpoint frontier and the
-reference block.
+reads the Inbox's L2 chain id, configuration hash and `maxBatchBlocks`. A configuration hash that
+matches its own also shows the Inbox is initialized. After proving and before sending it rechecks
+the checkpoint frontier and the reference block.
 
 Landings go through the base transaction manager (`base-tx-manager`): it estimates gas, prices a
 blob transaction with its blob fee policy, attaches an EIP-7594 sidecar, resubmits with bumped fees
@@ -490,10 +490,10 @@ each at voting power 1, in ascending order: `abci-genesis` obtains that list at 
 block by its hash (`getFallbackKeys()` there, or else the list's `FallbackKeysUpdated` log at or
 below it), and `InitChain` accepts the validators only when their list hashes to the generation
 record's `fallbackKeysHash`. Genesis verification also checks the configuration hash in Inbox slot
-269 against the built-in L2 chain id, `EtnaStaking` proxy and U. Each generation uses the
+252 against the built-in L2 chain id, `EtnaStaking` proxy and U. Each generation uses the
 `maxAnchorAge` in its generation record's fifth word. The start write or recovery copies that value
-from slot 282. It must be at least 1152 seconds. A later change to slot 282 takes effect at the
-next recovery.
+from the Inbox implementation's immutable. It must be at least 1152 seconds. An Inbox upgrade that
+changes it takes effect at the next recovery.
 
 | Flag             | Description                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |
@@ -666,8 +666,8 @@ predeploy code at their protocol addresses. The timestamp override alone does no
 these contracts. Build the allocation with the
 pinned Etna genesis builder, `packages/protocol/script/layer2/build_etna_genesis.py` at
 `PINNED_REVISION`, and use the same
-resulting block-0 hash/state root when initializing the Inbox; `InitChain` verifies both
-commitments against the local EL. Validate both predeploy runtimes in the allocation before
+resulting block-0 hash/state root when initializing the Inbox; `InitChain` checks the hash, which
+commits the state root, against the local EL. Validate both predeploy runtimes in the allocation before
 committing those values to the Inbox.
 
 5. **Start the app**, then the **guarded signer and CometBFT**. The app must listen first:

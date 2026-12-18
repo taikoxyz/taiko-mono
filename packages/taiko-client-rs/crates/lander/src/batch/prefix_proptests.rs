@@ -72,7 +72,12 @@ impl LandingSource for Decided {
         Err(unread("L1"))
     }
 
-    async fn starting_inbox_witness(&self, _: &RawL1Header, _: u64) -> Result<AnchorWitness> {
+    async fn starting_inbox_witness(
+        &self,
+        _: &RawL1Header,
+        _: u64,
+        _: u64,
+    ) -> Result<AnchorWitness> {
         Err(unread("L1"))
     }
 

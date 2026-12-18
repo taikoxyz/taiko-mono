@@ -36,9 +36,9 @@ Addresses and timestamp above are placeholders. `unzen_inbox` must equal `--shas
 configuration file does not authenticate S. While S is the latest landing checkpoint, the app
 verifies the L2 SignalService proxy's implementation proof at S, then the `EtnaStaking` proxy's
 implementation proof at S against `staking_implementation`, S's header timestamp below the fork
-time and its state root against the Inbox's start record, and that S is the last Unzen block
-(SYNC-9-5a). A proof the EL cannot serve yet keeps signing closed; another implementation halts
-the app. Before every trust grant, whatever the latest checkpoint, it also reads the switching
+time and its state root against the L1 SignalService checkpoint at S, and that S is the last Unzen
+block (SYNC-9-5a). A proof the EL cannot serve yet keeps signing closed; another implementation
+halts the app. Before every trust grant, whatever the latest checkpoint, it also reads the switching
 EtnaInbox's immutable `etnaForkTime()` by `eth_call` at the hash of the own finalized L1 block
 that proved the checkpoint. Signing stays closed if that value is unavailable, and a mismatch with
 `fork_timestamp` halts the app. A nonzero S without a `[switch]` table also keeps signing closed,
@@ -162,7 +162,7 @@ multisig account unlocked, `cast send --from` sends it directly:
 cast calldata 'setEtnaGenesis(uint48)' "$S"
 cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
   "$ETNA_INBOX" 'setEtnaGenesis(uint48)' "$S"
-cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'etnaStart()(uint48,bytes32)'
+cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,bytes32,bytes32))' "$S"
 ```
 
 | Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                              |
@@ -191,8 +191,8 @@ The commit still has to certify H + 1 with more than 2/3 of the fallback signing
 
 The lander reads no Unzen state: the start write already required closed, fully proven Unzen
 proposals, so the first landing is built from S like any other once blocks above it are decided.
-It checks its EL header of S against the recorded height, hash and state root, so a wrong height
-stops it as it stops the nodes.
+It checks its EL header of S against the recorded height and hash, so a wrong height stops it as it
+stops the nodes.
 
 The first proof request retains and host-verifies EIP-1186 proofs of the L2 SignalService and
 `EtnaStaking` proxies' EIP-1967 implementation slots under S's state root (PROOF-6.2-46a), the

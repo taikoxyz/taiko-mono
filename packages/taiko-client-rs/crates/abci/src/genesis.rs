@@ -9,7 +9,7 @@ use alloy_rlp::{Decodable, RlpDecodable, RlpEncodable};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    l1::{L1Error, WitnessError, header::RawL1Header, layout::inbox},
+    l1::{L1Error, WitnessError, header::RawL1Header},
     types::AccountWitness,
     valstate::ValStateError,
 };
@@ -38,7 +38,7 @@ pub use doc::{
 pub struct GenesisWitness {
     /// The raw L1 header of block `L1_0`.
     pub l1_header: RawL1Header,
-    /// EIP-1186 proof of the Inbox's `genesis_slots()`, in order.
+    /// EIP-1186 proof of the Inbox's `genesis_slots(S)`, in order.
     pub inbox: AccountWitness,
 }
 
@@ -95,7 +95,7 @@ pub enum GenesisError {
     /// Unsupported bootstrap encoding, or recovery evidence passed to the generation-zero path.
     #[error("unsupported recovery: {0}")]
     UnsupportedRecovery(String),
-    /// The built-in chain parameters do not open the Inbox's configuration hash (slot 269).
+    /// The built-in chain parameters do not open the Inbox's configuration hash (slot 252).
     #[error("configuration hash {local} differs from the authenticated {proven}")]
     ConfigMismatch {
         /// [`ChainParams::config_hash`](crate::ChainParams::config_hash) of the local values.
@@ -115,12 +115,10 @@ pub enum GenesisError {
     /// An L1 read failed.
     #[error(transparent)]
     L1(#[from] L1Error),
-    /// The Inbox at the L1 `finalized` block is not in `ETNA_ACTIVE`.
-    #[error(
-        "inbox status at the finalized L1 block is {0}, expected ETNA_ACTIVE ({active})",
-        active = inbox::ETNA_ACTIVE
-    )]
-    NotActive(u8),
+    /// At the L1 `finalized` block, generation 0's record names no L1 block: the Etna start is not
+    /// written.
+    #[error("the Etna start is not written at the finalized L1 block")]
+    StartNotWritten,
     /// The initialization block `L1_0` is above the own L1 node's `finalized` block.
     #[error("genesis L1 block {l1_0} is not final: finalized is {finalized}")]
     InitializationNotFinal {

@@ -27,7 +27,6 @@ async fn assert_landed(
         Some(131_072 * u64::try_from(request.batch.blobs.versioned_hashes.len())?)
     );
     let event = receipt.decoded_log::<EtnaInbox::Landed>().context("Landed event")?;
-    assert_eq!(event.data.version, 1);
     assert_eq!(event.data.parentHeight, request.batch.input.parentHeight);
     assert_eq!(event.data.checkpointHeight, U256::from(request.batch.snapshot.checkpoint_height));
     assert_eq!(event.data.lastHeight, request.batch.input.lastHeight);
@@ -133,10 +132,7 @@ async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees()
         None,
     )
     .await?;
-    assert_eq!(
-        (saved.blockHash, saved.stateRoot),
-        (B256::ZERO, fixture.genesis.genesis_state_root)
-    );
+    assert_eq!((saved.blockHash, saved.stateRoot), (B256::ZERO, fixture.parent_header.state_root));
     fixture.anvil.stop().await
 }
 

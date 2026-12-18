@@ -261,8 +261,8 @@ impl Staking {
 
     /// The seat bond `bond` holds in the post-state of block `at`, if any.
     pub async fn seat_of_bond(&self, bond: U256, at: BlockId) -> Result<Option<u8>> {
-        let seat = self.read(EtnaStaking::seatOfBondCall { _bondId: bond }, at).await?;
-        Ok(seat.holdsSeat_.then_some(seat.seat_))
+        let bond = self.bond(bond, at).await?;
+        Ok(bond.holdsSeat.then_some(bond.seat))
     }
 
     /// The candidate snapshot `(height, total stake, seats in order)` after block `at`.

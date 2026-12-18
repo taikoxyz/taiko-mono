@@ -91,10 +91,11 @@ impl EtnaHandoffSubCommand {
             let attempt: std::result::Result<Option<abci::GenesisDoc>, abci::GenesisError> =
                 async {
                     let finalized = l1.finalized_number().await?;
-                    let start_hash = l1
-                        .storage_at(params.inbox, inbox::slot(inbox::START_BLOCK_HASH), finalized)
+                    // The start is written exactly when generation 0's record names an L1 block.
+                    let l1_0 = l1
+                        .storage_at(params.inbox, inbox::generation_slots(0)[1], finalized)
                         .await?;
-                    if start_hash == U256::ZERO {
+                    if l1_0 == U256::ZERO {
                         return Ok(None);
                     }
                     build_genesis(&l1, &params).await.map(Some)

@@ -7,32 +7,33 @@ use crate::{
     fallback::{FallbackFetchError, fetch_fallback_keys},
     l1::{
         L1Source, header_at,
-        layout::{inbox, word_u8, word_u48},
+        layout::{inbox, word_u48},
     },
     rules::chain_id_for,
 };
 
 /// Builds the CometBFT genesis of the initialized Etna chain from the node's own L1.
 ///
-/// The Inbox status and `L1_0` are read unproven at the `finalized` block only to locate the
-/// proofs; `InitChain` re-verifies everything against each node's own L1.
+/// S and `L1_0`, words 1 and 2 of generation 0's record, are read unproven at the `finalized`
+/// block only to locate the proofs; `InitChain` re-verifies everything against each node's own L1.
 pub async fn build_genesis<L: L1Source + ?Sized>(
     l1: &L,
     params: &ChainParams,
 ) -> Result<GenesisDoc, GenesisError> {
     let finalized = l1.finalized_number().await?;
-    let inbox_word = |n: u64| l1.storage_at(params.inbox, inbox::slot(n), finalized);
-    let status = word_u8(inbox_word(inbox::STATUS).await?, 0);
-    if status != inbox::ETNA_ACTIVE {
-        return Err(GenesisError::NotActive(status));
+    let [start_slot, l1_0_slot, ..] = inbox::generation_slots(0);
+    let l1_0 = word_u48(l1.storage_at(params.inbox, l1_0_slot, finalized).await?, 0);
+    if l1_0 == 0 {
+        return Err(GenesisError::StartNotWritten);
     }
-    let l1_0 = word_u48(inbox_word(inbox::GENESIS_PACKED).await?, 48);
     if l1_0 > finalized {
         return Err(GenesisError::InitializationNotFinal { l1_0, finalized });
     }
+    let start_height = word_u48(l1.storage_at(params.inbox, start_slot, finalized).await?, 0);
 
     let l1_header = header_at(l1, l1_0).await?;
-    let inbox_witness = l1.account_witness(params.inbox, &inbox::genesis_slots(), l1_0).await?;
+    let inbox_witness =
+        l1.account_witness(params.inbox, &inbox::genesis_slots(start_height), l1_0).await?;
     let context = verify_context(&l1_header, &inbox_witness, params)?;
     let hash = context.fallback_keys_hash;
     let keys = fetch_fallback_keys(l1, params.inbox, hash, l1_header.hash(), l1_0, 0)
@@ -60,7 +61,7 @@ mod tests {
     use super::*;
     use crate::{
         fallback::FALLBACK_KEYS_UPDATED,
-        l1::{L1Error, layout::inbox},
+        l1::L1Error,
         test_utils::{Fixture, GenesisSpec, L1Call, fallback_list, serve_fallback_keys},
     };
 
@@ -188,15 +189,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inactive_inbox_is_rejected() {
+    async fn unwritten_start_is_rejected() {
         let fx = Fixture::genesis(1);
         let l1 = fx.l1();
         let mut inbox = fx.inbox.clone();
-        inbox.status = inbox::ETNA_ACTIVE - 1;
+        inbox.genesis.as_mut().expect("initialized").l1_0 = 0;
         fx.plant_l1_block(&l1, 70, &inbox);
         l1.set_finalized(70);
         let err = build_genesis(&l1, &fx.params).await.unwrap_err();
-        assert!(matches!(err, GenesisError::NotActive(2)), "{err:?}");
+        assert!(matches!(err, GenesisError::StartNotWritten), "{err:?}");
     }
 
     #[tokio::test]

@@ -113,7 +113,7 @@ fn observe(fx: &mut Fixture, n: u64, time: u64, endpoint: (u64, B256, B256)) -> 
         endpoint,
         (&fx.snapshot.genesis, fx.timing),
     );
-    // A prior landing in the slot-285 record.
+    // A prior landing in the slot-257 record.
     let mut accounts =
         state.accounts.into_iter().map(|(a, (slots, _))| (a, slots)).collect::<BTreeMap<_, _>>();
     accounts.get_mut(&fx.params.inbox).unwrap().insert(
@@ -151,10 +151,8 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     std::fs::write(dir.join("el-genesis.json"), &original.json).unwrap();
     fx.headers.insert(0, original.header.clone());
     fx.snapshot.genesis.genesis_hash = original.hash;
-    fx.snapshot.genesis.genesis_state_root = original.state_root;
     fx.snapshot.genesis.config_hash = fx.params.config_hash();
     fx.timing.max_anchor_age = 3_000_000;
-    fx.timing.slot_282 = fx.timing.max_anchor_age;
     fx.l1_headers.clear();
     fx.states.clear();
     let genesis = fx.headers[&0].hash_slow();

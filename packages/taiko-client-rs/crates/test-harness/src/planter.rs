@@ -41,22 +41,21 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Inbox values to write; `None` / empty fields are left untouched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxValues {
-    /// `status` (slot 258).
-    pub status: Option<u8>,
-    /// `recoveryGeneration` (slot 268).
+    /// `recoveryGeneration` (slot 251).
     pub recovery_generation: Option<u64>,
-    /// `lastCheckpoint` `(height, blockHash)` (slots 270, 271).
+    /// `lastCheckpoint` `(height, blockHash)` (slots 253, 254).
     pub last_checkpoint: Option<(u64, B256)>,
     /// Native Comet hash in the checkpoint landing record.
     pub checkpoint_comet_hash: Option<B256>,
-    /// The genesis record: slots 272–274 and 269, and generation 0's record (slot 290).
+    /// The genesis record: slot 252, generation 0's record (slot 258) and S's landing record
+    /// (slot 257).
     pub genesis: Option<GenesisRecord>,
-    /// Slot 282; with `genesis`, also the fifth word of generation 0's record.
+    /// With `genesis`, the fifth word of generation 0's record.
     pub max_anchor_age: Option<u64>,
-    /// Planted through the setter (slot 278); with `genesis`, also the fourth word of generation
+    /// Planted through the setter (slot 255); with `genesis`, also the fourth word of generation
     /// 0's record.
     pub fallback_keys: Option<FallbackKeys>,
-    /// `minTotalStake` at slot 279, the whole word, as anchor witnesses prove it.
+    /// `minTotalStake` at slot 256, the whole word, as anchor witnesses prove it.
     pub min_total_stake: Option<U256>,
 }
 
@@ -65,9 +64,6 @@ impl InboxValues {
     fn writes(&self) -> Vec<(B256, U256)> {
         let slot = inbox::slot;
         let mut w = Vec::new();
-        if let Some(state) = self.status {
-            w.push((slot(inbox::STATUS), U256::from(state)));
-        }
         if let Some(generation) = self.recovery_generation {
             w.push((slot(inbox::RECOVERY_GENERATION), U256::from(generation)));
         }
@@ -81,9 +77,7 @@ impl InboxValues {
             }
         }
         if let Some(a) = &self.genesis {
-            let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
             let record_slots = inbox::generation_slots(0);
-            w.push((slot(inbox::GENESIS_PACKED), packed));
             w.push((record_slots[0], U256::from(a.genesis_height)));
             w.push((record_slots[1], U256::from(a.l1_0)));
             if let Some(keys) = &self.fallback_keys {
@@ -92,12 +86,10 @@ impl InboxValues {
             if let Some(age) = self.max_anchor_age {
                 w.push((record_slots[4], U256::from(age)));
             }
-            w.push((slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()));
-            w.push((slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()));
+            let start_slots = inbox::landing_record_slots(a.genesis_height);
+            w.push((start_slots[0], U256::from(a.genesis_height)));
+            w.push((start_slots[1], a.genesis_hash.into()));
             w.push((slot(inbox::CONFIG_HASH), a.config_hash.into()));
-        }
-        if let Some(age) = self.max_anchor_age {
-            w.push((slot(inbox::MAX_ANCHOR_AGE), U256::from(age)));
         }
         if let Some(value) = self.min_total_stake {
             w.push((slot(inbox::MIN_TOTAL_STAKE), value));
@@ -205,7 +197,7 @@ impl Planter {
 
     /// Sends the setter's `plantFallbackKeys(keys)` transaction.
     async fn send_fallback_keys(&self, keys: &FallbackKeys) -> Result<B256> {
-        // Two fresh words per key, the list length, slot 278 and the event.
+        // Two fresh words per key, the list length, slot 255 and the event.
         let gas = 100_000 + 60_000 * keys.keys().len() as u64;
         let tx = json!([{
             "from": SENDER,
@@ -404,7 +396,7 @@ mod tests {
     #[test]
     fn inbox_values_write_the_minimum_total_stake_whole() {
         let v = InboxValues { min_total_stake: Some(U256::MAX), ..Default::default() };
-        assert_eq!(v.writes(), vec![(inbox::slot(279), U256::MAX)]);
+        assert_eq!(v.writes(), vec![(inbox::slot(256), U256::MAX)]);
     }
 
     /// The one-key list of the compressed public key of private key 1.
@@ -423,13 +415,12 @@ mod tests {
     }
 
     #[test]
-    fn inbox_values_write_the_genesis_with_its_generation_record_and_max_anchor_age() {
+    fn inbox_values_write_the_genesis_with_its_generation_and_start_landing_records() {
         let genesis = GenesisRecord {
             config_hash: B256::repeat_byte(9),
             genesis_height: 1,
             l1_0: 2,
             genesis_hash: B256::repeat_byte(5),
-            genesis_state_root: B256::repeat_byte(6),
         };
         let keys = k1_list();
         let v = InboxValues {
@@ -438,24 +429,22 @@ mod tests {
             max_anchor_age: Some(11),
             ..Default::default()
         };
-        let packed = U256::from(1u64) | U256::from(2u64) << 48;
         let record_slots = inbox::generation_slots(0);
+        let start_slots = inbox::landing_record_slots(1);
         assert_eq!(
             v.writes(),
             vec![
-                (inbox::slot(272), packed),
                 (record_slots[0], U256::from(1u64)),
                 (record_slots[1], U256::from(2u64)),
                 (record_slots[3], keys.hash().into()),
                 (record_slots[4], U256::from(11)),
-                (inbox::slot(273), U256::from_be_bytes([5; 32])),
-                (inbox::slot(274), U256::from_be_bytes([6; 32])),
-                (inbox::slot(269), U256::from_be_bytes([9; 32])),
-                (inbox::slot(282), U256::from(11)),
+                (start_slots[0], U256::from(1u64)),
+                (start_slots[1], U256::from_be_bytes([5; 32])),
+                (inbox::slot(252), U256::from_be_bytes([9; 32])),
             ]
         );
         // Without the genesis record no generation record changes.
         let rewrite = InboxValues { max_anchor_age: Some(13), ..Default::default() };
-        assert_eq!(rewrite.writes(), vec![(inbox::slot(282), U256::from(13))]);
+        assert!(rewrite.writes().is_empty());
     }
 }

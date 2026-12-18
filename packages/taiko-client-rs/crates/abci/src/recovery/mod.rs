@@ -222,7 +222,7 @@ mod tests {
     fn recovery_refuses_unsupported_rules_at_r_without_invalidating_fixed_start() {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, mut w) = fixture(1, 0, 1);
-        let state = changed_state(&fx, &w, &[(inbox::slot(293), U256::from(1) << 48)]);
+        let state = changed_state(&fx, &w, &[(inbox::slot(260), U256::from(1) << 48)]);
         w.recovery_header =
             edit_l1_header(&w.recovery_header, |h| h.state_root = state.state_root());
         w.recovery_inbox = state.witness(fx.params.inbox, &inbox::recovery_slots(1, 0));
@@ -237,7 +237,7 @@ mod tests {
         use crate::test_utils::edit_l1_header;
         let (fx, _, _, mut w) = fixture(1, 0, 1);
         let original = verify_recovery_witness(&w, &fx.params).unwrap();
-        let state = changed_state(&fx, &w, &[(inbox::slot(293), U256::from(1) << 48)]);
+        let state = changed_state(&fx, &w, &[(inbox::slot(260), U256::from(1) << 48)]);
         w.finalized_header =
             edit_l1_header(&w.finalized_header, |h| h.state_root = state.state_root());
         w.finalized_inbox = state.witness(fx.params.inbox, &inbox::recovery_slots(1, 0));
@@ -315,24 +315,16 @@ mod tests {
         ));
     }
 
-    /// An upgrade may rewrite slot 282 before or after R.
     #[test]
-    fn recovery_takes_max_anchor_age_from_its_generation_record_never_from_slot_282() {
+    fn recovery_takes_max_anchor_age_from_its_generation_record() {
         use crate::test_utils::RECOVERY_MAX_ANCHOR_AGE;
-        let (fx, _, _, mut w) = fixture(1, 6, 1);
+        let (fx, _, _, w) = fixture(1, 6, 1);
         let at_l1_0 =
             |slot| w.genesis.inbox.storage.iter().find(|p| p.slot == slot).map(|p| p.value);
-        assert_eq!(at_l1_0(inbox::slot(inbox::MAX_ANCHOR_AGE)), None);
         assert_eq!(at_l1_0(inbox::generation_slots(0)[4]), Some(U256::from(fx.max_anchor_age)));
         let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
         assert_eq!(recovery.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
         assert_ne!(recovery.max_anchor_age, fx.max_anchor_age);
-
-        let rewritten = 1_152;
-        let state =
-            changed_state(&fx, &w, &[(inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(rewritten))]);
-        observe_both(&fx, &mut w, &state);
-        assert_eq!(verify_recovery_witness(&w, &fx.params).unwrap(), recovery);
     }
 
     #[test]
@@ -486,7 +478,7 @@ mod tests {
         );
         w.genesis.l1_header =
             l1.insert_block(l1_header(64, Fixture::l1_timestamp(64)), state.clone());
-        w.genesis.inbox = state.witness(fx.params.inbox, &inbox::genesis_slots());
+        w.genesis.inbox = state.witness(fx.params.inbox, &inbox::genesis_slots(0));
         w.recovery_header = w.genesis.l1_header.clone();
         w.recovery_inbox = state.witness(fx.params.inbox, &inbox::recovery_slots(1, 0));
         w.finalized_header =

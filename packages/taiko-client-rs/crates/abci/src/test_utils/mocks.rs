@@ -12,7 +12,8 @@ use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
 use alloy_eips::{
     BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH, eip7928::EMPTY_BLOCK_ACCESS_LIST_HASH,
 };
-use alloy_primitives::{Address, B64, B256, Bytes, U256, keccak256};
+use alloy_primitives::{Address, B64, B256, Bytes, U256, aliases::U48, keccak256};
+use alloy_sol_types::SolCall;
 use async_trait::async_trait;
 use etna_core::staking::StakingWords;
 
@@ -24,6 +25,7 @@ use crate::{
         header::RawL1Header,
         source::{L1Error, L1Source},
     },
+    switch::{ISwitchCheckpointStore, signalServiceCall},
     types::AccountWitness,
 };
 
@@ -170,6 +172,32 @@ impl MockL1 {
     /// Serves a log of `address` with `topics` and `data` in L1 block `block`.
     pub(crate) fn insert_log(&self, block: u64, address: Address, topics: [B256; 2], data: Bytes) {
         self.state().logs.push(MockLog { block, address, topics, data });
+    }
+
+    /// Answers `inbox.signalService()` with `signal_service` and its `getCheckpoint(height)` with
+    /// `(number, 0, state_root)`.
+    pub(crate) fn plant_start_checkpoint(
+        &self,
+        inbox: Address,
+        signal_service: Address,
+        height: u64,
+        (number, state_root): (u64, B256),
+    ) {
+        let call = ISwitchCheckpointStore::getCheckpointCall { blockNumber: U48::from(height) };
+        let checkpoint = ISwitchCheckpointStore::Checkpoint {
+            blockNumber: U48::from(number),
+            blockHash: B256::ZERO,
+            stateRoot: state_root,
+        };
+        let mut state = self.state();
+        state.call_answers.insert(
+            (inbox, signalServiceCall {}.abi_encode().into()),
+            signalServiceCall::abi_encode_returns(&signal_service).into(),
+        );
+        state.call_answers.insert(
+            (signal_service, call.abi_encode().into()),
+            ISwitchCheckpointStore::getCheckpointCall::abi_encode_returns(&checkpoint).into(),
+        );
     }
 
     /// The `(from, to)` block range of every `inbox_logs` query so far, in order.

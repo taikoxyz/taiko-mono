@@ -40,24 +40,24 @@ pub struct AccountWitness {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxFacts {
-    /// Authenticated packed rules schedule (slot 293): four low-order uint48 fields.
+    /// Authenticated packed rules schedule (slot 260): four low-order uint48 fields.
     pub rules_schedule: U256,
-    /// `recoveryGeneration` (slot 268).
+    /// `recoveryGeneration` (slot 251).
     pub recovery_generation: u64,
-    /// `lastCheckpoint.height` (slot 270).
+    /// `lastCheckpoint.height` (slot 253).
     pub last_checkpoint_height: u64,
-    /// `lastCheckpoint.blockHash` (slot 271).
+    /// `lastCheckpoint.blockHash` (slot 254).
     pub last_checkpoint_hash: B256,
-    /// `fallbackKeysHash` (slot 278), the whole word.
+    /// `fallbackKeysHash` (slot 255), the whole word.
     pub fallback_keys_hash: B256,
-    /// `minTotalStake` (slot 279), the whole word, never masked; 2^256 − 1 makes no candidate
+    /// `minTotalStake` (slot 256), the whole word, never masked; 2^256 − 1 makes no candidate
     /// usable.
     pub min_total_stake: U256,
 }
 
-/// A generation's five-word generation record (slot 290).
+/// A generation's five-word generation record (slot 258).
 pub use etna_core::types::GenerationRecord;
-/// The Etna genesis record read from the Inbox (slots 269, 272–274).
+/// The Etna genesis record read from the Inbox (slots 252, 257 and 258).
 pub use etna_core::types::GenesisRecord;
 
 /// The L1 anchor a block uses: the L1 header facts plus the Inbox facts proven at it.
@@ -185,10 +185,9 @@ mod tests {
             genesis_height: 0,
             l1_0: 100,
             genesis_hash: B256::repeat_byte(0x66),
-            genesis_state_root: B256::repeat_byte(0x77),
         };
         json_round_trip(&record);
-        for removed in ["epoch_len", "max_anchor_age"] {
+        for removed in ["epoch_len", "max_anchor_age", "genesis_state_root"] {
             let mut json = serde_json::to_value(&record).unwrap();
             json[removed] = 20.into();
             assert!(serde_json::from_value::<GenesisRecord>(json).is_err(), "{removed}");

@@ -266,13 +266,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "execution engine serves {found} at the Etna start {number}, expected hash {hash}"
             )));
         }
-        if header.state_root != genesis.genesis_state_root {
-            return Err(AbciError::SafetyHalt(format!(
-                "execution engine's Etna start state root {} differs from the authenticated start state root {}",
-                header.state_root, genesis.genesis_state_root
-            )));
-        }
-
         self.check_switch_header(genesis, &header)?;
         let grandparent_timestamp = if let Some(parent_number) = number.checked_sub(1) {
             let parent = self.el_header(parent_number).await?;

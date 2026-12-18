@@ -692,7 +692,7 @@ fn install_schedule_at_66(
     };
     let mut accounts = filler_accounts();
     let mut account = inbox_account(fx.params.inbox, inbox);
-    account.4.push((crate::l1::layout::inbox::slot(293), schedule));
+    account.4.push((crate::l1::layout::inbox::slot(260), schedule));
     accounts.push(account);
     let state = TestState::new(accounts);
     let header = l1_header(66, Fixture::l1_timestamp(66));

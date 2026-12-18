@@ -44,8 +44,6 @@ pub(crate) struct GenesisSpec {
     pub(crate) l1_0: u64,
     /// `maxAnchorAge` of generation 0's record, in seconds.
     pub(crate) max_anchor_age: u64,
-    /// Slot 282 if rewritten after the start write (default: the generation record's word).
-    pub(crate) slot_282: Option<u64>,
     /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
     pub(crate) recovery_generation: u64,
     /// Overrides the generation record's fallback keys hash (default: the generation key list's
@@ -65,7 +63,6 @@ impl GenesisSpec {
             genesis_height: 0,
             l1_0: 64,
             max_anchor_age: 7_200,
-            slot_282: None,
             recovery_generation: 0,
             generation_keys_hash: None,
             generation_keys: None,
@@ -117,7 +114,6 @@ impl Fixture {
             genesis_height: spec.genesis_height,
             l1_0: spec.l1_0,
             genesis_hash: b_star.hash_slow(),
-            genesis_state_root: b_star.state_root,
         };
         let max_anchor_age = spec.max_anchor_age;
 
@@ -127,7 +123,6 @@ impl Fixture {
             recovery_generation: spec.recovery_generation,
             generation_keys_hash: spec.generation_keys_hash.unwrap_or(fallback_keys.hash()),
             generation_max_anchor_age: max_anchor_age,
-            slot_282: spec.slot_282.unwrap_or(max_anchor_age),
             ..InboxStorage::genesis(genesis.clone(), fallback_keys.hash())
         };
         let l1_state = l1_state_with(&params, &inbox);
@@ -136,7 +131,7 @@ impl Fixture {
         header.state_root = l1_state.state_root();
         let witness = GenesisWitness {
             l1_header: RawL1Header::from(&header),
-            inbox: l1_state.witness(params.inbox, &inbox::genesis_slots()),
+            inbox: l1_state.witness(params.inbox, &inbox::genesis_slots(spec.genesis_height)),
         };
 
         let request = InitChain {
@@ -305,7 +300,7 @@ impl Fixture {
                     recovery_generation: self.inbox.recovery_generation,
                     last_checkpoint_height: self.genesis.genesis_height,
                     last_checkpoint_hash: self.genesis.genesis_hash,
-                    // The genesis witness proves neither slot 278 nor 279.
+                    // The genesis witness proves neither slot 255 nor 256.
                     fallback_keys_hash: self.inbox.generation_keys_hash,
                     min_total_stake: U256::MAX,
                 },
@@ -565,8 +560,6 @@ pub(crate) fn recovery_fixture_editing(
     engine.state().historical_state.insert(el.hash_slow());
     let mut storage = fx.inbox_with(c + 6);
     storage.recovery_generation = generation;
-    // Slot 282 was rewritten before `recover`; generation 0's record keeps the earlier word.
-    storage.slot_282 = RECOVERY_MAX_ANCHOR_AGE;
     let mut words = storage.slots();
     words.extend(inbox::generation_slots(generation).into_iter().zip([
         U256::from(c),

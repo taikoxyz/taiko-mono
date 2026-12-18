@@ -137,7 +137,7 @@ pub struct WindowBlock {
     pub validators: Vec<ImportValidator>,
 }
 
-/// A slot-285 landing proven under the current own-finalized root.
+/// A slot-257 landing proven under the current own-finalized root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Landing {
     /// Global landed EL/Comet height.

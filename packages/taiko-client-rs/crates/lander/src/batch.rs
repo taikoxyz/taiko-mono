@@ -447,7 +447,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         if snapshot.l2_chain_id != self.params.l2_chain_id ||
             snapshot.inbox != self.params.inbox ||
             snapshot.genesis.genesis_hash.is_zero() ||
-            snapshot.genesis.genesis_state_root.is_zero() ||
             snapshot.config_hash != self.params.config_hash() ||
             snapshot.checkpoint_hash.is_zero()
         {
@@ -661,7 +660,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         snapshot: &LandingSnapshot,
         reference: &abci::RawL1Header,
     ) -> Result<abci::AnchorWitness> {
-        let witness = self.l1.starting_inbox_witness(reference, snapshot.generation).await?;
+        let witness = self
+            .l1
+            .starting_inbox_witness(reference, snapshot.genesis.genesis_height, snapshot.generation)
+            .await?;
         let (genesis, generation_record) = crate::l1::verify_starting_inbox(
             &witness,
             reference,
@@ -761,14 +763,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             return Err(LanderError::Safety("execution history contradicts recovery start".into()));
         }
         if parent.header.number == snapshot.start_height() {
-            let (hash, root) = snapshot.recovery.as_ref().map_or(
-                (snapshot.genesis.genesis_hash, snapshot.genesis.genesis_state_root),
-                |r| (r.el_hash, r.state_root),
-            );
-            if snapshot.checkpoint_hash != hash || parent.header.state_root != root {
-                return Err(LanderError::Safety(
-                    "genesis checkpoint hash/state root mismatch".into(),
-                ));
+            let hash =
+                snapshot.recovery.as_ref().map_or(snapshot.genesis.genesis_hash, |r| r.el_hash);
+            if snapshot.checkpoint_hash != hash || parent.header.hash_slow() != hash {
+                return Err(LanderError::Safety("genesis checkpoint hash mismatch".into()));
             }
             let anchor = self.l1.start_anchor(snapshot).await?;
             let l1_start =
@@ -1642,10 +1640,11 @@ mod tests {
         async fn starting_inbox_witness(
             &self,
             reference: &abci::RawL1Header,
+            start_height: u64,
             generation: u64,
         ) -> Result<abci::AnchorWitness> {
             self.inbox_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().starting_inbox_witness(reference, generation).await
+            self.fixture().starting_inbox_witness(reference, start_height, generation).await
         }
 
         async fn fallback_keys(
@@ -1946,7 +1945,7 @@ mod tests {
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
     }
 
-    /// The initial set comes from the generation record's hash, not slot 278.
+    /// The initial set comes from the generation record's hash, not slot 255.
     #[tokio::test]
     async fn initial_set_is_the_generation_key_list_at_power_one() {
         let fixture = Fixture::new(18, 30);
@@ -1960,7 +1959,7 @@ mod tests {
     }
 
     /// The generation keys hash comes from generation record word 4, even after `setFallbackKeys`
-    /// moved slot 278.
+    /// moved slot 255.
     #[tokio::test]
     async fn snapshot_takes_the_keys_hash_from_generation_word_4() {
         use abci::l1::layout::inbox;
@@ -1970,7 +1969,7 @@ mod tests {
         let mut fixture = Fixture::new(18, 30);
         fixture.fallback_lists.insert(other.hash(), other.clone());
         let generation_keys = fixture.generation_keys.clone();
-        let moved = [(inbox::slot(278), other.hash().into())];
+        let moved = [(inbox::slot(255), other.hash().into())];
         let number = fixture.anchors[&18].number;
         let witness = fixture.starting_witness_with_inbox_words(number, moved);
         let (_, record) =
@@ -2057,7 +2056,7 @@ mod tests {
             let mut changed = snapshot.clone();
             match mutation {
                 0 => changed.generation += 1,
-                1 => changed.genesis.genesis_state_root = alloy_primitives::B256::repeat_byte(0xee),
+                1 => changed.genesis.genesis_hash = alloy_primitives::B256::repeat_byte(0xee),
                 2 => changed.config_hash = alloy_primitives::B256::ZERO,
                 _ => unreachable!(),
             }
@@ -2607,26 +2606,6 @@ mod tests {
         }
     }
 
-    /// `maxAnchorAge` comes from the generation record, not slot 282: a 1252 s anchor age passes
-    /// under a 2000 s record and fails under a 1251 s one.
-    #[tokio::test]
-    async fn the_maximum_anchor_age_is_the_generation_records_whatever_slot_282_holds() {
-        let fixture = Arc::new(Fixture::with_rewritten_slot_282(0, 6, 2000, 1251));
-        builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-
-        let fixture = Arc::new(Fixture::with_rewritten_slot_282(0, 6, 1251, 2000));
-        let violation = abci::rules::RuleViolation::AnchorTooOld { age: 1252, max: 1251 };
-        let error = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains(&violation.to_string()), "{error}");
-    }
-
     /// The anchor witness the fixture's block `height` carries.
     fn carried_witness(fixture: &Fixture, height: u64) -> abci::AnchorWitness {
         abci::EtnaEnvelope::decode(&fixture.blocks[&height].block.data[0])
@@ -2810,8 +2789,7 @@ mod tests {
         }
     }
 
-    /// The starting slots are proven under the reference header, not p's anchor; a rewritten
-    /// slot 282 stops nothing.
+    /// The starting slots are proven under the reference header, not p's anchor.
     #[tokio::test]
     async fn generation_and_config_are_read_under_the_reference_root() {
         use abci::l1::layout::inbox;
@@ -2826,16 +2804,15 @@ mod tests {
         let witness = &request.batch.starting_inbox_witness;
         assert_eq!(witness.l1_header, reference);
         let slots = witness.inbox.storage.iter().map(|proof| proof.slot).collect::<Vec<_>>();
-        assert_eq!(slots, crate::l1::starting_slots(0));
+        assert_eq!(slots, crate::l1::starting_slots(0, 0));
         for slot in [
             inbox::LAST_CHECKPOINT_HEIGHT,
             inbox::LAST_CHECKPOINT_HASH,
             inbox::FALLBACK_KEYS_HASH,
             inbox::MIN_TOTAL_STAKE,
             inbox::RULES_SCHEDULE,
-            inbox::MAX_ANCHOR_AGE,
         ] {
-            assert!(!slots.contains(&inbox::slot(slot)), "anchor or unread slot {slot}");
+            assert!(!slots.contains(&inbox::slot(slot)), "anchor slot {slot}");
         }
         let (genesis, generation_record) =
             crate::l1::verify_starting_inbox(witness, &reference, 0, fixture.params.inbox).unwrap();
@@ -2857,7 +2834,7 @@ mod tests {
         let contradicts = "contradicts the snapshot";
         for (slot, value, why) in [
             (inbox::slot(inbox::CONFIG_HASH), U256::from(7), contradicts),
-            (inbox::slot(inbox::START_BLOCK_HASH), U256::from(7), contradicts),
+            (inbox::landing_record_slots(0)[1], U256::from(7), contradicts),
             (generation_max_age, U256::from(7_201), contradicts),
             (generation_keys_hash, U256::from(7), contradicts),
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1), "in generation 1, not 0"),
@@ -2874,18 +2851,6 @@ mod tests {
                 "slot {slot}: {error}"
             );
         }
-        let mut rewritten = Fixture::new(22, 30);
-        rewritten.rewrite_inbox_at(
-            reference.number(),
-            [(inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(1_152))],
-        );
-        let rewritten = Arc::new(rewritten);
-        let landed = builder(rewritten.clone(), limits(6))
-            .prepare(rewritten.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(landed.batch.input.lastHeight, request.batch.input.lastHeight);
     }
 
     #[tokio::test]
@@ -3267,7 +3232,10 @@ mod tests {
             assert_eq!(generation_record.fallback_keys_hash, fixture.generation_keys.hash());
             assert_eq!(
                 witness.inbox.storage.iter().map(|p| p.slot).collect::<Vec<_>>(),
-                crate::l1::starting_slots(request.batch.snapshot.generation)
+                crate::l1::starting_slots(
+                    request.batch.snapshot.genesis.genesis_height,
+                    request.batch.snapshot.generation,
+                )
             );
             let older = &fixture.l1_headers[&10];
             assert_ne!(older.state_root(), headers[0].state_root());
@@ -3343,7 +3311,7 @@ mod tests {
             public_key(&seed_key(seed))
         }
 
-        /// Slots 278 (generation key list hash) and 279 (`minimum` of the block number) of every L1
+        /// Slots 255 (generation key list hash) and 256 (`minimum` of the block number) of every L1
         /// state.
         fn anchor_minimum(minimum: impl Fn(u64) -> U256 + 'static) -> PlannedAnchorWords {
             Box::new(move |number, generation_keys| (generation_keys.hash(), minimum(number)))

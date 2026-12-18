@@ -202,28 +202,24 @@ fn proof_for(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
 /// The Inbox's storage as [`crate::l1::layout::inbox`] lays it out, before packing into words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InboxStorage {
-    /// Slot 258, `uint8` at bits 0–7.
-    pub(crate) status: u8,
-    /// Slot 268, `uint64` at bits 0–63.
+    /// Slot 251, `uint48` at bits 0–47.
     pub(crate) recovery_generation: u64,
-    /// Slot 270, `uint64` at bits 0–63.
+    /// Slot 253, `uint48` at bits 0–47.
     pub(crate) last_checkpoint_height: u64,
-    /// Slot 271, `bytes32`.
+    /// Slot 254, `bytes32`.
     pub(crate) last_checkpoint_hash: B256,
     /// Authenticated Comet block hash in the checkpoint landing record.
     pub(crate) last_checkpoint_comet_hash: B256,
-    /// Slots 269 and 272–274 and generation 0's record (slot 290); `None` leaves them
-    /// uninitialized.
+    /// Slot 252, generation 0's record (slot 258) and S's landing record (slot 257); `None`
+    /// leaves them uninitialized. At a checkpoint at S, S's record is the checkpoint's.
     pub(crate) genesis: Option<GenesisRecord>,
     /// The generation record's fourth word, written with `genesis`.
     pub(crate) generation_keys_hash: B256,
     /// The generation record's fifth word, written with `genesis`.
     pub(crate) generation_max_anchor_age: u64,
-    /// Slot 282, which no node reads; written with `genesis`.
-    pub(crate) slot_282: u64,
-    /// Slot 278, `fallbackKeysHash`, a whole `bytes32`.
+    /// Slot 255, `fallbackKeysHash`, a whole `bytes32`.
     pub(crate) fallback_keys_hash: B256,
-    /// Slot 279, `minTotalStake`, a whole `uint256`.
+    /// Slot 256, `minTotalStake`, a whole `uint256`.
     pub(crate) min_total_stake: U256,
 }
 
@@ -232,7 +228,6 @@ impl InboxStorage {
     /// usable.
     pub(crate) fn genesis(genesis: GenesisRecord, fallback_keys_hash: B256) -> Self {
         Self {
-            status: inbox::ETNA_ACTIVE,
             recovery_generation: 0,
             last_checkpoint_height: genesis.genesis_height,
             last_checkpoint_hash: genesis.genesis_hash,
@@ -240,7 +235,6 @@ impl InboxStorage {
             genesis: Some(genesis),
             generation_keys_hash: fallback_keys_hash,
             generation_max_anchor_age: SAMPLE_MAX_ANCHOR_AGE,
-            slot_282: SAMPLE_MAX_ANCHOR_AGE,
             fallback_keys_hash,
             min_total_stake: U256::MAX,
         }
@@ -249,20 +243,22 @@ impl InboxStorage {
     /// The `(slot, word)` pairs of this storage, packed low-order-first like Solidity.
     pub(crate) fn slots(&self) -> Vec<(B256, U256)> {
         let mut slots = vec![
-            (inbox::slot(inbox::STATUS), U256::from(self.status)),
             (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(self.recovery_generation)),
             (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(self.last_checkpoint_height)),
             (inbox::slot(inbox::LAST_CHECKPOINT_HASH), self.last_checkpoint_hash.into()),
             (inbox::slot(inbox::FALLBACK_KEYS_HASH), self.fallback_keys_hash.into()),
             (inbox::slot(inbox::MIN_TOTAL_STAKE), self.min_total_stake),
         ];
+        let start = self.genesis.as_ref().map(|a| a.genesis_height);
+        let packed = if start == Some(self.last_checkpoint_height) {
+            U256::from(self.last_checkpoint_height)
+        } else {
+            U256::from(self.last_checkpoint_height.saturating_sub(6)) |
+                (U256::from(self.recovery_generation) << 48)
+        };
         let landing = inbox::landing_record_slots(self.last_checkpoint_height);
         slots.extend([
-            (
-                landing[0],
-                U256::from(self.last_checkpoint_height.saturating_sub(6)) |
-                    (U256::from(self.recovery_generation) << 48),
-            ),
+            (landing[0], packed),
             (landing[1], self.last_checkpoint_hash.into()),
             (landing[2], self.last_checkpoint_comet_hash.into()),
         ]);
@@ -275,15 +271,15 @@ impl InboxStorage {
                 (record_slots[3], self.generation_keys_hash.into()),
                 (record_slots[4], U256::from(self.generation_max_anchor_age)),
             ]);
-
-            let packed = U256::from(a.genesis_height) | (U256::from(a.l1_0) << 48);
-            slots.extend([
-                (inbox::slot(inbox::GENESIS_PACKED), packed),
-                (inbox::slot(inbox::START_BLOCK_HASH), a.genesis_hash.into()),
-                (inbox::slot(inbox::START_STATE_ROOT), a.genesis_state_root.into()),
-                (inbox::slot(inbox::CONFIG_HASH), a.config_hash.into()),
-                (inbox::slot(inbox::MAX_ANCHOR_AGE), U256::from(self.slot_282)),
-            ]);
+            if a.genesis_height != self.last_checkpoint_height {
+                let start_slots = inbox::landing_record_slots(a.genesis_height);
+                slots.extend([
+                    (start_slots[0], U256::from(a.genesis_height)),
+                    (start_slots[1], a.genesis_hash.into()),
+                    (start_slots[2], U256::ZERO),
+                ]);
+            }
+            slots.push((inbox::slot(inbox::CONFIG_HASH), a.config_hash.into()));
         }
         slots
     }
@@ -313,7 +309,6 @@ pub(crate) fn sample_genesis_record() -> GenesisRecord {
         genesis_height: 0,
         l1_0: 64,
         genesis_hash: B256::repeat_byte(0x48),
-        genesis_state_root: B256::repeat_byte(0x53),
     }
 }
 
@@ -402,7 +397,8 @@ pub(crate) fn genesis_inbox_witness(
     storage: &InboxStorage,
 ) -> (AccountWitness, TestState) {
     let state = inbox_state(inbox_address, storage);
-    (state.witness(inbox_address, &inbox::genesis_slots()), state)
+    let start = storage.genesis.as_ref().map_or(0, |a| a.genesis_height);
+    (state.witness(inbox_address, &inbox::genesis_slots(start)), state)
 }
 
 /// An L1 state holding the Inbox (`storage`) at `inbox_address` plus the filler accounts.
@@ -562,7 +558,7 @@ pub(crate) async fn json_rpc_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::l1::layout::{word_u8, word_u48, word_u64};
+    use crate::l1::layout::{word_u48, word_u64};
     use alloy_primitives::{U256, b256};
 
     fn word(slots: &[(B256, U256)], slot: B256) -> U256 {
@@ -576,12 +572,9 @@ mod tests {
             genesis_height: ((1u64 << 48) - 1),
             l1_0: 0x0304_0506_0708,
             genesis_hash: B256::repeat_byte(0xa1),
-            genesis_state_root: B256::repeat_byte(0xa2),
         };
         let generation_max_anchor_age = ((1u64 << 48) - 1) - 4;
-        let slot_282 = 6;
         let storage = InboxStorage {
-            status: u8::MAX,
             recovery_generation: ((1u64 << 48) - 1),
             last_checkpoint_height: ((1u64 << 48) - 1) - 7,
             last_checkpoint_hash: B256::repeat_byte(0xa3),
@@ -589,35 +582,34 @@ mod tests {
             genesis: Some(genesis.clone()),
             generation_keys_hash: B256::repeat_byte(0xa4),
             generation_max_anchor_age,
-            slot_282,
             fallback_keys_hash: B256::repeat_byte(0xa6),
             min_total_stake: U256::MAX - U256::from(1),
         };
         let slots = storage.slots();
         let at = |n| word(&slots, inbox::slot(n));
 
-        assert_eq!(word_u8(at(inbox::STATUS), 0), u8::MAX);
-        assert_eq!(at(inbox::STATUS) >> 8, U256::ZERO);
         assert_eq!(word_u64(at(inbox::RECOVERY_GENERATION), 0), ((1u64 << 48) - 1));
         assert_eq!(word_u64(at(inbox::LAST_CHECKPOINT_HEIGHT), 0), ((1u64 << 48) - 1) - 7);
         assert_eq!(B256::from(at(inbox::LAST_CHECKPOINT_HASH)), B256::repeat_byte(0xa3));
         assert_eq!(B256::from(at(inbox::FALLBACK_KEYS_HASH)), B256::repeat_byte(0xa6));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), U256::MAX - U256::from(1));
 
-        let packed = at(inbox::GENESIS_PACKED);
-        assert_eq!(word_u48(packed, 0), genesis.genesis_height);
-        assert_eq!(word_u48(packed, 48), genesis.l1_0);
-        assert_eq!(packed >> 96, U256::ZERO);
-        assert_eq!(B256::from(at(inbox::START_BLOCK_HASH)), genesis.genesis_hash);
-        assert_eq!(B256::from(at(inbox::START_STATE_ROOT)), genesis.genesis_state_root);
         assert_eq!(B256::from(at(inbox::CONFIG_HASH)), genesis.config_hash);
-        assert_eq!(at(inbox::MAX_ANCHOR_AGE), U256::from(slot_282));
 
         let words = inbox::generation_slots(0).map(|slot| word(&slots, slot));
         let decoded = inbox::decode_generation_record(words).unwrap();
+        assert_eq!(decoded.start_height, genesis.genesis_height);
+        assert_eq!(decoded.l1_number, genesis.l1_0);
         assert_eq!(decoded.fallback_keys_hash, B256::repeat_byte(0xa4));
         assert_eq!(decoded.max_anchor_age, generation_max_anchor_age);
-        assert_eq!(slots.len(), 6 + 3 + 5 + 5);
+
+        let start =
+            inbox::landing_record_slots(genesis.genesis_height).map(|slot| word(&slots, slot));
+        let record = inbox::LandingRecord::decode(start).unwrap();
+        assert!(record.valid_at(genesis.genesis_height, genesis.genesis_height));
+        assert_eq!(record.el_hash, genesis.genesis_hash);
+        assert_eq!(word_u48(start[0], 0), genesis.genesis_height);
+        assert_eq!(slots.len(), 5 + 3 + 5 + 3 + 1);
     }
 
     #[test]
@@ -627,25 +619,18 @@ mod tests {
             genesis_height: 0x11,
             l1_0: 0x2222,
             genesis_hash: B256::repeat_byte(0x55),
-            genesis_state_root: B256::repeat_byte(0x66),
         };
         let storage = InboxStorage {
-            status: 3,
             recovery_generation: 0x0102,
             last_checkpoint_height: 0x0a0b_0c0d,
             last_checkpoint_hash: B256::repeat_byte(0x77),
             last_checkpoint_comet_hash: B256::ZERO,
             generation_max_anchor_age: 0x1c20,
-            slot_282: 0x1c21,
             ..InboxStorage::genesis(genesis, B256::repeat_byte(0x99))
         };
         let slots = storage.slots();
         let at = |n| B256::from(word(&slots, inbox::slot(n)));
 
-        assert_eq!(
-            at(inbox::STATUS),
-            b256!("0000000000000000000000000000000000000000000000000000000000000003")
-        );
         assert_eq!(
             at(inbox::RECOVERY_GENERATION),
             b256!("0000000000000000000000000000000000000000000000000000000000000102")
@@ -654,21 +639,28 @@ mod tests {
             at(inbox::LAST_CHECKPOINT_HEIGHT),
             b256!("000000000000000000000000000000000000000000000000000000000a0b0c0d")
         );
+        let record = inbox::generation_slots(0).map(|slot| B256::from(word(&slots, slot)));
         assert_eq!(
-            at(inbox::GENESIS_PACKED),
-            b256!("0000000000000000000000000000000000000000000000002222000000000011")
+            record[0],
+            b256!("0000000000000000000000000000000000000000000000000000000000000011")
         );
         assert_eq!(
-            B256::from(word(&slots, inbox::generation_slots(0)[4])),
+            record[1],
+            b256!("0000000000000000000000000000000000000000000000000000000000002222")
+        );
+        assert_eq!(
+            record[4],
             b256!("0000000000000000000000000000000000000000000000000000000000001c20")
         );
+        let start = inbox::landing_record_slots(0x11).map(|slot| B256::from(word(&slots, slot)));
         assert_eq!(
-            at(inbox::MAX_ANCHOR_AGE),
-            b256!("0000000000000000000000000000000000000000000000000000000000001c21")
+            start[0],
+            b256!("0000000000000000000000000000000000000000000000000000000000000011")
         );
+        assert_eq!(start[1], B256::repeat_byte(0x55));
         assert_eq!(at(inbox::FALLBACK_KEYS_HASH), B256::repeat_byte(0x99));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), B256::repeat_byte(0xff));
-        assert_eq!(slots.len(), 6 + 3 + 5 + 5);
+        assert_eq!(slots.len(), 5 + 3 + 5 + 3 + 1);
     }
 
     #[test]
@@ -680,7 +672,7 @@ mod tests {
         let slots: Vec<B256> = storage.slots().into_iter().map(|(s, _)| s).collect();
         assert_eq!(
             slots,
-            [258u64, 268, 270, 271, 278, 279]
+            [251u64, 253, 254, 255, 256]
                 .map(inbox::slot)
                 .into_iter()
                 .chain(inbox::landing_record_slots(0))
@@ -692,13 +684,19 @@ mod tests {
     fn genesis_storage_points_the_last_checkpoint_at_the_genesis_anchor() {
         let genesis = sample_genesis_record();
         let storage = InboxStorage::genesis(genesis.clone(), B256::repeat_byte(0x99));
-        assert_eq!(storage.status, inbox::ETNA_ACTIVE);
         assert_eq!(storage.recovery_generation, 0);
         assert_eq!(storage.last_checkpoint_height, genesis.genesis_height);
         assert_eq!(storage.last_checkpoint_hash, genesis.genesis_hash);
         assert_eq!(storage.generation_keys_hash, B256::repeat_byte(0x99));
         assert_eq!(storage.fallback_keys_hash, B256::repeat_byte(0x99));
         assert_eq!(storage.min_total_stake, U256::MAX);
+        let slots = storage.slots();
+        let start =
+            inbox::landing_record_slots(genesis.genesis_height).map(|slot| word(&slots, slot));
+        let record = inbox::LandingRecord::decode(start).unwrap();
+        assert!(record.valid_at(genesis.genesis_height, genesis.genesis_height));
+        assert_eq!(record.el_hash, genesis.genesis_hash);
+        assert_eq!(slots.len(), 5 + 3 + 5 + 1, "S's record is written once");
     }
 
     #[test]

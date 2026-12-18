@@ -81,13 +81,15 @@ where
         storage.get(inbox::slot(inbox::RECOVERY_GENERATION)).expect("verified slot"),
         generation,
     )?;
-    let l1_0 =
-        word_u48(storage.get(inbox::slot(inbox::GENESIS_PACKED)).expect("verified slot"), 48);
+    let [start_slot, l1_0_slot, ..] = inbox::generation_slots(0);
+    let l1_0 = word_u48(storage.get(l1_0_slot).expect("verified slot"), 0);
     if l1_0 > finalized {
         return Err(RecoveryError::Unavailable("initialization is not final".into()));
     }
+    let start_height = word_u48(storage.get(start_slot).expect("verified slot"), 0);
     let l1_header = header_at(l1, l1_0).await?;
-    let genesis_inbox = l1.account_witness(params.inbox, &inbox::genesis_slots(), l1_0).await?;
+    let genesis_inbox =
+        l1.account_witness(params.inbox, &inbox::genesis_slots(start_height), l1_0).await?;
     crate::genesis::verify_deployment_context(&l1_header, &genesis_inbox, params).map_err(|e| {
         match e {
             crate::GenesisError::ConfigMismatch { local, proven } => {

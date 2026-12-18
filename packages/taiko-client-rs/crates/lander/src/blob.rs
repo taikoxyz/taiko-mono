@@ -211,8 +211,8 @@ mod tests {
         let mut reversed = old.versioned_hashes.clone();
         reversed.reverse();
         assert_ne!(
-            crate::statement::blob_hashes_hash(&reversed),
-            crate::statement::blob_hashes_hash(&old.versioned_hashes)
+            crate::statement::packed_hash(&reversed),
+            crate::statement::packed_hash(&old.versioned_hashes)
         );
         let mut corrupted = old.sidecar.clone();
         if let BlobTransactionSidecarVariant::Eip4844(sidecar) = &mut corrupted {

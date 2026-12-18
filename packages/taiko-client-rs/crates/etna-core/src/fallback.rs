@@ -21,13 +21,13 @@ alloy_sol_types::sol! {
         bytes32 ckX;
     }
 
-    /// The fallback key list the Inbox stores, whose hash slot 278 holds.
+    /// The fallback key list the Inbox stores, whose hash slot 255 holds.
     function getFallbackKeys() external view returns (FallbackKey[] keys);
 
     /// Emitted when the Inbox stores a fallback key list.
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
-    /// Emitted when the Inbox stores `minTotalStake` (slot 279).
+    /// Emitted when the Inbox stores `minTotalStake` (slot 256).
     event MinTotalStakeUpdated(uint256 value);
 }
 

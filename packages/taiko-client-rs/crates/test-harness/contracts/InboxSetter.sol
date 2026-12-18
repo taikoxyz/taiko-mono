@@ -21,7 +21,7 @@ contract InboxSetter {
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
     /// @notice Plants a fallback key list as the Inbox's `setFallbackKeys` stores it, unchecked.
-    /// @dev Writes the list's hash, `keccak256(abi.encode(FALLBACK_KEYS_TAG, keys))`, at slot 278,
+    /// @dev Writes the list's hash, `keccak256(abi.encode(FALLBACK_KEYS_TAG, keys))`, at slot 255,
     /// keeps the list for `getFallbackKeys` and emits `FallbackKeysUpdated`. A list planted again
     /// is kept once.
     /// @param _keys The fallback key list.
@@ -34,17 +34,17 @@ contract InboxSetter {
             }
         }
         assembly {
-            sstore(278, hash)
+            sstore(255, hash)
         }
         emit FallbackKeysUpdated(hash, _keys);
     }
 
-    /// @notice Returns the planted fallback key list whose hash slot 278 holds.
+    /// @notice Returns the planted fallback key list whose hash slot 255 holds.
     /// @return keys_ The list, empty when no list with that hash was planted.
     function getFallbackKeys() external view returns (FallbackKey[] memory keys_) {
         bytes32 hash;
         assembly {
-            hash := sload(278)
+            hash := sload(255)
         }
         keys_ = plantedFallbackKeys[hash];
     }

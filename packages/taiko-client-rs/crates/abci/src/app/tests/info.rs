@@ -537,12 +537,12 @@ fn prior_state_schema_is_refused() {
         )
     };
     let mut old = fx.expected_state();
-    old.schema_version = 24;
+    old.schema_version = 25;
     store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 24 is refused");
+    let err = open(&store).expect_err("schema 25 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 24 (expected 25)"),
+            if msg == "unsupported app state schema 25 (expected 26)"),
         "{err:?}"
     );
 

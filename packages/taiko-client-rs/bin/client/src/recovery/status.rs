@@ -22,13 +22,13 @@ pub struct RecoveryStatus {
     pub genesis_time: String,
     /// keccak256 of the exact genesis.json bytes; equal across honest operators.
     pub genesis_hash: B256,
-    /// The generation record's `fallbackKeysHash` (slot 278 at `recover`).
+    /// The generation record's `fallbackKeysHash` (slot 255 at `recover`).
     pub fallback_keys_hash: B256,
     /// The keys of that list, ascending: the genesis validators at power 1.
     pub generation_keys: Vec<ConsensusKey>,
     /// The generation record's `maxAnchorAge`, in seconds.
     pub max_anchor_age: u64,
-    /// `minTotalStake` (slot 279) in the proof at R, for display only.
+    /// `minTotalStake` (slot 256) in the proof at R, for display only.
     pub min_total_stake: U256,
     /// Latest checkpoint height `prepare` observed on own finalized L1; not a runtime fact.
     pub observed_checkpoint_height: u64,

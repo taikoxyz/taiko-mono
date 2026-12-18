@@ -16,8 +16,8 @@ use crate::{
     l1::{RawL1Header, witness::WitnessError},
     rules::{RuleViolation, chain_id_for},
     test_utils::{
-        EngineCall, GenesisSpec, L1Call, MockEngine, TestState, edit_l1_header, fallback_list,
-        filler_accounts, inbox_account, l1_header, test_key, validator_updates,
+        EngineCall, GenesisSpec, L1Call, MockEngine, edit_l1_header, fallback_list, l1_header,
+        test_key, validator_updates,
     },
     valstate::{ValState, app_hash},
 };
@@ -611,30 +611,6 @@ async fn genesis_rejects_stock_default_and_wrong_consensus_limits() {
     }
 }
 
-#[tokio::test]
-async fn genesis_state_root_must_match_the_authenticated_el_genesis() {
-    let mut fx = Fixture::genesis(2);
-    fx.genesis.genesis_state_root = B256::repeat_byte(0x88);
-    fx.inbox.genesis.as_mut().unwrap().genesis_state_root = fx.genesis.genesis_state_root;
-    let mut accounts = filler_accounts();
-    accounts.push(inbox_account(fx.params.inbox, &fx.inbox));
-    let state = TestState::new(accounts);
-    let mut header = l1_header(fx.genesis.l1_0, Fixture::l1_timestamp(fx.genesis.l1_0));
-    header.state_root = state.state_root();
-    let mut witness = fx.witness.clone();
-    witness.l1_header = RawL1Header::from(&header);
-    witness.inbox = state.witness(fx.params.inbox, &crate::l1::layout::inbox::genesis_slots());
-    fx.l1_state = state;
-    fx.set_witness(witness);
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let err =
-        init_chain(&mut app, fx.request.clone()).await.expect_err("inconsistent start state root");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
 /// The genesis witness, not the request, fixes the list.
 #[tokio::test]
 async fn generation_record_naming_another_list_is_refused() {
@@ -755,9 +731,9 @@ async fn el_serving_another_block_after_sync_is_a_safety_halt() {
     assert_not_initialized(&app, dir.path());
 }
 
-/// Slot 269 binds the built-in chain id, staking proxy and U, at InitChain and restart.
+/// Slot 252 binds the built-in chain id, staking proxy and U, at InitChain and restart.
 #[tokio::test]
-async fn startup_refuses_a_builtin_staking_address_that_misses_slot_269() {
+async fn startup_refuses_a_builtin_staking_address_that_misses_slot_252() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);

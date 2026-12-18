@@ -1502,7 +1502,7 @@ async fn same_generation_rollback_orphan_is_not_a_retained_settled_import_start(
     fx.advance_import_frontier(42, 12, 1);
     let fx = std::sync::Arc::new(fx);
     assert_eq!(fx.snapshot.generation, 0);
-    let nonce = abci::l1::layout::inbox::slot(292);
+    let nonce = abci::l1::layout::inbox::slot(259);
     let proof = fx.import_witness(fx.params.inbox, &[nonce], fx.snapshot.l1_block_number);
     assert_eq!(
         abci::l1::mpt::verify_account_witness(fx.snapshot.l1_header.state_root(), &proof, &[nonce])
@@ -1849,7 +1849,7 @@ async fn review_recovery_first_consensus_block_refuses_old_generation_commit() {
 /// The 4.3 tests' checkpoint: L1 11 anchors 7 to 22, so s − 1 and s share its anchor words.
 const S: u64 = 12;
 
-/// Slots 278 and 279: the generation key list's hash and the minimum total stake `minimum`.
+/// Slots 255 and 256: the generation key list's hash and the minimum total stake `minimum`.
 fn minimum(minimum: u64) -> crate::test_utils::consensus_mpt::PlannedAnchorWords {
     Box::new(move |_, generation_keys| (generation_keys.hash(), U256::from(minimum)))
 }
