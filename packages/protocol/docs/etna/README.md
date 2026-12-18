@@ -96,7 +96,7 @@ The Etna block-production and validation rules are in
   suffix (c,h]. A landing may end at any height, and `land` carries one leaf for
   every height strictly inside (p,h); each leaf binds its height, EL hash and Comet
   hash. Before checking proofs, `land` compares the leaf at c (when c > p)
-  with c's slot 285 record. The other leaves are bound through cutHash
+  with c's slot 261 record. The other leaves are bound through cutHash
   in the proofs. The guests derive every signing set under 4.3 and check each
   block's `missBitmap` against its LastCommit. They verify commit signatures
   for h and each block whose successor has a different signing set.

@@ -32,7 +32,7 @@ Raised by: DeepSeek-V4.1-Flash (dantaik)
 
 **`AccountWitness` order is "exactly" — rejected, or merely described?**
 
-**Text.** "`Prove exactly in order: anchor [268, 270, 271, 278, 279, 293]`" and "`// accountProof and each storage proof are exactly the ordered MPT path from the root to the leaf (or to the node proving absence), with no extra nodes;`".
+**Text.** "`Prove exactly in order: anchor [251, 253, 254, 258, 259, 264]`" and "`// accountProof and each storage proof are exactly the ordered MPT path from the root to the leaf (or to the node proving absence), with no extra nodes;`".
 
 **Why it matters.** "exactly in order" can be read as a property of the witness — an out-of-order, short or extra slot list is invalid — or as a description of how a prover builds it. The strict-decoding rules make the envelope's item list exact, but they do not mention the witness slot list, and 3.4 rule 2 only requires that "the witness verifies". Two guests can therefore differ on whether a complete but reordered proof set is accepted, and the difference is visible only on a crafted proposal.
 
