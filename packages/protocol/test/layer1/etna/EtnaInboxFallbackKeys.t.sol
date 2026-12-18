@@ -117,7 +117,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
 
         vm.expectEmit(inboxProxy);
         emit IEtnaInbox.Recovered(1, 0);
-        _inbox().recover(0, 0, 0, type(uint256).max, 0);
+        _inbox().recover(0, 0, type(uint256).max, 0);
     }
 
     /// @dev Checks the getter and the raw words: two per key from keccak256(265).

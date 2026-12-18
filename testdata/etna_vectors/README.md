@@ -14,8 +14,8 @@ input exactly: a decoder consumes all of its input and rejects trailing bytes, a
 below require.
 
 `governance_abi` encodes calldata, each entry labelled with its `contract` (`inbox` or `staking`):
-the Inbox's nonce/deadline-bound recovery `recover(expectedGeneration, expectedC,
-expectedRecoveryNonce, validUntil, rules)`, explicit recovery invalidation, the rules
+the Inbox's nonce/deadline-bound recovery `recover(expectedC, expectedRecoveryNonce,
+validUntil, rules)`, explicit recovery invalidation, the rules
 schedule calls `scheduleRules(expectedGeneration, rules, time)` and
 `scheduleStop(expectedGeneration, time)`, the start write `setEtnaGenesis(S)`, which only the genesis
 setter sends and which takes only the height, and the DAO's `setFallbackKeys` and `setMinTotalStake`; and the staking
@@ -29,8 +29,8 @@ stored list as data), `MinTotalStakeUpdated`, `RecoveryNonceInvalidated`, the un
 `Recovered` (the new generation indexed, then c); and the staking contract's
 `TopUpDeposited(bondId, amount)` and `Forfeited(bondId, incidentId, balanceBefore, penalty)` (the
 bond id indexed), `MinStakeUpdated(value)` and `KeyAllowedSet(ckAddr, allowed)` (the key's address indexed). `view_abi` gives the calldata and return data of the Inbox's `configHash()`,
-`etnaStaking()`, `unsettledLimit()`, `getFallbackKeys()`, `fallbackKeysHash()`, `minTotalStake()`
-and `etnaStart()`, which returns (0, 0) before the start write; the Unzen Inbox's
+`etnaStaking()`, `unsettledLimit()`, `getFallbackKeys()`, `fallbackKeysHash()` and
+`minTotalStake()`; the Unzen Inbox's
 `proposeCutoff()` (contract `unzen_inbox`), 0 until a cutoff is installed; and the staking
 contract's lookups `bondForKey`, `seatOfBond` and `bondInSeat`, where `(true, 0)` names bond 0 or
 seat 0 and `(false, 0)` is absence, `snapshot()` (an encoding-only example: its powers are far

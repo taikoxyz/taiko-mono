@@ -26,7 +26,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         assertEq(inboxCalls, 7, "inbox calls");
         assertEq(unzenCalls, 0, "unzen_inbox calls");
         (uint256 inboxViews,, uint256 unzenViews) = LibEtnaVectorAbi.labelCounts(j, ".view_abi");
-        assertEq(inboxViews, 7, "inbox views");
+        assertEq(inboxViews, 6, "inbox views");
         assertEq(unzenViews, 1, "unzen_inbox views");
 
         LibEtnaVectorAbi.assertCall(
@@ -34,7 +34,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
             ".governance_abi.recover",
             "inbox",
             IEtnaInbox.recover.selector,
-            abi.encodeCall(IEtnaInbox.recover, (2, 12, 7, _VALID_UNTIL, 4))
+            abi.encodeCall(IEtnaInbox.recover, (12, 7, _VALID_UNTIL, 4))
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -85,7 +85,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         _assertView(j, "get_fallback_keys", "inbox", IEtnaInbox.getFallbackKeys.selector);
         _assertView(j, "fallback_keys_hash", "inbox", IEtnaInbox.fallbackKeysHash.selector);
         _assertView(j, "min_total_stake", "inbox", IEtnaInbox.minTotalStake.selector);
-        _assertView(j, "etna_start", "inbox", IEtnaInbox.etnaStart.selector);
         _assertView(j, "propose_cutoff", "unzen_inbox", IInbox.proposeCutoff.selector);
         // The Unzen cutoff is one uint48 word: the installed cutoff, or 0.
         string memory cutoff = ".view_abi.propose_cutoff.results";

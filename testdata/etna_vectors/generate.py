@@ -1761,8 +1761,8 @@ def governance_abi(key_list, digests, slash_abi):
     calls = {
         "recover": (
             "inbox",
-            "recover(uint48,uint256,uint256,uint256,uint48)",
-            [2, 12, 7, VALID_UNTIL, 4],
+            "recover(uint256,uint256,uint256,uint48)",
+            [12, 7, VALID_UNTIL, 4],
         ),
         "invalidate_recovery_nonce": ("inbox", "invalidateRecoveryNonce(uint256)", [7]),
         "schedule_rules": (
@@ -1808,7 +1808,6 @@ def governance_abi(key_list, digests, slash_abi):
         }
         for name, (contract, signature, args) in calls.items()
     }
-    assert out["recover"]["selector"] == "0xbbb7bb7e"
     assert out["on_block_start"]["calldata"] == on_block_start_calldata(1, 5)
     out["slash_double_sign"] = {
         "contract": "staking",
@@ -1893,13 +1892,6 @@ def view_abi(key_list, digests, cfg):
             [],
             "(uint256)",
             (("fallback_only", (MIN_TOTAL_STAKE,)), ("zero", (0,))),
-        ),
-        "etna_start": (
-            "inbox",
-            "etnaStart()",
-            [],
-            "(uint48,bytes32)",
-            (("written", START[:2]), ("not_written", (0, word(0)))),
         ),
         "propose_cutoff": (
             "unzen_inbox",

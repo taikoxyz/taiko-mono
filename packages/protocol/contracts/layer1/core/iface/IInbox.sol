@@ -7,7 +7,7 @@ import { LibBlobs } from "../libs/LibBlobs.sol";
 /// @notice Interface for the Shasta inbox contracts
 /// @custom:security-contact security@taiko.xyz
 interface IInbox {
-    /// @notice Inbox configuration excluding the Etna switch cutoffs.
+    /// @notice Inbox configuration excluding the Etna switch cutoff.
     struct Config {
         /// @notice The proof verifier contract
         address proofVerifier;
@@ -225,7 +225,7 @@ interface IInbox {
     function proposeCutoff() external view returns (uint48);
 
     /// @notice Returns the configuration parameters of the Inbox contract.
-    /// @return config_ The configuration excluding the Etna switch cutoffs.
+    /// @return config_ The configuration excluding the Etna switch cutoff.
     function getConfig() external view returns (Config memory config_);
 
     /// @notice Returns the current core state.

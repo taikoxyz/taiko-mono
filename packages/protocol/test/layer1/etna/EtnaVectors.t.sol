@@ -103,9 +103,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             uint256 l1Block = _uint(j, p, "l1_block");
             assertEq(word >> 96, 0, "bits from 96 up");
             assertEq(word, start | (l1Block << 48), "packing");
-            _storeInbox(j, "genesis_packed", bytes32(word));
-            (uint48 height,) = inbox.etnaStart();
-            assertEq(height, start, "etnaStart height");
         }
 
         _storeInbox(j, "genesis_packed", bytes32(0));
@@ -155,24 +152,12 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         string memory generations = ".layout.inbox.generation_slots";
         assertEq(LibEtnaVectors.lengthAt(j, generations), 2);
         assertEq(LibEtnaVectors.lengthAt(j, ".generation_words"), 2);
-        // The start-height view requires the start, which exists whenever a generation record does.
-        _storeInbox(j, "genesis_block_hash", bytes32(uint256(100)));
         for (uint256 k; k < 2; ++k) {
             string memory p = _at(generations, k);
             string memory o = _at(".generation_words", k);
             uint256 generation = _uint(j, p, "generation");
             assertEq(_uint(j, o, "generation"), generation, "generation word generation");
-            bytes32 first = _mappingSlots(j, p, generation, GENERATIONS_SLOT, 5);
-            vm.store(inboxProxy, first, bytes32(_uint(j, o, "start_height")));
-            vm.store(inboxProxy, _next(first, 1), bytes32(_uint(j, o, "l1_block_number")));
-            vm.store(inboxProxy, _next(first, 2), bytes32(_uint(j, o, "l1_timestamp")));
-            vm.store(inboxProxy, _next(first, 3), _bytes32(j, o, "fallback_keys_hash"));
-            vm.store(inboxProxy, _next(first, 4), bytes32(_uint(j, o, "max_anchor_age")));
-
-            _storeInbox(j, "recovery_generation", bytes32(generation));
-            assertEq(
-                inbox.generationStartHeight(), _uint(j, o, "start_height"), "generationStartHeight"
-            );
+            _mappingSlots(j, p, generation, GENERATIONS_SLOT, 5);
         }
         assertEq(
             _bytes32(j, ".generation_words[0].", "fallback_keys_hash"),
@@ -184,13 +169,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             _bytes32(j, ".fallback_keys.accepted[1].", "hash"),
             "[K1, K2]"
         );
-    }
-
-    function test_layout_InitializedExactlyWhenTheConfigHashIsNonzero() external {
-        uint256 slot = _inboxSlot(LibEtnaVectors.load(), "config_hash");
-        assertFalse(inbox.isInitialized(), "zero");
-        vm.store(inboxProxy, bytes32(slot), bytes32(uint256(1)));
-        assertTrue(inbox.isInitialized(), "nonzero");
     }
 
     function test_layout_AnchorSlotsInWitnessOrder() external {
@@ -228,22 +206,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(inbox.fallbackKeysHash(), _probe("anchor keys hash"), "fallback key hash");
         assertEq(inbox.minTotalStake(), uint256(_probe("anchor min total stake")), "minTotalStake");
         _assertRulesSchedule(j, rules);
-    }
-
-    function test_etnaStart_ReturnsTheVectorEncodingOfSlots272And273() external {
-        string memory j = LibEtnaVectors.load();
-        string memory v = ".view_abi.etna_start.";
-        assertEq(_bytes(j, v, "selector"), abi.encodePacked(IEtnaInbox.etnaStart.selector));
-        assertEq(_bytes(j, v, "calldata"), abi.encodeCall(IEtnaInbox.etnaStart, ()));
-        assertEq(LibEtnaVectors.stringAt(j, string.concat(v, "returns")), "(uint48,bytes32)");
-
-        LibEtnaVectorAbi.assertViewResult(j, "etna_start", "inbox", "not_written", inboxProxy);
-
-        string memory written = string.concat(v, "results[0].");
-        assertEq(_string(j, written, "name"), "written");
-        _storeInbox(j, "genesis_packed", bytes32(_uint(j, written, "values[0]")));
-        _storeInbox(j, "genesis_block_hash", _bytes32(j, written, "values[1]"));
-        LibEtnaVectorAbi.assertViewResult(j, "etna_start", "inbox", "written", inboxProxy);
     }
 
     // ---------------------------------------------------------------
@@ -394,7 +356,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _plantVectorLanding(j, at, 1, parentHash, _bytes32(j, input, "parent_comet_hash"));
         vm.store(at, bytes32(_inboxSlot(j, "last_checkpoint_height")), bytes32(p));
         vm.store(at, bytes32(_inboxSlot(j, "last_checkpoint_hash")), parentHash);
-        assertEq(IEtnaInbox(at).generationStartHeight(), p, "the parent is the start height");
         assertEq(IEtnaInbox(at).landings(p).generation, 0, "an older generation's record");
 
         vm.expectCall(

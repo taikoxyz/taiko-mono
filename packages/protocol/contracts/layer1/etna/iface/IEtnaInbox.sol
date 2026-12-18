@@ -186,13 +186,11 @@ interface IEtnaInbox {
 
     /// @notice Starts a new recovery generation at the current checkpoint `c`.
     /// @dev Only the owner.
-    /// @param _expectedGeneration The recovery generation the call was authorized for.
     /// @param _expectedC The checkpoint height the call was authorized for.
     /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 263).
     /// @param _validUntil The inclusive L1 Unix timestamp deadline in seconds.
     /// @param _rules Zero, or the ruleset the new generation runs from its first block.
     function recover(
-        uint48 _expectedGeneration,
         uint256 _expectedC,
         uint256 _expectedRecoveryNonce,
         uint256 _validUntil,
@@ -239,10 +237,6 @@ interface IEtnaInbox {
     /// @return nonce_ Slot 263, initially zero.
     function recoveryNonce() external view returns (uint256 nonce_);
 
-    /// @notice Returns whether `activate` has run.
-    /// @return Whether the Inbox is initialized.
-    function isInitialized() external view returns (bool);
-
     /// @notice Returns the recovery generation (slot 251).
     /// @return The recovery generation.
     function recoveryGeneration() external view returns (uint48);
@@ -254,11 +248,6 @@ interface IEtnaInbox {
     /// @notice Returns the latest landed checkpoint `c` (slots 253/254).
     /// @return The checkpoint.
     function lastCheckpoint() external view returns (LandedCheckpoint memory);
-
-    /// @notice Returns the Etna start S and its hash.
-    /// @return height_ S (slot 255).
-    /// @return blockHash_ The EL block hash of S; zero exactly before the start write.
-    function etnaStart() external view returns (uint48 height_, bytes32 blockHash_);
 
     /// @notice Returns the stored fallback key list (slot 265).
     /// @return The list; empty before initialization.
@@ -281,11 +270,6 @@ interface IEtnaInbox {
     /// @param _height The L2 height.
     /// @return The record; all zero if no landing ended at `_height`.
     function landings(uint256 _height) external view returns (Landing memory);
-
-    /// @notice Returns the `startHeight` of the slot 262 record of `recoveryGeneration()`.
-    /// @dev Reverts with `StartNotWritten` before the start write.
-    /// @return The start height.
-    function generationStartHeight() external view returns (uint256);
 
     /// @notice Returns the `EtnaStaking` proxy on L2.
     /// @return The EtnaStaking proxy address.
@@ -326,10 +310,8 @@ interface IEtnaInbox {
     error NotInitialized();
     error StartNotWritten();
     error StartAlreadyWritten();
-    error GenerationAlreadyWritten();
     error BeforeEtnaForkTime();
     error InvalidStart();
-    error NotSwitching();
     error InvalidSwitchConfig();
     error InvalidUnsettledLimit();
     error ProposalsNotClosed();
@@ -352,7 +334,6 @@ interface IEtnaInbox {
     error InvalidRange();
     error BatchTooLarge();
     error MissingParentLanding();
-    error ForeignGeneration();
     error LeafCountMismatch();
     error FrontierLeafMismatch();
     error ReferenceBlockUnavailable();

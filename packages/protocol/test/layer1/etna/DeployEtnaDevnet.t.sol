@@ -89,7 +89,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
             "proxy runs EtnaInbox"
         );
         assertEq(inbox.owner(), _scriptDeployer, "default owner");
-        assertFalse(inbox.isInitialized(), "not activated");
+        assertEq(inbox.configHash(), 0, "not activated");
         _assertImmutables(inbox, signals);
 
         assertEq(SignalService(signals).owner(), _scriptDeployer, "default owner");
@@ -117,7 +117,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(vm.getNonce(_scriptDeployer), nonce + 1, "one call");
 
         EtnaInbox inbox = EtnaInbox(proxy);
-        assertTrue(inbox.isInitialized(), "activated");
+        assertNotEq(inbox.configHash(), 0, "activated");
         assertEq(_implementation(proxy), impl, "implementation kept");
         assertEq(inbox.owner(), _scriptDeployer, "owner kept");
         _assertGenesis(inbox, SignalService(inbox.signalService()));
@@ -268,9 +268,8 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     }
 
     function _assertGenesis(EtnaInbox _inbox, SignalService _signals) private view {
-        (uint48 startHeight, bytes32 startHash) = _inbox.etnaStart();
-        assertEq(startHeight, 0, "the start is block 0");
-        assertEq(startHash, GENESIS_BLOCK_HASH, "genesis hash");
+        assertEq(_inbox.lastCheckpoint().height, 0, "the start is block 0");
+        assertEq(_inbox.landings(0).elHash, GENESIS_BLOCK_HASH, "genesis hash");
         assertEq(_inbox.configHash(), _configHash(), "config hash");
         assertEq(_inbox.maxAnchorAge(), MAX_ANCHOR_AGE, "maximum anchor age");
         assertEq(_inbox.fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "fallback keys [K1]");

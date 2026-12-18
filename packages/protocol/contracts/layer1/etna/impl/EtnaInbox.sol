@@ -224,11 +224,10 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function setEtnaGenesis(uint48 _s) external nonReentrant {
+    function setEtnaGenesis(uint48 _s) external {
         require(msg.sender == genesisSetter, NotGenesisSetter());
         require(_configHash != 0, NotInitialized());
         require(_genesis.startBlockHash == 0, StartAlreadyWritten());
-        require(unzenInbox != address(0) && etnaForkTime != 0, NotSwitching());
         require(_s != 0, InvalidStart());
         require(block.timestamp >= etnaForkTime, BeforeEtnaForkTime());
 
@@ -242,7 +241,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
         ICheckpointStore.Checkpoint memory checkpoint = _signalService.getCheckpoint(_s);
         require(unzen.lastFinalizedBlockHash != 0, UnzenTipHashZero());
-        require(checkpoint.stateRoot != 0, InvalidStart());
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
         );
@@ -284,7 +282,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @inheritdoc IEtnaInbox
     function recover(
-        uint48 _expectedGeneration,
         uint256 _expectedC,
         uint256 _expectedRecoveryNonce,
         uint256 _validUntil,
@@ -294,9 +291,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         onlyOwner
         nonReentrant
     {
-        (uint48 c, uint48 newGeneration) = _checkRecoveryState(
-            _expectedGeneration, _expectedC, _expectedRecoveryNonce, _validUntil
-        );
+        (uint48 c, uint48 newGeneration) =
+            _checkRecoveryState(_expectedC, _expectedRecoveryNonce, _validUntil);
         RulesSchedule memory schedule = _recoveredRulesSchedule(_rules);
 
         _recoveryGeneration = newGeneration;
@@ -387,11 +383,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function isInitialized() external view returns (bool) {
-        return _configHash != 0;
-    }
-
-    /// @inheritdoc IEtnaInbox
     function recoveryGeneration() external view returns (uint48) {
         return _recoveryGeneration;
     }
@@ -404,11 +395,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @inheritdoc IEtnaInbox
     function lastCheckpoint() external view returns (LandedCheckpoint memory) {
         return _lastCheckpoint;
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function etnaStart() external view returns (uint48 height_, bytes32 blockHash_) {
-        return (_genesis.genesisHeight, _genesis.startBlockHash);
     }
 
     /// @inheritdoc IEtnaInbox
@@ -434,12 +420,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @inheritdoc IEtnaInbox
     function landings(uint256 _height) external view returns (Landing memory) {
         return _landings[_height];
-    }
-
-    /// @inheritdoc IEtnaInbox
-    function generationStartHeight() external view returns (uint256) {
-        require(_genesis.startBlockHash != 0, StartNotWritten());
-        return _generations[_recoveryGeneration].startHeight;
     }
 
     /// @inheritdoc IEtnaInbox
@@ -471,7 +451,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // ---------------------------------------------------------------
 
     /// @dev Checks `(p, h]` against `c`, the generation's start and `maxBatchBlocks`, and that p
-    /// has a landing record this generation may build on.
+    /// has a landing record.
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height.
     /// @param _generation The recovery generation.
@@ -495,7 +475,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
         parent_ = _landings[p];
         require(parent_.elHash != 0, MissingParentLanding());
-        require(parent_.generation == _generation || p == startHeight, ForeignGeneration());
     }
 
     /// @dev Checks the leaf count and, when `c` lies inside `(p, h)`, the leaf at `c` against
@@ -549,14 +528,12 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @dev Checks the recovery authorization against the current state.
-    /// @param _expectedGeneration The authorized generation.
     /// @param _expectedC The authorized checkpoint height.
     /// @param _expectedRecoveryNonce The authorized nonce.
     /// @param _validUntil The inclusive authorization deadline.
     /// @return c_ The checkpoint height.
     /// @return newGeneration_ The generation recovery starts.
     function _checkRecoveryState(
-        uint48 _expectedGeneration,
         uint256 _expectedC,
         uint256 _expectedRecoveryNonce,
         uint256 _validUntil
@@ -565,18 +542,14 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         view
         returns (uint48 c_, uint48 newGeneration_)
     {
-        require(_configHash != 0, NotInitialized());
         require(_genesis.startBlockHash != 0, StartNotWritten());
-        uint48 generation = _recoveryGeneration;
-        require(_expectedGeneration == generation, GenerationMismatch());
         c_ = _lastCheckpoint.height;
         require(_expectedC == c_, CheckpointMismatch());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
         require(block.timestamp <= _validUntil, AuthorizationExpired());
+        uint48 generation = _recoveryGeneration;
         require(generation < type(uint48).max, ValueOverflow());
         newGeneration_ = generation + 1;
-        // A generation record is written once.
-        require(_generations[newGeneration_].l1BlockNumber == 0, GenerationAlreadyWritten());
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
         );

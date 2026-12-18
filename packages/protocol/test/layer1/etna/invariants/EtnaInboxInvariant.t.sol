@@ -137,9 +137,11 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         IEtnaInbox.Generation memory unwritten;
         _assertGeneration(uint256(generation) + 1, unwritten);
 
-        IEtnaInbox.Generation memory current = handler.generationAt(generation);
-        assertEq(inbox.generationStartHeight(), current.startHeight, "generationStartHeight");
-        assertLe(inbox.generationStartHeight(), inbox.lastCheckpoint().height, "start <= c");
+        assertLe(
+            handler.generationAt(generation).startHeight,
+            inbox.lastCheckpoint().height,
+            "start <= c"
+        );
     }
 
     /// @notice 4. The storage gap stays zero.

@@ -9,32 +9,32 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
     function test_recover_DeadlineIsInclusiveAndNonceConsumesExactlyOnce() external {
         vm.warp(1000);
-        _recover(0, 0, 0, 1000);
+        _recover(0, 0, 1000);
         assertEq(_inbox().recoveryNonce(), 1);
         assertEq(uint256(vm.load(inboxProxy, bytes32(uint256(263)))), 1);
         assertEq(_inbox().recoveryGeneration(), 1);
         vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
-        _recover(1, 0, 0, 1000);
-        _recover(1, 0, 1, 1000);
+        _recover(0, 0, 1000);
+        _recover(0, 1, 1000);
         assertEq(_inbox().recoveryNonce(), 2);
     }
 
     function test_recover_RevertWhen_ExpiredDoesNotConsumeNonceAndFreshRetrySucceeds() external {
         vm.warp(1000);
         vm.expectRevert(IEtnaInbox.AuthorizationExpired.selector);
-        _recover(0, 0, 0, 999);
+        _recover(0, 0, 999);
         assertEq(_inbox().recoveryNonce(), 0);
         assertEq(_inbox().recoveryGeneration(), 0);
-        _recover(0, 0, 0, 1000);
+        _recover(0, 0, 1000);
         assertEq(_inbox().recoveryNonce(), 1);
     }
 
-    function test_recover_RevertWhen_StaleNonceDespiteCurrentGenerationAndCheckpoint() external {
+    function test_recover_RevertWhen_StaleNonceDespiteCurrentCheckpoint() external {
         _inbox().invalidateRecoveryNonce(0);
         vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
-        _recover(0, 0, 0, block.timestamp);
+        _recover(0, 0, block.timestamp);
         assertEq(_inbox().recoveryGeneration(), 0);
-        _recover(0, 0, 1, block.timestamp);
+        _recover(0, 1, block.timestamp);
         assertEq(_inbox().recoveryNonce(), 2);
     }
 
@@ -63,7 +63,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         vm.expectRevert(abi.encodeWithSignature("Panic(uint256)", 0x11));
         _inbox().invalidateRecoveryNonce(type(uint256).max);
         vm.expectRevert(abi.encodeWithSignature("Panic(uint256)", 0x11));
-        _recover(0, 0, type(uint256).max, block.timestamp);
+        _recover(0, type(uint256).max, block.timestamp);
         assertEq(_inbox().recoveryNonce(), type(uint256).max);
         assertEq(_inbox().recoveryGeneration(), 0);
         assertEq(_generationRecord(1).l1BlockNumber, 0);
@@ -87,14 +87,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         _inbox().invalidateRecoveryNonce(0);
     }
 
-    function _recover(
-        uint48 _generation,
-        uint256 _c,
-        uint256 _nonce,
-        uint256 _deadline
-    )
-        private
-    {
-        _inbox().recover(_generation, _c, _nonce, _deadline, 0);
+    function _recover(uint256 _c, uint256 _nonce, uint256 _deadline) private {
+        _inbox().recover(_c, _nonce, _deadline, 0);
     }
 }

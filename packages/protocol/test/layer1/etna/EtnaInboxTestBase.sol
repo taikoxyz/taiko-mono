@@ -258,6 +258,11 @@ abstract contract EtnaInboxTestBase is CommonTest {
         record_.maxAnchorAge = uint48(uint256(vm.load(inboxProxy, bytes32(slot + 4))));
     }
 
+    /// @dev The start height of the current generation's record.
+    function _currentStartHeight() internal view returns (uint256) {
+        return _generationRecord(EtnaInbox(inboxProxy).recoveryGeneration()).startHeight;
+    }
+
     /// @dev The packed slot 264 word.
     function _rulesSchedule() internal view returns (IEtnaInbox.RulesSchedule memory) {
         uint256 word = uint256(vm.load(inboxProxy, bytes32(RULES_SCHEDULE_SLOT)));

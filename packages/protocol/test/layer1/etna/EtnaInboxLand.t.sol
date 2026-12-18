@@ -153,7 +153,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _expectLandRevert(_input(12, 18), none, IEtnaInbox.InvalidRange.selector);
 
         _plantGeneration(1, 6);
-        assertEq(_inbox().generationStartHeight(), 6, "start height");
+        assertEq(_currentStartHeight(), 6, "start height");
         _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.InvalidRange.selector);
 
         _land(6, 12);
@@ -257,18 +257,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, 12);
         assertEq(_inbox().landings(6).elHash, 0, "no record at 6");
         _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.MissingParentLanding.selector);
-    }
-
-    /// @dev Unreachable through `land` and `recover`, so the state is planted.
-    function test_land_RevertWhen_ForeignGeneration() external {
-        _land(0, 6);
-        _land(6, 12);
-        _plantGeneration(1, 6);
-
-        _expectLandRevert(_input(12, 18), new bytes32[](0), IEtnaInbox.ForeignGeneration.selector);
-
-        _land(6, 18);
-        _assertLanding(18, _record(12, 1, 18));
     }
 
     // ---------------------------------------------------------------
@@ -452,7 +440,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     /// @dev c = 0 forces p = 0, and landings[0] is unwritten before `activate`.
     function test_land_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
-        assertFalse(_inbox().isInitialized(), "not initialized");
+        assertEq(_inbox().configHash(), 0, "not initialized");
 
         vm.blobhashes(blobHashes);
         vm.expectRevert(IEtnaInbox.MissingParentLanding.selector);

@@ -20,7 +20,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     // ---------------------------------------------------------------
 
     function test_init_SwitchingNetworkWritesNoStart() external {
-        assertTrue(_inbox().isInitialized(), "initialized");
+        assertNotEq(_inbox().configHash(), 0, "initialized");
         assertEq(_inboxWord(GENESIS_PACKED_SLOT), 0, "255");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), 0, "256");
         assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), 0, "257");
@@ -34,12 +34,10 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(0, 0);
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         signalService.getCheckpoint(0);
-        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
-        _inbox().generationStartHeight();
 
         _expectLandRevert(_input(0, 6), _leaves(0, 6), IEtnaInbox.MissingParentLanding.selector);
         vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
-        _inbox().recover(0, 0, 0, type(uint256).max, 0);
+        _inbox().recover(0, 0, type(uint256).max, 0);
 
         _inbox().invalidateRecoveryNonce(0);
         _inbox().scheduleStop(0, uint48(block.timestamp + MAX_ANCHOR_AGE));
@@ -125,7 +123,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(record.l1Timestamp, FORK_TIME, "generation l1Timestamp");
         assertEq(record.fallbackKeysHash, _inboxWord(FALLBACK_KEYS_HASH_SLOT), "generation word 4");
         assertEq(_inboxWord(_generationSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 258 at S");
-        assertEq(_inbox().generationStartHeight(), S, "generationStartHeight");
         _assertCheckpoint(S, _startHash());
         _assertLanding(S, _record(S, 0, S));
         _assertStart(S, _startHash());
@@ -220,7 +217,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S, _startHash());
     }
 
-    function test_setEtnaGenesis_RevertWhen_RepeatedUninitializedOrNotSwitching() external {
+    function test_setEtnaGenesis_RevertWhen_RepeatedUninitializedOrNewNetwork() external {
         _writeStart();
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
 
@@ -232,9 +229,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _deployFreshInbox(true);
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotGenesisSetter.selector);
         _expectSetEtnaGenesisRevertFrom(address(0), S, IEtnaInbox.StartAlreadyWritten.selector);
-        _storeInboxWord(GENESIS_BLOCK_HASH_SLOT, 0);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotGenesisSetter.selector);
-        _expectSetEtnaGenesisRevertFrom(address(0), S, IEtnaInbox.NotSwitching.selector);
     }
 
     function test_setEtnaGenesis_HeightBoundaries() external {
@@ -282,7 +276,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _inbox().setEtnaGenesis(uint48(S - 1));
         _assertStart(S - 1, _startHash());
         assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), earlierRoot, "257");
-        assertEq(_inbox().generationStartHeight(), S - 1, "generationStartHeight");
 
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
         _expectSetEtnaGenesisRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
@@ -295,18 +288,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetEtnaGenesisRevert(S + 1, SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         unzen.setCoreState(8, 7, 0);
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.UnzenTipHashZero.selector);
-
-        // The SignalService rejects saving a zero state root, so it is mocked.
-        unzen.setCoreState(8, 7, _startHash());
-        vm.mockCall(
-            address(signalService),
-            abi.encodeCall(ICheckpointStore.getCheckpoint, (uint48(S))),
-            abi.encode(
-                ICheckpointStore.Checkpoint({ blockNumber: uint48(S), blockHash: 0, stateRoot: 0 })
-            )
-        );
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.InvalidStart.selector);
-        vm.clearMockedCalls();
     }
 
     // ---------------------------------------------------------------
@@ -357,7 +338,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertSignalCheckpoint(S, _startStateRoot());
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
-        assertFalse(_inbox().isInitialized(), "uninitialized");
+        assertEq(_inbox().configHash(), 0, "uninitialized");
         _forwardUnzenCheckpoint(S, _startHash(), _startStateRoot());
         _assertSignalCheckpoint(S, _startStateRoot());
 
@@ -385,8 +366,8 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
             _inboxWord(GENESIS_BLOCK_HASH_SLOT),
             _inboxWord(GENESIS_STATE_ROOT_SLOT)
         ];
-        _inbox().recover(0, S, 0, type(uint256).max, 0);
-        assertEq(_inbox().generationStartHeight(), S, "generation 1 starts at S");
+        _inbox().recover(S, 0, type(uint256).max, 0);
+        assertEq(_currentStartHeight(), S, "generation 1 starts at S");
         unzen.setCoreState(9, 7, bytes32(uint256(1)));
         vm.expectCall(address(unzen), "", 0);
         _land(S, S + 6);
@@ -438,9 +419,8 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     }
 
     function _assertStart(uint256 _height, bytes32 _blockHash) private view {
-        (uint48 height, bytes32 blockHash) = _inbox().etnaStart();
-        assertEq(height, _height, "etnaStart height");
-        assertEq(blockHash, _blockHash, "etnaStart hash");
+        assertEq(_generationRecord(0).startHeight, _height, "start height");
+        assertEq(_inbox().landings(_height).elHash, _blockHash, "start hash");
         assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _blockHash, "256");
     }
 

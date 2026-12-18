@@ -65,7 +65,6 @@ contract EtnaInboxHandler is CommonBase {
     struct RecoveryAttempt {
         uint256 defect;
         address caller;
-        uint48 expectedGeneration;
         uint256 expectedC;
         uint256 expectedNonce;
         uint256 validUntil;
@@ -93,11 +92,10 @@ contract EtnaInboxHandler is CommonBase {
 
     /// @dev Recovery defects.
     uint256 internal constant NOT_OWNER = 1;
-    uint256 internal constant GENERATION_MISMATCH = 2;
-    uint256 internal constant CHECKPOINT_MISMATCH = 3;
-    uint256 internal constant NONCE_MISMATCH = 4;
-    uint256 internal constant AUTHORIZATION_EXPIRED = 5;
-    uint256 internal constant RECOVERY_MODES = 6;
+    uint256 internal constant CHECKPOINT_MISMATCH = 2;
+    uint256 internal constant NONCE_MISMATCH = 3;
+    uint256 internal constant AUTHORIZATION_EXPIRED = 4;
+    uint256 internal constant RECOVERY_MODES = 5;
 
     /// @dev The EIP-2935 history storage contract and its runtime code.
     address internal constant HISTORY_STORAGE = 0x0000F90827F1C53a10cb7A02335B175320002935;
@@ -229,7 +227,6 @@ contract EtnaInboxHandler is CommonBase {
     function recover(uint256 _seed) external {
         RecoveryAttempt memory attempt;
         attempt.caller = owner;
-        attempt.expectedGeneration = ghostGeneration;
         attempt.expectedC = _checkpoints[_checkpoints.length - 1];
         attempt.expectedNonce = ghostRecoveryNonce;
         attempt.validUntil = block.timestamp;
@@ -239,13 +236,7 @@ contract EtnaInboxHandler is CommonBase {
         _breakRecovery(attempt, _rand(_seed, "break"));
 
         vm.prank(attempt.caller);
-        try inbox.recover(
-            attempt.expectedGeneration,
-            attempt.expectedC,
-            attempt.expectedNonce,
-            attempt.validUntil,
-            0
-        ) {
+        try inbox.recover(attempt.expectedC, attempt.expectedNonce, attempt.validUntil, 0) {
             if (attempt.expectedError.length != 0) {
                 _violate(Property.Generations, "a recovery the model rejects was accepted");
                 return;
@@ -715,12 +706,7 @@ contract EtnaInboxHandler is CommonBase {
             return;
         }
         bytes4 selector;
-        if (defect == GENERATION_MISMATCH) {
-            _attempt.expectedGeneration = _seed % 2 == 0 || ghostGeneration == 0
-                ? ghostGeneration + 1 + uint48((_seed >> 1) % 3)
-                : uint48((_seed >> 1) % ghostGeneration);
-            selector = IEtnaInbox.GenerationMismatch.selector;
-        } else if (defect == CHECKPOINT_MISMATCH) {
+        if (defect == CHECKPOINT_MISMATCH) {
             uint256 c = _attempt.expectedC;
             _attempt.expectedC =
                 _seed % 2 == 0 || c == 0 ? c + 1 + (_seed >> 1) % 3 : (_seed >> 1) % c;

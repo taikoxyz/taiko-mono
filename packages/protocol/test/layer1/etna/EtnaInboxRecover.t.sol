@@ -44,12 +44,12 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         vm.roll(50);
         vm.warp(1000);
 
-        _recover(0, 12);
+        _recover(12);
 
         assertEq(_inbox().recoveryGeneration(), 1, "generation");
         assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), bytes32(uint256(1)), "slot 251");
         _assertDefaultGeneration(1, 12, 50, 1000);
-        assertEq(_inbox().generationStartHeight(), 12, "generationStartHeight");
+        assertEq(_currentStartHeight(), 12, "generationStartHeight");
         _assertGeneration(
             0,
             record0.startHeight,
@@ -68,7 +68,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         bytes32[] memory settled = _settledWords();
 
         vm.startStateDiffRecording();
-        _recover(0, 12);
+        _recover(12);
         VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
 
         bytes32[] memory settledAfter = _settledWords();
@@ -105,58 +105,43 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         bytes memory notOwner =
             abi.encodeWithSignature("Error(string)", "Ownable: caller is not the owner");
 
-        _expectRecoverRevert(Bob, 0, 0, notOwner);
-        _expectRecoverRevert(Alice, 0, 0, notOwner);
-        _expectRecoverRevert(address(signalService), 0, 0, notOwner);
-        _expectRecoverRevert(Bob, 5, 7, notOwner);
+        _expectRecoverRevert(Bob, 0, notOwner);
+        _expectRecoverRevert(Alice, 0, notOwner);
+        _expectRecoverRevert(address(signalService), 0, notOwner);
+        _expectRecoverRevert(Bob, 7, notOwner);
 
         _inbox().transferOwnership(Carol);
-        _expectRecoverRevert(Carol, 0, 0, notOwner);
+        _expectRecoverRevert(Carol, 0, notOwner);
         vm.prank(Carol);
         _inbox().acceptOwnership();
-        _expectRecoverRevert(address(this), 0, 0, notOwner);
+        _expectRecoverRevert(address(this), 0, notOwner);
 
-        _recover(0, 0);
+        _recover(0);
         assertEq(_inbox().recoveryGeneration(), 1, "Carol recovered");
-    }
-
-    /// @dev Generation 1 on generation 0; checked before the checkpoint.
-    function test_recover_RevertWhen_ExpectedGenerationStale() external {
-        bytes4 mismatch = IEtnaInbox.GenerationMismatch.selector;
-
-        _expectRecoverRevert(1, 0, mismatch);
-        _expectRecoverRevert(type(uint48).max, 0, mismatch);
-        _expectRecoverRevert(1, 6, mismatch);
-
-        _recover(0, 0);
-        _expectRecoverRevert(0, 0, mismatch);
-        _expectRecoverRevert(2, 0, mismatch);
     }
 
     function test_recover_RevertWhen_LandingMovedCheckpoint() external {
         bytes4 mismatch = IEtnaInbox.CheckpointMismatch.selector;
         _land(0, 6);
 
-        _expectRecoverRevert(0, 0, mismatch);
-        _expectRecoverRevert(0, 12, mismatch);
+        _expectRecoverRevert(0, mismatch);
+        _expectRecoverRevert(12, mismatch);
 
-        _recover(0, 6);
+        _recover(6);
         _assertDefaultGeneration(1, 6, _LEAN_R, _LEAN_R_TIMESTAMP);
     }
 
-    function test_recover_ReplayNeedsNewGeneration() external {
-        _recover(0, 0);
+    function test_recover_AgainAtTheSameCheckpoint() external {
+        _recover(0);
         _assertDefaultGeneration(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
         vm.roll(_LEAN_R2);
         vm.warp(_LEAN_R2_TIMESTAMP);
-        _expectRecoverRevert(0, 0, IEtnaInbox.GenerationMismatch.selector);
-
-        _recover(1, 0);
+        _recover(0);
         assertEq(_inbox().recoveryGeneration(), 2, "generation 2");
         _assertDefaultGeneration(2, 0, _LEAN_R2, _LEAN_R2_TIMESTAMP);
         _assertDefaultGeneration(1, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
-        assertEq(_inbox().generationStartHeight(), 0, "same start height");
+        assertEq(_currentStartHeight(), 0, "same start height");
     }
 
     // ---------------------------------------------------------------
@@ -167,54 +152,39 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         uint48 last = type(uint48).max;
         _storeInboxWord(RECOVERY_GENERATION_SLOT, bytes32(uint256(last - 1)));
 
-        _recover(last - 1, 0);
+        _recover(0);
         assertEq(_inbox().recoveryGeneration(), last, "generation 2^48 - 1");
         _assertDefaultGeneration(last, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
         bytes4 overflow = IEtnaInbox.ValueOverflow.selector;
-        _expectRecoverRevert(last, 0, overflow);
+        _expectRecoverRevert(0, overflow);
         _assertGeneration(_TWO_POW_48, 0, 0, 0, 0, 0);
-    }
-
-    /// @dev Simulates an upgrade that wrote the next generation record without advancing the
-    /// generation.
-    function test_recover_RevertWhen_NextGenerationAlreadyWritten() external {
-        uint256 slot = _generationSlot(1);
-        _storeInboxWord(slot, bytes32(uint256(6)));
-        _storeInboxWord(slot + 1, bytes32(uint256(7)));
-        _storeInboxWord(slot + 2, bytes32(uint256(8)));
-        _storeInboxWord(slot + 3, bytes32(uint256(9)));
-        _storeInboxWord(slot + 4, bytes32(uint256(10)));
-
-        _expectRecoverRevert(0, 0, IEtnaInbox.GenerationAlreadyWritten.selector);
-        assertEq(_inbox().recoveryGeneration(), 0, "generation kept");
-        _assertGeneration(1, 6, 7, 8, bytes32(uint256(9)), 10);
     }
 
     function test_recover_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
-        _expectRecoverRevert(0, 0, IEtnaInbox.ValueOverflow.selector);
+        _expectRecoverRevert(0, IEtnaInbox.ValueOverflow.selector);
 
         vm.warp(_TWO_POW_48 - 1);
-        _recover(0, 0);
+        _recover(0);
         _assertDefaultGeneration(1, 0, _LEAN_R, _TWO_POW_48 - 1);
     }
 
     function test_recover_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
-        _expectRecoverRevert(0, 0, IEtnaInbox.ValueOverflow.selector);
+        _expectRecoverRevert(0, IEtnaInbox.ValueOverflow.selector);
 
         vm.roll(_TWO_POW_48 - 1);
-        _recover(0, 0);
+        _recover(0);
         _assertDefaultGeneration(1, 0, _TWO_POW_48 - 1, _LEAN_R_TIMESTAMP);
     }
 
     function test_recover_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
-        assertFalse(_inbox().isInitialized(), "not initialized");
+        assertEq(_inbox().configHash(), 0, "not initialized");
 
-        vm.expectRevert(IEtnaInbox.NotInitialized.selector);
-        _inbox().recover(0, 0, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0);
+        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
+        _inbox().recover(0, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0);
 
         for (uint256 slot = 251; slot < 301; ++slot) {
             assertEq(_inboxWord(slot), 0, string.concat("slot ", vm.toString(slot)));
@@ -234,7 +204,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         EtnaInbox target = _inbox();
 
         vm.startStateDiffRecording();
-        target.recover(0, 6, nonce, type(uint256).max, 0);
+        target.recover(6, nonce, type(uint256).max, 0);
         VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
 
         uint256 calls;
@@ -267,8 +237,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         bytes32[] memory leaves = _leaves(12, 18);
         bytes32 generation0Statement = _statement(input, _inbox().landings(12), _cutHash(leaves));
 
-        _recover(0, 12);
-        assertEq(_inbox().generationStartHeight(), 12, "start height");
+        _recover(12);
+        assertEq(_currentStartHeight(), 12, "start height");
 
         bytes32 statement = _statement(input, _inbox().landings(12), _cutHash(leaves));
         assertNotEq(statement, generation0Statement, "generation-1 statement");
@@ -287,7 +257,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     function test_land_AfterRecoveryOverlapsFromTheGenerationStart() external {
         _land(0, 6);
         _land(6, 12);
-        _recover(0, 12);
+        _recover(12);
         _land(12, 18);
         IEtnaInbox.Landing memory parent = _inbox().landings(12);
         assertEq(parent.generation, 0, "parent landing from generation 0");
@@ -320,31 +290,21 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     // ---------------------------------------------------------------
 
     /// @dev The owner recovers, expecting the `Recovered` event.
-    function _recover(uint48 _generation, uint256 _c) private {
+    function _recover(uint256 _c) private {
         vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.Recovered(_generation + 1, _c);
+        emit IEtnaInbox.Recovered(_inbox().recoveryGeneration() + 1, _c);
         vm.prank(_inbox().owner());
-        _inbox()
-            .recover(
-                _generation, _c, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0
-            );
+        _inbox().recover(_c, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0);
     }
 
     /// @dev Expects the owner's recovery to revert with `_selector`, writing nothing.
-    function _expectRecoverRevert(
-        uint48 _generation,
-        uint256 _c,
-        bytes4 _selector
-    )
-        private
-    {
-        _expectRecoverRevert(_inbox().owner(), _generation, _c, abi.encodeWithSelector(_selector));
+    function _expectRecoverRevert(uint256 _c, bytes4 _selector) private {
+        _expectRecoverRevert(_inbox().owner(), _c, abi.encodeWithSelector(_selector));
     }
 
     /// @dev Expects `_caller`'s recovery to revert with `_revertData`, writing nothing.
     function _expectRecoverRevert(
         address _caller,
-        uint48 _generation,
         uint256 _c,
         bytes memory _revertData
     )
@@ -353,10 +313,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         bytes32[] memory before = _recoveryState();
         vm.expectRevert(_revertData);
         vm.prank(_caller);
-        _inbox()
-            .recover(
-                _generation, _c, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0
-            );
+        _inbox().recover(_c, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0);
         bytes32[] memory afterRevert = _recoveryState();
         assertEq(afterRevert.length, before.length, "state shape");
         for (uint256 i; i < before.length; ++i) {

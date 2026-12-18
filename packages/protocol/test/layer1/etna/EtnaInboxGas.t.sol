@@ -99,13 +99,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
             value: 0,
             data: abi.encodeCall(
                 EtnaInbox.recover,
-                (
-                    inbox.recoveryGeneration(),
-                    inbox.lastCheckpoint().height,
-                    inbox.recoveryNonce(),
-                    type(uint256).max,
-                    0
-                )
+                (inbox.lastCheckpoint().height, inbox.recoveryNonce(), type(uint256).max, 0)
             )
         });
     }
