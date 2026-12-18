@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -306,6 +307,61 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID.Load())
+}
+
+// signedPayloadChainSyncer builds each block hash only from the payload that the block's gossip signs.
+type signedPayloadChainSyncer struct {
+	signed   map[common.Hash]eth.ExecutionPayload
+	inserted []*preconf.Envelope
+}
+
+func (s *signedPayloadChainSyncer) InsertPreconfBlocksFromEnvelopes(
+	_ context.Context,
+	envelopes []*preconf.Envelope,
+	_ bool,
+) ([]*types.Header, error) {
+	for _, envelope := range envelopes {
+		if !reflect.DeepEqual(s.signed[envelope.Payload.BlockHash], *envelope.Payload) {
+			return nil, &preconf.BlockHashMismatchError{
+				BlockID:  uint64(envelope.Payload.BlockNumber),
+				Expected: envelope.Payload.BlockHash,
+				Actual:   common.Hash{0xff},
+			}
+		}
+		s.inserted = append(s.inserted, envelope)
+	}
+	return make([]*types.Header, len(envelopes)), nil
+}
+
+func TestChildImportUsesGossipPayloadOverEarlierResponse(t *testing.T) {
+	parent := &preconf.Envelope{Payload: &eth.ExecutionPayload{BlockNumber: 5, BlockHash: common.Hash{5}}}
+	gossip := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 6,
+		BlockHash:   common.Hash{6},
+		ParentHash:  parent.Payload.BlockHash,
+		Timestamp:   106,
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}
+	syncer := &signedPayloadChainSyncer{
+		signed: map[common.Hash]eth.ExecutionPayload{gossip.ExecutionPayload.BlockHash: *gossip.ExecutionPayload},
+	}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
+	server.highestUnsafeL2PayloadBlockID.Store(4)
+	now := time.Now()
+
+	// A response is signed over the block hash only, so any peer can send the hash with another payload
+	// before the block's gossip arrives.
+	response := *gossip.ExecutionPayload
+	response.Timestamp = 107
+	server.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: &response}, "peer")
+	server.cacheUnattachedGossip(gossip, "peer", now)
+	require.Equal(t, uint64(6), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
+
+	// Block 5 arrives, and the import of its cached child must build the payload the gossip signs.
+	server.highestUnsafeL2PayloadBlockID.Store(5)
+	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
+	require.Equal(t, uint64(6), server.highestKnownUnsafeL2PayloadBlockID(context.Background(), now))
+	require.Len(t, syncer.inserted, 1)
 }
 
 type PreconfBlockAPIServerTestSuite struct {
