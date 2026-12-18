@@ -15,27 +15,38 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-func TestStatusWhileWaitingForParent(t *testing.T) {
+func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
 	s := &PreconfBlockAPIServer{rpc: new(rpc.Client), envelopesCache: newEnvelopeQueue()}
-	s.setUnsafeHead(100)
-	height := func() uint64 {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/status", nil)
-		require.NoError(t, s.GetStatus(echo.New().NewContext(req, rec)))
-		var status Status
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
-		return status.HighestUnsafeL2PayloadBlockID
+	s.setUnsafeHead(head)
+	return s
+}
+
+func reportedHead(t *testing.T, s *PreconfBlockAPIServer) uint64 {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	require.NoError(t, s.GetStatus(echo.New().NewContext(req, rec)))
+	var status Status
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+	return status.HighestUnsafeL2PayloadBlockID
+}
+
+func cachePayload(s *PreconfBlockAPIServer, id uint64, hash common.Hash, timestamp uint64) *eth.ExecutionPayload {
+	payload := &eth.ExecutionPayload{
+		BlockNumber: eth.Uint64Quantity(id),
+		BlockHash:   hash,
+		Timestamp:   eth.Uint64Quantity(timestamp),
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 	}
+	s.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: payload}, "remote")
+	return payload
+}
+
+func TestStatusWhileWaitingForParent(t *testing.T) {
+	s := newStatusTestServer(100)
+	height := func() uint64 { return reportedHead(t, s) }
 	now := uint64(time.Now().Unix())
 	cache := func(id, timestamp uint64) *eth.ExecutionPayload {
-		payload := &eth.ExecutionPayload{
-			BlockNumber: eth.Uint64Quantity(id),
-			BlockHash:   common.Hash{byte(id)},
-			Timestamp:   eth.Uint64Quantity(timestamp),
-			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
-		}
-		s.tryPutEnvelopeIntoCache(&eth.ExecutionPayloadEnvelope{ExecutionPayload: payload}, "remote")
-		return payload
+		return cachePayload(s, id, common.Hash{byte(id)}, timestamp)
 	}
 
 	tip := cache(460, now)
@@ -56,4 +67,30 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 	require.Equal(t, uint64(400), height())
 	s.updateHighestUnsafeL2Payload(99)
 	require.Equal(t, uint64(99), height())
+}
+
+// A response signs only its block hash, so any peer decides which envelopes enter and leave the cache.
+func TestStatusKeepsPendingGossipThroughCacheEvents(t *testing.T) {
+	now := uint64(time.Now().Unix())
+	for name, dropTip := range map[string]func(*PreconfBlockAPIServer, *eth.ExecutionPayload){
+		"evicted by forged responses": func(s *PreconfBlockAPIServer, _ *eth.ExecutionPayload) {
+			for i := range uint64(maxTrackedPayloads) {
+				cachePayload(s, 10_000+i, common.Hash{0xff}, now)
+			}
+		},
+		"removed on hash mismatch": func(s *PreconfBlockAPIServer, tip *eth.ExecutionPayload) {
+			s.envelopesCache.remove(uint64(tip.BlockNumber), tip.BlockHash)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStatusTestServer(100)
+			tip := cachePayload(s, 460, common.Hash{1}, now)
+			s.trackPendingGossip(tip, "remote")
+			require.Equal(t, uint64(460), reportedHead(t, s))
+
+			dropTip(s, tip)
+			require.Nil(t, s.envelopesCache.get(460, tip.BlockHash))
+			require.Equal(t, uint64(460), reportedHead(t, s))
+		})
+	}
 }
