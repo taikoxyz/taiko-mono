@@ -168,6 +168,29 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	require.Equal(t, uint64(22), server.highestKnownUnsafeL2PayloadBlockID(at(300)))
 }
 
+func TestUnattachedGossipUpgradeKeepsReplayTarget(t *testing.T) {
+	newEnvelope := func(id uint64) *eth.ExecutionPayloadEnvelope {
+		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+			BlockNumber: eth.Uint64Quantity(id),
+			BlockHash:   testutils.RandomHash(),
+			ParentHash:  testutils.RandomHash(),
+			Timestamp:   eth.Uint64Quantity(100 + id),
+			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+		}}
+	}
+	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue()}
+	block10, block11 := newEnvelope(10), newEnvelope(11)
+
+	// Before the server is sync-ready, a response caches block 10, then gossip delivers block 11 and a late
+	// copy of block 10.
+	server.tryPutEnvelopeIntoCache(block10, "peer")
+	server.cacheUnattachedGossip(block11, "peer", time.Now())
+	server.cacheUnattachedGossip(block10, "peer", time.Now())
+
+	// ImportPendingBlocksFromCache replays only this envelope, and derivation may already cover block 10.
+	require.Equal(t, block11.ExecutionPayload.BlockNumber, server.envelopesCache.getLatestEnvelope().Payload.BlockNumber)
+}
+
 type stubPreconfBlockChainSyncer struct {
 	err error
 }
