@@ -291,7 +291,7 @@ The bound leaves headroom within the 130,044 bytes one blob carries: compressing
 
 ```solidity
 // Storage (appendix B): recoveryGeneration 251, configHash 252, lastCheckpoint 253/254,
-// landings 257; generationStartHeight() reads 258.
+// landings 257, generations 258.
 // Immutables: verifier, maxBatchBlocks, signalService
 
 struct LandInput {
@@ -300,7 +300,7 @@ struct LandInput {
     bytes32 lastBlockHash;           // h's EL block hash
     bytes32 lastCometHash;           // h's CometBFT block hash
     bytes32 lastStateRoot;           // h's EL stateRoot
-    uint256 l1ReferenceBlockNumber;  // reference block
+    uint256 l1ReferenceBlockNumber;  // reference block; land reads its hash, which the statement binds
 }
 
 // Cuts: the EL block and CometBFT block hashes at each height, with leaf
@@ -319,16 +319,16 @@ function land(
     uint256 c = lastCheckpoint.height;          // read atomically at execution
 
     // 1. Range. c >= h means the target is already settled: reject without mutation.
-    require(generationStartHeight() <= p && p <= c && c < h && h < 2**48);
+    require(generations[recoveryGeneration].startHeight <= p && p <= c && c < h && h < 2**48);
     require(h - p <= maxBatchBlocks);
 
-    // 2. Parent p needs a retained slot 257 record in the current generation; a missing p is rejected.
-    //    The only exception is the current generation's start, which may reuse an older
-    //    generation's record. Proofs cannot cross generations. isValidLanding rejects absent
-    //    and voided records, including when old storage remains after a rollback.
+    // 2. Parent p needs a written slot 257 record; a missing p is rejected. Step 1 puts p at or
+    //    above the generation's start, and every record above the start was written in this
+    //    generation, so proofs cannot cross generations; the start's own record may come from an
+    //    older generation. Voiding records after a bad landing is the rollback upgrade's job
+    //    (RECOV-8-26, RECOV-8-27).
     Landing memory parent = landings[p];
-    require(isValidLanding(p) && parent.elHash != 0);   // a written record never has EL hash 0 (the start write stores the start's hash; its Comet hash is 0)
-    require(parent.generation == recoveryGeneration || p == generationStartHeight());
+    require(parent.elHash != 0);   // a written record never has EL hash 0 (the start write stores the start's hash; its Comet hash is 0)
 
     // 3. leaves must be exactly the leaves of the heights strictly inside (p, h). If c > p, the leaf
     //    at c must equal the leaf the contract computes from c's slot 257 record: height, EL hash,
@@ -355,8 +355,7 @@ function land(
     //    appendix A); wrong leaves fail proof verification. parentHash and parentCometHash
     //    come from parent p; the statement's other words are deployment constants and
     //    configHash (slot 252).
-    bytes32 cutHash = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"), recoveryGeneration, p, h,
-                                           keccak256(abi.encodePacked(leaves))));
+    bytes32 cutHash = keccak256(abi.encodePacked(leaves));
     bytes32 st = statement(recoveryGeneration, input, parent, refHash, keccak256(abi.encodePacked(blobs)), cutHash);
     verifier.verifyProof(0, st, proof);   // age 0 = not applicable; reverts unless both proofs verify
 
@@ -369,7 +368,7 @@ function land(
     signalService.saveCheckpoint(ICheckpointStore.Checkpoint({
         blockNumber: uint48(h), blockHash: input.lastBlockHash, stateRoot: input.lastStateRoot
     }));
-    emit Landed(p, c, h, cutHash, VERSION);
+    emit Landed(p, c, h);
 }
 ```
 
@@ -482,7 +481,7 @@ Section 7 and its former rule IDs are retired. Later section numbers are unchang
 - **[RECOV-8-23]** **Settlement stall**: L2 produces at most U more blocks and then stops on back-pressure.
 - **[RECOV-8-23a]** **Planned stop**: past the point where a 10.1 stop ends production, PrepareProposal returns the placeholder proposal and ProcessProposal rejects, so CometBFT keeps rounding without producing blocks; only `recover` ends it, and a decided block past that point is a safety halt.
 - **Verifier failure**: both proofs accepting a wrong result is outside the threat model (section 1). **[RECOV-8-24]** A bad landing may corrupt the checkpoint, and ordinary governance recovery cannot repair it. **[RECOV-8-25]** Contain losses first by pausing `SignalService` and the Bridge and by QuotaManager limits. **[RECOV-8-26]** Replacing the verifier already requires an Inbox upgrade, and the settlement rollback is executed in the same DAO upgrade of the Inbox, together with the `SignalService` and Bridge changes that RECOV-8-27 and RECOV-8-27a need; node rules for handling the rollback ship with it. **[RECOV-8-27]** The Inbox restores lastCheckpoint (slots 253/254) to the values written by the last trusted landing and voids later landing records and the SignalService checkpoints those landings wrote; checkpoints at or below S that the Unzen Inbox wrote are kept. A voided landing is ineligible as a proof's parent and for snapshot import, including at a generation start. A later valid landing at the same height is a new record. After the rollback no voided checkpoint can be read through the `SignalService` or proven against. Every other checkpoint stays usable as before, and a checkpoint that a landing writes after the rollback is usable as usual, at whatever height: moving the whole checkpoint mapping to a new storage version, by itself, would hide the ones that stay valid too. How the voided ones are made unusable is not bound here. **[RECOV-8-27a]** **Derived authorizations**: voiding checkpoints does not revoke what they already authorized, because a retry of an L1 Bridge message left `RETRIABLE` uses its signal without checking a checkpoint. No other path does: the `SignalService` keeps no received-signal cache and rejects an empty proof, including for a signal that an Unzen implementation cached ([ANCHORLESS.md section 4](ANCHORLESS.md#4-bridge-verification)). The same upgrade therefore makes every message left `RETRIABLE` at or after the L1 block of the first bad landing unusable until its signal is proven again against a checkpoint that `SignalService` holds after the rollback; revoking earlier ones as well is allowed, but the revocation must not remove the checkpoints RECOV-8-27 keeps. It must not take a legitimate message's value either: a message whose signal is on the chain that later landings settle becomes provable again once a landing covers it, and then completes as usual, except that a fee already paid is not paid again. `SignalService` and the Bridge, paused under RECOV-8-25, stay paused until the upgrade has executed. **[RECOV-8-28]** The last trusted landing is the last landing before the first bad one; if there is none, restore the values written at initialization (START-10-5) and by the one-time start write (START-10-5b). Landings of every generation count, and a governance recovery adds none, so when no landing is trusted the restore returns to that start even inside a later generation, whose number the rollback keeps (RECOV-8-32). **[RECOV-8-31]** The rollback returns c to an earlier value, so the same upgrade must preserve and increment the current recoveryNonce (8.3), invalidating every prior recovery authorization without restoring a historical nonce; **[RECOV-8-32]** the rollback itself does not change the generation. **[RECOV-8-33]** If a governance recovery executed at a c above the restored one, that generation starts above the restored c and no landing can succeed in it; **[RECOV-8-34]** the DAO must follow the rollback with a new governance recovery from the restored c. **[RECOV-8-35]** Bridge payments already made using bad checkpoints cannot be recovered, and neither can state that other contracts derived from them, through signals or by reading the checkpoints directly. The rollback can also lower the latest checkpoint below the last block that an exited bond's key signed as a candidate member, at most X + E + 1 for an exit set in block X, which voids the checkpoint at or above X + E + 1 that STAKE-4.1-28a relies on; this is the exception STAKE-4.1-28a names. A bond that has withdrawn by then is no longer slashable (STAKE-4.1-34), although its key signed blocks above the restored c: until a landing settles those blocks, they carry that much less slashable stake. A `withdrawalDelay` whose evidence window, the part beyond U + E + 1 (STAKE-4.1-28a), is longer than the time to detect a bad landing and execute the rollback prevents such a withdrawal (PARAM-11-15). Where one has happened all the same, this is accepted: the rollback takes no further action for that bond and does not change the generation on its account (RECOV-8-32); **[RECOV-8-36]** L2 fees were paid to proposers at execution and are unaffected.
-- **Governance recovery**: for a long landing stall that normal settlement cannot clear, a structural upgrade, or replacing a ruleset that has taken effect (10.1). **[RECOV-8-37a]** The call is recover(expectedGeneration, expectedC, expectedRecoveryNonce, validUntil, rules). Call conditions, replay protection and atomicity are in 8.3; timing is in 8.1.
+- **Governance recovery**: for a long landing stall that normal settlement cannot clear, a structural upgrade, or replacing a ruleset that has taken effect (10.1). **[RECOV-8-37a]** The call is recover(expectedC, expectedRecoveryNonce, validUntil, rules). Call conditions, replay protection and atomicity are in 8.3; timing is in 8.1.
   1. **[RECOV-8-39]** Validate all recovery conditions under 8.3 before applying this transition in one transaction.
   2. **[RECOV-8-42]** `recover` itself slashes, forfeits and exits no bond; responsibility forfeiture (4.4) and double-sign evidence (STAKE-4.1-31) remain available as calls to the L2 staking contract.
   3. **[RECOV-8-47]** Increment generation (generation+1 must fit uint48), write the fixed generation record in 8.4, whose fourth word is the `fallbackKeysHash` that slot 255 holds at that moment and whose fifth is the Inbox implementation's `maxAnchorAge`, and emit execution details. **[RECOV-8-47a]** Set `stopTime` in slot 260 to 0. A nonzero `rules` must equal `nextRules + 1`, otherwise reject the whole operation; it sets `activeRules` and `nextRules` to `rules` and `rulesTime` to 0, so the new generation runs that ruleset from its first block (10.1). Emit the new slot 260 value. The new generation's genesis and initial committee (8.4) use the ruleset that slot 260 at R selects for R's timestamp. With `rules` 0, a pending `nextRules` carries into the new generation and takes effect at its `rulesTime` as usual. **[RECOV-8-48]** Preserve checkpoint c's landing record.
@@ -505,7 +504,7 @@ Section 7 and its former rule IDs are retired. Later section numbers are unchang
 
 ### 8.3 Execution-time checks in recover
 
-- **[RECOV-8.3-1]** **Caller and conditions**: only the Inbox owner (the DAO) may call recover. **[RECOV-8.3-2]** Both recover and invalidateRecoveryNonce require Inbox initialization, and recover also requires the start to be written (START-10-5b). **[RECOV-8.3-3]** At execution expectedGeneration, expectedC and expectedRecoveryNonce must equal current state, and `block.timestamp <= validUntil`; **[RECOV-8.3-4]** validUntil is an absolute L1 Unix timestamp in seconds fixed at authorization. **[RECOV-8.3-5]** For recovery authorization, Inbox stores only a monotonically increasing uint256 recoveryNonce, initially zero, with no recovery queue or scheduling records. **[RECOV-8.3-6]** It does not distinguish DAO authorization paths; **[RECOV-8.3-7]** authorization or queueing does not freeze landing.
+- **[RECOV-8.3-1]** **Caller and conditions**: only the Inbox owner (the DAO) may call recover. **[RECOV-8.3-2]** Both recover and invalidateRecoveryNonce require Inbox initialization, and recover also requires the start to be written (START-10-5b). **[RECOV-8.3-3]** At execution expectedC and expectedRecoveryNonce must equal current state, and `block.timestamp <= validUntil`; a matching nonce also fixes the generation, because only recover changes the generation and each recover increments the nonce (RECOV-8.3-8, RECOV-8.3-12); **[RECOV-8.3-4]** validUntil is an absolute L1 Unix timestamp in seconds fixed at authorization. **[RECOV-8.3-5]** For recovery authorization, Inbox stores only a monotonically increasing uint256 recoveryNonce, initially zero, with no recovery queue or scheduling records. **[RECOV-8.3-6]** It does not distinguish DAO authorization paths; **[RECOV-8.3-7]** authorization or queueing does not freeze landing.
 - **[RECOV-8.3-8]** **Replay and invalidation**: increment recoveryNonce on successful recover. **[RECOV-8.3-9]** Only the Inbox owner may call `invalidateRecoveryNonce(expectedRecoveryNonce)`; require a match and increment to invalidate all unexecuted authorizations with that nonce. **[RECOV-8.3-10]** Verifier-failure rollback also preserves and increments the current nonce; **[RECOV-8.3-11]** no path may restore an older value or wrap it. **[RECOV-8.3-12]** Landing changes c, recovery changes generation, and generation never decreases. **[RECOV-8.3-13]** A rollback returning c to an old value cannot revive old authorizations. **[RECOV-8.3-14]** Every retry must pass all checks; changed parameters require fresh DAO authorization. **[RECOV-8.3-15]** This recovery nonce is independent of the bondId lifetime forfeiture flag in 4.4.
 - **[RECOV-8.3-16]** **Atomicity**: authorization checks, counter updates and the generation-record write all happen inside one recover call, and any failure reverts everything, leaving no partial generation record or generation change. **[RECOV-8.3-18]** This does not restrict owner exits, double-sign slashing (4.1) or the independent responsibility forfeiture and forced exit in 4.4, which are calls to the L2 staking contract. **[RECOV-8.3-19]** During recovery, reject cross-function reentrancy that could change the checkpoint, generation or recovery nonce, including land, recover and recovery-nonce invalidation.
 
@@ -513,7 +512,7 @@ Section 7 and its former rule IDs are retired. Later section numbers are unchang
 
 **[RECOV-8.4-1]** Recovery uses stock CometBFT v0.40.1 without adding an authorizer or trusted snapshot service. **[RECOV-8.4-2]** c is the fixed generation start and R the canonical L1 block that executed recover; nodes authenticate both from their own finalized L1 view.
 
-- **[RECOV-8.4-3]** **Fixed generation record**: slot 258 stores five words per generation, (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, maxAnchorAge) = (c, R.number, R.timestamp, the `fallbackKeysHash` in slot 255 and the Inbox implementation's `maxAnchorAge` when `recover` writes the record); generation 0's is (S, L1_0, L1_0's timestamp, the `fallbackKeysHash` in slot 255 and the implementation's `maxAnchorAge` at the start write), written by the start write (START-10-5b), and describes the Etna start, not a recovery. The record's `fallbackKeysHash` fixes the keys that sign the generation's first two blocks (COMM-4.3-9), whatever the Inbox's fallback key set is later. The fifth word, packed as appendix B gives, fixes the generation's `maxAnchorAge`: nodes and guests take the value for a block from the record of the block's generation and never from the Inbox implementation, and the Inbox's schedule calls take `maxAnchorAge` from the current generation's record once the start is written (START-10.1-5c), so every block of a generation is checked with the same value, whichever L1 root a node or a proof reads, and a new implementation's value takes effect only in a generation whose record is written after the upgrade. **[RECOV-8.4-4]** Each record is written once and never overwritten or deleted. **[RECOV-8.4-5]** A missing record is rejected; mapping defaults or the latest checkpoint are not substitutes. **[RECOV-8.4-6]** generationStartHeight and every other reader of the record read it directly, without caches.
+- **[RECOV-8.4-3]** **Fixed generation record**: slot 258 stores five words per generation, (startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, maxAnchorAge) = (c, R.number, R.timestamp, the `fallbackKeysHash` in slot 255 and the Inbox implementation's `maxAnchorAge` when `recover` writes the record); generation 0's is (S, L1_0, L1_0's timestamp, the `fallbackKeysHash` in slot 255 and the implementation's `maxAnchorAge` at the start write), written by the start write (START-10-5b), and describes the Etna start, not a recovery. The record's `fallbackKeysHash` fixes the keys that sign the generation's first two blocks (COMM-4.3-9), whatever the Inbox's fallback key set is later. The fifth word, packed as appendix B gives, fixes the generation's `maxAnchorAge`: nodes and guests take the value for a block from the record of the block's generation and never from the Inbox implementation, and the Inbox's schedule calls take `maxAnchorAge` from the current generation's record once the start is written (START-10.1-5c), so every block of a generation is checked with the same value, whichever L1 root a node or a proof reads, and a new implementation's value takes effect only in a generation whose record is written after the upgrade. **[RECOV-8.4-4]** Each record is written once and never overwritten or deleted. **[RECOV-8.4-5]** A missing record is rejected; mapping defaults or the latest checkpoint are not substitutes. **[RECOV-8.4-6]** Every reader of the record reads it directly, without caches.
 - **[RECOV-8.4-7]** **Unique genesis**: chain_id uses the new generation, initial_height=c+1, genesis_time=R.timestamp, and InitChain returns the appHash of ELHash(c) and the genesis validator state (CONS-3.1-8). Generate and check the full START-10-21 consensus parameters, including zero block evidence bytes, for this ruleset; a structural upgrade changing them must define the complete successor values in the authenticated 10.1 ruleset. They stay fixed within a generation; **[RECOV-8.4-8]** EL state must match c's authenticated EL hash and stateRoot. **[RECOV-8.4-9]** Genesis validators are the keys of the fallback key set whose hash the generation record holds, each with voting power 1 (COMM-4.3-9, ENC-A-36b), even if the Inbox's fallback key set has changed since R.
 - **[RECOV-8.4-10]** **First block**: uses stock genesis's empty LastBlockID/LastCommit; c's Comet hash serves only as the proving boundary (6.2 item 2). Stock CometBFT requires the block time at a chain's initial height to equal genesis_time, so the BFT time that 3.2 uses for this block is R.timestamp, as it is the timestamp of `L1_0` for S + 1 in generation 0 (START-10-20). **[RECOV-8.4-12]** The first block must carry a finalized anchor witness no earlier than R and does not use c's anchor. **[RECOV-8.4-13]** Every anchor and L1 root used by the new generation's proofs is no earlier than R (3.4 rule 3, PROOF-6.2-33a).
 - **[RECOV-8.4-14a]** **Joining nodes**: either replay from the fixed genesis or import an authenticated checkpoint under 5.4 and replay its suffix; match the latest checkpoint on their own finalized L1 as SYNC-9-5 requires before becoming trusted, which is the EL hash alone while that checkpoint is the generation's start; **[RECOV-8.4-15]** the latest checkpoint is never a new genesis for the same domain.
@@ -553,7 +552,7 @@ Etna begins after height S, the Etna start (START-10-4). On a network that switc
 3. **[START-10-4]** **The Etna start S** is the last Unzen block on a network that switches from Unzen and block 0 on a new network. On a new network, compute block 0's hash and stateRoot with the EL; on a switching network, S and its block hash and stateRoot come from the Unzen chain (START-10-5a).
 4. **[START-10-5]** Deploy the shared SignalService on L1 with immutable `_authorizedSyncer` set to the Inbox and `usesBeaconRoots` false; on a switching network, upgrade the existing L1 SignalService to that configuration instead, in the same DAO proposal as the Unzen Inbox upgrade (START-10-5d), keeping its checkpoint storage version, `VERSION`. The L1 SignalService accepts checkpoints only from the Inbox and reads no Inbox state. On a switching network the Inbox forwards the Unzen Inbox's checkpoints: its `saveCheckpoint` accepts calls only from the Unzen Inbox, accepts any height while the start is unwritten and reverts for every height once it is written (START-10-5b), passes each checkpoint it accepts unchanged to SignalService, and reverts for no other reason than these checks and SignalService's own. On L2 use the same contract code with immutable `_authorizedSyncer` set to the `Anchor` proxy and `usesBeaconRoots` true. It then accepts a checkpoint only in a block whose own EIP-4788 root reads as zero, which, with the contract of step 2 in place, is every block before Etna and no block from Etna on, and resolves a proof root from a checkpoint it holds or, when it holds none for the proof's block id, from EIP-4788 ([ANCHORLESS.md section 4](ANCHORLESS.md#4-bridge-verification)). No L2 contract holds the fork time. Initialize the Inbox with `fallbackKeys` and `minTotalStake`, which initialization checks, stores and announces with the same `FallbackKeysUpdated` and `MinTotalStakeUpdated` events as `setFallbackKeys` and `setMinTotalStake` (COMM-4.3-18, ENC-A-36d, ENC-A-36e), reverting when a check fails; it also writes the config hash (START-10-14). Initialize recoveryGeneration and recoveryNonce to 0, with recover callable only by the owner. On a new network the same transaction performs the start write (START-10-5b) with S = 0 and the genesis hash and stateRoot, and saves the block-0 checkpoint in SignalService; on a switching network the start write follows under START-10-5a.
    - **[START-10-5a]** On a switching network only the designated multisig may call `setEtnaGenesis(S)`. It reverts unless the Inbox is initialized, the start is unwritten, the immutable Unzen Inbox and `ETNA_FORK_TIME` are nonzero, 0\<S\<2\^48, and L1 `block.timestamp >= ETNA_FORK_TIME`. Read the live Unzen proxy's `proposeCutoff() external view returns (uint48)` and require `cutoff != 0 && block.timestamp >= cutoff`. This getter returns the same Unix timestamp enforced by its current `propose` implementation (START-10-5d). The switch deployment checks the schedule; the latch checks that proposals are closed. An open proposal set cannot supply a start, even when every proposal accepted so far has been proven.
-   - **[LAND-6.1-8a]** Before writing any state, `setEtnaGenesis` reads the live Unzen Inbox’s `getCoreState()` and requires `nextProposalId == lastFinalizedProposalId + 1` (activation proposal 0 counts as finalized). Its `lastFinalizedBlockHash` must be nonzero. The L1 SignalService must have a checkpoint at S with a nonzero stateRoot. A failing check or read reverts the call. The start write takes its hash from that finalized hash; the stateRoot stays in that checkpoint. The multisig is trusted only to supply the height of the finalized hash. If it supplies another checkpointed height, the one-time write can succeed, but nodes reject the mismatch under SYNC-9-5a and the Etna guests reject a header whose height and hash do not match the recorded start. Etna halts and `setEtnaGenesis` cannot correct S.
+   - **[LAND-6.1-8a]** Before writing any state, `setEtnaGenesis` reads the live Unzen Inbox’s `getCoreState()` and requires `nextProposalId == lastFinalizedProposalId + 1` (activation proposal 0 counts as finalized). Its `lastFinalizedBlockHash` must be nonzero. The L1 SignalService must have a checkpoint at S. A failing check or read reverts the call. The start write takes its hash from that finalized hash; the stateRoot stays in that checkpoint. The multisig is trusted only to supply the height of the finalized hash. If it supplies another checkpointed height, the one-time write can succeed, but nodes reject the mismatch under SYNC-9-5a and the Etna guests reject a header whose height and hash do not match the recorded start. Etna halts and `setEtnaGenesis` cannot correct S.
    - **[START-10-5b]** The start write writes the generation record of generation 0 (8.4), with startHeight = S and l1BlockNumber = `L1_0`, its own L1 block, whose fourth word is the `fallbackKeysHash` in slot 255 at that moment and whose fifth is the Inbox implementation's `maxAnchorAge` (RECOV-8.4-3), lastCheckpoint = (S, the start's hash) and S's slot 257 record (appendix B), all in one transaction. The start is written exactly when generation 0's record is written.
    - **[START-10-5c]** The switching start is written once. The start write reads the checkpoint at S saved by the Unzen proof and leaves it untouched. Neither a later landing nor governance recovery changes the start.
    - **[START-10-5d]** **Unzen Inbox cutoff on a switching network**: use two DAO proposals. Before either root-only upgrade, register the Unzen SGX, RISC0 and SP1 images that take the inherited checkpoint from the parent block's anchor transaction. The readiness proposal enables those proof combinations and queues the L2 SignalService upgrade with its prerequisites, leaving Unzen open without an Etna schedule. Authorize the separate L1 scheduling proposal only after verifying, against the state root of a proven Unzen block in finalized L1, the expected L2 `SignalService` and `EtnaStaking` implementation slots (PARAM-11-12a) and the rest of the `EtnaStaking` deployment of START-10-1: the code of the proxy and of the implementation, the implementation's immutables included, and the proxy's owner and minStake. The scheduling proposal requires that the Unzen Inbox accepts no forced inclusion and that its forced inclusion queue is empty, and it installs a matching cutoff, Inbox configuration and proof-image trust. In particular, before `ETNA_FORK_TIME`, the Unzen Inbox is upgraded so that `propose` reverts once `block.timestamp` is at least `ETNA_FORK_TIME`, so that forced inclusion stays disabled, and so that `prove` saves its checkpoints through the Inbox (START-10-5) instead of in SignalService directly, with `prove` otherwise, the bond functions and `getCoreState()`, including the `nextProposalId`, `lastFinalizedProposalId` and `lastFinalizedBlockHash` fields read at the start write and their numbering from activation proposal 0, unchanged. The upgraded Unzen Inbox exposes that same proposal cutoff through `proposeCutoff()`. To postpone an installed schedule, one DAO batch on L1 replaces the Unzen Inbox's cutoff, the Inbox's `ETNA_FORK_TIME` and the guest trust together. The Unzen verifier must retain a valid proof combination for every proposal through the rescheduled tip, including Unzen blocks at and after the old fork time. Install replacement Unzen images in that batch if their built-in schedule requires it. It reverts unless the start is unwritten, the live schedule is the expected old one, the new schedule keeps its lead and the batch is included strictly before the deadline fixed in it from the measured release budget of the old schedule. No L2 contract holds the fork time, so the L2 upgrade is neither repeated nor replaced. [SWITCH.md](SWITCH.md#moving-the-fork-time) specifies the guards.
@@ -563,18 +562,17 @@ Etna begins after height S, the Etna start (START-10-4). On a network that switc
 
 ```solidity
 function setEtnaGenesis(uint48 s) external {
-    require(msg.sender == genesisSetter);
+    require(msg.sender == genesisSetter);   // the constructor sets it only with a nonzero unzenInbox and ETNA_FORK_TIME
     require(initialized() && generations[0].l1BlockNumber == 0);   // the start is unwritten
-    require(address(unzenInbox) != address(0) && ETNA_FORK_TIME != 0 && s != 0);
+    require(s != 0);
     require(block.timestamp >= ETNA_FORK_TIME);
     uint48 cutoff = unzenInbox.proposeCutoff();
     require(cutoff != 0 && block.timestamp >= cutoff);
     IInbox.CoreState memory u = unzenInbox.getCoreState();
     require(uint256(u.nextProposalId) == uint256(u.lastFinalizedProposalId) + 1);
-    ICheckpointStore.Checkpoint memory cp = signalService.getCheckpoint(s);
+    signalService.getCheckpoint(s);   // reverts when S has no checkpoint
     require(u.lastFinalizedBlockHash != bytes32(0));
-    require(cp.stateRoot != bytes32(0));
-    _writeStart(s, u.lastFinalizedBlockHash, cp.stateRoot); // all START-10-5b writes, including generation 0's record
+    _writeStart(s, u.lastFinalizedBlockHash); // all START-10-5b writes, including generation 0's record
 }
 ```
 
@@ -809,11 +807,10 @@ appHash(x)  = keccak256(abi.encode(bytes32("ETNA_APP_HASH_V1"), blockHash(x), va
   // the app_hash the app returns after committing x (CONS-3.1-8), carried as the AppHash of header x + 1;
   //   InitChain returns appHash(o) for a generation's start height o
 // [ENC-A-30]
-cutHash     = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"),
-                uint256(generation), uint256(p), uint256(h),
-                keccak256(abi.encodePacked(cutLeaf(p+1), cutLeaf(p+2), .., cutLeaf(h-1)))))
+cutHash     = keccak256(abi.encodePacked(cutLeaf(p+1), cutLeaf(p+2), .., cutLeaf(h-1)))
+  // no tag, generation, p or h: the statement binds them (ENC-A-35)
   // [ENC-A-31]
-  // the inner list has the h-p-1 leaves of the heights strictly between p and h, in height order;
+  // the list has the h-p-1 leaves of the heights strictly between p and h, in height order;
   // [ENC-A-32]
   //   it is empty, hashed as keccak256(""), when h = p+1
   // land(input, leaves, proof): leaves = that list; calldata = 32 bytes per leaf
@@ -826,12 +823,14 @@ cutHash     = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"),
 
 // [ENC-A-35]
 statement = keccak256(abi.encode(
-  bytes32("TAIKO_ETNA_LAND_V1"), l1ChainId, l2ChainId, inbox,
+  bytes32("TAIKO_ETNA_LAND_V1"), l1ChainId, inbox,
   generation, parentHeight, parentHash, parentCometHash, configHash,
   lastHeight, lastBlockHash, lastCometHash, lastStateRoot,
-  l1ReferenceBlockNumber, l1ReferenceBlockHash, keccak256(abi.encodePacked(blobHashes)),
-  cutHash))  // 17 static ABI words, 544 bytes
+  l1ReferenceBlockHash, keccak256(abi.encodePacked(blobHashes)),
+  cutHash))  // 15 static ABI words, 480 bytes
   // parentHeight/hash/CometHash are taken at parent p
+  // configHash commits l2ChainId (ENC-A-36); the reference block's header, whose hash is
+  //   l1ReferenceBlockHash, commits its number
 ```
 
 ```txt
@@ -920,13 +919,12 @@ domainSeparator = EIP-712 domain: name "EtnaStaking", version "1", chainId = L2 
 popSigner = ecrecover(registerDigest, V + 27, R, S)
 require popSigner != address(0) and popSigner == ckAddr
 
-// Recovery call: recover(expectedGeneration, expectedC, expectedRecoveryNonce, validUntil,
-//                        uint48 rules)
+// Recovery call: recover(expectedC, expectedRecoveryNonce, validUntil, uint48 rules)
 // Schedule calls (10.1), Inbox owner only: scheduleRules(uint48 expectedGeneration, uint48 rules, uint48 time), scheduleStop(uint48 expectedGeneration, uint48 time)
 // Event: RulesScheduleUpdated(uint256 value), the new slot 260 value packed as in appendix B, emitted by scheduleRules, scheduleStop and recover
 // [ENC-A-52]
 // invalidateRecoveryNonce(uint256 expectedRecoveryNonce): Inbox owner only.
-// It emits the Inbox event RecoveryNonceInvalidated(uint256 oldNonce, uint256 newNonce).
+// It emits the Inbox event RecoveryNonceInvalidated(uint256 oldNonce).
 // [ENC-A-53]
 // recoveryNonce is uint256; recover's validUntil is uint256 L1 Unix seconds.
 // [ENC-A-54]
@@ -962,7 +960,7 @@ event MinStakeUpdated(uint256 value)
 // After withdrawal bondForKey still returns (true, bondId), while seatOfBond returns (false, 0).
 // keyAllowed(address ckAddr) returns (bool allowed); it returns the flag of ckAddr, which an upgrade that changes registrar clears and
 //   seat-taking ignores while registrar is zero (STAKE-4.1-40b).
-// Only the Inbox owner may call recover; require all three expected values and validUntil (8.3).
+// Only the Inbox owner may call recover; require both expected values and validUntil (8.3).
 ```
 
 ## Appendix B: Storage layout

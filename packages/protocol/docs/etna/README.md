@@ -150,8 +150,8 @@ The Etna block-production and validation rules are in
   message, the DAO may immediately forfeit a fixed fraction of a bond's
   remaining principal once and force exit; this has an expiry and lifetime
   replay flag, but no forfeiture nonce or revocation entry point.
-- **Recovery:** the owner calls `recover` with the expected generation, c and
-  recovery nonce, an authorization deadline and an
+- **Recovery:** the owner calls `recover` with the expected c and recovery
+  nonce, an authorization deadline and an
   optional ruleset for the new generation. For recovery, the Inbox keeps only
   the authorization nonce, with no recovery queue or stall timer; explicit
   invalidation and verifier-failure rollback advance it. The settled prefix

@@ -8,15 +8,15 @@
 
 ## ENC-A-1
 
-| Vector     | Setup                                                                                                                                | Expected                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| 1.a accept | envelope begins `0x06` followed by one RLP list; payload begins `0x06` followed by one zlib stream                                   | prefix is the stated one                           |
-| 1.b accept | every domain tag used in a hash preimage is a V1 tag (for example `ETNA_COMET_DOMAIN_V1`, `ETNA_LAND_CUTS_V1`, `TAIKO_ETNA_LAND_V1`) | consistent with "every versioned domain tag is V1" |
-| 1.c accept | the deployment exposes `APP_VERSION` 1 (CometBFT genesis, Info at height 0)                                                          | matches                                            |
-| 1.d reject | envelope begins `0x07`                                                                                                               | violates ENC-A-1                                   |
-| 1.e reject | payload begins `0x06` but the envelope begins `0x05`                                                                                 | violates ENC-A-1                                   |
-| 1.f reject | a hash preimage uses a V2 domain tag                                                                                                 | violates ENC-A-1                                   |
-| 1.g reject | the deployment reports `APP_VERSION` 2                                                                                               | violates ENC-A-1                                   |
+| Vector     | Setup                                                                                                                             | Expected                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1.a accept | envelope begins `0x06` followed by one RLP list; payload begins `0x06` followed by one zlib stream                                | prefix is the stated one                           |
+| 1.b accept | every domain tag used in a hash preimage is a V1 tag (for example `ETNA_COMET_DOMAIN_V1`, `ETNA_CONFIG_V1`, `TAIKO_ETNA_LAND_V1`) | consistent with "every versioned domain tag is V1" |
+| 1.c accept | the deployment exposes `APP_VERSION` 1 (CometBFT genesis, Info at height 0)                                                       | matches                                            |
+| 1.d reject | envelope begins `0x07`                                                                                                            | violates ENC-A-1                                   |
+| 1.e reject | payload begins `0x06` but the envelope begins `0x05`                                                                              | violates ENC-A-1                                   |
+| 1.f reject | a hash preimage uses a V2 domain tag                                                                                              | violates ENC-A-1                                   |
+| 1.g reject | the deployment reports `APP_VERSION` 2                                                                                            | violates ENC-A-1                                   |
 
 ## ENC-A-2
 
@@ -51,17 +51,17 @@ _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
 ## ENC-A-5
 
-| Vector     | Setup                                                                                                             | Expected                                                                    |
-| ---------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 5.a accept | `cutHash`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                          | matches                                                                     |
-| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `ETNA_LAND_CUTS_V1` plus 15 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                                 |
-| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                       | stated exceptions                                                           |
-| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                      | violates ENC-A-5                                                            |
-| 5.f reject | a domain tag is left-padded with zeros                                                                            | violates ENC-A-5 ("right-zero-padded")                                      |
-| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                 | violates ENC-A-5                                                            |
-| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                     | violates ENC-A-5                                                            |
-| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                    | violates ENC-A-5 ("never encoded as a dynamic string")                      |
-| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 33 bytes per key                                  | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
+| Vector     | Setup                                                                                                              | Expected                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| 5.a accept | `cutLeaf`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                           | matches                                                                     |
+| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `TAIKO_ETNA_LAND_V1` plus 14 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                                 |
+| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                        | stated exceptions                                                           |
+| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                       | violates ENC-A-5                                                            |
+| 5.f reject | a domain tag is left-padded with zeros                                                                             | violates ENC-A-5 ("right-zero-padded")                                      |
+| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                  | violates ENC-A-5                                                            |
+| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                      | violates ENC-A-5                                                            |
+| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                     | violates ENC-A-5 ("never encoded as a dynamic string")                      |
+| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 33 bytes per key                                   | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
 
 ## ENC-A-6
 
@@ -381,14 +381,13 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-30
 
-| Vector      | Setup                                                                                                                                                             | Expected                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| 30.a accept | preimage is `bytes32("ETNA_LAND_CUTS_V1")`, `uint256(generation)`, `uint256(p)`, `uint256(h)`, then `keccak256(abi.encodePacked(cut leaves))`: five 32-byte words | matches                            |
-| 30.b reject | the tag is `ETNA_LAND_CUTS_V2`                                                                                                                                    | violates ENC-A-30                  |
-| 30.c reject | generation, `p` or `h` is omitted or reordered                                                                                                                    | violates ENC-A-30                  |
-| 30.d reject | the leaf list is hashed with `abi.encode` rather than `abi.encodePacked`                                                                                          | violates ENC-A-30                  |
-| 30.e reject | generation, `p` or `h` is encoded in fewer than 32 bytes (for example packed as uint48)                                                                           | violates ENC-A-30 (`uint256(...)`) |
-| 30.f reject | the fifth word is the packed cut-leaf list itself, not its `keccak256`                                                                                            | violates ENC-A-30                  |
+| Vector      | Setup                                                                                                  | Expected          |
+| ----------- | ------------------------------------------------------------------------------------------------------ | ----------------- |
+| 30.a accept | the preimage is `abi.encodePacked(cutLeaf(p+1), .., cutLeaf(h-1))`, 32 bytes per leaf and nothing else | matches           |
+| 30.b reject | the preimage starts with a domain tag, for example `bytes32("ETNA_LAND_CUTS_V1")`                      | violates ENC-A-30 |
+| 30.c reject | generation, `p` or `h` is added to the preimage                                                        | violates ENC-A-30 |
+| 30.d reject | the leaf list is hashed with `abi.encode` rather than `abi.encodePacked`                               | violates ENC-A-30 |
+| 30.e reject | cutHash is the `keccak256` of a word that is itself the `keccak256` of the packed list                 | violates ENC-A-30 |
 
 ## ENC-A-31
 
@@ -403,12 +402,12 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-32
 
-| Vector      | Setup                                                              | Expected          |
-| ----------- | ------------------------------------------------------------------ | ----------------- |
-| 32.a accept | `h = p + 1`: the inner list is empty and hashed as `keccak256("")` | matches           |
-| 32.b reject | `h = p + 1` and the list holds one leaf                            | violates ENC-A-32 |
-| 32.c reject | `h = p + 1` and the empty list is hashed as `keccak256(0xc0)`      | violates ENC-A-32 |
-| 32.d reject | `h = p + 1` and the empty list is hashed as a zero `bytes32`       | violates ENC-A-32 |
+| Vector      | Setup                                                         | Expected          |
+| ----------- | ------------------------------------------------------------- | ----------------- |
+| 32.a accept | `h = p + 1`: the list is empty and hashed as `keccak256("")`  | matches           |
+| 32.b reject | `h = p + 1` and the list holds one leaf                       | violates ENC-A-32 |
+| 32.c reject | `h = p + 1` and the empty list is hashed as `keccak256(0xc0)` | violates ENC-A-32 |
+| 32.d reject | `h = p + 1` and the empty list is hashed as a zero `bytes32`  | violates ENC-A-32 |
 
 ## ENC-A-33
 
@@ -432,16 +431,17 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-35
 
-| Vector      | Setup                                                                                               | Expected                                |
-| ----------- | --------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 35.a accept | `keccak256(abi.encode(...))` with the 17 static ABI words of the definition, 544 bytes              | matches                                 |
-| 35.b reject | the preimage has 18 or 19 words, for example with a `parentValStateHash` or `lastValStateHash` word | violates ENC-A-35 (17 words, 544 bytes) |
-| 35.g reject | the preimage carries the staking contract's address after `inbox`, 18 words                         | violates ENC-A-35 (17 words, 544 bytes) |
-| 35.h reject | `configHash` precedes `parentCometHash`                                                             | violates ENC-A-35 (field order)         |
-| 35.c reject | `TAIKO_ETNA_LAND_V1` is replaced by a V2 tag                                                        | violates ENC-A-35 (and ENC-A-1)         |
-| 35.d reject | `blobHashes` are hashed with `abi.encode` instead of `abi.encodePacked`                             | violates ENC-A-35                       |
-| 35.e reject | `l2ChainId` precedes `l1ChainId`                                                                    | violates ENC-A-35 (field order)         |
-| 35.f reject | `lastStateRoot` precedes `lastCometHash`                                                            | violates ENC-A-35 (field order)         |
+| Vector      | Setup                                                                                                              | Expected                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| 35.a accept | `keccak256(abi.encode(...))` with the 15 static ABI words of the definition, 480 bytes                             | matches                                 |
+| 35.b reject | the preimage has 16 or 17 words, for example with a `parentValStateHash` or `lastValStateHash` word                | violates ENC-A-35 (15 words, 480 bytes) |
+| 35.g reject | the preimage carries the staking contract's address after `inbox`, 16 words                                        | violates ENC-A-35 (15 words, 480 bytes) |
+| 35.h reject | `configHash` precedes `parentCometHash`                                                                            | violates ENC-A-35 (field order)         |
+| 35.c reject | `TAIKO_ETNA_LAND_V1` is replaced by a V2 tag                                                                       | violates ENC-A-35 (and ENC-A-1)         |
+| 35.d reject | `blobHashes` are hashed with `abi.encode` instead of `abi.encodePacked`                                            | violates ENC-A-35                       |
+| 35.e reject | `inbox` precedes `l1ChainId`                                                                                       | violates ENC-A-35 (field order)         |
+| 35.f reject | `lastStateRoot` precedes `lastCometHash`                                                                           | violates ENC-A-35 (field order)         |
+| 35.i reject | the preimage also carries `l2ChainId` after `l1ChainId`, or `l1ReferenceBlockNumber` before `l1ReferenceBlockHash` | violates ENC-A-35 (15 words, 480 bytes) |
 
 ## ENC-A-36
 
@@ -607,12 +607,13 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-52
 
-| Vector      | Setup                                                                                                                 | Expected                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 52.a accept | `invalidateRecoveryNonce` called by the Inbox owner                                                                   | conforms                                                                                  |
-| 52.b reject | `invalidateRecoveryNonce` called by the staking contract's owner or the DAO, when that address is not the Inbox owner | violates ENC-A-52 (Inbox owner only)                                                      |
-| 52.c accept | the Inbox owner calls `invalidateRecoveryNonce(n)` while the nonce is n                                               | the Inbox emits `RecoveryNonceInvalidated(n, n + 1)`, both values `uint256` (RECOV-8.3-9) |
-| 52.d reject | the staking contract emits `RecoveryNonceInvalidated`                                                                 | violates ENC-A-52 (an Inbox event)                                                        |
+| Vector      | Setup                                                                                                                 | Expected                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 52.a accept | `invalidateRecoveryNonce` called by the Inbox owner                                                                   | conforms                                                                 |
+| 52.b reject | `invalidateRecoveryNonce` called by the staking contract's owner or the DAO, when that address is not the Inbox owner | violates ENC-A-52 (Inbox owner only)                                     |
+| 52.c accept | the Inbox owner calls `invalidateRecoveryNonce(n)` while the nonce is n                                               | the Inbox emits `RecoveryNonceInvalidated(n)`, a `uint256` (RECOV-8.3-9) |
+| 52.d reject | the staking contract emits `RecoveryNonceInvalidated`                                                                 | violates ENC-A-52 (an Inbox event)                                       |
+| 52.e reject | `RecoveryNonceInvalidated` also carries the new nonce n + 1                                                           | violates ENC-A-52 (the event has the one field `oldNonce`)               |
 
 ## ENC-A-53
 
