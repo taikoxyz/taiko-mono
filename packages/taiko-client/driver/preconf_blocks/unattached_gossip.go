@@ -55,14 +55,6 @@ func (u *unattachedGossip) record(payload *eth.ExecutionPayload, receivedAt time
 	}
 }
 
-// remove forgets the block with the given hash.
-func (u *unattachedGossip) remove(hash common.Hash) {
-	u.lock.Lock()
-	defer u.lock.Unlock()
-
-	delete(u.records, hash)
-}
-
 // highest returns the highest ID among blocks received after since with a timestamp above minTimestamp, or
 // zero if there are none.
 func (u *unattachedGossip) highest(since time.Time, minTimestamp uint64) uint64 {

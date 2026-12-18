@@ -1674,7 +1674,8 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
 
 	// Drop a cached envelope whose payload does not build its block hash, so later imports from
-	// the cache do not pick it again.
+	// the cache do not pick it again. Keep the gossip record of that hash: a response signs only the
+	// hash, so its payload failing proves nothing about the gossip.
 	var mismatch *preconf.BlockHashMismatchError
 	if errors.As(err, &mismatch) {
 		log.Warn(
@@ -1684,7 +1685,6 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 			"builtHash", mismatch.Actual.Hex(),
 		)
 		s.envelopesCache.remove(mismatch.BlockID, mismatch.Expected)
-		s.unattachedGossip.remove(mismatch.Expected)
 	}
 
 	return headers, err

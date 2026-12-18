@@ -131,15 +131,6 @@ func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
 	require.Equal(t, uint64(12), known(121))
 	require.Equal(t, uint64(10), known(230))
 
-	server.chainSyncer = &stubPreconfBlockChainSyncer{err: &preconf.BlockHashMismatchError{
-		BlockID:  12,
-		Expected: block12.ExecutionPayload.BlockHash,
-	}}
-	envelopes := []*preconf.Envelope{envelopeFromMessage(block12)}
-	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), envelopes, true)
-	require.Error(t, err)
-	require.Equal(t, uint64(10), known(121))
-
 	server.highestUnsafeL2PayloadBlockID.Store(19)
 	require.Equal(t, uint64(19), known(300))
 
