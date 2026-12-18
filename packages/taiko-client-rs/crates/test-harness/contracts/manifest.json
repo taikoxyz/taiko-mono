@@ -1,0 +1,36 @@
+{
+  "artifact": {
+    "path": "crates/test-harness/contracts/InboxSetter.json",
+    "sha256": "fd34dbfc9a356a263b7b1297393d084256577b3d7554210bb09793f555e16a7a"
+  },
+  "compiler": {
+    "version": "0.8.30+commit.73712a01"
+  },
+  "foundryVersion": [
+    "forge Version: 1.7.1",
+    "Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8",
+    "Build Timestamp: 2026-05-08T07:50:55.527285345Z (1778226655)",
+    "Build Profile: dist"
+  ],
+  "generator": "script/gen_test_harness_artifacts.sh",
+  "settings": {
+    "compilationTarget": {
+      "contracts/InboxSetter.sol": "InboxSetter"
+    },
+    "evmVersion": "osaka",
+    "libraries": {},
+    "metadata": {
+      "bytecodeHash": "ipfs"
+    },
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "remappings": []
+  },
+  "source": {
+    "keccak256": "0x02980ce5de3d2af858c2be9aae5d43d2b822b4d5f56dd93914723c63895c6abd",
+    "path": "crates/test-harness/contracts/InboxSetter.sol",
+    "sha256": "497ebde8c67befc4b82a3ac94abf02da9169c16bf92dfe15c4cf8d3fd2eb8fac"
+  }
+}

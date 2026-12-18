@@ -66,6 +66,7 @@ async fn finality_fixture() -> CanonicalRefreshFixture {
         min_base_fee_to_clamp: 0,
         chain_id: 0,
         initial_proposal_id: U256::ZERO,
+        replay_parent: None,
     };
     let meta = BundleMeta {
         proposal_id: 11,

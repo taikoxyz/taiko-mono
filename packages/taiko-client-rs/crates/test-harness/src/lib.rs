@@ -1,32 +1,51 @@
-//! Shared test utilities for Taiko workspace integration tests.
+//! Docker devnet harness for the Etna PoS `abci` app.
 //!
-//! This crate provides common utilities used across multiple test crates:
+//! [`Devnet::start`] boots one throw-away devnet per test: an anvil L1 with a planted Inbox whose
+//! `minTotalStake` is 2^256 − 1 ([`Planter`]), and per validator one alethia-reth EL and one
+//! CometBFT node (docker containers on a private network) plus one in-process `abci` app on its
+//! own OS thread and tokio runtime, so a test can stop and restart it ([`Devnet::app_stop`],
+//! [`Devnet::app_start`], [`Devnet::node_stop`]). A background fake lander advances only
+//! `lastCheckpoint`. Scenarios stake through [`Staking`].
 //!
-//! ## Core Utilities
-//! - [`ShastaEnv`]: Test environment with L1/L2 providers and contract addresses.
-//! - [`BeaconStubServer`]: A stub beacon server for tests.
+//! [`Devnet::stop`] and dropping a [`Devnet`] remove the containers, the network and the
+//! temporary directories. A drop without a successful stop first prints each app's halt reason
+//! and the tail of every container's log, as does a failed [`Devnet::wait_for_height`].
 
-use std::sync::OnceLock;
+mod anvil;
+mod app;
+mod boot;
+mod cleanup;
+mod cometbft;
+mod consensus;
+mod devnet;
+mod docker;
+pub mod genesis;
+mod keys;
+mod l1;
+mod l2;
+mod lander;
+mod planter;
+mod signer;
+mod staking;
+mod wait;
 
-use tracing_subscriber::EnvFilter;
-
-mod beacon_stub;
-mod helper;
-pub mod shasta;
-
-pub use beacon_stub::BeaconStubServer;
-pub use helper::mine_l1_block;
-pub use shasta::{env::ShastaEnv, helpers::verify_anchor_block};
-
-/// Initialise tracing for tests using a single global subscriber.
-///
-/// The `default_filter` is used when the `RUST_LOG` environment variable is not set.
-pub(crate) fn init_tracing(default_filter: &str) {
-    static INIT: OnceLock<()> = OnceLock::new();
-
-    INIT.get_or_init(|| {
-        let env_filter =
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
-        let _ = tracing_subscriber::fmt().with_env_filter(env_filter).try_init();
-    });
-}
+pub use anvil::StandaloneAnvil;
+pub use cometbft::{CmtClient, CmtStatus, CmtValidator};
+pub use consensus::ContractConsensus;
+pub use devnet::{Devnet, DevnetSpec, init_tracing};
+pub use genesis::{EtnaGenesis, StandaloneReth};
+pub use keys::{NodeKey, ValidatorKey, full_node_key, node_keys, validator_keys};
+pub use l1::{anvil_request, block_number, finalized_number, mine_l1_blocks, set_interval_mining};
+pub use l2::{
+    DEV_KEY, anchor_of, dev_signer, extra_data_of, first_anchored_at, send_transfer, sign_transfer,
+};
+pub use planter::{InboxValues, NextBlock, Planter};
+pub use signer::{
+    init_signer_domains_log, init_signer_state, signer_binary, signer_domains_log, signer_hrs,
+    supervisor_command, test_comet_manifest,
+};
+pub use staking::{
+    Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, next_full_store,
+    registration_preimage, staker,
+};
+pub use wait::{Fatal, wait_until};

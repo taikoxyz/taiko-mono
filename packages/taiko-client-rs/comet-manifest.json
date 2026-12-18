@@ -1,0 +1,59 @@
+{
+  "schema": 2,
+  "engine": "cometbft",
+  "release": "v0.40.1",
+  "source_commit": "22a34944f1b94d090d8a485433716cea8029a596",
+  "platforms": {
+    "linux/amd64": {
+      "artifact": {
+        "image": "docker.io/cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5",
+        "platform_manifest": "sha256:58bdcbd31707e85ed61719da3954a5bff7c5344e489a20ca27f79b738baae435",
+        "layer": "sha256:f816df26a63143d63d43a58b0f03dd2eab322d497b64011fad9151eae2962b3c",
+        "path": "/usr/bin/cometbft",
+        "provenance": "https://github.com/cometbft/cometbft/actions/runs/47533412979"
+      },
+      "sha256": "a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81",
+      "size": 40739000,
+      "build": {
+        "recipe": "DOCKER/Dockerfile at the source commit: TARGETPLATFORM=$TARGETPLATFORM make build-linux",
+        "builder_image": "golang:1.25-alpine3.22@sha256:65b4400aee0927412e9ed791a11893273a49d55df24841f7599660fb80dae464",
+        "go": "go1.25.11",
+        "flags": "-mod=readonly -tags=cometbft -trimpath -ldflags '-X github.com/cometbft/cometbft/version.TMGitCommitHash=22a3494 -s -w'",
+        "build_info": {
+          "-buildmode": "exe",
+          "-compiler": "gc",
+          "-tags": "cometbft",
+          "-trimpath": "true",
+          "CGO_ENABLED": "0",
+          "GOARCH": "amd64",
+          "GOOS": "linux",
+          "GOAMD64": "v1",
+          "vcs": "git",
+          "vcs.revision": "22a34944f1b94d090d8a485433716cea8029a596",
+          "vcs.time": "2026-12-03T06:23:32Z",
+          "vcs.modified": "true"
+        },
+        "version": "0.39.0+22a3494"
+      }
+    }
+  },
+  "unsupported_platforms": {
+    "linux/arm64": "upstream published no arm64 executable for v0.40.1: the GitHub release has no assets (its release job failed the version check, since the source reports 0.39.0), and the linux/arm64 image sha256:39473d64619478effa1674a21a2f60a998dc91c84b58449bb619861aa30aaf0c holds the same x86-64 executable as linux/amd64, sha256 a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81, because DOCKER/Dockerfile passes an undeclared TARGETPLATFORM to make build-linux"
+  },
+  "configuration": {
+    "priv_validator_laddr": "unix://<comet-home>/run/signer-<16 hex>.sock or noise://<signer-peer-id>@<ip>:<port>",
+    "blocksync.adaptive_sync": false,
+    "consensus.double_sign_check_height": 0,
+    "consensus.block_time_tolerance": "1m0s",
+    "consensus.timeout_commit": { "min": "4s" },
+    "p2p.pex": false,
+    "p2p.seeds": "",
+    "p2p.seed_mode": false,
+    "p2p.libp2p.enabled": false,
+    "rpc.unsafe": false,
+    "p2p.max_num_inbound_peers": 0,
+    "p2p.unconditional_peer_ids": "exactly the listed inbound peer IDs (ETNA_P2P_INBOUND_PEER_IDS)",
+    "db_backend": ["goleveldb", "pebbledb"],
+    "pending_evidence_store": "<db_dir>/evidence.db, deleted with Comet stopped before every start"
+  }
+}
