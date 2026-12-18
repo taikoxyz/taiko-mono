@@ -119,15 +119,13 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).forfeitBps(), 10_000, "the whole stake");
     }
 
-    function test_constructor_RevertWhen_WithdrawalDelayOutOfRange() external {
+    function test_constructor_RevertWhen_WithdrawalDelayZero() external {
         IEtnaStaking.Config memory cfg = _config();
         cfg.withdrawalDelay = 0;
         _assertInvalidConfig(cfg, "zero");
-        cfg.withdrawalDelay = 2 ** 48;
-        _assertInvalidConfig(cfg, "2^48");
 
-        cfg.withdrawalDelay = 2 ** 48 - 1;
-        assertEq(new EtnaStaking(cfg).withdrawalDelay(), 2 ** 48 - 1, "2^48 - 1");
+        cfg.withdrawalDelay = 1;
+        assertEq(new EtnaStaking(cfg).withdrawalDelay(), 1, "one block");
     }
 
     function test_constructor_RevertWhen_AddressOrL1ChainIdZero() external {
@@ -154,14 +152,6 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
         assertEq(new EtnaStaking(cfg).registrar(), address(0), "zero");
         cfg.registrar = Alice;
         assertEq(new EtnaStaking(cfg).registrar(), Alice, "nonzero");
-    }
-
-    /// @dev A token refusing transfers to itself would make every slash and penalty revert.
-    function test_constructor_RevertWhen_SlashSinkIsToken() external {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.slashSink = cfg.token;
-        vm.expectRevert(IEtnaStaking.SlashSinkIsToken.selector);
-        new EtnaStaking(cfg);
     }
 
     // ---------------------------------------------------------------

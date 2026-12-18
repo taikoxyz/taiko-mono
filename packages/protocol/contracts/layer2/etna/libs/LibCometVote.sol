@@ -92,7 +92,7 @@ library LibCometVote {
 
     /// @dev The CometBFT `VoteSignBytes` of a vote: the uvarint-length-prefixed protobuf
     /// `CanonicalVote`. A present all-zero hash is distinct from an empty one.
-    /// @param _vote The vote; its generation and signature are not encoded.
+    /// @param _vote The vote; its signature is not encoded.
     /// @param _chainId The chain id the vote is signed under, as returned by `chainId`.
     /// @return The sign bytes.
     function signBytes(

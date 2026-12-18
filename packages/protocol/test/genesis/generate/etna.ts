@@ -16,7 +16,6 @@ const MAX_SEATS = 128;
 const MIN_VP_UNIT = 867_361_738;
 const BPS = 10_000;
 const MAX_MISS_LIMIT = 65_535;
-const DELAY_BOUND = BigNumber.from(2).pow(48);
 const MAX_UNSETTLED_LIMIT = 262_144;
 const PUBLIC_CHAIN_IDS = [167000, 167009, 167013];
 
@@ -101,11 +100,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
             `contractAddresses.${name}`,
         );
     }
-    if (params.slashSink === params.addresses.BridgedTaikoToken) {
-        throw new Error(
-            "genesis config: etna.slashSink must not be the staking token, the BridgedTaikoToken proxy",
-        );
-    }
     if (!Number.isInteger(config.l1ChainId) || config.l1ChainId <= 0) {
         throw new Error(
             "genesis config: l1ChainId must be a positive integer on an Etna network",
@@ -153,7 +147,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
     inRange(params.missSlashBps, "etna.missSlashBps", 1, BPS);
     inRange(params.slashBountyBps, "etna.slashBountyBps", 0, BPS - 1);
     inRange(params.forfeitBps, "etna.forfeitBps", 1, BPS);
-    inRange(withdrawalDelay, "etna.withdrawalDelay", 1, DELAY_BOUND.sub(1));
     inRange(unsettledLimit, "etna.unsettledLimit", 1, MAX_UNSETTLED_LIMIT);
     if (evidenceWindowBlocks.isZero()) {
         throw new Error(

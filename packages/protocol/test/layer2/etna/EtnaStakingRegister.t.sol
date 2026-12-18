@@ -59,7 +59,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertEq(bond.ckX, x, "x");
         assertEq(bond.effStake, amount, "effStake");
         assertEq(bond.exitHeight, 2 ** 48 - 1, "no exit set");
-        assertFalse(bond.withdrawn, "not withdrawn");
         assertEq(token.balanceOf(address(staking)), amount, "stake held");
         assertEq(token.balanceOf(Bob), 0, "stake pulled");
         assertEq(_bondCount(), 1, "bond count");
@@ -356,12 +355,11 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _assertBondForKey(EtnaTestKeys.ckAddr(_K5), false, 0, "unused key");
         assertEq(_keySeatWord(EtnaTestKeys.ckAddr(_K5)), bytes32(0), "unused key's seat word");
         assertEq(staking.missCount(200), 0, "miss count above 128");
-        assertFalse(staking.forfeited(9), "unissued bond's forfeiture flag");
+        assertFalse(_forfeited(9), "unissued bond's forfeiture flag");
 
         IEtnaStaking.Bond memory bond = staking.bondAt(9);
         assertEq(bond.owner, address(0), "unissued owner");
         assertEq(bond.ckPrefix, 0, "unissued prefix");
-        assertFalse(bond.withdrawn, "unissued withdrawn");
         assertFalse(bond.holdsSeat, "unissued holdsSeat");
         assertEq(bond.seat, 0, "unissued seat");
         assertEq(bond.exitHeight, 0, "unissued exit");
@@ -390,16 +388,16 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     }
 
     /// @dev Default storage at an unissued id would satisfy `withdraw` past the delay; every call
-    /// must still revert `UnknownBond` before writing.
+    /// must still revert before writing.
     function test_unissuedIds_RevertWithoutWritesThenRegisterFresh() external {
         vm.roll(WITHDRAWAL_DELAY + 1);
-        _assertUnknownBondWithoutWrites(0, "id 0 of an empty contract");
+        _assertUnissuedRevertsWithoutWrites(0, "id 0 of an empty contract");
 
         _register(_K1, Bob, MIN_STAKE);
         _register(_K2, Bob, MIN_STAKE);
         uint256 next = _bondCount();
-        _assertUnknownBondWithoutWrites(next, "the next id");
-        _assertUnknownBondWithoutWrites(2 ** 200, "2^200");
+        _assertUnissuedRevertsWithoutWrites(next, "the next id");
+        _assertUnissuedRevertsWithoutWrites(2 ** 200, "2^200");
 
         uint256 amount = MIN_STAKE + 7;
         uint256 bondId = _register(_K3, Carol, amount);
@@ -408,7 +406,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertEq(bond.owner, Carol, "owner");
         assertEq(bond.effStake, amount, "effStake");
         assertEq(bond.exitHeight, NO_EXIT, "no exit set");
-        assertFalse(bond.withdrawn, "not withdrawn");
         _assertSeatOfBond(bondId, true, 2, "seated");
 
         vm.expectRevert(IEtnaStaking.ExitNotSet.selector);
@@ -499,42 +496,42 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     }
 
     /// @dev Default storage names the zero address as an unissued bond's owner.
-    function _assertUnknownBondWithoutWrites(
+    function _assertUnissuedRevertsWithoutWrites(
         uint256 _bondId,
         string memory _label
     )
         private
     {
-        _assertUnknownWithoutWrites(
-            address(0),
-            abi.encodeCall(staking.topUp, (_bondId, 1)),
-            string.concat(_label, ": topUp")
+        bytes4 notOwner = IEtnaStaking.NotBondOwner.selector;
+        _assertRevertsWithoutWrites(
+            abi.encodeCall(staking.topUp, (_bondId, 1)), notOwner, string.concat(_label, ": topUp")
         );
-        _assertUnknownWithoutWrites(
-            address(0),
+        _assertRevertsWithoutWrites(
             abi.encodeCall(staking.requestExit, (_bondId)),
+            notOwner,
             string.concat(_label, ": requestExit")
         );
-        _assertUnknownWithoutWrites(
-            Alice,
+        _assertRevertsWithoutWrites(
             abi.encodeCall(staking.withdraw, (_bondId, Alice)),
+            IEtnaStaking.UnknownBond.selector,
             string.concat(_label, ": withdraw")
         );
     }
 
-    function _assertUnknownWithoutWrites(
-        address _caller,
+    /// @dev Alice calls.
+    function _assertRevertsWithoutWrites(
         bytes memory _call,
+        bytes4 _error,
         string memory _label
     )
         private
     {
         vm.record();
-        vm.prank(_caller);
+        vm.prank(Alice);
         (bool ok, bytes memory err) = address(staking).call(_call);
         (, bytes32[] memory writes) = vm.accesses(address(staking));
         assertFalse(ok, _label);
-        assertEq(err, abi.encodeWithSelector(IEtnaStaking.UnknownBond.selector), _label);
+        assertEq(err, abi.encodeWithSelector(_error), _label);
         assertEq(writes.length, 0, string.concat(_label, ": no storage write"));
     }
 

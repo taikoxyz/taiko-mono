@@ -74,7 +74,6 @@ contract LibCometVoteTest is CommonTest {
         v_.partsHash = abi.encodePacked(keccak256("parts"));
         v_.timestampSeconds = 1_700_000_000;
         v_.timestampNanos = 123;
-        v_.generation = 1;
         v_.signature = new bytes(65);
     }
 

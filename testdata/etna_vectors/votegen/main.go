@@ -29,7 +29,6 @@ type vote struct {
 	TimestampSeconds string `json:"timestampSeconds"`
 	TimestampSecU64  string `json:"timestampSecondsU64"`
 	TimestampNanos   string `json:"timestampNanos"`
-	Generation       string `json:"generation"`
 }
 
 type input struct {

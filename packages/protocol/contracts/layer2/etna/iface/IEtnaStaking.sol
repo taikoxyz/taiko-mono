@@ -29,11 +29,11 @@ interface IEtnaStaking {
         uint256 missSlashBps;
         /// @notice In [`missLimit`, 65,535].
         uint256 missReleaseLimit;
-        /// @notice In L2 blocks, in [1, 2^48).
+        /// @notice In L2 blocks, at least 1.
         uint256 withdrawalDelay;
         /// @notice Below 10,000; zero allowed.
         uint256 slashBountyBps;
-        /// @notice Nonzero and not `token`.
+        /// @notice Nonzero.
         address slashSink;
         /// @notice In [1, 10,000].
         uint256 forfeitBps;
@@ -60,8 +60,6 @@ interface IEtnaStaking {
         uint64 timestampSeconds;
         /// @notice A signed int32 as its two's-complement pattern; every value is accepted.
         uint32 timestampNanos;
-        /// @notice The recovery generation of the chain id the vote is signed under.
-        uint48 generation;
         /// @notice 65 bytes R ‖ S ‖ V, with V in {0, 1} and S at most n / 2.
         bytes signature;
     }
@@ -81,7 +79,6 @@ interface IEtnaStaking {
         /// @notice Zero once withdrawn.
         address owner;
         uint8 ckPrefix;
-        bool withdrawn;
         bool holdsSeat;
         /// @notice Meaningful only while `holdsSeat` is set.
         uint8 seat;
@@ -213,13 +210,14 @@ interface IEtnaStaking {
     /// @param _to The recipient of the stake; unused when nothing is paid.
     function withdraw(uint256 _bondId, address _to) external;
 
-    /// @notice Slashes a bond's whole stake for a same-round double sign.
-    /// @dev Callable by anyone, including the owner or signer, who receives the same bounty.
-    /// @param _bondId The bond id.
+    /// @notice Slashes the whole stake of the signer's bond for a same-round double sign.
+    /// @dev Callable by anyone, including the owner or signer, who receives the same bounty. The
+    /// bond is the one the signer's key registered.
+    /// @param _generation The recovery generation of the chain id both votes are signed under.
     /// @param _voteA One vote.
     /// @param _voteB The conflicting vote.
     function slashDoubleSign(
-        uint256 _bondId,
+        uint48 _generation,
         Vote calldata _voteA,
         Vote calldata _voteB
     )
@@ -264,12 +262,6 @@ interface IEtnaStaking {
     /// @return bondId_ The bond id; 0 for an unused key.
     function bondForKey(address _ckAddr) external view returns (bool registered_, uint256 bondId_);
 
-    /// @notice Returns the seat a bond holds.
-    /// @param _bondId The bond id.
-    /// @return holdsSeat_ Whether the bond holds a seat.
-    /// @return seat_ The seat; 0 if none.
-    function seatOfBond(uint256 _bondId) external view returns (bool holdsSeat_, uint8 seat_);
-
     /// @notice Returns the bond holding a seat.
     /// @param _seat The seat.
     /// @return occupied_ Whether a bond holds the seat.
@@ -294,11 +286,6 @@ interface IEtnaStaking {
     /// @param _bondId The bond id.
     /// @return The bond; all zero for an id never issued.
     function bondAt(uint256 _bondId) external view returns (Bond memory);
-
-    /// @notice Returns a bond id's lifetime forfeiture flag.
-    /// @param _bondId The bond id.
-    /// @return Whether forfeiture already executed for this bond.
-    function forfeited(uint256 _bondId) external view returns (bool);
 
     /// @notice Returns a seat's count of consecutive missed signatures.
     /// @param _seat The seat.
@@ -373,20 +360,17 @@ interface IEtnaStaking {
     // ---------------------------------------------------------------
 
     error InvalidConfig();
-    error SlashSinkIsToken();
     error StakeTooLow();
     error KeyAlreadyUsed();
     error KeyNotAllowed();
     error NoEmptySeat();
     error UnknownBond();
     error NotBondOwner();
-    error BondWithdrawn();
     error ExitAlreadySet();
     error ExitNotSet();
     error InvalidExitHeight();
     error WithdrawalNotReady();
     error ZeroAmount();
-    error InvalidRecipient();
     error InvalidVote();
     error NotDoubleSign();
     error FutureGeneration();

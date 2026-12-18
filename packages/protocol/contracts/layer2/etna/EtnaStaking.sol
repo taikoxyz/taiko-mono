@@ -88,8 +88,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     uint256 private constant _BPS = 10_000;
 
-    uint256 private constant _DELAY_BOUND = 2 ** 48;
-
     bytes32 private constant _DOMAIN_TYPEHASH = keccak256(
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
     );
@@ -155,7 +153,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
                 && _config.slashSink != address(0) && _config.l1ChainId != 0,
             InvalidConfig()
         );
-        require(_config.slashSink != _config.token, SlashSinkIsToken());
         require(_config.nMax != 0 && _config.nMax <= MAX_SEATS, InvalidConfig());
         require(_config.vpUnit >= _MIN_VP_UNIT, InvalidConfig());
         require(
@@ -166,9 +163,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         require(_config.missSlashBps != 0 && _config.missSlashBps <= _BPS, InvalidConfig());
         require(_config.slashBountyBps < _BPS, InvalidConfig());
         require(_config.forfeitBps != 0 && _config.forfeitBps <= _BPS, InvalidConfig());
-        require(
-            _config.withdrawalDelay != 0 && _config.withdrawalDelay < _DELAY_BOUND, InvalidConfig()
-        );
+        require(_config.withdrawalDelay != 0, InvalidConfig());
 
         token = _config.token;
         l1ChainId = _config.l1ChainId;
@@ -251,18 +246,16 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function withdraw(uint256 _bondId, address _to) external nonReentrant {
-        Bond storage bond = _unwithdrawnBond(_stakingStorage(), _bondId);
+        Bond storage bond = _stakingStorage().bonds[_bondId];
+        address bondOwner = bond.owner;
+        require(bondOwner != address(0), UnknownBond());
         uint256 exitHeight = bond.exitHeight;
         require(exitHeight != NO_EXIT, ExitNotSet());
         require(block.number >= exitHeight + withdrawalDelay, WithdrawalNotReady());
         uint256 amount = bond.effStake;
-        if (amount != 0) {
-            require(bond.owner == msg.sender, NotBondOwner());
-            require(_to != address(0), InvalidRecipient());
-        }
+        if (amount != 0) require(bondOwner == msg.sender, NotBondOwner());
 
         bond.owner = address(0);
-        bond.withdrawn = true;
         bond.effStake = 0;
         if (amount == 0) {
             emit Withdrawn(_bondId, address(0), 0);
@@ -274,7 +267,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function slashDoubleSign(
-        uint256 _bondId,
+        uint48 _generation,
         Vote calldata _voteA,
         Vote calldata _voteB
     )
@@ -287,31 +280,24 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         LibCometVote.checkRanges(b);
         require(
             a.voteType == b.voteType && a.height == b.height && a.round == b.round
-                && a.generation == b.generation && !LibCometVote.sameBlockId(a, b),
+                && !LibCometVote.sameBlockId(a, b),
             NotDoubleSign()
         );
         StakingStorage storage $ = _stakingStorage();
-        require(a.generation <= $.lastGeneration, FutureGeneration());
-        Bond storage bond = _unwithdrawnBond($, _bondId);
+        require(_generation <= $.lastGeneration, FutureGeneration());
+
+        (address signer, uint256 bondId) = _doubleSigner($, a, b, _generation);
+        Bond storage bond = $.bonds[bondId];
         uint256 slashed = bond.effStake;
         require(slashed != 0, NothingToSlash());
-
-        bytes memory cometChainId = LibCometVote.chainId(
-            LibCometVote.chainDomain(l1ChainId, block.chainid, inbox, a.generation)
-        );
-        address signer = _voteSigner(a, cometChainId);
-        require(
-            _voteSigner(b, cometChainId) == signer && $.keyBond[signer] == _bondId + 1,
-            LibEtnaKeys.InvalidSignature()
-        );
 
         bond.effStake = 0;
         _forceExit(bond);
         uint256 bounty = Math.mulDiv(slashed, slashBountyBps, _BPS);
         emit DoubleSignSlashed(
-            _bondId, msg.sender, slashed, a.generation, a.height, a.round, a.voteType
+            bondId, msg.sender, slashed, _generation, a.height, a.round, a.voteType
         );
-        if (bond.holdsSeat) emit SeatReleased(_bondId, _releaseSeat($, bond, signer));
+        if (bond.holdsSeat) emit SeatReleased(bondId, _releaseSeat($, bond, signer));
 
         if (bounty != 0) IERC20(token).safeTransfer(msg.sender, bounty);
         IERC20(token).safeTransfer(slashSink, slashed - bounty);
@@ -328,7 +314,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         nonReentrant
     {
         StakingStorage storage $ = _stakingStorage();
-        Bond storage bond = _unwithdrawnBond($, _bondId);
+        Bond storage bond = $.bonds[_bondId];
         require(!$.forfeited[_bondId], AlreadyForfeited());
         require(block.timestamp <= _validUntil, AuthorizationExpired());
         uint256 balance = bond.effStake;
@@ -380,12 +366,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    function seatOfBond(uint256 _bondId) external view returns (bool holdsSeat_, uint8 seat_) {
-        Bond storage bond = _stakingStorage().bonds[_bondId];
-        if (bond.holdsSeat) return (true, bond.seat);
-    }
-
-    /// @inheritdoc IEtnaStaking
     function bondInSeat(uint8 _seat) external view returns (bool occupied_, uint256 bondId_) {
         if (_seat < nMax) return _lookup(_stakingStorage().seatBond[_seat]);
     }
@@ -416,11 +396,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function bondAt(uint256 _bondId) external view returns (Bond memory) {
         return _stakingStorage().bonds[_bondId];
-    }
-
-    /// @inheritdoc IEtnaStaking
-    function forfeited(uint256 _bondId) external view returns (bool) {
-        return _stakingStorage().forfeited[_bondId];
     }
 
     /// @inheritdoc IEtnaStaking
@@ -473,24 +448,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         }
     }
 
-    /// @dev Returns an issued bond that was not withdrawn.
-    /// @param $ The staking storage.
-    /// @param _bondId The bond id.
-    /// @return bond_ The bond.
-    function _unwithdrawnBond(
-        StakingStorage storage $,
-        uint256 _bondId
-    )
-        private
-        view
-        returns (Bond storage bond_)
-    {
-        require(_bondId < $.bondCount, UnknownBond());
-        bond_ = $.bonds[_bondId];
-        require(!bond_.withdrawn, BondWithdrawn());
-    }
-
-    /// @dev Returns an issued, unwithdrawn bond that the caller owns.
+    /// @dev Returns a bond the caller owns. An unissued or withdrawn bond has no owner.
     /// @param $ The staking storage.
     /// @param _bondId The bond id.
     /// @return bond_ The bond.
@@ -502,7 +460,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         view
         returns (Bond storage bond_)
     {
-        bond_ = _unwithdrawnBond($, _bondId);
+        bond_ = $.bonds[_bondId];
         require(bond_.owner == msg.sender, NotBondOwner());
     }
 
@@ -562,7 +520,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         $.cleanSeats &= ~(uint128(1) << seat_);
         $.seatBond[seat_] = _bondId + 1;
         $.keySeat[_ckAddr] = SeatRef({ holdsSeat: true, seat: seat_ });
-        $.missCounts[seat_] = 0;
         _bond.holdsSeat = true;
         _bond.seat = seat_;
     }
@@ -695,6 +652,36 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @param _bond The bond.
     function _forceExit(Bond storage _bond) private {
         if (block.number < _bond.exitHeight) _bond.exitHeight = uint48(block.number);
+    }
+
+    /// @dev Returns the key that signed both votes under generation `_generation`'s chain id and
+    /// the bond that key registered.
+    /// @param $ The staking storage.
+    /// @param _a One vote.
+    /// @param _b The other vote.
+    /// @param _generation The recovery generation of the chain id.
+    /// @return signer_ The key's address.
+    /// @return bondId_ The bond id.
+    function _doubleSigner(
+        StakingStorage storage $,
+        Vote memory _a,
+        Vote memory _b,
+        uint48 _generation
+    )
+        private
+        view
+        returns (address signer_, uint256 bondId_)
+    {
+        bytes memory cometChainId = LibCometVote.chainId(
+            LibCometVote.chainDomain(l1ChainId, block.chainid, inbox, _generation)
+        );
+        signer_ = _voteSigner(_a, cometChainId);
+        uint256 bondIdPlusOne = $.keyBond[signer_];
+        require(
+            _voteSigner(_b, cometChainId) == signer_ && bondIdPlusOne != 0,
+            LibEtnaKeys.InvalidSignature()
+        );
+        bondId_ = bondIdPlusOne - 1;
     }
 
     /// @dev Returns the address that signed a vote under `_cometChainId`.

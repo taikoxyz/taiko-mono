@@ -263,7 +263,7 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
     function _slash(uint256 _bondId) internal {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(_bondId + 1);
         vm.prank(Bob);
-        staking.slashDoubleSign(_bondId, a, b);
+        staking.slashDoubleSign(0, a, b);
     }
 
     function _forfeit(uint256 _bondId) internal {
@@ -514,9 +514,7 @@ contract EtnaStakingSlashGasTest is EtnaStakingOperationGasBase {
 
     function _measureSlash(uint256 _bondId, string memory _name) private {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(_bondId + 1);
-        _measure(
-            SLASH_GAS, _name, David, abi.encodeCall(IEtnaStaking.slashDoubleSign, (_bondId, a, b))
-        );
+        _measure(SLASH_GAS, _name, David, abi.encodeCall(IEtnaStaking.slashDoubleSign, (0, a, b)));
         assertEq(staking.bondAt(_bondId).effStake, 0, "all principal taken");
         assertEq(token.balanceOf(David), MIN_STAKE / 10, "the bounty");
     }
@@ -538,7 +536,7 @@ contract EtnaStakingSlashAfterSeatChangesGasTest is EtnaStakingOperationGasBase 
             SLASH_GAS,
             "slash_double_sign_after_seats_changed",
             David,
-            abi.encodeCall(IEtnaStaking.slashDoubleSign, (128, a, b))
+            abi.encodeCall(IEtnaStaking.slashDoubleSign, (0, a, b))
         );
         _assertBondInSeat(LAST_SEAT, false, 0, "seat 127 released");
     }
@@ -574,7 +572,7 @@ contract EtnaStakingForfeitGasTest is EtnaStakingOperationGasBase {
             STAKING_OWNER,
             abi.encodeCall(IEtnaStaking.forfeit, (_bondId, INCIDENT, block.timestamp))
         );
-        assertTrue(staking.forfeited(_bondId), "forfeited");
+        assertTrue(_forfeited(_bondId), "forfeited");
         assertEq(token.balanceOf(SLASH_SINK), MIN_STAKE / 10, "the penalty");
     }
 }

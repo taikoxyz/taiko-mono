@@ -62,7 +62,7 @@ def genesis_account(account, label):
     return result
 
 
-def normalized_alloc(alloc, label):
+def normalized_alloc(alloc):
     result = {}
     for key, account in alloc.items():
         normalized = address(key)
@@ -96,10 +96,10 @@ def check_inputs(base, alloc, config, l1_signal_service, l1_inbox, l1_taiko_toke
 def build(base, predeploys, predeploy_config, l1_signal_service, l1_inbox, l1_taiko_token):
     genesis = copy.deepcopy(base)
     genesis.pop("stateRoot", None)
-    alloc = normalized_alloc(genesis.get("alloc", {}), "alloc")
+    alloc = normalized_alloc(genesis.get("alloc", {}))
     alloc.update({
         key: genesis_account(account, "predeploy " + key)
-        for key, account in normalized_alloc(copy.deepcopy(predeploys), "predeploy").items()
+        for key, account in normalized_alloc(copy.deepcopy(predeploys)).items()
     })
     for target, deployed in ((ROOTS, ROOTS_RUNTIME), (HISTORY, HISTORY_RUNTIME)):
         alloc[target] = {"balance": "0x0", "nonce": "0x1", "code": deployed}

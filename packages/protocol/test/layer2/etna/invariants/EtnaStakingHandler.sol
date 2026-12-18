@@ -147,7 +147,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
         (bool full, uint8 seat) = _lowestEmptySeat();
         bool seats = !bond.holdsSeat && bond.effStake + amount >= minStake;
-        bytes4 expected = _expectUnwithdrawn(bond);
+        bytes4 expected = _expectOwned(bond);
         if (expected == 0 && bond.exitHeight != NO_EXIT) {
             expected = IEtnaStaking.ExitAlreadySet.selector;
         }
@@ -177,7 +177,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = _expectUnwithdrawn(bond);
+        bytes4 expected = _expectOwned(bond);
         if (expected == 0 && bond.exitHeight != NO_EXIT) {
             expected = IEtnaStaking.ExitAlreadySet.selector;
         }
@@ -202,7 +202,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         uint256 bondId = _bondSeed % _keyOfBond.length;
         address to = _others[_toSeed % _others.length];
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = _expectUnwithdrawn(bond);
+        bytes4 expected = bond.owner == address(0) ? IEtnaStaking.UnknownBond.selector : bytes4(0);
         if (expected == 0 && bond.exitHeight == NO_EXIT) {
             expected = IEtnaStaking.ExitNotSet.selector;
         }
@@ -218,7 +218,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             ghostWithdrawn += bond.effStake;
             ++withdrawals;
             IEtnaStaking.Bond memory after_ = staking.bondAt(bondId);
-            if (!after_.withdrawn || after_.effStake != 0 || after_.owner != address(0)) {
+            if (after_.effStake != 0 || after_.owner != address(0)) {
                 _violate("withdraw: bond not closed");
             }
         } catch (bytes memory reason) {
@@ -232,17 +232,17 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
         address reporter = _others[_voteSeed % _others.length];
+        uint48 generation = _lastGeneration();
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) =
-            _doubleSign(_keyOfBond[bondId], _voteSeed);
+            _doubleSign(_keyOfBond[bondId], _voteSeed, generation);
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = _expectUnwithdrawn(bond);
-        if (expected == 0 && bond.effStake == 0) expected = IEtnaStaking.NothingToSlash.selector;
+        bytes4 expected = bond.effStake == 0 ? IEtnaStaking.NothingToSlash.selector : bytes4(0);
         uint256 bounty = Math.mulDiv(bond.effStake, slashBountyBps, BPS);
         uint256 reporterBefore = token.balanceOf(reporter);
         uint256 sinkBefore = token.balanceOf(slashSink);
 
         vm.prank(reporter);
-        try staking.slashDoubleSign(bondId, a, b) {
+        try staking.slashDoubleSign(generation, a, b) {
             _checkAccepted("slashDoubleSign", expected);
             if (token.balanceOf(reporter) - reporterBefore != bounty) {
                 _violate("slashDoubleSign: wrong bounty");
@@ -269,10 +269,8 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = _expectUnwithdrawn(bond);
-        if (expected == 0 && ghostForfeited[bondId]) {
-            expected = IEtnaStaking.AlreadyForfeited.selector;
-        }
+        bytes4 expected =
+            ghostForfeited[bondId] ? IEtnaStaking.AlreadyForfeited.selector : bytes4(0);
         if (expected == 0 && bond.effStake == 0) {
             expected = IEtnaStaking.NothingToForfeit.selector;
         }
@@ -444,7 +442,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (_seed % 2 == 0) {
             for (uint256 bondId; bondId < _keyOfBond.length; ++bondId) {
                 IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-                if (!bond.withdrawn && bond.exitHeight == NO_EXIT && !bond.holdsSeat) {
+                if (bond.owner != address(0) && bond.exitHeight == NO_EXIT && !bond.holdsSeat) {
                     return bondId;
                 }
             }
@@ -452,32 +450,32 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return (_seed >> 1) % _keyOfBond.length;
     }
 
-    function _expectUnwithdrawn(IEtnaStaking.Bond memory _bond) internal pure returns (bytes4) {
-        return _bond.withdrawn ? IEtnaStaking.BondWithdrawn.selector : bytes4(0);
+    /// @dev The owner's call on a withdrawn bond, which has no owner, fails the owner check.
+    function _expectOwned(IEtnaStaking.Bond memory _bond) internal pure returns (bytes4) {
+        return _bond.owner == address(0) ? IEtnaStaking.NotBondOwner.selector : bytes4(0);
     }
 
     function _doubleSign(
         uint256 _pk,
-        uint256 _seed
+        uint256 _seed,
+        uint48 _generation
     )
         internal
         view
         returns (IEtnaStaking.Vote memory a_, IEtnaStaking.Vote memory b_)
     {
-        uint48 generation = _lastGeneration();
         bytes memory chainId = LibCometVote.chainId(
             LibCometVote.chainDomain(
-                staking.l1ChainId(), block.chainid, staking.inbox(), generation
+                staking.l1ChainId(), block.chainid, staking.inbox(), _generation
             )
         );
-        a_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "a", generation), chainId);
-        b_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "b", generation), chainId);
+        a_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "a"), chainId);
+        b_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "b"), chainId);
     }
 
     function _vote(
         uint256 _seed,
-        string memory _block,
-        uint48 _generation
+        string memory _block
     )
         internal
         pure
@@ -491,7 +489,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         v_.partsTotal = 1;
         v_.partsHash = abi.encodePacked(keccak256(abi.encode(blockHash)));
         v_.timestampSeconds = uint64(1_700_000_000 + (_seed >> 48) % 1_000_000);
-        v_.generation = _generation;
         v_.signature = new bytes(65);
     }
 
@@ -503,8 +500,8 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     )
         internal
     {
-        (bool holdsSeat, uint8 seat) = staking.seatOfBond(_bondId);
-        if (holdsSeat != _holdsSeat || seat != (_holdsSeat ? _seat : 0)) {
+        IEtnaStaking.Bond memory bond = staking.bondAt(_bondId);
+        if (bond.holdsSeat != _holdsSeat || (_holdsSeat && bond.seat != _seat)) {
             _violate(string.concat(_action, ": wrong seat"));
         }
         if (!_holdsSeat) return;
@@ -580,7 +577,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             uint48 exitHeight = staking.bondAt(bondId).exitHeight;
             if (exitHeight > seenExitHeight[bondId]) _violate("an exit height moved later");
             seenExitHeight[bondId] = exitHeight;
-            if (ghostForfeited[bondId] && !staking.forfeited(bondId)) {
+            if (ghostForfeited[bondId] && !_forfeited(bondId)) {
                 _violate("a forfeiture flag was cleared");
             }
         }
@@ -611,6 +608,13 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     /// T + 398.
     function _lastGeneration() internal view returns (uint48) {
         return uint48(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))) >> 128);
+    }
+
+    /// @dev Bond `_bondId`'s lifetime forfeiture flag, at keccak256(abi.encode(id, T + 399)).
+    function _forfeited(uint256 _bondId) internal view returns (bool) {
+        return
+            vm.load(address(staking), keccak256(abi.encode(_bondId, uint256(T) + 399)))
+                != bytes32(0);
     }
 
     function _rand(uint256 _seed, uint256 _index) internal pure returns (uint256) {

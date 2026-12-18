@@ -388,7 +388,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             Vm.Log[] memory logs = vm.getRecordedLogs();
             assertEq(token.balanceOf(SLASH_SINK), penalty, "to slashSink");
             assertEq(staking.bondAt(bondId).effStake, balance - penalty, "effStake after");
-            assertTrue(staking.forfeited(bondId), "flag");
+            assertTrue(_forfeited(bondId), "flag");
             if (i == 0) {
                 LibEtnaVectorAbi.assertEvent(
                     j,
@@ -410,7 +410,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         (, uint256 labelled,) = LibEtnaVectorAbi.labelCounts(j, ".governance_abi");
         assertEq(labelled, 9, "staking calls");
         (, labelled,) = LibEtnaVectorAbi.labelCounts(j, ".view_abi");
-        assertEq(labelled, 7, "staking views");
+        assertEq(labelled, 5, "staking views");
         (, labelled,) = LibEtnaVectorAbi.labelCounts(j, ".governance_events");
         assertEq(labelled, 4, "staking events");
 
@@ -484,7 +484,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             abi.encodeCall(
                 IEtnaStaking.slashDoubleSign,
                 (
-                    _uint(j, ".votes.slash_abi.", "bond_id"),
+                    uint48(_uint(j, ".votes.slash_abi.", "generation")),
                     _vectorVote(j, names, _string(j, ".votes.slash_abi.", "a")),
                     _vectorVote(j, names, _string(j, ".votes.slash_abi.", "b"))
                 )
@@ -507,13 +507,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
         LibEtnaVectorAbi.assertCall(
             j,
-            string.concat(v, "seat_of_bond"),
-            "staking",
-            IEtnaStaking.seatOfBond.selector,
-            abi.encodeCall(IEtnaStaking.seatOfBond, (0))
-        );
-        LibEtnaVectorAbi.assertCall(
-            j,
             string.concat(v, "bond_in_seat"),
             "staking",
             IEtnaStaking.bondInSeat.selector,
@@ -532,13 +525,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             "staking",
             IEtnaStaking.registerDigest.selector,
             abi.encodeCall(IEtnaStaking.registerDigest, (_OWNER_AA))
-        );
-        LibEtnaVectorAbi.assertCall(
-            j,
-            string.concat(v, "forfeited"),
-            "staking",
-            IEtnaStaking.forfeited.selector,
-            abi.encodeCall(IEtnaStaking.forfeited, (0))
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -587,14 +573,10 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         LibEtnaVectorAbi.assertViewResult(
             j, "bond_for_key", "staking", "unused_key", address(staking)
         );
-        LibEtnaVectorAbi.assertViewResult(j, "seat_of_bond", "staking", "no_seat", address(staking));
         LibEtnaVectorAbi.assertViewResult(
             j, "bond_in_seat", "staking", "empty_seat", address(staking)
         );
         LibEtnaVectorAbi.assertViewResult(j, "snapshot", "staking", "empty", address(staking));
-        LibEtnaVectorAbi.assertViewResult(
-            j, "forfeited", "staking", "not_forfeited", address(staking)
-        );
         LibEtnaVectorAbi.assertViewResult(j, "min_stake", "staking", "deployment", address(staking));
         LibEtnaVectorAbi.assertViewResult(
             j, "register_digest", "staking", "owner_aa", address(staking)
@@ -606,11 +588,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         vm.prank(_OWNER_AA);
         staking.register(_bytes(j, control, "key"), _MIN_STAKE, _bytes(j, control, "pop_sig"));
         LibEtnaVectorAbi.assertViewResult(j, "bond_for_key", "staking", "bond_0", address(staking));
-        LibEtnaVectorAbi.assertViewResult(j, "seat_of_bond", "staking", "seat_0", address(staking));
         LibEtnaVectorAbi.assertViewResult(j, "bond_in_seat", "staking", "bond_0", address(staking));
-        vm.prank(STAKING_OWNER);
-        staking.forfeit(0, _INCIDENT_ID, block.timestamp);
-        LibEtnaVectorAbi.assertViewResult(j, "forfeited", "staking", "forfeited", address(staking));
         vm.revertToState(fresh);
 
         _register(1, Bob, _MIN_STAKE);

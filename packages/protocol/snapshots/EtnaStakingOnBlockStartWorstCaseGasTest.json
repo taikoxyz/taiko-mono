@@ -1,5 +1,5 @@
 {
-  "on_block_start_worst_case": "7800645",
+  "on_block_start_worst_case": "7800711",
   "on_block_start_worst_case_staking_slots": "782",
   "on_block_start_worst_case_token_slots": "2"
 }

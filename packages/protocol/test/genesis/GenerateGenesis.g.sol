@@ -7,6 +7,7 @@ import "forge-std/src/Test.sol";
 import "forge-std/src/console2.sol";
 import "src/layer2/core/Anchor.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
+import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { BridgedTaikoToken } from "src/layer2/mainnet/BridgedTaikoToken.sol";
 import "src/shared/bridge/Bridge.sol";
 import "src/shared/common/DefaultResolver.sol";
@@ -528,9 +529,9 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         assertEq(bondId, 0);
         assertEq(uint256(vm.load(address(staking), bytes32(uint256(T) + 261))), 1);
         assertEq(btoken.balanceOf(address(staking)), minStake);
-        (bool holdsSeat, uint8 seat) = staking.seatOfBond(bondId);
-        assertTrue(holdsSeat);
-        assertEq(seat, 0);
+        IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
+        assertTrue(bond.holdsSeat);
+        assertEq(bond.seat, 0);
 
         // The next block's block-start call writes the snapshot that nodes read from T.
         vm.roll(block.number + 1);

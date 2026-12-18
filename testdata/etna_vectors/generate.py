@@ -85,7 +85,6 @@ assert DEPLOYMENT["slash_bounty_bps"] < 10_000 and 1 <= DEPLOYMENT["unsettled_li
 assert (
     DEPLOYMENT["unsettled_limit"] + 128 + 1 + DEPLOYMENT["evidence_window_blocks"]
     <= DEPLOYMENT["withdrawal_delay"]
-    < 2**48
 )
 OTHER_INBOX = "0x3333333333333333333333333333333333333333"
 
@@ -1035,7 +1034,10 @@ def vote_sign_bytes(vote, chain_id):
 
 
 def vote_inputs(chain_ids):
-    """Every vote case as `{name, vote, chain_id}`, with integers as decimal strings."""
+    """Every vote case as `{name, generation, vote, chain_id}`, with integers as decimal strings.
+
+    `generation` is the recovery generation of the chain id the vote is signed under.
+    """
     cases = []
     for name, vote_type, round_, block_id, generation, inbox in VOTE_CASES:
         overrides = VOTE_OVERRIDES.get(name, {})
@@ -1051,10 +1053,14 @@ def vote_inputs(chain_ids):
             "timestampSeconds": seconds,
             "timestampSecondsU64": seconds % 2**64,
             "timestampNanos": nanos,
-            "generation": generation,
         }
         cases.append(
-            {"name": name, "vote": decimals(vote), "chain_id": chain_ids[(inbox, generation)]}
+            {
+                "name": name,
+                "generation": str(generation),
+                "vote": decimals(vote),
+                "chain_id": chain_ids[(inbox, generation)],
+            }
         )
     return cases
 
@@ -1092,20 +1098,18 @@ def block_id_of(vote):
     return vote["blockHash"], vote["partsTotal"], vote["partsHash"]
 
 
-def double_sign_failure(key, chain_ids, a, b, current_generation):
-    """The first `slashDoubleSign` check the pair fails at this deployment, or None."""
+def double_sign_failure(key, chain_ids, a, b, generation, current_generation):
+    """The first `slashDoubleSign(generation, a, b)` check the pair fails, or None."""
     va, vb = a["vote"], b["vote"]
     for rule, field in (
         ("different_type", "voteType"),
         ("different_height", "height"),
         ("different_round", "round"),
-        ("different_generation", "generation"),
     ):
         if va[field] != vb[field]:
             return rule
     if block_id_of(va) == block_id_of(vb):
         return "same_block_id"
-    generation = int(va["generation"])
     if generation > current_generation:
         return "future_generation"
     chain_id = chain_ids[(DEPLOYMENT["inbox"], generation)]
@@ -1145,14 +1149,22 @@ def votes(key_list, domains):
     by_name = {case["name"]: case for case in cases}
     pairs = []
     for name, a, b, current_generation, reason in VOTE_PAIRS:
-        failure = double_sign_failure(key, chain_ids, by_name[a], by_name[b], current_generation)
-        expected = {"double_sign": None, "other_deployment": "signature"}.get(reason, reason)
+        generation = int(by_name[a]["generation"])
+        failure = double_sign_failure(
+            key, chain_ids, by_name[a], by_name[b], generation, current_generation
+        )
+        expected = {
+            "double_sign": None,
+            "other_deployment": "signature",
+            "different_generation": "signature",
+        }.get(reason, reason)
         assert failure == expected, (name, failure, reason)
         pairs.append(
             {
                 "name": name,
                 "a": a,
                 "b": b,
+                "generation": generation,
                 "double_sign": reason == "double_sign",
                 "reason": reason,
                 "current_generation": current_generation,
@@ -1178,17 +1190,17 @@ def votes(key_list, domains):
 
 def slash_vote_abi(cases):
     """The slashDoubleSign calldata, with a zero32 hash field present."""
-    vote_type = "(uint8,uint64,uint32,bytes,uint32,bytes,uint64,uint32,uint48,bytes)"
-    signature = "slashDoubleSign(uint256," + vote_type + "," + vote_type + ")"
+    vote_type = "(uint8,uint64,uint32,bytes,uint32,bytes,uint64,uint32,bytes)"
+    signature = "slashDoubleSign(uint48," + vote_type + "," + vote_type + ")"
     a, b = "precommit_a", "precommit_zero_parts_hash"
 
     def argument(case):
         vote = case["vote"]
         fields = ("voteType", "height", "round", "blockHash", "partsTotal", "partsHash",
-                  "timestampSecondsU64", "timestampNanos", "generation")
+                  "timestampSecondsU64", "timestampNanos")
         return "(" + ",".join(vote[field] for field in fields) + "," + case["signature"] + ")"
 
-    return {"signature": signature, "selector": cast("sig", signature), "bond_id": "0",
+    return {"signature": signature, "selector": cast("sig", signature), "generation": "0",
             "a": a, "b": b,
             "calldata": cast("calldata", signature, 0, argument(cases[a]), argument(cases[b]))}
 
@@ -1897,13 +1909,6 @@ def view_abi(key_list, digests, cfg):
             found,
             (("bond_0", (True, 0)), ("unused_key", (False, 0))),
         ),
-        "seat_of_bond": (
-            "staking",
-            "seatOfBond(uint256)",
-            [0],
-            "(bool,uint8)",
-            (("seat_0", (True, 0)), ("no_seat", (False, 0))),
-        ),
         "bond_in_seat": (
             "staking",
             "bondInSeat(uint8)",
@@ -1928,13 +1933,6 @@ def view_abi(key_list, digests, cfg):
             [OWNERS[0]],
             "(bytes32)",
             (("owner_aa", (registration["digest"],)),),
-        ),
-        "forfeited": (
-            "staking",
-            "forfeited(uint256)",
-            [0],
-            "(bool)",
-            (("forfeited", (True,)), ("not_forfeited", (False,))),
         ),
         "min_stake": (
             "staking",

@@ -141,6 +141,13 @@ abstract contract EtnaStakingTestBase is CommonTest {
         return vm.load(address(staking), keccak256(abi.encode(_ckAddr, uint256(T) + 2)));
     }
 
+    /// @dev Returns bond `_bondId`'s lifetime forfeiture flag, at keccak256(abi.encode(id, T + 399)).
+    function _forfeited(uint256 _bondId) internal view returns (bool) {
+        return
+            vm.load(address(staking), keccak256(abi.encode(_bondId, uint256(T) + 399)))
+                != bytes32(0);
+    }
+
     /// @dev Returns the bond count, the word at T + 261.
     function _bondCount() internal view returns (uint256) {
         return uint256(vm.load(address(staking), bytes32(uint256(T) + 261)));
@@ -200,7 +207,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         v_.timestampSeconds =
             uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampSecondsU64")));
         v_.timestampNanos = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampNanos")));
-        v_.generation = uint48(LibEtnaVectors.uintAt(_j, string.concat(q, "generation")));
         v_.signature = LibEtnaVectors.bytesAt(_j, string.concat(p, "signature"));
     }
 
@@ -220,9 +226,9 @@ abstract contract EtnaStakingTestBase is CommonTest {
         internal
         view
     {
-        (bool holdsSeat, uint8 seat) = staking.seatOfBond(_bondId);
-        assertEq(holdsSeat, _holdsSeat, string.concat(_label, ": holdsSeat"));
-        assertEq(seat, _seat, string.concat(_label, ": seat"));
+        IEtnaStaking.Bond memory bond = staking.bondAt(_bondId);
+        assertEq(bond.holdsSeat, _holdsSeat, string.concat(_label, ": holdsSeat"));
+        assertEq(bond.holdsSeat ? bond.seat : 0, _seat, string.concat(_label, ": seat"));
     }
 
     function _assertBondInSeat(

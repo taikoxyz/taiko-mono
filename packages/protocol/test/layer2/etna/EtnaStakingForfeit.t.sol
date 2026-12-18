@@ -47,7 +47,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
             vm.prank(callers[i]);
             staking.forfeit(0, _INCIDENT, block.timestamp);
         }
-        assertFalse(staking.forfeited(0), "not forfeited");
+        assertFalse(_forfeited(0), "not forfeited");
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "stake unchanged");
         assertEq(token.balanceOf(SLASH_SINK), 0, "nothing paid");
     }
@@ -58,12 +58,12 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.expectRevert(IEtnaStaking.AuthorizationExpired.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp - 1);
-        assertFalse(staking.forfeited(0), "expired: not forfeited");
+        assertFalse(_forfeited(0), "expired: not forfeited");
         assertEq(staking.bondAt(0).effStake, MIN_STAKE, "expired: stake unchanged");
 
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp);
-        assertTrue(staking.forfeited(0), "forfeited at the deadline");
+        assertTrue(_forfeited(0), "forfeited at the deadline");
         assertEq(token.balanceOf(SLASH_SINK), _PENALTY, "penalty paid");
     }
 
@@ -94,9 +94,8 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(bond.exitHeight, block.number, "exit set now");
         assertFalse(bond.holdsSeat, "no seat");
         assertEq(bond.owner, Bob, "owner kept");
-        assertFalse(bond.withdrawn, "not withdrawn");
-        assertTrue(staking.forfeited(1), "flag set");
-        assertFalse(staking.forfeited(0), "bond 0 untouched");
+        assertTrue(_forfeited(1), "flag set");
+        assertFalse(_forfeited(0), "bond 0 untouched");
         _assertSeatOfBond(1, false, 0, "bond 1");
         _assertBondInSeat(1, false, 0, "seat 1");
         assertEq(_keySeatWord(ckAddr), bytes32(0), "key-to-seat word cleared");
@@ -129,7 +128,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         IEtnaStaking.Bond memory bond = staking.bondAt(0);
         assertEq(bond.effStake, balance - balance / 10, "the forfeiture deducted");
         assertEq(bond.exitHeight, block.number, "exit set now");
-        assertTrue(staking.forfeited(0), "flag set");
+        assertTrue(_forfeited(0), "flag set");
         assertEq(token.balanceOf(SLASH_SINK) - sinkBefore, balance / 10, "penalty to the sink");
         _assertBondInSeat(0, false, 0, "seat 0 still empty");
         _assertBondInSeat(1, true, 1, "seat 1 untouched");
@@ -155,7 +154,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.prank(Alice);
         staking.withdraw(0, Carol);
         assertEq(token.balanceOf(Carol), _REMAINDER, "the rest withdrawn");
-        assertTrue(staking.forfeited(0), "withdrawal does not clear the flag");
+        assertTrue(_forfeited(0), "withdrawal does not clear the flag");
     }
 
     function test_forfeit_IncludesTopUpsBeforeExecution() external {
@@ -177,7 +176,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.prank(Alice);
         staking.withdraw(0, Carol);
         assertEq(token.balanceOf(Carol), _REMAINDER, "the rest to the owner's recipient");
-        assertTrue(staking.forfeited(0), "flag kept");
+        assertTrue(_forfeited(0), "flag kept");
     }
 
     function test_forfeit_IncidentIdMayRepeatAcrossBondsAndGenerationChangeDoesNotCancel()
@@ -193,8 +192,8 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         staking.forfeit(0, _INCIDENT, validUntil);
         staking.forfeit(1, _INCIDENT, validUntil);
         vm.stopPrank();
-        assertTrue(staking.forfeited(0), "bond 0");
-        assertTrue(staking.forfeited(1), "bond 1");
+        assertTrue(_forfeited(0), "bond 0");
+        assertTrue(_forfeited(1), "bond 1");
         assertEq(token.balanceOf(SLASH_SINK), 2 * _PENALTY, "both penalties");
     }
 
@@ -204,10 +203,10 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         uint256 snapshot = vm.snapshotState();
         vm.prank(Alice);
         staking.withdraw(0, Carol);
-        vm.expectRevert(IEtnaStaking.BondWithdrawn.selector);
+        vm.expectRevert(IEtnaStaking.NothingToForfeit.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp);
-        assertFalse(staking.forfeited(0), "withdrawn first: no flag");
+        assertFalse(_forfeited(0), "withdrawn first: no flag");
         assertEq(token.balanceOf(Carol), MIN_STAKE, "withdrawn first: all to the owner");
         vm.revertToState(snapshot);
 
@@ -236,7 +235,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(_register(_PK_B, Bob, MIN_STAKE), 1, "bond 1");
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK_B);
         vm.prank(Carol);
-        staking.slashDoubleSign(1, a, b);
+        staking.slashDoubleSign(0, a, b);
         _assertForfeitReverts(1, block.timestamp, IEtnaStaking.NothingToForfeit.selector, "zero");
         _assertForfeitReverts(1, expired, IEtnaStaking.AuthorizationExpired.selector, "zero, late");
 
@@ -248,18 +247,18 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.roll(block.number + WITHDRAWAL_DELAY);
         vm.prank(Carol);
         staking.withdraw(2, Carol);
-        _assertForfeitReverts(2, block.timestamp, IEtnaStaking.BondWithdrawn.selector, "withdrawn");
-        _assertForfeitReverts(2, expired, IEtnaStaking.BondWithdrawn.selector, "withdrawn, late");
+        bytes4 nothing = IEtnaStaking.NothingToForfeit.selector;
+        bytes4 late = IEtnaStaking.AuthorizationExpired.selector;
+        _assertForfeitReverts(2, block.timestamp, nothing, "withdrawn");
+        _assertForfeitReverts(2, expired, late, "withdrawn, late");
 
-        _assertForfeitReverts(4, block.timestamp, IEtnaStaking.UnknownBond.selector, "next id");
-        _assertForfeitReverts(
-            type(uint256).max, block.timestamp, IEtnaStaking.UnknownBond.selector, "max"
-        );
-        _assertForfeitReverts(4, expired, IEtnaStaking.UnknownBond.selector, "next id, late");
+        _assertForfeitReverts(4, block.timestamp, nothing, "next id");
+        _assertForfeitReverts(type(uint256).max, block.timestamp, nothing, "max");
+        _assertForfeitReverts(4, expired, late, "next id, late");
 
         assertEq(token.balanceOf(SLASH_SINK), _PENALTY + _SLASH_TO_SINK, "paid once each");
         assertEq(staking.bondAt(3).effStake, MIN_STAKE, "bond 3 untouched");
-        assertFalse(staking.forfeited(3), "bond 3 not forfeited");
+        assertFalse(_forfeited(3), "bond 3 not forfeited");
         assertEq(_bondCount(), 4, "no bond issued");
     }
 
@@ -311,12 +310,12 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         _forfeit(0);
         assertEq(_register(_PK_B, Bob, MIN_STAKE), 1, "bond 1");
         _assertSeatOfBond(1, true, 0, "bond 1 takes seat 0");
-        assertTrue(staking.forfeited(0), "the former bond keeps its flag");
-        assertFalse(staking.forfeited(1), "the new bond has its own flag");
+        assertTrue(_forfeited(0), "the former bond keeps its flag");
+        assertFalse(_forfeited(1), "the new bond has its own flag");
         _assertSeatOfBond(0, false, 0, "a forfeited bond never holds a seat again");
 
         _forfeit(1);
-        assertTrue(staking.forfeited(1), "bond 1 forfeited on its own");
+        assertTrue(_forfeited(1), "bond 1 forfeited on its own");
         assertEq(token.balanceOf(SLASH_SINK), 2 * _PENALTY, "two penalties");
     }
 
@@ -362,7 +361,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.expectRevert(IEtnaStaking.NothingToForfeit.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp);
-        assertFalse(staking.forfeited(0), "no flag");
+        assertFalse(_forfeited(0), "no flag");
         _fund(Alice, 1);
         vm.expectRevert(IEtnaStaking.ExitAlreadySet.selector);
         vm.prank(Alice);
@@ -378,7 +377,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).effStake, 0, "nothing left");
         assertEq(token.balanceOf(Bob), 928_125 ether, "bounty on the rest");
         assertEq(token.balanceOf(SLASH_SINK), 9_384_375 ether, "penalty and the rest");
-        assertTrue(staking.forfeited(0), "flag kept");
+        assertTrue(_forfeited(0), "flag kept");
     }
 
     // ---------------------------------------------------------------
@@ -448,7 +447,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
     )
         private
     {
-        bool flagged = staking.forfeited(_bondId);
+        bool flagged = _forfeited(_bondId);
         uint256 sinkBefore = token.balanceOf(SLASH_SINK);
         vm.prank(STAKING_OWNER);
         try staking.forfeit(_bondId, _INCIDENT, _validUntil) {
@@ -456,14 +455,14 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         } catch (bytes memory err) {
             assertEq(err, abi.encodeWithSelector(_error), _label);
         }
-        assertEq(staking.forfeited(_bondId), flagged, string.concat(_label, ": flag"));
+        assertEq(_forfeited(_bondId), flagged, string.concat(_label, ": flag"));
         assertEq(token.balanceOf(SLASH_SINK), sinkBefore, string.concat(_label, ": nothing paid"));
     }
 
     /// @dev Bond 0 as registered: unforfeited, all of `MIN_STAKE`, no exit, seat 0.
     function _assertUntouched(string memory _label) private view {
         IEtnaStaking.Bond memory bond = staking.bondAt(0);
-        assertFalse(staking.forfeited(0), string.concat(_label, ": no flag"));
+        assertFalse(_forfeited(0), string.concat(_label, ": no flag"));
         assertEq(bond.effStake, MIN_STAKE, string.concat(_label, ": stake"));
         assertEq(bond.exitHeight, NO_EXIT, string.concat(_label, ": no exit"));
         assertTrue(bond.holdsSeat && bond.seat == 0, string.concat(_label, ": seat 0"));

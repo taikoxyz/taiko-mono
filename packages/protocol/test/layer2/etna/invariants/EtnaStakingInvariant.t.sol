@@ -53,7 +53,9 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         uint256 total;
         for (uint256 bondId; bondId < _bondCount(); ++bondId) {
             IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-            if (bond.withdrawn) assertEq(bond.effStake, 0, "a withdrawn bond keeps no stake");
+            if (bond.owner == address(0)) {
+                assertEq(bond.effStake, 0, "a withdrawn bond keeps no stake");
+            }
             total += bond.effStake;
         }
         assertEq(token.balanceOf(address(staking)), total, "balance = unwithdrawn effStake");
@@ -68,10 +70,10 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         assertEq(count, handler.bondTotal(), "one bond id per registration");
         for (uint256 bondId; bondId < count; ++bondId) {
             IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-            bool eligible = !bond.withdrawn && bond.exitHeight == NO_EXIT
+            bool eligible = bond.owner != address(0) && bond.exitHeight == NO_EXIT
                 && bond.effStake >= INVARIANT_MIN_STAKE && !handler.releasedByBlockStart(bondId);
             assertEq(bond.holdsSeat, eligible, "the record's seat flag");
-            _assertSeatOfBond(bondId, eligible, eligible ? bond.seat : 0, "seatOfBond");
+            _assertSeatOfBond(bondId, eligible, eligible ? bond.seat : 0, "the bond's seat");
         }
         uint256[3] memory unissued = [count, count + 1, 2 ** 200];
         for (uint256 i; i < unissued.length; ++i) {
@@ -107,22 +109,21 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
 
         uint256 seatedBonds;
         for (uint256 bondId; bondId < _bondCount(); ++bondId) {
-            (bool holdsSeat, uint8 seat) = staking.seatOfBond(bondId);
-            if (!holdsSeat) continue;
+            IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
+            if (!bond.holdsSeat) continue;
             ++seatedBonds;
-            _assertBondInSeat(seat, true, bondId, "the bond's seat names it");
+            _assertBondInSeat(bond.seat, true, bondId, "the bond's seat names it");
         }
         assertEq(seatedBonds, held, "one bond per occupied seat");
 
         for (uint256 pk = 1; pk <= handler.KEY_COUNT(); ++pk) {
             bytes32 word = _keySeatWord(EtnaTestKeys.ckAddr(pk));
             (bool used, uint256 bondId) = handler.bondOfKey(pk);
-            bool holdsSeat;
-            uint8 seat;
-            if (used) (holdsSeat, seat) = staking.seatOfBond(bondId);
+            IEtnaStaking.Bond memory bond;
+            if (used) bond = staking.bondAt(bondId);
             assertEq(
                 word,
-                holdsSeat ? bytes32(1 | uint256(seat) << 8) : bytes32(0),
+                bond.holdsSeat ? bytes32(1 | uint256(bond.seat) << 8) : bytes32(0),
                 "the key-to-seat word"
             );
         }
@@ -190,14 +191,14 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
         _assertNoViolation();
         uint256 count = _bondCount();
         for (uint256 bondId; bondId < count; ++bondId) {
-            bool flagged = staking.forfeited(bondId);
+            bool flagged = _forfeited(bondId);
             assertEq(flagged, handler.ghostForfeited(bondId), "the forfeiture flag");
             if (!flagged) continue;
             IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
             assertTrue(bond.exitHeight != NO_EXIT, "a forfeited bond has an exit");
             assertFalse(bond.holdsSeat, "a forfeited bond holds no seat");
         }
-        assertFalse(staking.forfeited(count), "an unissued id is not forfeited");
+        assertFalse(_forfeited(count), "an unissued id is not forfeited");
     }
 
     /// @notice A used key maps to its bond for good; an unused key maps to nothing.

@@ -71,7 +71,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         vm.roll(block.number + WITHDRAWAL_DELAY);
         vm.prank(Bob);
         staking.withdraw(leaving, Bob);
-        vm.expectRevert(IEtnaStaking.BondWithdrawn.selector);
+        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
         vm.prank(Bob);
         staking.topUp(leaving, 1);
 
@@ -162,21 +162,21 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(address(staking)), 0, "nothing left");
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
         assertEq(bond.owner, address(0), "owner cleared");
-        assertTrue(bond.withdrawn, "withdrawn");
         assertEq(bond.effStake, 0, "effStake zero");
         assertEq(bond.exitHeight, exitAt, "exit height kept");
         assertEq(bond.ckPrefix, before.ckPrefix, "prefix kept");
         assertEq(bond.ckX, before.ckX, "x kept");
         assertFalse(bond.holdsSeat, "no seat");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), true, bondId, "key registration kept");
-        assertFalse(staking.forfeited(bondId), "forfeiture flag kept");
+        assertFalse(_forfeited(bondId), "forfeiture flag kept");
         assertEq(_bondCount(), 1, "id stays issued");
 
-        vm.expectRevert(IEtnaStaking.BondWithdrawn.selector);
+        vm.expectRevert(IEtnaStaking.UnknownBond.selector);
         vm.prank(Bob);
         staking.withdraw(bondId, Bob);
     }
 
+    /// @dev The token rejects a zero recipient.
     function test_withdraw_RevertWhen_NotOwnerOrZeroRecipient() external {
         uint256 bondId = _register(_K1, Bob, MIN_STAKE);
         _requestExit(bondId);
@@ -186,11 +186,11 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
 
-        vm.expectRevert(IEtnaStaking.InvalidRecipient.selector);
+        vm.expectRevert(bytes("ERC20: transfer to the zero address"));
         vm.prank(Bob);
         staking.withdraw(bondId, address(0));
 
-        assertFalse(staking.bondAt(bondId).withdrawn, "not withdrawn");
+        assertEq(staking.bondAt(bondId).owner, Bob, "not withdrawn");
         vm.prank(Bob);
         staking.withdraw(bondId, Bob);
         assertEq(token.balanceOf(Bob), MIN_STAKE, "paid to the owner");
