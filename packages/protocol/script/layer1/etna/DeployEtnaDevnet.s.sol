@@ -19,12 +19,12 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 /// - PRIVATE_KEY, L1_CHAIN_ID.
 /// - Step 1: L2_CHAIN_ID, REMOTE_SIGNAL_SERVICE (the L2 SignalService), ETNA_STAKING,
 ///   ETNA_PROOF_VERIFIER, MAX_BATCH_BLOCKS and ETNA_UNSETTLED_LIMIT (U).
+/// - Step 1: MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which
+///   nothing on chain checks.
 /// - Step 3: INBOX_PROXY, an output of step 1.
 /// - Step 3: GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
 /// - Step 3: ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
 /// - Step 3: ETNA_MIN_TOTAL_STAKE (token base units).
-/// - Step 3: MAX_ANCHOR_AGE: seconds; must exceed the L1 finality delay plus 64 L2 blocks, which
-///   nothing on chain checks.
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
 contract DeployEtnaDevnet is Script {
@@ -132,7 +132,8 @@ contract DeployEtnaDevnet is Script {
             unzenInbox: address(0),
             etnaForkTime: 0,
             genesisSetter: address(0),
-            unsettledLimit: _envUint64("ETNA_UNSETTLED_LIMIT")
+            unsettledLimit: _envUint64("ETNA_UNSETTLED_LIMIT"),
+            maxAnchorAge: vm.envUint("MAX_ANCHOR_AGE")
         });
     }
 
@@ -143,8 +144,7 @@ contract DeployEtnaDevnet is Script {
             genesisBlockHash: vm.envBytes32("GENESIS_BLOCK_HASH"),
             genesisStateRoot: vm.envBytes32("GENESIS_STATE_ROOT"),
             fallbackKeys: _fallbackKeys(),
-            minTotalStake: vm.envUint("ETNA_MIN_TOTAL_STAKE"),
-            maxAnchorAge: vm.envUint("MAX_ANCHOR_AGE")
+            minTotalStake: vm.envUint("ETNA_MIN_TOTAL_STAKE")
         });
     }
 

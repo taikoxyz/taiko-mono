@@ -339,12 +339,12 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         }
     }
 
-    /// @dev Slots 252-260 and 265, the landings and checkpoints at 0, 6 and 12, and
+    /// @dev Slots 252-256 and 261, the landings and checkpoints at 0, 6 and 12, and
     /// generations(0).
     function _settledWords() private view returns (bytes32[] memory words_) {
-        words_ = new bytes32[](10 + 9 + 9 + 5);
+        words_ = new bytes32[](6 + 9 + 9 + 5);
         uint256 n;
-        for (uint256 slot = CONFIG_HASH_SLOT; slot <= MAX_ANCHOR_AGE_SLOT; ++slot) {
+        for (uint256 slot = CONFIG_HASH_SLOT; slot <= MIN_TOTAL_STAKE_SLOT; ++slot) {
             words_[n++] = _inboxWord(slot);
         }
         words_[n++] = _inboxWord(FALLBACK_KEYS_SLOT);
@@ -363,7 +363,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(n, words_.length, "settled words");
     }
 
-    /// @dev `_assertGeneration` of a record written while slots 258 and 260 held the base's values.
+    /// @dev `_assertGeneration` of a record written while slot 255 and `maxAnchorAge` held the
+    /// base's values.
     function _assertDefaultGeneration(
         uint256 _generation,
         uint256 _startHeight,
@@ -383,7 +384,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         );
     }
 
-    /// @dev Checks all five words of the slot 262 record.
+    /// @dev Checks all five words of the slot 258 record.
     function _assertGeneration(
         uint256 _generation,
         uint256 _startHeight,
@@ -396,10 +397,10 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         view
     {
         uint256 slot = _generationSlot(_generation);
-        assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 262 word 1");
-        assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 262 word 2");
-        assertEq(uint256(_inboxWord(slot + 2)), _l1Timestamp, "slot 262 word 3");
-        assertEq(_inboxWord(slot + 3), _fallbackKeysHash, "slot 262 word 4");
-        assertEq(uint256(_inboxWord(slot + 4)), _maxAnchorAge, "slot 262 word 5");
+        assertEq(uint256(_inboxWord(slot)), _startHeight, "slot 258 word 1");
+        assertEq(uint256(_inboxWord(slot + 1)), _l1BlockNumber, "slot 258 word 2");
+        assertEq(uint256(_inboxWord(slot + 2)), _l1Timestamp, "slot 258 word 3");
+        assertEq(_inboxWord(slot + 3), _fallbackKeysHash, "slot 258 word 4");
+        assertEq(uint256(_inboxWord(slot + 4)), _maxAnchorAge, "slot 258 word 5");
     }
 }

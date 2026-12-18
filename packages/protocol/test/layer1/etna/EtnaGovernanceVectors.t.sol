@@ -110,10 +110,10 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         emit IEtnaInbox.FallbackKeysUpdated(DEFAULT_FALLBACK_KEYS_HASH, _defaultFallbackKeys());
         emit IEtnaInbox.MinTotalStakeUpdated(type(uint256).max);
         emit IEtnaInbox.RecoveryNonceInvalidated(7);
-        // The packed slot 264 word of the ordinary `inbox_264` item.
+        // The packed slot 260 word of the ordinary `inbox_260` item.
         emit IEtnaInbox
             .RulesScheduleUpdated(uint256(
-                LibEtnaVectors.bytes32At(j, ".packed_words.inbox_264[0].word")
+                LibEtnaVectors.bytes32At(j, ".packed_words.inbox_260[0].word")
             ));
         emit IEtnaInbox.StartWritten(1000, bytes32(uint256(0x51)), bytes32(uint256(0x52)));
         emit IEtnaInbox.Landed(0, 6, 12);

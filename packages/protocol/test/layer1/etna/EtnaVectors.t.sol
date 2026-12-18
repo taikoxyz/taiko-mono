@@ -48,11 +48,8 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(_inboxSlot(j, "config_hash"), CONFIG_HASH_SLOT);
         assertEq(_inboxSlot(j, "last_checkpoint_height"), LAST_CHECKPOINT_HEIGHT_SLOT);
         assertEq(_inboxSlot(j, "last_checkpoint_hash"), LAST_CHECKPOINT_HASH_SLOT);
-        assertEq(_inboxSlot(j, "genesis_block_hash"), GENESIS_BLOCK_HASH_SLOT);
-        assertEq(_inboxSlot(j, "genesis_state_root"), GENESIS_STATE_ROOT_SLOT);
         assertEq(_inboxSlot(j, "fallback_keys_hash"), FALLBACK_KEYS_HASH_SLOT);
         assertEq(_inboxSlot(j, "min_total_stake"), MIN_TOTAL_STAKE_SLOT);
-        assertEq(_inboxSlot(j, "max_anchor_age"), MAX_ANCHOR_AGE_SLOT);
         assertEq(_inboxSlot(j, "recovery_nonce"), RECOVERY_NONCE_SLOT);
 
         // All probes go in before any read, so a view reading the wrong slot sees another probe.
@@ -60,59 +57,27 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         _storeInbox(j, "config_hash", _probe("config_hash"));
         _storeInbox(j, "last_checkpoint_height", bytes32(_probe48("last_checkpoint_height")));
         _storeInbox(j, "last_checkpoint_hash", _probe("last_checkpoint_hash"));
-        _storeInbox(j, "genesis_block_hash", _probe("genesis_block_hash"));
-        _storeInbox(j, "genesis_state_root", _probe("genesis_state_root"));
         _storeInbox(j, "fallback_keys_hash", _probe("fallback_keys_hash"));
         _storeInbox(j, "min_total_stake", _probe("min_total_stake"));
-        _storeInbox(j, "max_anchor_age", bytes32(_probe48("max_anchor_age")));
         _storeInbox(j, "recovery_nonce", _probe("recovery_nonce"));
 
         assertEq(inbox.recoveryGeneration(), _probe48("recovery_generation"), "251");
         assertEq(inbox.configHash(), _probe("config_hash"), "252");
         assertEq(inbox.lastCheckpoint().height, _probe48("last_checkpoint_height"), "253");
         assertEq(inbox.lastCheckpoint().blockHash, _probe("last_checkpoint_hash"), "254");
-        assertEq(inbox.fallbackKeysHash(), _probe("fallback_keys_hash"), "258");
-        assertEq(inbox.minTotalStake(), uint256(_probe("min_total_stake")), "259 full uint256");
-        assertEq(inbox.maxAnchorAge(), _probe48("max_anchor_age"), "260");
-        assertEq(inbox.recoveryNonce(), uint256(_probe("recovery_nonce")), "263 full uint256");
+        assertEq(inbox.fallbackKeysHash(), _probe("fallback_keys_hash"), "255");
+        assertEq(inbox.minTotalStake(), uint256(_probe("min_total_stake")), "256 full uint256");
+        assertEq(inbox.recoveryNonce(), uint256(_probe("recovery_nonce")), "259 full uint256");
     }
 
     function test_layout_InboxPackedWordsDecodeAtVectorOffsets() external view {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "rules_schedule"), RULES_SCHEDULE_SLOT);
-        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_264"), 2);
+        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_260"), 2);
         for (uint256 i; i < 2; ++i) {
-            string memory p = _at(".packed_words.inbox_264", i);
+            string memory p = _at(".packed_words.inbox_260", i);
             _assertRulesSchedule(j, p);
         }
-    }
-
-    function test_layout_Slot255PacksStartAndL1Block() external {
-        string memory j = LibEtnaVectors.load();
-        assertEq(_inboxSlot(j, "genesis_packed"), GENESIS_PACKED_SLOT);
-        string memory lanes = ".layout.inbox.packing.genesis_packed.";
-        assertEq(_uint(j, lanes, "genesis_height.offset"), 0, "S offset");
-        assertEq(_uint(j, lanes, "genesis_height.bits"), 48, "S width");
-        assertEq(_uint(j, lanes, "l1_block.offset"), 48, "L1_0 offset");
-        assertEq(_uint(j, lanes, "l1_block.bits"), 48, "L1_0 width");
-        assertEq(LibEtnaVectors.lengthAt(j, ".packed_words.inbox_255"), 2);
-        for (uint256 i; i < 2; ++i) {
-            string memory p = _at(".packed_words.inbox_255", i);
-            uint256 word = uint256(_bytes32(j, p, "word"));
-            uint256 start = _uint(j, p, "genesis_height");
-            uint256 l1Block = _uint(j, p, "l1_block");
-            assertEq(word >> 96, 0, "bits from 96 up");
-            assertEq(word, start | (l1Block << 48), "packing");
-        }
-
-        _storeInbox(j, "genesis_packed", bytes32(0));
-        vm.roll(_uint(j, _at(".packed_words.inbox_255", 0), "l1_block"));
-        inbox.activate(_defaultInitParams());
-        assertEq(
-            vm.load(inboxProxy, bytes32(GENESIS_PACKED_SLOT)),
-            bytes32(block.number << 48),
-            "the start write: S = 0 and L1_0 = block.number"
-        );
     }
 
     function test_layout_LandingMappingAtVectorSlots() external {
@@ -128,7 +93,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             string memory p = _at(landings, k);
             uint256 height = _uint(j, p, "height");
             bytes32 first = _mappingSlots(j, p, height, LANDINGS_SLOT, 3);
-            string memory w = _at(".packed_words.inbox_261_word1", k % 2);
+            string memory w = _at(".packed_words.inbox_257_word1", k % 2);
             assertEq(
                 uint256(_bytes32(j, w, "word")),
                 _uint(j, w, "parent_height") | (_uint(j, w, "generation") << 48),
@@ -146,7 +111,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         }
     }
 
-    function test_layout_GenerationMappingHasFiveWords() external {
+    function test_layout_GenerationMappingHasFiveWords() external view {
         string memory j = LibEtnaVectors.load();
         assertEq(_inboxSlot(j, "generations"), GENERATIONS_SLOT);
         string memory generations = ".layout.inbox.generation_slots";
@@ -174,7 +139,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     function test_layout_AnchorSlotsInWitnessOrder() external {
         string memory j = LibEtnaVectors.load();
         string memory anchor = ".layout.inbox.anchor_slots";
-        uint256[6] memory expected = [uint256(251), 253, 254, 258, 259, 264];
+        uint256[6] memory expected = [uint256(251), 253, 254, 255, 256, 260];
         string[6] memory names = [
             "recovery_generation",
             "last_checkpoint_height",
@@ -191,7 +156,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             assertEq(slots[i], _inboxSlot(j, names[i]), names[i]);
         }
 
-        string memory rules = _at(".packed_words.inbox_264", 0);
+        string memory rules = _at(".packed_words.inbox_260", 0);
         vm.store(inboxProxy, bytes32(slots[0]), bytes32(_probe48("anchor generation")));
         vm.store(inboxProxy, bytes32(slots[1]), bytes32(_probe48("anchor height")));
         vm.store(inboxProxy, bytes32(slots[2]), _probe("anchor hash"));
@@ -350,8 +315,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         assertEq(generation, 1, "generation");
         assertEq(p, 6, "parent");
         vm.store(at, bytes32(_inboxSlot(j, "recovery_generation")), bytes32(generation));
-        // The start exists whenever a generation record does: the cut model's EL hash of height 0.
-        vm.store(at, bytes32(_inboxSlot(j, "genesis_block_hash")), bytes32(uint256(100)));
         _plantVectorGeneration(j, at, 1, p);
         _plantVectorLanding(j, at, 1, parentHash, _bytes32(j, input, "parent_comet_hash"));
         vm.store(at, bytes32(_inboxSlot(j, "last_checkpoint_height")), bytes32(p));
@@ -487,7 +450,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     // ---------------------------------------------------------------
 
     function _assertRulesSchedule(string memory _j, string memory _p) private pure {
-        assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 264 high bits");
+        assertEq(uint256(_bytes32(_j, _p, "word")) >> 192, 0, "slot 260 high bits");
         assertEq(
             uint256(_bytes32(_j, _p, "word")),
             _uint(_j, _p, "active_rules") | _uint(_j, _p, "next_rules") << 48

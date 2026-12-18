@@ -66,7 +66,7 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         selectors[3] = EtnaInboxHandler.invalidateRecoveryNonce.selector;
         selectors[4] = EtnaInboxHandler.setFallbackKeys.selector;
         selectors[5] = EtnaInboxHandler.setMinTotalStake.selector;
-        selectors[6] = EtnaInboxHandler.rewriteMaxAnchorAge.selector;
+        selectors[6] = EtnaInboxHandler.upgradeMaxAnchorAge.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
     }
@@ -152,24 +152,24 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         }
     }
 
-    /// @notice 5. Slot 258 hashes the stored list; the list and `minTotalStake` match the model.
-    function invariant_slot258IsTheHashOfTheStoredList() external view {
+    /// @notice 5. Slot 255 hashes the stored list; the list and `minTotalStake` match the model.
+    function invariant_slot255IsTheHashOfTheStoredList() external view {
         _assertModelHeld();
         IEtnaInbox.FallbackKey[] memory stored = inbox.getFallbackKeys();
         assertEq(abi.encode(stored), abi.encode(handler.ghostFallbackKeys()), "the model's list");
         bytes32 hash = keccak256(abi.encode(FALLBACK_KEYS_TAG, stored));
-        assertEq(_word(FALLBACK_KEYS_HASH_SLOT), hash, "slot 258 hashes the stored list");
+        assertEq(_word(FALLBACK_KEYS_HASH_SLOT), hash, "slot 255 hashes the stored list");
         assertEq(inbox.fallbackKeysHash(), hash, "fallbackKeysHash()");
         assertEq(hash, handler.ghostFallbackKeysHash(), "the model's hash");
-        assertEq(uint256(_word(FALLBACK_KEYS_SLOT)), stored.length, "slot 265 length");
-        assertEq(uint256(_word(MIN_TOTAL_STAKE_SLOT)), handler.ghostMinTotalStake(), "slot 259");
+        assertEq(uint256(_word(FALLBACK_KEYS_SLOT)), stored.length, "slot 261 length");
+        assertEq(uint256(_word(MIN_TOTAL_STAKE_SLOT)), handler.ghostMinTotalStake(), "slot 256");
         assertEq(inbox.minTotalStake(), handler.ghostMinTotalStake(), "minTotalStake()");
     }
 
     function _assertModelHeld() internal view {
-        assertEq(inbox.maxAnchorAge(), handler.ghostMaxAnchorAge(), "slot 260");
+        assertEq(inbox.maxAnchorAge(), handler.ghostMaxAnchorAge(), "maxAnchorAge()");
         assertEq(inbox.recoveryNonce(), handler.ghostRecoveryNonce(), "modelled recovery nonce");
-        assertEq(uint256(_word(263)), handler.ghostRecoveryNonce(), "slot 263 nonce");
+        assertEq(uint256(_word(259)), handler.ghostRecoveryNonce(), "slot 259 nonce");
         for (uint8 p; p <= uint8(type(EtnaInboxHandler.Property).max); ++p) {
             EtnaInboxHandler.Property property = EtnaInboxHandler.Property(p);
             assertEq(handler.violations(property), 0, handler.firstViolation(property));
@@ -192,11 +192,11 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         assertEq(
             uint256(_word(slot)),
             uint256(_expected.parentHeight) | (uint256(_expected.generation) << 48),
-            "slot 261 word 1"
+            "slot 257 word 1"
         );
-        assertEq(_word(slot + 1), _expected.elHash, "slot 261 word 2");
-        assertEq(_word(slot + 2), _expected.cometHash, "slot 261 word 3");
-        assertEq(_word(slot + 3), 0, "no slot 261 word 4");
+        assertEq(_word(slot + 1), _expected.elHash, "slot 257 word 2");
+        assertEq(_word(slot + 2), _expected.cometHash, "slot 257 word 3");
+        assertEq(_word(slot + 3), 0, "no slot 257 word 4");
     }
 
     function _assertGeneration(
@@ -207,11 +207,11 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
         view
     {
         uint256 slot = uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
-        assertEq(uint256(_word(slot)), _expected.startHeight, "slot 262 word 1");
-        assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 262 word 2");
-        assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 262 word 3");
-        assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 262 word 4");
-        assertEq(uint256(_word(slot + 4)), _expected.maxAnchorAge, "slot 262 word 5");
+        assertEq(uint256(_word(slot)), _expected.startHeight, "slot 258 word 1");
+        assertEq(uint256(_word(slot + 1)), _expected.l1BlockNumber, "slot 258 word 2");
+        assertEq(uint256(_word(slot + 2)), _expected.l1Timestamp, "slot 258 word 3");
+        assertEq(_word(slot + 3), _expected.fallbackKeysHash, "slot 258 word 4");
+        assertEq(uint256(_word(slot + 4)), _expected.maxAnchorAge, "slot 258 word 5");
     }
 
     function _word(uint256 _slot) internal view returns (bytes32) {

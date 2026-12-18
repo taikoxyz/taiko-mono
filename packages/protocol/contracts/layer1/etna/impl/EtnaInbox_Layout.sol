@@ -21,13 +21,11 @@ pragma solidity ^0.8.26;
 //   _recoveryGeneration            | uint48                                             | Slot: 251  | Offset: 0    | Bytes: 6   
 //   _configHash                    | bytes32                                            | Slot: 252  | Offset: 0    | Bytes: 32  
 //   _lastCheckpoint                | struct IEtnaInbox.LandedCheckpoint                 | Slot: 253  | Offset: 0    | Bytes: 64  
-//   _genesis                       | struct IEtnaInbox.GenesisRecord                    | Slot: 255  | Offset: 0    | Bytes: 96  
-//   _fallbackKeysHash              | bytes32                                            | Slot: 258  | Offset: 0    | Bytes: 32  
-//   _minTotalStake                 | uint256                                            | Slot: 259  | Offset: 0    | Bytes: 32  
-//   _maxAnchorAge                  | uint48                                             | Slot: 260  | Offset: 0    | Bytes: 6   
-//   _landings                      | mapping(uint256 => struct IEtnaInbox.Landing)      | Slot: 261  | Offset: 0    | Bytes: 32  
-//   _generations                   | mapping(uint256 => struct IEtnaInbox.Generation)   | Slot: 262  | Offset: 0    | Bytes: 32  
-//   _recoveryNonce                 | uint256                                            | Slot: 263  | Offset: 0    | Bytes: 32  
-//   _rulesSchedule                 | struct IEtnaInbox.RulesSchedule                    | Slot: 264  | Offset: 0    | Bytes: 32  
-//   _fallbackKeys                  | struct IEtnaInbox.FallbackKey[]                    | Slot: 265  | Offset: 0    | Bytes: 32  
-//   __gap                          | uint256[35]                                        | Slot: 266  | Offset: 0    | Bytes: 1120
+//   _fallbackKeysHash              | bytes32                                            | Slot: 255  | Offset: 0    | Bytes: 32  
+//   _minTotalStake                 | uint256                                            | Slot: 256  | Offset: 0    | Bytes: 32  
+//   _landings                      | mapping(uint256 => struct IEtnaInbox.Landing)      | Slot: 257  | Offset: 0    | Bytes: 32  
+//   _generations                   | mapping(uint256 => struct IEtnaInbox.Generation)   | Slot: 258  | Offset: 0    | Bytes: 32  
+//   _recoveryNonce                 | uint256                                            | Slot: 259  | Offset: 0    | Bytes: 32  
+//   _rulesSchedule                 | struct IEtnaInbox.RulesSchedule                    | Slot: 260  | Offset: 0    | Bytes: 32  
+//   _fallbackKeys                  | struct IEtnaInbox.FallbackKey[]                    | Slot: 261  | Offset: 0    | Bytes: 32  
+//   __gap                          | uint256[39]                                        | Slot: 262  | Offset: 0    | Bytes: 1248

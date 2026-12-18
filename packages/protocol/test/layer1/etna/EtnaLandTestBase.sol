@@ -262,12 +262,12 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         vm.store(inboxProxy, bytes32(_slot), _word);
     }
 
-    /// @dev The first of the three slot 261 words of `landings[_height]`.
+    /// @dev The first of the three slot 257 words of `landings[_height]`.
     function _landingSlot(uint256 _height) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_height, LANDINGS_SLOT)));
     }
 
-    /// @dev The first of the five slot 262 words of `generations[_generation]`.
+    /// @dev The first of the five slot 258 words of `generations[_generation]`.
     function _generationSlot(uint256 _generation) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(_generation, GENERATIONS_SLOT)));
     }
@@ -297,12 +297,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         _storeInboxWord(slot, bytes32(_startHeight));
         _storeInboxWord(slot + 1, bytes32(block.number));
         _storeInboxWord(slot + 2, bytes32(block.timestamp));
-        _storeInboxWord(slot + 4, _inboxWord(MAX_ANCHOR_AGE_SLOT));
-    }
-
-    /// @dev As an Inbox upgrade would: no Inbox function writes the slot after `init`.
-    function _rewriteSlot260(uint256 _maxAnchorAge) internal {
-        _storeInboxWord(MAX_ANCHOR_AGE_SLOT, bytes32(_maxAnchorAge));
+        _storeInboxWord(slot + 4, bytes32(uint256(_inbox().maxAnchorAge())));
     }
 
     function _assertLanding(
@@ -321,11 +316,11 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         assertEq(
             _inboxWord(slot),
             _landingWord1(_expected.parentHeight, _expected.generation),
-            "slot 261 word 1"
+            "slot 257 word 1"
         );
-        assertEq(_inboxWord(slot + 1), _expected.elHash, "slot 261 word 2");
-        assertEq(_inboxWord(slot + 2), _expected.cometHash, "slot 261 word 3");
-        assertEq(_inboxWord(slot + 3), 0, "no slot 261 word 4");
+        assertEq(_inboxWord(slot + 1), _expected.elHash, "slot 257 word 2");
+        assertEq(_inboxWord(slot + 2), _expected.cometHash, "slot 257 word 3");
+        assertEq(_inboxWord(slot + 3), 0, "no slot 257 word 4");
     }
 
     function _assertCheckpoint(uint256 _height, bytes32 _blockHash) internal view {

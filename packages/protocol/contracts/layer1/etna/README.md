@@ -11,10 +11,10 @@ These contracts implement the [Etna specification][spec].
   calls, only the checkpoint forwarder, which accepts only the Unzen Inbox, can change state. A
   switching network's proxy exists before `ETNA_FORK_TIME` is set, so the scheduling proposal
   calls `upgradeToAndCall(EtnaInbox, activate(...))` with the implementation that holds it.
-- The stored fallback key list is a dynamic array at slot 265, after the slots the layout names,
-  two words per key from keccak256(265). No anchor witness proves it, and clients do not read it
+- The stored fallback key list is a dynamic array at slot 261, after the slots the layout names,
+  two words per key from keccak256(261). No anchor witness proves it, and clients do not read it
   as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and accept it
-  only if its hash equals slot 258.
+  only if its hash equals slot 255.
 - `Recovered` carries the new generation and c.
 - `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
 - `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox

@@ -106,6 +106,9 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @inheritdoc IEtnaInbox
     uint64 public immutable override unsettledLimit;
 
+    /// @inheritdoc IEtnaInbox
+    uint48 public immutable override maxAnchorAge;
+
     // ---------------------------------------------------------------
     // State Variables
     // ---------------------------------------------------------------
@@ -119,34 +122,28 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @dev Slots 253-254.
     LandedCheckpoint private _lastCheckpoint;
 
-    /// @dev Slots 255-257.
-    GenesisRecord private _genesis;
-
-    /// @dev Slot 258.
+    /// @dev Slot 255.
     bytes32 private _fallbackKeysHash;
 
-    /// @dev Slot 259.
+    /// @dev Slot 256.
     uint256 private _minTotalStake;
 
-    /// @dev Slot 260.
-    uint48 private _maxAnchorAge;
-
-    /// @dev Slot 261.
+    /// @dev Slot 257.
     mapping(uint256 height => Landing landing) private _landings;
 
-    /// @dev Slot 262.
+    /// @dev Slot 258.
     mapping(uint256 generation => Generation record) private _generations;
 
-    /// @dev Slot 263.
+    /// @dev Slot 259.
     uint256 private _recoveryNonce;
 
-    /// @dev Slot 264.
+    /// @dev Slot 260.
     RulesSchedule private _rulesSchedule;
 
-    /// @dev Slot 265.
+    /// @dev Slot 261.
     FallbackKey[] private _fallbackKeys;
 
-    uint256[35] private __gap;
+    uint256[39] private __gap;
 
     // ---------------------------------------------------------------
     // Constructor
@@ -174,6 +171,10 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             _config.maxBatchBlocks != 0 && _config.maxBatchBlocks <= _MAX_BATCH_BLOCKS_LIMIT,
             InvalidMaxBatchBlocks()
         );
+        require(
+            _config.maxAnchorAge >= _MIN_MAX_ANCHOR_AGE && _config.maxAnchorAge <= type(uint48).max,
+            InvalidMaxAnchorAge()
+        );
 
         _proofVerifier = IProofVerifier(_config.proofVerifier);
         _signalService = ISignalService(_config.signalService);
@@ -184,6 +185,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         etnaForkTime = _config.etnaForkTime;
         genesisSetter = _config.genesisSetter;
         unsettledLimit = _config.unsettledLimit;
+        maxAnchorAge = uint48(_config.maxAnchorAge);
     }
 
     // ---------------------------------------------------------------
@@ -206,7 +208,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
 
         _configHash = hash;
-        _maxAnchorAge = uint48(_params.maxAnchorAge);
         _storeFallbackKeys(_params.fallbackKeys);
         _minTotalStake = _params.minTotalStake;
         emit MinTotalStakeUpdated(_params.minTotalStake);
@@ -227,7 +228,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     function setEtnaGenesis(uint48 _s) external {
         require(msg.sender == genesisSetter, NotGenesisSetter());
         require(_configHash != 0, NotInitialized());
-        require(_genesis.startBlockHash == 0, StartAlreadyWritten());
+        require(!_isStartWritten(), StartAlreadyWritten());
         require(_s != 0, InvalidStart());
         require(block.timestamp >= etnaForkTime, BeforeEtnaForkTime());
 
@@ -253,7 +254,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         external
         onlyFrom(unzenInbox)
     {
-        require(_genesis.startBlockHash == 0, ForwardingClosed());
+        require(!_isStartWritten(), ForwardingClosed());
         _signalService.saveCheckpoint(_checkpoint);
     }
 
@@ -302,7 +303,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
             fallbackKeysHash: _fallbackKeysHash,
-            maxAnchorAge: _maxAnchorAge
+            maxAnchorAge: maxAnchorAge
         });
 
         emit Recovered(newGeneration, c);
@@ -413,11 +414,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     /// @inheritdoc IEtnaInbox
-    function maxAnchorAge() external view returns (uint48) {
-        return _maxAnchorAge;
-    }
-
-    /// @inheritdoc IEtnaInbox
     function landings(uint256 _height) external view returns (Landing memory) {
         return _landings[_height];
     }
@@ -508,18 +504,12 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @param _stateRoot The state root of S.
     function _writeStart(uint256 _height, bytes32 _blockHash, bytes32 _stateRoot) private {
         uint48 s = uint48(_height);
-        _genesis = GenesisRecord({
-            genesisHeight: s,
-            l1Block: uint48(block.number),
-            startBlockHash: _blockHash,
-            startStateRoot: _stateRoot
-        });
         _generations[0] = Generation({
             startHeight: _height,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
             fallbackKeysHash: _fallbackKeysHash,
-            maxAnchorAge: _maxAnchorAge
+            maxAnchorAge: maxAnchorAge
         });
         _lastCheckpoint = LandedCheckpoint({ height: s, blockHash: _blockHash });
         _landings[_height] =
@@ -542,7 +532,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         view
         returns (uint48 c_, uint48 newGeneration_)
     {
-        require(_genesis.startBlockHash != 0, StartNotWritten());
+        require(_isStartWritten(), StartNotWritten());
         c_ = _lastCheckpoint.height;
         require(_expectedC == c_, CheckpointMismatch());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
@@ -673,7 +663,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         return keccak256(abi.encodePacked(hashes));
     }
 
-    /// @dev Checks the genesis hashes against the network kind and the `maxAnchorAge` bounds.
+    /// @dev Checks the genesis hashes against the network kind.
     /// @param _params The initialization inputs.
     function _validateInitParams(InitParams calldata _params) private view {
         bool newNetwork = unzenInbox == address(0);
@@ -681,10 +671,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             (_params.genesisBlockHash != 0) == newNetwork
                 && (_params.genesisStateRoot != 0) == newNetwork,
             InvalidGenesis()
-        );
-        require(
-            _params.maxAnchorAge >= _MIN_MAX_ANCHOR_AGE && _params.maxAnchorAge <= type(uint48).max,
-            InvalidMaxAnchorAge()
         );
         require(
             block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
@@ -729,7 +715,13 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @return The maximum anchor age in seconds.
     function _scheduleMaxAnchorAge() private view returns (uint256) {
-        if (_genesis.startBlockHash == 0) return _maxAnchorAge;
+        if (!_isStartWritten()) return maxAnchorAge;
         return _generations[_recoveryGeneration].maxAnchorAge;
+    }
+
+    /// @dev The start write always records a nonzero L1 block in generation 0's record.
+    /// @return Whether the start is written.
+    function _isStartWritten() private view returns (bool) {
+        return _generations[0].l1BlockNumber != 0;
     }
 }

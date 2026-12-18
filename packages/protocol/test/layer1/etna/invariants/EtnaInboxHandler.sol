@@ -137,7 +137,7 @@ contract EtnaInboxHandler is CommonBase {
     uint48 public ghostGeneration;
     uint256 public ghostRecoveryNonce;
     mapping(uint256 generation => IEtnaInbox.Generation) internal _generations;
-    /// @dev Slot 260, which only an Inbox upgrade rewrites.
+    /// @dev The implementation's `maxAnchorAge`, which only an Inbox upgrade changes.
     uint48 public ghostMaxAnchorAge;
 
     IEtnaInbox.FallbackKey[] internal _fallbackKeys;
@@ -298,10 +298,25 @@ contract EtnaInboxHandler is CommonBase {
         }
     }
 
-    /// @notice Models an Inbox upgrade rewriting slot 260 with values `init` would accept.
-    function rewriteMaxAnchorAge(uint256 _seed) external {
+    /// @notice Upgrades the Inbox to an implementation with another `maxAnchorAge` that the
+    /// constructor accepts.
+    function upgradeMaxAnchorAge(uint256 _seed) external {
         ghostMaxAnchorAge = uint48(1152 + _seed % (uint256(type(uint48).max) - 1151));
-        vm.store(address(inbox), bytes32(uint256(260)), bytes32(uint256(ghostMaxAnchorAge)));
+        IEtnaInbox.Config memory config = IEtnaInbox.Config({
+            proofVerifier: address(verifier),
+            signalService: inbox.signalService(),
+            etnaStaking: inbox.etnaStaking(),
+            l2ChainId: inbox.l2ChainId(),
+            maxBatchBlocks: inbox.maxBatchBlocks(),
+            unzenInbox: inbox.unzenInbox(),
+            etnaForkTime: inbox.etnaForkTime(),
+            genesisSetter: inbox.genesisSetter(),
+            unsettledLimit: inbox.unsettledLimit(),
+            maxAnchorAge: ghostMaxAnchorAge
+        });
+        address impl = address(new EtnaInbox(config));
+        vm.prank(owner);
+        inbox.upgradeTo(impl);
     }
 
     /// @notice Advances the L1 block and time.

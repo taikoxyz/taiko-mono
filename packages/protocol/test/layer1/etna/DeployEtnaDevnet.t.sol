@@ -262,6 +262,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(_inbox.l2ChainId(), L2_CHAIN_ID, "L2 chain id");
         assertEq(_inbox.maxBatchBlocks(), MAX_BATCH_BLOCKS, "max batch blocks");
         assertEq(_inbox.unsettledLimit(), UNSETTLED_LIMIT, "U");
+        assertEq(_inbox.maxAnchorAge(), MAX_ANCHOR_AGE, "maximum anchor age");
         assertEq(_inbox.unzenInbox(), address(0), "no Unzen Inbox");
         assertEq(_inbox.etnaForkTime(), 0, "no fork time");
         assertEq(_inbox.genesisSetter(), address(0), "no genesis setter");
@@ -271,7 +272,6 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(_inbox.lastCheckpoint().height, 0, "the start is block 0");
         assertEq(_inbox.landings(0).elHash, GENESIS_BLOCK_HASH, "genesis hash");
         assertEq(_inbox.configHash(), _configHash(), "config hash");
-        assertEq(_inbox.maxAnchorAge(), MAX_ANCHOR_AGE, "maximum anchor age");
         assertEq(_inbox.fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "fallback keys [K1]");
         assertEq(_inbox.minTotalStake(), MIN_TOTAL_STAKE, "minTotalStake");
         ICheckpointStore.Checkpoint memory checkpoint = _signals.getCheckpoint(0);

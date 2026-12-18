@@ -21,9 +21,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
     function test_init_SwitchingNetworkWritesNoStart() external {
         assertNotEq(_inbox().configHash(), 0, "initialized");
-        assertEq(_inboxWord(GENESIS_PACKED_SLOT), 0, "255");
-        assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), 0, "256");
-        assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), 0, "257");
         _assertCheckpoint(0, 0);
         for (uint256 w; w < 4; ++w) {
             assertEq(_inboxWord(_landingSlot(0) + w), 0, "landings(0)");
@@ -114,15 +111,12 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.prank(GENESIS_SETTER);
         _inbox().setEtnaGenesis(uint48(S));
 
-        assertEq(uint256(_inboxWord(GENESIS_PACKED_SLOT)), S | b << 48, "255");
-        assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _startHash(), "256");
-        assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), _startStateRoot(), "257");
         IEtnaInbox.Generation memory record = _generationRecord(0);
         assertEq(record.startHeight, S, "generation startHeight");
         assertEq(record.l1BlockNumber, b, "L1_0");
         assertEq(record.l1Timestamp, FORK_TIME, "generation l1Timestamp");
         assertEq(record.fallbackKeysHash, _inboxWord(FALLBACK_KEYS_HASH_SLOT), "generation word 4");
-        assertEq(_inboxWord(_generationSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 258 at S");
+        assertEq(_inboxWord(_generationSlot(0) + 3), DEFAULT_FALLBACK_KEYS_HASH, "slot 255 at S");
         _assertCheckpoint(S, _startHash());
         _assertLanding(S, _record(S, 0, S));
         _assertStart(S, _startHash());
@@ -148,7 +142,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
     }
 
-    /// @dev Slot 258 is read at the start write, not at `init`.
+    /// @dev Slot 255 is read at the start write, not at `init`.
     function test_setEtnaGenesis_RecordsTheFallbackKeysHashAtTheStartWrite() external {
         IEtnaInbox.FallbackKey[] memory keys = _sortedKeys(3);
         _inbox().setFallbackKeys(keys);
@@ -160,29 +154,31 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         assertEq(_inboxWord(_generationSlot(0) + 3), keysHash, "generation word 4");
     }
 
-    /// @dev Slot 260 is copied at the start write, not at `init`.
-    function test_setEtnaGenesis_RecordsTheSlot260WordAtTheStartWrite() external {
-        _rewriteSlot260(3 * MAX_ANCHOR_AGE);
-        bytes32 word = _inboxWord(MAX_ANCHOR_AGE_SLOT);
-        assertTrue(uint256(word) != MAX_ANCHOR_AGE, "a rewritten word");
+    /// @dev `maxAnchorAge` is copied from the implementation of the start write, not of `init`.
+    function test_setEtnaGenesis_RecordsTheMaxAnchorAgeAtTheStartWrite() external {
+        _upgradeMaxAnchorAge(3 * MAX_ANCHOR_AGE);
 
         _writeStart();
 
-        assertEq(_inboxWord(_generationSlot(0) + 4), word, "generation word 5");
+        assertEq(
+            uint256(_inboxWord(_generationSlot(0) + 4)), 3 * MAX_ANCHOR_AGE, "generation word 5"
+        );
     }
 
     /// @dev Before the start write no generation record exists to read.
-    function test_schedule_ReadsSlot260OnlyWhileTheStartIsUnwritten() external {
+    function test_schedule_ReadsTheImplementationMaxAnchorAgeOnlyWhileTheStartIsUnwritten()
+        external
+    {
         uint256 m = MAX_ANCHOR_AGE;
         _assertStopLead(block.timestamp + m);
         _assertRulesLead(block.timestamp + m);
-        _rewriteSlot260(3 * m);
+        _upgradeMaxAnchorAge(3 * m);
         _assertStopLead(block.timestamp + 3 * m);
         _assertRulesLead(block.timestamp + 3 * m);
 
         _writeStart();
         assertEq(_generationRecord(0).maxAnchorAge, 3 * m, "copied");
-        _rewriteSlot260(m);
+        _upgradeMaxAnchorAge(m);
         _assertStopLead(FORK_TIME + 3 * m);
         _assertRulesLead(FORK_TIME + 3 * m);
     }
@@ -275,7 +271,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.prank(GENESIS_SETTER);
         _inbox().setEtnaGenesis(uint48(S - 1));
         _assertStart(S - 1, _startHash());
-        assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), earlierRoot, "257");
+        _assertSignalCheckpoint(S - 1, earlierRoot);
 
         _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
         _expectSetEtnaGenesisRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
@@ -362,9 +358,9 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     function test_start_SurvivesRecoveryAtTheStart() external {
         _writeStart();
         bytes32[3] memory start = [
-            _inboxWord(GENESIS_PACKED_SLOT),
-            _inboxWord(GENESIS_BLOCK_HASH_SLOT),
-            _inboxWord(GENESIS_STATE_ROOT_SLOT)
+            _inboxWord(_generationSlot(0)),
+            _inboxWord(_generationSlot(0) + 1),
+            _inboxWord(_landingSlot(S) + 1)
         ];
         _inbox().recover(S, 0, type(uint256).max, 0);
         assertEq(_currentStartHeight(), S, "generation 1 starts at S");
@@ -373,9 +369,9 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _land(S, S + 6);
         assertEq(_inbox().landings(S + 6).generation, 1, "generation 1 landing");
 
-        assertEq(_inboxWord(GENESIS_PACKED_SLOT), start[0], "255 unchanged");
-        assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), start[1], "256 unchanged");
-        assertEq(_inboxWord(GENESIS_STATE_ROOT_SLOT), start[2], "257 unchanged");
+        assertEq(_inboxWord(_generationSlot(0)), start[0], "S unchanged");
+        assertEq(_inboxWord(_generationSlot(0) + 1), start[1], "L1_0 unchanged");
+        assertEq(_inboxWord(_landingSlot(S) + 1), start[2], "start hash unchanged");
         _assertSignalCheckpoint(S, _startStateRoot());
     }
 
@@ -396,16 +392,16 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         private
     {
         bytes32[4] memory before = [
-            _inboxWord(GENESIS_PACKED_SLOT),
-            _inboxWord(GENESIS_BLOCK_HASH_SLOT),
+            _inboxWord(_generationSlot(0)),
+            _inboxWord(_landingSlot(_s) + 1),
             _inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT),
             _inboxWord(_generationSlot(0) + 1)
         ];
         vm.expectRevert(_selector);
         vm.prank(_caller);
         _inbox().setEtnaGenesis(uint48(_s));
-        assertEq(_inboxWord(GENESIS_PACKED_SLOT), before[0], "255 unchanged");
-        assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), before[1], "256 unchanged");
+        assertEq(_inboxWord(_generationSlot(0)), before[0], "start height unchanged");
+        assertEq(_inboxWord(_landingSlot(_s) + 1), before[1], "landings(S) unchanged");
         assertEq(_inboxWord(LAST_CHECKPOINT_HEIGHT_SLOT), before[2], "253 unchanged");
         assertEq(_inboxWord(_generationSlot(0) + 1), before[3], "generations(0) unchanged");
     }
@@ -421,7 +417,6 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     function _assertStart(uint256 _height, bytes32 _blockHash) private view {
         assertEq(_generationRecord(0).startHeight, _height, "start height");
         assertEq(_inbox().landings(_height).elHash, _blockHash, "start hash");
-        assertEq(_inboxWord(GENESIS_BLOCK_HASH_SLOT), _blockHash, "256");
     }
 
     /// @dev Checks the earliest rules time, then reverts the schedule, which could not be changed.

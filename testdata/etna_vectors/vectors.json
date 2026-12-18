@@ -1609,19 +1609,7 @@
     }
   ],
   "packed_words": {
-    "inbox_255": [
-      {
-        "genesis_height": "6",
-        "l1_block": "19000000",
-        "word": "0x000000000000000000000000000000000000000000000121eac0000000000006"
-      },
-      {
-        "genesis_height": "281474976710655",
-        "l1_block": "281474976710655",
-        "word": "0x0000000000000000000000000000000000000000ffffffffffffffffffffffff"
-      }
-    ],
-    "inbox_261_word1": [
+    "inbox_257_word1": [
       {
         "parent_height": "12",
         "generation": "1",
@@ -1633,7 +1621,7 @@
         "word": "0x0000000000000000000000000000000000000000ffffffffffffffffffffffff"
       }
     ],
-    "inbox_264": [
+    "inbox_260": [
       {
         "active_rules": "1",
         "next_rules": "2",
@@ -1699,28 +1687,14 @@
         "config_hash": "252",
         "last_checkpoint_height": "253",
         "last_checkpoint_hash": "254",
-        "genesis_packed": "255",
-        "genesis_block_hash": "256",
-        "genesis_state_root": "257",
-        "fallback_keys_hash": "258",
-        "min_total_stake": "259",
-        "max_anchor_age": "260",
-        "landings": "261",
-        "generations": "262",
-        "recovery_nonce": "263",
-        "rules_schedule": "264"
+        "fallback_keys_hash": "255",
+        "min_total_stake": "256",
+        "landings": "257",
+        "generations": "258",
+        "recovery_nonce": "259",
+        "rules_schedule": "260"
       },
       "packing": {
-        "genesis_packed": {
-          "genesis_height": {
-            "offset": "0",
-            "bits": "48"
-          },
-          "l1_block": {
-            "offset": "48",
-            "bits": "48"
-          }
-        },
         "landing_word1": {
           "parent_height": {
             "offset": "0",
@@ -1750,30 +1724,30 @@
           }
         }
       },
-      "anchor_slots": ["251", "253", "254", "258", "259", "264"],
+      "anchor_slots": ["251", "253", "254", "255", "256", "260"],
       "landing_slots": [
         {
           "height": "0",
           "slots": [
-            "0xa5baec7d73105a3c7298203bb205bbc41b63fa384ae73a6016b890a7ca29ae2d",
-            "0xa5baec7d73105a3c7298203bb205bbc41b63fa384ae73a6016b890a7ca29ae2e",
-            "0xa5baec7d73105a3c7298203bb205bbc41b63fa384ae73a6016b890a7ca29ae2f"
+            "0x0cdd55771c7d27dcc6a0e4e270b6c2288741ffbaa23147ee33eabaa4ce4aa59f",
+            "0x0cdd55771c7d27dcc6a0e4e270b6c2288741ffbaa23147ee33eabaa4ce4aa5a0",
+            "0x0cdd55771c7d27dcc6a0e4e270b6c2288741ffbaa23147ee33eabaa4ce4aa5a1"
           ]
         },
         {
           "height": "6",
           "slots": [
-            "0xbbf75de7343a99cd74b2a936f0ef24365e7fb8b287e26761d8fc62559d69ab5f",
-            "0xbbf75de7343a99cd74b2a936f0ef24365e7fb8b287e26761d8fc62559d69ab60",
-            "0xbbf75de7343a99cd74b2a936f0ef24365e7fb8b287e26761d8fc62559d69ab61"
+            "0xd1dbeff2b841bef0721ade37ae30184a1247d42168ac99ffbab425622c276864",
+            "0xd1dbeff2b841bef0721ade37ae30184a1247d42168ac99ffbab425622c276865",
+            "0xd1dbeff2b841bef0721ade37ae30184a1247d42168ac99ffbab425622c276866"
           ]
         },
         {
           "height": "18",
           "slots": [
-            "0x43efb39abcdb7f44d873b156f07d54d6de29b0ee8065ae3f66dbf95aa16b3774",
-            "0x43efb39abcdb7f44d873b156f07d54d6de29b0ee8065ae3f66dbf95aa16b3775",
-            "0x43efb39abcdb7f44d873b156f07d54d6de29b0ee8065ae3f66dbf95aa16b3776"
+            "0x1b2fc20e33cab02dfb9da023cc5ac5e82b653639dffff2a1a68b15e5abb3bdb5",
+            "0x1b2fc20e33cab02dfb9da023cc5ac5e82b653639dffff2a1a68b15e5abb3bdb6",
+            "0x1b2fc20e33cab02dfb9da023cc5ac5e82b653639dffff2a1a68b15e5abb3bdb7"
           ]
         }
       ],
@@ -1781,21 +1755,21 @@
         {
           "generation": "0",
           "slots": [
-            "0x36b574eb542e18a2932b42c3f7b99e0cccde75c2d7e80ac19800931af8e17fa2",
-            "0x36b574eb542e18a2932b42c3f7b99e0cccde75c2d7e80ac19800931af8e17fa3",
-            "0x36b574eb542e18a2932b42c3f7b99e0cccde75c2d7e80ac19800931af8e17fa4",
-            "0x36b574eb542e18a2932b42c3f7b99e0cccde75c2d7e80ac19800931af8e17fa5",
-            "0x36b574eb542e18a2932b42c3f7b99e0cccde75c2d7e80ac19800931af8e17fa6"
+            "0x565a22c1af7fcc038f06206699a6bd0ad8c85d23dafe9aebac3e0df68e8fb320",
+            "0x565a22c1af7fcc038f06206699a6bd0ad8c85d23dafe9aebac3e0df68e8fb321",
+            "0x565a22c1af7fcc038f06206699a6bd0ad8c85d23dafe9aebac3e0df68e8fb322",
+            "0x565a22c1af7fcc038f06206699a6bd0ad8c85d23dafe9aebac3e0df68e8fb323",
+            "0x565a22c1af7fcc038f06206699a6bd0ad8c85d23dafe9aebac3e0df68e8fb324"
           ]
         },
         {
           "generation": "1",
           "slots": [
-            "0x9338693306232b448a0d8b70aaf6d02effece4e40c2a46a6f142865bf1c4ecb1",
-            "0x9338693306232b448a0d8b70aaf6d02effece4e40c2a46a6f142865bf1c4ecb2",
-            "0x9338693306232b448a0d8b70aaf6d02effece4e40c2a46a6f142865bf1c4ecb3",
-            "0x9338693306232b448a0d8b70aaf6d02effece4e40c2a46a6f142865bf1c4ecb4",
-            "0x9338693306232b448a0d8b70aaf6d02effece4e40c2a46a6f142865bf1c4ecb5"
+            "0x902d1eb9cb7bf5a8087a0aabaf00b340029088a7a2af68d406d96c3be8e809b6",
+            "0x902d1eb9cb7bf5a8087a0aabaf00b340029088a7a2af68d406d96c3be8e809b7",
+            "0x902d1eb9cb7bf5a8087a0aabaf00b340029088a7a2af68d406d96c3be8e809b8",
+            "0x902d1eb9cb7bf5a8087a0aabaf00b340029088a7a2af68d406d96c3be8e809b9",
+            "0x902d1eb9cb7bf5a8087a0aabaf00b340029088a7a2af68d406d96c3be8e809ba"
           ]
         }
       ]

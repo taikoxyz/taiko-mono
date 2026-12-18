@@ -1203,19 +1203,13 @@ def keccak_stdin(data):
 # Packed words, fields from the least-significant bit: vector key ->
 # (layout table, packing name, fields, ordinary values). Each also gets an all-max item.
 PACKED = {
-    "inbox_255": (
-        "inbox",
-        "genesis_packed",
-        ("genesis_height", "l1_block"),
-        (6, 19_000_000),
-    ),
-    "inbox_261_word1": (
+    "inbox_257_word1": (
         "inbox",
         "landing_word1",
         ("parent_height", "generation"),
         (12, 1),
     ),
-    "inbox_264": (
+    "inbox_260": (
         "inbox",
         "rules_schedule",
         ("active_rules", "next_rules", "rules_time", "stop_time"),
@@ -1269,8 +1263,8 @@ def packed_words():
         ]
     # Unused high bits stay zero.
     for key, width in (
-        ("inbox_261_word1", 96),
-        ("inbox_264", 192),
+        ("inbox_257_word1", 96),
+        ("inbox_260", 192),
         ("staking_key_seat", 16),
         ("staking_record_word2", 72),
     ):
@@ -1281,7 +1275,7 @@ def packed_words():
 
 
 def generation_words():
-    """Slot 262 generation records copy maxAnchorAge from slot 260 when written."""
+    """Slot 258 generation records copy the implementation's maxAnchorAge when written."""
     fields = ("generation", "start_height", "l1_block_number", "l1_timestamp",
               "fallback_keys_hash", "max_anchor_age")
     cases = (
@@ -1296,20 +1290,16 @@ INBOX_SLOTS = {
     "config_hash": 252,
     "last_checkpoint_height": 253,
     "last_checkpoint_hash": 254,
-    "genesis_packed": 255,
-    "genesis_block_hash": 256,
-    "genesis_state_root": 257,
-    "fallback_keys_hash": 258,
-    "min_total_stake": 259,
-    "max_anchor_age": 260,
-    "landings": 261,
-    "generations": 262,
-    "recovery_nonce": 263,
-    "rules_schedule": 264,
+    "fallback_keys_hash": 255,
+    "min_total_stake": 256,
+    "landings": 257,
+    "generations": 258,
+    "recovery_nonce": 259,
+    "rules_schedule": 260,
 }
 # The anchor witness's slots in proof order.
-ANCHOR_SLOTS = (251, 253, 254, 258, 259, 264)
-assert sorted(INBOX_SLOTS.values()) == list(range(251, 265))
+ANCHOR_SLOTS = (251, 253, 254, 255, 256, 260)
+assert sorted(INBOX_SLOTS.values()) == list(range(251, 261))
 assert set(ANCHOR_SLOTS) <= set(INBOX_SLOTS.values())
 
 
@@ -1994,7 +1984,7 @@ SPEC_TOPICS = {
 
 def governance_events(key_list):
     """Topics and non-indexed data of the Inbox and staking events, labelled by contract."""
-    rules_schedule = int(pack(*PACKED["inbox_264"][2:]), 16)
+    rules_schedule = int(pack(*PACKED["inbox_260"][2:]), 16)
     initial_keys = (K1,)
     definitions = {
         "fallback_keys_updated": (

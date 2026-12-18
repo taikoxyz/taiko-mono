@@ -55,20 +55,16 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint256 internal constant CONFIG_HASH_SLOT = 252;
     uint256 internal constant LAST_CHECKPOINT_HEIGHT_SLOT = 253;
     uint256 internal constant LAST_CHECKPOINT_HASH_SLOT = 254;
-    uint256 internal constant GENESIS_PACKED_SLOT = 255;
-    uint256 internal constant GENESIS_BLOCK_HASH_SLOT = 256;
-    uint256 internal constant GENESIS_STATE_ROOT_SLOT = 257;
-    uint256 internal constant FALLBACK_KEYS_HASH_SLOT = 258;
-    uint256 internal constant MIN_TOTAL_STAKE_SLOT = 259;
-    uint256 internal constant MAX_ANCHOR_AGE_SLOT = 260;
-    uint256 internal constant LANDINGS_SLOT = 261;
-    uint256 internal constant GENERATIONS_SLOT = 262;
-    uint256 internal constant RECOVERY_NONCE_SLOT = 263;
-    uint256 internal constant RULES_SCHEDULE_SLOT = 264;
-    /// @dev Length here; entries two words each from keccak256(265).
-    uint256 internal constant FALLBACK_KEYS_SLOT = 265;
-    /// @dev Slots 266-300, the gap, which nothing writes.
-    uint256 internal constant FIRST_GAP_SLOT = 266;
+    uint256 internal constant FALLBACK_KEYS_HASH_SLOT = 255;
+    uint256 internal constant MIN_TOTAL_STAKE_SLOT = 256;
+    uint256 internal constant LANDINGS_SLOT = 257;
+    uint256 internal constant GENERATIONS_SLOT = 258;
+    uint256 internal constant RECOVERY_NONCE_SLOT = 259;
+    uint256 internal constant RULES_SCHEDULE_SLOT = 260;
+    /// @dev Length here; entries two words each from keccak256(261).
+    uint256 internal constant FALLBACK_KEYS_SLOT = 261;
+    /// @dev Slots 262-300, the gap, which nothing writes.
+    uint256 internal constant FIRST_GAP_SLOT = 262;
 
     // ---------------------------------------------------------------
     // Deployment parameters
@@ -95,7 +91,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint8 internal constant K1_PREFIX = 0x02;
     bytes32 internal constant K1_X =
         0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798;
-    /// @dev Nonzero so that slot 259 shows the write.
+    /// @dev Nonzero so that slot 256 shows the write.
     uint256 internal constant MIN_TOTAL_STAKE = 100_000_000 ether;
 
     bytes32 internal constant FALLBACK_KEYS_TAG = bytes32("ETNA_FALLBACK_KEYS_V1");
@@ -180,7 +176,8 @@ abstract contract EtnaInboxTestBase is CommonTest {
             unzenInbox: address(0),
             etnaForkTime: 0,
             genesisSetter: address(0),
-            unsettledLimit: UNSETTLED_LIMIT
+            unsettledLimit: UNSETTLED_LIMIT,
+            maxAnchorAge: MAX_ANCHOR_AGE
         });
     }
 
@@ -189,8 +186,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
             genesisBlockHash: GENESIS_BLOCK_HASH,
             genesisStateRoot: GENESIS_STATE_ROOT,
             fallbackKeys: _defaultFallbackKeys(),
-            minTotalStake: MIN_TOTAL_STAKE,
-            maxAnchorAge: MAX_ANCHOR_AGE
+            minTotalStake: MIN_TOTAL_STAKE
         });
     }
 
@@ -244,7 +240,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
         return keccak256(abi.encode(FALLBACK_KEYS_TAG, _entries));
     }
 
-    /// @dev The five slot 262 words of `_generations[_generation]`.
+    /// @dev The five slot 258 words of `_generations[_generation]`.
     function _generationRecord(uint256 _generation)
         internal
         view
@@ -258,12 +254,31 @@ abstract contract EtnaInboxTestBase is CommonTest {
         record_.maxAnchorAge = uint48(uint256(vm.load(inboxProxy, bytes32(slot + 4))));
     }
 
+    /// @dev Upgrades the proxy to an implementation that differs only in `maxAnchorAge`.
+    function _upgradeMaxAnchorAge(uint256 _maxAnchorAge) internal {
+        EtnaInbox inbox = EtnaInbox(inboxProxy);
+        IEtnaInbox.Config memory config = IEtnaInbox.Config({
+            proofVerifier: address(landVerifier),
+            signalService: inbox.signalService(),
+            etnaStaking: inbox.etnaStaking(),
+            l2ChainId: inbox.l2ChainId(),
+            maxBatchBlocks: inbox.maxBatchBlocks(),
+            unzenInbox: inbox.unzenInbox(),
+            etnaForkTime: inbox.etnaForkTime(),
+            genesisSetter: inbox.genesisSetter(),
+            unsettledLimit: inbox.unsettledLimit(),
+            maxAnchorAge: _maxAnchorAge
+        });
+        EssentialContract(inboxProxy).upgradeTo(address(_newInboxImpl(config)));
+        assertEq(inbox.maxAnchorAge(), _maxAnchorAge, "upgraded maxAnchorAge");
+    }
+
     /// @dev The start height of the current generation's record.
     function _currentStartHeight() internal view returns (uint256) {
         return _generationRecord(EtnaInbox(inboxProxy).recoveryGeneration()).startHeight;
     }
 
-    /// @dev The packed slot 264 word.
+    /// @dev The packed slot 260 word.
     function _rulesSchedule() internal view returns (IEtnaInbox.RulesSchedule memory) {
         uint256 word = uint256(vm.load(inboxProxy, bytes32(RULES_SCHEDULE_SLOT)));
         return IEtnaInbox.RulesSchedule({

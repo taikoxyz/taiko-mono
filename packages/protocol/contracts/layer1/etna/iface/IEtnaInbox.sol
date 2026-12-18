@@ -26,6 +26,8 @@ interface IEtnaInbox {
         address genesisSetter;
         /// @notice `U`, the maximum number of unsettled L2 blocks, in [1, 262,144].
         uint64 unsettledLimit;
+        /// @notice In seconds, in [1152, 2^48).
+        uint256 maxAnchorAge;
     }
 
     /// @notice A DAO fallback key: a SEC1 compressed secp256k1 key `ckPrefix ‖ ckX`.
@@ -44,8 +46,6 @@ interface IEtnaInbox {
         bytes32 genesisStateRoot;
         FallbackKey[] fallbackKeys;
         uint256 minTotalStake;
-        /// @notice In seconds, in [1152, 2^48).
-        uint256 maxAnchorAge;
     }
 
     /// @notice The public inputs of `land`.
@@ -69,17 +69,7 @@ interface IEtnaInbox {
         bytes32 blockHash;
     }
 
-    /// @notice The start record (slots 255-257).
-    struct GenesisRecord {
-        /// @notice The Etna start S: block 0 on a new network, the last Unzen block otherwise.
-        uint48 genesisHeight;
-        /// @notice `L1_0`: the L1 block of the start write.
-        uint48 l1Block;
-        bytes32 startBlockHash;
-        bytes32 startStateRoot;
-    }
-
-    /// @notice The rules schedule (slot 264); zero at initialization.
+    /// @notice The rules schedule (slot 260); zero at initialization.
     struct RulesSchedule {
         /// @notice The ruleset of blocks before `rulesTime`.
         uint48 activeRules;
@@ -91,7 +81,7 @@ interface IEtnaInbox {
         uint48 stopTime;
     }
 
-    /// @notice The landing record of a height (slot 261); never pruned.
+    /// @notice The landing record of a height (slot 257); never pruned.
     struct Landing {
         /// @notice The checkpoint `c` the landing settled on, not the proof's parent.
         uint48 parentHeight;
@@ -102,7 +92,7 @@ interface IEtnaInbox {
         bytes32 cometHash;
     }
 
-    /// @notice A generation's record (slot 262). Written once.
+    /// @notice A generation's record (slot 258). Written once.
     struct Generation {
         /// @notice The checkpoint height the generation starts from.
         uint256 startHeight;
@@ -111,7 +101,7 @@ interface IEtnaInbox {
         uint256 l1Timestamp;
         /// @notice The fallback key hash when the record was written.
         bytes32 fallbackKeysHash;
-        /// @notice The Inbox's `maxAnchorAge` when the record was written.
+        /// @notice The implementation's `maxAnchorAge` when the record was written.
         uint48 maxAnchorAge;
     }
 
@@ -126,7 +116,7 @@ interface IEtnaInbox {
     event StartWritten(uint256 height, bytes32 blockHash, bytes32 stateRoot);
 
     /// @notice Emitted by `setFallbackKeys` and by `activate`.
-    /// @param fallbackKeysHash The new fallback key hash (slot 258).
+    /// @param fallbackKeysHash The new fallback key hash (slot 255).
     /// @param keys The stored list.
     event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
 
@@ -135,7 +125,7 @@ interface IEtnaInbox {
     event MinTotalStakeUpdated(uint256 value);
 
     /// @notice Emitted by `scheduleRules`, `scheduleStop` and `recover`.
-    /// @param value The new slot 264 word, packed as in `RulesSchedule`.
+    /// @param value The new slot 260 word, packed as in `RulesSchedule`.
     event RulesScheduleUpdated(uint256 value);
 
     /// @notice Emitted when `land` settles `(c, h]` with a proof covering `(p, h]`.
@@ -159,8 +149,8 @@ interface IEtnaInbox {
     // External Functions
     // ---------------------------------------------------------------
 
-    /// @notice Initializes the Inbox: writes the config hash, `maxAnchorAge`, the fallback key set
-    /// and `minTotalStake`.
+    /// @notice Initializes the Inbox: writes the config hash, the fallback key set and
+    /// `minTotalStake`.
     /// @dev Only the owner, once. On a new network it also performs the start write with S = 0; on
     /// a switching network `setEtnaGenesis` does.
     /// @param _params The initialization inputs.
@@ -187,7 +177,7 @@ interface IEtnaInbox {
     /// @notice Starts a new recovery generation at the current checkpoint `c`.
     /// @dev Only the owner.
     /// @param _expectedC The checkpoint height the call was authorized for.
-    /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 263).
+    /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 259).
     /// @param _validUntil The inclusive L1 Unix timestamp deadline in seconds.
     /// @param _rules Zero, or the ruleset the new generation runs from its first block.
     function recover(
@@ -234,7 +224,7 @@ interface IEtnaInbox {
     function invalidateRecoveryNonce(uint256 _expectedRecoveryNonce) external;
 
     /// @notice Returns the recovery authorization nonce.
-    /// @return nonce_ Slot 263, initially zero.
+    /// @return nonce_ Slot 259, initially zero.
     function recoveryNonce() external view returns (uint256 nonce_);
 
     /// @notice Returns the recovery generation (slot 251).
@@ -249,24 +239,25 @@ interface IEtnaInbox {
     /// @return The checkpoint.
     function lastCheckpoint() external view returns (LandedCheckpoint memory);
 
-    /// @notice Returns the stored fallback key list (slot 265).
+    /// @notice Returns the stored fallback key list (slot 261).
     /// @return The list; empty before initialization.
     function getFallbackKeys() external view returns (FallbackKey[] memory);
 
-    /// @notice Returns the fallback key hash (slot 258).
+    /// @notice Returns the fallback key hash (slot 255).
     /// @return The hash of `getFallbackKeys()`; zero before initialization.
     function fallbackKeysHash() external view returns (bytes32);
 
-    /// @notice Returns `minTotalStake` (slot 259).
+    /// @notice Returns `minTotalStake` (slot 256).
     /// @return The threshold in token base units.
     function minTotalStake() external view returns (uint256);
 
-    /// @notice Returns the maximum anchor age in seconds (slot 260).
-    /// @dev The value the next generation record copies; a generation uses its own record's value.
-    /// @return The maximum anchor age; zero before initialization.
+    /// @notice Returns the maximum anchor age in seconds.
+    /// @dev Set by the implementation; a new implementation's value reaches blocks only through the
+    /// next generation record, which copies it. A generation uses its own record's value.
+    /// @return The maximum anchor age, in [1152, 2^48).
     function maxAnchorAge() external view returns (uint48);
 
-    /// @notice Returns the landing record of an L2 height (slot 261).
+    /// @notice Returns the landing record of an L2 height (slot 257).
     /// @param _height The L2 height.
     /// @return The record; all zero if no landing ended at `_height`.
     function landings(uint256 _height) external view returns (Landing memory);

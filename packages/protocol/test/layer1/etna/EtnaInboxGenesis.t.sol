@@ -70,6 +70,21 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _newInboxImpl(cfg);
     }
 
+    function test_constructor_RevertWhen_MaxAnchorAgeOutOfRange() external {
+        IEtnaInbox.Config memory cfg = _defaultConfig();
+        cfg.maxAnchorAge = 1151;
+        vm.expectRevert(IEtnaInbox.InvalidMaxAnchorAge.selector);
+        _newInboxImpl(cfg);
+        cfg.maxAnchorAge = _TWO_POW_48;
+        vm.expectRevert(IEtnaInbox.InvalidMaxAnchorAge.selector);
+        _newInboxImpl(cfg);
+
+        cfg.maxAnchorAge = 1152;
+        assertEq(_newInboxImpl(cfg).maxAnchorAge(), 1152, "1152");
+        cfg.maxAnchorAge = _TWO_POW_48 - 1;
+        assertEq(_newInboxImpl(cfg).maxAnchorAge(), _TWO_POW_48 - 1, "2^48 - 1");
+    }
+
     function test_activate_rejectsMaxBatchBlocks0() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = 0;
@@ -140,19 +155,14 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(bytes32(_load(CONFIG_HASH_SLOT)), _DEFAULT_CONFIG_HASH, "252");
         assertEq(_load(LAST_CHECKPOINT_HEIGHT_SLOT), 0, "253");
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "254");
-        assertEq(_load(GENESIS_PACKED_SLOT), 0 | l1Block << 48, "255");
-        assertEq(_load(GENESIS_PACKED_SLOT) >> 96, 0, "255: every bit from 96 up is zero");
-        assertEq(bytes32(_load(GENESIS_BLOCK_HASH_SLOT)), GENESIS_BLOCK_HASH, "256");
-        assertEq(bytes32(_load(GENESIS_STATE_ROOT_SLOT)), GENESIS_STATE_ROOT, "257");
-        assertEq(_load(FALLBACK_KEYS_SLOT), keys.length, "265: the list's length");
-        assertEq(bytes32(_load(258)), keysHash, "258");
-        assertEq(bytes32(_load(258)), IEtnaInbox(inboxProxy).fallbackKeysHash(), "258 view");
-        assertEq(_load(259), _defaultInitParams().minTotalStake, "259");
-        assertEq(_load(259), IEtnaInbox(inboxProxy).minTotalStake(), "259 view");
-        assertEq(_load(MAX_ANCHOR_AGE_SLOT), MAX_ANCHOR_AGE, "260");
+        assertEq(_load(FALLBACK_KEYS_SLOT), keys.length, "261: the list's length");
+        assertEq(bytes32(_load(255)), keysHash, "255");
+        assertEq(bytes32(_load(255)), IEtnaInbox(inboxProxy).fallbackKeysHash(), "255 view");
+        assertEq(_load(256), _defaultInitParams().minTotalStake, "256");
+        assertEq(_load(256), IEtnaInbox(inboxProxy).minTotalStake(), "256 view");
         for (uint256 slot = 251; slot < 301; ++slot) {
             if (slot == CONFIG_HASH_SLOT || slot == FALLBACK_KEYS_SLOT) continue;
-            if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= MAX_ANCHOR_AGE_SLOT) continue;
+            if (slot >= LAST_CHECKPOINT_HASH_SLOT && slot <= MIN_TOTAL_STAKE_SLOT) continue;
             assertEq(_load(slot), 0, string.concat("slot ", vm.toString(slot)));
         }
         // `reinitializer(2)`: `init`'s `initializer` left version 1.
@@ -182,8 +192,8 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
                 inboxProxy,
                 bytes32(uint256(keccak256(abi.encode(uint256(0), GENERATIONS_SLOT))) + 4)
             ),
-            bytes32(_load(MAX_ANCHOR_AGE_SLOT)),
-            "generations(0) word 5 is the slot 260 word"
+            bytes32(uint256(MAX_ANCHOR_AGE)),
+            "generations(0) word 5 is the implementation's maxAnchorAge"
         );
         IEtnaInbox.RulesSchedule memory schedule = _rulesSchedule();
         assertEq(schedule.activeRules | schedule.nextRules | schedule.rulesTime, 0, "rules 0");
@@ -259,18 +269,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(bytes32(_load(LAST_CHECKPOINT_HASH_SLOT)), GENESIS_BLOCK_HASH, "genesis kept");
     }
 
-    function test_activate_RevertWhen_MaxAnchorAgeOutOfRange() external {
-        IEtnaInbox.InitParams memory params = _defaultInitParams();
-        params.maxAnchorAge = 1151;
-        _assertInitRejects(params, IEtnaInbox.InvalidMaxAnchorAge.selector);
-        params.maxAnchorAge = _TWO_POW_48;
-        _assertInitRejects(params, IEtnaInbox.InvalidMaxAnchorAge.selector);
-        params.maxAnchorAge = 1152;
-        _assertInitAccepts(params);
-        params.maxAnchorAge = _TWO_POW_48 - 1;
-        _assertInitAccepts(params);
-    }
-
     function test_activate_RevertWhen_GenesisHashOrStateRootZero() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.genesisBlockHash = 0;
@@ -288,7 +286,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         vm.roll(_TWO_POW_48 - 1);
         _upgradeAndActivate(inboxImpl, _defaultInitParams());
-        assertEq(_load(GENESIS_PACKED_SLOT) >> 48, _TWO_POW_48 - 1, "L1_0");
         assertEq(_generationRecord(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)");
     }
 
@@ -313,10 +310,9 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         assertEq(IEtnaInbox(inboxProxy).configHash(), 0, "not initialized");
         assertEq(_load(CONFIG_HASH_SLOT), 0, "252");
         assertEq(_load(LAST_CHECKPOINT_HASH_SLOT), 0, "254");
-        assertEq(_load(GENESIS_PACKED_SLOT), 0, "255");
-        assertEq(_load(FALLBACK_KEYS_SLOT), 0, "265");
-        assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "258");
-        assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "259");
+        assertEq(_load(FALLBACK_KEYS_SLOT), 0, "261");
+        assertEq(_load(FALLBACK_KEYS_HASH_SLOT), 0, "255");
+        assertEq(_load(MIN_TOTAL_STAKE_SLOT), 0, "256");
         assertEq(IEtnaInbox(inboxProxy).landings(0).elHash, 0, "landings(0)");
         assertEq(_generationRecord(0).l1BlockNumber, 0, "generations(0)");
         assertEq(uint8(_load(0)), 1, "initializer version");
@@ -350,23 +346,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     {
         vm.expectRevert(_selector);
         _upgradeAndActivate(inboxImpl, _params);
-    }
-
-    /// @dev Initializes, checks the stored parameters, then restores the uninitialized state.
-    function _assertInitAccepts(IEtnaInbox.InitParams memory _params) private {
-        uint256 fresh = vm.snapshotState();
-        _upgradeAndActivate(inboxImpl, _params);
-        IEtnaInbox inbox = IEtnaInbox(inboxProxy);
-        assertNotEq(inbox.configHash(), 0, "initialized");
-        assertEq(inbox.configHash(), _DEFAULT_CONFIG_HASH, "config hash");
-        assertEq(inbox.maxAnchorAge(), _params.maxAnchorAge, "max anchor age");
-        assertEq(inbox.minTotalStake(), _params.minTotalStake, "minTotalStake");
-        assertEq(
-            inbox.fallbackKeysHash(),
-            keccak256(abi.encode(bytes32("ETNA_FALLBACK_KEYS_V1"), _params.fallbackKeys)),
-            "fallback key hash"
-        );
-        vm.revertToState(fresh);
     }
 
     function _load(uint256 _slot) private view returns (uint256) {
