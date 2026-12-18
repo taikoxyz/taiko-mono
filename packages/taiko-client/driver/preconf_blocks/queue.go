@@ -24,6 +24,8 @@ type envelopeQueueItem struct {
 	// unattachedAt is when signed gossip delivered this envelope while it could not be attached to the
 	// local chain, and zero for envelopes cached for any other reason.
 	unattachedAt time.Time
+	// seq numbers items in the order their blocks were first cached, which a move to the front keeps.
+	seq uint64
 }
 
 // envelopeQueue tracks the latest envelopes from the P2P gossip messages.
@@ -45,12 +47,12 @@ func newEnvelopeQueue() *envelopeQueue {
 // tracks the block, and reports whether the queue changed. unattachedAt is zero unless signed gossip
 // delivered the envelope. The first such gossip of a tracked block without an unattachedAt replaces the
 // tracked envelope, whose payload may have come from a response that only signs the block hash, and moves
-// it to the front so that eviction cannot cut its record short.
+// it to the front so that eviction cannot cut its record short. The move leaves the block's seq unchanged.
 func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt time.Time) bool {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
-	vacated, tracked := len(q.envelopes)-1, false
+	vacated, seq := len(q.envelopes)-1, uint64(0)
 	for i, item := range q.envelopes {
 		if item == nil {
 			break // no more items
@@ -59,17 +61,18 @@ func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt 
 			if unattachedAt.IsZero() || !item.unattachedAt.IsZero() {
 				return false
 			}
-			vacated, tracked = i, true
+			vacated, seq = i, item.seq
 			break
 		}
 	}
 
-	copy(q.envelopes[1:vacated+1], q.envelopes[:vacated])
-	q.envelopes[0] = &envelopeQueueItem{id: id, envelope: envelope, unattachedAt: unattachedAt}
-	if !tracked {
+	if seq == 0 {
 		q.totalCached++
+		seq = q.totalCached
 		metrics.DriverPreconfEnvelopeCachedCounter.Inc()
 	}
+	copy(q.envelopes[1:vacated+1], q.envelopes[:vacated])
+	q.envelopes[0] = &envelopeQueueItem{id: id, envelope: envelope, unattachedAt: unattachedAt, seq: seq}
 	return true
 }
 
@@ -182,16 +185,25 @@ func (q *envelopeQueue) hasExact(id uint64, hash common.Hash) bool {
 	return false
 }
 
-// getLatestEnvelope retrieves the latest envelope stored in the queue.
+// getLatestEnvelope retrieves the envelope of the most recently cached block.
 func (q *envelopeQueue) getLatestEnvelope() *preconf.Envelope {
 	q.lock.RLock()
 	defer q.lock.RUnlock()
 
-	if q.envelopes[0] == nil {
+	var latest *envelopeQueueItem
+	for _, item := range q.envelopes {
+		if item == nil {
+			break // no more items
+		}
+		if latest == nil || item.seq > latest.seq {
+			latest = item
+		}
+	}
+	if latest == nil {
 		return nil
 	}
 
-	return q.envelopes[0].envelope
+	return latest.envelope
 }
 
 // getTotalCached retrieves the total number of cached envelopes after the initialization of the queue.
