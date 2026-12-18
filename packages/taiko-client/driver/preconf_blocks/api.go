@@ -213,6 +213,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	// always update the highest unsafe L2 payload block ID.
 	// it's either higher than the existing one, or we reorged.
 	s.updateHighestUnsafeL2Payload(header.Number.Uint64())
+	s.retirePendingGossip(header.Number.Uint64())
 
 	// Propagate the preconfirmation block to the P2P network, if the current server
 	// connects to the P2P network.

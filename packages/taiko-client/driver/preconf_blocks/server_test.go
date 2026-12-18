@@ -101,7 +101,8 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 }
 
 type stubPreconfBlockChainSyncer struct {
-	err error
+	headers []*types.Header
+	err     error
 }
 
 func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
@@ -109,7 +110,7 @@ func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
 	[]*preconf.Envelope,
 	bool,
 ) ([]*types.Header, error) {
-	return nil, s.err
+	return s.headers, s.err
 }
 
 func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {

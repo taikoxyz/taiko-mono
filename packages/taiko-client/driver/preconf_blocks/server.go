@@ -376,7 +376,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	}
 
 	// Ensure the preconfirmation block number is greater than the current head L1 origin block ID.
-	headL1Origin, err := checkMessageBlockNumber(ctx, s.rpc, msg)
+	headL1Origin, err := s.checkMessageBlockNumber(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("failed to check message block number: %w", err)
 	}
@@ -497,7 +497,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	)
 
 	// Ensure the preconfirmation block number is greater than the current head L1 origin block ID.
-	headL1Origin, err := checkMessageBlockNumber(ctx, s.rpc, msg)
+	headL1Origin, err := s.checkMessageBlockNumber(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("failed to check message block number: %w", err)
 	}
@@ -976,6 +976,9 @@ func (s *PreconfBlockAPIServer) ImportChildBlocksFromCache(
 		}
 		if idx > 0 {
 			currentPayload = childPayloads[idx-1]
+			for _, envelope := range childPayloads[:idx] {
+				s.retireReachedGossip(envelope.Payload.BlockHash)
+			}
 			s.updateHighestUnsafeL2Payload(uint64(currentPayload.Payload.BlockNumber))
 			metrics.DriverImportedPreconBlocksFromCacheCounter.Add(float64(idx))
 		}
@@ -1509,6 +1512,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"hash", msg.ExecutionPayload.BlockHash.Hex(),
 				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 			)
+			s.retireReachedGossip(msg.ExecutionPayload.BlockHash)
 			return true, nil
 		} else {
 			log.Info(
@@ -1593,10 +1597,48 @@ func (s *PreconfBlockAPIServer) setUnsafeHead(blockID uint64) {
 	s.statusMutex.Lock()
 	defer s.statusMutex.Unlock()
 
+	s.highestUnsafeL2PayloadBlockID = blockID
+}
+
+// retirePendingGossip drops pending gossip at or below a block that this node built as the
+// sequencer.
+func (s *PreconfBlockAPIServer) retirePendingGossip(blockID uint64) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
 	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
 		return pending.blockID <= blockID
 	})
-	s.highestUnsafeL2PayloadBlockID = blockID
+}
+
+// retireReachedGossip drops the pending gossip of a block on this node's chain. A broadcast at the
+// same height on another fork stays, since that fork may still replace this node's chain.
+func (s *PreconfBlockAPIServer) retireReachedGossip(hash common.Hash) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	delete(s.pendingGossip, hash)
+}
+
+// retireConfirmedGossip drops pending gossip at or below the head L1 origin whose block is
+// canonical. A record at a height that holds another block may come from an L1 chain that this
+// node has not derived yet, so it stays.
+func (s *PreconfBlockAPIServer) retireConfirmedGossip(ctx context.Context, headL1Origin uint64) {
+	s.statusMutex.Lock()
+	covered := make(map[common.Hash]uint64)
+	for hash, pending := range s.pendingGossip {
+		if pending.blockID <= headL1Origin {
+			covered[hash] = pending.blockID
+		}
+	}
+	s.statusMutex.Unlock()
+
+	for hash, blockID := range covered {
+		header, err := s.rpc.L2.HeaderByNumber(ctx, new(big.Int).SetUint64(blockID))
+		if err == nil && header.Hash() == hash {
+			s.retireReachedGossip(hash)
+		}
+	}
 }
 
 func (s *PreconfBlockAPIServer) trackPendingGossip(payload *eth.ExecutionPayload, from peer.ID) {
@@ -1649,6 +1691,9 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 	}
 
 	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+	for _, header := range headers {
+		s.retireReachedGossip(header.Hash())
+	}
 
 	// Drop a cached envelope whose payload does not build its block hash, so later imports from
 	// the cache do not pick it again.

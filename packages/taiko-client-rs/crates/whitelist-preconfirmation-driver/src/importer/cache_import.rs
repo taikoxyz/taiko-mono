@@ -69,9 +69,6 @@ impl WhitelistPreconfirmationImporter {
                             "progressed",
                         );
                         self.cache.remove(&hash);
-                        self.state
-                            .retire_pending_gossip(entry.execution_payload.block_number)
-                            .await;
                         progressed = true;
                     }
                     Ok(false) => {
@@ -147,6 +144,7 @@ impl WhitelistPreconfirmationImporter {
                 block_hash = %block_hash,
                 "dropping already-inserted whitelist preconfirmation payload"
             );
+            self.state.retire_reached_gossip(&block_hash).await;
             return Ok(true);
         }
 
@@ -225,10 +223,12 @@ impl WhitelistPreconfirmationImporter {
                     self.state.remove_recent(&block_hash).await;
                 }
                 self.state.record_inserted_block(block_number);
+                self.state.retire_reached_gossip(&inserted_block_hash).await;
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
                 block_hash: materialized_block_hash,
             } => {
+                self.state.retire_reached_gossip(&materialized_block_hash).await;
                 if materialized_block_hash == block_hash {
                     debug!(
                         block_number,

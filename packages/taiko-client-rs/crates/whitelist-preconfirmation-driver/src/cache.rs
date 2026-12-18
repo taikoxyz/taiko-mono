@@ -1,7 +1,7 @@
 //! In-memory caches and shared runtime state for whitelist preconfirmation envelopes.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -124,26 +124,58 @@ impl SharedPreconfState {
         pending.insert(payload.block_hash, (payload.block_number, payload.timestamp));
     }
 
-    /// Drop pending gossip at or below a height the chain has reached.
+    /// Drop pending gossip at or below a block this node built as the sequencer.
     pub(crate) async fn retire_pending_gossip(&self, height: u64) {
         self.pending_gossip.lock().await.retain(|_, (pending, _)| *pending > height);
     }
 
-    /// Return the highest of the execution head and unexpired pending gossip.
+    /// Drop the pending gossip of a block on this node's chain. A broadcast at the same height on
+    /// another fork stays, since that fork may still replace this node's chain.
+    pub(crate) async fn retire_reached_gossip(&self, hash: &B256) {
+        self.pending_gossip.lock().await.remove(hash);
+    }
+
+    /// Drop pending gossip at or below the confirmed tip whose block `canonical` returns at its
+    /// height. A record at a height that holds another block may come from an L1 chain that this
+    /// node has not derived yet, so it stays.
+    pub(crate) async fn retire_confirmed_gossip<F, Fut>(&self, tip: u64, canonical: F)
+    where
+        F: Fn(u64) -> Fut,
+        Fut: Future<Output = Option<B256>>,
+    {
+        let covered: Vec<(B256, u64)> = self
+            .pending_gossip
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, (height, _))| *height <= tip)
+            .map(|(hash, (height, _))| (*hash, *height))
+            .collect();
+        for (hash, height) in covered {
+            if canonical(height).await == Some(hash) {
+                self.retire_reached_gossip(&hash).await;
+            }
+        }
+    }
+
+    /// Return the highest of the execution head and unexpired pending gossip. Pending gossip is
+    /// read before and after the head, so a record retired or added during the read still counts.
+    /// The head read runs apart from the importer and can predate a record, so it retires nothing.
     pub(crate) async fn highest_unsafe(
         &self,
         read_head: impl Future<Output = Option<u64>>,
         now: u64,
     ) -> u64 {
-        let before_read: HashSet<B256> = self.pending_gossip.lock().await.keys().copied().collect();
-        let head = read_head.await;
+        let before = self.highest_pending(now).await;
+        let head = self.reconcile_reported_head(read_head.await);
+        head.max(before).max(self.highest_pending(now).await)
+    }
+
+    /// Return the highest unexpired pending gossip height, dropping expired records.
+    async fn highest_pending(&self, now: u64) -> u64 {
         let mut pending = self.pending_gossip.lock().await;
-        if let Some(head) = head {
-            pending.retain(|hash, (height, _)| *height > head || !before_read.contains(hash));
-        }
-        let head = self.reconcile_reported_head(head);
         pending.retain(|_, (_, timestamp)| now.saturating_sub(*timestamp) < L1_EPOCH_DURATION_SECS);
-        pending.values().fold(head, |highest, (height, _)| highest.max(*height))
+        pending.values().map(|(height, _)| *height).max().unwrap_or(0)
     }
 
     /// Record `head` and return it; on `None`, return the last recorded head.
@@ -417,6 +449,8 @@ mod tests {
         assert_eq!(state.highest_unsafe(ready(Some(450)), now).await, 460);
         assert_eq!(state.highest_unsafe(ready(None), now).await, 460);
         assert_eq!(state.highest_unsafe(ready(Some(460)), now).await, 460);
+        state.retire_reached_gossip(&tip.execution_payload.block_hash).await;
+        state.retire_reached_gossip(&older.execution_payload.block_hash).await;
         assert_eq!(state.highest_unsafe(ready(Some(390)), now).await, 390);
     }
 
@@ -454,6 +488,36 @@ mod tests {
 
         assert_eq!(state.highest_unsafe(ready(Some(461)), now).await, 461);
         assert_eq!(state.highest_unsafe(ready(Some(458)), now).await, 460);
+    }
+
+    #[tokio::test]
+    async fn status_counts_pending_gossip_retired_during_a_head_read() {
+        let state = SharedPreconfState::new(459);
+        let tip = sample_envelope(B256::repeat_byte(1), 460);
+        let now = tip.execution_payload.timestamp;
+        state.record_pending_gossip(&tip, now).await;
+        let read_before_import = async {
+            state.retire_reached_gossip(&tip.execution_payload.block_hash).await;
+            Some(459)
+        };
+
+        assert_eq!(state.highest_unsafe(read_before_import, now).await, 460);
+    }
+
+    #[tokio::test]
+    async fn confirmed_tip_retires_only_canonical_pending_gossip() {
+        let state = SharedPreconfState::new(465);
+        let confirmed = sample_envelope(B256::repeat_byte(1), 458);
+        let underived = sample_envelope(B256::repeat_byte(2), 456);
+        let now = confirmed.execution_payload.timestamp;
+        state.record_pending_gossip(&confirmed, now).await;
+        state.record_pending_gossip(&underived, now).await;
+        let orphaned = B256::repeat_byte(3);
+        let canonical =
+            |height| ready(Some(if height == 458 { B256::repeat_byte(1) } else { orphaned }));
+
+        state.retire_confirmed_gossip(460, canonical).await;
+        assert_eq!(state.highest_unsafe(ready(Some(455)), now).await, 456);
     }
 
     #[tokio::test]

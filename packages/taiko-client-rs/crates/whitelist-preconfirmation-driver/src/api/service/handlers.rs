@@ -160,6 +160,7 @@ impl WhitelistApi for WhitelistApiService {
             )
             .await?;
         self.state.record_inserted_block(block_number);
+        self.state.retire_pending_gossip(block_number).await;
 
         let execution_payload = crate::payload::execution_payload_from_header(
             &inserted_block.header,

@@ -10,6 +10,9 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
@@ -27,6 +30,60 @@ func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
 	}
 	s.setUnsafeHead(head)
 	return s
+}
+
+// useStatusTestEL points the server at an L2 engine that reports headL1Origin as its head L1
+// origin and serves canonical headers by number.
+func useStatusTestEL(t *testing.T, s *PreconfBlockAPIServer, headL1Origin uint64, canonical ...*types.Header) {
+	el := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int
+			Method string
+			Params []json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "eth_chainId":
+			result = "0x1"
+		case "taiko_headL1Origin":
+			result = &rawdb.L1Origin{BlockID: new(big.Int).SetUint64(headL1Origin)}
+		case "eth_getBlockByNumber":
+			var number hexutil.Uint64
+			if err := json.Unmarshal(req.Params[0], &number); err != nil {
+				t.Error(err)
+				return
+			}
+			for _, header := range canonical {
+				if header.Number.Uint64() == uint64(number) {
+					result = header
+				}
+			}
+		default:
+			t.Errorf("unexpected RPC: %s", req.Method)
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(el.Close)
+	l2, err := rpc.NewEthClient(t.Context(), el.URL, 0)
+	require.NoError(t, err)
+	t.Cleanup(l2.Client.Close)
+	s.rpc.L2 = l2
+}
+
+func seenProposal(lastBlockID uint64, reorged bool) *encoding.LastSeenProposal {
+	return &encoding.LastSeenProposal{
+		TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
+			&shastaBindings.ShastaInboxClientProposed{Id: big.NewInt(1)}, uint64(time.Now().Unix()),
+		),
+		PreconfChainReorged: reorged,
+		LastBlockID:         lastBlockID,
+	}
 }
 
 func reportedHead(t *testing.T, s *PreconfBlockAPIServer) uint64 {
@@ -61,7 +118,8 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 	s.trackPendingGossip(tip, "")
 	require.Equal(t, uint64(100), height())
 	s.trackPendingGossip(tip, "remote")
-	s.trackPendingGossip(cache(400, now), "remote")
+	older := cache(400, now)
+	s.trackPendingGossip(older, "remote")
 	s.trackPendingGossip(cache(500, now-l1EpochSeconds), "remote")
 	s.trackPendingGossip(cache(600, now+2*l1SlotSeconds), "remote")
 	cache(700, now)
@@ -69,6 +127,8 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 
 	s.updateHighestUnsafeL2Payload(350)
 	require.Equal(t, uint64(460), height())
+	s.retireReachedGossip(older.BlockHash)
+	s.retireReachedGossip(tip.BlockHash)
 	s.updateHighestUnsafeL2Payload(460)
 	require.Equal(t, uint64(460), height())
 	s.updateHighestUnsafeL2Payload(99)
@@ -112,17 +172,53 @@ func TestStatusKeepsGossipReceivedBeforeRewind(t *testing.T) {
 func TestStatusKeepsGossipThroughQueuedProposals(t *testing.T) {
 	s := newStatusTestServer(459)
 	s.trackPendingGossip(cachePayload(s, 460, common.Hash{1}, uint64(time.Now().Unix())), "remote")
-	proposal := func(lastBlockID uint64, reorged bool) *encoding.LastSeenProposal {
-		return &encoding.LastSeenProposal{
-			TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
-				&shastaBindings.ShastaInboxClientProposed{Id: big.NewInt(1)}, uint64(time.Now().Unix()),
-			),
-			PreconfChainReorged: reorged,
-			LastBlockID:         lastBlockID,
-		}
-	}
 
-	s.recordLatestSeenProposal(proposal(461, false))
-	s.recordLatestSeenProposal(proposal(458, true))
+	s.recordLatestSeenProposal(seenProposal(461, false))
+	s.recordLatestSeenProposal(seenProposal(458, true))
 	require.Equal(t, uint64(460), reportedHead(t, s))
+}
+
+// This node is on fork A up to 461a while fork B broadcast 460b. Importing 461a, or finding it
+// canonical, retires only 461a: fork B may still replace this node's chain, as the rewind to 459
+// does here.
+func TestStatusRetiresOnlyBroadcastsThisNodeReached(t *testing.T) {
+	for _, canonical := range []bool{false, true} {
+		s := newStatusTestServer(460)
+		now := uint64(time.Now().Unix())
+		a460 := &types.Header{Number: big.NewInt(460), Difficulty: big.NewInt(1), Extra: []byte{}}
+		a461 := &types.Header{Number: big.NewInt(461), Difficulty: big.NewInt(1), Extra: []byte{}, ParentHash: a460.Hash()}
+		if canonical {
+			useStatusTestEL(t, s, 458, a460, a461)
+		} else {
+			useStatusTestEL(t, s, 458, a460)
+		}
+		s.chainSyncer = &stubPreconfBlockChainSyncer{headers: []*types.Header{a461}}
+		s.trackPendingGossip(cachePayload(s, 460, common.Hash{0xb0}, now), "remote")
+		reached := cachePayload(s, 461, a461.Hash(), now)
+		reached.ParentHash = a460.Hash()
+		s.trackPendingGossip(reached, "remote")
+
+		_, err := s.TryImportingPayload(t.Context(), nil, &eth.ExecutionPayloadEnvelope{ExecutionPayload: reached}, "remote")
+		require.NoError(t, err)
+		s.recordLatestSeenProposal(seenProposal(459, true))
+		require.Equal(t, uint64(460), reportedHead(t, s), "canonical=%v", canonical)
+	}
+}
+
+// An L1 reorg replaced the proposal that this node derived up to 460. The sequencer derived the
+// new chain first and broadcast 456 on it, while this node's head L1 origin still reads 460.
+func TestStatusKeepsGossipFromAnUnderivedL1Chain(t *testing.T) {
+	s := newStatusTestServer(465)
+	now := uint64(time.Now().Unix())
+	confirmed := &types.Header{Number: big.NewInt(458), Difficulty: big.NewInt(1), Extra: []byte{}}
+	orphaned := &types.Header{Number: big.NewInt(456), Difficulty: big.NewInt(1), Extra: []byte{}}
+	useStatusTestEL(t, s, 460, confirmed, orphaned)
+	s.trackPendingGossip(cachePayload(s, 458, confirmed.Hash(), now), "remote")
+	fresh := cachePayload(s, 456, common.Hash{0x56}, now)
+	s.trackPendingGossip(fresh, "remote")
+
+	_, err := s.checkMessageBlockNumber(t.Context(), &eth.ExecutionPayloadEnvelope{ExecutionPayload: fresh})
+	require.Error(t, err)
+	s.recordLatestSeenProposal(seenProposal(455, true))
+	require.Equal(t, uint64(456), reportedHead(t, s))
 }
