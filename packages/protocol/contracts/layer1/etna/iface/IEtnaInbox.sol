@@ -16,7 +16,7 @@ interface IEtnaInbox {
         address signalService;
         address etnaStaking;
         uint64 l2ChainId;
-        /// @notice The maximum `h - p` of one landing, in [1, 12,953].
+        /// @notice The maximum `h - p` of one landing, in [1, 8,044].
         uint64 maxBatchBlocks;
         /// @notice The live Unzen Inbox proxy on a switching network; zero on a new network.
         address unzenInbox;

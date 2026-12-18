@@ -56,7 +56,7 @@ EtnaInboxInvariantTest:invariant_generationRecordsAreWriteOnce() (runs: 64, call
 EtnaInboxInvariantTest:invariant_landingRecordsFormTheActualChain() (runs: 64, calls: 3200, reverts: 0)
 EtnaInboxInvariantTest:invariant_reservedSlotsStayZero() (runs: 64, calls: 3200, reverts: 0)
 EtnaInboxInvariantTest:invariant_slot278IsTheHashOfTheStoredList() (runs: 64, calls: 3200, reverts: 0)
-EtnaInboxLandTest:test_land_AtTheBatchCapFitsOneTransaction() (gas: 34823776)
+EtnaInboxLandTest:test_land_AtTheBatchCapFitsOneTransaction() (gas: 18771893)
 EtnaInboxLandTest:test_land_BindsEveryBlobHashInOrder() (gas: 328212)
 EtnaInboxLandTest:test_land_CallsOnlyTheVerifierHistoryAndSignalService() (gas: 206434)
 EtnaInboxLandTest:test_land_ChecksOnlyTheLeafAtTheCheckpoint() (gas: 909951)

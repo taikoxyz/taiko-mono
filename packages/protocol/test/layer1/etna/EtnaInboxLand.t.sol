@@ -220,8 +220,9 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(1000, bytes32(uint256(1100)));
     }
 
-    /// @dev Six blobs and a 4 KiB proof at the cap. Counting every calldata byte as non-zero, the
-    /// EIP-7623 floor sets the gas; the logged margin is what a real verifier may use.
+    /// @dev Six blobs and a 4 KiB proof at the cap. The EIP-7976 floor prices every calldata byte at
+    /// 64 gas and sets the gas even with every byte counted as non-zero at the standard 16 gas; the
+    /// logged margin is what a real verifier may use. One more block would not fit.
     function test_land_AtTheBatchCapFitsOneTransaction() external {
         uint256 h = MAX_BATCH_BLOCKS_CAP;
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
@@ -241,12 +242,13 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _assertCheckpoint(h, input.lastBlockHash);
 
         uint256 calldataBytes = abi.encodeCall(IEtnaInbox.land, (input, leaves, proof)).length;
-        uint256 floorGas = 21_000 + 40 * calldataBytes;
+        uint256 floorGas = 21_000 + 64 * calldataBytes;
         uint256 standardGas = 21_000 + 16 * calldataBytes + execution;
         emit log_named_uint("land execution gas", execution);
         emit log_named_uint("margin for a real verifier", floorGas - standardGas);
         assertLt(standardGas, floorGas, "the floor sets the gas");
         assertLt(floorGas, 2 ** 24, "fits one transaction");
+        assertGt(floorGas + 64 * 32, 2 ** 24, "one more leaf does not fit");
     }
 
     // ---------------------------------------------------------------

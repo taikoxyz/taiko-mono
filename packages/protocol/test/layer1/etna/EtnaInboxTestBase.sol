@@ -77,7 +77,7 @@ abstract contract EtnaInboxTestBase is CommonTest {
     uint64 internal constant UNSETTLED_LIMIT = 151_200;
     uint64 internal constant MAX_BATCH_BLOCKS = 1000;
     /// @dev The largest batch whose landing calldata fits one transaction.
-    uint64 internal constant MAX_BATCH_BLOCKS_CAP = 12_953;
+    uint64 internal constant MAX_BATCH_BLOCKS_CAP = 8044;
     address internal constant REMOTE_SIGNAL_SERVICE = address(0xdead);
 
     // ---------------------------------------------------------------

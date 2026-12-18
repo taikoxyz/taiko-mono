@@ -62,8 +62,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     uint256 private constant _MAX_UNSETTLED_LIMIT = 262_144;
 
     /// @dev The maximum `maxBatchBlocks`: the largest B whose landing calldata (4 KiB proof plus
-    /// B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7623 floor of 40 gas per byte.
-    uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 12_953;
+    /// B - 1 leaves) fits the EIP-7825 2^24 gas cap at the EIP-7976 floor of 64 gas per byte.
+    uint256 private constant _MAX_BATCH_BLOCKS_LIMIT = 8044;
 
     /// @dev The domain tag of the landing statement.
     bytes32 private constant _LAND_STATEMENT_TAG = bytes32("TAIKO_ETNA_LAND_V1");

@@ -34,9 +34,9 @@ These contracts implement the [Etna specification][spec].
   rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
   clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
   that lowers `nMax` needs a migration for any seats and records outside the new range.
-- `maxBatchBlocks` is in [1, 12,953]. A landing of B blocks carries B − 1 leaves, and 12,953 is the
-  largest B whose calldata, with a 4 KiB proof and every byte priced at today's EIP-7623 floor of 40
-  gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
+- `maxBatchBlocks` is in [1, 8,044]. A landing of B blocks carries B − 1 leaves, and 8,044 is the
+  largest B whose calldata, with a 4 KiB proof and every byte priced at Glamsterdam's EIP-7976 floor
+  of 64 gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
   price is not: a higher floor fits fewer blocks, so leave headroom; a landing of one block carries
   no leaves and always fits.
 
