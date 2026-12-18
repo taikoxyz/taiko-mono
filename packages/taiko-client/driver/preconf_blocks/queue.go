@@ -44,12 +44,14 @@ func newEnvelopeQueue() *envelopeQueue {
 // put inserts the envelope at the front of the queue, evicting the oldest one, unless the queue already
 // tracks the block, and reports whether the queue changed. unattachedAt is zero unless signed gossip
 // delivered the envelope. The first such gossip of a tracked block without an unattachedAt replaces the
-// tracked envelope, whose payload may have come from a response that only signs the block hash.
+// tracked envelope, whose payload may have come from a response that only signs the block hash, and moves
+// it to the front so that eviction cannot cut its record short.
 func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt time.Time) bool {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
-	for _, item := range q.envelopes {
+	vacated, tracked := len(q.envelopes)-1, false
+	for i, item := range q.envelopes {
 		if item == nil {
 			break // no more items
 		}
@@ -57,15 +59,17 @@ func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope, unattachedAt 
 			if unattachedAt.IsZero() || !item.unattachedAt.IsZero() {
 				return false
 			}
-			item.envelope, item.unattachedAt = envelope, unattachedAt
-			return true
+			vacated, tracked = i, true
+			break
 		}
 	}
 
-	copy(q.envelopes[1:], q.envelopes)
+	copy(q.envelopes[1:vacated+1], q.envelopes[:vacated])
 	q.envelopes[0] = &envelopeQueueItem{id: id, envelope: envelope, unattachedAt: unattachedAt}
-	q.totalCached++
-	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
+	if !tracked {
+		q.totalCached++
+		metrics.DriverPreconfEnvelopeCachedCounter.Inc()
+	}
 	return true
 }
 
