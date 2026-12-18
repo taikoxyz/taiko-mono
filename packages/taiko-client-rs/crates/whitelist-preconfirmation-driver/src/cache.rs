@@ -1,7 +1,7 @@
 //! In-memory caches and shared runtime state for whitelist preconfirmation envelopes.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -135,12 +135,13 @@ impl SharedPreconfState {
         read_head: impl Future<Output = Option<u64>>,
         now: u64,
     ) -> u64 {
+        let before_read: HashSet<B256> = self.pending_gossip.lock().await.keys().copied().collect();
         let head = read_head.await;
+        let mut pending = self.pending_gossip.lock().await;
         if let Some(head) = head {
-            self.retire_pending_gossip(head).await;
+            pending.retain(|hash, (height, _)| *height > head || !before_read.contains(hash));
         }
         let head = self.reconcile_reported_head(head);
-        let mut pending = self.pending_gossip.lock().await;
         pending.retain(|_, (_, timestamp)| now.saturating_sub(*timestamp) < L1_EPOCH_DURATION_SECS);
         pending.values().fold(head, |highest, (height, _)| highest.max(*height))
     }

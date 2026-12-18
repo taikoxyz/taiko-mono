@@ -66,6 +66,9 @@ impl WhitelistPreconfirmationImporter {
             IngressSource::Payload => "payload",
             IngressSource::Response => "response",
         };
+        if matches!(source, IngressSource::Payload) {
+            self.state.record_pending_gossip(&envelope, unix_seconds()).await;
+        }
         let confirmed_tip = match self.head_l1_origin_block_id().await {
             Ok(tip) => tip,
             Err(err) => {
@@ -91,9 +94,6 @@ impl WhitelistPreconfirmationImporter {
         }
 
         self.cache.insert(envelope.clone());
-        if matches!(source, IngressSource::Payload) {
-            self.state.record_pending_gossip(&envelope, unix_seconds()).await;
-        }
         self.update_pending_cache_gauge();
         self.state.insert_recent(envelope.clone()).await;
         self.record_eos_epoch_if_marked(&envelope, ingress_source).await;

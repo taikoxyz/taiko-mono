@@ -5,8 +5,6 @@ use super::*;
 impl WhitelistApiService {
     /// Build the current status snapshot served by the REST `/status` route.
     pub(super) async fn get_status_snapshot(&self) -> Result<ApiStatus> {
-        // Current L2 execution head, best-effort: a failed read yields `None` and the most
-        // recently observed head is reported instead.
         let l2_head = async {
             let head = self
                 .rpc

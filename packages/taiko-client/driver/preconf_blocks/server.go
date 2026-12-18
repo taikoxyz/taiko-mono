@@ -1605,8 +1605,7 @@ func (s *PreconfBlockAPIServer) trackPendingGossip(payload *eth.ExecutionPayload
 
 	now := uint64(time.Now().Unix())
 	blockID, timestamp := uint64(payload.BlockNumber), uint64(payload.Timestamp)
-	if from == "" || blockID <= s.highestUnsafeL2PayloadBlockID ||
-		timestamp > now+l1SlotSeconds || timestamp+l1EpochSeconds <= now {
+	if from == "" || timestamp > now+l1SlotSeconds || timestamp+l1EpochSeconds <= now {
 		return
 	}
 	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
