@@ -31,7 +31,6 @@ contract EtnaInboxHandler is CommonBase {
         SignalService signalService;
         MockLandProofVerifier verifier;
         address owner;
-        uint64 l2ChainId;
         uint64 maxBatchBlocks;
         bytes32 configHash;
         bytes32 genesisBlockHash;
@@ -120,7 +119,6 @@ contract EtnaInboxHandler is CommonBase {
     SignalService public immutable signalService;
     MockLandProofVerifier public immutable verifier;
     address public immutable owner;
-    uint64 public immutable l2ChainId;
     bytes32 public immutable configHash;
     /// @dev The longest `h - p`.
     uint256 public immutable maxSpan;
@@ -168,7 +166,6 @@ contract EtnaInboxHandler is CommonBase {
         signalService = _deployment.signalService;
         verifier = _deployment.verifier;
         owner = _deployment.owner;
-        l2ChainId = _deployment.l2ChainId;
         configHash = _deployment.configHash;
         maxSpan = _deployment.maxBatchBlocks;
 
@@ -450,20 +447,15 @@ contract EtnaInboxHandler is CommonBase {
         IEtnaInbox.LandInput memory input = _attempt.input;
         bytes memory preimage = LibEtnaLandStatement.statement(
             LibEtnaLandStatement.Context({
-                l2ChainId: l2ChainId,
-                inbox: address(inbox),
-                generation: ghostGeneration,
-                configHash: configHash
+                inbox: address(inbox), generation: ghostGeneration, configHash: configHash
             }),
             input,
             _records[input.parentHeight],
             _attempt.referenceHash,
             _attempt.blobHashes,
-            LibEtnaLandStatement.cutHash(
-                ghostGeneration, input.parentHeight, input.lastHeight, _attempt.leaves
-            )
+            LibEtnaLandStatement.cutHash(_attempt.leaves)
         );
-        if (preimage.length != 544) _violate(Property.Checkpoint, "the statement is not 17 words");
+        if (preimage.length != 480) _violate(Property.Checkpoint, "the statement is not 15 words");
         return keccak256(preimage);
     }
 

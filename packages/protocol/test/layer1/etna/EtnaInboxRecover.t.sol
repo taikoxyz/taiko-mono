@@ -265,27 +265,12 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _land(6, 12);
         IEtnaInbox.LandInput memory input = _input(12, 18);
         bytes32[] memory leaves = _leaves(12, 18);
-        bytes32 generation0Statement =
-            _statement(input, _inbox().landings(12), _cutHash(input, leaves));
+        bytes32 generation0Statement = _statement(input, _inbox().landings(12), _cutHash(leaves));
 
         _recover(0, 12);
         assertEq(_inbox().generationStartHeight(), 12, "start height");
 
-        bytes32 cutHash = _cutHash(input, leaves);
-        assertEq(
-            cutHash,
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_LAND_CUTS_V1"),
-                    uint256(1),
-                    uint256(12),
-                    uint256(18),
-                    keccak256(abi.encodePacked(leaves))
-                )
-            ),
-            "generation-1 cut hash"
-        );
-        bytes32 statement = _statement(input, _inbox().landings(12), cutHash);
+        bytes32 statement = _statement(input, _inbox().landings(12), _cutHash(leaves));
         assertNotEq(statement, generation0Statement, "generation-1 statement");
         landVerifier.setExpectedStatementHash(statement);
 
@@ -323,7 +308,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _expectLandRevert(_input(6, 24), _leaves(6, 24), IEtnaInbox.InvalidRange.selector);
         _expectLandRevert(_input(0, 24), _leaves(0, 24), IEtnaInbox.InvalidRange.selector);
 
-        landVerifier.setExpectedStatementHash(_statement(input, parent, _cutHash(input, leaves)));
+        landVerifier.setExpectedStatementHash(_statement(input, parent, _cutHash(leaves)));
         _land(input, leaves);
         _assertLanding(24, _record(18, 1, 24));
         _assertCheckpoint(24, bytes32(uint256(1124)));
@@ -336,9 +321,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
     /// @dev The owner recovers, expecting the `Recovered` event.
     function _recover(uint48 _generation, uint256 _c) private {
-        bytes32 keysHash = _inbox().fallbackKeysHash();
         vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.Recovered(_generation + 1, _c, block.number, block.timestamp, keysHash);
+        emit IEtnaInbox.Recovered(_generation + 1, _c);
         vm.prank(_inbox().owner());
         _inbox()
             .recover(

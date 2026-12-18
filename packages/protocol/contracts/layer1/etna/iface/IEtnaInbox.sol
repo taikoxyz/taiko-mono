@@ -142,34 +142,18 @@ interface IEtnaInbox {
     /// @param parentHeight `p`, the proof's parent.
     /// @param checkpointHeight `c`, the checkpoint the landing settled on.
     /// @param lastHeight `h`, the new checkpoint.
-    /// @param cutHash The hash over the cut leaves of the heights strictly inside `(p, h)`.
-    /// @param version The landing statement version, 1.
     event Landed(
-        uint256 indexed parentHeight,
-        uint256 indexed checkpointHeight,
-        uint256 indexed lastHeight,
-        bytes32 cutHash,
-        uint8 version
+        uint256 indexed parentHeight, uint256 indexed checkpointHeight, uint256 indexed lastHeight
     );
 
     /// @notice Emitted when the owner invalidates unexecuted recovery authorizations.
     /// @param oldNonce The previous nonce.
-    /// @param newNonce The new nonce, oldNonce + 1.
-    event RecoveryNonceInvalidated(uint256 oldNonce, uint256 newNonce);
+    event RecoveryNonceInvalidated(uint256 oldNonce);
 
     /// @notice Emitted when governance recovery starts a new generation.
     /// @param newGeneration The new recovery generation.
     /// @param checkpointHeight `c`, the checkpoint the generation starts from.
-    /// @param l1BlockNumber The number of the execution block `R`.
-    /// @param l1Timestamp The timestamp of `R`.
-    /// @param fallbackKeysHash The fallback key hash the new generation record holds.
-    event Recovered(
-        uint48 indexed newGeneration,
-        uint256 checkpointHeight,
-        uint256 l1BlockNumber,
-        uint256 l1Timestamp,
-        bytes32 fallbackKeysHash
-    );
+    event Recovered(uint48 indexed newGeneration, uint256 checkpointHeight);
 
     // ---------------------------------------------------------------
     // External Functions

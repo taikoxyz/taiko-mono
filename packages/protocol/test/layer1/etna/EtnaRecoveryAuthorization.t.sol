@@ -46,7 +46,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
         _inbox().invalidateRecoveryNonce(1);
         vm.expectEmit();
-        emit IEtnaInbox.RecoveryNonceInvalidated(0, 1);
+        emit IEtnaInbox.RecoveryNonceInvalidated(0);
         _inbox().invalidateRecoveryNonce(0);
         assertEq(_inbox().recoveryNonce(), 1);
         assertEq(_inbox().recoveryGeneration(), 0);

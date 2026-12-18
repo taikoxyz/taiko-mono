@@ -24,7 +24,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     struct LandStatement {
         bytes32 tag;
         uint256 l1ChainId;
-        uint256 l2ChainId;
         address inbox;
         uint256 generation;
         uint256 parentHeight;
@@ -35,7 +34,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         bytes32 lastBlockHash;
         bytes32 lastCometHash;
         bytes32 lastStateRoot;
-        uint256 l1ReferenceBlockNumber;
         bytes32 l1ReferenceBlockHash;
         bytes32 blobHashesHash;
         bytes32 cutHash;
@@ -44,9 +42,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     // ---------------------------------------------------------------
     // Constants
     // ---------------------------------------------------------------
-
-    /// @notice The landing statement version emitted by `Landed`.
-    uint8 public constant VERSION = 1;
 
     /// @notice The maximum number of blobs of a landing.
     uint256 public constant MAX_BLOBS = 6;
@@ -72,9 +67,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
 
     /// @dev The domain tag of the landing statement.
     bytes32 private constant _LAND_STATEMENT_TAG = bytes32("TAIKO_ETNA_LAND_V1");
-
-    /// @dev The domain tag of `cutHash`.
-    bytes32 private constant _LAND_CUTS_TAG = bytes32("ETNA_LAND_CUTS_V1");
 
     uint256 private constant _HEIGHT_LIMIT = 2 ** 48;
 
@@ -282,20 +274,12 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         Landing memory parent = _checkRangeAndParent(_input, c, generation);
         _checkLeaves(_input, _leaves, c);
 
-        bytes32 cutHash = keccak256(
-            abi.encode(
-                _LAND_CUTS_TAG,
-                uint256(generation),
-                _input.parentHeight,
-                _input.lastHeight,
-                keccak256(abi.encodePacked(_leaves))
-            )
-        );
+        bytes32 cutHash = keccak256(abi.encodePacked(_leaves));
         _proofVerifier.verifyProof(
             0, _hashLandStatement(_input, parent, generation, cutHash), _proof
         );
 
-        _settle(_input, c, generation, cutHash);
+        _settle(_input, c, generation);
     }
 
     /// @inheritdoc IEtnaInbox
@@ -314,20 +298,18 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             _expectedGeneration, _expectedC, _expectedRecoveryNonce, _validUntil
         );
         RulesSchedule memory schedule = _recoveredRulesSchedule(_rules);
-        uint256 nextNonce = _expectedRecoveryNonce + 1;
 
-        bytes32 keysHash = _fallbackKeysHash;
         _recoveryGeneration = newGeneration;
-        _recoveryNonce = nextNonce;
+        _recoveryNonce = _expectedRecoveryNonce + 1;
         _generations[newGeneration] = Generation({
             startHeight: c,
             l1BlockNumber: block.number,
             l1Timestamp: block.timestamp,
-            fallbackKeysHash: keysHash,
+            fallbackKeysHash: _fallbackKeysHash,
             maxAnchorAge: _maxAnchorAge
         });
 
-        emit Recovered(newGeneration, c, block.number, block.timestamp, keysHash);
+        emit Recovered(newGeneration, c);
         _setRulesSchedule(schedule);
     }
 
@@ -395,9 +377,8 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     {
         require(_configHash != 0, NotInitialized());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
-        uint256 nextNonce = _recoveryNonce + 1;
-        _recoveryNonce = nextNonce;
-        emit RecoveryNonceInvalidated(_expectedRecoveryNonce, nextNonce);
+        _recoveryNonce = _expectedRecoveryNonce + 1;
+        emit RecoveryNonceInvalidated(_expectedRecoveryNonce);
     }
 
     /// @inheritdoc IEtnaInbox
@@ -645,7 +626,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         LandStatement memory statement;
         statement.tag = _LAND_STATEMENT_TAG;
         statement.l1ChainId = block.chainid;
-        statement.l2ChainId = l2ChainId;
         statement.inbox = address(this);
         statement.generation = _generation;
         statement.parentHeight = _input.parentHeight;
@@ -656,7 +636,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         statement.lastBlockHash = _input.lastBlockHash;
         statement.lastCometHash = _input.lastCometHash;
         statement.lastStateRoot = _input.lastStateRoot;
-        statement.l1ReferenceBlockNumber = _input.l1ReferenceBlockNumber;
         statement.l1ReferenceBlockHash = _readL1ReferenceBlockHash(_input.l1ReferenceBlockNumber);
         statement.blobHashesHash = _hashBlobHashes();
         statement.cutHash = _cutHash;
@@ -667,15 +646,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     /// @param _input The landing inputs.
     /// @param _c The checkpoint height the landing settles on.
     /// @param _generation The recovery generation.
-    /// @param _cutHash The cut hash.
-    function _settle(
-        LandInput calldata _input,
-        uint256 _c,
-        uint48 _generation,
-        bytes32 _cutHash
-    )
-        private
-    {
+    function _settle(LandInput calldata _input, uint256 _c, uint48 _generation) private {
         uint48 h = uint48(_input.lastHeight);
         bytes32 lastBlockHash = _input.lastBlockHash;
 
@@ -693,7 +664,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             })
         );
 
-        emit Landed(_input.parentHeight, _c, h, _cutHash, VERSION);
+        emit Landed(_input.parentHeight, _c, h);
     }
 
     /// @dev Returns the hash of a past L1 block via `blockhash` or EIP-2935.

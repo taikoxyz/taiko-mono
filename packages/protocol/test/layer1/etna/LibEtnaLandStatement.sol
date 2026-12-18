@@ -9,7 +9,6 @@ import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 library LibEtnaLandStatement {
     /// @dev The L1 chain id is `block.chainid`.
     struct Context {
-        uint256 l2ChainId;
         address inbox;
         uint256 generation;
         bytes32 configHash;
@@ -27,28 +26,11 @@ library LibEtnaLandStatement {
         return keccak256(abi.encode(_x, _blockHash, _cometHash));
     }
 
-    function cutHash(
-        uint256 _generation,
-        uint256 _p,
-        uint256 _h,
-        bytes32[] memory _leaves
-    )
-        internal
-        pure
-        returns (bytes32)
-    {
-        return keccak256(
-            abi.encode(
-                bytes32("ETNA_LAND_CUTS_V1"),
-                _generation,
-                _p,
-                _h,
-                keccak256(abi.encodePacked(_leaves))
-            )
-        );
+    function cutHash(bytes32[] memory _leaves) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(_leaves));
     }
 
-    /// @dev The 17-word (544-byte) preimage; parent hashes come from `_parent`.
+    /// @dev The 15-word (480-byte) preimage; parent hashes come from `_parent`.
     function statement(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
@@ -62,13 +44,13 @@ library LibEtnaLandStatement {
         returns (bytes memory)
     {
         return bytes.concat(
-            _words0To5(_ctx, _in),
-            _words6To12(_ctx, _in, _parent),
-            _words13To16(_in, _referenceHash, _blobHashes, _cutHash)
+            _words0To4(_ctx, _in),
+            _words5To11(_ctx, _in, _parent),
+            abi.encode(_referenceHash, keccak256(abi.encodePacked(_blobHashes)), _cutHash)
         );
     }
 
-    function _words0To5(
+    function _words0To4(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in
     )
@@ -79,14 +61,13 @@ library LibEtnaLandStatement {
         return abi.encode(
             bytes32("TAIKO_ETNA_LAND_V1"),
             block.chainid,
-            _ctx.l2ChainId,
             _ctx.inbox,
             _ctx.generation,
             _in.parentHeight
         );
     }
 
-    function _words6To12(
+    function _words5To11(
         Context memory _ctx,
         IEtnaInbox.LandInput memory _in,
         IEtnaInbox.Landing memory _parent
@@ -103,24 +84,6 @@ library LibEtnaLandStatement {
             _in.lastBlockHash,
             _in.lastCometHash,
             _in.lastStateRoot
-        );
-    }
-
-    function _words13To16(
-        IEtnaInbox.LandInput memory _in,
-        bytes32 _referenceHash,
-        bytes32[] memory _blobHashes,
-        bytes32 _cutHash
-    )
-        private
-        pure
-        returns (bytes memory)
-    {
-        return abi.encode(
-            _in.l1ReferenceBlockNumber,
-            _referenceHash,
-            keccak256(abi.encodePacked(_blobHashes)),
-            _cutHash
         );
     }
 }

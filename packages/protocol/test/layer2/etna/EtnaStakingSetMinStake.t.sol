@@ -75,7 +75,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
 
         vm.recordLogs();
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.ExitRequested(2, block.number);
+        emit IEtnaStaking.ExitRequested(2);
         vm.prank(Carol);
         staking.requestExit(2);
         assertEq(_stakingLogs(vm.getRecordedLogs()), 1, "no seat to release");

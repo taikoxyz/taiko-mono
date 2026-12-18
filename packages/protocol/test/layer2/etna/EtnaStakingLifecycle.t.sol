@@ -109,7 +109,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         assertEq(_keySeatWord(ckAddr), bytes32(uint256(0x0501)), "seat 5 before the exit");
 
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.ExitRequested(bondId, block.number);
+        emit IEtnaStaking.ExitRequested(bondId);
         vm.expectEmit(address(staking));
         emit IEtnaStaking.SeatReleased(bondId, 5);
         vm.prank(Carol);

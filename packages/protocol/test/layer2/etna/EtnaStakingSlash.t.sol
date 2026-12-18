@@ -105,7 +105,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         b = _signed(_CK_A, b);
 
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.DoubleSignSlashed(0, Bob, MIN_STAKE, _BOUNTY, 0, _HEIGHT, _ROUND, 2);
+        emit IEtnaStaking.DoubleSignSlashed(0, Bob, MIN_STAKE, 0, _HEIGHT, _ROUND, 2);
         vm.expectEmit(address(token));
         emit IERC20.Transfer(address(staking), Bob, _BOUNTY);
         vm.expectEmit(address(token));
@@ -135,7 +135,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
         vm.recordLogs();
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.DoubleSignSlashed(0, Bob, rest, rest / 10, 0, _HEIGHT, _ROUND, 2);
+        emit IEtnaStaking.DoubleSignSlashed(0, Bob, rest, 0, _HEIGHT, _ROUND, 2);
         _slash(0, a, b);
 
         assertEq(_logsFrom(vm.getRecordedLogs(), address(staking)), 1, "no seat event");
@@ -164,7 +164,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
         vm.recordLogs();
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.DoubleSignSlashed(0, Bob, rest, rest / 10, 0, _HEIGHT, _ROUND, 2);
+        emit IEtnaStaking.DoubleSignSlashed(0, Bob, rest, 0, _HEIGHT, _ROUND, 2);
         _slash(0, a, b);
 
         assertEq(_logsFrom(vm.getRecordedLogs(), address(staking)), 1, "no seat event");
@@ -676,7 +676,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
 
         vm.recordLogs();
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.DoubleSignSlashed(_bondId, Bob, _stake, _bounty, 0, _HEIGHT, _ROUND, 2);
+        emit IEtnaStaking.DoubleSignSlashed(_bondId, Bob, _stake, 0, _HEIGHT, _ROUND, 2);
         if (seated) {
             vm.expectEmit(address(staking));
             emit IEtnaStaking.SeatReleased(_bondId, seat);
@@ -765,9 +765,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
             vm.expectCall(address(token), abi.encodeCall(IERC20.transfer, (_reporter, 0)), 0);
         }
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.DoubleSignSlashed(
-            0, _reporter, _stake + _topUp, _bounty, 0, _HEIGHT, _ROUND, 2
-        );
+        emit IEtnaStaking.DoubleSignSlashed(0, _reporter, _stake + _topUp, 0, _HEIGHT, _ROUND, 2);
         vm.prank(_reporter);
         staking.slashDoubleSign(0, a, b);
 
@@ -871,7 +869,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(_pairField(_j, p, "reason"), "double_sign", name);
         vm.expectEmit(address(staking));
         emit IEtnaStaking.DoubleSignSlashed(
-            0, Bob, MIN_STAKE, _BOUNTY, a.generation, a.height, a.round, a.voteType
+            0, Bob, MIN_STAKE, a.generation, a.height, a.round, a.voteType
         );
         _slash(0, a, b);
         assertEq(staking.bondAt(0).effStake, 0, name);

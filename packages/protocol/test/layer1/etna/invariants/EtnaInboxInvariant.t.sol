@@ -48,7 +48,6 @@ contract EtnaInboxInvariantTest is EtnaInboxTestBase {
                 signalService: signalService,
                 verifier: landVerifier,
                 owner: address(this),
-                l2ChainId: L2_CHAIN_ID,
                 maxBatchBlocks: BATCH_LIMIT,
                 configHash: configHash,
                 genesisBlockHash: GENESIS_BLOCK_HASH,

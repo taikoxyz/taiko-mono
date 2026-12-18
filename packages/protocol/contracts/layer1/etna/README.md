@@ -15,8 +15,7 @@ These contracts implement the [Etna specification][spec].
   two words per key from keccak256(265). No anchor witness proves it, and clients do not read it
   as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and accept it
   only if its hash equals slot 258.
-- `Recovered` carries the new generation, c, R's number and timestamp and the new generation
-  record's fallback key hash.
+- `Recovered` carries the new generation and c.
 - `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
 - `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.

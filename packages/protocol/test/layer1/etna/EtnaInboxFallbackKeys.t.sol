@@ -116,7 +116,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         hash_ = _inbox().fallbackKeysHash();
 
         vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.Recovered(1, 0, block.number, block.timestamp, hash_);
+        emit IEtnaInbox.Recovered(1, 0);
         _inbox().recover(0, 0, 0, type(uint256).max, 0);
     }
 

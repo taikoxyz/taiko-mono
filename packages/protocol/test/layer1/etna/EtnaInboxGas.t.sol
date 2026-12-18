@@ -28,7 +28,7 @@ abstract contract EtnaInboxGasBase is EtnaLandTestBase {
     function _bindStatement(uint256 _p, uint256 _h) internal {
         IEtnaInbox.LandInput memory input = _input(_p, _h);
         landVerifier.setExpectedStatementHash(
-            _statement(input, _inbox().landings(_p), _cutHash(input, _leaves(_p, _h)))
+            _statement(input, _inbox().landings(_p), _cutHash(_leaves(_p, _h)))
         );
     }
 }

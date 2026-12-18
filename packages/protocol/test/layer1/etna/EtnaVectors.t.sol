@@ -306,7 +306,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
         string memory cases = ".cuts.cut_hashes";
         uint256 n = LibEtnaVectors.lengthAt(j, cases);
-        assertEq(n, 7);
+        assertEq(n, 6);
         bool sawEmpty;
         for (uint256 c; c < n; ++c) {
             sawEmpty = _assertCutHash(j, _at(cases, c)) || sawEmpty;
@@ -355,9 +355,9 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
 
         bytes32[] memory leaves = _tableLeaves(j, 0, 18);
         string memory cuts = _at(".cuts.cut_hashes", 3);
-        assertEq(LibEtnaVectors.stringAt(j, string.concat(cuts, "name")), "g0_p0_h18");
+        assertEq(LibEtnaVectors.stringAt(j, string.concat(cuts, "name")), "p0_h18");
         assertEq(_bytes32(j, cuts, "cut_hash"), _bytes32(j, input, "cut_hash"), "cut hash");
-        assertEq(keccak256(abi.encodePacked(leaves)), _bytes32(j, cuts, "leaves_hash"), "leaves");
+        assertEq(keccak256(abi.encodePacked(leaves)), _bytes32(j, cuts, "cut_hash"), "leaves");
 
         IEtnaInbox.LandInput memory landInput = _landInput(j, input);
         bytes memory proof = _bytes(j, ".land_abi.", "proof");
@@ -367,7 +367,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             1
         );
         vm.expectEmit(at);
-        emit IEtnaInbox.Landed(0, 0, 18, _bytes32(j, input, "cut_hash"), 1);
+        emit IEtnaInbox.Landed(0, 0, 18);
         IEtnaInbox(at).land(landInput, leaves, proof);
 
         _assertVectorLanding(j, at, input, 0);
@@ -406,7 +406,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             1
         );
         vm.expectEmit(at);
-        emit IEtnaInbox.Landed(p, p, 18, _bytes32(j, input, "cut_hash"), 1);
+        emit IEtnaInbox.Landed(p, p, 18);
         (bool ok, bytes memory reason) = at.call(_bytes(j, ".land_abi.", "calldata"));
         assertTrue(ok, string(reason));
 
@@ -645,19 +645,12 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             leaves[i] = keccak256(_cutLeafPreimage(parentHeight + 1 + i));
             assertEq(leaves[i], listed[i], "leaf");
         }
-        bytes32 leavesHash = keccak256(abi.encodePacked(leaves));
-        assertEq(leavesHash, _bytes32(_j, _p, "leaves_hash"), "leavesHash");
-        empty_ = leaves.length == 0;
-        if (empty_) assertEq(leavesHash, keccak256(""), "empty list");
-        bytes memory preimage = abi.encode(
-            bytes32("ETNA_LAND_CUTS_V1"),
-            _uint(_j, _p, "generation"),
-            parentHeight,
-            lastHeight,
-            leavesHash
-        );
+        bytes memory preimage = abi.encodePacked(leaves);
         assertEq(preimage, _bytes(_j, _p, "preimage"), "cut hash preimage");
-        assertEq(keccak256(preimage), _bytes32(_j, _p, "cut_hash"), "cutHash");
+        bytes32 cutHash = keccak256(preimage);
+        assertEq(cutHash, _bytes32(_j, _p, "cut_hash"), "cutHash");
+        empty_ = leaves.length == 0;
+        if (empty_) assertEq(cutHash, keccak256(""), "empty list");
     }
 
     function _cutLeafPreimage(uint256 _x) private pure returns (bytes memory) {
@@ -743,7 +736,7 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         signalService = _deploySignalService(at_);
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.etnaStaking = _address(_j, ".deployment.", "staking");
-        cfg.l2ChainId = uint64(_uint(_j, _in, "l2_chain_id"));
+        cfg.l2ChainId = uint64(_uint(_j, ".deployment.", "l2_chain_id"));
         cfg.unsettledLimit = uint64(_uint(_j, ".deployment.", "unsettled_limit"));
         vm.etch(at_, address(_newInboxImpl(cfg)).code);
 

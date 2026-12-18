@@ -49,16 +49,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         IEtnaInbox.LandInput memory input = _input(0, 1);
         bytes32[] memory none = _leaves(0, 1);
         assertEq(none.length, 0, "no leaves");
-        bytes32 cutHash = _cutHash(input, none);
-        assertEq(
-            cutHash,
-            keccak256(
-                abi.encode(
-                    bytes32("ETNA_LAND_CUTS_V1"), uint256(0), uint256(0), uint256(1), keccak256("")
-                )
-            ),
-            "cut hash over the empty list"
-        );
+        assertEq(_cutHash(none), keccak256(""), "cut hash over the empty list");
 
         _land(input, none);
 
@@ -81,7 +72,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, p);
         IEtnaInbox.LandInput memory batch = _input(p, h);
         bytes32[] memory leaves = _leaves(p, h);
-        bytes32 statement = _statement(batch, _inbox().landings(p), _cutHash(batch, leaves));
+        bytes32 statement = _statement(batch, _inbox().landings(p), _cutHash(leaves));
         uint256 beforeC = vm.snapshotState();
 
         for (uint256 c = p; c < h; ++c) {
@@ -127,7 +118,6 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         IEtnaInbox.LandInput memory input = _input(0, 6);
         bytes32[] memory leaves = _leaves(0, 6);
         assertEq(leaves.length, 5, "the leaves of 1 to 5");
-        assertEq(_inbox().l2ChainId(), L2_CHAIN_ID, "statement L2 chain id");
 
         _land(input, leaves);
 
@@ -241,7 +231,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(leaves.length, h - 1, "B - 1 leaves");
         bytes memory proof = new bytes(4096);
         landVerifier.setExpectedStatementHash(
-            _statement(input, _inbox().landings(0), _cutHash(input, leaves))
+            _statement(input, _inbox().landings(0), _cutHash(leaves))
         );
 
         vm.blobhashes(blobHashes);
@@ -422,7 +412,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     function test_land_BindsEveryBlobHashInOrder() external {
         bytes32[] memory leaves = _leaves(0, 6);
         IEtnaInbox.LandInput memory input = _input(0, 6);
-        bytes32 cutHash = _cutHash(input, leaves);
+        bytes32 cutHash = _cutHash(leaves);
         IEtnaInbox.Landing memory parent = _inbox().landings(0);
 
         _setBlobCount(3);

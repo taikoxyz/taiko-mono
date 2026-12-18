@@ -646,15 +646,15 @@ def cut_leaves(p, h):
     return [cut_leaf(x)[1] for x in range(p + 1, h)]
 
 
-# name, Etna start S, generation, p, h. S does not enter the hash.
+KECCAK_EMPTY = "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+# name, p, h
 CUT_CASES = (
-    ("g0_p0_h1", 0, 0, 0, 1),
-    ("g0_p0_h2", 0, 0, 0, 2),
-    ("g0_p0_h6", 0, 0, 0, 6),
-    ("g0_p0_h18", 0, 0, 0, 18),
-    ("g1_p6_h18", 0, 1, 6, 18),
-    ("g2_p17_h18", 0, 2, 17, 18),
-    ("s1000_g0_p1000_h1003", 1000, 0, 1000, 1003),
+    ("p0_h1", 0, 1),
+    ("p0_h2", 0, 2),
+    ("p0_h6", 0, 6),
+    ("p0_h18", 0, 18),
+    ("p6_h18", 6, 18),
+    ("p1000_h1003", 1000, 1003),
 )
 
 
@@ -664,48 +664,38 @@ def cuts():
         preimage, leaf = cut_leaf(x)
         table.append({**cut_at(x), "preimage": preimage, "leaf": leaf})
     cut_hashes = []
-    for name, start, generation, p, h in CUT_CASES:
-        assert start <= p < h
+    for name, p, h in CUT_CASES:
+        assert p < h
         leaves = cut_leaves(p, h)
         assert len(leaves) == h - p - 1
-        leaves_hash = keccak(concat(*leaves))
-        preimage = abi_encode(
-            "f(bytes32,uint256,uint256,uint256,bytes32)",
-            tag("ETNA_LAND_CUTS_V1"),
-            generation,
-            p,
-            h,
-            leaves_hash,
-        )
+        preimage = concat(*leaves)
         cut_hashes.append(
             {
                 "name": name,
-                "etna_start": start,
-                "generation": generation,
                 "parent_height": p,
                 "last_height": h,
                 "leaves": leaves,
-                "leaves_hash": leaves_hash,
                 "preimage": preimage,
                 "cut_hash": keccak(preimage),
             }
         )
+    (empty,) = [c for c in cut_hashes if not c["leaves"]]
+    assert empty["cut_hash"] == KECCAK_EMPTY
     return decimals({"table": table, "cut_hashes": cut_hashes})
 
 
-def cut_hash_for(cut_vectors, generation, p, h):
+def cut_hash_for(cut_vectors, p, h):
     (case,) = [
         c
         for c in cut_vectors["cut_hashes"]
-        if (int(c["generation"]), int(c["parent_height"]), int(c["last_height"]))
-        == (generation, p, h)
+        if (int(c["parent_height"]), int(c["last_height"])) == (p, h)
     ]
     return case["cut_hash"]
 
 
 STATEMENT_SIGNATURE = (
-    "f(bytes32,uint256,uint256,address,uint256,uint256,bytes32,bytes32,bytes32,uint256,"
-    "bytes32,bytes32,bytes32,uint256,bytes32,bytes32,bytes32)"
+    "f(bytes32,uint256,address,uint256,uint256,bytes32,bytes32,bytes32,uint256,"
+    "bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)"
 )
 STATEMENT_CASES = (
     # name, generation, p, h
@@ -715,14 +705,17 @@ STATEMENT_CASES = (
 
 
 def land_statements(config, cut_vectors):
-    """Landing statements (17 static words) with parent and terminal values from `cut_at`."""
+    """Landing statements (15 static words) with parent and terminal values from `cut_at`.
+
+    `l1_reference_block_number` is the `land` input that selects the reference block, not a
+    statement word.
+    """
     out = []
     for name, generation, p, h in STATEMENT_CASES:
         parent, last = cut_at(p), cut_at(h)
         inputs = {
             "tag": "TAIKO_ETNA_LAND_V1",
             "l1_chain_id": DEPLOYMENT["l1_chain_id"],
-            "l2_chain_id": DEPLOYMENT["l2_chain_id"],
             "inbox": DEPLOYMENT["inbox"],
             "generation": generation,
             "parent_height": p,
@@ -736,14 +729,13 @@ def land_statements(config, cut_vectors):
             "l1_reference_block_number": 19_000_000,
             "l1_reference_block_hash": word(0x44),
             "blob_hashes": ["0x01" + "aa" * 31, "0x01" + "bb" * 31],
-            "cut_hash": cut_hash_for(cut_vectors, generation, p, h),
+            "cut_hash": cut_hash_for(cut_vectors, p, h),
         }
         blob_hashes_hash = keccak(concat(*inputs["blob_hashes"]))
         preimage = abi_encode(
             STATEMENT_SIGNATURE,
             tag(inputs["tag"]),
             inputs["l1_chain_id"],
-            inputs["l2_chain_id"],
             inputs["inbox"],
             inputs["generation"],
             inputs["parent_height"],
@@ -754,12 +746,11 @@ def land_statements(config, cut_vectors):
             inputs["last_block_hash"],
             inputs["last_comet_hash"],
             inputs["last_state_root"],
-            inputs["l1_reference_block_number"],
             inputs["l1_reference_block_hash"],
             blob_hashes_hash,
             inputs["cut_hash"],
         )
-        assert len(preimage) == 2 + 2 * 544
+        assert len(preimage) == 2 + 2 * 480
         out.append(
             {
                 "name": name,
@@ -2030,10 +2021,10 @@ def governance_events(key_list):
         ),
         "recovery_nonce_invalidated": (
             "inbox",
-            "RecoveryNonceInvalidated(uint256,uint256)",
+            "RecoveryNonceInvalidated(uint256)",
             [],
-            "f(uint256,uint256)",
-            [7, 8],
+            "f(uint256)",
+            [7],
         ),
         "rules_schedule_updated": (
             "inbox",
@@ -2051,17 +2042,17 @@ def governance_events(key_list):
         ),
         "landed": (
             "inbox",
-            "Landed(uint256,uint256,uint256,bytes32,uint8)",
+            "Landed(uint256,uint256,uint256)",
             [word(0), word(6), word(12)],
-            "f(bytes32,uint8)",
-            [word(0x77), 1],
+            "f()",
+            [],
         ),
         "recovered": (
             "inbox",
-            "Recovered(uint48,uint256,uint256,uint256,bytes32)",
+            "Recovered(uint48,uint256)",
             [word(2)],
-            "f(uint256,uint256,uint256,bytes32)",
-            [12, 50, VALID_UNTIL, fallback_keys_hash(STORED_FALLBACK_KEYS)],
+            "f(uint256)",
+            [12],
         ),
         "top_up_deposited": (
             "staking",
@@ -2332,7 +2323,7 @@ def appendix_a_examples(cfg, cut_vectors, statements, domains, vote_vectors, ext
     for name in ("enc_a_10b_a", "enc_a_23b_a", "enc_a_23c_a", "enc_a_45_g"):
         del out[name]
 
-    domain, statement, cut = domains[0], statements[0], cut_vectors["cut_hashes"][0]
+    domain, statement = domains[0], statements[0]
     out["dynamic_tag_rejects"] = dynamic_tag_rejects(
         (
             ("chain_domain", "ETNA_COMET_DOMAIN_V1", "chain_domains[0].chain_domain",
@@ -2341,8 +2332,6 @@ def appendix_a_examples(cfg, cut_vectors, statements, domains, vote_vectors, ext
             ("fallback_keys", "ETNA_FALLBACK_KEYS_V1", "appendix_a_examples.enc_a_36a_a.hash",
              out["enc_a_36a_a"]["preimage"], out["enc_a_36a_a"]["hash"],
              (FALLBACK_KEYS_SIGNATURE, (fallback_keys_arg((K1,)),))),
-            ("cut_hash", "ETNA_LAND_CUTS_V1", "cuts.cut_hashes[0].cut_hash", cut["preimage"],
-             cut["cut_hash"], None),
             ("statement", "TAIKO_ETNA_LAND_V1", "land_statements[0].hash", statement["preimage"],
              statement["hash"], None),
         )

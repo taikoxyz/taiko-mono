@@ -119,10 +119,9 @@ interface IEtnaStaking {
     /// @param amount The added TAIKO base units.
     event TopUpDeposited(uint256 indexed bondId, uint256 amount);
 
-    /// @notice Emitted when the bond owner sets an exit.
+    /// @notice Emitted when the bond owner sets an exit at the current L2 block.
     /// @param bondId The bond id.
-    /// @param exitHeight The exit height, the current L2 block number.
-    event ExitRequested(uint256 indexed bondId, uint256 exitHeight);
+    event ExitRequested(uint256 indexed bondId);
 
     /// @notice Emitted when a bond is withdrawn.
     /// @param bondId The bond id.
@@ -145,7 +144,6 @@ interface IEtnaStaking {
     /// @param bondId The bond id.
     /// @param reporter The caller, who receives the bounty.
     /// @param slashed The slashed stake, the bond's whole effStake.
-    /// @param bounty The part of `slashed` paid to the reporter.
     /// @param generation The votes' recovery generation.
     /// @param height The votes' height.
     /// @param round The votes' round.
@@ -154,7 +152,6 @@ interface IEtnaStaking {
         uint256 indexed bondId,
         address indexed reporter,
         uint256 slashed,
-        uint256 bounty,
         uint48 generation,
         uint64 height,
         uint32 round,

@@ -108,18 +108,8 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     // Landing hashes, rebuilt
     // ---------------------------------------------------------------
 
-    /// @dev Under the stored generation.
-    function _cutHash(
-        IEtnaInbox.LandInput memory _in,
-        bytes32[] memory _leafList
-    )
-        internal
-        view
-        returns (bytes32)
-    {
-        return LibEtnaLandStatement.cutHash(
-            _inbox().recoveryGeneration(), _in.parentHeight, _in.lastHeight, _leafList
-        );
+    function _cutHash(bytes32[] memory _leafList) internal pure returns (bytes32) {
+        return LibEtnaLandStatement.cutHash(_leafList);
     }
 
     function _statement(
@@ -132,12 +122,12 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         returns (bytes32)
     {
         bytes memory preimage = _statementPreimage(_in, _parent, _cutHashValue);
-        assertEq(preimage.length, 544, "17 statement words");
+        assertEq(preimage.length, 480, "15 statement words");
         return keccak256(preimage);
     }
 
-    /// @dev Rebuilt independently of the contract; reads only the Inbox's generation, config hash
-    /// and L2 chain id.
+    /// @dev Rebuilt independently of the contract; reads only the Inbox's generation and config
+    /// hash.
     function _statementPreimage(
         IEtnaInbox.LandInput memory _in,
         IEtnaInbox.Landing memory _parent,
@@ -149,7 +139,6 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
     {
         return LibEtnaLandStatement.statement(
             LibEtnaLandStatement.Context({
-                l2ChainId: _inbox().l2ChainId(),
                 inbox: inboxProxy,
                 generation: _inbox().recoveryGeneration(),
                 configHash: _inbox().configHash()
@@ -186,8 +175,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
         internal
         returns (bytes32 statement_)
     {
-        bytes32 cutHash = _cutHash(_in, _leafList);
-        statement_ = _statement(_in, _inbox().landings(_in.parentHeight), cutHash);
+        statement_ = _statement(_in, _inbox().landings(_in.parentHeight), _cutHash(_leafList));
         uint256 c = _inbox().lastCheckpoint().height;
 
         vm.blobhashes(blobHashes);
@@ -196,7 +184,7 @@ abstract contract EtnaLandTestBase is EtnaInboxTestBase {
             abi.encodeCall(IProofVerifier.verifyProof, (0, statement_, PROOF))
         );
         vm.expectEmit(inboxProxy);
-        emit IEtnaInbox.Landed(_in.parentHeight, c, _in.lastHeight, cutHash, 1);
+        emit IEtnaInbox.Landed(_in.parentHeight, c, _in.lastHeight);
         vm.prank(Bob);
         _inbox().land(_in, _leafList, PROOF);
     }

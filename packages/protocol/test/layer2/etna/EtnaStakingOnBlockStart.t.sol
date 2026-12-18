@@ -202,7 +202,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
 
         vm.recordLogs();
         vm.expectEmit(address(staking));
-        emit IEtnaStaking.ExitRequested(a, block.number);
+        emit IEtnaStaking.ExitRequested(a);
         vm.prank(Bob);
         staking.requestExit(a);
         assertEq(_logsFrom(vm.getRecordedLogs(), address(staking)), 1, "no seat to release");

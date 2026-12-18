@@ -245,7 +245,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         require(block.number < NO_EXIT, InvalidExitHeight());
 
         bond.exitHeight = uint48(block.number);
-        emit ExitRequested(_bondId, block.number);
+        emit ExitRequested(_bondId);
         if (bond.holdsSeat) emit SeatReleased(_bondId, _releaseSeat($, bond, _ckAddrOf(bond)));
     }
 
@@ -309,7 +309,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         _forceExit(bond);
         uint256 bounty = Math.mulDiv(slashed, slashBountyBps, _BPS);
         emit DoubleSignSlashed(
-            _bondId, msg.sender, slashed, bounty, a.generation, a.height, a.round, a.voteType
+            _bondId, msg.sender, slashed, a.generation, a.height, a.round, a.voteType
         );
         if (bond.holdsSeat) emit SeatReleased(_bondId, _releaseSeat($, bond, signer));
 

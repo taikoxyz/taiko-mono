@@ -17,10 +17,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     bytes32 private constant _K2_X =
         0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
 
-    /// @dev The fallback key hash of [K1, K2].
-    bytes32 private constant _TWO_KEYS_HASH =
-        0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea;
-
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
 
     function test_vectors_InboxSelectorsAndCalldataMatchSolidityAbi() external view {
@@ -114,15 +110,15 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         vm.recordLogs();
         emit IEtnaInbox.FallbackKeysUpdated(DEFAULT_FALLBACK_KEYS_HASH, _defaultFallbackKeys());
         emit IEtnaInbox.MinTotalStakeUpdated(type(uint256).max);
-        emit IEtnaInbox.RecoveryNonceInvalidated(7, 8);
+        emit IEtnaInbox.RecoveryNonceInvalidated(7);
         // The packed slot 264 word of the ordinary `inbox_264` item.
         emit IEtnaInbox
             .RulesScheduleUpdated(uint256(
                 LibEtnaVectors.bytes32At(j, ".packed_words.inbox_264[0].word")
             ));
         emit IEtnaInbox.StartWritten(1000, bytes32(uint256(0x51)), bytes32(uint256(0x52)));
-        emit IEtnaInbox.Landed(0, 6, 12, bytes32(uint256(0x77)), 1);
-        emit IEtnaInbox.Recovered(2, 12, 50, _VALID_UNTIL, _TWO_KEYS_HASH);
+        emit IEtnaInbox.Landed(0, 6, 12);
+        emit IEtnaInbox.Recovered(2, 12);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         string[7] memory names = [
