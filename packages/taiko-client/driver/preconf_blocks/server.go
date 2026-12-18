@@ -74,6 +74,7 @@ const unattachedPayloadTTL = 2 * time.Minute
 // unattachedPayload is a peer's block that could not be attached to the local chain.
 type unattachedPayload struct {
 	blockID    uint64
+	timestamp  uint64
 	receivedAt time.Time
 }
 
@@ -104,6 +105,7 @@ type PreconfBlockAPIServer struct {
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID uint64
 	highestUnattachedPayload      atomic.Pointer[unattachedPayload]
+	latestBuiltBlockTimestamp     atomic.Uint64
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
 	p2pSigner           p2p.Signer
@@ -1614,7 +1616,7 @@ func (s *PreconfBlockAPIServer) tryPutEnvelopeIntoCache(msg *eth.ExecutionPayloa
 }
 
 // cacheUnattachedEnvelope caches an envelope that cannot be attached to the local chain yet and, when
-// a peer sent it, records it as the highest unattached payload unless a higher one is still fresh.
+// a peer sent it, records it as the highest unattached payload unless a higher one still counts.
 func (s *PreconfBlockAPIServer) cacheUnattachedEnvelope(msg *eth.ExecutionPayloadEnvelope, from peer.ID) {
 	s.tryPutEnvelopeIntoCache(msg, from)
 	if from == "" {
@@ -1623,25 +1625,33 @@ func (s *PreconfBlockAPIServer) cacheUnattachedEnvelope(msg *eth.ExecutionPayloa
 
 	now := time.Now()
 	blockID := uint64(msg.ExecutionPayload.BlockNumber)
-	if highest := s.highestUnattachedPayload.Load(); highest.isFresh(now) && highest.blockID > blockID {
+	if highest := s.highestUnattachedPayload.Load(); s.counts(highest, now) && highest.blockID > blockID {
 		return
 	}
-	s.highestUnattachedPayload.Store(&unattachedPayload{blockID: blockID, receivedAt: now})
+	s.highestUnattachedPayload.Store(&unattachedPayload{
+		blockID:    blockID,
+		timestamp:  uint64(msg.ExecutionPayload.Timestamp),
+		receivedAt: now,
+	})
 }
 
-// highestKnownUnsafeL2PayloadBlockID returns the fresh unattached block ID if it is above the local
-// chain, or else highestUnsafeL2PayloadBlockID.
+// highestKnownUnsafeL2PayloadBlockID returns the unattached block ID if it counts and is above the
+// local chain, or else highestUnsafeL2PayloadBlockID.
 func (s *PreconfBlockAPIServer) highestKnownUnsafeL2PayloadBlockID(now time.Time) uint64 {
 	highest := s.highestUnsafeL2PayloadBlockID
-	if unattached := s.highestUnattachedPayload.Load(); unattached.isFresh(now) && unattached.blockID > highest {
+	if unattached := s.highestUnattachedPayload.Load(); s.counts(unattached, now) && unattached.blockID > highest {
 		return unattached.blockID
 	}
 	return highest
 }
 
-// isFresh reports whether p is non-nil and was received within unattachedPayloadTTL of now.
-func (p *unattachedPayload) isFresh(now time.Time) bool {
-	return p != nil && now.Sub(p.receivedAt) < unattachedPayloadTTL
+// counts reports whether p is non-nil, was received within unattachedPayloadTTL of now, and is newer
+// than the latest block this node built. Once this node has built on its head, an older peer block
+// that arrives late belongs to a branch the node already replaced.
+func (s *PreconfBlockAPIServer) counts(p *unattachedPayload, now time.Time) bool {
+	return p != nil &&
+		now.Sub(p.receivedAt) < unattachedPayloadTTL &&
+		p.timestamp > s.latestBuiltBlockTimestamp.Load()
 }
 
 // insertPreconfBlocksFromEnvelopes inserts the given preconfirmation block envelopes into the L2 EE chain.

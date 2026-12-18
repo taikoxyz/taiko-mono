@@ -102,33 +102,44 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 }
 
 func TestHighestKnownUnsafeL2PayloadBlockID(t *testing.T) {
-	newEnvelope := func(id uint64) *eth.ExecutionPayloadEnvelope {
+	newEnvelope := func(id, timestamp uint64) *eth.ExecutionPayloadEnvelope {
 		return &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
 			BlockNumber: eth.Uint64Quantity(id),
 			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
 			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
+			Timestamp:   eth.Uint64Quantity(timestamp),
 			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 		}}
 	}
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), highestUnsafeL2PayloadBlockID: 10}
 
-	server.cacheUnattachedEnvelope(newEnvelope(15), "")
+	server.cacheUnattachedEnvelope(newEnvelope(15, 115), "")
 	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
 
-	server.cacheUnattachedEnvelope(newEnvelope(15), "peer")
-	server.cacheUnattachedEnvelope(newEnvelope(12), "peer")
+	server.cacheUnattachedEnvelope(newEnvelope(15, 115), "peer")
+	server.cacheUnattachedEnvelope(newEnvelope(12, 112), "peer")
 	require.Equal(t, uint64(15), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
 	require.Equal(t, uint64(10), server.highestKnownUnsafeL2PayloadBlockID(time.Now().Add(unattachedPayloadTTL)))
 
 	server.highestUnattachedPayload.Store(&unattachedPayload{
 		blockID:    15,
+		timestamp:  115,
 		receivedAt: time.Now().Add(-unattachedPayloadTTL),
 	})
-	server.cacheUnattachedEnvelope(newEnvelope(12), "peer")
+	server.cacheUnattachedEnvelope(newEnvelope(12, 112), "peer")
 	require.Equal(t, uint64(12), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
 
 	server.highestUnsafeL2PayloadBlockID = 13
 	require.Equal(t, uint64(13), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+
+	// This node built block 14, then a peer block from the branch it replaced arrives late.
+	server.highestUnsafeL2PayloadBlockID = 14
+	server.latestBuiltBlockTimestamp.Store(140)
+	server.cacheUnattachedEnvelope(newEnvelope(20, 120), "peer")
+	require.Equal(t, uint64(14), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
+
+	server.cacheUnattachedEnvelope(newEnvelope(18, 141), "peer")
+	require.Equal(t, uint64(18), server.highestKnownUnsafeL2PayloadBlockID(time.Now()))
 }
 
 type stubPreconfBlockChainSyncer struct {
@@ -499,6 +510,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestStatusReportsUnattachablePayloadAsB
 			BlockNumber: eth.Uint64Quantity(ahead),
 			BlockHash:   common.BytesToHash(testutils.RandomBytes(32)),
 			ParentHash:  common.BytesToHash(testutils.RandomBytes(32)),
+			Timestamp:   eth.Uint64Quantity(head.Time + 2),
 			ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 		},
 	}, peer.ID("remote"))
