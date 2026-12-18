@@ -52,7 +52,6 @@ contract MainnetInbox is Inbox {
                 // 160 * 576s = 92_160s (~25.6 hours).
                 permissionlessInclusionMultiplier: 160
             }),
-            0,
             0
         )
     { }

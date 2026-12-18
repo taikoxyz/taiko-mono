@@ -19,9 +19,6 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
 
     address internal constant GENESIS_SETTER = address(0x5AFE);
 
-    /// @dev `ETNA_FORK_TIME - PROPOSE_MARGIN` with a 12 s margin.
-    uint48 internal constant PROPOSE_CUTOFF = FORK_TIME - 12;
-
     MockUnzenInbox internal unzen;
 
     function setUp() public virtual override {
@@ -68,7 +65,7 @@ abstract contract EtnaInboxSwitchTestBase is EtnaLandTestBase {
     /// @dev Closes Unzen proposals and finalizes 1 to 7 up to S. Only before the start write,
     /// which closes the checkpoint forwarder.
     function _finalizeUnzen() internal {
-        unzen.setProposeCutoff(PROPOSE_CUTOFF);
+        unzen.setProposeCutoff(FORK_TIME);
         unzen.setCoreState(8, 7, _startHash());
         _saveUnzenCheckpoint(_startHash(), _startStateRoot());
     }

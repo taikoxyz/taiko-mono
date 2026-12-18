@@ -36,10 +36,8 @@ contract InboxProposeTest is InboxTestBase {
 
     function test_propose_CutoffClosesProposalsButAllowsFinalProof() public {
         assertEq(inbox.proposeCutoff(), 0);
-        assertEq(inbox.forcedInclusionCutoff(), 0);
-        uint48 fi = INITIAL_BLOCK_TIMESTAMP + 1 days;
-        uint48 cutoff = fi + config.forcedInclusionDelay + 1;
-        inbox.upgradeTo(address(new Inbox(config, cutoff, fi)));
+        uint48 cutoff = INITIAL_BLOCK_TIMESTAMP + 1 days;
+        inbox.upgradeTo(address(new Inbox(config, cutoff)));
         assertEq(inbox.proposeCutoff(), cutoff);
 
         vm.warp(cutoff - 1);
@@ -54,30 +52,6 @@ contract InboxProposeTest is InboxTestBase {
 
         _prove(proof);
         assertEq(inbox.getCoreState().lastFinalizedProposalId, 1);
-    }
-
-    function test_saveForcedInclusion_CutoffStillAllowsDrainingQueue() public {
-        _proposeOne();
-        uint48 fi = INITIAL_BLOCK_TIMESTAMP + 1 days;
-        uint48 cutoff = fi + config.forcedInclusionDelay + 1;
-        inbox.upgradeTo(address(new Inbox(config, cutoff, fi)));
-        assertEq(inbox.forcedInclusionCutoff(), fi);
-
-        vm.warp(fi - 1);
-        LibBlobs.BlobReference memory ref = _defaultProposeInput().blobReference;
-        _saveForcedInclusion(ref);
-        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        for (uint256 i; i < 2; ++i) {
-            _advanceBlock();
-            vm.expectRevert(Inbox.ForcedInclusionsClosed.selector);
-            vm.prank(proposer);
-            inbox.saveForcedInclusion{ value: fee }(ref);
-        }
-
-        vm.warp(cutoff - 1);
-        IInbox.ProposeInput memory input = _defaultProposeInput();
-        input.numForcedInclusions = 1;
-        assertTrue(_proposeAndDecode(input).sources[0].isForcedInclusion);
     }
 
     function test_propose_RevertWhen_DeadlinePassed() public {

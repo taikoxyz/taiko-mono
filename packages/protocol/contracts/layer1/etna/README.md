@@ -43,11 +43,10 @@ These contracts implement the [Etna specification][spec].
 
 For the [switch proposal](../../../docs/etna/SWITCH.md), read the Unzen proxy's `getConfig()`
 and set `config.signalService` to the EtnaInbox proxy so the last proofs forward their checkpoints.
-Deploy the Unzen implementation with
-`new Inbox(config, ETNA_FORK_TIME - PROPOSE_MARGIN, ETNA_FORK_TIME - FI_MARGIN)`.
-Both cutoffs are immutable L1 timestamps. Verify them through `proposeCutoff()` and
-`forcedInclusionCutoff()` on the upgraded proxy. The default mainnet and devnet deployments
-pass two zeros to keep both entry points open.
+Deploy the Unzen implementation with `new Inbox(config, ETNA_FORK_TIME)`. The cutoff is an
+immutable L1 timestamp. Verify it through `proposeCutoff()` on the upgraded proxy. The switch
+assumes that forced inclusion is already disabled on the Unzen Inbox and that its queue is empty.
+The default mainnet and devnet deployments pass zero to keep proposals open.
 
 ### New network
 

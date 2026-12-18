@@ -1754,8 +1754,8 @@ START = (1000, word(0x51), word(0x52))
 EXPECTED_GENERATION = 1
 INCIDENT_ID = word(42)
 VALID_UNTIL = 1_700_000_123
-# The Unzen Inbox's proposeCutoff(): fork time minus the 12 s margin.
-PROPOSE_CUTOFF = 1_700_000_000 - 12
+# The Unzen Inbox's proposeCutoff(): the fork time.
+PROPOSE_CUTOFF = 1_700_000_000
 # Inbox initialization in the event vectors stores [K1] instead.
 STORED_FALLBACK_KEYS = (K1, K2)
 MIN_TOTAL_STAKE = WORD_MOD - 1

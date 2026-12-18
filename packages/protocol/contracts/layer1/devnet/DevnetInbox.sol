@@ -47,7 +47,6 @@ contract DevnetInbox is Inbox {
                 forcedInclusionFeeDoubleThreshold: 50,
                 permissionlessInclusionMultiplier: 160
             }),
-            0,
             0
         )
     { }
