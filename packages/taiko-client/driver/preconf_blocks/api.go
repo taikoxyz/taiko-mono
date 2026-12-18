@@ -350,7 +350,13 @@ func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
 	s.statusMutex.Lock()
 	defer s.statusMutex.Unlock()
 
-	total, highest := s.envelopesCache.status(s.highestUnsafeL2PayloadBlockID, uint64(time.Now().Unix()))
+	now := uint64(time.Now().Unix())
+	highest := s.highestUnsafeL2PayloadBlockID
+	for _, pending := range s.pendingGossip {
+		if pending.expiresAt > now {
+			highest = max(highest, pending.blockID)
+		}
+	}
 	endOfSequencingBlockHash := common.Hash{}
 
 	if s.rpc.L1Beacon != nil {
@@ -373,7 +379,7 @@ func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
 			"nextOperator", s.lookahead.NextOperator.Hex(),
 			"currRanges", s.lookahead.CurrRanges,
 			"nextRanges", s.lookahead.NextRanges,
-			"totalCached", total,
+			"totalCached", s.envelopesCache.getTotalCached(),
 			"highestUnsafeL2PayloadBlockID", highest,
 			"endOfSequencingBlockHash", endOfSequencingBlockHash.Hex(),
 			"currEpoch", s.rpc.L1Beacon.CurrentEpoch(),
@@ -383,7 +389,7 @@ func (s *PreconfBlockAPIServer) GetStatus(c echo.Context) error {
 
 	return c.JSON(http.StatusOK, Status{
 		Lookahead:                     s.lookahead,
-		TotalCached:                   total,
+		TotalCached:                   s.envelopesCache.getTotalCached(),
 		HighestUnsafeL2PayloadBlockID: highest,
 		EndOfSequencingBlockHash:      endOfSequencingBlockHash.Hex(),
 		CanShutdown:                   canShutdown,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -64,6 +65,16 @@ const shutdownImminenceMarginSlots = uint64(8)
 // preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
 const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 
+const (
+	l1SlotSeconds  = 12
+	l1EpochSeconds = 32 * l1SlotSeconds
+)
+
+type pendingGossip struct {
+	blockID   uint64
+	expiresAt uint64
+}
+
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
@@ -90,6 +101,7 @@ type PreconfBlockAPIServer struct {
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID uint64
+	pendingGossip                 map[common.Hash]pendingGossip
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
 	p2pSigner           p2p.Signer
@@ -162,6 +174,7 @@ func New(
 		ws:                            &webSocketSever{rpc: cli, clients: make(map[*websocket.Conn]struct{})},
 		rpc:                           cli,
 		envelopesCache:                newEnvelopeQueue(),
+		pendingGossip:                 make(map[common.Hash]pendingGossip),
 		preconfOperatorAddress:        preconfOperatorAddress,
 		lookahead:                     &Lookahead{},
 		mutex:                         sync.Mutex{},
@@ -1582,17 +1595,26 @@ func (s *PreconfBlockAPIServer) setUnsafeHead(blockID uint64) {
 	s.statusMutex.Lock()
 	defer s.statusMutex.Unlock()
 
-	// A rollback must not turn previously imported blocks back into pending gossip.
-	if blockID < s.highestUnsafeL2PayloadBlockID {
-		s.envelopesCache.clearPendingThrough(s.highestUnsafeL2PayloadBlockID)
-	}
+	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
+		return pending.blockID <= blockID
+	})
 	s.highestUnsafeL2PayloadBlockID = blockID
 }
 
 func (s *PreconfBlockAPIServer) trackPendingGossip(payload *eth.ExecutionPayload, from peer.ID) {
-	if from != "" && uint64(payload.BlockNumber) > s.highestUnsafeL2PayloadBlockID {
-		s.envelopesCache.markPending(payload, uint64(time.Now().Unix()))
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	now := uint64(time.Now().Unix())
+	blockID, timestamp := uint64(payload.BlockNumber), uint64(payload.Timestamp)
+	if from == "" || blockID <= s.highestUnsafeL2PayloadBlockID ||
+		timestamp > now+l1SlotSeconds || timestamp+l1EpochSeconds <= now {
+		return
 	}
+	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
+		return pending.expiresAt <= now
+	})
+	s.pendingGossip[payload.BlockHash] = pendingGossip{blockID: blockID, expiresAt: timestamp + l1EpochSeconds}
 }
 
 // tryPutEnvelopeIntoCache tries to put the given payload into the cache, if it is not already cached.

@@ -34,12 +34,12 @@ use super::{
     },
 };
 
-/// Only the live payload topic authenticates the full envelope.
+/// Gossip topic an envelope arrived on.
 #[derive(Clone, Copy)]
 enum IngressSource {
-    /// Signed preconfBlocks gossip.
+    /// preconfBlocks gossip.
     Payload,
-    /// Hash-signed responsePreconfBlocks reply.
+    /// responsePreconfBlocks reply.
     Response,
 }
 
@@ -90,9 +90,7 @@ impl WhitelistPreconfirmationImporter {
             return;
         }
 
-        if let Some(evicted) = self.cache.insert(envelope.clone()) {
-            self.state.remove_pending_gossip(&evicted).await;
-        }
+        self.cache.insert(envelope.clone());
         if matches!(source, IngressSource::Payload) {
             self.state.record_pending_gossip(&envelope, unix_seconds()).await;
         }

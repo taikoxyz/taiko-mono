@@ -30,7 +30,7 @@ pub(crate) const SECONDS_PER_SLOT: u64 = 12;
 /// One L1 epoch.
 pub(crate) const L1_EPOCH_DURATION_SECS: u64 = SECONDS_PER_SLOT * 32;
 
-/// Current Unix time for comparing signed payload timestamps.
+/// Current Unix time in seconds.
 pub(crate) fn unix_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
@@ -50,7 +50,7 @@ pub(crate) struct SharedPreconfState {
     /// Most recent L2 head observed by `/status` or advanced by locally inserted blocks,
     /// reported as a fallback when the head is unreadable. Seeded with the head at startup.
     last_reported_l2_head: Arc<AtomicU64>,
-    /// Signed (height, timestamp) by block hash, bounded by the importer's pending cache.
+    /// Height and signed timestamp of recent preconfBlocks gossip, by block hash.
     pending_gossip: Arc<Mutex<HashMap<B256, (u64, u64)>>>,
 }
 
@@ -108,27 +108,24 @@ impl SharedPreconfState {
         removed
     }
 
-    /// Record only preconfBlocks payloads. Responses sign the hash but not the advertised height.
+    /// Track a preconfBlocks payload for [`Self::highest_unsafe`], ignoring timestamps more than
+    /// one slot ahead.
     pub(crate) async fn record_pending_gossip(
         &self,
         envelope: &WhitelistExecutionPayloadEnvelope,
         now: u64,
     ) {
         let payload = &envelope.execution_payload;
-        if payload.timestamp <= now.saturating_add(SECONDS_PER_SLOT) {
-            self.pending_gossip
-                .lock()
-                .await
-                .insert(payload.block_hash, (payload.block_number, payload.timestamp));
+        if payload.timestamp > now.saturating_add(SECONDS_PER_SLOT) {
+            return;
         }
+        let mut pending = self.pending_gossip.lock().await;
+        pending.retain(|_, (_, timestamp)| now.saturating_sub(*timestamp) < L1_EPOCH_DURATION_SECS);
+        pending.insert(payload.block_hash, (payload.block_number, payload.timestamp));
     }
 
-    /// Forget a payload when it leaves the pending cache on import, rejection or eviction.
-    pub(crate) async fn remove_pending_gossip(&self, hash: &B256) {
-        self.pending_gossip.lock().await.remove(hash);
-    }
-
-    /// Include fresh broadcasts above the execution head and discard those the head has reached.
+    /// Return the highest of the execution head and unexpired pending gossip, dropping gossip the
+    /// head has reached.
     pub(crate) async fn highest_unsafe(&self, head: Option<u64>, now: u64) -> u64 {
         let head = self.reconcile_reported_head(head);
         let mut pending = self.pending_gossip.lock().await;
@@ -138,7 +135,7 @@ impl SharedPreconfState {
         pending.values().map(|(height, _)| *height).max().unwrap_or(head)
     }
 
-    /// Use the latest execution head as fallback when the L2 RPC is unreadable.
+    /// Record `head` and return it; on `None`, return the last recorded head.
     pub(crate) fn reconcile_reported_head(&self, head: Option<u64>) -> u64 {
         match head {
             Some(head) => {
@@ -176,15 +173,19 @@ impl EnvelopeCache {
         Self { entries: LinkedHashMap::with_capacity(capacity), capacity }
     }
 
-    /// Insert or replace an envelope, returning the hash evicted at capacity.
-    pub fn insert(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) -> Option<B256> {
+    /// Insert or replace a cached envelope, refreshing its recency.
+    pub fn insert(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
         self.entries.remove(&hash);
         self.entries.insert(hash, envelope);
-        if self.entries.len() > self.capacity {
-            return self.entries.pop_front().map(|(hash, _)| hash);
+        self.evict_oldest();
+    }
+
+    /// Evict oldest entries until capacity is satisfied.
+    fn evict_oldest(&mut self) {
+        while self.entries.len() > self.capacity {
+            let _ = self.entries.pop_front();
         }
-        None
     }
 
     /// Remove a cached envelope by block hash.
@@ -409,7 +410,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn status_ignores_removed_expired_and_future_gossip() {
+    async fn status_ignores_expired_and_future_gossip() {
         let state = SharedPreconfState::new(100);
         let tip = sample_envelope(B256::repeat_byte(1), 460);
         let now = tip.execution_payload.timestamp;
@@ -417,9 +418,7 @@ mod tests {
         state.record_pending_gossip(&tip, now - SECONDS_PER_SLOT - 1).await;
         assert_eq!(state.highest_unsafe(Some(100), now).await, 100);
         state.record_pending_gossip(&tip, now).await;
-        state.remove_pending_gossip(&tip.execution_payload.block_hash).await;
-        assert_eq!(state.highest_unsafe(None, now).await, 100);
-        state.record_pending_gossip(&tip, now + 1).await;
+        assert_eq!(state.highest_unsafe(None, now + L1_EPOCH_DURATION_SECS - 1).await, 460);
         assert_eq!(state.highest_unsafe(None, now + L1_EPOCH_DURATION_SECS).await, 100);
     }
 

@@ -16,7 +16,11 @@ import (
 )
 
 func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
-	s := &PreconfBlockAPIServer{rpc: new(rpc.Client), envelopesCache: newEnvelopeQueue()}
+	s := &PreconfBlockAPIServer{
+		rpc:            new(rpc.Client),
+		envelopesCache: newEnvelopeQueue(),
+		pendingGossip:  make(map[common.Hash]pendingGossip),
+	}
 	s.setUnsafeHead(head)
 	return s
 }
@@ -61,15 +65,12 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 
 	s.updateHighestUnsafeL2Payload(350)
 	require.Equal(t, uint64(460), height())
-	s.envelopesCache.remove(460, tip.BlockHash)
-	require.Equal(t, uint64(400), height())
-	s.updateHighestUnsafeL2Payload(400)
-	require.Equal(t, uint64(400), height())
+	s.updateHighestUnsafeL2Payload(460)
+	require.Equal(t, uint64(460), height())
 	s.updateHighestUnsafeL2Payload(99)
 	require.Equal(t, uint64(99), height())
 }
 
-// A response signs only its block hash, so any peer decides which envelopes enter and leave the cache.
 func TestStatusKeepsPendingGossipThroughCacheEvents(t *testing.T) {
 	now := uint64(time.Now().Unix())
 	for name, dropTip := range map[string]func(*PreconfBlockAPIServer, *eth.ExecutionPayload){
