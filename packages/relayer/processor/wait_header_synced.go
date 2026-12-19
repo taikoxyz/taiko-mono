@@ -2,6 +2,7 @@ package processor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -13,17 +14,10 @@ import (
 
 // etnaRootWait bounds how long the wait holds an Etna timestamp whose root the destination cannot
 // read yet. Past it, the claim goes to the delayed retry and frees its consumer.
-var etnaRootWait = 30 * time.Second
+const etnaRootWait = 30 * time.Second
 
 // Recheck the destination each round so a pending claim can cross the Etna fork.
 func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*proof.Target, error) {
-	// A backend behind the newest head has no root for it yet, and newer heads can stay ahead of
-	// that backend for as long as it lags. Hold the timestamp until its root can be read.
-	var (
-		held  *proof.Target
-		until time.Time
-	)
-
 	for {
 		service, beaconRoots, err := p.destSignalService(ctx)
 
@@ -33,11 +27,7 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 		)
 
 		if err == nil && beaconRoots {
-			target, etna = held, held != nil
-
-			if target == nil {
-				target, etna, err = p.etnaTarget(ctx, blockNum)
-			}
+			target, etna, err = p.etnaTarget(ctx, blockNum)
 		}
 
 		if err == nil && !etna {
@@ -53,23 +43,15 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 			}
 		}
 
-		if target != nil && beaconRoots {
-			// The L2 upgrade also invalidates checkpoints indexed under the old namespace.
-			root, rootErr := p.stateRoot(ctx, service, target.BlockID)
-			missing := etna && revertData(rootErr) == checkpointNotFound
-
-			switch {
-			case missing && held == nil:
-				held, until, err = target, time.Now().Add(etnaRootWait), rootErr
-			case missing && time.Now().After(until):
-				return nil, fmt.Errorf("%w: %w", proof.ErrProofUnavailable, rootErr)
-			case rootErr != nil:
-				err = rootErr
-			case etna && root != target.StateRoot:
-				held, err = nil, fmt.Errorf("root mismatch at Etna timestamp %d", target.BlockID)
-			default:
-				target.StateRoot = root
+		switch {
+		case target == nil || !beaconRoots:
+		case etna:
+			if err = p.waitEtnaRoot(ctx, service, target); errors.Is(err, proof.ErrProofUnavailable) {
+				return nil, err
 			}
+		default:
+			// The L2 upgrade also invalidates checkpoints indexed under the old namespace.
+			target.StateRoot, err = p.stateRoot(ctx, service, target.BlockID)
 		}
 
 		if err == nil && target != nil {
@@ -88,8 +70,39 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 	}
 }
 
+// waitEtnaRoot waits until SignalService returns the header's root for the target's timestamp. A
+// backend behind the newest head has no root for it yet, and newer heads can stay ahead of that
+// backend for as long as it lags, so the wait holds this timestamp. The deadline covers every read
+// and every poll.
+func (p *Processor) waitEtnaRoot(ctx context.Context, service common.Address, target *proof.Target) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, etnaRootWait, proof.ErrProofUnavailable)
+	defer cancel()
+
+	for {
+		root, err := p.stateRoot(ctx, service, target.BlockID)
+
+		switch {
+		case err == nil && root == target.StateRoot:
+			return nil
+		case err == nil:
+			return fmt.Errorf("root mismatch at Etna timestamp %d", target.BlockID)
+		case ctx.Err() == nil:
+			slog.Warn("waiting for Etna root", "timestamp", target.BlockID, "error", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("root at Etna timestamp %d: %w", target.BlockID, context.Cause(ctx))
+		case <-time.After(time.Duration(p.headerSyncIntervalSeconds) * time.Second):
+		}
+	}
+}
+
 // The boolean reports whether checkpoints have closed, even when the anchor is still behind.
 func (p *Processor) etnaTarget(ctx context.Context, blockNum uint64) (*proof.Target, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
+	defer cancel()
+
 	head, err := p.destEthClient.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return nil, false, err

@@ -102,6 +102,9 @@ func (p *Processor) destinationGetter(ctx context.Context, to common.Address, se
 
 // Resolve the same root as the verifier, including checkpoint precedence over EIP-4788.
 func (p *Processor) stateRoot(ctx context.Context, service common.Address, id uint64) (common.Hash, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
+	defer cancel()
+
 	var data [36]byte
 
 	copy(data[:], getStateRoot)

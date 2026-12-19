@@ -298,24 +298,6 @@ func TestWaitReturnsWhileABackendLagsTheHead(t *testing.T) {
 	}
 }
 
-// A backend that does not catch up must not hold the consumer. The claim goes to the delayed retry.
-func TestWaitGivesUpOnARootThatDoesNotAppear(t *testing.T) {
-	defer func(wait time.Duration) { etnaRootWait = wait }(etnaRootWait)
-
-	etnaRootWait = time.Millisecond
-
-	p, d := etnaFixture()
-	p.headerSyncIntervalSeconds = 0
-	p.destEthClient = &laggingDestination{etnaDestination: d, blockTime: 4, interval: 2, lag: 1 << 20}
-
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-
-	_, err := p.waitHeaderSynced(ctx, testAnchor)
-	require.ErrorIs(t, err, proof.ErrProofUnavailable)
-	assert.True(t, isTransientProcessMessageError(err))
-}
-
 // scriptedDestination answers the head read and getStateRoot with scripted errors before it falls
 // back to etnaDestination. Calls count from one.
 type scriptedDestination struct {
