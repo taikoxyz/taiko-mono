@@ -241,6 +241,62 @@ func TestWaitAcrossEtnaFork(t *testing.T) {
 	assert.Equal(t, []uint64{d.head.Time}, d.roots)
 }
 
+// laggingDestination serves a head that advances one second per round. A second backend answers
+// getStateRoot, and it has a root only when stored returns true for that round.
+type laggingDestination struct {
+	*etnaDestination
+	rounds uint64
+	stored func(head, id, round uint64) bool
+}
+
+func (d *laggingDestination) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	head := *d.head
+	head.Time += d.rounds
+
+	return &head, nil
+}
+
+func (d *laggingDestination) CallContract(ctx context.Context, msg ethereum.CallMsg, n *big.Int) ([]byte, error) {
+	if common.Bytes2Hex(msg.Data[:4]) == "758db216" { // getStateRoot(uint64)
+		id := binary.BigEndian.Uint64(msg.Data[28:])
+		stored := d.stored(d.head.Time, id, d.rounds)
+		d.rounds++
+
+		if !stored {
+			return nil, signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
+		}
+	}
+
+	return d.etnaDestination.CallContract(ctx, msg, n)
+}
+
+func TestWaitRechecksATimestampBeforeTakingANewerHead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stored func(head, id, round uint64) bool
+		newer  bool
+	}{
+		// A load balancer sends getStateRoot to a backend one block behind the head.
+		{"lagging backend", func(head, id, round uint64) bool { return id < head+round }, false},
+		// A reorg replaced the selected block, so its timestamp never gets a root.
+		{"replaced block", func(head, id, _ uint64) bool { return id != head }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, d := etnaFixture()
+			p.headerSyncIntervalSeconds = 0
+			p.destEthClient = &laggingDestination{etnaDestination: d, stored: tc.stored}
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			target, err := p.waitHeaderSynced(ctx, testAnchor)
+			require.NoError(t, err)
+			assert.Equal(t, *d.head.ParentBeaconRoot, target.StateRoot)
+			assert.Equal(t, tc.newer, target.BlockID > d.head.Time)
+		})
+	}
+}
+
 func TestWaitRejectsUnavailableRoots(t *testing.T) {
 	for name, change := range map[string]func(*etnaDestination){
 		"old namespace":    func(d *etnaDestination) { d.head.ParentBeaconRoot, d.root = nil, nil },
