@@ -19,7 +19,7 @@ import { BlockNotSyncedError, ClientError, ProofGenerationError, WrongBridgeConf
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
-import { anchorGetBlockStateAbi } from './constants';
+import { anchorGetBlockStateAbi, signalServiceGetStateRootAbi } from './constants';
 import { getProofTarget, type ProofTarget } from './proofTarget';
 import { CacheOption, type ClientWithEthGetProofRequest, type GetProofArgs, type HopProof } from './types';
 
@@ -132,6 +132,17 @@ export class BridgeProver {
     const destSignalService = routingContractsMap[destChainId][srcChainId].signalServiceAddress;
 
     try {
+      // getCheckpoint reads checkpoints alone, so it cannot resolve an Etna timestamp id
+      if (target.kind === 'etna') {
+        return await readContract(config, {
+          address: destSignalService,
+          abi: signalServiceGetStateRootAbi,
+          functionName: 'getStateRoot',
+          args: [target.blockId],
+          chainId: destChainId,
+        });
+      }
+
       const checkpoint = await readContract(config, {
         address: destSignalService,
         abi: signalServiceAbi,

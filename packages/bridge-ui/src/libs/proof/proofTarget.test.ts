@@ -1,8 +1,9 @@
 import { getPublicClient, readContract } from '@wagmi/core';
+import { type Hex, zeroHash } from 'viem';
 
 import { signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
-import { BlockNotSyncedError, ClientError } from '$libs/error';
+import { BlockNotSyncedError, ClientError, ProofGenerationError } from '$libs/error';
 import { getProofTarget } from '$libs/proof/proofTarget';
 import { config } from '$libs/wagmi';
 import { BLOCK_NUMBER_1, L1_CHAIN_ID, L2_CHAIN_ID } from '$mocks';
@@ -68,8 +69,23 @@ describe('getProofTarget()', () => {
   });
 
   describe('destination L2', () => {
-    it('targets the anchor block the destination has reached', async () => {
+    // Unzen mainnet L2 extraData: also starts with 100, but is 7 bytes long
+    const UNZEN_EXTRA_DATA = '0x6400000000dde0';
+    // 100 | generation 3 | anchor block 24123456 | a full miss bitmap
+    const ETNA_EXTRA_DATA = '0x64000000000003000001701840ffffffffffffffffffffffffffffffff';
+    const L1_STATE_ROOT = '0x7d4b5c2a1e6f0938b2c4d6e8f0a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7';
+    const HEAD_TIMESTAMP = 1_797_640_000n;
+
+    const destinationHead = (head: { extraData: Hex; parentBeaconBlockRoot?: Hex }) => {
+      const mockClient = {
+        getBlock: vi.fn().mockResolvedValue({ number: 1_234_567n, timestamp: HEAD_TIMESTAMP, ...head }),
+      };
+      vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ReturnType<typeof getPublicClient>);
+    };
+
+    it('targets the anchor block of an Unzen head, whose beacon root is zero', async () => {
       // Given
+      destinationHead({ extraData: UNZEN_EXTRA_DATA, parentBeaconBlockRoot: zeroHash });
       vi.mocked(readContract).mockResolvedValueOnce({ anchorBlockNumber: BLOCK_NUMBER_1 });
 
       // When
@@ -83,6 +99,41 @@ describe('getProofTarget()', () => {
         functionName: 'getBlockState',
         chainId: L2_CHAIN_ID,
       });
+    });
+
+    it('targets the anchor block when the head carries no beacon root field', async () => {
+      // Given
+      destinationHead({ extraData: UNZEN_EXTRA_DATA });
+      vi.mocked(readContract).mockResolvedValueOnce({ anchorBlockNumber: BLOCK_NUMBER_1 });
+
+      // When
+      const target = await getProofTarget(L1_CHAIN_ID, L2_CHAIN_ID);
+
+      // Then
+      expect(target).toEqual({ kind: 'checkpoint', blockNumber: BLOCK_NUMBER_1, blockId: BLOCK_NUMBER_1 });
+    });
+
+    it('targets the Etna anchor block from extraData and the head timestamp, without reading the Anchor', async () => {
+      // Given
+      destinationHead({ extraData: ETNA_EXTRA_DATA, parentBeaconBlockRoot: L1_STATE_ROOT });
+
+      // When
+      const target = await getProofTarget(L1_CHAIN_ID, L2_CHAIN_ID);
+
+      // Then
+      expect(target).toEqual({ kind: 'etna', blockNumber: 24_123_456n, blockId: HEAD_TIMESTAMP });
+      expect(readContract).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Hex]>([
+      ['an Unzen length', UNZEN_EXTRA_DATA],
+      ['a first byte other than 100', `0x65${ETNA_EXTRA_DATA.slice(4)}`],
+    ])('throws ProofGenerationError for an Etna head whose extraData has %s', async (_, extraData) => {
+      // Given
+      destinationHead({ extraData, parentBeaconBlockRoot: L1_STATE_ROOT });
+
+      // When / Then
+      await expect(getProofTarget(L1_CHAIN_ID, L2_CHAIN_ID)).rejects.toThrow(ProofGenerationError);
     });
   });
 });

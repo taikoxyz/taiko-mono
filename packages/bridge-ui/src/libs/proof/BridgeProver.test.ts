@@ -1,6 +1,7 @@
 import { getPublicClient, readContract } from '@wagmi/core';
 import {
   BlockNotFoundError,
+  decodeAbiParameters,
   encodeFunctionData,
   type Hash,
   type Hex,
@@ -25,7 +26,16 @@ import {
 } from '$libs/proof/types';
 import { TokenType } from '$libs/token';
 import { config } from '$libs/wagmi';
-import { BLOCK_NUMBER_1, L1_ADDRESSES, L1_CHAIN_ID, L2_CHAIN_ID, STORAGE_KEY_1 } from '$mocks';
+import {
+  BLOCK_NUMBER_1,
+  L1_ADDRESSES,
+  L1_CHAIN_ID,
+  L2_CHAIN_ID,
+  MOCK_BRIDGE_TX_1,
+  MOCK_MESSAGE_L1_L2,
+  MOCK_MESSAGE_L2_L1,
+  STORAGE_KEY_1,
+} from '$mocks';
 
 vi.mock('@wagmi/core');
 vi.mock('$customToken');
@@ -721,6 +731,134 @@ describe('BridgeProver', () => {
 
       // When / Then
       await expect(bridgeProver.verifyProofPreFlight(testParams)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('Etna targets', () => {
+    const ANCHOR = 24_123_456n;
+    const TIMESTAMP = 1_797_640_000n;
+    const L1_STATE_ROOT = keccak256(stringToHex('L1_STATE_ROOT'));
+    const etnaTarget: ProofTarget = { kind: 'etna', blockNumber: ANCHOR, blockId: TIMESTAMP };
+
+    // A message sent on L1 below the anchor, claimed on L2
+    const l1ToL2Claim: BridgeTransaction = {
+      ...MOCK_BRIDGE_TX_1,
+      message: { ...MOCK_MESSAGE_L1_L2, destChainId: BigInt(L2_CHAIN_ID) },
+    };
+    // A message sent on L2 that failed on L1, recalled on L2
+    const l2ToL1Recall: BridgeTransaction = {
+      ...MOCK_BRIDGE_TX_1,
+      srcChainId: BigInt(L2_CHAIN_ID),
+      destChainId: BigInt(L1_CHAIN_ID),
+      message: { ...MOCK_MESSAGE_L2_L1, srcChainId: BigInt(L2_CHAIN_ID) },
+    };
+
+    /** L2 answers getStateRoot(TIMESTAMP) with `root`; every other contract read reverts */
+    const l2StateRootAt = (root: Hash) =>
+      vi.mocked(readContract).mockImplementation((async (
+        _config: unknown,
+        { functionName, args, chainId }: { functionName: string; args?: unknown[]; chainId: number },
+      ) => {
+        if (functionName === 'getStateRoot' && chainId === L2_CHAIN_ID && args?.[0] === TIMESTAMP) return root;
+        throw new Error('SS_CHECKPOINT_NOT_FOUND');
+      }) as unknown as typeof readContract);
+
+    /** L1 holds the signal in a block at ANCHOR whose state root is `stateRoot` */
+    const chainsWithL1StateRoot = (stateRoot: Hash) => {
+      const l1 = {
+        getBlock: vi.fn().mockResolvedValue({ number: ANCHOR, stateRoot, hash: '0x1' }),
+        request: vi.fn().mockResolvedValue({
+          balance: '0x0',
+          accountProof: ['0x1234'],
+          codeHash: zeroHash,
+          nonce: '0x1',
+          storageHash: zeroHash,
+          storageProof: [{ key: zeroHash, value: '0x1', proof: ['0x5678'] }],
+        }),
+      };
+      const l2 = { call: vi.fn().mockResolvedValue({}) };
+      vi.mocked(getPublicClient).mockImplementation(((_config: unknown, { chainId }: { chainId: number }) =>
+        chainId === L1_CHAIN_ID ? l1 : l2) as unknown as typeof getPublicClient);
+      return l1;
+    };
+
+    /** The single hop as SignalService decodes it */
+    const decodeHop = (proof: Hex) => {
+      const [[hop]] = decodeAbiParameters(
+        [
+          {
+            type: 'tuple[]',
+            components: [
+              { name: 'chainId', type: 'uint64' },
+              { name: 'blockId', type: 'uint64' },
+              { name: 'rootHash', type: 'bytes32' },
+              { name: 'cacheOption', type: 'uint8' },
+              { name: 'accountProof', type: 'bytes[]' },
+              { name: 'storageProof', type: 'bytes[]' },
+            ],
+          },
+        ],
+        proof,
+      );
+      return hop;
+    };
+
+    afterEach(() => {
+      vi.mocked(getPublicClient).mockReset();
+      vi.mocked(readContract).mockReset();
+    });
+
+    it('proves an L1 to L2 claim at the anchor block against the root L2 stores for its timestamp', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      const l1 = chainsWithL1StateRoot(L1_STATE_ROOT);
+
+      // When
+      const proof = await bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim });
+
+      // Then
+      expect(decodeHop(proof)).toMatchObject({
+        chainId: BigInt(L2_CHAIN_ID),
+        blockId: TIMESTAMP,
+        rootHash: L1_STATE_ROOT,
+      });
+      expect(l1.request).toHaveBeenCalledWith({
+        method: 'eth_getProof',
+        params: [L1_ADDRESSES.signalServiceAddress, [expect.any(String)], numberToHex(ANCHOR)],
+      });
+    });
+
+    it('rejects an anchor block whose state root differs from the L2 root, before eth_getProof', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      const l1 = chainsWithL1StateRoot(keccak256(stringToHex('REORGED_ROOT')));
+
+      // When / Then
+      await expect(bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim })).rejects.toThrow(ProofGenerationError);
+      expect(l1.request).not.toHaveBeenCalled();
+    });
+
+    it('proves an L2 to L1 recall from L1 state, resolved for L2 as the verifier', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      chainsWithL1StateRoot(L1_STATE_ROOT);
+
+      // When
+      const proof = await bridgeProver.getEncodedSignalProofForRecall({ bridgeTx: l2ToL1Recall });
+
+      // Then
+      expect(getProofTarget).toHaveBeenCalledWith(L1_CHAIN_ID, L2_CHAIN_ID);
+      expect(decodeHop(proof)).toMatchObject({
+        chainId: BigInt(L2_CHAIN_ID),
+        blockId: TIMESTAMP,
+        rootHash: L1_STATE_ROOT,
+      });
     });
   });
 });

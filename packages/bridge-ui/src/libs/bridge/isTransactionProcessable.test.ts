@@ -5,6 +5,7 @@
  * was certain to reject.
  */
 import { getPublicClient, readContract } from '@wagmi/core';
+import { concat, keccak256, numberToHex, stringToHex, zeroHash } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$libs/chain', () => ({ isL2Chain: (chainId: number) => chainId === 2 }));
@@ -40,6 +41,25 @@ const l1ToL2 = (overrides: Partial<BridgeTransaction> = {}) =>
 const clientWithCheckpoints = (checkpoints: bigint[]) => ({
   getBlockNumber: vi.fn().mockResolvedValue(25_889_060n),
   getContractEvents: vi.fn().mockResolvedValue(checkpoints.map((blockNumber) => ({ args: { blockNumber } }))),
+});
+
+/** A destination-chain client whose latest header is Unzen: a zero beacon root, 7 bytes of extraData */
+const clientWithUnzenHead = () => ({
+  getBlock: vi.fn().mockResolvedValue({ parentBeaconBlockRoot: zeroHash, extraData: '0x6400000000dde0' }),
+});
+
+/** A destination-chain client whose latest header is an Etna block anchored to L1 block `anchor` */
+const clientWithEtnaHead = (anchor: bigint) => ({
+  getBlock: vi.fn().mockResolvedValue({
+    parentBeaconBlockRoot: keccak256(stringToHex('L1_STATE_ROOT')),
+    extraData: concat([
+      '0x64',
+      numberToHex(1, { size: 6 }),
+      numberToHex(anchor, { size: 6 }),
+      numberToHex(0, { size: 16 }),
+    ]),
+    timestamp: 1_797_640_000n,
+  }),
 });
 
 beforeEach(() => {
@@ -115,6 +135,8 @@ describe('isTransactionProcessable', () => {
 
   describe('L1 to L2', () => {
     it('compares against the anchor block the destination chain has reached', async () => {
+      vi.mocked(getPublicClient).mockReturnValue(clientWithUnzenHead() as never);
+
       vi.mocked(readContract).mockResolvedValue({ anchorBlockNumber: 10_867_539n } as never);
       await expect(isTransactionProcessable(l1ToL2())).resolves.toBe(false);
 
@@ -123,9 +145,23 @@ describe('isTransactionProcessable', () => {
     });
 
     it('is null when the anchor read fails', async () => {
+      vi.mocked(getPublicClient).mockReturnValue(clientWithUnzenHead() as never);
       vi.mocked(readContract).mockRejectedValue(new Error('rate limited'));
 
       await expect(isTransactionProcessable(l1ToL2())).resolves.toBe(null);
+    });
+
+    it('is false while the Etna header is anchored below the block the message was sent in', async () => {
+      vi.mocked(getPublicClient).mockReturnValue(clientWithEtnaHead(10_867_664n) as never);
+
+      await expect(isTransactionProcessable(l1ToL2())).resolves.toBe(false);
+    });
+
+    it('is true once the Etna header is anchored at the block the message was sent in', async () => {
+      vi.mocked(getPublicClient).mockReturnValue(clientWithEtnaHead(10_867_665n) as never);
+
+      await expect(isTransactionProcessable(l1ToL2())).resolves.toBe(true);
+      expect(readContract).not.toHaveBeenCalled();
     });
   });
 });

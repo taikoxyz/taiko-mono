@@ -1,18 +1,19 @@
 import { getPublicClient, readContract } from '@wagmi/core';
+import { type Hash, hexToBigInt, hexToNumber, size, slice } from 'viem';
 
 import { signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
 import { isL2Chain } from '$libs/chain';
-import { BlockNotSyncedError, ClientError } from '$libs/error';
+import { BlockNotSyncedError, ClientError, ProofGenerationError } from '$libs/error';
 import { config } from '$libs/wagmi';
 
 import { anchorGetBlockStateAbi, MAX_CHECKPOINT_SEARCH_BLOCKS } from './constants';
 
 export type ProofTarget = {
-  kind: 'checkpoint';
+  kind: 'checkpoint' | 'etna';
   /** The source block whose state the proof opens, the eth_getProof height */
   blockNumber: bigint;
-  /** HopProof.blockId: the id the destination resolves the source state root by */
+  /** HopProof.blockId: the checkpoint height, or the Etna L2 header timestamp */
   blockId: bigint;
 };
 
@@ -24,6 +25,22 @@ export type ProofTarget = {
  */
 export async function getProofTarget(srcChainId: number, destChainId: number): Promise<ProofTarget> {
   if (!isL2Chain(destChainId)) return latestCheckpoint(srcChainId, destChainId);
+
+  const client = getPublicClient(config, { chainId: destChainId });
+  if (!client) throw new ClientError('Could not get public client');
+
+  // viem 2.9 leaves the EIP-4788 field out of its Block type, but its formatter passes it through.
+  // An Etna header carries its L1 anchor block's state root there; every earlier header has zero.
+  const head = await client.getBlock();
+  const { parentBeaconBlockRoot } = head as typeof head & { parentBeaconBlockRoot?: Hash };
+  if (parentBeaconBlockRoot && hexToBigInt(parentBeaconBlockRoot) !== 0n) {
+    // [100 | generation (6) | anchor block number (6) | miss bitmap (16)]
+    if (size(head.extraData) !== 29 || hexToNumber(slice(head.extraData, 0, 1)) !== 100) {
+      throw new ProofGenerationError(`Invalid Etna extraData at block ${head.number}`);
+    }
+    // The destination stored this head's root under its timestamp, which getStateRoot resolves
+    return { kind: 'etna', blockNumber: hexToBigInt(slice(head.extraData, 7, 13)), blockId: head.timestamp };
+  }
 
   const anchorAddress = routingContractsMap[destChainId][srcChainId].anchorForkRouter;
   if (!anchorAddress) throw new ClientError('No anchor address configured for this route');
