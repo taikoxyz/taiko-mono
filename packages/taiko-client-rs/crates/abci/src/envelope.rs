@@ -21,6 +21,9 @@ use crate::{l1::header::RawL1Header, types::AccountWitness};
 /// Leading version byte of every envelope.
 pub const ENVELOPE_VERSION: u8 = 6;
 
+/// Longest anchor item (ENC-A-13) a proposal may carry, RLP list header included (ENC-A-21a).
+pub const MAX_ANCHOR_BYTES: usize = 262_144;
+
 /// The L2 execution block a CometBFT block carries; withdrawals are empty and there are no blobs.
 #[derive(Clone, Debug, PartialEq, Eq, RlpEncodable, RlpDecodable)]
 pub struct ExecutionBlock {
@@ -75,6 +78,15 @@ pub enum EnvelopeError {
         /// The block size bound.
         max: usize,
     },
+    /// The anchor item is longer than [`MAX_ANCHOR_BYTES`] (ENC-A-21a), read from its RLP header
+    /// before the anchor witness is decoded.
+    #[error("anchor item needs {bytes} RLP bytes, above the {max}-byte anchor size bound")]
+    AnchorSize {
+        /// RLP length of the anchor item, header included.
+        bytes: usize,
+        /// The anchor size bound.
+        max: usize,
+    },
 }
 
 impl EtnaEnvelope {
@@ -92,7 +104,7 @@ impl EtnaEnvelope {
         if version != ENVELOPE_VERSION {
             return Err(EnvelopeError::Version(version));
         }
-        check_block_size(body)?;
+        check_item_sizes(body)?;
         let envelope = <Self as Decodable>::decode(&mut body)?;
         if !body.is_empty() {
             return Err(EnvelopeError::TrailingBytes(body.len()));
@@ -139,14 +151,28 @@ impl Decodable for EtnaEnvelope {
     }
 }
 
-/// Refuses a block item above the block size bound from its RLP header alone, so megabytes of
-/// tiny transactions are never allocated one by one. Malformed RLP is left to the full decode.
-fn check_block_size(mut body: &[u8]) -> Result<(), EnvelopeError> {
+/// Refuses a block item above the block size bound or an anchor item above [`MAX_ANCHOR_BYTES`]
+/// from their RLP headers alone, so megabytes of tiny transactions or proof nodes are never
+/// allocated one by one. Malformed RLP is left to the full decode.
+fn check_item_sizes(mut body: &[u8]) -> Result<(), EnvelopeError> {
     let max = alethia_reth_primitives::etna::ETNA_MAX_BLOCK_BYTES as usize;
-    let block = alloy_rlp::Header::decode_bytes(&mut body, true)
-        .and_then(|mut fields| alloy_rlp::Header::decode(&mut fields));
-    match block.map(|header| header.length_with_payload()) {
-        Ok(bytes) if bytes > max => Err(EnvelopeError::BlockSize { bytes, max }),
+    let Ok(mut items) = alloy_rlp::Header::decode_bytes(&mut body, true) else {
+        return Ok(());
+    };
+    let Ok(block) = alloy_rlp::Header::decode(&mut items) else {
+        return Ok(());
+    };
+    let bytes = block.length_with_payload();
+    if bytes > max {
+        return Err(EnvelopeError::BlockSize { bytes, max });
+    }
+    let anchor = items
+        .get(block.payload_length..)
+        .and_then(|mut rest| alloy_rlp::Header::decode(&mut rest).ok());
+    match anchor.map(|header| header.length_with_payload()) {
+        Some(bytes) if bytes > MAX_ANCHOR_BYTES => {
+            Err(EnvelopeError::AnchorSize { bytes, max: MAX_ANCHOR_BYTES })
+        }
         _ => Ok(()),
     }
 }
@@ -169,7 +195,7 @@ pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
     if version != ENVELOPE_VERSION {
         return None;
     }
-    check_block_size(encoded).ok()?;
+    check_item_sizes(encoded).ok()?;
     let mut fields = alloy_rlp::Header::decode_bytes(&mut encoded, true).ok()?;
     let block = ExecutionBlock::decode(&mut fields).ok()?;
     let number = crate::rules::decode_extra_data_prefix(&block.header.extra_data).ok()?.anchor;
@@ -374,6 +400,47 @@ mod tests {
         let bytes = tiny.length();
         let tx = EtnaEnvelope { block: tiny, anchor: None }.encode();
         assert_eq!(single_envelope(&[tx]), Err(EnvelopeError::BlockSize { bytes, max }));
+    }
+
+    #[test]
+    fn decode_refuses_an_anchor_item_above_the_size_bound() {
+        // The anchor item of ENC-A-13: a one-element list holding the witness.
+        let item_len = |witness: &AnchorWitness| rlp_list(&[alloy_rlp::encode(witness)]).len();
+        // A 64 KiB node already has the 3-byte RLP lengths of a 256 KiB item, so growing it grows
+        // the item byte for byte.
+        let sized = |bytes: usize| {
+            let mut witness = anchor();
+            witness.inbox.account_proof.push(Bytes::from(vec![0; 1 << 16]));
+            let node = (1 << 16) + bytes - item_len(&witness);
+            witness.inbox.account_proof[2] = Bytes::from(vec![0; node]);
+            witness
+        };
+        let at = envelope(Some(sized(262_144)));
+        assert_eq!(at.anchor.as_ref().map(item_len), Some(262_144));
+        assert_eq!(EtnaEnvelope::decode(&at.encode()), Ok(at));
+
+        let over = envelope(Some(sized(262_145)));
+        assert_eq!(over.anchor.as_ref().map(item_len), Some(262_145));
+        let refused = EnvelopeError::AnchorSize { bytes: 262_145, max: 262_144 };
+        assert_eq!(EtnaEnvelope::decode(&over.encode()), Err(refused));
+        assert_eq!(crate::app::Rejection::from(refused), crate::app::Rejection::Envelope(refused));
+
+        let mut tiny = anchor();
+        tiny.inbox.account_proof = vec![bytes!("01"); 300_000];
+        let bytes = item_len(&tiny);
+        let tx = envelope(Some(tiny)).encode();
+        assert_eq!(single_envelope(&[tx]), Err(EnvelopeError::AnchorSize { bytes, max: 262_144 }));
+
+        // An unknown L1 header shape in an oversized anchor is not an L1 upgrade.
+        let short = Bytes::from(rlp_list(&vec![vec![0x80]; 11]));
+        let with_proof = |account_proof: Vec<Bytes>| {
+            let inbox = AccountWitness { account_proof, ..account_witness(0xa1) };
+            let anchor = rlp_list(&[alloy_rlp::encode(&short), alloy_rlp::encode(inbox)]);
+            let block = alloy_rlp::encode(envelope(None).block);
+            Bytes::from(versioned(rlp_list(&[block, rlp_list(&[anchor])])))
+        };
+        assert_eq!(undecodable_anchor(&[with_proof(vec![])]), Some((0x0400, short.clone())));
+        assert_eq!(undecodable_anchor(&[with_proof(vec![bytes!("01"); 300_000])]), None);
     }
 
     #[test]
