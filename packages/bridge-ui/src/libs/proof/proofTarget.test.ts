@@ -112,6 +112,14 @@ describe('getProofTarget()', () => {
       expect(readContract).not.toHaveBeenCalled();
     });
 
+    it.each([undefined, zeroHash])('rejects Etna extraData with beacon root %s', async (parentBeaconBlockRoot) => {
+      destinationHead({ extraData: ETNA_EXTRA_DATA, parentBeaconBlockRoot });
+      vi.mocked(readContract).mockResolvedValueOnce({ anchorBlockNumber: BLOCK_NUMBER_1 });
+
+      await expect(getProofTarget(L1_CHAIN_ID, L2_CHAIN_ID)).rejects.toThrow(ProofGenerationError);
+      expect(readContract).not.toHaveBeenCalled();
+    });
+
     it.each<[string, Hex]>([
       ['an Unzen length', UNZEN_EXTRA_DATA],
       ['a first byte other than 100', `0x65${ETNA_EXTRA_DATA.slice(4)}`],

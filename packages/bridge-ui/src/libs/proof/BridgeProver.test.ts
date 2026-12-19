@@ -822,6 +822,20 @@ describe('BridgeProver', () => {
       });
     });
 
+    it('reports an unavailable Etna root without consulting the Anchor checkpoint store', async () => {
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      vi.mocked(readContract)
+        .mockRejectedValueOnce(new Error('SS_CHECKPOINT_NOT_FOUND'))
+        .mockResolvedValue(zeroAddress);
+
+      await expect(bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim })).rejects.toThrow(ProofGenerationError);
+      expect(readContract).not.toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ functionName: 'checkpointStore' }),
+      );
+    });
+
     it('rejects an anchor block whose state root differs from the L2 root, before eth_getProof', async () => {
       // Given
       const bridgeProver = new BridgeProver();
