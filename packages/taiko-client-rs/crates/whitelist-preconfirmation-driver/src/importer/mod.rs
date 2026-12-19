@@ -221,9 +221,17 @@ impl WhitelistPreconfirmationImporter {
         Ok(())
     }
 
-    /// Get the block ID of the head L1 origin.
+    /// Get the block ID of the head L1 origin, retiring pending gossip that it confirms.
     pub(super) async fn head_l1_origin_block_id(&self) -> Result<Option<u64>> {
-        Ok(self.rpc.head_l1_origin().await?.map(|head| head.block_id.to::<u64>()))
+        let tip = self.rpc.head_l1_origin().await?.map(|head| head.block_id.to::<u64>());
+        if let Some(tip) = tip {
+            self.state
+                .retire_confirmed_gossip(tip, |height| async move {
+                    self.block_hash_by_number(height).await.ok().flatten()
+                })
+                .await;
+        }
+        Ok(tip)
     }
 
     /// Read `nextProposalId` from inbox core state.

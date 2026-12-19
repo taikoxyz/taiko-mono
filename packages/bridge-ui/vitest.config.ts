@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [svelte({ hot: false })],
   test: {
     environment: 'jsdom',
+    // Node.js 25+ defines its own localStorage global, which hides jsdom's.
+    execArgv: ['--no-experimental-webstorage'],
     // setupFiles: ['./../../setup.ts'],
     setupFiles: ['./src/tests/setup.ts'],
     globals: true,
