@@ -321,7 +321,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "8fe4bdc332282d4f56256870f285fddf27041e772ce9a2c17c009f2fa7124051",
+      "sha256": "96c0239b5f310f03e582e1a25342da40bd80afb07c0c110fc95c0a2f58ab363a",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInbox.sol/EtnaInbox.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -337,8 +337,8 @@
           "sha256": "190abc012055da29657f2bf5ecbcd59d0cc62e48cf797bfdcd3663fc81d8f5fa"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0xac1060fd610d32b543b90fb468b28103c3f3a2abbf32acbeb7ac9d2271fdfff5",
-          "sha256": "68a6d2331b961359160e3714a8008bb6be987d0e1658a4b56b3be4f72c314357"
+          "keccak256": "0xdacaf4cd974bf926f4dab19980561f51eee9715c95198e4224d6939e9964fa0a",
+          "sha256": "5f955a0f4d7f5e52f05ab1ae7247945785db3760f2c2345e2bf2bab9c42a78d5"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
           "keccak256": "0x44a1ca603ac8b693fd0f631f87f5475b0e04a465cd2e93a60f5b6586ca361f62",
@@ -357,8 +357,8 @@
           "sha256": "fa56bf3205f0f8a1f777452b3110fc6a92b3adb3aef365d56bbeaede731c6104"
         },
         "contracts/shared/etna/LibEtnaKeys.sol": {
-          "keccak256": "0xf8fbe83c1f45005d27ac8d7ff2428e376babb15942ed37c9a0e42cd69a445ddc",
-          "sha256": "753a6f69f9563d91a57b17774a7547482116ba8ee9dc99bf6b051e2140acbc61"
+          "keccak256": "0xe9c4a7588d4a446a35d520bd3eb0a25ab5825397d1631cf0e094d4a0229aeed1",
+          "sha256": "95ba87384ee152c17fa4c6a9ddfa68df6325e1a5ba085fec4d62ae1f2650b6f1"
         },
         "contracts/shared/signal/ICheckpointStore.sol": {
           "keccak256": "0xbeeb2ebd4fda26e4bc27109ef3fcf53adf67eb5d77395d79ba0f892fa52fea4b",
@@ -617,12 +617,12 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "2d10779a4ea2e26dee395460ae177e4a496ce3da9a6f0602c24356c5e5a634c1",
+      "sha256": "1d034cb86df9a55dc657e88a2404bbee0ffcfef44c42f392734e575b3d36ee3b",
       "sourceArtifact": "packages/protocol/out/layer2/EtnaStaking.sol/EtnaStaking.json",
       "sources": {
         "contracts/layer2/etna/EtnaStaking.sol": {
-          "keccak256": "0xc4fe193f258a1c297ce5da6866c93fc647072a2cd0c67251a139de93646ec2b5",
-          "sha256": "c3ccb81f68a19e316394871db7de3f5bb58e830443ae4b0802d18808484b6de7"
+          "keccak256": "0x84bccfcf1ea013cf7253210362c5a75687891e633df91493d17406726b178b7c",
+          "sha256": "8bf87fa82a8646174cf5412a93879010bfa8baada57ebf24debef6414c7f9ffc"
         },
         "contracts/layer2/etna/EtnaStaking_Layout.sol": {
           "keccak256": "0x845d499dfd2fa74437744388de9705f80f10aba0227f1653f26ddc807dce7ad6",
@@ -645,8 +645,8 @@
           "sha256": "fa56bf3205f0f8a1f777452b3110fc6a92b3adb3aef365d56bbeaede731c6104"
         },
         "contracts/shared/etna/LibEtnaKeys.sol": {
-          "keccak256": "0xf8fbe83c1f45005d27ac8d7ff2428e376babb15942ed37c9a0e42cd69a445ddc",
-          "sha256": "753a6f69f9563d91a57b17774a7547482116ba8ee9dc99bf6b051e2140acbc61"
+          "keccak256": "0xe9c4a7588d4a446a35d520bd3eb0a25ab5825397d1631cf0e094d4a0229aeed1",
+          "sha256": "95ba87384ee152c17fa4c6a9ddfa68df6325e1a5ba085fec4d62ae1f2650b6f1"
         },
         "node_modules/@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol": {
           "keccak256": "0x9140dabc466abab21b48b72dbda26736b1183a310d0e677d3719d201df026510",
@@ -771,7 +771,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "0e70a758499d118d3a3177a443d60c8cf7223897fa2ae0b8f65a80b76d817cb9",
+      "sha256": "15690b50089f1be87fc2db9de5406c4d702e21b3a2b807cbcd971da5ca498897",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInboxTestBase.sol/MockLandProofVerifier.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -787,8 +787,8 @@
           "sha256": "190abc012055da29657f2bf5ecbcd59d0cc62e48cf797bfdcd3663fc81d8f5fa"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0xac1060fd610d32b543b90fb468b28103c3f3a2abbf32acbeb7ac9d2271fdfff5",
-          "sha256": "68a6d2331b961359160e3714a8008bb6be987d0e1658a4b56b3be4f72c314357"
+          "keccak256": "0xdacaf4cd974bf926f4dab19980561f51eee9715c95198e4224d6939e9964fa0a",
+          "sha256": "5f955a0f4d7f5e52f05ab1ae7247945785db3760f2c2345e2bf2bab9c42a78d5"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
           "keccak256": "0x44a1ca603ac8b693fd0f631f87f5475b0e04a465cd2e93a60f5b6586ca361f62",
@@ -851,8 +851,8 @@
           "sha256": "671a5a4de22a2cf9de348a1e8ff8e3710cb07ee89756db7b3bb30a31d23e8c82"
         },
         "contracts/shared/etna/LibEtnaKeys.sol": {
-          "keccak256": "0xf8fbe83c1f45005d27ac8d7ff2428e376babb15942ed37c9a0e42cd69a445ddc",
-          "sha256": "753a6f69f9563d91a57b17774a7547482116ba8ee9dc99bf6b051e2140acbc61"
+          "keccak256": "0xe9c4a7588d4a446a35d520bd3eb0a25ab5825397d1631cf0e094d4a0229aeed1",
+          "sha256": "95ba87384ee152c17fa4c6a9ddfa68df6325e1a5ba085fec4d62ae1f2650b6f1"
         },
         "contracts/shared/governance/TaikoTokenBase.sol": {
           "keccak256": "0xfbd0e878d40edc011c6fe914e5f917f1b428fa7cb08a6459079e5ea3ee5a5b31",
@@ -1437,7 +1437,7 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "6b541b0d9b73e814ce113947302629e4331b02c1",
+  "protocolRevision": "31e9b782f00d7b01ba1c68638e9bd63fe464c552",
   "vectors": {
     "files": {
       "README.md": "b0e9f64d7005f442ff17029bc009c26907bb0929ff46fb7bfdfdf4b2ab3fc43e",
