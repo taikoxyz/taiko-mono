@@ -12,9 +12,14 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/proof"
 )
 
-// etnaRootWait bounds how long the wait holds an Etna timestamp whose root the destination cannot
-// read yet. Past it, the claim goes to the delayed retry and frees its consumer.
-const etnaRootWait = 30 * time.Second
+const (
+	// etnaRootWait bounds how long the wait holds an Etna timestamp whose root the destination
+	// cannot read yet. Past it, the claim goes to the delayed retry and frees its consumer.
+	etnaRootWait = 30 * time.Second
+	// etnaRootPoll caps the poll during a hold, so the hold reads the root several times even
+	// when HEADER_SYNC_INTERVAL_IN_SECONDS is longer than etnaRootWait.
+	etnaRootPoll = 5 * time.Second
+)
 
 // Recheck the destination each round so a pending claim can cross the Etna fork.
 func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*proof.Target, error) {
@@ -93,7 +98,7 @@ func (p *Processor) waitEtnaRoot(ctx context.Context, service common.Address, ta
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("root at Etna timestamp %d: %w", target.BlockID, context.Cause(ctx))
-		case <-time.After(time.Duration(p.headerSyncIntervalSeconds) * time.Second):
+		case <-time.After(min(time.Duration(p.headerSyncIntervalSeconds)*time.Second, etnaRootPoll)):
 		}
 	}
 }
