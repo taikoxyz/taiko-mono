@@ -59,9 +59,10 @@ Environment variables are crucial for the configuration of the Relayer’s proce
    `.l2processor.example.env` instead.
 
    From the [Etna fork](../protocol/docs/etna/ANCHORLESS.md#4-bridge-verification), the L1-to-L2
-   processor uses the latest L2 header's anchor instead of waiting for a new checkpoint. Its
-   `SRC_RPC_URL` must serve `eth_getProof` by canonical block hash throughout the configured
-   anchor age. An anchor normally spans 1,024 L2 blocks. Verify this history before upgrading.
+   processor uses the latest L2 header's anchor instead of waiting for a new checkpoint. An anchor
+   is a finalized L1 block that can be as old as the EtnaInbox's `maxAnchorAge`, which exceeds
+   1,152 seconds on Ethereum. The processor's `SRC_RPC_URL` must serve `eth_getProof` by canonical
+   block hash for L1 blocks that old. Verify this history before upgrading.
    The destination RPC must preserve revert data so the processor can retry expired proofs.
 
 2. **Run the Processor**:
