@@ -24,7 +24,7 @@ func Test_EncodedSignalProof(t *testing.T) {
 		Key:                  [32]byte{},
 		Blocker:              &mock.EthClient{},
 		Caller:               &mock.Caller{},
-		BlockNumber:          uint64(mock.BlockNum),
+		Target:               Target{BlockNumber: uint64(mock.BlockNum), BlockID: uint64(mock.BlockNum)},
 	}
 
 	encoded, err := p.EncodedSignalProof(
