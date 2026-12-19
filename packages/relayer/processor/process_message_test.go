@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum-optimism/optimism/op-service/retry"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -67,9 +68,14 @@ func Test_sendProcessMessageCall(t *testing.T) {
 type receiptTxManager struct {
 	mock.TxManager
 	receipt *types.Receipt
+	err     error
 }
 
 func (t *receiptTxManager) Send(ctx context.Context, candidate txmgr.TxCandidate) (*types.Receipt, error) {
+	if t.err != nil {
+		return nil, t.err
+	}
+
 	return t.receipt, nil
 }
 
@@ -1197,7 +1203,7 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 // Behind a load balancer, a claim can reach a backend that has not imported the head its proof
 // uses yet. That backend rejects the proof, and by the time the processor checks it, it verifies.
 func TestProcessMessageRetriesAProofALaggingBackendRejected(t *testing.T) {
-	for _, stage := range []string{"preflight", "estimate"} {
+	for _, stage := range []string{"preflight", "estimate", "send"} {
 		t.Run(stage, func(t *testing.T) {
 			p, dest := etnaFixture()
 			p.srcCaller = &recordingCaller{}
@@ -1205,11 +1211,19 @@ func TestProcessMessageRetriesAProofALaggingBackendRejected(t *testing.T) {
 			p.destBridge = bridge
 			q := &recordingQueue{}
 			p.queue = q
-			p.txmgr = &receiptTxManager{receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful}}
+			txManager := &receiptTxManager{receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful}}
+			p.txmgr = txManager
 			dest.verify = func([]byte) error { return nil }
 
-			if stage == "estimate" {
+			switch stage {
+			case "estimate":
 				dest.estimateErr = signalProofRevert("0xa2826398") // B_SIGNAL_NOT_RECEIVED()
+			case "send":
+				// The transaction manager calls the claim again before it signs, as many times as
+				// prepare retries, and wraps the last revert.
+				txManager.err = fmt.Errorf("failed to create the tx: %w", &retry.ErrFailedPermanently{
+					LastErr: fmt.Errorf("failed to call: %w", signalProofRevert("0xa2826398")),
+				})
 			}
 
 			event := newProcessMessageEvent(0)
@@ -1229,6 +1243,7 @@ func TestProcessMessageRetriesAProofALaggingBackendRejected(t *testing.T) {
 
 			bridge.received = true
 			dest.estimateErr = nil
+			txManager.err = nil
 
 			msg = queue.Message{Body: q.publishedBody}
 			requeue, retries, err = p.processMessage(ctx, msg)
