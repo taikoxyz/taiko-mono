@@ -1316,3 +1316,22 @@ func TestFailedClaimOnlyRetriesStaleRoots(t *testing.T) {
 		assert.Equal(t, transient, isTransientProcessMessageError(err))
 	}
 }
+
+func TestFailedClaimRetriesARejectedProofThatVerifies(t *testing.T) {
+	p, d := etnaFixture()
+	for _, tc := range []struct {
+		claimErr  error
+		verifyErr error
+		transient bool
+	}{
+		{errMessageNotReceived, nil, true},
+		{signalProofRevert("0xa2826398"), nil, true}, // B_SIGNAL_NOT_RECEIVED()
+		{errMessageNotReceived, signalProofRevert("0xdeadbeef"), false},
+		{signalProofRevert("0xdeadbeef"), nil, false},
+		{errTxReverted, nil, false},
+	} {
+		d.verify = func([]byte) error { return tc.verifyErr }
+		err := p.checkFailedSignalProof(t.Context(), newProcessMessageEvent(0), []byte{1}, tc.claimErr)
+		assert.Equal(t, tc.transient, isTransientProcessMessageError(err), "%v after %v", tc.claimErr, tc.verifyErr)
+	}
+}

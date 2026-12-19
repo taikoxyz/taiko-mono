@@ -26,6 +26,7 @@ var (
 	getStateRoot        = crypto.Keccak256([]byte("getStateRoot(uint64)"))[:4]
 	checkpointNotFound  = hexutil.Encode(crypto.Keccak256([]byte("SS_CHECKPOINT_NOT_FOUND()"))[:4])
 	invalidCheckpoint   = hexutil.Encode(crypto.Keccak256([]byte("SS_INVALID_CHECKPOINT()"))[:4])
+	signalNotReceived   = hexutil.Encode(crypto.Keccak256([]byte("B_SIGNAL_NOT_RECEIVED()"))[:4])
 )
 
 type signalServiceCache struct {
@@ -118,7 +119,8 @@ func (p *Processor) stateRoot(ctx context.Context, service common.Address, id ui
 	return common.Hash(root), nil
 }
 
-// Bridge hides SignalService reverts. Retry only if the proof lost its root.
+// Bridge hides SignalService reverts. Retry if the proof lost its root, or if the Bridge rejected a
+// proof that verifies now, which a backend behind the proof's head does.
 func (p *Processor) checkFailedSignalProof(
 	ctx context.Context, event *bridge.BridgeMessageSent, encoded []byte, claimErr error,
 ) error {
@@ -127,7 +129,11 @@ func (p *Processor) checkFailedSignalProof(
 	}
 
 	address, _, err := p.destSignalService(ctx)
-	if err == nil && address != (common.Address{}) {
+	if err == nil && address == (common.Address{}) {
+		return claimErr
+	}
+
+	if err == nil {
 		service, bindErr := signalservice.NewSignalServiceCaller(address, p.destEthClient)
 		if bindErr != nil {
 			return claimErr
@@ -137,13 +143,13 @@ func (p *Processor) checkFailedSignalProof(
 			event.Message.SrcChainId, event.Raw.Address, event.MsgHash, encoded)
 	}
 
-	var reverted rpc.DataError
-	if errors.As(err, &reverted) {
-		data, _ := reverted.ErrorData().(string)
-		switch strings.ToLower(data) {
-		case checkpointNotFound, invalidCheckpoint:
-			return fmt.Errorf("%w: %w", proof.ErrProofUnavailable, claimErr)
-		}
+	switch revertData(err) {
+	case checkpointNotFound, invalidCheckpoint:
+		return fmt.Errorf("%w: %w", proof.ErrProofUnavailable, claimErr)
+	}
+
+	if err == nil && (errors.Is(claimErr, errMessageNotReceived) || revertData(claimErr) == signalNotReceived) {
+		return fmt.Errorf("%w: %w", proof.ErrProofUnavailable, claimErr)
 	}
 
 	if err != nil && isTransientProcessMessageError(err) {
@@ -151,4 +157,15 @@ func (p *Processor) checkFailedSignalProof(
 	}
 
 	return claimErr
+}
+
+func revertData(err error) string {
+	var reverted rpc.DataError
+	if !errors.As(err, &reverted) {
+		return ""
+	}
+
+	data, _ := reverted.ErrorData().(string)
+
+	return strings.ToLower(data)
 }

@@ -312,7 +312,7 @@ func (p *Processor) sendProcessMessageCall(
 
 		relayer.MessagesNotReceivedOnDestChain.Inc()
 
-		return nil, p.checkFailedSignalProof(ctx, event, proof, errors.New("message not received"))
+		return nil, p.checkFailedSignalProof(ctx, event, proof, errMessageNotReceived)
 	}
 
 	baseFee, blockGasLimit, err := p.getBaseFeeAndBlockGasLimit(ctx)
