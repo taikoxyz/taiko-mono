@@ -10,6 +10,7 @@ on:
       - ".nvmrc"
       - ".github/actions/install-pnpm-dependencies/**"
       - "packages/protocol/**"
+      - "testdata/etna_vectors/**"
       - "!packages/protocol/contract_layout_*"
       - "!packages/protocol/audit/**"
       - "!packages/protocol/docs/**"
@@ -94,6 +95,12 @@ jobs:
       - name: Test L2 contracts
         working-directory: ./packages/protocol
         run: pnpm test:l2 && pnpm layout:l2
+
+      - name: Test Etna genesis builder
+        working-directory: ./packages/protocol
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s test/layer2/core -p 'test_etna_genesis.py' -v
 
       - name: Test L1 contracts
         working-directory: ./packages/protocol
@@ -218,6 +225,19 @@ jobs:
           FOUNDRY_GAS_LIMIT: "300000000"
           FOUNDRY_BLOCK_GAS_LIMIT: "300000000"
         run: forge test --match-path 'test/shared/bridge/Bridge2_{invocationGas,processMessagePayouts}.t.sol'
+
+      - name: Test Etna block-start gas on Amsterdam
+        working-directory: ./packages/protocol
+        env:
+          FOUNDRY_PROFILE: layer2
+          FOUNDRY_HARDFORK: amsterdam
+          # Allow the fixture to register 128 bonds. The proxy call itself gets 40M.
+          FOUNDRY_GAS_LIMIT: "300000000"
+          FOUNDRY_BLOCK_GAS_LIMIT: "300000000"
+        run: |
+          file=test/layer2/etna/EtnaStakingGas.t.sol
+          grep -q 'function test_gas_onBlockStart_WorstCasePenaltiesKeepSeats(' "$file"
+          forge test --match-path "$file" --match-test test_gas_onBlockStart_ -vv
 
   commit-generated-artifacts:
     needs: build-protocol

@@ -28,7 +28,8 @@ contract MainnetInbox is Inbox {
         address _signalService,
         address _bondToken
     )
-        Inbox(Config({
+        Inbox(
+            Config({
                 proofVerifier: _proofVerifier,
                 proposerChecker: _proposerChecker,
                 proverWhitelist: _proverWhitelist,
@@ -50,6 +51,8 @@ contract MainnetInbox is Inbox {
                 forcedInclusionFeeDoubleThreshold: 50, // fee doubles at 50 pending
                 // 160 * 576s = 92_160s (~25.6 hours).
                 permissionlessInclusionMultiplier: 160
-            }))
+            }),
+            0
+        )
     { }
 }

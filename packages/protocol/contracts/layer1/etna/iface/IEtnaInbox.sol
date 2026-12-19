@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+/// @title IEtnaInbox
+/// @notice The L1 Inbox of an Etna PoS chain.
+/// @dev Slot numbers are the storage slots that hold each value.
+/// @custom:security-contact security@taiko.xyz
+interface IEtnaInbox {
+    // ---------------------------------------------------------------
+    // Structs
+    // ---------------------------------------------------------------
+
+    /// @notice The immutable parameters of an Inbox implementation.
+    struct Config {
+        address proofVerifier;
+        address signalService;
+        address etnaStaking;
+        uint64 l2ChainId;
+        /// @notice The maximum `h - p` of one landing, in [1, 8,044].
+        uint64 maxBatchBlocks;
+        /// @notice The live Unzen Inbox proxy on a switching network; zero on a new network.
+        address unzenInbox;
+        /// @notice `ETNA_FORK_TIME` in L1 Unix seconds; zero on a new network.
+        uint48 etnaForkTime;
+        /// @notice The multisig that alone may call `setEtnaGenesis`; zero on a new network.
+        address genesisSetter;
+        /// @notice `U`, the maximum number of unsettled L2 blocks, in [1, 262,144].
+        uint64 unsettledLimit;
+        /// @notice In seconds, in [1152, 2^48).
+        uint256 maxAnchorAge;
+    }
+
+    /// @notice A DAO fallback key: a SEC1 compressed secp256k1 key `ckPrefix ‖ ckX`.
+    struct FallbackKey {
+        /// @notice 0x02 for an even Y, 0x03 for an odd Y.
+        uint8 ckPrefix;
+        /// @notice The X coordinate, big-endian and below the field prime.
+        bytes32 ckX;
+    }
+
+    /// @notice The inputs of `activate`.
+    struct InitParams {
+        /// @notice Non-zero on a new network; zero on a switching network.
+        bytes32 genesisBlockHash;
+        /// @notice Non-zero on a new network; zero on a switching network.
+        bytes32 genesisStateRoot;
+        FallbackKey[] fallbackKeys;
+        uint256 minTotalStake;
+    }
+
+    /// @notice The public inputs of `land`.
+    struct LandInput {
+        /// @notice `p`: the proof's parent, a retained checkpoint at or below `c`.
+        uint256 parentHeight;
+        /// @notice `h`: the terminal height, above `c`.
+        uint256 lastHeight;
+        bytes32 lastBlockHash;
+        /// @notice The CometBFT block hash at `h`.
+        bytes32 lastCometHash;
+        bytes32 lastStateRoot;
+        /// @notice The L1 block whose header chain holds every anchor and proving root used.
+        uint256 l1ReferenceBlockNumber;
+    }
+
+    /// @notice The landed checkpoint `c` (slots 253/254).
+    struct LandedCheckpoint {
+        uint48 height;
+        /// @notice The EL block hash.
+        bytes32 blockHash;
+    }
+
+    /// @notice The rules schedule (slot 260); zero at initialization.
+    struct RulesSchedule {
+        /// @notice The ruleset of blocks before `rulesTime`.
+        uint48 activeRules;
+        /// @notice The ruleset of blocks at or after `rulesTime`.
+        uint48 nextRules;
+        /// @notice An L2 timestamp; 2^48 - 1 cancels `nextRules`.
+        uint48 rulesTime;
+        /// @notice Zero means no stop.
+        uint48 stopTime;
+    }
+
+    /// @notice The landing record of a height (slot 257); never pruned.
+    struct Landing {
+        /// @notice The checkpoint `c` the landing settled on, not the proof's parent.
+        uint48 parentHeight;
+        uint48 generation;
+        /// @notice The EL block hash; never zero once written.
+        bytes32 elHash;
+        /// @notice The CometBFT block hash; zero for the start S.
+        bytes32 cometHash;
+    }
+
+    /// @notice A generation's record (slot 258). Written once.
+    struct Generation {
+        /// @notice The checkpoint height the generation starts from.
+        uint256 startHeight;
+        /// @notice `R` for a recovery generation, `L1_0` for generation 0.
+        uint256 l1BlockNumber;
+        uint256 l1Timestamp;
+        /// @notice The fallback key hash when the record was written.
+        bytes32 fallbackKeysHash;
+        /// @notice The implementation's `maxAnchorAge` when the record was written.
+        uint48 maxAnchorAge;
+    }
+
+    // ---------------------------------------------------------------
+    // Events
+    // ---------------------------------------------------------------
+
+    /// @notice Emitted once, by the start write (`activate` or `setEtnaGenesis`).
+    /// @param height The Etna start S.
+    /// @param blockHash The EL block hash of S.
+    /// @param stateRoot The state root of S.
+    event StartWritten(uint256 height, bytes32 blockHash, bytes32 stateRoot);
+
+    /// @notice Emitted by `setFallbackKeys` and by `activate`.
+    /// @param fallbackKeysHash The new fallback key hash (slot 255).
+    /// @param keys The stored list.
+    event FallbackKeysUpdated(bytes32 indexed fallbackKeysHash, FallbackKey[] keys);
+
+    /// @notice Emitted by `setMinTotalStake` and by `activate`.
+    /// @param value The new `minTotalStake`.
+    event MinTotalStakeUpdated(uint256 value);
+
+    /// @notice Emitted by `scheduleRules`, `scheduleStop` and `recover`.
+    /// @param value The new slot 260 word, packed as in `RulesSchedule`.
+    event RulesScheduleUpdated(uint256 value);
+
+    /// @notice Emitted when `land` settles `(c, h]` with a proof covering `(p, h]`.
+    /// @param parentHeight `p`, the proof's parent.
+    /// @param checkpointHeight `c`, the checkpoint the landing settled on.
+    /// @param lastHeight `h`, the new checkpoint.
+    event Landed(
+        uint256 indexed parentHeight, uint256 indexed checkpointHeight, uint256 indexed lastHeight
+    );
+
+    /// @notice Emitted when the owner invalidates unexecuted recovery authorizations.
+    /// @param oldNonce The previous nonce.
+    event RecoveryNonceInvalidated(uint256 oldNonce);
+
+    /// @notice Emitted when governance recovery starts a new generation.
+    /// @param newGeneration The new recovery generation.
+    /// @param checkpointHeight `c`, the checkpoint the generation starts from.
+    event Recovered(uint48 indexed newGeneration, uint256 checkpointHeight);
+
+    // ---------------------------------------------------------------
+    // External Functions
+    // ---------------------------------------------------------------
+
+    /// @notice Initializes the Inbox: writes the config hash, the fallback key set and
+    /// `minTotalStake`.
+    /// @dev Only the owner, once. On a new network it also performs the start write with S = 0; on
+    /// a switching network `setEtnaGenesis` does.
+    /// @param _params The initialization inputs.
+    function activate(InitParams calldata _params) external;
+
+    /// @notice Writes the Etna start S on a switching network.
+    /// @dev Only `genesisSetter()`. L1 does not check S against the Unzen finalized tip; nodes and
+    /// guests reject a mismatch. Reverts on a new network.
+    /// @param _s The Etna start S, the last Unzen block.
+    function setEtnaGenesis(uint48 _s) external;
+
+    /// @notice Lands a proven batch: settles `(c, h]` with a proof covering `(p, h]`.
+    /// @dev Permissionless. `c` is read at execution.
+    /// @param _input The batch's public inputs.
+    /// @param _leaves The cut leaves of the heights p + 1, ..., h - 1, in height order.
+    /// @param _proof The two sub-proofs, both over the same landing statement.
+    function land(
+        LandInput calldata _input,
+        bytes32[] calldata _leaves,
+        bytes calldata _proof
+    )
+        external;
+
+    /// @notice Starts a new recovery generation at the current checkpoint `c`.
+    /// @dev Only the owner.
+    /// @param _expectedC The checkpoint height the call was authorized for.
+    /// @param _expectedRecoveryNonce The exact current authorization nonce (slot 259).
+    /// @param _validUntil The inclusive L1 Unix timestamp deadline in seconds.
+    /// @param _rules Zero, or the ruleset the new generation runs from its first block.
+    function recover(
+        uint256 _expectedC,
+        uint256 _expectedRecoveryNonce,
+        uint256 _validUntil,
+        uint48 _rules
+    )
+        external;
+
+    /// @notice Schedules the next ruleset.
+    /// @dev Owner only. An equal `_rules` reschedules the pending ruleset; `_time` = 2^48 - 1
+    /// cancels it.
+    /// @param _expectedGeneration The recovery generation the call was authorized for.
+    /// @param _rules The ruleset number.
+    /// @param _time The L2 timestamp from which it applies.
+    function scheduleRules(
+        uint48 _expectedGeneration,
+        uint48 _rules,
+        uint48 _time
+    )
+        external;
+
+    /// @notice Schedules, moves or cancels the planned stop.
+    /// @dev Owner only.
+    /// @param _expectedGeneration The recovery generation the call was authorized for.
+    /// @param _time The stop time, or 0 for no stop.
+    function scheduleStop(uint48 _expectedGeneration, uint48 _time) external;
+
+    /// @notice Replaces the DAO fallback key set.
+    /// @dev Owner only; applies at once. 1 to 128 keys, strictly ascending by `ckPrefix ‖ ckX`.
+    /// @param _keys The new list.
+    function setFallbackKeys(FallbackKey[] calldata _keys) external;
+
+    /// @notice Sets `minTotalStake`, the total stake a staking candidate needs to sign instead of
+    /// the fallback key set.
+    /// @dev Owner only; applies at once. 2^256 - 1 makes no staking candidate usable.
+    /// @param _value The new threshold in token base units.
+    function setMinTotalStake(uint256 _value) external;
+
+    /// @notice Invalidates all unexecuted recovery authorizations carrying the current nonce.
+    /// @dev Owner only. Rollback upgrades must preserve and increment the nonce.
+    /// @param _expectedRecoveryNonce The nonce to invalidate.
+    function invalidateRecoveryNonce(uint256 _expectedRecoveryNonce) external;
+
+    /// @notice Returns the recovery authorization nonce.
+    /// @return nonce_ Slot 259, initially zero.
+    function recoveryNonce() external view returns (uint256 nonce_);
+
+    /// @notice Returns the recovery generation (slot 251).
+    /// @return The recovery generation.
+    function recoveryGeneration() external view returns (uint48);
+
+    /// @notice Returns the config hash (slot 252).
+    /// @return The config hash; zero before initialization.
+    function configHash() external view returns (bytes32);
+
+    /// @notice Returns the latest landed checkpoint `c` (slots 253/254).
+    /// @return The checkpoint.
+    function lastCheckpoint() external view returns (LandedCheckpoint memory);
+
+    /// @notice Returns the stored fallback key list (slot 261).
+    /// @return The list; empty before initialization.
+    function getFallbackKeys() external view returns (FallbackKey[] memory);
+
+    /// @notice Returns the fallback key hash (slot 255).
+    /// @return The hash of `getFallbackKeys()`; zero before initialization.
+    function fallbackKeysHash() external view returns (bytes32);
+
+    /// @notice Returns `minTotalStake` (slot 256).
+    /// @return The threshold in token base units.
+    function minTotalStake() external view returns (uint256);
+
+    /// @notice Returns the maximum anchor age in seconds.
+    /// @dev Set by the implementation; a new implementation's value reaches blocks only through the
+    /// next generation record, which copies it. A generation uses its own record's value.
+    /// @return The maximum anchor age, in [1152, 2^48).
+    function maxAnchorAge() external view returns (uint48);
+
+    /// @notice Returns the landing record of an L2 height (slot 257).
+    /// @param _height The L2 height.
+    /// @return The record; all zero if no landing ended at `_height`.
+    function landings(uint256 _height) external view returns (Landing memory);
+
+    /// @notice Returns the `EtnaStaking` proxy on L2.
+    /// @return The EtnaStaking proxy address.
+    function etnaStaking() external view returns (address);
+
+    /// @notice Returns the SignalService that stores the landed checkpoints.
+    /// @return The SignalService address.
+    function signalService() external view returns (address);
+
+    /// @notice Returns the chain id of the Etna L2.
+    /// @return The L2 chain id.
+    function l2ChainId() external view returns (uint64);
+
+    /// @notice Returns the maximum `h - p` of one landing.
+    /// @return The maximum batch size in L2 blocks.
+    function maxBatchBlocks() external view returns (uint64);
+
+    /// @notice Returns the live Unzen Inbox; zero on a new network.
+    /// @return The Unzen Inbox proxy.
+    function unzenInbox() external view returns (address);
+
+    /// @notice Returns `ETNA_FORK_TIME`, the earliest `setEtnaGenesis` time; zero on a new network.
+    /// @return The fork time in L1 Unix seconds.
+    function etnaForkTime() external view returns (uint48);
+
+    /// @notice Returns the multisig that alone may call `setEtnaGenesis`; zero on a new network.
+    /// @return The genesis setter.
+    function genesisSetter() external view returns (address);
+
+    /// @notice Returns `U`, the maximum number of unsettled L2 blocks.
+    /// @return The limit, in [1, 262,144].
+    function unsettledLimit() external view returns (uint64);
+}

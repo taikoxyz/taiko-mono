@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import { MockLandProofVerifier } from "./EtnaInboxTestBase.sol";
+import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
+import { VmSafe } from "forge-std/src/Vm.sol";
+import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
+import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
+import { EssentialContract } from "src/shared/common/EssentialContract.sol";
+import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
+import { SignalService } from "src/shared/signal/SignalService.sol";
+
+/// @notice A SignalService stand-in that records, while `land` saves its checkpoint, whether the
+/// Inbox holds its reentrancy lock and what a re-entry into the Inbox returns.
+contract LockProbeSignalService {
+    bytes public reentryCall;
+    uint256 public saves;
+    bool public lockHeld;
+    bool public reentrySucceeded;
+    bytes public reentryError;
+
+    function setReentryCall(bytes calldata _call) external {
+        reentryCall = _call;
+    }
+
+    function saveCheckpoint(ICheckpointStore.Checkpoint calldata) external {
+        ++saves;
+        lockHeld = EssentialContract(msg.sender).inNonReentrant();
+        (reentrySucceeded, reentryError) = msg.sender.call(reentryCall);
+    }
+}
+
+contract EtnaInboxLandTest is EtnaLandTestBase {
+    /// @dev The EIP-2935 history storage contract and its runtime code.
+    address internal constant HISTORY_STORAGE = 0x0000F90827F1C53a10cb7A02335B175320002935;
+    bytes internal constant HISTORY_STORAGE_CODE = hex"3373fffffffffffffffffffffffffffffffffffffffe"
+        hex"14604657602036036042575f35600143038111"
+        hex"604257611fff81430311604257611fff9006545f5260205ff35b5f5ffd5b5f35611fff60014303065500";
+
+    uint256 internal constant L1_HEAD = 20_000;
+
+    /// @dev The first height a landing record cannot hold.
+    uint256 private constant _TWO_POW_48 = 2 ** 48;
+
+    // ---------------------------------------------------------------
+    // Any height, one leaf per height
+    // ---------------------------------------------------------------
+
+    function test_land_singleBlock_noLeaves() external {
+        IEtnaInbox.LandInput memory input = _input(0, 1);
+        bytes32[] memory none = _leaves(0, 1);
+        assertEq(none.length, 0, "no leaves");
+        assertEq(_cutHash(none), keccak256(""), "cut hash over the empty list");
+
+        _land(input, none);
+
+        _assertCheckpoint(1, bytes32(uint256(101)));
+        uint256 slot = _landingSlot(1);
+        assertEq(_inboxWord(slot), _landingWord1(0, 0), "word 1: parent, generation");
+        assertEq(_inboxWord(slot + 1), bytes32(uint256(101)), "word 2: EL hash");
+        assertEq(_inboxWord(slot + 2), bytes32(uint256(201)), "word 3: Comet hash");
+        assertEq(_inboxWord(slot + 3), 0, "no fourth word");
+        assertEq(signalService.getCheckpoint(1).stateRoot, bytes32(uint256(301)), "state root");
+
+        _land(1, 2);
+        _assertCheckpoint(2, bytes32(uint256(102)));
+        assertEq(_inboxWord(_landingSlot(2)), _landingWord1(1, 0), "parent 1");
+    }
+
+    function test_land_sameBatchFromEveryCheckpoint() external {
+        uint256 p = 2;
+        uint256 h = 9;
+        _land(0, p);
+        IEtnaInbox.LandInput memory batch = _input(p, h);
+        bytes32[] memory leaves = _leaves(p, h);
+        bytes32 statement = _statement(batch, _inbox().landings(p), _cutHash(leaves));
+        uint256 beforeC = vm.snapshotState();
+
+        for (uint256 c = p; c < h; ++c) {
+            if (c > p) _land(p, c);
+            _assertCheckpoint(c, bytes32(uint256(100 + c)));
+            assertEq(_land(batch, leaves), statement, "the same statement from every c");
+            _assertCheckpoint(h, bytes32(uint256(100 + h)));
+            assertEq(_inboxWord(_landingSlot(h)), _landingWord1(c, 0), "parent is c");
+            vm.revertToState(beforeC);
+        }
+    }
+
+    function test_land_revertsOnWrongLeafCount() external {
+        _expectLandRevert(_input(0, 3), new bytes32[](1), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 3), new bytes32[](3), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 1), new bytes32[](1), EtnaInbox.LeafCountMismatch.selector);
+        _land(0, 2);
+        _expectLandRevert(_input(2, 7), _leaves(2, 6), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 7), _leaves(2, 7), EtnaInbox.LeafCountMismatch.selector);
+    }
+
+    // ---------------------------------------------------------------
+    // Landing and its writes
+    // ---------------------------------------------------------------
+
+    function test_land_RollbackAfterCheckpointFailure() external {
+        vm.mockCallRevert(
+            address(signalService),
+            abi.encodeWithSelector(SignalService.saveCheckpoint.selector),
+            abi.encode("checkpoint failed")
+        );
+        IEtnaInbox.LandInput memory input = _input(0, 6);
+        vm.blobhashes(blobHashes);
+        vm.expectRevert(abi.encode("checkpoint failed"));
+        _inbox().land(input, _leaves(0, 6), PROOF);
+        for (uint256 w; w < 3; ++w) {
+            assertEq(_inboxWord(_landingSlot(6) + w), 0, "record rolled back");
+        }
+        _assertCheckpoint(0, bytes32(uint256(100)));
+    }
+
+    function test_land_LandsFirstBatch() external {
+        IEtnaInbox.LandInput memory input = _input(0, 6);
+        bytes32[] memory leaves = _leaves(0, 6);
+        assertEq(leaves.length, 5, "the leaves of 1 to 5");
+
+        _land(input, leaves);
+
+        _assertCheckpoint(6, bytes32(uint256(106)));
+        _assertLanding(6, _record(0, 0, 6));
+        _assertLanding(0, _record(0, 0, 0));
+        assertEq(_inboxWord(RECOVERY_GENERATION_SLOT), 0, "generation");
+        ICheckpointStore.Checkpoint memory saved = signalService.getCheckpoint(6);
+        assertEq(saved.blockNumber, 6, "signal height");
+        assertEq(saved.blockHash, 0, "root-only signal checkpoint");
+        assertEq(saved.stateRoot, bytes32(uint256(306)), "signal state root");
+    }
+
+    // ---------------------------------------------------------------
+    // Range
+    // ---------------------------------------------------------------
+
+    function test_land_RevertWhen_AlreadySettled() external {
+        bytes32[] memory none = new bytes32[](0);
+        _land(0, 12);
+
+        _expectLandRevert(_input(0, 12), _leaves(0, 12), EtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(0, 6), none, EtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(6, 12), none, EtnaInbox.AlreadySettled.selector);
+        // A settled target is reported as such even from a parent above it.
+        _expectLandRevert(_input(18, 12), none, EtnaInbox.AlreadySettled.selector);
+        _assertCheckpoint(12, bytes32(uint256(112)));
+    }
+
+    function test_land_RevertWhen_ParentOutsideGenerationStartAndCheckpoint() external {
+        bytes32[] memory none = new bytes32[](0);
+        _land(0, 6);
+        _expectLandRevert(_input(12, 18), none, EtnaInbox.InvalidRange.selector);
+
+        _plantGeneration(1, 6);
+        assertEq(_currentStartHeight(), 6, "start height");
+        _expectLandRevert(_input(0, 12), _leaves(0, 12), EtnaInbox.InvalidRange.selector);
+
+        _land(6, 12);
+        _assertLanding(12, _record(6, 1, 12));
+        _expectLandRevert(_input(0, 18), _leaves(0, 18), EtnaInbox.InvalidRange.selector);
+    }
+
+    /// @dev `h < 2^48` is checked before the batch size.
+    function test_land_RevertWhen_HeightReaches2Pow48() external {
+        bytes32[] memory none = new bytes32[](0);
+        uint256 h = _TWO_POW_48;
+        _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
+        _expectLandRevert(_input(0, h), none, EtnaInbox.InvalidRange.selector);
+
+        uint256 p = _TWO_POW_48 - 10;
+        IEtnaInbox.Landing memory near = IEtnaInbox.Landing({
+            parentHeight: 0,
+            generation: 0,
+            elHash: keccak256("el near 2^48"),
+            cometHash: keccak256("comet near 2^48")
+        });
+        _plantLanding(p, near);
+        _storeInboxWord(LAST_CHECKPOINT_HEIGHT_SLOT, bytes32(p));
+        _storeInboxWord(LAST_CHECKPOINT_HASH_SLOT, near.elHash);
+
+        _expectLandRevert(_input(p, h), _leaves(p, h), EtnaInbox.InvalidRange.selector);
+        _assertCheckpoint(p, near.elHash);
+
+        IEtnaInbox.LandInput memory input = _input(p, _TWO_POW_48 - 1);
+        _land(input, _leaves(p, _TWO_POW_48 - 1));
+        _assertCheckpoint(_TWO_POW_48 - 1, input.lastBlockHash);
+        _assertLanding(
+            _TWO_POW_48 - 1,
+            IEtnaInbox.Landing({
+                parentHeight: uint48(p),
+                generation: 0,
+                elHash: input.lastBlockHash,
+                cometHash: input.lastCometHash
+            })
+        );
+        assertEq(
+            signalService.getCheckpoint(uint48(_TWO_POW_48 - 1)).stateRoot,
+            input.lastStateRoot,
+            "signal checkpoint"
+        );
+    }
+
+    function test_land_RevertWhen_BatchTooLarge() external {
+        assertEq(MAX_BATCH_BLOCKS, 1000, "maxBatchBlocks");
+        _expectLandRevert(_input(0, 1001), _leaves(0, 1001), EtnaInbox.BatchTooLarge.selector);
+
+        _upgradeWithMaxBatchBlocks(1);
+        _expectLandRevert(_input(0, 2), _leaves(0, 2), EtnaInbox.BatchTooLarge.selector);
+        _land(0, 1);
+        // The bound is on the proven range (p, h], not on the settled suffix (c, h].
+        _expectLandRevert(_input(0, 2), _leaves(0, 2), EtnaInbox.BatchTooLarge.selector);
+        _land(1, 2);
+
+        _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS);
+        IEtnaInbox.LandInput memory input = _input(0, 1000);
+        bytes32[] memory leaves = _leaves(0, 1000);
+        assertEq(leaves.length, 999, "999 leaves");
+        _land(input, leaves);
+        _assertCheckpoint(1000, bytes32(uint256(1100)));
+    }
+
+    /// @dev Six blobs and a 4 KiB proof at the cap. The EIP-7976 floor prices every calldata byte at
+    /// 64 gas and sets the gas even with every byte counted as non-zero at the standard 16 gas; the
+    /// logged margin is what a real verifier may use. One more block would not fit.
+    function test_land_AtTheBatchCapFitsOneTransaction() external {
+        uint256 h = MAX_BATCH_BLOCKS_CAP;
+        _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
+        _setBlobCount(6);
+        IEtnaInbox.LandInput memory input = _input(0, h);
+        bytes32[] memory leaves = _leaves(0, h);
+        assertEq(leaves.length, h - 1, "B - 1 leaves");
+        bytes memory proof = new bytes(4096);
+        landVerifier.setExpectedStatementHash(
+            _statement(input, _inbox().landings(0), _cutHash(leaves))
+        );
+
+        vm.blobhashes(blobHashes);
+        vm.prank(Bob);
+        _inbox().land(input, leaves, proof);
+        uint256 execution = vm.lastCallGas().gasTotalUsed;
+        _assertCheckpoint(h, input.lastBlockHash);
+
+        uint256 calldataBytes = abi.encodeCall(IEtnaInbox.land, (input, leaves, proof)).length;
+        uint256 floorGas = 21_000 + 64 * calldataBytes;
+        uint256 standardGas = 21_000 + 16 * calldataBytes + execution;
+        emit log_named_uint("land execution gas", execution);
+        emit log_named_uint("margin for a real verifier", floorGas - standardGas);
+        assertLt(standardGas, floorGas, "the floor sets the gas");
+        assertLt(floorGas, 2 ** 24, "fits one transaction");
+        assertGt(floorGas + 64 * 32, 2 ** 24, "one more leaf does not fit");
+    }
+
+    // ---------------------------------------------------------------
+    // Parent landing
+    // ---------------------------------------------------------------
+
+    function test_land_RevertWhen_ParentLandingMissing() external {
+        _land(0, 12);
+        assertEq(_inbox().landings(6).elHash, 0, "no record at 6");
+        _expectLandRevert(_input(6, 18), _leaves(6, 18), EtnaInbox.MissingParentLanding.selector);
+    }
+
+    // ---------------------------------------------------------------
+    // Leaves
+    // ---------------------------------------------------------------
+
+    /// @dev The verifier rejects everything, so the leaf check must run before the proof.
+    function test_land_RevertWhen_FrontierLeafDiffers() external {
+        _land(0, 6);
+        landVerifier.setRejects(true);
+        IEtnaInbox.LandInput memory input = _input(0, 12);
+        (bytes32 el, bytes32 comet) = _cut(6);
+        bytes32 wrong = bytes32(uint256(999));
+        bytes32[] memory leaves = _leaves(0, 12);
+
+        leaves[5] = _leafOf(6, el, wrong);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
+        leaves[5] = _leafOf(6, wrong, comet);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
+        leaves[5] = _leafOf(7, el, comet);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
+
+        leaves[5] = _leaf(6);
+        _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
+    }
+
+    function test_land_ChecksOnlyTheLeafAtTheCheckpoint() external {
+        bytes32 garbage = keccak256("not a cut leaf");
+        uint256 fresh = vm.snapshotState();
+
+        _land(0, 6);
+        bytes32[] memory leaves = _leaves(0, 18);
+        leaves[11] = garbage;
+        _land(_input(0, 18), leaves);
+        _assertCheckpoint(18, bytes32(uint256(118)));
+
+        vm.revertToState(fresh);
+        _land(0, 12);
+        leaves = _leaves(0, 18);
+        leaves[5] = garbage;
+        _land(_input(0, 18), leaves);
+        _assertCheckpoint(18, bytes32(uint256(118)));
+
+        vm.revertToState(fresh);
+        _land(0, 12);
+        leaves = _leaves(0, 18);
+        leaves[11] = garbage;
+        _expectLandRevert(_input(0, 18), leaves, EtnaInbox.FrontierLeafMismatch.selector);
+    }
+
+    // ---------------------------------------------------------------
+    // Reference block and blobs
+    // ---------------------------------------------------------------
+
+    function test_land_ReadsTheReferenceFromBlockhash() external {
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 256, keccak256("oldest blockhash"));
+        _plantHistory(L1_HEAD - 256, keccak256("history"));
+        _land(0, 6);
+    }
+
+    function test_land_ReadsTheReferenceFromTheHistoryContract() external {
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 257, keccak256("history 257"));
+        _plantHistory(L1_HEAD - 257, keccak256("history 257"));
+        _land(0, 6);
+
+        _setReference(L1_HEAD - 8191, keccak256("history 8191"));
+        _plantHistory(L1_HEAD - 8191, keccak256("history 8191"));
+        _land(6, 12);
+    }
+
+    function test_land_RevertWhen_ReferenceTooOld() external {
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 8192, keccak256("too old"));
+        _plantHistory(L1_HEAD - 8192, keccak256("too old"));
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    function test_land_RevertWhen_ReferenceNotInThePast() external {
+        _setReference(block.number, keccak256("current"));
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+        _setReference(block.number + 1, keccak256("future"));
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    /// @dev The low 64 bits name a recent block; the full word must still be rejected.
+    function test_land_RevertWhen_ReferenceNumberIsAtLeast2Pow64() external {
+        uint256 recent = block.number - 1;
+        vm.setBlockhash(recent, keccak256("recent"));
+        _setReference((uint256(1) << 64) + recent, keccak256("recent"));
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    function test_land_RevertWhen_BlockhashIsZero() external {
+        _setReference(block.number - 2, 0);
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    function test_land_RevertWhen_HistoryHashIsZero() external {
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 300, 0);
+        _plantHistory(L1_HEAD - 300, 0);
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    function test_land_RevertWhen_HistoryContractMissing() external {
+        assertEq(HISTORY_STORAGE.code.length, 0, "no history contract");
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 300, keccak256("unavailable"));
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
+    }
+
+    function test_land_RevertWhen_BlobCountOutsideOneToSix() external {
+        bytes32[] memory leaves = _leaves(0, 6);
+        _setBlobCount(0);
+        _expectLandRevert(_input(0, 6), leaves, EtnaInbox.InvalidBlobCount.selector);
+        _setBlobCount(7);
+        _expectLandRevert(_input(0, 6), leaves, EtnaInbox.InvalidBlobCount.selector);
+
+        _setBlobCount(1);
+        _land(0, 6);
+        _setBlobCount(6);
+        _land(6, 12);
+    }
+
+    function test_land_BindsEveryBlobHashInOrder() external {
+        bytes32[] memory leaves = _leaves(0, 6);
+        IEtnaInbox.LandInput memory input = _input(0, 6);
+        bytes32 cutHash = _cutHash(leaves);
+        IEtnaInbox.Landing memory parent = _inbox().landings(0);
+
+        _setBlobCount(3);
+        bytes32 inOrder = _statement(input, parent, cutHash);
+        bytes32[] memory reversed = new bytes32[](3);
+        (reversed[0], reversed[1], reversed[2]) = (_blobHash(2), _blobHash(1), _blobHash(0));
+        blobHashes = reversed;
+        assertNotEq(_statement(input, parent, cutHash), inOrder, "order bound");
+        _setBlobCount(2);
+        assertNotEq(_statement(input, parent, cutHash), inOrder, "third blob bound");
+
+        landVerifier.setExpectedStatementHash(inOrder);
+        _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
+        blobHashes = reversed;
+        _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
+        _setBlobCount(3);
+        assertEq(_land(input, leaves), inOrder, "three blobs in order");
+    }
+
+    // ---------------------------------------------------------------
+    // Proof, atomicity, lock and calls
+    // ---------------------------------------------------------------
+
+    function test_land_RevertWhen_ProofRejected_RollsBackEverything() external {
+        landVerifier.setRejects(true);
+        IEtnaInbox.LandInput memory input = _input(0, 6);
+        _expectLandRevert(input, _leaves(0, 6), MockLandProofVerifier.ProofRejected.selector);
+
+        _assertCheckpoint(0, bytes32(uint256(100)));
+        _assertLanding(
+            6, IEtnaInbox.Landing({ parentHeight: 0, generation: 0, elHash: 0, cometHash: 0 })
+        );
+        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        signalService.getCheckpoint(6);
+    }
+
+    /// @dev c = 0 forces p = 0, and landings[0] is unwritten before `activate`.
+    function test_land_RevertWhen_NotInitialized() external {
+        _deployFreshInbox(false);
+        assertEq(_inbox().configHash(), 0, "not initialized");
+
+        vm.blobhashes(blobHashes);
+        vm.expectRevert(EtnaInbox.MissingParentLanding.selector);
+        vm.prank(Bob);
+        _inbox().land(_input(0, 6), new bytes32[](0), PROOF);
+
+        for (uint256 slot = 251; slot < 301; ++slot) {
+            assertEq(_inboxWord(slot), 0, string.concat("slot ", vm.toString(slot)));
+        }
+        for (uint256 w; w < 3; ++w) {
+            assertEq(_inboxWord(_landingSlot(6) + w), 0, "landings(6)");
+        }
+        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
+        signalService.getCheckpoint(6);
+    }
+
+    function test_land_HoldsTheReentrancyLock() external {
+        LockProbeSignalService probe = new LockProbeSignalService();
+        IEtnaInbox.Config memory config = _defaultConfig();
+        config.signalService = address(probe);
+        _inbox().upgradeTo(address(_newInboxImpl(config)));
+        probe.setReentryCall(
+            abi.encodeCall(IEtnaInbox.land, (_input(6, 12), new bytes32[](0), PROOF))
+        );
+
+        _land(0, 6);
+
+        assertEq(probe.saves(), 1, "one checkpoint saved");
+        assertTrue(probe.lockHeld(), "lock held while saving");
+        assertFalse(probe.reentrySucceeded(), "re-entry rejected");
+        assertEq(
+            probe.reentryError(),
+            abi.encodeWithSelector(EssentialContract.REENTRANT_CALL.selector),
+            "REENTRANT_CALL"
+        );
+        assertFalse(_inbox().inNonReentrant(), "released after the landing");
+    }
+
+    /// @dev The history contract is called only for a reference 257-8191 blocks back.
+    function test_land_CallsOnlyTheVerifierHistoryAndSignalService() external {
+        vm.roll(L1_HEAD);
+        _setReference(L1_HEAD - 257, keccak256("history 257"));
+        _plantHistory(L1_HEAD - 257, keccak256("history 257"));
+        IEtnaInbox.LandInput memory input = _input(0, 6);
+        address signalImpl = signalService.impl();
+
+        vm.blobhashes(blobHashes);
+        vm.startStateDiffRecording();
+        vm.prank(Bob);
+        _inbox().land(input, _leaves(0, 6), PROOF);
+        VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+
+        uint256 seen;
+        for (uint256 i; i < accesses.length; ++i) {
+            VmSafe.AccountAccess memory a = accesses[i];
+            if (!_isCall(a.kind) || a.account == address(vm)) continue;
+            assertEq(a.value, 0, "no ETH sent");
+            if (a.account == inboxProxy) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.Call), "Inbox entry");
+                assertEq(a.accessor, Bob, "called by the lander");
+            } else if (a.account == address(inboxImpl)) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.DelegateCall), "Inbox impl");
+            } else if (a.account == address(landVerifier)) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.StaticCall), "verifier");
+                seen |= 1;
+            } else if (a.account == HISTORY_STORAGE) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.StaticCall), "history");
+                seen |= 2;
+            } else if (a.account == address(signalService)) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.Call), "SignalService");
+                seen |= 4;
+            } else if (a.account == signalImpl) {
+                assertEq(uint8(a.kind), uint8(VmSafe.AccountAccessKind.DelegateCall), "signal impl");
+            } else {
+                revert(string.concat("unexpected call to ", vm.toString(a.account)));
+            }
+        }
+        assertEq(seen, 7, "verifier, history and SignalService called");
+    }
+
+    // ---------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------
+
+    function _plantHistory(uint256 _number, bytes32 _hash) private {
+        vm.etch(HISTORY_STORAGE, HISTORY_STORAGE_CODE);
+        vm.store(HISTORY_STORAGE, bytes32(_number % 8191), _hash);
+    }
+}
