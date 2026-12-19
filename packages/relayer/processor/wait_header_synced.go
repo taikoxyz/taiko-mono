@@ -11,11 +11,18 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/proof"
 )
 
+// etnaRootWait bounds how long the wait holds an Etna timestamp whose root the destination cannot
+// read yet. Past it, the claim goes to the delayed retry and frees its consumer.
+var etnaRootWait = 30 * time.Second
+
 // Recheck the destination each round so a pending claim can cross the Etna fork.
 func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*proof.Target, error) {
-	// A backend behind the newest head has no root for it yet, and the next head can stay ahead of
-	// that backend. Ask once more for the same timestamp before selecting another.
-	var held *proof.Target
+	// A backend behind the newest head has no root for it yet, and newer heads can stay ahead of
+	// that backend for as long as it lags. Hold the timestamp until its root can be read.
+	var (
+		held  *proof.Target
+		until time.Time
+	)
 
 	for {
 		service, beaconRoots, err := p.destSignalService(ctx)
@@ -33,9 +40,6 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 			}
 		}
 
-		recheck := held != nil
-		held = nil
-
 		if err == nil && !etna {
 			event, dbErr := p.eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(
 				ctx, p.destChainId.Uint64(), p.srcChainId.Uint64(), blockNum,
@@ -52,14 +56,17 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 		if target != nil && beaconRoots {
 			// The L2 upgrade also invalidates checkpoints indexed under the old namespace.
 			root, rootErr := p.stateRoot(ctx, service, target.BlockID)
+			missing := etna && revertData(rootErr) == checkpointNotFound
 
 			switch {
-			case etna && !recheck && revertData(rootErr) == checkpointNotFound:
-				held, err = target, rootErr
+			case missing && held == nil:
+				held, until, err = target, time.Now().Add(etnaRootWait), rootErr
+			case missing && time.Now().After(until):
+				return nil, fmt.Errorf("%w: %w", proof.ErrProofUnavailable, rootErr)
 			case rootErr != nil:
 				err = rootErr
 			case etna && root != target.StateRoot:
-				err = fmt.Errorf("root mismatch at Etna timestamp %d", target.BlockID)
+				held, err = nil, fmt.Errorf("root mismatch at Etna timestamp %d", target.BlockID)
 			default:
 				target.StateRoot = root
 			}
