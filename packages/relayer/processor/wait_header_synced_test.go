@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"math/big"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -312,6 +314,105 @@ func TestWaitGivesUpOnARootThatDoesNotAppear(t *testing.T) {
 	_, err := p.waitHeaderSynced(ctx, testAnchor)
 	require.ErrorIs(t, err, proof.ErrProofUnavailable)
 	assert.True(t, isTransientProcessMessageError(err))
+}
+
+// scriptedDestination answers the head read and getStateRoot with scripted errors before it falls
+// back to etnaDestination. Calls count from one.
+type scriptedDestination struct {
+	*etnaDestination
+	head, root   func(ctx context.Context, call int) error
+	heads, roots int
+}
+
+func (d *scriptedDestination) HeaderByNumber(ctx context.Context, n *big.Int) (*types.Header, error) {
+	d.heads++
+
+	if d.head != nil {
+		if err := d.head(ctx, d.heads); err != nil {
+			return nil, err
+		}
+	}
+
+	return d.etnaDestination.HeaderByNumber(ctx, n)
+}
+
+func (d *scriptedDestination) CallContract(ctx context.Context, msg ethereum.CallMsg, n *big.Int) ([]byte, error) {
+	if common.Bytes2Hex(msg.Data[:4]) == "758db216" && d.root != nil { // getStateRoot(uint64)
+		d.roots++
+
+		if err := d.root(ctx, d.roots); err != nil {
+			return nil, err
+		}
+	}
+
+	return d.etnaDestination.CallContract(ctx, msg, n)
+}
+
+func noAnswer(ctx context.Context) error {
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+// Once a timestamp is held, the hold ends after etnaRootWait whatever the destination does, so a
+// claim cannot keep its consumer.
+func TestWaitEndsTheHoldOnTime(t *testing.T) {
+	missing := signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
+
+	for _, tc := range []struct {
+		name  string
+		poll  int64
+		reply func(context.Context) error
+	}{
+		{"HTTP 503", 2, func(context.Context) error { return rpc.HTTPError{StatusCode: 503} }},
+		{"no answer", 2, noAnswer},
+		{"missing, 7s poll", 7, func(context.Context) error { return missing }},
+		{"missing, 60s poll", 60, func(context.Context) error { return missing }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, d := etnaFixture()
+				p.headerSyncIntervalSeconds = tc.poll
+				p.destEthClient = &scriptedDestination{etnaDestination: d, root: func(ctx context.Context, call int) error {
+					if call == 1 {
+						return missing
+					}
+
+					return tc.reply(ctx)
+				}}
+
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+				defer cancel()
+
+				start := time.Now()
+				_, err := p.waitHeaderSynced(ctx, testAnchor)
+				require.ErrorIs(t, err, proof.ErrProofUnavailable)
+				assert.LessOrEqual(t, time.Since(start), etnaRootWait)
+			})
+		})
+	}
+}
+
+// A head read that never returns is abandoned after ETH_CLIENT_TIMEOUT, so the next poll can reach
+// a backend that answers.
+func TestWaitAbandonsAHeadReadThatDoesNotReturn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, d := etnaFixture()
+		p.destEthClient = &scriptedDestination{etnaDestination: d, head: func(ctx context.Context, call int) error {
+			if call == 1 {
+				return noAnswer(ctx)
+			}
+
+			return nil
+		}}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+
+		target, err := p.waitHeaderSynced(ctx, testAnchor)
+		require.NoError(t, err)
+		assert.Equal(t, *d.head.ParentBeaconRoot, target.StateRoot)
+	})
 }
 
 func TestWaitRejectsUnavailableRoots(t *testing.T) {
