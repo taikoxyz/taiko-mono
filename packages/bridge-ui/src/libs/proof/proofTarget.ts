@@ -26,12 +26,16 @@ export async function getProofTarget(srcChainId: number, destChainId: number): P
   // An Etna header carries its L1 anchor block's state root there; earlier headers carry zero or nothing.
   const head = await client.getBlock();
   const { parentBeaconBlockRoot } = head as typeof head & { parentBeaconBlockRoot?: Hash };
+  const hasEtnaLength = size(head.extraData) === 29;
   if (parentBeaconBlockRoot && hexToBigInt(parentBeaconBlockRoot) !== 0n) {
     // [100 | generation (6) | anchor block number (6) | miss bitmap (16)]
-    if (size(head.extraData) !== 29 || hexToNumber(slice(head.extraData, 0, 1)) !== 100) {
+    if (!hasEtnaLength || hexToNumber(slice(head.extraData, 0, 1)) !== 100) {
       throw new ProofGenerationError(`Invalid Etna extraData at block ${head.number}`);
     }
     return { kind: 'etna', blockNumber: hexToBigInt(slice(head.extraData, 7, 13)), blockId: head.timestamp };
+  }
+  if (hasEtnaLength) {
+    throw new ProofGenerationError(`Missing or zero Etna parentBeaconBlockRoot at block ${head.number}`);
   }
 
   const anchorAddress = routingContractsMap[destChainId][srcChainId].anchorForkRouter;

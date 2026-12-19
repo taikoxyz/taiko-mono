@@ -148,7 +148,7 @@ export class BridgeProver {
       // SignalService is a deployment mismatch no later checkpoint can cure. It gets its own class
       // so the dialogs do not report it as the transient "cannot prove this yet" thrown below
       const anchorAddress = routingContractsMap[destChainId][srcChainId].anchorForkRouter;
-      if (anchorAddress) {
+      if (target.kind === 'checkpoint' && anchorAddress) {
         const checkpointStore = await readContract(config, {
           address: anchorAddress,
           abi: anchorGetBlockStateAbi,
