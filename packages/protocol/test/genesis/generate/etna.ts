@@ -79,6 +79,11 @@ export function checkEtnaConfig(config: Config): EtnaParams {
     if (typeof etna !== "object" || etna === null) {
         throw new Error("genesis config: etna must be an object");
     }
+    if (etna.devnet && PUBLIC_CHAIN_IDS.includes(config.chainId)) {
+        throw new Error(
+            `genesis config: etna.devnet is refused on chain ${config.chainId}`,
+        );
+    }
 
     const params: any = {
         inbox: nonZeroAddress(etna.inbox, "etna.inbox"),
@@ -88,7 +93,14 @@ export function checkEtnaConfig(config: Config): EtnaParams {
         registrar: address(etna.registrar, "etna.registrar"),
         addresses: {},
     };
+    const expected = Reflect.get(
+        require("../data/genesis_config.js"),
+        "contractAddresses",
+        config,
+    );
     for (const name of [
+        "SignalService",
+        "SignalServiceImpl",
         "EtnaStaking",
         "EtnaStakingImpl",
         "BridgedTaikoToken",
@@ -99,6 +111,11 @@ export function checkEtnaConfig(config: Config): EtnaParams {
             (config.contractAddresses as any)?.[name],
             `contractAddresses.${name}`,
         );
+        if (params.addresses[name] !== expected[name]) {
+            throw new Error(
+                `genesis config: ${name} does not match chain ${config.chainId}`,
+            );
+        }
     }
     if (!Number.isInteger(config.l1ChainId) || config.l1ChainId <= 0) {
         throw new Error(
@@ -162,11 +179,6 @@ export function checkEtnaConfig(config: Config): EtnaParams {
 
     if (typeof etna.devnet !== "boolean") {
         throw new Error("genesis config: etna.devnet must be a boolean");
-    }
-    if (etna.devnet && PUBLIC_CHAIN_IDS.includes(config.chainId)) {
-        throw new Error(
-            `genesis config: etna.devnet is refused on chain ${config.chainId}`,
-        );
     }
     if (!Array.isArray(etna.premint)) {
         throw new Error("genesis config: etna.premint must be an array");

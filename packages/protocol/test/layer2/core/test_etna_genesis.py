@@ -206,6 +206,13 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             self.assertIn("alloc does not match", result.stderr)
             self.assertFalse(output.exists())
 
+    def test_rejects_missing_staking_predeploy(self):
+        for name in ("EtnaStaking", "EtnaStakingImpl"):
+            alloc = dict(self.predeploys)
+            del alloc[self.addresses[name]]
+            with self.assertRaisesRegex(ValueError, "missing predeploy code for " + name):
+                self._build(predeploys=alloc)
+
     def test_output_cannot_replace_an_input(self):
         for name, value in (("base.json", self.base), ("genesis_alloc.json", self.predeploys),
                             ("genesis_config.json", self.config)):

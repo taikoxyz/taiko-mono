@@ -8,6 +8,7 @@ SignalService without `usesBeaconRoots`; `pnpm genesis:gen` checks the rest.
 
 import argparse
 import copy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -76,6 +77,11 @@ def check_inputs(base, alloc, config, l1_signal_service, l1_inbox, l1_taiko_toke
     if config.get("usesBeaconRoots") is not True:
         raise ValueError("predeploy config: usesBeaconRoots must be true on a new Etna network; "
                          "set it in the Etna configuration and rerun `pnpm genesis:gen`")
+    for name in ("EtnaStaking", "EtnaStakingImpl", "SignalService", "SignalServiceImpl",
+                 "BridgedTaikoToken", "BridgedTaikoTokenImpl"):
+        target = address(config.get("contractAddresses", {}).get(name))
+        if alloc.get(target, {}).get("code", "0x") in ("", "0x"):
+            raise ValueError(f"missing predeploy code for {name} at {target}")
     etna = config.get("etna", {})
     for flag, value, key, configured in (
         ("--l1-signal-service", l1_signal_service, "remoteSignalService",
@@ -142,14 +148,20 @@ def main():
     )
     parser.add_argument(
         "--output", type=Path, required=True,
-        help="the genesis to write; an existing file is removed first, so only a successful run "
-             "leaves one",
+        help="the genesis to write; must differ from all inputs. An existing output is removed first",
     )
     args = parser.parse_args()
     try:
+        inputs = (args.base, args.predeploys, args.predeploy_config)
+        if args.output.exists() and any(args.output.samefile(path) for path in inputs):
+            raise ValueError("--output must differ from all inputs")
         args.output.unlink(missing_ok=True)
+        config = load(args.predeploy_config)
+        alloc = args.predeploys.read_bytes()
+        if hashlib.sha256(alloc).hexdigest() != config.get("allocSha256"):
+            raise ValueError("alloc does not match predeploy config; rerun `pnpm genesis:gen`")
         genesis = build(
-            load(args.base), load(args.predeploys), load(args.predeploy_config),
+            load(args.base), json.loads(alloc), config,
             args.l1_signal_service, args.l1_inbox, args.l1_taiko_token,
         )
         write(genesis, args.output)

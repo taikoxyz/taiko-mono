@@ -163,14 +163,13 @@ L1_SIGNAL_SERVICE="0x00000000000000000000000000000000000100aa"
 L1_INBOX="0x00000000000000000000000000000000000100bb"
 L1_TAIKO_TOKEN="0x00000000000000000000000000000000000100cc"
 WORK="$(mktemp -d)"
-cp "$DIR/data/genesis_config.json" "$WORK/default_config.json"
-cp "$DIR/data/genesis_alloc.json" "$WORK/default_alloc.json"
+mkdir "$WORK/default"
+cp "$DIR/data"/genesis{,_config,_alloc,_storage_layout}.json "$WORK/default/"
 
 # Puts back the default run's outputs, so a local run does not leave the Etna ones behind.
 function restoreDefaultGenesis {
   if [ -d "$WORK" ]; then
-    cp "$WORK/default_config.json" "$DIR/data/genesis_config.json"
-    cp "$WORK/default_alloc.json" "$DIR/data/genesis_alloc.json"
+    cp "$WORK/default/"*.json "$DIR/data/"
     rm -rf "$WORK"
   fi
 }

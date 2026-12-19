@@ -5,6 +5,7 @@ devnet's configuration. Run as a script, it writes the inputs to a temporary dir
 builder CLI, so the Solidity test exercises the same path as an operator.
 """
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -73,6 +74,7 @@ def config():
     """The generator configuration of the same run, an Etna devnet."""
     return {
         "contractOwner": OWNER,
+        "allocSha256": hashlib.sha256(json.dumps(predeploys()).encode()).hexdigest(),
         "chainId": CHAIN_ID,
         "l1ChainId": L1_CHAIN_ID,
         "usesBeaconRoots": True,

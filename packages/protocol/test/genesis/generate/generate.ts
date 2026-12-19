@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Config } from "./interface";
 const fs = require("fs");
 const path = require("path");
@@ -69,7 +70,8 @@ async function main() {
 
     const allocSavedPath = path.join(__dirname, "../data/genesis_alloc.json");
 
-    fs.writeFileSync(allocSavedPath, JSON.stringify(result.alloc, null, 2));
+    const alloc = JSON.stringify(result.alloc, null, 2);
+    fs.writeFileSync(allocSavedPath, alloc);
 
     const layoutSavedPath = path.join(
         __dirname,
@@ -85,7 +87,13 @@ async function main() {
         __dirname,
         "../data/genesis_config.json",
     );
-    fs.writeFileSync(configJsonSavedPath, JSON.stringify(config));
+    const allocSha256 = config.etna
+        ? createHash("sha256").update(alloc).digest("hex")
+        : undefined;
+    fs.writeFileSync(
+        configJsonSavedPath,
+        JSON.stringify(Object.assign({}, config, { allocSha256 })),
+    );
 
     console.log("done");
     console.log(`alloc JSON saved to ${allocSavedPath}`);
@@ -95,5 +103,5 @@ async function main() {
 
 main().catch((error) => {
     console.error(error);
-    process.exit(1);
+    process.exitCode = 1;
 });
