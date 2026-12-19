@@ -321,7 +321,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "a0399d7cc65d23823d55f47d63ffb80658e99b950469929a539745e3fe90e0b4",
+      "sha256": "8fe4bdc332282d4f56256870f285fddf27041e772ce9a2c17c009f2fa7124051",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInbox.sol/EtnaInbox.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -337,8 +337,8 @@
           "sha256": "190abc012055da29657f2bf5ecbcd59d0cc62e48cf797bfdcd3663fc81d8f5fa"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0x6d1a0868a17490468fe0a8fe71fa06e180a48af0be9348b179acf60fb1a5eb2f",
-          "sha256": "9d70fbd3e0f367077eeb91c1137f54996defcf83d7e98ba45ef0e4e320b36b4c"
+          "keccak256": "0xac1060fd610d32b543b90fb468b28103c3f3a2abbf32acbeb7ac9d2271fdfff5",
+          "sha256": "68a6d2331b961359160e3714a8008bb6be987d0e1658a4b56b3be4f72c314357"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
           "keccak256": "0x44a1ca603ac8b693fd0f631f87f5475b0e04a465cd2e93a60f5b6586ca361f62",
@@ -771,7 +771,7 @@
           ":urc/=node_modules/urc/"
         ]
       },
-      "sha256": "a209657f27b0bda1dba6fcd3a3d31957fdad3e42992d038922f438f5264e6845",
+      "sha256": "0e70a758499d118d3a3177a443d60c8cf7223897fa2ae0b8f65a80b76d817cb9",
       "sourceArtifact": "packages/protocol/out/layer1/EtnaInboxTestBase.sol/MockLandProofVerifier.json",
       "sources": {
         "contracts/layer1/core/iface/IInbox.sol": {
@@ -787,8 +787,8 @@
           "sha256": "190abc012055da29657f2bf5ecbcd59d0cc62e48cf797bfdcd3663fc81d8f5fa"
         },
         "contracts/layer1/etna/impl/EtnaInbox.sol": {
-          "keccak256": "0x6d1a0868a17490468fe0a8fe71fa06e180a48af0be9348b179acf60fb1a5eb2f",
-          "sha256": "9d70fbd3e0f367077eeb91c1137f54996defcf83d7e98ba45ef0e4e320b36b4c"
+          "keccak256": "0xac1060fd610d32b543b90fb468b28103c3f3a2abbf32acbeb7ac9d2271fdfff5",
+          "sha256": "68a6d2331b961359160e3714a8008bb6be987d0e1658a4b56b3be4f72c314357"
         },
         "contracts/layer1/etna/impl/EtnaInbox_Layout.sol": {
           "keccak256": "0x44a1ca603ac8b693fd0f631f87f5475b0e04a465cd2e93a60f5b6586ca361f62",
@@ -1437,7 +1437,7 @@
   },
   "foundryVersion": ["Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8"],
   "generator": "script/gen_lander_artifacts.sh",
-  "protocolRevision": "3890f8af98ab10849469ae07237c3beaa72c4660",
+  "protocolRevision": "6b541b0d9b73e814ce113947302629e4331b02c1",
   "vectors": {
     "files": {
       "README.md": "b0e9f64d7005f442ff17029bc009c26907bb0929ff46fb7bfdfdf4b2ab3fc43e",
