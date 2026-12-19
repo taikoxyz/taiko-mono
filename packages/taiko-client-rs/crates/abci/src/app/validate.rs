@@ -80,7 +80,7 @@ pub struct Validated {
 pub enum Rejection {
     /// The block's transactions are not exactly one well-formed envelope.
     #[error("malformed envelope: {0}")]
-    Envelope(#[from] EnvelopeError),
+    Envelope(EnvelopeError),
     /// `ProcessProposal`: a placeholder proposal with no transaction (RECOV-8-10).
     #[error("placeholder proposal: the proposer built no block")]
     PlaceholderProposal,
@@ -176,6 +176,16 @@ pub enum Rejection {
     /// The LastCommit disagrees with the replica's parent signers; needs repair.
     #[error("the LastCommit contradicts the validator-state replica: {0}")]
     LastCommit(#[from] super::last_commit::LastCommitError),
+}
+
+/// A block item the envelope decode refused for size is the block size bound's rejection.
+impl From<EnvelopeError> for Rejection {
+    fn from(error: EnvelopeError) -> Self {
+        match error {
+            EnvelopeError::BlockSize { bytes, max } => Self::BlockSizeBound { bytes, max },
+            other => Self::Envelope(other),
+        }
+    }
 }
 
 impl Rejection {

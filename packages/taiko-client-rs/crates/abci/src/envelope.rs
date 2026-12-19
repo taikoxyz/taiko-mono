@@ -66,6 +66,15 @@ pub enum EnvelopeError {
     /// The CometBFT block does not carry exactly one transaction; the value is how many it has.
     #[error("block must carry exactly one transaction, found {0}")]
     TxCount(usize),
+    /// The block item is longer than the block size bound (CONS-3.4-13), read from its RLP
+    /// header before the block is decoded.
+    #[error("execution block needs {bytes} RLP bytes, above the {max}-byte block size bound")]
+    BlockSize {
+        /// RLP length of the block item, header included.
+        bytes: usize,
+        /// The block size bound.
+        max: usize,
+    },
 }
 
 impl EtnaEnvelope {
@@ -83,6 +92,7 @@ impl EtnaEnvelope {
         if version != ENVELOPE_VERSION {
             return Err(EnvelopeError::Version(version));
         }
+        check_block_size(body)?;
         let envelope = <Self as Decodable>::decode(&mut body)?;
         if !body.is_empty() {
             return Err(EnvelopeError::TrailingBytes(body.len()));
@@ -129,6 +139,18 @@ impl Decodable for EtnaEnvelope {
     }
 }
 
+/// Refuses a block item above the block size bound from its RLP header alone, so megabytes of
+/// tiny transactions are never allocated one by one. Malformed RLP is left to the full decode.
+fn check_block_size(mut body: &[u8]) -> Result<(), EnvelopeError> {
+    let max = alethia_reth_primitives::etna::ETNA_MAX_BLOCK_BYTES as usize;
+    let block = alloy_rlp::Header::decode_bytes(&mut body, true)
+        .and_then(|mut fields| alloy_rlp::Header::decode(&mut fields));
+    match block.map(|header| header.length_with_payload()) {
+        Ok(bytes) if bytes > max => Err(EnvelopeError::BlockSize { bytes, max }),
+        _ => Ok(()),
+    }
+}
+
 /// Decodes the envelope from a CometBFT transaction list of exactly one item.
 pub fn single_envelope(txs: &[Bytes]) -> Result<EtnaEnvelope, EnvelopeError> {
     match txs {
@@ -147,6 +169,7 @@ pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
     if version != ENVELOPE_VERSION {
         return None;
     }
+    check_block_size(encoded).ok()?;
     let mut fields = alloy_rlp::Header::decode_bytes(&mut encoded, true).ok()?;
     let block = ExecutionBlock::decode(&mut fields).ok()?;
     let number = crate::rules::decode_extra_data_prefix(&block.header.extra_data).ok()?.anchor;
@@ -319,6 +342,38 @@ mod tests {
         let mut encoded = envelope(Some(anchor())).encode().to_vec();
         encoded.extend_from_slice(&[0xc0, 0x00]);
         assert_eq!(EtnaEnvelope::decode(&encoded), Err(EnvelopeError::TrailingBytes(2)));
+    }
+
+    #[test]
+    fn decode_refuses_a_block_item_above_the_size_bound() {
+        let max = alethia_reth_primitives::etna::ETNA_MAX_BLOCK_BYTES as usize;
+        let sized = |bytes: usize| {
+            let mut block = ExecutionBlock {
+                header: header(1_000),
+                transactions: vec![Bytes::from(vec![0; bytes - 1_000])],
+            };
+            while block.length() < bytes {
+                block.transactions[0] = Bytes::from(vec![0; block.transactions[0].len() + 1]);
+            }
+            block
+        };
+        let at = EtnaEnvelope { block: sized(max), anchor: Some(anchor()) };
+        assert_eq!(at.block.length(), max);
+        assert_eq!(EtnaEnvelope::decode(&at.encode()), Ok(at));
+
+        let over = EtnaEnvelope { block: sized(max + 1), anchor: Some(anchor()) };
+        let refused = EnvelopeError::BlockSize { bytes: max + 1, max };
+        assert_eq!(EtnaEnvelope::decode(&over.encode()), Err(refused));
+        assert_eq!(
+            crate::app::Rejection::from(refused),
+            crate::app::Rejection::BlockSizeBound { bytes: max + 1, max }
+        );
+
+        let tiny =
+            ExecutionBlock { header: header(1_000), transactions: vec![bytes!("01"); 200_000] };
+        let bytes = tiny.length();
+        let tx = EtnaEnvelope { block: tiny, anchor: None }.encode();
+        assert_eq!(single_envelope(&[tx]), Err(EnvelopeError::BlockSize { bytes, max }));
     }
 
     #[test]
