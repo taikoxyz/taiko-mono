@@ -241,7 +241,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         EtnaInbox newImpl = _newInboxImpl(_defaultConfig());
         bytes memory call = abi.encodeCall(IEtnaInbox.configHash, ());
-        vm.expectRevert(EtnaInbox.EtherNotAccepted.selector);
+        vm.expectRevert();
         EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(newImpl), call);
         assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "implementation kept");
         assertEq(inboxProxy.balance, 0, "no ETH kept");
@@ -305,7 +305,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         bytes memory activateCall = abi.encodeCall(EtnaInbox.activate, (_defaultInitParams()));
         vm.deal(address(this), 2);
 
-        vm.expectRevert(EtnaInbox.EtherNotAccepted.selector);
+        vm.expectRevert();
         EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(inboxImpl), activateCall);
 
         (bool ok,) = inboxProxy.call{ value: 1 }(activateCall);

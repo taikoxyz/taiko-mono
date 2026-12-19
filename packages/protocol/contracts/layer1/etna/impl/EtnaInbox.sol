@@ -424,25 +424,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     }
 
     // ---------------------------------------------------------------
-    // Public Functions
-    // ---------------------------------------------------------------
-
-    /// @notice Upgrades the implementation and calls `_data` on it, without accepting ETH.
-    /// @param _newImplementation The new implementation.
-    /// @param _data The call to delegate to the new implementation.
-    function upgradeToAndCall(
-        address _newImplementation,
-        bytes memory _data
-    )
-        public
-        payable
-        override
-    {
-        require(msg.value == 0, EtherNotAccepted());
-        super.upgradeToAndCall(_newImplementation, _data);
-    }
-
-    // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
 
@@ -753,6 +734,5 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     error InvalidBlobCount();
     error GenerationMismatch();
     error CheckpointMismatch();
-    error EtherNotAccepted();
     error InvalidFallbackKeys();
 }

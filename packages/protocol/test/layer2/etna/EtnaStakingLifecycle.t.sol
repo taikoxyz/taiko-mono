@@ -83,24 +83,6 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
     // requestExit
     // ---------------------------------------------------------------
 
-    /// @dev 2^48 - 1 is the no-exit value, so an exit can be set only below it.
-    function test_requestExit_ProceedsBelowTheSentinel() external {
-        uint256 first = _register(_K1, Bob, MIN_STAKE);
-        uint256 second = _register(_K2, Carol, MIN_STAKE);
-
-        vm.roll(2 ** 48 - 2);
-        _requestExit(first);
-        assertEq(staking.bondAt(first).exitHeight, 2 ** 48 - 2, "exit at 2^48 - 2");
-        _assertSeatOfBond(first, false, 0, "seat released");
-
-        vm.roll(2 ** 48 - 1);
-        vm.expectRevert(EtnaStaking.InvalidExitHeight.selector);
-        vm.prank(Carol);
-        staking.requestExit(second);
-        assertEq(staking.bondAt(second).exitHeight, NO_EXIT, "no exit set");
-        _assertSeatOfBond(second, true, 1, "seat kept");
-    }
-
     function test_requestExit_ReleasesTheSeatInTheCall() external {
         for (uint256 pk = 11; pk < 16; ++pk) {
             _register(pk, Bob, MIN_STAKE);

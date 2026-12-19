@@ -61,11 +61,9 @@ library LibEtnaKeys {
             _MODEXP.staticcall(abi.encode(32, 32, 32, a, _SQRT_EXPONENT, P));
         if (!ok || out.length != 32) revert InvalidPublicKey();
         uint256 y0 = abi.decode(out, (uint256));
-        if (y0 >= P || mulmod(y0, y0, P) != a) revert InvalidPublicKey();
+        if (mulmod(y0, y0, P) != a) revert InvalidPublicKey();
 
-        uint256 y = (y0 & 1) == _prefix - 2 ? y0 : P - y0;
-        if (y >= P || 2 + (y & 1) != _prefix) revert InvalidPublicKey();
-        y_ = bytes32(y);
+        y_ = bytes32((y0 & 1) == _prefix - 2 ? y0 : P - y0);
     }
 
     /// @dev The address of a consensus key: keccak256(X ‖ Y)[12:], no 0x04 prefix.

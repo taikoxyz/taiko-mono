@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
@@ -169,7 +170,7 @@ contract EtnaInboxInit128KeysGasTest is EtnaInboxTestBase, EtnaTxGasCapBase {
         params.fallbackKeys = _sortedKeys(128);
         keysHash = _fallbackKeysHash(params.fallbackKeys);
         initData = abi.encodeCall(
-            EtnaInbox.upgradeToAndCall,
+            UUPSUpgradeable.upgradeToAndCall,
             (address(inboxImpl), abi.encodeCall(EtnaInbox.activate, (params)))
         );
     }

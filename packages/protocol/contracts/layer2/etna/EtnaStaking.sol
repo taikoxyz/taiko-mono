@@ -237,7 +237,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         StakingStorage storage $ = _stakingStorage();
         Bond storage bond = _ownedBond($, _bondId);
         require(bond.exitHeight == NO_EXIT, ExitAlreadySet());
-        require(block.number < NO_EXIT, InvalidExitHeight());
 
         bond.exitHeight = uint48(block.number);
         emit ExitRequested(_bondId);
@@ -625,7 +624,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// stakes when anything changed, since rounded voting powers cannot reconstruct the total.
     /// @param $ The staking storage.
     function _writeSnapshot(StakingStorage storage $) private {
-        $.lastFullStoreHeight = SafeCast.toUint48(block.number);
+        $.lastFullStoreHeight = uint48(block.number);
         uint256 dirty = ~$.cleanSeats;
         if (dirty == 0) return;
         uint256 occupied = $.occupied;
@@ -730,7 +729,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     error NotBondOwner();
     error ExitAlreadySet();
     error ExitNotSet();
-    error InvalidExitHeight();
     error WithdrawalNotReady();
     error ZeroAmount();
     error NotDoubleSign();
