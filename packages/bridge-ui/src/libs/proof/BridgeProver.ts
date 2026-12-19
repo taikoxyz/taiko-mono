@@ -15,12 +15,12 @@ import {
 import { signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
 import { type BridgeTransaction, MessageStatus } from '$libs/bridge';
-import { isL2Chain } from '$libs/chain';
 import { BlockNotSyncedError, ClientError, ProofGenerationError, WrongBridgeConfigError } from '$libs/error';
 import { getLogger } from '$libs/util/logger';
 import { config } from '$libs/wagmi';
 
-import { anchorGetBlockStateAbi, MAX_CHECKPOINT_SEARCH_BLOCKS } from './constants';
+import { anchorGetBlockStateAbi } from './constants';
+import { getProofTarget, type ProofTarget } from './proofTarget';
 import { CacheOption, type ClientWithEthGetProofRequest, type GetProofArgs, type HopProof } from './types';
 
 const log = getLogger('proof:Prover');
@@ -37,134 +37,111 @@ export class BridgeProver {
     return ('0x' + resultBigInt.toString(16).padStart(64, '0')) as Hash;
   }
 
-  /**
-   * Gets the latest block number from srcChain that has been synced to destChain.
-   */
-  async getLatestSyncedBlockNumber(srcChainId: bigint, destChainId: bigint): Promise<bigint> {
-    if (isL2Chain(Number(destChainId))) {
-      // L1->L2: query Anchor on L2
-      const anchorAddress = routingContractsMap[Number(destChainId)][Number(srcChainId)].anchorForkRouter;
-      if (!anchorAddress) throw new ClientError('No anchor address configured for this route');
-
-      const blockState = await readContract(config, {
-        address: anchorAddress,
-        abi: anchorGetBlockStateAbi,
-        functionName: 'getBlockState',
-        chainId: Number(destChainId),
-      });
-      return BigInt(blockState.anchorBlockNumber);
-    }
-
-    // L2->L1: query CheckpointSaved events on L1
-    const signalService = routingContractsMap[Number(destChainId)][Number(srcChainId)].signalServiceAddress;
-    const client = getPublicClient(config, { chainId: Number(destChainId) });
-    if (!client) throw new ClientError('Could not get public client');
-
-    const currentBlock = await client.getBlockNumber();
-    const fromBlock = currentBlock > MAX_CHECKPOINT_SEARCH_BLOCKS ? currentBlock - MAX_CHECKPOINT_SEARCH_BLOCKS : 0n;
-    const logs = await client.getContractEvents({
-      address: signalService,
-      abi: signalServiceAbi,
-      eventName: 'CheckpointSaved',
-      fromBlock,
-      toBlock: currentBlock,
-    });
-
-    if (logs.length === 0) throw new BlockNotSyncedError('No checkpoints found');
-    return BigInt(logs[logs.length - 1].args.blockNumber!);
-  }
-
   async getEncodedSignalProof({ bridgeTx }: { bridgeTx: BridgeTransaction }) {
     const { blockNumber, message, msgHash } = bridgeTx;
     if (!message) throw new ProofGenerationError('Message is not defined');
     if (!blockNumber) throw new ProofGenerationError('Block number is not defined');
 
-    const { srcChainId, destChainId } = message;
-    const latestSyncedBlock = await this.getLatestSyncedBlockNumber(srcChainId, destChainId);
-    log('latestSyncedBlock', latestSyncedBlock);
+    const srcChainId = Number(message.srcChainId);
+    const destChainId = Number(message.destChainId);
+    const target = await getProofTarget(srcChainId, destChainId);
+    log('proof target', target);
 
-    if (latestSyncedBlock < hexToBigInt(blockNumber)) {
+    if (target.blockNumber < hexToBigInt(blockNumber)) {
       throw new BlockNotSyncedError('block is not synced yet');
     }
 
-    await this.verifyCheckpoint(Number(srcChainId), Number(destChainId), latestSyncedBlock);
+    return this.proveSignal({ srcChainId, destChainId, signal: msgHash, target });
+  }
 
-    return this.generateSingleHopProof({
-      srcChainId: Number(srcChainId),
-      destChainId: Number(destChainId),
-      latestSyncedBlock,
-      msgHash,
+  async getEncodedSignalProofForRecall({ bridgeTx }: { bridgeTx: BridgeTransaction }) {
+    const { message, msgHash } = bridgeTx;
+    if (!message) throw new ProofGenerationError('Message is not defined');
+
+    const { srcChainId, destChainId } = message;
+    // bridgeTx.blockNumber is a source-chain height, while the FAILED signal proven here lives on
+    // the destination chain at an unknown block, so there is no block number to gate on: comparing
+    // the two chains' heights can permanently block a legitimate recall. getProof() below still
+    // rejects the proof while the signal is absent from the synced destination state.
+    const target = await getProofTarget(Number(destChainId), Number(srcChainId));
+
+    return this.proveSignal({
+      srcChainId: Number(destChainId),
+      destChainId: Number(srcChainId),
+      signal: await this.getSignalForFailedMessage(msgHash),
+      target,
     });
   }
 
-  private async generateSingleHopProof({
+  /**
+   * @param srcChainId The chain that holds the signal
+   * @param destChainId The chain that verifies the proof
+   */
+  private async proveSignal({
     srcChainId,
     destChainId,
-    latestSyncedBlock,
-    msgHash,
+    signal,
+    target,
   }: {
     srcChainId: number;
     destChainId: number;
-    latestSyncedBlock: bigint;
-    msgHash: Hash;
+    signal: Hash;
+    target: ProofTarget;
   }): Promise<Hex> {
+    const rootHash = await this.getDestinationRoot(srcChainId, destChainId, target);
+
     const srcClient = getPublicClient(config, { chainId: srcChainId });
     if (!srcClient) throw new ClientError('Could not get public client');
 
-    const block = await srcClient.getBlock({ blockNumber: latestSyncedBlock });
+    const block = await srcClient.getBlock({ blockNumber: target.blockNumber });
     if (!block?.hash || block.number === null) {
-      throw new BlockNotFoundError({ blockNumber: latestSyncedBlock });
+      throw new BlockNotFoundError({ blockNumber: target.blockNumber });
+    }
+    if (block.stateRoot !== rootHash) {
+      throw new ProofGenerationError(
+        `State root mismatch: destination has ${rootHash} but source block ${target.blockNumber} has ${block.stateRoot}`,
+      );
     }
 
-    const key = await this.getSignalSlot(
-      srcChainId,
-      routingContractsMap[srcChainId][destChainId].bridgeAddress,
-      msgHash,
-    );
-
+    const { bridgeAddress, signalServiceAddress } = routingContractsMap[srcChainId][destChainId];
     const ethProof = await this.getProof({
       chainId: BigInt(srcChainId),
-      blockNumber: latestSyncedBlock,
-      key,
-      signalServiceAddress: routingContractsMap[srcChainId][destChainId].signalServiceAddress,
+      blockNumber: target.blockNumber,
+      key: await this.getSignalSlot(srcChainId, bridgeAddress, signal),
+      signalServiceAddress,
     });
 
-    const hopProof: HopProof = {
-      chainId: BigInt(destChainId),
-      blockId: block.number,
-      rootHash: block.stateRoot,
-      cacheOption: CacheOption.CACHE_NOTHING,
-      accountProof: ethProof.accountProof,
-      storageProof: ethProof.storageProof[0].proof,
-    };
+    const encodedProof = this.encodeHopProofs([
+      {
+        chainId: BigInt(destChainId),
+        blockId: target.blockId,
+        rootHash,
+        cacheOption: CacheOption.CACHE_NOTHING,
+        accountProof: ethProof.accountProof,
+        storageProof: ethProof.storageProof[0].proof,
+      },
+    ]);
 
-    const encodedProof = this.encodeHopProofs([hopProof]);
-
-    await this.verifyProofPreFlight({
-      srcChainId,
-      destChainId,
-      msgHash,
-      encodedProof,
-      blockId: block.number,
-      rootHash: block.stateRoot as Hex,
-    });
+    await this.verifyProofPreFlight({ srcChainId, destChainId, msgHash: signal, encodedProof });
 
     return encodedProof;
   }
 
-  private async verifyCheckpoint(srcChainId: number, destChainId: number, blockNumber: bigint): Promise<void> {
+  /** The source state root the destination chain verifies a proof at `target` against */
+  private async getDestinationRoot(srcChainId: number, destChainId: number, target: ProofTarget): Promise<Hash> {
     const destSignalService = routingContractsMap[destChainId][srcChainId].signalServiceAddress;
 
     try {
-      await readContract(config, {
+      const checkpoint = await readContract(config, {
         address: destSignalService,
         abi: signalServiceAbi,
         functionName: 'getCheckpoint',
-        args: [Number(blockNumber)],
+        args: [Number(target.blockId)],
         chainId: destChainId,
       });
+      return checkpoint.stateRoot;
     } catch (error) {
-      log('Checkpoint NOT found', { blockNumber, error });
+      log('Destination root NOT found', { target, error });
 
       // Diagnostic: an anchor that keeps its checkpoints in a contract other than the configured
       // SignalService is a deployment mismatch no later checkpoint can cure. It gets its own class
@@ -185,67 +162,9 @@ export class BridgeProver {
       }
 
       throw new ProofGenerationError(
-        `No checkpoint found on SignalService (${destSignalService}) for block ${blockNumber}`,
+        `No state root found on SignalService (${destSignalService}) for block id ${target.blockId}`,
       );
     }
-  }
-
-  async getEncodedSignalProofForRecall({ bridgeTx }: { bridgeTx: BridgeTransaction }) {
-    const { message, msgHash } = bridgeTx;
-    if (!message) throw new ProofGenerationError('Message is not defined');
-
-    const { srcChainId, destChainId } = message;
-    // bridgeTx.blockNumber is a source-chain height, while the FAILED signal proven here lives on
-    // the destination chain at an unknown block, so there is no block number to gate on: comparing
-    // the two chains' heights can permanently block a legitimate recall. getProof() below still
-    // rejects the proof while the signal is absent from the synced destination state.
-    const latestSyncedBlock = await this.getLatestSyncedBlockNumber(destChainId, srcChainId);
-
-    await this.verifyCheckpoint(Number(destChainId), Number(srcChainId), latestSyncedBlock);
-
-    const destClient = getPublicClient(config, { chainId: Number(destChainId) });
-    if (!destClient) throw new ClientError('Could not get public client');
-
-    const block = await destClient.getBlock({ blockNumber: latestSyncedBlock });
-    if (!block?.hash || block.number === null) {
-      throw new BlockNotFoundError({ blockNumber: latestSyncedBlock });
-    }
-
-    const signal = await this.getSignalForFailedMessage(msgHash);
-    const key = await this.getSignalSlot(
-      Number(destChainId),
-      routingContractsMap[Number(destChainId)][Number(srcChainId)].bridgeAddress,
-      signal,
-    );
-
-    const ethProof = await this.getProof({
-      chainId: destChainId,
-      blockNumber: latestSyncedBlock,
-      key,
-      signalServiceAddress: routingContractsMap[Number(destChainId)][Number(srcChainId)].signalServiceAddress,
-    });
-
-    const hopProof: HopProof = {
-      chainId: srcChainId,
-      blockId: block.number,
-      rootHash: block.stateRoot,
-      cacheOption: CacheOption.CACHE_NOTHING,
-      accountProof: ethProof.accountProof,
-      storageProof: ethProof.storageProof[0].proof,
-    };
-
-    const encodedProof = this.encodeHopProofs([hopProof]);
-
-    await this.verifyProofPreFlight({
-      srcChainId: Number(destChainId),
-      destChainId: Number(srcChainId),
-      msgHash: signal,
-      encodedProof,
-      blockId: block.number,
-      rootHash: block.stateRoot as Hex,
-    });
-
-    return encodedProof;
   }
 
   encodeHopProofs = (hopProofs: HopProof[]) => {
@@ -303,39 +222,15 @@ export class BridgeProver {
     destChainId,
     msgHash,
     encodedProof,
-    blockId,
-    rootHash,
   }: {
     srcChainId: number;
     destChainId: number;
     msgHash: Hash;
     encodedProof: Hex;
-    blockId: bigint;
-    rootHash: Hex;
   }) {
     const destSignalService = routingContractsMap[destChainId][srcChainId].signalServiceAddress;
     const bridgeAddress = routingContractsMap[srcChainId][destChainId].bridgeAddress;
 
-    try {
-      const checkpoint = await readContract(config, {
-        address: destSignalService,
-        abi: signalServiceAbi,
-        functionName: 'getCheckpoint',
-        args: [Number(blockId)],
-        chainId: destChainId,
-      });
-
-      if (checkpoint.stateRoot !== rootHash) {
-        throw new ProofGenerationError(
-          `State root mismatch: checkpoint has ${checkpoint.stateRoot} but proof uses ${rootHash}`,
-        );
-      }
-    } catch (error) {
-      if (error instanceof ProofGenerationError) throw error;
-      throw new ProofGenerationError(`Checkpoint not found for blockId ${blockId}`);
-    }
-
-    // Non-blocking verification call
     try {
       const client = getPublicClient(config, { chainId: destChainId });
       if (!client) return;
