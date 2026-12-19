@@ -1194,6 +1194,51 @@ func TestProcessMessageRebuildsAStaleProof(t *testing.T) {
 	}
 }
 
+// Behind a load balancer, a claim can reach a backend that has not imported the head its proof
+// uses yet. That backend rejects the proof, and by the time the processor checks it, it verifies.
+func TestProcessMessageRetriesAProofALaggingBackendRejected(t *testing.T) {
+	for _, stage := range []string{"preflight", "estimate"} {
+		t.Run(stage, func(t *testing.T) {
+			p, dest := etnaFixture()
+			p.srcCaller = &recordingCaller{}
+			bridge := &proofCheckingBridge{received: stage != "preflight"}
+			p.destBridge = bridge
+			q := &recordingQueue{}
+			p.queue = q
+			p.txmgr = &receiptTxManager{receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful}}
+			dest.verify = func([]byte) error { return nil }
+
+			if stage == "estimate" {
+				dest.estimateErr = signalProofRevert("0xa2826398") // B_SIGNAL_NOT_RECEIVED()
+			}
+
+			event := newProcessMessageEvent(0)
+			event.Raw.BlockNumber = testAnchor
+			body, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: 1})
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			msg := queue.Message{Body: body}
+			requeue, retries, err := p.processMessage(ctx, msg)
+			require.Error(t, err)
+			p.handleProcessMessageResult(ctx, msg, requeue, retries, err)
+			require.Equal(t, p.queueName()+"-transient", q.publishedQueue)
+			assert.Zero(t, q.nacked)
+
+			bridge.received = true
+			dest.estimateErr = nil
+
+			msg = queue.Message{Body: q.publishedBody}
+			requeue, retries, err = p.processMessage(ctx, msg)
+			require.NoError(t, err)
+			p.handleProcessMessageResult(ctx, msg, requeue, retries, err)
+			assert.Equal(t, 2, q.acked)
+		})
+	}
+}
+
 type recordingCaller struct {
 	mock.Caller
 	blocks  []any

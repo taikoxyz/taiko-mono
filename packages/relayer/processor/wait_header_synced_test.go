@@ -142,6 +142,15 @@ func (d *etnaDestination) EstimateGas(context.Context, ethereum.CallMsg) (uint64
 	return 1, d.estimateErr
 }
 
+// abigen reads code when a call returns nothing, so a passing verifySignalReceived needs some.
+func (d *etnaDestination) CodeAt(_ context.Context, account common.Address, _ *big.Int) ([]byte, error) {
+	if account == common.HexToAddress("0x200") {
+		return []byte{0}, nil
+	}
+
+	return nil, nil
+}
+
 func (d *etnaDestination) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
 	return d.head, nil
 }
