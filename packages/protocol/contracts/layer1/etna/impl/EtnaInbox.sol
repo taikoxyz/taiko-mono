@@ -240,6 +240,9 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
             uint256(unzen.nextProposalId) == uint256(unzen.lastFinalizedProposalId) + 1,
             UnzenNotFinalized()
         );
+        // `_s` is trusted. L1 cannot check that it is the Unzen tip's height, because the Etna
+        // SignalService stores no checkpoint block hash and the Unzen core state has no tip height.
+        // A wrong `_s` halts Etna, and nothing can rewrite the start.
         ICheckpointStore.Checkpoint memory checkpoint = _signalService.getCheckpoint(_s);
         require(unzen.lastFinalizedBlockHash != 0, UnzenTipHashZero());
         require(
