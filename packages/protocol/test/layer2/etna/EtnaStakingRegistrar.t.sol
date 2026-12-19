@@ -160,65 +160,61 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
     // Replacing the registrar
     // ---------------------------------------------------------------
 
-    /// @dev An upgrade to a new registrar drops every earlier allowance; a held seat stays.
-    function test_upgrade_NewRegistrarStartsFromAnEmptyList() external {
+    /// @dev The new registrar starts from every stored flag and clears one with its own call; the
+    /// old one can no longer call. Held seats stay.
+    function test_upgrade_NewRegistrarKeepsEveryFlag() external {
+        address ck1 = EtnaTestKeys.ckAddr(_K1);
+        address ck2 = EtnaTestKeys.ckAddr(_K2);
         _allowKey(_K1);
         uint256 bondId = _register(_K1, Bob, _M);
         _allowKey(_K2);
 
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.registrar = _NEXT_REGISTRAR;
-        address next = address(new EtnaStaking(cfg));
-        vm.prank(STAKING_OWNER);
-        staking.upgradeTo(next);
+        _upgradeTo(_NEXT_REGISTRAR);
 
         assertEq(staking.registrar(), _NEXT_REGISTRAR, "replaced");
-        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1 no longer allowed");
-        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K2)), "K2 no longer allowed");
+        assertTrue(staking.keyAllowed(ck1), "K1 still allowed");
+        assertTrue(staking.keyAllowed(ck2), "K2 still allowed");
         _assertSeatOfBond(bondId, true, 0, "the seated bond keeps its seat");
-
-        _fund(Carol, _M);
-        bytes memory publicKey = EtnaTestKeys.publicKey(_K2);
-        bytes memory pop = EtnaVoteKeys.popSig(_K2, staking, Carol);
-        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
-        vm.prank(Carol);
-        staking.register(publicKey, _M, pop);
+        uint256 nextBondId = _register(_K2, Carol, _M);
+        _assertSeatOfBond(nextBondId, true, 1, "K2 takes a seat");
 
         vm.expectRevert(EtnaStaking.NotRegistrar.selector);
         vm.prank(_REGISTRAR);
-        staking.setKeyAllowed(EtnaTestKeys.ckAddr(_K2), true);
+        staking.setKeyAllowed(ck1, false);
+        assertTrue(staking.keyAllowed(ck1), "the old registrar cannot clear a flag");
 
+        vm.expectEmit(address(staking));
+        emit IEtnaStaking.KeyAllowedSet(ck2, false);
+        vm.prank(_NEXT_REGISTRAR);
+        staking.setKeyAllowed(ck2, false);
+        assertFalse(staking.keyAllowed(ck2), "the new registrar clears K2");
+        _assertSeatOfBond(nextBondId, true, 1, "K2 keeps its seat");
+        _assertSeatOfBond(bondId, true, 0, "K1 keeps its seat");
+    }
+
+    function test_upgrade_SameRegistrarKeepsEveryFlag() external {
+        _allowKey(_K1);
+        _register(_K1, Bob, _M);
         _allowKey(_K2);
-        vm.prank(Carol);
-        assertEq(staking.register(publicKey, _M, pop), 1, "K2 registers once allowed again");
-    }
 
-    /// @dev A -> B -> A: returning to an earlier registrar does not bring its allowances back.
-    function test_upgrade_ReturningToAnEarlierRegistrarKeepsTheListEmpty() external {
-        _allowKey(_K1);
-        _upgradeTo(_NEXT_REGISTRAR);
-        _upgradeTo(_REGISTRAR);
-
-        assertEq(staking.registrar(), _REGISTRAR, "back to the first registrar");
-        assertFalse(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1's allowance is gone");
-        _fund(Bob, _M);
-        bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
-        bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
-        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
-        vm.prank(Bob);
-        staking.register(publicKey, _M, pop);
-
-        _allowKey(_K1);
-        vm.prank(Bob);
-        assertEq(staking.register(publicKey, _M, pop), 0, "K1 registers once allowed again");
-    }
-
-    /// @dev An upgrade that keeps the registrar keeps its allowances.
-    function test_upgrade_SameRegistrarKeepsTheList() external {
-        _allowKey(_K1);
         _upgradeTo(_REGISTRAR);
 
         assertTrue(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1 still allowed");
+        assertTrue(staking.keyAllowed(EtnaTestKeys.ckAddr(_K2)), "K2 still allowed");
+        _assertSeatOfBond(_register(_K2, Carol, _M), true, 1, "K2 takes a seat");
+    }
+
+    function test_upgrade_ZeroRegistrarKeepsEveryFlag() external {
+        address ck1 = EtnaTestKeys.ckAddr(_K1);
+        _allowKey(_K1);
+
+        _upgradeTo(address(0));
+        assertEq(staking.registrar(), address(0), "no registrar");
+        assertTrue(staking.keyAllowed(ck1), "kept by the upgrade to zero");
+
+        _upgradeTo(_NEXT_REGISTRAR);
+        assertEq(staking.registrar(), _NEXT_REGISTRAR, "a new registrar");
+        assertTrue(staking.keyAllowed(ck1), "kept by the upgrade to the new registrar");
         _assertSeatOfBond(_register(_K1, Bob, _M), true, 0, "K1 takes a seat");
     }
 

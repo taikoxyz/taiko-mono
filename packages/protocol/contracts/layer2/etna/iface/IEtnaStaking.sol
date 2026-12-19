@@ -242,8 +242,8 @@ interface IEtnaStaking {
     /// @notice Allows or disallows a consensus key to take a seat.
     /// @dev Only `registrar`, so nobody while it is zero. Moves no seat and sets no exit: a
     /// disallowed key keeps a seat it holds, but cannot take one through `register` or `topUp`
-    /// until allowed again. An upgrade that changes `registrar`, even back to an earlier one,
-    /// clears every flag.
+    /// until allowed again. Every upgrade keeps every flag, including one that changes
+    /// `registrar`.
     /// @param _ckAddr The consensus key's address, keccak256(ckX ‖ ckY)[12:].
     /// @param _allowed Whether the key may take a seat.
     function setKeyAllowed(address _ckAddr, bool _allowed) external;
@@ -309,8 +309,7 @@ interface IEtnaStaking {
     /// @return The minimum stake in token base units.
     function minStake() external view returns (uint256);
 
-    /// @notice Returns whether `registrar` allowed a consensus key to take a seat since the last
-    /// upgrade that changed `registrar`.
+    /// @notice Returns the allowlist flag of a consensus key, which every upgrade keeps.
     /// @param _ckAddr The consensus key's address.
     /// @return The stored flag, which is ignored while `registrar` is zero.
     function keyAllowed(address _ckAddr) external view returns (bool);

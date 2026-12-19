@@ -56,10 +56,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 minStake;
         /// @dev Bit s is set only if record s still describes the live seat. Zero on upgrade.
         uint128 cleanSeats;
-        /// @dev Keyed by `allowlistEpoch`, so an upgrade that changes the registrar starts from an
-        /// empty list, even when it returns to an earlier registrar.
-        mapping(uint256 epoch => mapping(address ckAddr => bool allowed)) allowedKeys;
-        uint256 allowlistEpoch;
+        mapping(address ckAddr => bool allowed) allowedKeys;
     }
 
     // ---------------------------------------------------------------
@@ -337,8 +334,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function setKeyAllowed(address _ckAddr, bool _allowed) external {
         require(msg.sender == registrar, NotRegistrar());
-        StakingStorage storage $ = _stakingStorage();
-        $.allowedKeys[$.allowlistEpoch][_ckAddr] = _allowed;
+        _stakingStorage().allowedKeys[_ckAddr] = _allowed;
         emit KeyAllowedSet(_ckAddr, _allowed);
     }
 
@@ -409,8 +405,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function keyAllowed(address _ckAddr) external view returns (bool) {
-        StakingStorage storage $ = _stakingStorage();
-        return $.allowedKeys[$.allowlistEpoch][_ckAddr];
+        return _stakingStorage().allowedKeys[_ckAddr];
     }
 
     /// @inheritdoc IEtnaStaking
@@ -426,13 +421,10 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // Internal Functions
     // ---------------------------------------------------------------
 
-    /// @dev A new implementation may derive different powers even for unchanged seats, and one
-    /// with another registrar starts from an empty allowlist.
+    /// @dev A new implementation may derive different powers even for unchanged seats.
     function _authorizeUpgrade(address _implementation) internal override {
         super._authorizeUpgrade(_implementation);
-        StakingStorage storage $ = _stakingStorage();
-        delete $.cleanSeats;
-        if (IEtnaStaking(_implementation).registrar() != registrar) ++$.allowlistEpoch;
+        delete _stakingStorage().cleanSeats;
     }
 
     // ---------------------------------------------------------------
@@ -507,9 +499,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         private
         returns (uint8 seat_)
     {
-        require(
-            registrar == address(0) || $.allowedKeys[$.allowlistEpoch][_ckAddr], KeyNotAllowed()
-        );
+        require(registrar == address(0) || $.allowedKeys[_ckAddr], KeyNotAllowed());
         uint256 occupied = $.occupied;
         uint256 empty = ~occupied & ((uint256(1) << nMax) - 1);
         require(empty != 0, NoEmptySeat());

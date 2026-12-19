@@ -28,8 +28,8 @@ These contracts implement the [Etna specification][spec].
   refresh retries on the next successful call without shifting later boundaries.
 - The staking storage that the fixed layout does not name (bond records, the key-to-bond lookup,
   the bond count, the seat table, the miss counts, the occupancy bitmap, the last generation, the
-  last full store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401, the
-  key allowlist at T + 402 and its epoch at T + 403) follows the named words in the same namespace.
+  last full store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401 and
+  the key allowlist at T + 402) follows the named words in the same namespace.
 - `cleanSeats` marks the snapshot records that still match their live seats, and a full store
   rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
   clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
