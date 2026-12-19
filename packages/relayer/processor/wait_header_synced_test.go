@@ -244,18 +244,17 @@ func TestWaitAcrossEtnaFork(t *testing.T) {
 	assert.Equal(t, []uint64{d.head.Time}, d.roots)
 }
 
-// laggingDestination has two backends that each make a block every blockTime seconds. The head
-// comes from one, and getStateRoot from the other, which is lag blocks behind. Each getStateRoot
-// ends a round, and a round lasts interval seconds.
+// laggingDestination has two backends that each make a block every blockTime seconds from start.
+// The head comes from one, and getStateRoot from the other, which is lag blocks behind.
 type laggingDestination struct {
 	*etnaDestination
-	blockTime, interval, lag uint64
-	rounds                   uint64
+	start          time.Time
+	blockTime, lag uint64
 }
 
-// headTime is the newest timestamp of the backend that serves the head, in the current round.
+// headTime is the newest timestamp of the backend that serves the head.
 func (d *laggingDestination) headTime() uint64 {
-	return d.head.Time + d.rounds*d.interval/d.blockTime*d.blockTime
+	return d.head.Time + uint64(time.Since(d.start)/time.Second)/d.blockTime*d.blockTime
 }
 
 func (d *laggingDestination) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
@@ -266,34 +265,32 @@ func (d *laggingDestination) HeaderByNumber(context.Context, *big.Int) (*types.H
 }
 
 func (d *laggingDestination) CallContract(ctx context.Context, msg ethereum.CallMsg, n *big.Int) ([]byte, error) {
-	if common.Bytes2Hex(msg.Data[:4]) == "758db216" { // getStateRoot(uint64)
-		stored := binary.BigEndian.Uint64(msg.Data[28:])+d.lag*d.blockTime <= d.headTime()
-		d.rounds++
-
-		if !stored {
-			return nil, signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
-		}
+	if common.Bytes2Hex(msg.Data[:4]) == "758db216" && // getStateRoot(uint64)
+		binary.BigEndian.Uint64(msg.Data[28:])+d.lag*d.blockTime > d.headTime() {
+		return nil, signalProofRevert("0xf297591c") // SS_CHECKPOINT_NOT_FOUND()
 	}
 
 	return d.etnaDestination.CallContract(ctx, msg, n)
 }
 
 // Behind a load balancer, getStateRoot can reach a backend that lags the one serving the head, by
-// more than one poll. Etna makes a block every four seconds, and the example L1 processor
-// configuration polls every two.
+// more than one poll. Etna makes a block every four seconds. The example L1 processor
+// configuration polls every two seconds, the flag default every ten, and .default.env every 60.
 func TestWaitReturnsWhileABackendLagsTheHead(t *testing.T) {
-	for _, tc := range []struct{ interval, lag uint64 }{{10, 1}, {2, 1}, {10, 3}} {
+	for _, tc := range []struct{ interval, lag uint64 }{{10, 1}, {2, 1}, {10, 3}, {60, 1}} {
 		t.Run(fmt.Sprintf("poll every %ds, %d blocks behind", tc.interval, tc.lag), func(t *testing.T) {
-			p, d := etnaFixture()
-			p.headerSyncIntervalSeconds = 0
-			p.destEthClient = &laggingDestination{etnaDestination: d, blockTime: 4, interval: tc.interval, lag: tc.lag}
+			synctest.Test(t, func(t *testing.T) {
+				p, d := etnaFixture()
+				p.headerSyncIntervalSeconds = int64(tc.interval)
+				p.destEthClient = &laggingDestination{etnaDestination: d, start: time.Now(), blockTime: 4, lag: tc.lag}
 
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+				defer cancel()
 
-			target, err := p.waitHeaderSynced(ctx, testAnchor)
-			require.NoError(t, err)
-			assert.Equal(t, *d.head.ParentBeaconRoot, target.StateRoot)
+				target, err := p.waitHeaderSynced(ctx, testAnchor)
+				require.NoError(t, err)
+				assert.Equal(t, *d.head.ParentBeaconRoot, target.StateRoot)
+			})
 		})
 	}
 }
