@@ -43,12 +43,10 @@ const clientWithCheckpoints = (checkpoints: bigint[]) => ({
   getContractEvents: vi.fn().mockResolvedValue(checkpoints.map((blockNumber) => ({ args: { blockNumber } }))),
 });
 
-/** A destination-chain client whose latest header is Unzen: a zero beacon root, 7 bytes of extraData */
 const clientWithUnzenHead = () => ({
   getBlock: vi.fn().mockResolvedValue({ parentBeaconBlockRoot: zeroHash, extraData: '0x6400000000dde0' }),
 });
 
-/** A destination-chain client whose latest header is an Etna block anchored to L1 block `anchor` */
 const clientWithEtnaHead = (anchor: bigint) => ({
   getBlock: vi.fn().mockResolvedValue({
     parentBeaconBlockRoot: keccak256(stringToHex('L1_STATE_ROOT')),

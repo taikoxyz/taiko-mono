@@ -200,7 +200,6 @@ describe('BridgeProver', () => {
     it('should return encoded signal proof for a singleHop', async () => {
       // Given
       const bridgeProver = new BridgeProver();
-      // The rootHash the expected encoding carries, which the checkpoint and the block both report
       const stateRoot = '0xbf345fcf43c58e815560e89e1d11a8d919125e7c905fdbaada4c69cd8988356b';
 
       vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(validBlockNo)));
@@ -292,7 +291,6 @@ describe('BridgeProver', () => {
       vi.spyOn(bridgeProver, 'encodeHopProofs').mockReturnValue(validEncodedHopProofs);
       vi.spyOn(bridgeProver, 'verifyProofPreFlight').mockResolvedValue(undefined);
 
-      // The root the message's source chain holds for the target
       vi.mocked(readContract).mockResolvedValue({
         blockNumber: 2487n,
         blockHash: zeroHash,
@@ -626,7 +624,6 @@ describe('BridgeProver', () => {
 
       vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(realBridgeTransaction.blockNumber!)));
 
-      // Every read fails, the diagnostic one included
       vi.mocked(readContract).mockRejectedValue(new Error('Checkpoint not found'));
 
       const mockClient = {
@@ -740,12 +737,10 @@ describe('BridgeProver', () => {
     const L1_STATE_ROOT = keccak256(stringToHex('L1_STATE_ROOT'));
     const etnaTarget: ProofTarget = { kind: 'etna', blockNumber: ANCHOR, blockId: TIMESTAMP };
 
-    // A message sent on L1 below the anchor, claimed on L2
     const l1ToL2Claim: BridgeTransaction = {
       ...MOCK_BRIDGE_TX_1,
       message: { ...MOCK_MESSAGE_L1_L2, destChainId: BigInt(L2_CHAIN_ID) },
     };
-    // A message sent on L2 that failed on L1, recalled on L2
     const l2ToL1Recall: BridgeTransaction = {
       ...MOCK_BRIDGE_TX_1,
       srcChainId: BigInt(L2_CHAIN_ID),
@@ -753,7 +748,6 @@ describe('BridgeProver', () => {
       message: { ...MOCK_MESSAGE_L2_L1, srcChainId: BigInt(L2_CHAIN_ID) },
     };
 
-    /** L2 answers getStateRoot(TIMESTAMP) with `root`; every other contract read reverts */
     const l2StateRootAt = (root: Hash) =>
       vi.mocked(readContract).mockImplementation((async (
         _config: unknown,
@@ -763,7 +757,6 @@ describe('BridgeProver', () => {
         throw new Error('SS_CHECKPOINT_NOT_FOUND');
       }) as unknown as typeof readContract);
 
-    /** L1 holds the signal in a block at ANCHOR whose state root is `stateRoot` */
     const chainsWithL1StateRoot = (stateRoot: Hash) => {
       const l1 = {
         getBlock: vi.fn().mockResolvedValue({ number: ANCHOR, stateRoot, hash: '0x1' }),
@@ -782,7 +775,6 @@ describe('BridgeProver', () => {
       return l1;
     };
 
-    /** The single hop as SignalService decodes it */
     const decodeHop = (proof: Hex) => {
       const [[hop]] = decodeAbiParameters(
         [

@@ -25,8 +25,6 @@ export const anchorGetBlockStateAbi = [
   },
 ] as const;
 
-// EtnaSignalService resolves an Etna L2 timestamp to its EIP-4788 root here. ISignalService, which
-// the generated signalServiceAbi follows, does not declare it.
 export const signalServiceGetStateRootAbi = [
   {
     type: 'function',

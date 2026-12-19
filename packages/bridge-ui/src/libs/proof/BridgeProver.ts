@@ -59,10 +59,6 @@ export class BridgeProver {
     if (!message) throw new ProofGenerationError('Message is not defined');
 
     const { srcChainId, destChainId } = message;
-    // bridgeTx.blockNumber is a source-chain height, while the FAILED signal proven here lives on
-    // the destination chain at an unknown block, so there is no block number to gate on: comparing
-    // the two chains' heights can permanently block a legitimate recall. getProof() below still
-    // rejects the proof while the signal is absent from the synced destination state.
     const target = await getProofTarget(Number(destChainId), Number(srcChainId));
 
     return this.proveSignal({
@@ -73,10 +69,6 @@ export class BridgeProver {
     });
   }
 
-  /**
-   * @param srcChainId The chain that holds the signal
-   * @param destChainId The chain that verifies the proof
-   */
   private async proveSignal({
     srcChainId,
     destChainId,
@@ -88,7 +80,7 @@ export class BridgeProver {
     signal: Hash;
     target: ProofTarget;
   }): Promise<Hex> {
-    const rootHash = await this.getDestinationRoot(srcChainId, destChainId, target);
+    const rootHash = await this.getSyncedSourceRoot(srcChainId, destChainId, target);
 
     const srcClient = getPublicClient(config, { chainId: srcChainId });
     if (!srcClient) throw new ClientError('Could not get public client');
@@ -127,12 +119,10 @@ export class BridgeProver {
     return encodedProof;
   }
 
-  /** The source state root the destination chain verifies a proof at `target` against */
-  private async getDestinationRoot(srcChainId: number, destChainId: number, target: ProofTarget): Promise<Hash> {
+  private async getSyncedSourceRoot(srcChainId: number, destChainId: number, target: ProofTarget): Promise<Hash> {
     const destSignalService = routingContractsMap[destChainId][srcChainId].signalServiceAddress;
 
     try {
-      // getCheckpoint reads checkpoints alone, so it cannot resolve an Etna timestamp id
       if (target.kind === 'etna') {
         return await readContract(config, {
           address: destSignalService,

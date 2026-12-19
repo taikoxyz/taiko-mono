@@ -11,18 +11,11 @@ import { anchorGetBlockStateAbi, MAX_CHECKPOINT_SEARCH_BLOCKS } from './constant
 
 export type ProofTarget = {
   kind: 'checkpoint' | 'etna';
-  /** The source block whose state the proof opens, the eth_getProof height */
   blockNumber: bigint;
   /** HopProof.blockId: the checkpoint height, or the Etna L2 header timestamp */
   blockId: bigint;
 };
 
-/**
- * The latest source state the destination chain can verify a signal proof against.
- *
- * @param srcChainId The chain that holds the signal
- * @param destChainId The chain that verifies it
- */
 export async function getProofTarget(srcChainId: number, destChainId: number): Promise<ProofTarget> {
   if (!isL2Chain(destChainId)) return latestCheckpoint(srcChainId, destChainId);
 
@@ -30,7 +23,7 @@ export async function getProofTarget(srcChainId: number, destChainId: number): P
   if (!client) throw new ClientError('Could not get public client');
 
   // viem 2.9 leaves the EIP-4788 field out of its Block type, but its formatter passes it through.
-  // An Etna header carries its L1 anchor block's state root there; every earlier header has zero.
+  // An Etna header carries its L1 anchor block's state root there; earlier headers carry zero or nothing.
   const head = await client.getBlock();
   const { parentBeaconBlockRoot } = head as typeof head & { parentBeaconBlockRoot?: Hash };
   if (parentBeaconBlockRoot && hexToBigInt(parentBeaconBlockRoot) !== 0n) {
@@ -38,7 +31,6 @@ export async function getProofTarget(srcChainId: number, destChainId: number): P
     if (size(head.extraData) !== 29 || hexToNumber(slice(head.extraData, 0, 1)) !== 100) {
       throw new ProofGenerationError(`Invalid Etna extraData at block ${head.number}`);
     }
-    // The destination stored this head's root under its timestamp, which getStateRoot resolves
     return { kind: 'etna', blockNumber: hexToBigInt(slice(head.extraData, 7, 13)), blockId: head.timestamp };
   }
 
