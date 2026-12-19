@@ -453,7 +453,7 @@ func (p *Processor) sendProcessMessageCall(
 	if err != nil {
 		slog.Warn("Failed to send ProcessMessage transaction", "error", err.Error())
 
-		return nil, err
+		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 
 	slog.Info("Mined tx",
