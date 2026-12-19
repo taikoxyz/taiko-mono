@@ -131,10 +131,6 @@ fn shutdown_block_window_is_one_hundred_forty_four_seconds() {
 #[test]
 fn reported_head_prefers_live_head_and_records_it_as_fallback() {
     let state = SharedPreconfState::new(5_811_208);
-    // The live head always wins — the Catalyst sync gate compares the reported value
-    // against the execution head exactly, and reporting anything else wedges it in a
-    // restart loop. This covers both the L1-reorg (head rewound) and the catch-up
-    // (head advanced via canonical derivation with no gossip) directions.
     assert_eq!(state.reconcile_reported_head(Some(5_811_227)), 5_811_227);
     assert_eq!(state.reconcile_reported_head(Some(5_811_190)), 5_811_190);
     // A later failed read reports the most recently observed head, not the startup seed.

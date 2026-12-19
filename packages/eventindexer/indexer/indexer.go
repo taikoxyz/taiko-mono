@@ -68,16 +68,8 @@ func (i *Indexer) Start() (err error) {
 		}
 	}()
 
-	if err := i.checkBalanceClaimBootstrap(i.ctx); err != nil {
+	if err := i.loadCursor(i.ctx); err != nil {
 		return err
-	}
-
-	if err := i.initializeNFTCheckpoint(i.ctx); err != nil {
-		return err
-	}
-
-	if err := i.setInitialIndexingBlockByMode(i.ctx, i.syncMode); err != nil {
-		return errors.Wrap(err, "i.setInitialIndexingBlockByMode")
 	}
 
 	i.fatalErrors = make(chan error, 1)
@@ -102,7 +94,27 @@ func (i *Indexer) eventLoop(ctx context.Context) {
 			slog.Info("event loop context done")
 			return
 		case <-t.C:
-			if err := i.checkWriterLock(ctx); err != nil {
+			err := i.checkWriterLock(ctx)
+			if err == nil {
+				err = i.filter(ctx)
+			}
+
+			if err == nil {
+				continue
+			}
+
+			if ctx.Err() != nil {
+				return
+			}
+
+			if !stderrors.Is(err, errWriterLockLost) {
+				slog.Error("error filtering", "error", err)
+				continue
+			}
+
+			slog.Warn("balance writer lock lost, waiting to reacquire it", "error", err)
+
+			if err := i.reacquireWriterLock(ctx); err != nil {
 				if ctx.Err() != nil {
 					return
 				}
@@ -111,19 +123,6 @@ func (i *Indexer) eventLoop(ctx context.Context) {
 				i.fatalErrors <- err
 
 				return
-			}
-
-			if err := i.filter(ctx); err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-
-				slog.Error("error filtering", "error", err)
-
-				if stderrors.Is(err, errWriterLockLost) {
-					i.fatalErrors <- err
-					return
-				}
 			}
 		}
 	}
@@ -203,6 +202,24 @@ func (i *Indexer) Close(ctx context.Context) {
 	if err := i.db.Close(); err != nil {
 		slog.Error("Failed to close db connection", "err", err)
 	}
+}
+
+// loadCursor validates retained NFT state and loads the cursor through the
+// pinned writer session, so the caller must hold the writer lock.
+func (i *Indexer) loadCursor(ctx context.Context) error {
+	if err := i.checkBalanceClaimBootstrap(ctx); err != nil {
+		return err
+	}
+
+	if err := i.initializeNFTCheckpoint(ctx); err != nil {
+		return err
+	}
+
+	if err := i.setInitialIndexingBlockByMode(ctx, i.syncMode); err != nil {
+		return errors.Wrap(err, "i.setInitialIndexingBlockByMode")
+	}
+
+	return nil
 }
 
 // initializeNFTCheckpoint certifies genesis before the loop or any balance write.
