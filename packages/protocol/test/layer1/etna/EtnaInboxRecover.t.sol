@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
+import { stdError } from "forge-std/src/StdError.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
@@ -156,27 +157,8 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), last, "generation 2^48 - 1");
         _assertDefaultGeneration(last, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
-        bytes4 overflow = EtnaInbox.ValueOverflow.selector;
-        _expectRecoverRevert(0, overflow);
+        _expectRecoverRevert(_inbox().owner(), 0, stdError.arithmeticError);
         _assertGeneration(_TWO_POW_48, 0, 0, 0, 0, 0);
-    }
-
-    function test_recover_RevertWhen_TimestampOverflows48Bits() external {
-        vm.warp(_TWO_POW_48);
-        _expectRecoverRevert(0, EtnaInbox.ValueOverflow.selector);
-
-        vm.warp(_TWO_POW_48 - 1);
-        _recover(0);
-        _assertDefaultGeneration(1, 0, _LEAN_R, _TWO_POW_48 - 1);
-    }
-
-    function test_recover_RevertWhen_L1BlockOverflows48Bits() external {
-        vm.roll(_TWO_POW_48);
-        _expectRecoverRevert(0, EtnaInbox.ValueOverflow.selector);
-
-        vm.roll(_TWO_POW_48 - 1);
-        _recover(0);
-        _assertDefaultGeneration(1, 0, _TWO_POW_48 - 1, _LEAN_R_TIMESTAMP);
     }
 
     function test_recover_RevertWhen_NotInitialized() external {

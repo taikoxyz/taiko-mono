@@ -245,9 +245,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         // A wrong `_s` halts Etna, and nothing can rewrite the start.
         ICheckpointStore.Checkpoint memory checkpoint = _signalService.getCheckpoint(_s);
         require(unzen.lastFinalizedBlockHash != 0, UnzenTipHashZero());
-        require(
-            block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
-        );
         _writeStart(_s, unzen.lastFinalizedBlockHash, checkpoint.stateRoot);
     }
 
@@ -540,12 +537,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         require(_expectedC == c_, CheckpointMismatch());
         require(_expectedRecoveryNonce == _recoveryNonce, RecoveryNonceMismatch());
         require(block.timestamp <= _validUntil, AuthorizationExpired());
-        uint48 generation = _recoveryGeneration;
-        require(generation < type(uint48).max, ValueOverflow());
-        newGeneration_ = generation + 1;
-        require(
-            block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
-        );
+        newGeneration_ = _recoveryGeneration + 1;
     }
 
     /// @dev Returns the schedule recovery writes: no stop, and a nonzero `_rules` active at once.
@@ -675,9 +667,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
                 && (_params.genesisStateRoot != 0) == newNetwork,
             InvalidGenesis()
         );
-        require(
-            block.number <= type(uint48).max && block.timestamp <= type(uint48).max, ValueOverflow()
-        );
     }
 
     /// @dev Checks 1 to 128 valid keys in strictly ascending order.
@@ -754,7 +743,6 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     error InvalidMaxBatchBlocks();
     error InvalidGenesis();
     error InvalidMaxAnchorAge();
-    error ValueOverflow();
     error AlreadySettled();
     error InvalidRange();
     error BatchTooLarge();

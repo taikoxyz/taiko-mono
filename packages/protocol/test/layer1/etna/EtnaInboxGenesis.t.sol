@@ -279,26 +279,6 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         _assertInitRejects(params, EtnaInbox.InvalidGenesis.selector);
     }
 
-    function test_activate_RevertWhen_L1BlockOverflows48Bits() external {
-        vm.roll(_TWO_POW_48);
-        _assertInitRejects(_defaultInitParams(), EtnaInbox.ValueOverflow.selector);
-        assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
-
-        vm.roll(_TWO_POW_48 - 1);
-        _upgradeAndActivate(inboxImpl, _defaultInitParams());
-        assertEq(_generationRecord(0).l1BlockNumber, _TWO_POW_48 - 1, "generations(0)");
-    }
-
-    function test_activate_RevertWhen_TimestampOverflows48Bits() external {
-        vm.warp(_TWO_POW_48);
-        _assertInitRejects(_defaultInitParams(), EtnaInbox.ValueOverflow.selector);
-        assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
-
-        vm.warp(_TWO_POW_48 - 1);
-        _upgradeAndActivate(inboxImpl, _defaultInitParams());
-        assertEq(_generationRecord(0).l1Timestamp, _TWO_POW_48 - 1, "generations(0)");
-    }
-
     function test_activate_RollsBackIfSignalCheckpointCannotBeSaved() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.signalService = address(_deploySignalService(Bob));
