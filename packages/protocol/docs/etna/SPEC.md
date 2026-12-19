@@ -746,6 +746,12 @@ envelope   = 0x06 || rlp([block, anchor])
   // storage values always use minimal integer encoding, including slots that hold hashes; RLP length prefixes must also be minimal;
   // [ENC-A-21]
   // AccountWitness.address must be the expected contract: the Inbox for the anchor witness
+  // [ENC-A-21a]
+  // Anchor size: the anchor item (ENC-A-13), including its RLP list header, is at most 262,144 bytes; a longer one makes the proposal invalid.
+  //   The bound rejects no valid witness. Under CONS-3.3-6, ENC-A-25a and ENC-A-26a the raw L1 header has at most 4,096 bytes,
+  //   and each of the seven MPT paths (the account and its six slots) has at most 65 nodes of at most 532 bytes: one node per
+  //   nibble of the 32-byte key plus the last, and the largest node is a branch of sixteen hashes. With their RLP headers, these
+  //   limits keep a valid anchor item under 250,000 bytes. Decoders can refuse a longer item from its RLP header, before they decode the proofs.
 
 // [ENC-A-23]
 payload    = 0x06 || zlib(rlp([[elHeader, [tx, ...]], ...]))   // each item is the envelope's block item, a list encoded once

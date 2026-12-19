@@ -2,7 +2,7 @@
 
 **Non-normative.** Rule text lives in [SPEC.md](../../SPEC.md). This file states only what the text states: each vector either follows directly from a numbered statement, or reports that a requirement was violated. Where the text states a requirement but **not the consequence of violating it**, the vector says "violates ENC-A-N" and does not name an outcome. Anything undetermined has no vector; it is listed under "Not covered" and raised in [review/A.md](../review/A.md).
 
-`accept` means the described encoding satisfies the rule cited. `reject` means a stated requirement is violated. Appendix A states one consequence: ENC-A-16's "any violation makes the proposal invalid". It covers the envelope grammar (ENC-A-11–ENC-A-13) and the strict-decoding conditions (ENC-A-16–ENC-A-21), so those reject rows say "proposal invalid (ENC-A-16)". Rows elsewhere say "violates ENC-A-N" where the text states no consequence. Where a definition spans several lines, the marker and the ID sit above its first line, and the ID cites the whole definition (see [../README.md](../README.md#how-far-an-id-extends)).
+`accept` means the described encoding satisfies the rule cited. `reject` means a stated requirement is violated. Appendix A states one consequence: ENC-A-16's "any violation makes the proposal invalid". It covers the envelope grammar (ENC-A-11–ENC-A-13) and the strict-decoding conditions (ENC-A-16–ENC-A-21), so those reject rows say "proposal invalid (ENC-A-16)". ENC-A-21a states the same consequence for its own bound. Rows elsewhere say "violates ENC-A-N" where the text states no consequence. Where a definition spans several lines, the marker and the ID sit above its first line, and the ID cites the whole definition (see [../README.md](../README.md#how-far-an-id-extends)).
 
 **Scope note.** Appendix A's grammar — `chainDomain`, `chain_id`, `extraData`, the `missBitmap` bit order, the `onBlockStart` calldata, the envelope and payload layouts, `AccountWitness`, `cutLeaf`, `valStateHash`, `appHash`, `cutHash`, `statement`, `configHash`, `FallbackKey`/`fallbackKeysHash`, the fallback keys' voting power, `SeatMember`, `voteSignBytes`, registration and the `recover` and staking-contract interfaces — sits inside four fenced blocks in appendix A. Under the `code-before` exception in [../README.md](../README.md), ENC-A-6–ENC-A-50 mark the definition lines (ENC-A-52–ENC-A-55 are a separate supplement); each marker is a new `// [ID]` line above an unchanged governed line. Lines in those blocks that carry no ID remain uncited. The form question (whether to restructure the blocks into prose or tables) is still [Q-A-1](../review/A.md#q-a-1).
 
@@ -257,6 +257,14 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 | 21.a accept | anchor witness address is the Inbox                                | matches                                        |
 | 21.b reject | anchor witness address is the L1 SignalService or another contract | violates ENC-A-21; proposal invalid (ENC-A-16) |
 | 21.f reject | anchor witness address is the L2 staking contract's address        | violates ENC-A-21; proposal invalid (ENC-A-16) |
+
+## ENC-A-21a
+
+| Vector       | Setup                                                                                 | Expected                                         |
+| ------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 21a.a accept | the anchor item, including its RLP list header, is exactly 262,144 bytes              | matches                                          |
+| 21a.b reject | the anchor item is 262,145 bytes                                                      | violates ENC-A-21a; proposal invalid (ENC-A-21a) |
+| 21a.c reject | `accountProof` holds 300,000 one-byte nodes, so the anchor item exceeds 262,144 bytes | violates ENC-A-21a; proposal invalid (ENC-A-21a) |
 
 ## ENC-A-23
 
