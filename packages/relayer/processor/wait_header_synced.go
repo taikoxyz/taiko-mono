@@ -13,6 +13,10 @@ import (
 
 // Recheck the destination each round so a pending claim can cross the Etna fork.
 func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*proof.Target, error) {
+	// A backend behind the newest head has no root for it yet, and the next head can stay ahead of
+	// that backend. Ask once more for the same timestamp before selecting another.
+	var held *proof.Target
+
 	for {
 		service, beaconRoots, err := p.destSignalService(ctx)
 
@@ -22,8 +26,15 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 		)
 
 		if err == nil && beaconRoots {
-			target, etna, err = p.etnaTarget(ctx, blockNum)
+			target, etna = held, held != nil
+
+			if target == nil {
+				target, etna, err = p.etnaTarget(ctx, blockNum)
+			}
 		}
+
+		recheck := held != nil
+		held = nil
 
 		if err == nil && !etna {
 			event, dbErr := p.eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(
@@ -43,6 +54,8 @@ func (p *Processor) waitHeaderSynced(ctx context.Context, blockNum uint64) (*pro
 			root, rootErr := p.stateRoot(ctx, service, target.BlockID)
 
 			switch {
+			case etna && !recheck && revertData(rootErr) == checkpointNotFound:
+				held, err = target, rootErr
 			case rootErr != nil:
 				err = rootErr
 			case etna && root != target.StateRoot:
