@@ -41,7 +41,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         for (uint256 i; i < rejected.length; ++i) {
             IEtnaInbox.Config memory cfg = _defaultConfig();
             cfg.unsettledLimit = rejected[i];
-            vm.expectRevert(IEtnaInbox.InvalidUnsettledLimit.selector);
+            vm.expectRevert(EtnaInbox.InvalidUnsettledLimit.selector);
             _newInboxImpl(cfg);
         }
     }
@@ -73,10 +73,10 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_constructor_RevertWhen_MaxAnchorAgeOutOfRange() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxAnchorAge = 1151;
-        vm.expectRevert(IEtnaInbox.InvalidMaxAnchorAge.selector);
+        vm.expectRevert(EtnaInbox.InvalidMaxAnchorAge.selector);
         _newInboxImpl(cfg);
         cfg.maxAnchorAge = _TWO_POW_48;
-        vm.expectRevert(IEtnaInbox.InvalidMaxAnchorAge.selector);
+        vm.expectRevert(EtnaInbox.InvalidMaxAnchorAge.selector);
         _newInboxImpl(cfg);
 
         cfg.maxAnchorAge = 1152;
@@ -88,7 +88,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_activate_rejectsMaxBatchBlocks0() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = 0;
-        vm.expectRevert(IEtnaInbox.InvalidMaxBatchBlocks.selector);
+        vm.expectRevert(EtnaInbox.InvalidMaxBatchBlocks.selector);
         _newInboxImpl(cfg);
 
         cfg.maxBatchBlocks = 1;
@@ -100,11 +100,11 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_activate_rejectsMaxBatchBlocksAboveCap() external {
         IEtnaInbox.Config memory cfg = _defaultConfig();
         cfg.maxBatchBlocks = MAX_BATCH_BLOCKS_CAP + 1;
-        vm.expectRevert(IEtnaInbox.InvalidMaxBatchBlocks.selector);
+        vm.expectRevert(EtnaInbox.InvalidMaxBatchBlocks.selector);
         _newInboxImpl(cfg);
 
         cfg.maxBatchBlocks = type(uint64).max;
-        vm.expectRevert(IEtnaInbox.InvalidMaxBatchBlocks.selector);
+        vm.expectRevert(EtnaInbox.InvalidMaxBatchBlocks.selector);
         _newInboxImpl(cfg);
 
         cfg.maxBatchBlocks = MAX_BATCH_BLOCKS_CAP;
@@ -241,7 +241,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
         EtnaInbox newImpl = _newInboxImpl(_defaultConfig());
         bytes memory call = abi.encodeCall(IEtnaInbox.configHash, ());
-        vm.expectRevert(IEtnaInbox.EtherNotAccepted.selector);
+        vm.expectRevert(EtnaInbox.EtherNotAccepted.selector);
         EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(newImpl), call);
         assertEq(EssentialContract(inboxProxy).impl(), address(inboxImpl), "implementation kept");
         assertEq(inboxProxy.balance, 0, "no ETH kept");
@@ -272,16 +272,16 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
     function test_activate_RevertWhen_GenesisHashOrStateRootZero() external {
         IEtnaInbox.InitParams memory params = _defaultInitParams();
         params.genesisBlockHash = 0;
-        _assertInitRejects(params, IEtnaInbox.InvalidGenesis.selector);
+        _assertInitRejects(params, EtnaInbox.InvalidGenesis.selector);
 
         params = _defaultInitParams();
         params.genesisStateRoot = 0;
-        _assertInitRejects(params, IEtnaInbox.InvalidGenesis.selector);
+        _assertInitRejects(params, EtnaInbox.InvalidGenesis.selector);
     }
 
     function test_activate_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
-        _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
+        _assertInitRejects(_defaultInitParams(), EtnaInbox.ValueOverflow.selector);
         assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
 
         vm.roll(_TWO_POW_48 - 1);
@@ -291,7 +291,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
 
     function test_activate_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
-        _assertInitRejects(_defaultInitParams(), IEtnaInbox.ValueOverflow.selector);
+        _assertInitRejects(_defaultInitParams(), EtnaInbox.ValueOverflow.selector);
         assertEq(_load(CONFIG_HASH_SLOT), 0, "no partial write");
 
         vm.warp(_TWO_POW_48 - 1);
@@ -325,7 +325,7 @@ contract EtnaInboxGenesisTest is EtnaInboxTestBase {
         bytes memory activateCall = abi.encodeCall(EtnaInbox.activate, (_defaultInitParams()));
         vm.deal(address(this), 2);
 
-        vm.expectRevert(IEtnaInbox.EtherNotAccepted.selector);
+        vm.expectRevert(EtnaInbox.EtherNotAccepted.selector);
         EssentialContract(inboxProxy).upgradeToAndCall{ value: 1 }(address(inboxImpl), activateCall);
 
         (bool ok,) = inboxProxy.call{ value: 1 }(activateCall);

@@ -260,7 +260,7 @@ contract EtnaInboxHandler is CommonBase {
                 Property.Generations,
                 valid
                     ? bytes("")
-                    : abi.encodeWithSelector(IEtnaInbox.RecoveryNonceMismatch.selector),
+                    : abi.encodeWithSelector(EtnaInbox.RecoveryNonceMismatch.selector),
                 reason,
                 "invalidateRecoveryNonce"
             );
@@ -482,29 +482,29 @@ contract EtnaInboxHandler is CommonBase {
             return true;
         } else if (defect == ALREADY_SETTLED) {
             input.lastHeight = c - _seed % (c + 1);
-            selector = IEtnaInbox.AlreadySettled.selector;
+            selector = EtnaInbox.AlreadySettled.selector;
         } else if (defect == OUT_OF_RANGE) {
             _breakRange(_attempt, _seed);
-            selector = IEtnaInbox.InvalidRange.selector;
+            selector = EtnaInbox.InvalidRange.selector;
         } else if (defect == TOO_LONG) {
             input.lastHeight = input.parentHeight + maxSpan + 1 + _seed % 3;
-            selector = IEtnaInbox.BatchTooLarge.selector;
+            selector = EtnaInbox.BatchTooLarge.selector;
         } else if (defect == MISSING_PARENT_LANDING) {
             if (!_breakParent(_attempt, _seed)) return false;
-            selector = IEtnaInbox.MissingParentLanding.selector;
+            selector = EtnaInbox.MissingParentLanding.selector;
         } else if (defect == LEAF_COUNT) {
             _breakLeafCount(_attempt, _seed);
-            selector = IEtnaInbox.LeafCountMismatch.selector;
+            selector = EtnaInbox.LeafCountMismatch.selector;
         } else if (defect == FRONTIER_LEAF) {
             if (c == input.parentHeight) return false;
             _breakLeaf(_attempt, c - input.parentHeight - 1, _seed);
-            selector = IEtnaInbox.FrontierLeafMismatch.selector;
+            selector = EtnaInbox.FrontierLeafMismatch.selector;
         } else if (defect == REFERENCE) {
             input.l1ReferenceBlockNumber = _breakReference(_seed);
-            selector = IEtnaInbox.ReferenceBlockUnavailable.selector;
+            selector = EtnaInbox.ReferenceBlockUnavailable.selector;
         } else if (defect == BLOB_COUNT) {
             _attempt.blobHashes = _blobHashes(_seed % 2 == 0 ? 0 : MAX_BLOBS + 1, _seed);
-            selector = IEtnaInbox.InvalidBlobCount.selector;
+            selector = EtnaInbox.InvalidBlobCount.selector;
         } else if (defect == INTERIOR_LEAF) {
             if (!_breakInteriorLeaf(_attempt, _seed)) return false;
             selector = MockLandProofVerifier.ProofRejected.selector;
@@ -725,13 +725,13 @@ contract EtnaInboxHandler is CommonBase {
             uint256 c = _attempt.expectedC;
             _attempt.expectedC =
                 _seed % 2 == 0 || c == 0 ? c + 1 + (_seed >> 1) % 3 : (_seed >> 1) % c;
-            selector = IEtnaInbox.CheckpointMismatch.selector;
+            selector = EtnaInbox.CheckpointMismatch.selector;
         } else if (defect == NONCE_MISMATCH) {
             _attempt.expectedNonce = ghostRecoveryNonce + 1;
-            selector = IEtnaInbox.RecoveryNonceMismatch.selector;
+            selector = EtnaInbox.RecoveryNonceMismatch.selector;
         } else {
             _attempt.validUntil = block.timestamp - 1;
-            selector = IEtnaInbox.AuthorizationExpired.selector;
+            selector = EtnaInbox.AuthorizationExpired.selector;
         }
         _attempt.expectedError = abi.encodeWithSelector(selector);
     }

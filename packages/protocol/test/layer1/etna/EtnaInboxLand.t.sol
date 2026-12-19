@@ -5,6 +5,7 @@ import { MockLandProofVerifier } from "./EtnaInboxTestBase.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
+import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -86,12 +87,12 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     }
 
     function test_land_revertsOnWrongLeafCount() external {
-        _expectLandRevert(_input(0, 3), new bytes32[](1), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 3), new bytes32[](3), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 1), new bytes32[](1), IEtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 3), new bytes32[](1), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 3), new bytes32[](3), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 1), new bytes32[](1), EtnaInbox.LeafCountMismatch.selector);
         _land(0, 2);
-        _expectLandRevert(_input(2, 7), _leaves(2, 6), IEtnaInbox.LeafCountMismatch.selector);
-        _expectLandRevert(_input(0, 7), _leaves(2, 7), IEtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(2, 7), _leaves(2, 6), EtnaInbox.LeafCountMismatch.selector);
+        _expectLandRevert(_input(0, 7), _leaves(2, 7), EtnaInbox.LeafCountMismatch.selector);
     }
 
     // ---------------------------------------------------------------
@@ -139,26 +140,26 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         bytes32[] memory none = new bytes32[](0);
         _land(0, 12);
 
-        _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.AlreadySettled.selector);
-        _expectLandRevert(_input(0, 6), none, IEtnaInbox.AlreadySettled.selector);
-        _expectLandRevert(_input(6, 12), none, IEtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(0, 12), _leaves(0, 12), EtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(0, 6), none, EtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(6, 12), none, EtnaInbox.AlreadySettled.selector);
         // A settled target is reported as such even from a parent above it.
-        _expectLandRevert(_input(18, 12), none, IEtnaInbox.AlreadySettled.selector);
+        _expectLandRevert(_input(18, 12), none, EtnaInbox.AlreadySettled.selector);
         _assertCheckpoint(12, bytes32(uint256(112)));
     }
 
     function test_land_RevertWhen_ParentOutsideGenerationStartAndCheckpoint() external {
         bytes32[] memory none = new bytes32[](0);
         _land(0, 6);
-        _expectLandRevert(_input(12, 18), none, IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(12, 18), none, EtnaInbox.InvalidRange.selector);
 
         _plantGeneration(1, 6);
         assertEq(_currentStartHeight(), 6, "start height");
-        _expectLandRevert(_input(0, 12), _leaves(0, 12), IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(0, 12), _leaves(0, 12), EtnaInbox.InvalidRange.selector);
 
         _land(6, 12);
         _assertLanding(12, _record(6, 1, 12));
-        _expectLandRevert(_input(0, 18), _leaves(0, 18), IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(0, 18), _leaves(0, 18), EtnaInbox.InvalidRange.selector);
     }
 
     /// @dev `h < 2^48` is checked before the batch size.
@@ -166,7 +167,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         bytes32[] memory none = new bytes32[](0);
         uint256 h = _TWO_POW_48;
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS_CAP);
-        _expectLandRevert(_input(0, h), none, IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(0, h), none, EtnaInbox.InvalidRange.selector);
 
         uint256 p = _TWO_POW_48 - 10;
         IEtnaInbox.Landing memory near = IEtnaInbox.Landing({
@@ -179,7 +180,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _storeInboxWord(LAST_CHECKPOINT_HEIGHT_SLOT, bytes32(p));
         _storeInboxWord(LAST_CHECKPOINT_HASH_SLOT, near.elHash);
 
-        _expectLandRevert(_input(p, h), _leaves(p, h), IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(p, h), _leaves(p, h), EtnaInbox.InvalidRange.selector);
         _assertCheckpoint(p, near.elHash);
 
         IEtnaInbox.LandInput memory input = _input(p, _TWO_POW_48 - 1);
@@ -203,13 +204,13 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
 
     function test_land_RevertWhen_BatchTooLarge() external {
         assertEq(MAX_BATCH_BLOCKS, 1000, "maxBatchBlocks");
-        _expectLandRevert(_input(0, 1001), _leaves(0, 1001), IEtnaInbox.BatchTooLarge.selector);
+        _expectLandRevert(_input(0, 1001), _leaves(0, 1001), EtnaInbox.BatchTooLarge.selector);
 
         _upgradeWithMaxBatchBlocks(1);
-        _expectLandRevert(_input(0, 2), _leaves(0, 2), IEtnaInbox.BatchTooLarge.selector);
+        _expectLandRevert(_input(0, 2), _leaves(0, 2), EtnaInbox.BatchTooLarge.selector);
         _land(0, 1);
         // The bound is on the proven range (p, h], not on the settled suffix (c, h].
-        _expectLandRevert(_input(0, 2), _leaves(0, 2), IEtnaInbox.BatchTooLarge.selector);
+        _expectLandRevert(_input(0, 2), _leaves(0, 2), EtnaInbox.BatchTooLarge.selector);
         _land(1, 2);
 
         _upgradeWithMaxBatchBlocks(MAX_BATCH_BLOCKS);
@@ -258,7 +259,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
     function test_land_RevertWhen_ParentLandingMissing() external {
         _land(0, 12);
         assertEq(_inbox().landings(6).elHash, 0, "no record at 6");
-        _expectLandRevert(_input(6, 18), _leaves(6, 18), IEtnaInbox.MissingParentLanding.selector);
+        _expectLandRevert(_input(6, 18), _leaves(6, 18), EtnaInbox.MissingParentLanding.selector);
     }
 
     // ---------------------------------------------------------------
@@ -275,11 +276,11 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         bytes32[] memory leaves = _leaves(0, 12);
 
         leaves[5] = _leafOf(6, el, wrong);
-        _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
         leaves[5] = _leafOf(6, wrong, comet);
-        _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
         leaves[5] = _leafOf(7, el, comet);
-        _expectLandRevert(input, leaves, IEtnaInbox.FrontierLeafMismatch.selector);
+        _expectLandRevert(input, leaves, EtnaInbox.FrontierLeafMismatch.selector);
 
         leaves[5] = _leaf(6);
         _expectLandRevert(input, leaves, MockLandProofVerifier.ProofRejected.selector);
@@ -306,7 +307,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         _land(0, 12);
         leaves = _leaves(0, 18);
         leaves[11] = garbage;
-        _expectLandRevert(_input(0, 18), leaves, IEtnaInbox.FrontierLeafMismatch.selector);
+        _expectLandRevert(_input(0, 18), leaves, EtnaInbox.FrontierLeafMismatch.selector);
     }
 
     // ---------------------------------------------------------------
@@ -335,20 +336,14 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         vm.roll(L1_HEAD);
         _setReference(L1_HEAD - 8192, keccak256("too old"));
         _plantHistory(L1_HEAD - 8192, keccak256("too old"));
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     function test_land_RevertWhen_ReferenceNotInThePast() external {
         _setReference(block.number, keccak256("current"));
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
         _setReference(block.number + 1, keccak256("future"));
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     /// @dev The low 64 bits name a recent block; the full word must still be rejected.
@@ -356,42 +351,34 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         uint256 recent = block.number - 1;
         vm.setBlockhash(recent, keccak256("recent"));
         _setReference((uint256(1) << 64) + recent, keccak256("recent"));
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     function test_land_RevertWhen_BlockhashIsZero() external {
         _setReference(block.number - 2, 0);
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     function test_land_RevertWhen_HistoryHashIsZero() external {
         vm.roll(L1_HEAD);
         _setReference(L1_HEAD - 300, 0);
         _plantHistory(L1_HEAD - 300, 0);
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     function test_land_RevertWhen_HistoryContractMissing() external {
         assertEq(HISTORY_STORAGE.code.length, 0, "no history contract");
         vm.roll(L1_HEAD);
         _setReference(L1_HEAD - 300, keccak256("unavailable"));
-        _expectLandRevert(
-            _input(0, 6), _leaves(0, 6), IEtnaInbox.ReferenceBlockUnavailable.selector
-        );
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.ReferenceBlockUnavailable.selector);
     }
 
     function test_land_RevertWhen_BlobCountOutsideOneToSix() external {
         bytes32[] memory leaves = _leaves(0, 6);
         _setBlobCount(0);
-        _expectLandRevert(_input(0, 6), leaves, IEtnaInbox.InvalidBlobCount.selector);
+        _expectLandRevert(_input(0, 6), leaves, EtnaInbox.InvalidBlobCount.selector);
         _setBlobCount(7);
-        _expectLandRevert(_input(0, 6), leaves, IEtnaInbox.InvalidBlobCount.selector);
+        _expectLandRevert(_input(0, 6), leaves, EtnaInbox.InvalidBlobCount.selector);
 
         _setBlobCount(1);
         _land(0, 6);
@@ -445,7 +432,7 @@ contract EtnaInboxLandTest is EtnaLandTestBase {
         assertEq(_inbox().configHash(), 0, "not initialized");
 
         vm.blobhashes(blobHashes);
-        vm.expectRevert(IEtnaInbox.MissingParentLanding.selector);
+        vm.expectRevert(EtnaInbox.MissingParentLanding.selector);
         vm.prank(Bob);
         _inbox().land(_input(0, 6), new bytes32[](0), PROOF);
 

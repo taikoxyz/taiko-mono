@@ -121,7 +121,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
     }
 
     function test_recover_RevertWhen_LandingMovedCheckpoint() external {
-        bytes4 mismatch = IEtnaInbox.CheckpointMismatch.selector;
+        bytes4 mismatch = EtnaInbox.CheckpointMismatch.selector;
         _land(0, 6);
 
         _expectRecoverRevert(0, mismatch);
@@ -156,14 +156,14 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryGeneration(), last, "generation 2^48 - 1");
         _assertDefaultGeneration(last, 0, _LEAN_R, _LEAN_R_TIMESTAMP);
 
-        bytes4 overflow = IEtnaInbox.ValueOverflow.selector;
+        bytes4 overflow = EtnaInbox.ValueOverflow.selector;
         _expectRecoverRevert(0, overflow);
         _assertGeneration(_TWO_POW_48, 0, 0, 0, 0, 0);
     }
 
     function test_recover_RevertWhen_TimestampOverflows48Bits() external {
         vm.warp(_TWO_POW_48);
-        _expectRecoverRevert(0, IEtnaInbox.ValueOverflow.selector);
+        _expectRecoverRevert(0, EtnaInbox.ValueOverflow.selector);
 
         vm.warp(_TWO_POW_48 - 1);
         _recover(0);
@@ -172,7 +172,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
     function test_recover_RevertWhen_L1BlockOverflows48Bits() external {
         vm.roll(_TWO_POW_48);
-        _expectRecoverRevert(0, IEtnaInbox.ValueOverflow.selector);
+        _expectRecoverRevert(0, EtnaInbox.ValueOverflow.selector);
 
         vm.roll(_TWO_POW_48 - 1);
         _recover(0);
@@ -183,7 +183,7 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
         _deployFreshInbox(false);
         assertEq(_inbox().configHash(), 0, "not initialized");
 
-        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
+        vm.expectRevert(EtnaInbox.StartNotWritten.selector);
         _inbox().recover(0, uint256(_inboxWord(RECOVERY_NONCE_SLOT)), type(uint256).max, 0);
 
         for (uint256 slot = 251; slot < 301; ++slot) {
@@ -274,9 +274,9 @@ contract EtnaInboxRecoverTest is EtnaLandTestBase {
 
         bytes32[] memory discarded = _leaves(12, 24);
         discarded[5] = _leafOf(18, bytes32(uint256(118)), bytes32(uint256(218)));
-        _expectLandRevert(input, discarded, IEtnaInbox.FrontierLeafMismatch.selector);
-        _expectLandRevert(_input(6, 24), _leaves(6, 24), IEtnaInbox.InvalidRange.selector);
-        _expectLandRevert(_input(0, 24), _leaves(0, 24), IEtnaInbox.InvalidRange.selector);
+        _expectLandRevert(input, discarded, EtnaInbox.FrontierLeafMismatch.selector);
+        _expectLandRevert(_input(6, 24), _leaves(6, 24), EtnaInbox.InvalidRange.selector);
+        _expectLandRevert(_input(0, 24), _leaves(0, 24), EtnaInbox.InvalidRange.selector);
 
         landVerifier.setExpectedStatementHash(_statement(input, parent, _cutHash(leaves)));
         _land(input, leaves);

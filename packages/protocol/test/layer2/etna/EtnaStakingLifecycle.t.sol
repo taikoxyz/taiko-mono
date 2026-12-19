@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { stdError } from "forge-std/src/StdError.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
@@ -55,23 +56,23 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         _fund(Bob, 1);
         _fund(Carol, 1);
 
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Carol);
         staking.topUp(live, 1);
 
-        vm.expectRevert(IEtnaStaking.ZeroAmount.selector);
+        vm.expectRevert(EtnaStaking.ZeroAmount.selector);
         vm.prank(Bob);
         staking.topUp(live, 0);
 
         _requestExit(leaving);
-        vm.expectRevert(IEtnaStaking.ExitAlreadySet.selector);
+        vm.expectRevert(EtnaStaking.ExitAlreadySet.selector);
         vm.prank(Bob);
         staking.topUp(leaving, 1);
 
         vm.roll(block.number + WITHDRAWAL_DELAY);
         vm.prank(Bob);
         staking.withdraw(leaving, Bob);
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Bob);
         staking.topUp(leaving, 1);
 
@@ -93,7 +94,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         _assertSeatOfBond(first, false, 0, "seat released");
 
         vm.roll(2 ** 48 - 1);
-        vm.expectRevert(IEtnaStaking.InvalidExitHeight.selector);
+        vm.expectRevert(EtnaStaking.InvalidExitHeight.selector);
         vm.prank(Carol);
         staking.requestExit(second);
         assertEq(staking.bondAt(second).exitHeight, NO_EXIT, "no exit set");
@@ -129,14 +130,14 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
             _assertBondInSeat(seat, true, seat, "other seats unchanged");
         }
 
-        vm.expectRevert(IEtnaStaking.ExitAlreadySet.selector);
+        vm.expectRevert(EtnaStaking.ExitAlreadySet.selector);
         vm.prank(Carol);
         staking.requestExit(bondId);
 
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Bob);
         staking.requestExit(bondId);
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Carol);
         staking.requestExit(0);
     }
@@ -171,7 +172,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         assertFalse(_forfeited(bondId), "forfeiture flag kept");
         assertEq(_bondCount(), 1, "id stays issued");
 
-        vm.expectRevert(IEtnaStaking.UnknownBond.selector);
+        vm.expectRevert(EtnaStaking.UnknownBond.selector);
         vm.prank(Bob);
         staking.withdraw(bondId, Bob);
     }
@@ -182,7 +183,7 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         _requestExit(bondId);
         vm.roll(block.number + WITHDRAWAL_DELAY);
 
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
 

@@ -354,30 +354,4 @@ interface IEtnaStaking {
     /// @notice Returns the address that manages the consensus-key allowlist.
     /// @return The registrar; zero if every key may take a seat.
     function registrar() external view returns (address);
-
-    // ---------------------------------------------------------------
-    // Errors
-    // ---------------------------------------------------------------
-
-    error InvalidConfig();
-    error StakeTooLow();
-    error KeyAlreadyUsed();
-    error KeyNotAllowed();
-    error NoEmptySeat();
-    error UnknownBond();
-    error NotBondOwner();
-    error ExitAlreadySet();
-    error ExitNotSet();
-    error InvalidExitHeight();
-    error WithdrawalNotReady();
-    error ZeroAmount();
-    error InvalidVote();
-    error NotDoubleSign();
-    error FutureGeneration();
-    error NothingToSlash();
-    error NothingToForfeit();
-    error AlreadyForfeited();
-    error AuthorizationExpired();
-    error NotSystemCaller();
-    error NotRegistrar();
 }

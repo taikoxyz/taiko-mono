@@ -293,44 +293,4 @@ interface IEtnaInbox {
     /// @notice Returns `U`, the maximum number of unsettled L2 blocks.
     /// @return The limit, in [1, 262,144].
     function unsettledLimit() external view returns (uint64);
-
-    // ---------------------------------------------------------------
-    // Errors
-    // ---------------------------------------------------------------
-
-    error NotInitialized();
-    error StartNotWritten();
-    error StartAlreadyWritten();
-    error BeforeEtnaForkTime();
-    error InvalidStart();
-    error InvalidSwitchConfig();
-    error InvalidUnsettledLimit();
-    error ProposalsNotClosed();
-    error UnzenNotFinalized();
-    error NotGenesisSetter();
-    error UnzenTipHashZero();
-    error ForwardingClosed();
-    error InvalidRules();
-    error InvalidScheduleTime();
-    error RulesLocked();
-    error StopLocked();
-    error InvalidStop();
-    error RecoveryNonceMismatch();
-    error AuthorizationExpired();
-    error InvalidMaxBatchBlocks();
-    error InvalidGenesis();
-    error InvalidMaxAnchorAge();
-    error ValueOverflow();
-    error AlreadySettled();
-    error InvalidRange();
-    error BatchTooLarge();
-    error MissingParentLanding();
-    error LeafCountMismatch();
-    error FrontierLeafMismatch();
-    error ReferenceBlockUnavailable();
-    error InvalidBlobCount();
-    error GenerationMismatch();
-    error CheckpointMismatch();
-    error EtherNotAccepted();
-    error InvalidFallbackKeys();
 }

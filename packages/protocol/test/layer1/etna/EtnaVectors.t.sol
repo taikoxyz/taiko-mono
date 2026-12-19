@@ -404,10 +404,10 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             lists[i] = _vectorKeys(j, string.concat(p, "keys"));
             bytes32 reason = keccak256(bytes(_string(j, p, "reason")));
             if (reason == keccak256("count")) {
-                errors[i] = IEtnaInbox.InvalidFallbackKeys.selector;
+                errors[i] = EtnaInbox.InvalidFallbackKeys.selector;
                 ++counts[0];
             } else if (reason == keccak256("order")) {
-                errors[i] = IEtnaInbox.InvalidFallbackKeys.selector;
+                errors[i] = EtnaInbox.InvalidFallbackKeys.selector;
                 ++counts[1];
             } else if (reason == keccak256("key")) {
                 errors[i] = LibEtnaKeys.InvalidPublicKey.selector;

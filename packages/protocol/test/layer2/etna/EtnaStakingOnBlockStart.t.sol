@@ -36,7 +36,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
     function test_onBlockStart_RevertWhen_NotSystemCaller() external {
         address[3] memory callers = [Alice, STAKING_OWNER, address(staking)];
         for (uint256 i; i < callers.length; ++i) {
-            vm.expectRevert(IEtnaStaking.NotSystemCaller.selector);
+            vm.expectRevert(EtnaStaking.NotSystemCaller.selector);
             vm.prank(callers[i]);
             staking.onBlockStart(1, 0);
         }

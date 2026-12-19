@@ -149,10 +149,10 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         bool seats = !bond.holdsSeat && bond.effStake + amount >= minStake;
         bytes4 expected = _expectOwned(bond);
         if (expected == 0 && bond.exitHeight != NO_EXIT) {
-            expected = IEtnaStaking.ExitAlreadySet.selector;
+            expected = EtnaStaking.ExitAlreadySet.selector;
         }
         if (expected == 0 && seats && full) {
-            expected = IEtnaStaking.NoEmptySeat.selector;
+            expected = EtnaStaking.NoEmptySeat.selector;
         }
         _fund(owner, amount);
 
@@ -179,7 +179,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
         bytes4 expected = _expectOwned(bond);
         if (expected == 0 && bond.exitHeight != NO_EXIT) {
-            expected = IEtnaStaking.ExitAlreadySet.selector;
+            expected = EtnaStaking.ExitAlreadySet.selector;
         }
 
         vm.prank(_ownerOfBond[bondId]);
@@ -202,9 +202,9 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         uint256 bondId = _bondSeed % _keyOfBond.length;
         address to = _others[_toSeed % _others.length];
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = bond.owner == address(0) ? IEtnaStaking.UnknownBond.selector : bytes4(0);
+        bytes4 expected = bond.owner == address(0) ? EtnaStaking.UnknownBond.selector : bytes4(0);
         if (expected == 0 && bond.exitHeight == NO_EXIT) {
-            expected = IEtnaStaking.ExitNotSet.selector;
+            expected = EtnaStaking.ExitNotSet.selector;
         }
         address caller = bond.effStake != 0 ? _ownerOfBond[bondId] : _others[_toSeed % 2];
         uint256 toBefore = token.balanceOf(to);
@@ -236,7 +236,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) =
             _doubleSign(_keyOfBond[bondId], _voteSeed, generation);
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected = bond.effStake == 0 ? IEtnaStaking.NothingToSlash.selector : bytes4(0);
+        bytes4 expected = bond.effStake == 0 ? EtnaStaking.NothingToSlash.selector : bytes4(0);
         uint256 bounty = Math.mulDiv(bond.effStake, slashBountyBps, BPS);
         uint256 reporterBefore = token.balanceOf(reporter);
         uint256 sinkBefore = token.balanceOf(slashSink);
@@ -269,10 +269,9 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         if (_keyOfBond.length == 0) return;
         uint256 bondId = _bondSeed % _keyOfBond.length;
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
-        bytes4 expected =
-            ghostForfeited[bondId] ? IEtnaStaking.AlreadyForfeited.selector : bytes4(0);
+        bytes4 expected = ghostForfeited[bondId] ? EtnaStaking.AlreadyForfeited.selector : bytes4(0);
         if (expected == 0 && bond.effStake == 0) {
-            expected = IEtnaStaking.NothingToForfeit.selector;
+            expected = EtnaStaking.NothingToForfeit.selector;
         }
         uint256 penalty = Math.mulDiv(bond.effStake, forfeitBps, BPS, Math.Rounding.Up);
         uint256 sinkBefore = token.balanceOf(slashSink);
@@ -403,8 +402,8 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
         (bool full, uint8 seat) = _lowestEmptySeat();
         bytes4 expected = _bondOfKey[pk] != 0
-            ? IEtnaStaking.KeyAlreadyUsed.selector
-            : full ? IEtnaStaking.NoEmptySeat.selector : bytes4(0);
+            ? EtnaStaking.KeyAlreadyUsed.selector
+            : full ? EtnaStaking.NoEmptySeat.selector : bytes4(0);
         uint256 bondId = _keyOfBond.length;
 
         vm.prank(owner);
@@ -452,7 +451,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
     /// @dev The owner's call on a withdrawn bond, which has no owner, fails the owner check.
     function _expectOwned(IEtnaStaking.Bond memory _bond) internal pure returns (bytes4) {
-        return _bond.owner == address(0) ? IEtnaStaking.NotBondOwner.selector : bytes4(0);
+        return _bond.owner == address(0) ? EtnaStaking.NotBondOwner.selector : bytes4(0);
     }
 
     function _doubleSign(

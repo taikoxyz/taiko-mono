@@ -441,10 +441,10 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     // ---------------------------------------------------------------
 
     /// @dev Returns the staking storage at T.
-    /// @return $ The staking storage.
-    function _stakingStorage() private pure returns (StakingStorage storage $) {
+    /// @return $_ The staking storage.
+    function _stakingStorage() private pure returns (StakingStorage storage $_) {
         assembly {
-            $.slot := _STORAGE_SLOT
+            $_.slot := _STORAGE_SLOT
         }
     }
 
@@ -716,4 +716,29 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     function _lookup(uint256 _bondIdPlusOne) private pure returns (bool found_, uint256 bondId_) {
         if (_bondIdPlusOne != 0) return (true, _bondIdPlusOne - 1);
     }
+
+    // ---------------------------------------------------------------
+    // Errors
+    // ---------------------------------------------------------------
+
+    error InvalidConfig();
+    error StakeTooLow();
+    error KeyAlreadyUsed();
+    error KeyNotAllowed();
+    error NoEmptySeat();
+    error UnknownBond();
+    error NotBondOwner();
+    error ExitAlreadySet();
+    error ExitNotSet();
+    error InvalidExitHeight();
+    error WithdrawalNotReady();
+    error ZeroAmount();
+    error NotDoubleSign();
+    error FutureGeneration();
+    error NothingToSlash();
+    error NothingToForfeit();
+    error AlreadyForfeited();
+    error AuthorizationExpired();
+    error NotSystemCaller();
+    error NotRegistrar();
 }

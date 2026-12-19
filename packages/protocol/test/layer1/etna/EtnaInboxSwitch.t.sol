@@ -32,8 +32,8 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         signalService.getCheckpoint(0);
 
-        _expectLandRevert(_input(0, 6), _leaves(0, 6), IEtnaInbox.MissingParentLanding.selector);
-        vm.expectRevert(IEtnaInbox.StartNotWritten.selector);
+        _expectLandRevert(_input(0, 6), _leaves(0, 6), EtnaInbox.MissingParentLanding.selector);
+        vm.expectRevert(EtnaInbox.StartNotWritten.selector);
         _inbox().recover(0, 0, type(uint256).max, 0);
 
         _inbox().invalidateRecoveryNonce(0);
@@ -45,37 +45,37 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         IEtnaInbox.InitParams memory params = _switchInitParams();
         params.genesisBlockHash = _startHash();
-        vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
+        vm.expectRevert(EtnaInbox.InvalidGenesis.selector);
         _upgradeAndActivate(inboxImpl, params);
         params = _switchInitParams();
         params.genesisStateRoot = _startStateRoot();
-        vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
+        vm.expectRevert(EtnaInbox.InvalidGenesis.selector);
         _upgradeAndActivate(inboxImpl, params);
 
         _deployFreshInbox(_defaultConfig(), _switchInitParams(), false);
-        vm.expectRevert(IEtnaInbox.InvalidGenesis.selector);
+        vm.expectRevert(EtnaInbox.InvalidGenesis.selector);
         _upgradeAndActivate(inboxImpl, _switchInitParams());
     }
 
     function test_constructor_RevertWhen_SwitchConfigIsMixed() external {
         IEtnaInbox.Config memory config = _switchConfig();
         config.etnaForkTime = 0;
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
+        vm.expectRevert(EtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
         config = _switchConfig();
         config.unzenInbox = address(0);
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
+        vm.expectRevert(EtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
         config = _switchConfig();
         config.genesisSetter = address(0);
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
+        vm.expectRevert(EtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
         config = _defaultConfig();
         config.genesisSetter = GENESIS_SETTER;
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
+        vm.expectRevert(EtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
 
         assertEq(new EtnaInbox(_switchConfig()).genesisSetter(), GENESIS_SETTER, "switching");
@@ -83,7 +83,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         config = _switchConfig();
         config.unzenInbox = address(0xC0DE);
-        vm.expectRevert(IEtnaInbox.InvalidSwitchConfig.selector);
+        vm.expectRevert(EtnaInbox.InvalidSwitchConfig.selector);
         new EtnaInbox(config);
     }
 
@@ -127,11 +127,11 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     function test_setEtnaGenesis_RevertWhen_CallerIsNotTheGenesisSetter() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
-        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
-        _expectSetEtnaGenesisRevertFrom(address(this), S, IEtnaInbox.NotGenesisSetter.selector);
-        _expectSetEtnaGenesisRevertFrom(address(unzen), S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, EtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(this), S, EtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(unzen), S, EtnaInbox.NotGenesisSetter.selector);
         vm.warp(FORK_TIME - 1);
-        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, EtnaInbox.NotGenesisSetter.selector);
 
         vm.warp(FORK_TIME);
         vm.prank(GENESIS_SETTER);
@@ -139,7 +139,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S, _startHash());
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
-        _expectSetEtnaGenesisRevertFrom(Carol, S, IEtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(Carol, S, EtnaInbox.NotGenesisSetter.selector);
     }
 
     /// @dev Slot 255 is read at the start write, not at `init`.
@@ -186,7 +186,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
     function test_setEtnaGenesis_RevertWhen_BeforeTheForkTime() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME - 1);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.BeforeEtnaForkTime.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.BeforeEtnaForkTime.selector);
     }
 
     function test_setEtnaGenesis_RevertWhen_ProposalsAreNotClosed() external {
@@ -198,10 +198,10 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         unzen.setProposeCutoffReverts(false);
 
         unzen.setProposeCutoff(0);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.ProposalsNotClosed.selector);
 
         unzen.setProposeCutoff(FORK_TIME + 1);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.ProposalsNotClosed.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.ProposalsNotClosed.selector);
     }
 
     function test_setEtnaGenesis_CutoffReachedExactly() external {
@@ -215,22 +215,22 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
     function test_setEtnaGenesis_RevertWhen_RepeatedUninitializedOrNewNetwork() external {
         _writeStart();
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.StartAlreadyWritten.selector);
 
         _deployFreshInbox(_switchConfig(), _switchInitParams(), false);
         vm.warp(FORK_TIME);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotInitialized.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.NotInitialized.selector);
 
         // A new network has no genesis setter; even the zero address finds the latch closed.
         _deployFreshInbox(true);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.NotGenesisSetter.selector);
-        _expectSetEtnaGenesisRevertFrom(address(0), S, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.NotGenesisSetter.selector);
+        _expectSetEtnaGenesisRevertFrom(address(0), S, EtnaInbox.StartAlreadyWritten.selector);
     }
 
     function test_setEtnaGenesis_HeightBoundaries() external {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
-        _expectSetEtnaGenesisRevert(0, IEtnaInbox.InvalidStart.selector);
+        _expectSetEtnaGenesisRevert(0, EtnaInbox.InvalidStart.selector);
 
         (bool ok,) = inboxProxy.call(abi.encodeWithSignature("setEtnaGenesis(uint48)", _TWO_POW_48));
         assertFalse(ok, "2^48 does not decode");
@@ -248,7 +248,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _finalizeUnzen();
         vm.warp(FORK_TIME);
         unzen.setCoreState(9, 7, _startHash());
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.UnzenNotFinalized.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.UnzenNotFinalized.selector);
 
         bytes32 tip = bytes32(uint256(0x7e));
         unzen.setCoreState(9, 8, tip);
@@ -273,8 +273,8 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _assertStart(S - 1, _startHash());
         _assertSignalCheckpoint(S - 1, earlierRoot);
 
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.StartAlreadyWritten.selector);
-        _expectSetEtnaGenesisRevert(S - 1, IEtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.StartAlreadyWritten.selector);
+        _expectSetEtnaGenesisRevert(S - 1, EtnaInbox.StartAlreadyWritten.selector);
     }
 
     function test_setEtnaGenesis_RevertWhen_TheCheckpointOrTheFinalizedHashIsMissing() external {
@@ -283,7 +283,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
         _expectSetEtnaGenesisRevert(S + 1, SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         unzen.setCoreState(8, 7, 0);
-        _expectSetEtnaGenesisRevert(S, IEtnaInbox.UnzenTipHashZero.selector);
+        _expectSetEtnaGenesisRevert(S, EtnaInbox.UnzenTipHashZero.selector);
     }
 
     // ---------------------------------------------------------------
@@ -302,7 +302,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
         _writeStart();
         uint256[3] memory heights = [S - 1, S, S + 1];
         for (uint256 i; i < heights.length; ++i) {
-            vm.expectRevert(IEtnaInbox.ForwardingClosed.selector);
+            vm.expectRevert(EtnaInbox.ForwardingClosed.selector);
             _forwardUnzenCheckpoint(heights[i], bytes32(uint256(1)), bytes32(uint256(2)));
         }
         _assertSignalCheckpoint(S, _startStateRoot());
@@ -421,7 +421,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
     /// @dev Checks the earliest rules time, then reverts the schedule, which could not be changed.
     function _assertRulesLead(uint256 _earliest) private {
-        vm.expectRevert(IEtnaInbox.InvalidScheduleTime.selector);
+        vm.expectRevert(EtnaInbox.InvalidScheduleTime.selector);
         _inbox().scheduleRules(0, 1, uint48(_earliest - 1));
         uint256 snapshot = vm.snapshotState();
         _inbox().scheduleRules(0, 1, uint48(_earliest));
@@ -433,7 +433,7 @@ contract EtnaInboxSwitchTest is EtnaInboxSwitchTestBase {
 
     /// @dev Checks the earliest stop time, then reverts the stop, which could not be cancelled.
     function _assertStopLead(uint256 _earliest) private {
-        vm.expectRevert(IEtnaInbox.InvalidStop.selector);
+        vm.expectRevert(EtnaInbox.InvalidStop.selector);
         _inbox().scheduleStop(0, uint48(_earliest - 1));
         uint256 snapshot = vm.snapshotState();
         _inbox().scheduleStop(0, uint48(_earliest));

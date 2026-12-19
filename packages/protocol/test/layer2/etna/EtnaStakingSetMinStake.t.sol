@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
@@ -100,7 +101,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         _fund(Alice, 1e27);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K4);
         bytes memory pop = EtnaVoteKeys.popSig(_K4, staking, Alice);
-        vm.expectRevert(IEtnaStaking.StakeTooLow.selector);
+        vm.expectRevert(EtnaStaking.StakeTooLow.selector);
         vm.prank(Alice);
         staking.register(publicKey, 1e27, pop);
         assertEq(_bondCount(), 3, "no bond issued");
@@ -146,7 +147,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         _setMinStake(_M);
 
         _fund(Bob, 1);
-        vm.expectRevert(IEtnaStaking.NoEmptySeat.selector);
+        vm.expectRevert(EtnaStaking.NoEmptySeat.selector);
         vm.prank(Bob);
         staking.topUp(0, 1);
         assertEq(staking.bondAt(0).effStake, _M, "effStake unchanged");
@@ -158,9 +159,9 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
     // ---------------------------------------------------------------
 
     function test_setMinStake_RevertWhen_BelowVpUnit() external {
-        vm.expectRevert(IEtnaStaking.InvalidConfig.selector);
+        vm.expectRevert(EtnaStaking.InvalidConfig.selector);
         _setMinStake(VP_UNIT - 1);
-        vm.expectRevert(IEtnaStaking.InvalidConfig.selector);
+        vm.expectRevert(EtnaStaking.InvalidConfig.selector);
         _setMinStake(0);
         assertEq(staking.minStake(), _M, "unchanged");
 
@@ -191,7 +192,7 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         _fund(Bob, 2 * _M);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
         bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
-        vm.expectRevert(IEtnaStaking.StakeTooLow.selector);
+        vm.expectRevert(EtnaStaking.StakeTooLow.selector);
         vm.prank(Bob);
         staking.register(publicKey, 2 * _M - 1, pop);
         vm.prank(Bob);

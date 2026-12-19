@@ -5,6 +5,7 @@ import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
@@ -207,7 +208,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).exitHeight, 50, "exit set by the slash");
 
         vm.roll(50 + WITHDRAWAL_DELAY - 1);
-        vm.expectRevert(IEtnaStaking.WithdrawalNotReady.selector);
+        vm.expectRevert(EtnaStaking.WithdrawalNotReady.selector);
         vm.prank(Carol);
         staking.withdraw(0, address(0));
 
@@ -273,7 +274,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
 
     /// @dev CometBFT re-signs a vote with a later timestamp, so that is no double sign.
     function test_slashDoubleSign_RevertWhen_SameBlockId() external {
-        bytes4 notDoubleSign = IEtnaStaking.NotDoubleSign.selector;
+        bytes4 notDoubleSign = EtnaStaking.NotDoubleSign.selector;
         IEtnaStaking.Vote memory a = _signed(_CK_A, _vote(_BLOCK_A));
         IEtnaStaking.Vote memory late = _vote(_BLOCK_A);
         late.timestampSeconds += 1;
@@ -292,7 +293,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
 
     /// @dev The pair check precedes the generation and signature checks.
     function test_slashDoubleSign_RevertWhen_DifferentRoundTypeOrHeight() external {
-        bytes4 notDoubleSign = IEtnaStaking.NotDoubleSign.selector;
+        bytes4 notDoubleSign = EtnaStaking.NotDoubleSign.selector;
         _blockStart(1, 0);
         IEtnaStaking.Vote memory a = _signed(_CK_A, _vote(_BLOCK_A));
 
@@ -333,7 +334,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
 
     /// @dev The generation check precedes the signature checks.
     function test_slash_RevertWhen_GenerationAboveLastStored() external {
-        bytes4 futureGeneration = IEtnaStaking.FutureGeneration.selector;
+        bytes4 futureGeneration = EtnaStaking.FutureGeneration.selector;
         assertEq(_lastGeneration(), 0, "no call yet");
         _assertSlashReverts(
             1,
@@ -434,7 +435,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         _assertBondForKey(EtnaTestKeys.ckAddr(_CK_A), true, 0, "bond 0's key still names bond 0");
 
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
-        _assertSlashReverts(0, a, b, IEtnaStaking.NothingToSlash.selector, "bond 0 withdrawn");
+        _assertSlashReverts(0, a, b, EtnaStaking.NothingToSlash.selector, "bond 0 withdrawn");
         assertEq(staking.bondAt(1).effStake, MIN_STAKE, "bond 1 untouched");
     }
 
@@ -482,7 +483,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
     }
 
     function test_slash_RevertWhen_NothingLeftOrWithdrawn() external {
-        bytes4 nothingToSlash = IEtnaStaking.NothingToSlash.selector;
+        bytes4 nothingToSlash = EtnaStaking.NothingToSlash.selector;
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_CK_A);
         _slash(0, a, b);
 
@@ -558,11 +559,11 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
                     0,
                     a,
                     b,
-                    IEtnaStaking.InvalidVote.selector,
+                    LibCometVote.InvalidVote.selector,
                     string.concat(label, ", second vote")
                 );
                 _assertSlashReverts(
-                    0, b, a, IEtnaStaking.InvalidVote.selector, string.concat(label, ", first vote")
+                    0, b, a, LibCometVote.InvalidVote.selector, string.concat(label, ", first vote")
                 );
             }
         }
@@ -820,7 +821,7 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
             assertEq(staking.bondAt(0).effStake, 0, _label);
             vm.revertToState(snapshot);
         } else {
-            bytes4 invalidVote = IEtnaStaking.InvalidVote.selector;
+            bytes4 invalidVote = LibCometVote.InvalidVote.selector;
             (IEtnaStaking.Vote memory inRangeA, IEtnaStaking.Vote memory inRangeB) =
                 _conflict(_CK_A);
             _assertSlashReverts(0, a, inRangeB, invalidVote, string.concat(_label, ", first vote"));
@@ -884,8 +885,8 @@ contract EtnaStakingSlashTest is EtnaStakingTestBase {
         if (
             r == keccak256("same_block_id") || r == keccak256("different_round")
                 || r == keccak256("different_type") || r == keccak256("different_height")
-        ) return IEtnaStaking.NotDoubleSign.selector;
-        if (r == keccak256("future_generation")) return IEtnaStaking.FutureGeneration.selector;
+        ) return EtnaStaking.NotDoubleSign.selector;
+        if (r == keccak256("future_generation")) return EtnaStaking.FutureGeneration.selector;
         if (r == keccak256("other_deployment") || r == keccak256("different_generation")) {
             return LibEtnaKeys.InvalidSignature.selector;
         }

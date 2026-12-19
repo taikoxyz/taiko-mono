@@ -6,6 +6,7 @@ import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { ReentrantERC20 } from "./ReentrantERC20.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
@@ -55,7 +56,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
     /// @dev `validUntil` is in L2 seconds.
     function test_forfeit_ValidUntilIsInclusive() external {
         vm.warp(1000);
-        vm.expectRevert(IEtnaStaking.AuthorizationExpired.selector);
+        vm.expectRevert(EtnaStaking.AuthorizationExpired.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp - 1);
         assertFalse(_forfeited(0), "expired: not forfeited");
@@ -146,7 +147,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(staking.bondAt(0).exitHeight, 110, "earlier exit kept");
 
         vm.roll(110 + WITHDRAWAL_DELAY - 1);
-        vm.expectRevert(IEtnaStaking.WithdrawalNotReady.selector);
+        vm.expectRevert(EtnaStaking.WithdrawalNotReady.selector);
         vm.prank(Alice);
         staking.withdraw(0, Carol);
 
@@ -170,7 +171,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
     function test_forfeit_RemainderStillNeedsTheOwnerToWithdraw() external {
         _forfeit(0);
         vm.roll(110 + WITHDRAWAL_DELAY);
-        vm.expectRevert(IEtnaStaking.NotBondOwner.selector);
+        vm.expectRevert(EtnaStaking.NotBondOwner.selector);
         vm.prank(Bob);
         staking.withdraw(0, Bob);
         vm.prank(Alice);
@@ -203,7 +204,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         uint256 snapshot = vm.snapshotState();
         vm.prank(Alice);
         staking.withdraw(0, Carol);
-        vm.expectRevert(IEtnaStaking.NothingToForfeit.selector);
+        vm.expectRevert(EtnaStaking.NothingToForfeit.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp);
         assertFalse(_forfeited(0), "withdrawn first: no flag");
@@ -226,9 +227,9 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         uint256 expired = block.timestamp - 1;
 
         _forfeit(0);
-        _assertForfeitReverts(0, block.timestamp, IEtnaStaking.AlreadyForfeited.selector, "again");
-        _assertForfeitReverts(0, expired, IEtnaStaking.AlreadyForfeited.selector, "again, expired");
-        vm.expectRevert(IEtnaStaking.AlreadyForfeited.selector);
+        _assertForfeitReverts(0, block.timestamp, EtnaStaking.AlreadyForfeited.selector, "again");
+        _assertForfeitReverts(0, expired, EtnaStaking.AlreadyForfeited.selector, "again, expired");
+        vm.expectRevert(EtnaStaking.AlreadyForfeited.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, keccak256("other incident"), block.timestamp);
 
@@ -236,8 +237,8 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK_B);
         vm.prank(Carol);
         staking.slashDoubleSign(0, a, b);
-        _assertForfeitReverts(1, block.timestamp, IEtnaStaking.NothingToForfeit.selector, "zero");
-        _assertForfeitReverts(1, expired, IEtnaStaking.AuthorizationExpired.selector, "zero, late");
+        _assertForfeitReverts(1, block.timestamp, EtnaStaking.NothingToForfeit.selector, "zero");
+        _assertForfeitReverts(1, expired, EtnaStaking.AuthorizationExpired.selector, "zero, late");
 
         assertEq(_register(_PK_C, Carol, MIN_STAKE), 2, "bond 2");
         _assertSeatOfBond(2, true, 0, "bond 2 in seat 0");
@@ -247,8 +248,8 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.roll(block.number + WITHDRAWAL_DELAY);
         vm.prank(Carol);
         staking.withdraw(2, Carol);
-        bytes4 nothing = IEtnaStaking.NothingToForfeit.selector;
-        bytes4 late = IEtnaStaking.AuthorizationExpired.selector;
+        bytes4 nothing = EtnaStaking.NothingToForfeit.selector;
+        bytes4 late = EtnaStaking.AuthorizationExpired.selector;
         _assertForfeitReverts(2, block.timestamp, nothing, "withdrawn");
         _assertForfeitReverts(2, expired, late, "withdrawn, late");
 
@@ -330,7 +331,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         _fund(Bob, MIN_STAKE);
         bytes memory publicKey = EtnaTestKeys.publicKey(_PK_B);
         bytes memory pop = EtnaVoteKeys.popSig(_PK_B, staking, Bob);
-        vm.expectRevert(IEtnaStaking.NoEmptySeat.selector);
+        vm.expectRevert(EtnaStaking.NoEmptySeat.selector);
         vm.prank(Bob);
         staking.register(publicKey, MIN_STAKE, pop);
 
@@ -358,12 +359,12 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(token.balanceOf(SLASH_SINK), 7_031_256.3 ether, "the rest of both");
         assertEq(staking.bondAt(0).effStake, 0, "nothing left");
 
-        vm.expectRevert(IEtnaStaking.NothingToForfeit.selector);
+        vm.expectRevert(EtnaStaking.NothingToForfeit.selector);
         vm.prank(STAKING_OWNER);
         staking.forfeit(0, _INCIDENT, block.timestamp);
         assertFalse(_forfeited(0), "no flag");
         _fund(Alice, 1);
-        vm.expectRevert(IEtnaStaking.ExitAlreadySet.selector);
+        vm.expectRevert(EtnaStaking.ExitAlreadySet.selector);
         vm.prank(Alice);
         staking.topUp(0, 1);
     }

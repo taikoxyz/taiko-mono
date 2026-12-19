@@ -724,4 +724,44 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     function _isStartWritten() private view returns (bool) {
         return _generations[0].l1BlockNumber != 0;
     }
+
+    // ---------------------------------------------------------------
+    // Errors
+    // ---------------------------------------------------------------
+
+    error NotInitialized();
+    error StartNotWritten();
+    error StartAlreadyWritten();
+    error BeforeEtnaForkTime();
+    error InvalidStart();
+    error InvalidSwitchConfig();
+    error InvalidUnsettledLimit();
+    error ProposalsNotClosed();
+    error UnzenNotFinalized();
+    error NotGenesisSetter();
+    error UnzenTipHashZero();
+    error ForwardingClosed();
+    error InvalidRules();
+    error InvalidScheduleTime();
+    error RulesLocked();
+    error StopLocked();
+    error InvalidStop();
+    error RecoveryNonceMismatch();
+    error AuthorizationExpired();
+    error InvalidMaxBatchBlocks();
+    error InvalidGenesis();
+    error InvalidMaxAnchorAge();
+    error ValueOverflow();
+    error AlreadySettled();
+    error InvalidRange();
+    error BatchTooLarge();
+    error MissingParentLanding();
+    error LeafCountMismatch();
+    error FrontierLeafMismatch();
+    error ReferenceBlockUnavailable();
+    error InvalidBlobCount();
+    error GenerationMismatch();
+    error CheckpointMismatch();
+    error EtherNotAccepted();
+    error InvalidFallbackKeys();
 }

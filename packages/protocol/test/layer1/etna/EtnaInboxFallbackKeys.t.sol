@@ -32,9 +32,9 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     function test_setters_RevertWhen_NotInitialized() external {
         _deployFreshInbox(false);
         IEtnaInbox.FallbackKey[] memory keys = _list(2);
-        vm.expectRevert(IEtnaInbox.NotInitialized.selector);
+        vm.expectRevert(EtnaInbox.NotInitialized.selector);
         _inbox().setFallbackKeys(keys);
-        vm.expectRevert(IEtnaInbox.NotInitialized.selector);
+        vm.expectRevert(EtnaInbox.NotInitialized.selector);
         _inbox().setMinTotalStake(1);
         assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT)), 0, "slot 261");
         assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), 0, "slot 255");

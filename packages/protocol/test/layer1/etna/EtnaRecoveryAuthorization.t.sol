@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaInboxLockHarness } from "./EtnaInboxLockHarness.sol";
 import { EtnaLandTestBase } from "./EtnaLandTestBase.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
+import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 
 contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
@@ -13,7 +14,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         assertEq(_inbox().recoveryNonce(), 1);
         assertEq(uint256(vm.load(inboxProxy, bytes32(uint256(259)))), 1);
         assertEq(_inbox().recoveryGeneration(), 1);
-        vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
+        vm.expectRevert(EtnaInbox.RecoveryNonceMismatch.selector);
         _recover(0, 0, 1000);
         _recover(0, 1, 1000);
         assertEq(_inbox().recoveryNonce(), 2);
@@ -21,7 +22,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
 
     function test_recover_RevertWhen_ExpiredDoesNotConsumeNonceAndFreshRetrySucceeds() external {
         vm.warp(1000);
-        vm.expectRevert(IEtnaInbox.AuthorizationExpired.selector);
+        vm.expectRevert(EtnaInbox.AuthorizationExpired.selector);
         _recover(0, 0, 999);
         assertEq(_inbox().recoveryNonce(), 0);
         assertEq(_inbox().recoveryGeneration(), 0);
@@ -31,7 +32,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
 
     function test_recover_RevertWhen_StaleNonceDespiteCurrentCheckpoint() external {
         _inbox().invalidateRecoveryNonce(0);
-        vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
+        vm.expectRevert(EtnaInbox.RecoveryNonceMismatch.selector);
         _recover(0, 0, block.timestamp);
         assertEq(_inbox().recoveryGeneration(), 0);
         _recover(0, 1, block.timestamp);
@@ -43,7 +44,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
         vm.expectRevert("Ownable: caller is not the owner");
         vm.prank(Bob);
         _inbox().invalidateRecoveryNonce(0);
-        vm.expectRevert(IEtnaInbox.RecoveryNonceMismatch.selector);
+        vm.expectRevert(EtnaInbox.RecoveryNonceMismatch.selector);
         _inbox().invalidateRecoveryNonce(1);
         vm.expectEmit();
         emit IEtnaInbox.RecoveryNonceInvalidated(0);
@@ -83,7 +84,7 @@ contract EtnaRecoveryAuthorizationTest is EtnaLandTestBase {
 
     function test_invalidateRecoveryNonce_RevertWhen_Uninitialized() external {
         _deployFreshInbox(false);
-        vm.expectRevert(IEtnaInbox.NotInitialized.selector);
+        vm.expectRevert(EtnaInbox.NotInitialized.selector);
         _inbox().invalidateRecoveryNonce(0);
     }
 

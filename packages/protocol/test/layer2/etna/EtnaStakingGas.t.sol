@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { LibSort } from "solady/src/utils/LibSort.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
@@ -364,7 +365,7 @@ contract EtnaStakingRegisterNoEmptySeatGasTest is EtnaStakingOperationGasBase {
             "register_reverts_no_empty_seat",
             Carol,
             registerData,
-            IEtnaStaking.NoEmptySeat.selector
+            EtnaStaking.NoEmptySeat.selector
         );
 
         assertEq(_bondCount(), N_MAX, "no bond issued");

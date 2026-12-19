@@ -42,7 +42,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         address ckAddr = EtnaTestKeys.ckAddr(_K1);
         address[4] memory callers = [STAKING_OWNER, _REGISTRAR, Alice, SYSTEM_CALLER];
         for (uint256 i; i < callers.length; ++i) {
-            vm.expectRevert(IEtnaStaking.NotRegistrar.selector);
+            vm.expectRevert(EtnaStaking.NotRegistrar.selector);
             vm.prank(callers[i]);
             staking.setKeyAllowed(ckAddr, true);
         }
@@ -75,7 +75,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         address ckAddr = EtnaTestKeys.ckAddr(_K1);
         address[3] memory callers = [STAKING_OWNER, Alice, SYSTEM_CALLER];
         for (uint256 i; i < callers.length; ++i) {
-            vm.expectRevert(IEtnaStaking.NotRegistrar.selector);
+            vm.expectRevert(EtnaStaking.NotRegistrar.selector);
             vm.prank(callers[i]);
             staking.setKeyAllowed(ckAddr, true);
         }
@@ -111,7 +111,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
         bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
 
-        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
         vm.prank(Bob);
         staking.register(publicKey, _M, pop);
         assertEq(_bondCount(), 0, "no bond issued");
@@ -141,7 +141,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         staking.topUp(bondId, _M - 1);
         assertEq(staking.bondAt(bondId).effStake, 2 * _M - 1, "below the raised value");
 
-        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
         vm.prank(Bob);
         staking.topUp(bondId, 1);
         assertEq(staking.bondAt(bondId).effStake, 2 * _M - 1, "unchanged");
@@ -180,11 +180,11 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         _fund(Carol, _M);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K2);
         bytes memory pop = EtnaVoteKeys.popSig(_K2, staking, Carol);
-        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
         vm.prank(Carol);
         staking.register(publicKey, _M, pop);
 
-        vm.expectRevert(IEtnaStaking.NotRegistrar.selector);
+        vm.expectRevert(EtnaStaking.NotRegistrar.selector);
         vm.prank(_REGISTRAR);
         staking.setKeyAllowed(EtnaTestKeys.ckAddr(_K2), true);
 
@@ -204,7 +204,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         _fund(Bob, _M);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
         bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
-        vm.expectRevert(IEtnaStaking.KeyNotAllowed.selector);
+        vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
         vm.prank(Bob);
         staking.register(publicKey, _M, pop);
 

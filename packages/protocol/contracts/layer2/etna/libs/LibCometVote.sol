@@ -63,7 +63,7 @@ library LibCometVote {
                 || (_vote.blockHash.length != 0 && _vote.blockHash.length != 32)
                 || (_vote.partsHash.length != 0 && _vote.partsHash.length != 32)
         ) {
-            revert IEtnaStaking.InvalidVote();
+            revert InvalidVote();
         }
     }
 
@@ -205,4 +205,10 @@ library LibCometVote {
         }
         out_[n - 1] = bytes1(uint8(_value));
     }
+
+    // ---------------------------------------------------------------
+    // Errors
+    // ---------------------------------------------------------------
+
+    error InvalidVote();
 }

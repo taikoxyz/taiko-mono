@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { Vm } from "forge-std/src/Vm.sol";
+import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
@@ -78,7 +79,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _fund(Bob, MIN_STAKE);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
         bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
-        bytes4 stakeTooLow = IEtnaStaking.StakeTooLow.selector;
+        bytes4 stakeTooLow = EtnaStaking.StakeTooLow.selector;
 
         _assertRegisterReverts(Bob, publicKey, MIN_STAKE - 1, pop, stakeTooLow, "min - 1");
         _assertRegisterReverts(Bob, publicKey, 0, pop, stakeTooLow, "zero");
@@ -93,7 +94,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     function test_register_RevertWhen_KeyUsedBefore() external {
         _register(_K1, Bob, MIN_STAKE);
         uint256 bondId = _register(_K2, Carol, MIN_STAKE);
-        bytes4 keyAlreadyUsed = IEtnaStaking.KeyAlreadyUsed.selector;
+        bytes4 keyAlreadyUsed = EtnaStaking.KeyAlreadyUsed.selector;
         _fund(David, 3 * MIN_STAKE);
         bytes memory k2 = EtnaTestKeys.publicKey(_K2);
         bytes memory pop = EtnaVoteKeys.popSig(_K2, staking, David);
@@ -132,7 +133,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _fund(Carol, 2 * minStake);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K5);
         bytes memory pop = EtnaVoteKeys.popSig(_K5, staking, Carol);
-        bytes4 noEmptySeat = IEtnaStaking.NoEmptySeat.selector;
+        bytes4 noEmptySeat = EtnaStaking.NoEmptySeat.selector;
         _assertRegisterReverts(Carol, publicKey, minStake, pop, noEmptySeat, "the minimum");
         _assertRegisterReverts(Carol, publicKey, 2 * minStake, pop, noEmptySeat, "above it");
         _assertRegisterReverts(
@@ -140,7 +141,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             publicKey,
             minStake - 1,
             pop,
-            IEtnaStaking.StakeTooLow.selector,
+            EtnaStaking.StakeTooLow.selector,
             "stake checked first"
         );
         _assertRegisterReverts(
@@ -148,7 +149,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             EtnaTestKeys.publicKey(_K1),
             minStake,
             EtnaVoteKeys.popSig(_K1, staking, Carol),
-            IEtnaStaking.KeyAlreadyUsed.selector,
+            EtnaStaking.KeyAlreadyUsed.selector,
             "key checked first"
         );
 
@@ -226,7 +227,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             EtnaTestKeys.publicKey(pk),
             amount,
             EtnaVoteKeys.popSig(pk, staking, Carol),
-            IEtnaStaking.NoEmptySeat.selector,
+            EtnaStaking.NoEmptySeat.selector,
             "ten times minStake"
         );
 
@@ -258,7 +259,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
             EtnaTestKeys.publicKey(later),
             amount,
             EtnaVoteKeys.popSig(later, staking, David),
-            IEtnaStaking.NoEmptySeat.selector,
+            EtnaStaking.NoEmptySeat.selector,
             "the later, larger call"
         );
 
@@ -408,14 +409,14 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertEq(bond.exitHeight, NO_EXIT, "no exit set");
         _assertSeatOfBond(bondId, true, 2, "seated");
 
-        vm.expectRevert(IEtnaStaking.ExitNotSet.selector);
+        vm.expectRevert(EtnaStaking.ExitNotSet.selector);
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
 
         uint256 exitAt = block.number;
         _requestExit(bondId);
         vm.roll(exitAt + WITHDRAWAL_DELAY - 1);
-        vm.expectRevert(IEtnaStaking.WithdrawalNotReady.selector);
+        vm.expectRevert(EtnaStaking.WithdrawalNotReady.selector);
         vm.prank(Carol);
         staking.withdraw(bondId, Carol);
 
@@ -464,7 +465,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         assertGe(effStake + _amount, staking.minStake(), string.concat(_label, ": would seat"));
         uint256 held = token.balanceOf(address(staking));
 
-        vm.expectRevert(IEtnaStaking.NoEmptySeat.selector);
+        vm.expectRevert(EtnaStaking.NoEmptySeat.selector);
         vm.prank(owner);
         staking.topUp(_bondId, _amount);
 
@@ -502,7 +503,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     )
         private
     {
-        bytes4 notOwner = IEtnaStaking.NotBondOwner.selector;
+        bytes4 notOwner = EtnaStaking.NotBondOwner.selector;
         _assertRevertsWithoutWrites(
             abi.encodeCall(staking.topUp, (_bondId, 1)), notOwner, string.concat(_label, ": topUp")
         );
@@ -513,7 +514,7 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         );
         _assertRevertsWithoutWrites(
             abi.encodeCall(staking.withdraw, (_bondId, Alice)),
-            IEtnaStaking.UnknownBond.selector,
+            EtnaStaking.UnknownBond.selector,
             string.concat(_label, ": withdraw")
         );
     }

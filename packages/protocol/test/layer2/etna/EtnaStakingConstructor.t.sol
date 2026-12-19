@@ -216,7 +216,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
                 false, string.concat(_label, ": deployed at ", vm.toString(address(deployed)))
             );
         } catch (bytes memory err) {
-            assertEq(err, abi.encodeWithSelector(IEtnaStaking.InvalidConfig.selector), _label);
+            assertEq(err, abi.encodeWithSelector(EtnaStaking.InvalidConfig.selector), _label);
         }
     }
 
@@ -234,7 +234,7 @@ contract EtnaStakingConstructorTest is EtnaStakingTestBase {
                 false, string.concat(_label, ": initialized at ", vm.toString(address(deployed)))
             );
         } catch (bytes memory err) {
-            assertEq(err, abi.encodeWithSelector(IEtnaStaking.InvalidConfig.selector), _label);
+            assertEq(err, abi.encodeWithSelector(EtnaStaking.InvalidConfig.selector), _label);
         }
     }
 }
