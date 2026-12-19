@@ -198,11 +198,27 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
         self.predeploys[owner] = {"balance": "0x0", "code": "0x6000"}
         self._build()
 
-    def _run_cli(self, directory, raw_base):
+    def test_rejects_mismatched_alloc(self):
+        self.predeploys[self.addresses["EtnaStakingImpl"]]["code"] = "0x6000"
+        with tempfile.TemporaryDirectory() as directory:
+            result, output = self._run_cli(directory, json.dumps(self.base))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("alloc does not match", result.stderr)
+            self.assertFalse(output.exists())
+
+    def test_output_cannot_replace_an_input(self):
+        for name, value in (("base.json", self.base), ("genesis_alloc.json", self.predeploys),
+                            ("genesis_config.json", self.config)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                result, output = self._run_cli(directory, json.dumps(self.base), name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output.read_text(), json.dumps(value))
+
+    def _run_cli(self, directory, raw_base, output_name="genesis.json"):
         base = Path(directory) / "base.json"
         predeploys = Path(directory) / "genesis_alloc.json"
         config = Path(directory) / "genesis_config.json"
-        output = Path(directory) / "genesis.json"
+        output = Path(directory) / output_name
         base.write_text(raw_base)
         predeploys.write_text(json.dumps(self.predeploys))
         config.write_text(json.dumps(self.config))

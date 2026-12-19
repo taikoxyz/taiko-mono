@@ -208,6 +208,7 @@ expectGeneratorRejects "etna.withdrawalDelay 302528 is below" \
   'config.etna.withdrawalDelay = "302528";'
 expectGeneratorRejects "etna.premint needs etna.devnet true" 'config.etna.devnet = false;'
 expectGeneratorRejects "etna.devnet is refused on chain 167000" 'config.chainId = 167000;'
+expectGeneratorRejects "does not match chain 167002" 'config.chainId = 167002;'
 expectGeneratorRejects "etna.premint totals 1000000000000000000000000001" \
   'config.etna.premint = [
     { "0xDf08F82De32B8d460adbE8D72043E3a7e25A3B39": "500000000000000000000000000" },
