@@ -54,8 +54,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint48 lastFullStoreHeight;
         mapping(uint256 bondId => bool forfeited) forfeited;
         uint256 minStake;
-        /// @dev Bit s is set only if record s still describes the live seat. Zero on upgrade.
-        uint128 cleanSeats;
         mapping(address ckAddr => bool allowed) allowedKeys;
     }
 
@@ -221,9 +219,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 effStake = bond.effStake + _amount;
         bond.effStake = effStake;
         emit TopUpDeposited(_bondId, _amount);
-        if (bond.holdsSeat) {
-            $.cleanSeats &= ~(uint128(1) << bond.seat);
-        } else if (effStake >= $.minStake) {
+        if (!bond.holdsSeat && effStake >= $.minStake) {
             emit SeatTaken(_bondId, _takeSeat($, _bondId, bond, _ckAddrOf(bond)));
         }
         IERC20(token).safeTransferFrom(msg.sender, address(this), _amount);
@@ -418,16 +414,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     // ---------------------------------------------------------------
-    // Internal Functions
-    // ---------------------------------------------------------------
-
-    /// @dev A new implementation may derive different powers even for unchanged seats.
-    function _authorizeUpgrade(address _implementation) internal override {
-        super._authorizeUpgrade(_implementation);
-        delete _stakingStorage().cleanSeats;
-    }
-
-    // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
 
@@ -506,7 +492,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         seat_ = uint8(LibBit.ffs(empty));
 
         $.occupied = uint128(occupied | uint256(1) << seat_);
-        $.cleanSeats &= ~(uint128(1) << seat_);
         $.seatBond[seat_] = _bondId + 1;
         $.keySeat[_ckAddr] = SeatRef({ holdsSeat: true, seat: seat_ });
         _bond.holdsSeat = true;
@@ -528,7 +513,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     {
         seat_ = _bond.seat;
         $.occupied &= ~uint128(uint256(1) << seat_);
-        $.cleanSeats &= ~(uint128(1) << seat_);
         delete $.seatBond[seat_];
         delete $.keySeat[_ckAddr];
         delete $.missCounts[seat_];
@@ -570,7 +554,6 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         private
         returns (uint256 total_)
     {
-        uint128 changed;
         for (; _missed != 0; _missed &= _missed - 1) {
             uint256 seat = LibBit.ffs(_missed);
             uint256 count = $.missCounts[seat];
@@ -586,11 +569,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
             }
             if (count >= missReleaseLimit || effStake < $.minStake) {
                 _releaseSeat($, bond, _ckAddrOf(bond));
-            } else {
-                changed |= uint128(1) << uint8(seat);
             }
         }
-        if (changed != 0) $.cleanSeats &= ~changed;
     }
 
     /// @dev Stores `minStake` and releases, in ascending seat order and without setting an exit,
@@ -610,31 +590,25 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         }
     }
 
-    /// @dev Repeated changes to one seat coalesce until the next full store. Sum the exact live
-    /// stakes when anything changed, since rounded voting powers cannot reconstruct the total.
+    /// @dev Sums the exact stakes, since the rounded voting powers cannot reconstruct the total.
     /// @param $ The staking storage.
     function _writeSnapshot(StakingStorage storage $) private {
         $.lastFullStoreHeight = uint48(block.number);
-        uint256 dirty = ~$.cleanSeats;
-        if (dirty == 0) return;
         uint256 occupied = $.occupied;
         uint256 totalStake;
         for (uint256 seat; seat < nMax; ++seat) {
-            uint256 bit = 1 << seat;
-            if ((occupied & bit) == 0) {
-                if ((dirty & bit) != 0) delete $.records[seat];
+            if (((occupied >> seat) & 1) == 0) {
+                delete $.records[seat];
                 continue;
             }
             Bond storage bond = $.bonds[$.seatBond[seat] - 1];
             uint256 effStake = bond.effStake;
             totalStake += effStake;
-            if ((dirty & bit) == 0) continue;
             $.records[seat] = SnapshotRecord({
                 ckX: bond.ckX, ckPrefix: bond.ckPrefix, power: SafeCast.toUint64(effStake / vpUnit)
             });
         }
         $.snapshotTotalStake = totalStake;
-        $.cleanSeats = type(uint128).max;
     }
 
     /// @dev Sets a bond's exit height to min(exitHeight, block.number).

@@ -28,12 +28,9 @@ These contracts implement the [Etna specification][spec].
   refresh retries on the next successful call without shifting later boundaries.
 - The staking storage that the fixed layout does not name (bond records, the key-to-bond lookup,
   the bond count, the seat table, the miss counts, the occupancy bitmap, the last generation, the
-  last full store height, the forfeiture flags, `minStake` at T + 400, `cleanSeats` at T + 401 and
-  the key allowlist at T + 402) follows the named words in the same namespace.
-- `cleanSeats` marks the snapshot records that still match their live seats, and a full store
-  rewrites only the others. A seat or stake change clears that seat's bit, and `_authorizeUpgrade`
-  clears every bit, so the first due full store after an upgrade refreshes every power. An upgrade
-  that lowers `nMax` needs a migration for any seats and records outside the new range.
+  last full store height, the forfeiture flags, `minStake` at T + 400 and the key allowlist at
+  T + 401) follows the named words in the same namespace. An upgrade that lowers `nMax` needs a
+  migration for any seats and records outside the new range.
 - `maxBatchBlocks` is in [1, 8,044]. A landing of B blocks carries B − 1 leaves, and 8,044 is the
   largest B whose calldata, with a 4 KiB proof and every byte priced at Glamsterdam's EIP-7976 floor
   of 64 gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata

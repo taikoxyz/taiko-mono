@@ -1,5 +1,5 @@
 {
-  "register_after_seats_changed": "195107",
+  "register_after_seats_changed": "192862",
   "register_reverts_no_empty_seat": "117415",
-  "register_takes_last_empty_seat": "195107"
+  "register_takes_last_empty_seat": "192862"
 }

@@ -14,8 +14,8 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// @dev The measured test is a separate transaction from `setUp`, so it finds storage cold; a
 /// test reads no staking or token storage before the measured call.
 abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
-    // Proxy, height, total, generation/occupancy, minStake, clean seats and 8 counter words.
-    uint256 internal constant FIXED_SLOTS = 14;
+    // Proxy, height, total, generation/occupancy, minStake and 8 counter words.
+    uint256 internal constant FIXED_SLOTS = 13;
 
     function _seatEveryBond(
         uint256 _missLimit,
@@ -99,7 +99,9 @@ contract EtnaStakingOnBlockStartStableGasTest is EtnaStakingOnBlockStartGasBase 
     }
 
     function test_gas_onBlockStart_UnchangedBoundary() external {
-        assertLe(_measureCall("on_block_start_clean_boundary", 128, 0), FIXED_SLOTS);
+        // Each seat touches seatBond, three bond words and two snapshot words.
+        uint256 slots = _measureCall("on_block_start_unchanged_boundary", 128, 0);
+        assertLe(slots, FIXED_SLOTS + 6 * N_MAX);
         assertEq(_word(0), 128);
         assertEq(_word(1), N_MAX * MIN_STAKE);
         assertEq(uint48(_word(398) >> 176), 128, "full store advanced");
