@@ -276,7 +276,8 @@ impl Runner {
             return Ok(None);
         }
         // The first still-canonical of the recorded block and the snapshot's block counts, so a
-        // new branch landing the same end counts from its own block.
+        // new branch landing the same end counts from its own block. A rollback that lands the
+        // same end again between two polls keeps the old count; export checks finality itself.
         let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
         let mut landed_at = None;
         for (number, hash) in self.landed_at.into_iter().chain([snapshot_block]) {

@@ -1810,6 +1810,18 @@ mod tests {
         }
     }
 
+    /// A parent link that names a height whose own record is empty is inconsistent state, as
+    /// export finds; it never counts as landed.
+    #[tokio::test]
+    async fn landed_checks_the_target_record_a_parent_link_names() {
+        use alloy_primitives::B256;
+        let mut fixture = landed_fixture(7, &[(6, 0, 0), (7, 6, 0)]);
+        assert!(crate::l1::landed(&fixture, &fixture.snapshot, 6).await.unwrap());
+        fixture.import_landings(&[(6, B256::ZERO, B256::ZERO)]);
+        let result = crate::l1::landed(&fixture, &fixture.snapshot, 6).await;
+        assert!(matches!(result, Err(LanderError::Safety(_))), "{result:?}");
+    }
+
     /// A batch may end at any height and carries one cut leaf per interior height.
     #[tokio::test]
     async fn prefix_ends_at_any_height_with_one_leaf_per_interior_height() {

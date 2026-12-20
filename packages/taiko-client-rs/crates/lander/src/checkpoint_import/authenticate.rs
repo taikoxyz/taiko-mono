@@ -541,16 +541,8 @@ async fn verify_settled_suffix<L: L1Source + ?Sized>(
     selected: &Landing,
     start: u64,
 ) -> Result<(), ImportError> {
-    let slot = inbox::landing_record_slots(snapshot.checkpoint_height)[0];
-    let packed = snapshot
-        .inbox_witness
-        .storage
-        .iter()
-        .find(|p| p.slot == slot)
-        .expect("authenticated latest landing")
-        .value;
     let mut child = snapshot.checkpoint_height;
-    let mut parent = word_u48(packed, 0);
+    let mut parent = snapshot.checkpoint_parent();
     loop {
         if parent >= child || parent < start {
             return Err(safety("own finalized landing has an invalid parent-height link"));

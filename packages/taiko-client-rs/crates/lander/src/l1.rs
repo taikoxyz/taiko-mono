@@ -623,20 +623,24 @@ pub fn snapshot_landing_slots(start: u64, height: u64) -> Vec<B256> {
 }
 
 /// Whether a landing ended at `height` on the snapshot's settled history: the checkpoint or an
-/// ancestor through slot 257 parent links, as export requires (DATA-5.3-4). A rollback can strand
-/// an old record off that chain, so a record alone does not count. Reads one proof per link above
-/// `height`, none while the checkpoint is at or below it.
+/// ancestor through slot 257 parent links, whose own record is valid too, as export requires
+/// (DATA-5.3-4). A rollback can strand an old record off that chain, so a record alone does not
+/// count. The snapshot proves the checkpoint's record; each record below it costs one proof, and
+/// none is read while the checkpoint is at or below `height`.
 pub(crate) async fn landed<L: LandingSource + ?Sized>(
     l1: &L,
     snapshot: &LandingSnapshot,
     height: u64,
 ) -> Result<bool> {
     let start = snapshot.start_height();
-    if height <= start {
+    if height <= start || height > snapshot.checkpoint_height {
         return Ok(false);
     }
-    let mut at = snapshot.checkpoint_height;
-    while at > height {
+    if height == snapshot.checkpoint_height {
+        return Ok(true);
+    }
+    let mut at = snapshot.checkpoint_parent();
+    while at >= height {
         let slots = inbox::landing_record_slots(at);
         let witness = l1.landing_witness(snapshot, at).await?;
         if witness.address != snapshot.inbox {
@@ -644,15 +648,19 @@ pub(crate) async fn landed<L: LandingSource + ?Sized>(
         }
         let storage = verify_account_witness(snapshot.l1_header.state_root(), &witness, &slots)
             .map_err(|e| LanderError::Safety(format!("Inbox landing record proof: {e}")))?;
+        let record =
+            inbox::LandingRecord::decode(slots.map(|slot| storage.get(slot).expect("verified")))
+                .filter(|r| r.valid_at(at, start) && r.generation == snapshot.generation)
+                .ok_or_else(|| {
+                    LanderError::Safety(format!("settled landing {at} has no valid record"))
+                })?;
+        if at == height {
+            return Ok(true);
+        }
         // `valid_at` puts the parent in [start, at), so the walk ends.
-        at = inbox::LandingRecord::decode(slots.map(|slot| storage.get(slot).expect("verified")))
-            .filter(|record| record.valid_at(at, start) && record.generation == snapshot.generation)
-            .ok_or_else(|| {
-                LanderError::Safety(format!("settled landing {at} has no valid record"))
-            })?
-            .parent_height;
+        at = record.parent_height;
     }
-    Ok(at == height)
+    Ok(false)
 }
 
 /// Decode all snapshot fields from an address-bound proof under the exact raw canonical header.

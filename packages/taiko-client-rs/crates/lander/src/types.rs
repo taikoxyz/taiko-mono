@@ -188,6 +188,13 @@ impl LandingSnapshot {
     pub fn start_height(&self) -> u64 {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |r| r.height)
     }
+
+    /// The parent height in the checkpoint's own slot 257 record, which the snapshot proves.
+    pub(crate) fn checkpoint_parent(&self) -> u64 {
+        let slot = abci::l1::layout::inbox::landing_record_slots(self.checkpoint_height)[0];
+        let proof = self.inbox_witness.storage.iter().find(|p| p.slot == slot);
+        abci::l1::layout::word_u48(proof.expect("proved checkpoint landing").value, 0)
+    }
 }
 
 /// A complete CometBFT block paired with the decision certificate for that same height.

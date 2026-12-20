@@ -106,7 +106,7 @@ pub struct LanderConfig {
     pub timeouts: Timeouts,
     /// Idle polling and minimum retry delay.
     pub poll_interval: Duration,
-    /// Land exactly one batch ending at this height, then exit
+    /// Land at most one batch ending at this height, then exit
     /// ([`crate::batch::BatchBuilder::with_land_to`]).
     pub land_to: Option<u64>,
 }
