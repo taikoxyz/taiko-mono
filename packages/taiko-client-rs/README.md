@@ -11,10 +11,10 @@ The protocol rules are specified in the
 client, and names the spec section where an operator needs a rule.
 
 Mainnet and Hoodi must keep their existing pinned 2.3.x client images: the Etna 3.x client removes
-the independent `proposer` and `whitelist-preconfirmation-driver` commands. The Unzen `driver`
-and staged `etna-handoff` command are available in this revision; see
+the independent `proposer` command. The Unzen `driver`, the `whitelist-preconfirmation-driver`
+and the staged `etna-handoff` command are available in this revision; see
 [Unzen to Etna handoff](docs/unzen-etna-handoff.md). The `codex/taiko-client-rs-2.3.x`
-maintenance branch preserves those commands for legacy fixes. Cherry-pick compatible fixes there,
+maintenance branch preserves the `proposer` command for legacy fixes. Cherry-pick compatible fixes there,
 verify them using that branch's checks, and release patches with manual
 `taiko-alethia-client-rs-v2.3.x` tags; its inherited tag-triggered Docker workflow publishes the
 existing `taiko-client-rs` image repository. Release Please targets `main` only, and maintenance

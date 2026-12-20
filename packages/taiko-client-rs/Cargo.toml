@@ -9,6 +9,7 @@ members = [
     "crates/protocol",
     "crates/rpc",
     "crates/test-harness",
+    "crates/whitelist-preconfirmation-driver",
 ]
 resolver = "2"
 
@@ -52,6 +53,8 @@ alloy-provider = { version = "2.4.2", default-features = false }
 alloy-rlp = { version = "0.3.16", default-features = false }
 alloy-rpc-types = { version = "2.4.2", default-features = false }
 alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
+alloy-signer = { version = "2.4.2", default-features = false }
+alloy-signer-local = { version = "2.4.2", default-features = false }
 alloy-transport = { version = "2.4.2", default-features = false }
 alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
 alloy-trie = { version = "0.9.5", default-features = false }
@@ -71,7 +74,35 @@ tendermint-proto = "0.40"
 tower-abci = "0.19"
 
 # networking
-axum = "0.7"
+arc-swap = "1.7"
+axum = { version = "0.7", features = ["ws"] }
+bytes = "1"
+discv5 = "0.10.2"
+enr = "0.13"
+hashlink = "0.10"
+http = "1"
+http-body = "1"
+# jsonwebtoken 10 ships no crypto backend by default: exactly one of `aws_lc_rs` / `rust_crypto`
+# must be enabled, otherwise `decode()` panics at runtime. 10.3 is the GHSA-h395-gr6q-cpjc floor.
+jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
+kona-disc = { git = "https://github.com/ethereum-optimism/optimism", package = "kona-disc", tag = "kona-node/v1.2.9", default-features = false }
+kona-gossip = { git = "https://github.com/ethereum-optimism/optimism", package = "kona-gossip", tag = "kona-node/v1.2.9", default-features = false }
+kona-peers = { git = "https://github.com/ethereum-optimism/optimism", package = "kona-peers", tag = "kona-node/v1.2.9", default-features = false }
+libp2p = { version = "0.56.0", features = [
+    "tcp",
+    "dns",
+    "gossipsub",
+    "ping",
+    "identify",
+    "noise",
+    "secp256k1",
+    "yamux",
+    "macros",
+    "tokio",
+] }
+snap = "1.1"
+ssz = { package = "ethereum_ssz", version = "0.10.4" }
+tower-http = { version = "0.6", features = ["cors"] }
 
 # types
 anyhow = "1"

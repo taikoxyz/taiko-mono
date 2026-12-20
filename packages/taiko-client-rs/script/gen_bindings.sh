@@ -1,6 +1,7 @@
 #!/bin/bash
 
-# Regenerate the Unzen Inbox and Anchor bindings from the Etna artifacts' protocol pin.
+# Regenerate the Unzen Inbox, Anchor and PreconfWhitelist bindings from the Etna artifacts'
+# protocol pin.
 # Generated crate files are replaced only after builds and code generation succeed.
 set -euo pipefail
 
@@ -27,12 +28,12 @@ CRATE_VERSION="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.arg
 # Collect selected production artifacts from both fork profiles into one clean output.
 (cd "$PROTOCOL_DIR" && FOUNDRY_PROFILE=layer1 forge build \
     --out "$BUILD_DIR/artifacts" --cache-path "$BUILD_DIR/cache/layer1" \
-    contracts/layer1/core/impl/Inbox.sol)
+    contracts/layer1/core/impl/Inbox.sol contracts/layer1/preconf/impl/PreconfWhitelist.sol)
 (cd "$PROTOCOL_DIR" && FOUNDRY_PROFILE=layer2 forge build \
     --out "$BUILD_DIR/artifacts" --cache-path "$BUILD_DIR/cache/layer2" \
     contracts/layer2/core/Anchor.sol)
 forge bind --root "$PROTOCOL_DIR" --out "$BUILD_DIR/artifacts" --skip-build \
-    --select '^Inbox$' --select '^Anchor$' \
+    --select '^Inbox$' --select '^Anchor$' --select '^PreconfWhitelist$' \
     --bindings-path "$BUILD_DIR/bindings" --crate-name bindings \
     --crate-version "$CRATE_VERSION" --overwrite --alloy-version "$ALLOY_VERSION"
 
@@ -62,7 +63,7 @@ serde = {{ version = "1.0", features = ["derive"] }}
 [lints]
 rust.warnings = "allow"
 ''')
-for name in ["Anchor", "Inbox"]:
+for name in ["Anchor", "Inbox", "PreconfWhitelist"]:
     artifact = json.loads((build / "artifacts" / (name + ".sol") / (name + ".json")).read_text())
     metadata = json.loads(artifact["rawMetadata"])
     if any(pathlib.Path(source).is_absolute() or ".." in pathlib.Path(source).parts for source in metadata["sources"]):
@@ -73,5 +74,5 @@ destination = client / "crates/bindings"
 shutil.rmtree(destination / "src")
 shutil.copytree(staged / "src", destination / "src")
 shutil.copyfile(staged / "Cargo.toml", destination / "Cargo.toml")
-print("regenerated Inbox and Anchor bindings from", revision)
+print("regenerated Inbox, Anchor and PreconfWhitelist bindings from", revision)
 PYTHON

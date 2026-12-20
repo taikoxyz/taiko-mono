@@ -36,6 +36,7 @@ driver = { path = "../../crates/driver" }
 lander = { path = "../../crates/lander" }
 protocol = { path = "../../crates/protocol" }
 rpc = { path = "../../crates/rpc" }
+whitelist-preconfirmation-driver = { path = "../../crates/whitelist-preconfirmation-driver" }
 
 # types
 libc = "0.2"

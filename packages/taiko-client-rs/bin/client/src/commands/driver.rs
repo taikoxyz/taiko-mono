@@ -38,11 +38,13 @@ pub struct DriverSubCommand {
     pub unzen_flags: UnzenArgs,
 }
 
-/// Create the restored driver's configuration without enabling preconfirmation ingress.
+/// Create the restored driver's configuration; only the whitelist preconfirmation driver enables
+/// preconfirmation ingress.
 pub(super) fn build_config(
     common: &CommonArgs,
     flags: &DriverArgs,
     unzen: &UnzenArgs,
+    preconfirmation_enabled: bool,
 ) -> DriverConfig {
     DriverConfig::new(
         ClientConfig {
@@ -56,7 +58,7 @@ pub(super) fn build_config(
         flags.l1_beacon_endpoint.clone(),
         flags.l2_checkpoint_endpoint.clone(),
         flags.blob_server_endpoint.clone(),
-        false,
+        preconfirmation_enabled,
     )
 }
 
@@ -68,9 +70,13 @@ impl DriverSubCommand {
         init_metrics(&self.common_flags.observability)?;
         let _engine = engine_lease(&self.common_flags)?;
         set_devnet_unzen_override(self.unzen_flags.devnet_unzen_timestamp);
-        let driver =
-            Driver::new(build_config(&self.common_flags, &self.driver_flags, &self.unzen_flags))
-                .await?;
+        let driver = Driver::new(build_config(
+            &self.common_flags,
+            &self.driver_flags,
+            &self.unzen_flags,
+            false,
+        ))
+        .await?;
         driver.run().await?;
         Ok(())
     }

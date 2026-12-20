@@ -20,6 +20,7 @@ pub mod abci_recover;
 pub mod driver;
 pub mod etna_handoff;
 pub mod lander;
+pub mod whitelist_preconfirmation_driver;
 
 /// The chain parameters of `l2_chain_id`: the built-in ones, overridden by the TOML file at
 /// `chain_config` when given, validated, plus an explicitly configured L1 identity if present.

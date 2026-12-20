@@ -35,6 +35,11 @@ pub enum CliError {
     /// A lander configuration, source, persistence or submission failure.
     #[error(transparent)]
     Lander(#[from] lander::LanderError),
+    /// Error from the whitelist preconfirmation driver.
+    #[error(transparent)]
+    WhitelistPreconfirmation(
+        #[from] whitelist_preconfirmation_driver::WhitelistPreconfirmationDriverError,
+    ),
 
     /// Error from the RPC client crate.
     ///

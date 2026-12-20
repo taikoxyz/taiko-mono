@@ -12,6 +12,7 @@ use crate::{
         abci::AbciSubCommand, abci_genesis::AbciGenesisSubCommand,
         abci_recover::AbciRecoverSubCommand, driver::DriverSubCommand,
         etna_handoff::EtnaHandoffSubCommand, lander::LanderSubCommand,
+        whitelist_preconfirmation_driver::WhitelistPreconfirmationDriverSubCommand,
     },
     error::{CliError, Result},
 };
@@ -28,6 +29,8 @@ const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Commands {
     /// Synchronize the Unzen chain from its L1 proposals.
     Driver(Box<DriverSubCommand>),
+    /// Run the whitelist preconfirmation driver with whitelist P2P protocol.
+    WhitelistPreconfirmationDriver(Box<WhitelistPreconfirmationDriverSubCommand>),
     /// Synchronize Unzen to its finalized end, then serve Etna ABCI on the same EL.
     EtnaHandoff(Box<EtnaHandoffSubCommand>),
     /// Export, authenticate and install an offline landed checkpoint.
@@ -56,6 +59,7 @@ impl Cli {
     pub fn run(self) -> Result<()> {
         match self.subcommand {
             Commands::Driver(cmd) => Self::run_until_shutdown(cmd.run()),
+            Commands::WhitelistPreconfirmationDriver(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::EtnaHandoff(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::AbciImport(cmd) => Self::run_one_shot(cmd.run()),
             Commands::AbciRecover(cmd) => Self::run_one_shot(cmd.run()),

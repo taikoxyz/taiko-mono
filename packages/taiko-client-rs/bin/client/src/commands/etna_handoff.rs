@@ -70,7 +70,7 @@ impl EtnaHandoffSubCommand {
         }
         protocol::shasta::set_devnet_unzen_override(self.unzen_flags.devnet_unzen_timestamp);
         let driver =
-            Driver::new(build_config(common, &self.driver_flags, &self.unzen_flags)).await?;
+            Driver::new(build_config(common, &self.driver_flags, &self.unzen_flags, false)).await?;
         let derived = driver
             .run_until_etna(switch.fork_timestamp, common.engine_control_dir.join("unzen-end.json"))
             .await?;
