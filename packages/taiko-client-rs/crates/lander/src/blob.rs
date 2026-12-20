@@ -247,15 +247,26 @@ mod tests {
         assert_eq!(prefix.len(), PAYLOAD_BYTES_PER_BLOB);
     }
 
-    /// A height-1 certified block with one incompressible `len`-byte transaction.
-    fn noisy_block(len: usize) -> crate::types::CertifiedBlock {
+    /// `count` linked certified blocks from height 1, each with one incompressible `len`-byte
+    /// transaction.
+    fn noisy_blocks(count: u64, len: usize) -> Vec<crate::types::CertifiedBlock> {
         let (_, committee, keys) = crate::test_utils::consensus::committee(&[1, 1, 1, 1]);
-        crate::test_utils::consensus::pair_with_envelope(
-            noisy_envelope(len),
-            &committee,
-            &keys,
-            None,
-        )
+        let mut blocks: Vec<crate::types::CertifiedBlock> = Vec::new();
+        let mut parent_hash = B256::repeat_byte(1);
+        for number in 1..=count {
+            let mut envelope = noisy_envelope(len);
+            envelope.block.header.number = number;
+            envelope.block.header.parent_hash = parent_hash;
+            parent_hash = envelope.block.header.hash_slow();
+            let block = crate::test_utils::consensus::pair_with_envelope(
+                envelope,
+                &committee,
+                &keys,
+                blocks.last(),
+            );
+            blocks.push(block);
+        }
+        blocks
     }
 
     fn noisy_envelope(len: usize) -> abci::EtnaEnvelope {
@@ -265,11 +276,7 @@ mod tests {
             .collect::<Vec<_>>();
         abci::EtnaEnvelope {
             block: abci::ExecutionBlock {
-                header: alloy_consensus::Header {
-                    number: 1,
-                    parent_hash: B256::repeat_byte(1),
-                    ..Default::default()
-                },
+                header: alloy_consensus::Header::default(),
                 transactions: vec![noise.into()],
             },
             anchor: None,
@@ -289,11 +296,12 @@ mod tests {
 
     #[test]
     fn a_truncated_v6_payload_fails_its_zlib_stream() {
-        let limits = landing_limits();
-        let payload = crate::codec::encode(&[noisy_block(200_000)], &limits).unwrap();
+        let limits = Limits { max_blocks: 2, ..landing_limits() };
+        let blocks = noisy_blocks(2, 100_000);
+        let payload = crate::codec::encode(&blocks, &limits).unwrap();
         let sidecar = build(&payload, &limits, SidecarMode::Eip4844).unwrap();
         assert_eq!(sidecar.versioned_hashes.len(), 2);
-        assert_eq!(crate::codec::decode(&payload, &limits).unwrap().len(), 1);
+        assert_eq!(crate::codec::decode(&payload, &limits).unwrap().len(), 2);
         let prefix = decode(&sidecar.sidecar.blobs()[..1], &limits).unwrap();
         assert_eq!(prefix.len(), PAYLOAD_BYTES_PER_BLOB);
         assert!(matches!(crate::codec::decode(&prefix, &limits), Err(LanderError::Encoding(_))));

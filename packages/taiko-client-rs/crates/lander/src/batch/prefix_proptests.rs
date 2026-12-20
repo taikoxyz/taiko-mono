@@ -121,9 +121,9 @@ fn unbounded() -> Limits {
     }
 }
 
-/// Six to twelve decided blocks from height 1 with payloads up to 150 kB.
+/// Six to twelve decided blocks from height 1, each under the 124,000-byte block bound.
 fn decided_chain() -> impl Strategy<Value = Vec<CertifiedBlock>> {
-    let sized = prop_oneof![payload(150_000), payload(75_000), payload(37_500)];
+    let sized = prop_oneof![payload(60_000), payload(30_000), payload(15_000)];
     vec((envelope_with(vec(bytes(100), 1..=2)), sized), 6..=12).prop_map(|blocks| {
         let (_, committee, keys) = consensus::committee(&[1]);
         let mut chain: Vec<CertifiedBlock> = Vec::new();
