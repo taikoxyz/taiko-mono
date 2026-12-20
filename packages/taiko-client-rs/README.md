@@ -68,7 +68,7 @@ asks the app's private control socket before every signature (see
 | `crates/driver/`       | The Unzen derivation driver behind the `driver` and `etna-handoff` commands                                                       |
 | `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                               |
 | `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes, the lander and the Raiko2 guests                                              |
-| `crates/lander/`       | Permissionless batch/blob construction, proof trait and durable L1 submission                                                     |
+| `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                             |
 | `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                                      |
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
 | `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
@@ -144,35 +144,26 @@ each block's carried or inherited anchor. It selects rules by the block timestam
 to propose or accept an unsupported ruleset, and waits for upgraded software during replay
 (spec section 10.1).
 
-A validator that upgrades during a pause at an undecided height H follows RECOV-8.2-2's
-precommit procedure (START-10.1-14b), so that the old software's last vote at H is a precommit
-the upgraded node can confirm on replay:
+A validator that upgrades during a pause at an undecided height H first stops on a precommit
+(START-10.1-14b), so that the old software's last vote at H is one the upgraded node can confirm
+on replay. The signer's side is in
+[Stop on a precommit for a planned upgrade](tools/etna-signer/README.md#stop-on-a-precommit-for-a-planned-upgrade).
 
 1. With the supervisor running, and the same environment, run
-   `python3 script/etna_validator.py stop-on-precommit` (`--timeout S`, 600 s by default). It writes
-   `stop-on-precommit` into the supervisor's run directory. The supervisor arms the signer only if
-   step 3 can confirm the precommit it stops on: the log observer follows the running Comet
-   (`log_format = "json"`, below), the stores are goleveldb, and the signer's last signature
-   carries a replay binding (its predecessor's `#ENDHEIGHT` marker and block hash were known).
-   Otherwise it writes `{"stopped": false, "refused": "<reason>"}`, withdraws the request, arms
-   nothing and keeps the pair running, and the command prints the reason and exits 1: fix the
-   cause and run it again. Armed, the signer keeps signing prevotes, persists and returns its next
-   precommit (nil or block) that carries a replay binding as its last signature and then refuses
-   every later request; if its last signature already is such a precommit, the gate closes at
-   once under the same signing lock. A precommit without a binding does not close it. Once the
-   signer reports the closing precommit, the supervisor waits 2 s for Comet to record and send it,
-   stops Comet and then the signer, writes the outcome to `stop-on-precommit.done` and stays alive
-   and quiescent (`etna_supervisor_stopped_for_upgrade`). The command prints that outcome, for example
-   `{"stopped": true, "height": 1205, "round": 3}`, and exits 0; on its timeout it exits 1 and the
+   `python3 script/etna_validator.py stop-on-precommit` (`--timeout S`, 600 s by default). The
+   stop needs the log observer on the running Comet (`log_format = "json"`, below), goleveldb
+   stores and a last signature with a replay binding. Without them the command prints
+   `{"stopped": false, "refused": "<reason>"}`, arms nothing, keeps the pair running and exits 1;
+   fix the cause and run it again. Armed, the signer closes after its next bound precommit, the
+   supervisor stops Comet and then the signer and stays alive
+   (`etna_supervisor_stopped_for_upgrade`), and the command prints the outcome, for example
+   `{"stopped": true, "height": 1205, "round": 3}`, and exits 0. On its timeout it exits 1 and the
    stop stays armed until the supervisor restarts.
 2. Stop the supervisor, install the upgraded app, signer and supervisor, and start them again
    with the same stores, WAL and signer state. Never reset the signer state.
-3. On restart, the replay of H refuses any prevote that conflicts with the saved precommit or is
-   below it, and confirms the saved precommit when stock asks for it again (its timestamp-only
-   retry included); only then does it sign higher steps at H. This needs the log observer and an
-   eligible replay ([same-height replay](tools/etna-signer/README.md#same-height-replay)). If the
-   precommit cannot be confirmed, H stays fenced and the validator signs again above H once its
-   node has committed H.
+3. On restart the signer confirms the saved precommit before it signs anything higher at H
+   ([same-height replay](tools/etna-signer/README.md#same-height-replay)). If it cannot, H stays
+   fenced and the validator signs again above H once its node has committed H.
 
 The ABCI app, the standalone lander and [checkpoint import](docs/checkpoint-import.md) support
 Etna start S = 0 and an authenticated nonzero start after
@@ -323,11 +314,11 @@ it again. Batches can cross signing-set changes and switches between the candida
 fallback keys; batch timing and back-pressure follow spec sections 6.3 (Batches) and 6.4
 (Back-pressure).
 
-A batch's JSON-encoded proof request is bounded at 256 MiB: the lander refuses to start with a
+A batch's JSON-encoded proof request is bounded at 240 MiB: the lander refuses to start with a
 batch cap above 2,275 blocks (set `--max-blocks` to at most 2,275 unless the Inbox's
 `maxBatchBlocks` already lowers the cap), ends a batch's selection early when the next block's
 request bytes (its block and commit protobufs plus 48 KiB of staking reads and lists) would pass
-the budget, and refuses, before proving, a request beyond 240 MiB.
+the budget, and refuses, before proving, a larger request.
 
 `--land-to HEIGHT` runs the lander once: it lands exactly one batch from the latest checkpoint p
 to HEIGHT, with the same selection and leaves as any batch, and exits 0 once a landing ending at
@@ -816,11 +807,13 @@ committing those values to the Inbox.
   RECOV-8-4), logged with its cause under the reason `fallback_keys_unavailable`. The app keeps the
   committed anchor's list and a recovery start's list in its state, and fetches a newer list when a
   proposal's anchor first proves its hash, so a decided block finds it at hand.
-- **Validators** (and `abci-genesis`) also read raw L1 headers with `debug_getRawHeader`, so
-  enable the `debug` namespace on their L1 node (e.g. `--http.api eth,debug`). Without it the
-  app re-encodes the header from `eth_getBlockByNumber`, which works only while it knows every
-  header field (it knows those through Amsterdam): after a later L1 fork that adds one, proposals
-  fail with an error naming the unknown fields until the namespace is enabled.
+- Every node reads raw L1 headers with `debug_getRawHeader` for the checkpoint trust check, a
+  validator also for the anchor witnesses it proposes, and so does `abci-genesis`. Enable the
+  `debug` namespace on the L1 node (e.g. `--http.api eth,debug`). The specification asks it only
+  of validators, but without it the app re-encodes the header from `eth_getBlockByNumber`, which
+  works only while it knows every header field (it knows those through Amsterdam). After a later
+  L1 fork adds one, the trust check waits and proposals fail, with an error naming the unknown
+  fields, until the namespace is enabled.
 - `abci-genesis` reads the initialization block and the generation key list there; a node
   without that block's state gives the list from its `FallbackKeysUpdated` log instead.
 
