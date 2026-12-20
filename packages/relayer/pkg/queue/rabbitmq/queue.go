@@ -62,7 +62,7 @@ func (r *RabbitMQ) connect() error {
 			r.opts.Host,
 			r.opts.Port,
 		), amqp.Config{
-			Heartbeat: 1 * time.Second,
+			Heartbeat: 10 * time.Second,
 		})
 	if err != nil {
 		relayer.QueueConnectionInstantiatedErrors.Inc()
