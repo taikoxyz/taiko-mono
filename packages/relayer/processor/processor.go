@@ -545,6 +545,7 @@ func (p *Processor) subscribe(ctx context.Context) error {
 
 	return backoff.Retry(func() error {
 		slog.Info("attempting backoff queue subscription")
+
 		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
 			slog.Error("processor queue subscription error", "err", err.Error())
 
