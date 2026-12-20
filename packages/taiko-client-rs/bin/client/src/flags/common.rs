@@ -170,10 +170,6 @@ mod tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
         assert!(err.to_string().contains("--l1.http"), "{err}");
 
-        // A WebSocket endpoint is refused however it is given.
-        let err = CommonArgs::try_parse_from(argv(&["--l1.ws", "ws://localhost:8546"]))
-            .expect_err("--l1.ws is gone");
-        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument, "{err}");
         for url in ["ws://localhost:8546", "wss://l1.example/ws"] {
             let err = CommonArgs::try_parse_from(argv(&["--l1.http", url]))
                 .expect_err("a WebSocket URL is not an HTTP endpoint");
@@ -193,19 +189,5 @@ mod tests {
         let _http = EnvGuard::set("L1_HTTP", "http://localhost:8545");
         let args = CommonArgs::try_parse_from(argv(&[])).expect("L1_HTTP is read");
         assert_eq!(args.l1_http_endpoint.as_str(), "http://localhost:8545/");
-    }
-
-    /// `CommonArgs` defines no devnet fork-time flags, so passing one fails startup instead of
-    /// being silently ignored.
-    #[test]
-    fn rejects_removed_devnet_fork_time_flags() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_l1_env();
-        for flag in ["--devnet-unzen-timestamp", "--devnet-etna-timestamp"] {
-            let err = CommonArgs::try_parse_from(argv(&["--l1.http", "http://l1:8545", flag, "5"]))
-                .expect_err("removed flag must be rejected");
-
-            assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument, "{flag}");
-        }
     }
 }

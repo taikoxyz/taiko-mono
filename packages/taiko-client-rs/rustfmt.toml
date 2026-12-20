@@ -1,3 +1,4 @@
+ignore = ["crates/bindings"]
 reorder_imports = true
 unstable_features = true
 imports_granularity = "Crate"
@@ -10,6 +11,3 @@ trailing_semicolon = false
 use_field_init_shorthand = true
 format_code_in_doc_comments = true
 doc_comment_code_block_width = 100
-
-# Generated bindings retain their original formatting.
-ignore = ["crates/bindings"]

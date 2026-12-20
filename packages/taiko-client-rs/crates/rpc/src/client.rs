@@ -687,4 +687,11 @@ mod tests {
         let secret = read_jwt_secret(jwt_path.as_path());
         assert!(secret.is_none());
     }
+
+    #[tokio::test]
+    async fn connect_provider_rejects_unknown_scheme() {
+        let url = Url::parse("ftp://localhost:1234").expect("invalid test URL");
+        let err = connect_provider_with_timeout(url).await.unwrap_err();
+        assert!(err.to_string().contains("unsupported RPC scheme"));
+    }
 }

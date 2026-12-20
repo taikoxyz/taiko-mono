@@ -13,7 +13,7 @@ use alloy::{
 };
 use alloy_consensus::TxEnvelope;
 use alloy_rlp::{BytesMut, encode_list};
-use alloy_rpc_types_engine::PayloadAttributes as EthPayloadAttributes;
+use alloy_rpc_types_engine::{PayloadAttributes as EthPayloadAttributes, PayloadId};
 
 alloy::sol! {
     struct ShastaMixHashInput {
@@ -49,6 +49,11 @@ pub fn encode_transactions(transactions: &[TxEnvelope]) -> Bytes {
     let mut buf = BytesMut::new();
     encode_list(transactions, &mut buf);
     Bytes::from(buf.freeze())
+}
+
+/// Convert a `PayloadId` into an array of bytes.
+fn payload_id_to_bytes(payload_id: PayloadId) -> [u8; 8] {
+    payload_id.0.0
 }
 
 /// Per-block fields for assembling [`TaikoPayloadAttributes`] for a Shasta block.
@@ -148,6 +153,6 @@ pub fn build_payload_attributes_with_id(
 ) -> TaikoPayloadAttributes {
     let mut payload = build_payload_attributes(input);
     let payload_id = payload_id_taiko(parent_hash, &payload, PAYLOAD_ID_VERSION_V2);
-    payload.l1_origin.build_payload_args_id = payload_id.0.0;
+    payload.l1_origin.build_payload_args_id = payload_id_to_bytes(payload_id);
     payload
 }

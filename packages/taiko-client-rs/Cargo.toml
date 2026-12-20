@@ -23,10 +23,11 @@ repository = "https://github.com/taikoxyz/taiko-mono"
 
 [workspace.dependencies]
 # async
-async-trait = "0.1.92"
-futures = { version = "0.3", default-features = false, features = ["std"] }
+async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
+tokio-retry = "0.3.0"
+tokio-stream = "0.1"
 
 # cli
 clap = { version = "4", features = ["derive", "env"] }
@@ -47,19 +48,30 @@ alloy = { version = "2.4.2", default-features = false }
 alloy-consensus = { version = "2.4.2", default-features = false, features = [
     "serde",
 ] }
+alloy-contract = { version = "2.4.2", default-features = false }
 alloy-eips = { version = "2.4.2", default-features = false }
+alloy-hardforks = { version = "0.4.8", default-features = false }
+alloy-json-rpc = { version = "2.4.2", default-features = false }
+alloy-node-bindings = { version = "2.4.2" }
 alloy-primitives = { version = "1.6.1", default-features = false }
 alloy-provider = { version = "2.4.2", default-features = false }
 alloy-rlp = { version = "0.3.16", default-features = false }
+alloy-rpc-client = { version = "2.4.2", default-features = false }
 alloy-rpc-types = { version = "2.4.2", default-features = false }
 alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
 alloy-signer = { version = "2.4.2", default-features = false }
 alloy-signer-local = { version = "2.4.2", default-features = false }
+alloy-sol-macro = { version = "1.6.1", default-features = false, features = [
+    "json",
+] }
+alloy-sol-types = { version = "1.6.1", default-features = false }
 alloy-transport = { version = "2.4.2", default-features = false }
 alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
 alloy-trie = { version = "0.9.5", default-features = false }
 base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
+event-scanner = "1.1.2"
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+robust-provider = "1.0.2"
 
 # taiko
 alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false }
@@ -79,6 +91,7 @@ axum = { version = "0.7", features = ["ws"] }
 bytes = "1"
 discv5 = "0.10.2"
 enr = "0.13"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 hashlink = "0.10"
 http = "1"
 http-body = "1"
@@ -117,28 +130,15 @@ url = "2.5.4"
 # serialization
 prost = "0.13"
 serde_json = "1"
+sha2 = "0.10"
 toml = "0.9"
 
 # testing
 base64 = "0.22"
 ed25519-dalek = "2"
 proptest = { version = "1.11", default-features = false, features = ["std"] }
-sha2 = "0.10"
 tempfile = "3"
-
-# Unzen sync/derivation dependencies, sharing the Etna Alloy version.
-alloy-contract = { version = "2.4.2", default-features = false }
-alloy-hardforks = { version = "0.4.8", default-features = false }
-alloy-json-rpc = { version = "2.4.2", default-features = false }
-alloy-node-bindings = { version = "2.4.2" }
-alloy-rpc-client = { version = "2.4.2", default-features = false }
-alloy-sol-macro = { version = "1.6.1", default-features = false, features = ["json"] }
-alloy-sol-types = { version = "1.6.1", default-features = false }
-event-scanner = "1.1.2"
-robust-provider = "1.0.2"
 test-log = { version = "0.2", features = ["trace"] }
-tokio-retry = "0.3.0"
-tokio-stream = "0.1"
 
 [profile.dev]
 debug = "line-tables-only"
