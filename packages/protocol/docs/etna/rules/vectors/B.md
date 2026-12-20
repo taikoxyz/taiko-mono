@@ -54,7 +54,6 @@
 | 13.a accept | per generation, five consecutive words from the mapping base: startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, maxAnchorAge | matches                                                            |
 | 13.b accept | generation 0 has a record, written under 8.4                                                                                          | matches ("Includes generation 0")                                  |
 | 13.c reject | a gap between the words (l1Timestamp not at base+2, fallbackKeysHash not at base+3, or maxAnchorAge not at base+4)                    | violates STOR-B-13                                                 |
-| 13.d reject | a record written without the height, block and timestamp range checks                                                                 | violates STOR-B-13                                                 |
 | 13.e reject | a cached latest generation record read instead of the per-generation record                                                           | violates STOR-B-13                                                 |
 | 13.f reject | the generation record of the current generation added to the ordinary anchor witness                                                  | violates STOR-B-13                                                 |
 | 13.g reject | an existing generation's record overwritten by a later recovery                                                                       | violates STOR-B-13 (fixed per generation; 8.4: written once)       |

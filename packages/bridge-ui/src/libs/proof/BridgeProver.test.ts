@@ -1,6 +1,8 @@
 import { getPublicClient, readContract } from '@wagmi/core';
 import {
   BlockNotFoundError,
+  decodeAbiParameters,
+  encodeFunctionData,
   type Hash,
   type Hex,
   keccak256,
@@ -15,6 +17,7 @@ import { routingContractsMap } from '$bridgeConfig';
 import type { BridgeTransaction } from '$libs/bridge';
 import { BlockNotSyncedError, ClientError, ProofGenerationError, WrongBridgeConfigError } from '$libs/error';
 import { BridgeProver } from '$libs/proof/BridgeProver';
+import { getProofTarget, type ProofTarget } from '$libs/proof/proofTarget';
 import {
   CacheOption,
   type ClientWithEthGetProofRequest,
@@ -23,10 +26,20 @@ import {
 } from '$libs/proof/types';
 import { TokenType } from '$libs/token';
 import { config } from '$libs/wagmi';
-import { BLOCK_NUMBER_1, L1_ADDRESSES, L1_CHAIN_ID, L2_CHAIN_ID, STORAGE_KEY_1 } from '$mocks';
+import {
+  BLOCK_NUMBER_1,
+  L1_ADDRESSES,
+  L1_CHAIN_ID,
+  L2_CHAIN_ID,
+  MOCK_BRIDGE_TX_1,
+  MOCK_MESSAGE_L1_L2,
+  MOCK_MESSAGE_L2_L1,
+  STORAGE_KEY_1,
+} from '$mocks';
 
 vi.mock('@wagmi/core');
 vi.mock('$customToken');
+vi.mock('$libs/proof/proofTarget');
 vi.mock('$libs/chain', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$libs/chain')>();
   return {
@@ -34,6 +47,8 @@ vi.mock('$libs/chain', async (importOriginal) => {
     isL2Chain: (chainId: number) => chainId === 2, // L2_CHAIN_ID
   };
 });
+
+const checkpointAt = (blockNumber: bigint): ProofTarget => ({ kind: 'checkpoint', blockNumber, blockId: blockNumber });
 
 describe('BridgeProver', () => {
   afterEach(() => {
@@ -59,76 +74,8 @@ describe('BridgeProver', () => {
     });
   });
 
-  describe('getLatestSyncedBlockNumber()', () => {
-    it('should return block number from Anchor when dest is L2', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-      const chainA = BigInt(L1_CHAIN_ID);
-      const chainB = BigInt(L2_CHAIN_ID);
-
-      vi.mocked(readContract).mockResolvedValueOnce({ anchorBlockNumber: BLOCK_NUMBER_1 });
-
-      // When
-      const actual = await bridgeProver.getLatestSyncedBlockNumber(chainA, chainB);
-
-      // Then
-      expect(actual).toBe(BigInt(BLOCK_NUMBER_1));
-      expect(readContract).toHaveBeenCalledWith(config, {
-        address: routingContractsMap[L2_CHAIN_ID][L1_CHAIN_ID].anchorForkRouter,
-        abi: expect.any(Array),
-        functionName: 'getBlockState',
-        chainId: L2_CHAIN_ID,
-      });
-    });
-
-    it('should return block number from CheckpointSaved events when dest is L1', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-      const chainA = BigInt(L2_CHAIN_ID);
-      const chainB = BigInt(L1_CHAIN_ID);
-
-      const mockClient = {
-        getBlockNumber: vi.fn().mockResolvedValue(100000n),
-        getContractEvents: vi.fn().mockResolvedValue([{ args: { blockNumber: BLOCK_NUMBER_1 } }]),
-      };
-
-      vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ReturnType<typeof getPublicClient>);
-
-      // When
-      const actual = await bridgeProver.getLatestSyncedBlockNumber(chainA, chainB);
-
-      // Then
-      expect(actual).toBe(BigInt(BLOCK_NUMBER_1));
-      expect(mockClient.getContractEvents).toHaveBeenCalledWith({
-        address: routingContractsMap[L1_CHAIN_ID][L2_CHAIN_ID].signalServiceAddress,
-        abi: signalServiceAbi,
-        eventName: 'CheckpointSaved',
-        fromBlock: expect.any(BigInt),
-        toBlock: 100000n,
-      });
-    });
-
-    it('should throw BlockNotSyncedError when no checkpoints found', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-      const chainA = BigInt(L2_CHAIN_ID);
-      const chainB = BigInt(L1_CHAIN_ID);
-
-      const mockClient = {
-        getBlockNumber: vi.fn().mockResolvedValue(100000n),
-        getContractEvents: vi.fn().mockResolvedValue([]),
-      };
-
-      vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ReturnType<typeof getPublicClient>);
-
-      // When / Then
-      await expect(bridgeProver.getLatestSyncedBlockNumber(chainA, chainB)).rejects.toThrow(BlockNotSyncedError);
-    });
-  });
-
   describe('getEncodedSignalProof()', () => {
     const validBlockNo = '0x9b7';
-    const validSignalSlot = '0x1eb55981d51be65667e21e49934d6cb2f5fcc239607297a8280d18c3f64a978b';
     const validEthProofResult = {
       address: '0xc51aac3cff330586435cf2168fad9e5f3c1a8654',
       accountProof: [
@@ -203,8 +150,7 @@ describe('BridgeProver', () => {
       // Given
       const bridgeProver = new BridgeProver();
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(BigInt(validBlockNo));
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(validBlockNo)));
 
       const mockClient = {
         request: vi.fn().mockResolvedValue(validEthProofResult),
@@ -227,10 +173,7 @@ describe('BridgeProver', () => {
       // Given
       const bridgeProver = new BridgeProver();
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(
-        BigInt(realBridgeTransaction.blockNumber!),
-      );
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(realBridgeTransaction.blockNumber!)));
 
       // Mock checkpoint verification
       vi.mocked(readContract).mockResolvedValue({
@@ -257,35 +200,52 @@ describe('BridgeProver', () => {
     it('should return encoded signal proof for a singleHop', async () => {
       // Given
       const bridgeProver = new BridgeProver();
+      const stateRoot = '0xbf345fcf43c58e815560e89e1d11a8d919125e7c905fdbaada4c69cd8988356b';
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(
-        BigInt(realBridgeTransaction.blockNumber!),
-      );
-
-      // Mock checkpoint verification - stateRoot must match block.stateRoot
-      vi.mocked(readContract).mockResolvedValue({
-        blockNumber: BigInt(realBridgeTransaction.blockNumber!),
-        blockHash: zeroHash,
-        stateRoot: zeroHash,
-      });
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(validBlockNo)));
+      vi.mocked(readContract).mockResolvedValue({ blockNumber: BigInt(validBlockNo), blockHash: zeroHash, stateRoot });
 
       const mockClient = {
         request: vi.fn().mockResolvedValue(validEthProofResult),
-        getBlock: vi.fn().mockResolvedValue({ number: BigInt(validBlockNo), stateRoot: zeroHash, hash: '0x1' }),
-        call: vi.fn().mockResolvedValue({}), // Mock verifyProofPreFlight call
+        getBlock: vi.fn().mockResolvedValue({ number: BigInt(validBlockNo), stateRoot, hash: '0x1' }),
+        call: vi.fn().mockResolvedValue({}),
       } as unknown as ClientWithEthGetProofRequest;
 
       vi.mocked(getPublicClient).mockReturnValue(mockClient);
-
-      vi.spyOn(bridgeProver, 'encodeHopProofs').mockReturnValue(validEncodedHopProofs);
-      vi.spyOn(bridgeProver, 'verifyProofPreFlight').mockResolvedValue(undefined);
 
       // When
       const encodedSignalProof = await bridgeProver.getEncodedSignalProof({ bridgeTx: realBridgeTransaction });
 
       // Then
       expect(encodedSignalProof).toEqual(validEncodedHopProofs);
+    });
+
+    it('rejects a source block whose state root differs from the checkpoint, before eth_getProof', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(validBlockNo)));
+      vi.mocked(readContract).mockResolvedValue({
+        blockNumber: BigInt(validBlockNo),
+        blockHash: zeroHash,
+        stateRoot: keccak256(stringToHex('CHECKPOINT_ROOT')),
+      });
+
+      const mockClient = {
+        request: vi.fn().mockResolvedValue(validEthProofResult),
+        getBlock: vi.fn().mockResolvedValue({
+          number: BigInt(validBlockNo),
+          stateRoot: keccak256(stringToHex('REORGED_ROOT')),
+          hash: '0x1',
+        }),
+      };
+      vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ClientWithEthGetProofRequest);
+
+      // When / Then
+      await expect(bridgeProver.getEncodedSignalProof({ bridgeTx: realBridgeTransaction })).rejects.toThrow(
+        ProofGenerationError,
+      );
+      expect(mockClient.request).not.toHaveBeenCalled();
     });
   });
 
@@ -327,11 +287,10 @@ describe('BridgeProver', () => {
     const setupHappyPath = (bridgeProver: BridgeProver) => {
       vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
       // Destination chain synced height, far below the tx's source-chain blockNumber
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(2487n);
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(2487n));
       vi.spyOn(bridgeProver, 'encodeHopProofs').mockReturnValue(validEncodedHopProofs);
       vi.spyOn(bridgeProver, 'verifyProofPreFlight').mockResolvedValue(undefined);
 
-      // Checkpoint lookup in verifyCheckpoint
       vi.mocked(readContract).mockResolvedValue({
         blockNumber: 2487n,
         blockHash: zeroHash,
@@ -388,9 +347,9 @@ describe('BridgeProver', () => {
 
       await bridgeProver.getEncodedSignalProofForRecall({ bridgeTx: recallBridgeTransaction });
 
-      expect(bridgeProver.getLatestSyncedBlockNumber).toHaveBeenCalledWith(
-        recallBridgeTransaction.message!.destChainId,
-        recallBridgeTransaction.message!.srcChainId,
+      expect(getProofTarget).toHaveBeenCalledWith(
+        Number(recallBridgeTransaction.message!.destChainId),
+        Number(recallBridgeTransaction.message!.srcChainId),
       );
       expect(getPublicClient).toHaveBeenCalledWith(expect.anything(), {
         chainId: Number(recallBridgeTransaction.message!.destChainId),
@@ -627,23 +586,8 @@ describe('BridgeProver', () => {
     });
   });
 
-  describe('getLatestSyncedBlockNumber() - additional error scenarios', () => {
-    it('should throw ClientError when public client is null for L1 destination', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-      const chainA = BigInt(L2_CHAIN_ID);
-      const chainB = BigInt(L1_CHAIN_ID);
-
-      vi.mocked(getPublicClient).mockReturnValue(null as unknown as ReturnType<typeof getPublicClient>);
-
-      // When / Then
-      await expect(bridgeProver.getLatestSyncedBlockNumber(chainA, chainB)).rejects.toThrow(ClientError);
-    });
-  });
-
   describe('getEncodedSignalProof() - checkpoint verification failures', () => {
     const validBlockNo = '0x9b7';
-    const validSignalSlot = '0x1eb55981d51be65667e21e49934d6cb2f5fcc239607297a8280d18c3f64a978b';
 
     const realBridgeTransaction: BridgeTransaction = {
       amount: 5000000000000000000n,
@@ -678,14 +622,8 @@ describe('BridgeProver', () => {
       // Given
       const bridgeProver = new BridgeProver();
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(
-        BigInt(realBridgeTransaction.blockNumber!),
-      );
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(realBridgeTransaction.blockNumber!)));
 
-      // Mock checkpoint NOT found - verifyCheckpoint calls readContract which throws,
-      // resulting in ProofGenerationError. Use mockRejectedValue (not Once) since
-      // verifyCheckpoint may call readContract multiple times for diagnostics.
       vi.mocked(readContract).mockRejectedValue(new Error('Checkpoint not found'));
 
       const mockClient = {
@@ -727,8 +665,7 @@ describe('BridgeProver', () => {
       const bridgeProver = new BridgeProver();
       const bridgeTx = l1ToL2Transaction();
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(BigInt(bridgeTx.blockNumber!));
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(bridgeTx.blockNumber!)));
       checkpointMissingWithAnchorStore('0x000000000000000000000000000000000000dEaD');
 
       // When / Then: a deployment mismatch no later checkpoint can cure is not a "not synced yet"
@@ -740,8 +677,7 @@ describe('BridgeProver', () => {
       const bridgeProver = new BridgeProver();
       const bridgeTx = l1ToL2Transaction();
 
-      vi.spyOn(bridgeProver, 'getSignalSlot').mockResolvedValue(validSignalSlot);
-      vi.spyOn(bridgeProver, 'getLatestSyncedBlockNumber').mockResolvedValue(BigInt(bridgeTx.blockNumber!));
+      vi.mocked(getProofTarget).mockResolvedValue(checkpointAt(BigInt(bridgeTx.blockNumber!)));
       // The same store, reported in a different letter case as a node may
       const signalService = routingContractsMap[L2_CHAIN_ID][L1_CHAIN_ID].signalServiceAddress;
       checkpointMissingWithAnchorStore('0x' + signalService.slice(2).toUpperCase());
@@ -755,78 +691,180 @@ describe('BridgeProver', () => {
     const testParams = {
       srcChainId: L1_CHAIN_ID,
       destChainId: L2_CHAIN_ID,
-      bridgeAddress: zeroAddress,
       msgHash: zeroHash as Hash,
       encodedProof: '0x1234' as Hex,
-      blockId: 100n,
-      rootHash: '0xabcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234' as Hex,
     };
 
-    it('should succeed when checkpoint exists and state roots match', async () => {
+    it('asks the destination SignalService to verify the proof', async () => {
       // Given
       const bridgeProver = new BridgeProver();
-
-      // Mock checkpoint found with matching state root
-      vi.mocked(readContract).mockResolvedValueOnce({
-        blockNumber: testParams.blockId,
-        blockHash: zeroHash,
-        stateRoot: testParams.rootHash,
-      });
-
-      const mockClient = {
-        call: vi.fn().mockResolvedValue({}),
-      };
+      const mockClient = { call: vi.fn().mockResolvedValue({}) };
       vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ReturnType<typeof getPublicClient>);
 
-      // When / Then - should not throw
+      // When
       await expect(bridgeProver.verifyProofPreFlight(testParams)).resolves.toBeUndefined();
-    });
 
-    it('should throw ProofGenerationError when checkpoint is not found', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-
-      // Mock checkpoint NOT found
-      vi.mocked(readContract).mockRejectedValueOnce(new Error('Checkpoint not found'));
-
-      // When / Then
-      await expect(bridgeProver.verifyProofPreFlight(testParams)).rejects.toThrow(ProofGenerationError);
-    });
-
-    it('should throw ProofGenerationError when state root mismatches', async () => {
-      // Given
-      const bridgeProver = new BridgeProver();
-
-      // Mock checkpoint with different state root
-      vi.mocked(readContract).mockResolvedValueOnce({
-        blockNumber: testParams.blockId,
-        blockHash: zeroHash,
-        stateRoot: '0xdifferentrootdifferentrootdifferentrootdifferentrootdifferentroot',
+      // Then
+      expect(mockClient.call).toHaveBeenCalledWith({
+        to: routingContractsMap[L2_CHAIN_ID][L1_CHAIN_ID].signalServiceAddress,
+        data: encodeFunctionData({
+          abi: signalServiceAbi,
+          functionName: 'verifySignalReceived',
+          args: [
+            BigInt(L1_CHAIN_ID),
+            routingContractsMap[L1_CHAIN_ID][L2_CHAIN_ID].bridgeAddress,
+            testParams.msgHash,
+            testParams.encodedProof,
+          ],
+        }),
       });
-
-      // When / Then
-      await expect(bridgeProver.verifyProofPreFlight(testParams)).rejects.toThrow(ProofGenerationError);
     });
 
     it('should not throw when verifySignalReceived fails (non-blocking)', async () => {
       // Given
       const bridgeProver = new BridgeProver();
-
-      // Mock checkpoint found with matching state root
-      vi.mocked(readContract).mockResolvedValueOnce({
-        blockNumber: testParams.blockId,
-        blockHash: zeroHash,
-        stateRoot: testParams.rootHash,
-      });
-
-      // Mock verifySignalReceived call to fail
-      const mockClient = {
-        call: vi.fn().mockRejectedValue(new Error('Signal not received')),
-      };
+      const mockClient = { call: vi.fn().mockRejectedValue(new Error('Signal not received')) };
       vi.mocked(getPublicClient).mockReturnValue(mockClient as unknown as ReturnType<typeof getPublicClient>);
 
-      // When / Then - should not throw despite verifySignalReceived failure
+      // When / Then
       await expect(bridgeProver.verifyProofPreFlight(testParams)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('Etna targets', () => {
+    const ANCHOR = 24_123_456n;
+    const TIMESTAMP = 1_797_640_000n;
+    const L1_STATE_ROOT = keccak256(stringToHex('L1_STATE_ROOT'));
+    const etnaTarget: ProofTarget = { kind: 'etna', blockNumber: ANCHOR, blockId: TIMESTAMP };
+
+    const l1ToL2Claim: BridgeTransaction = {
+      ...MOCK_BRIDGE_TX_1,
+      message: { ...MOCK_MESSAGE_L1_L2, destChainId: BigInt(L2_CHAIN_ID) },
+    };
+    const l2ToL1Recall: BridgeTransaction = {
+      ...MOCK_BRIDGE_TX_1,
+      srcChainId: BigInt(L2_CHAIN_ID),
+      destChainId: BigInt(L1_CHAIN_ID),
+      message: { ...MOCK_MESSAGE_L2_L1, srcChainId: BigInt(L2_CHAIN_ID) },
+    };
+
+    const l2StateRootAt = (root: Hash) =>
+      vi.mocked(readContract).mockImplementation((async (
+        _config: unknown,
+        { functionName, args, chainId }: { functionName: string; args?: unknown[]; chainId: number },
+      ) => {
+        if (functionName === 'getStateRoot' && chainId === L2_CHAIN_ID && args?.[0] === TIMESTAMP) return root;
+        throw new Error('SS_CHECKPOINT_NOT_FOUND');
+      }) as unknown as typeof readContract);
+
+    const chainsWithL1StateRoot = (stateRoot: Hash) => {
+      const l1 = {
+        getBlock: vi.fn().mockResolvedValue({ number: ANCHOR, stateRoot, hash: '0x1' }),
+        request: vi.fn().mockResolvedValue({
+          balance: '0x0',
+          accountProof: ['0x1234'],
+          codeHash: zeroHash,
+          nonce: '0x1',
+          storageHash: zeroHash,
+          storageProof: [{ key: zeroHash, value: '0x1', proof: ['0x5678'] }],
+        }),
+      };
+      const l2 = { call: vi.fn().mockResolvedValue({}) };
+      vi.mocked(getPublicClient).mockImplementation(((_config: unknown, { chainId }: { chainId: number }) =>
+        chainId === L1_CHAIN_ID ? l1 : l2) as unknown as typeof getPublicClient);
+      return l1;
+    };
+
+    const decodeHop = (proof: Hex) => {
+      const [[hop]] = decodeAbiParameters(
+        [
+          {
+            type: 'tuple[]',
+            components: [
+              { name: 'chainId', type: 'uint64' },
+              { name: 'blockId', type: 'uint64' },
+              { name: 'rootHash', type: 'bytes32' },
+              { name: 'cacheOption', type: 'uint8' },
+              { name: 'accountProof', type: 'bytes[]' },
+              { name: 'storageProof', type: 'bytes[]' },
+            ],
+          },
+        ],
+        proof,
+      );
+      return hop;
+    };
+
+    afterEach(() => {
+      vi.mocked(getPublicClient).mockReset();
+      vi.mocked(readContract).mockReset();
+    });
+
+    it('proves an L1 to L2 claim at the anchor block against the root L2 stores for its timestamp', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      const l1 = chainsWithL1StateRoot(L1_STATE_ROOT);
+
+      // When
+      const proof = await bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim });
+
+      // Then
+      expect(decodeHop(proof)).toMatchObject({
+        chainId: BigInt(L2_CHAIN_ID),
+        blockId: TIMESTAMP,
+        rootHash: L1_STATE_ROOT,
+      });
+      expect(l1.request).toHaveBeenCalledWith({
+        method: 'eth_getProof',
+        params: [L1_ADDRESSES.signalServiceAddress, [expect.any(String)], numberToHex(ANCHOR)],
+      });
+    });
+
+    it('reports an unavailable Etna root without consulting the Anchor checkpoint store', async () => {
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      vi.mocked(readContract)
+        .mockRejectedValueOnce(new Error('SS_CHECKPOINT_NOT_FOUND'))
+        .mockResolvedValue(zeroAddress);
+
+      await expect(bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim })).rejects.toThrow(ProofGenerationError);
+      expect(readContract).not.toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ functionName: 'checkpointStore' }),
+      );
+    });
+
+    it('rejects an anchor block whose state root differs from the L2 root, before eth_getProof', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      const l1 = chainsWithL1StateRoot(keccak256(stringToHex('REORGED_ROOT')));
+
+      // When / Then
+      await expect(bridgeProver.getEncodedSignalProof({ bridgeTx: l1ToL2Claim })).rejects.toThrow(ProofGenerationError);
+      expect(l1.request).not.toHaveBeenCalled();
+    });
+
+    it('proves an L2 to L1 recall from L1 state, resolved for L2 as the verifier', async () => {
+      // Given
+      const bridgeProver = new BridgeProver();
+      vi.mocked(getProofTarget).mockResolvedValue(etnaTarget);
+      l2StateRootAt(L1_STATE_ROOT);
+      chainsWithL1StateRoot(L1_STATE_ROOT);
+
+      // When
+      const proof = await bridgeProver.getEncodedSignalProofForRecall({ bridgeTx: l2ToL1Recall });
+
+      // Then
+      expect(getProofTarget).toHaveBeenCalledWith(L1_CHAIN_ID, L2_CHAIN_ID);
+      expect(decodeHop(proof)).toMatchObject({
+        chainId: BigInt(L2_CHAIN_ID),
+        blockId: TIMESTAMP,
+        rootHash: L1_STATE_ROOT,
+      });
     });
   });
 });

@@ -24,3 +24,13 @@ export const anchorGetBlockStateAbi = [
     stateMutability: 'view',
   },
 ] as const;
+
+export const signalServiceGetStateRootAbi = [
+  {
+    type: 'function',
+    name: 'getStateRoot',
+    inputs: [{ name: '_id', type: 'uint64' }],
+    outputs: [{ name: 'stateRoot_', type: 'bytes32' }],
+    stateMutability: 'view',
+  },
+] as const;
