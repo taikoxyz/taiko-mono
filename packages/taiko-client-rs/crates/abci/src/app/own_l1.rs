@@ -88,17 +88,14 @@ impl<L: L1Source> L1Source for OwnL1<L> {
         Ok(number)
     }
 
-    /// Passed through.
     async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error> {
         self.inner.canonical_hash(number).await
     }
 
-    /// Passed through.
     async fn header(&self, number: u64) -> Result<RawL1Header, L1Error> {
         self.inner.header(number).await
     }
 
-    /// Passed through.
     async fn account_witness(
         &self,
         address: Address,
@@ -108,7 +105,6 @@ impl<L: L1Source> L1Source for OwnL1<L> {
         self.inner.account_witness(address, slots, block).await
     }
 
-    /// Passed through.
     async fn finalized_unzen_hash(
         &self,
         inbox: Address,
@@ -117,12 +113,10 @@ impl<L: L1Source> L1Source for OwnL1<L> {
         self.inner.finalized_unzen_hash(inbox, hash).await
     }
 
-    /// Passed through.
     async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
         self.inner.call_at(address, input, hash).await
     }
 
-    /// Passed through.
     async fn inbox_logs(
         &self,
         inbox: Address,
@@ -134,7 +128,6 @@ impl<L: L1Source> L1Source for OwnL1<L> {
         self.inner.inbox_logs(inbox, topic0, topic1, from, to).await
     }
 
-    /// Passed through.
     async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
         self.inner.storage_at(address, slot, block).await
     }
