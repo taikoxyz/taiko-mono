@@ -643,6 +643,35 @@ async fn invalid_execution_rejects_but_transient_execution_retries() {
     }
 }
 
+/// A rebuild the EL refuses once is retried, one it keeps refusing is rejected.
+#[tokio::test(start_paused = true)]
+async fn rebuild_refused_retries_then_rejects() {
+    let refused = || {
+        Err(EngineError::RebuildRefused(Box::new(EngineError::ErrorReply {
+            call: "engine_getPayloadV6".into(),
+            code: -32603,
+            message: "block access list exceeds the item limit".into(),
+        })))
+    };
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    let new_payloads = |app: &App<MockL1, MockEngine>| {
+        app.engine().calls().iter().filter(|call| matches!(call, EngineCall::NewPayload(_))).count()
+    };
+    let before = new_payloads(&app);
+    app.engine()
+        .state()
+        .new_payload_script
+        .extend((0..crate::app::REBUILD_ATTEMPTS).map(|_| refused()));
+    assert_eq!(rejected(&mut app, &env).await, "payload_invalid");
+    assert_eq!(new_payloads(&app) - before, crate::app::REBUILD_ATTEMPTS as usize);
+    assert!(app.verdicts.is_empty());
+
+    app.engine().state().new_payload_script.push_back(refused());
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+}
+
 #[tokio::test(start_paused = true)]
 async fn engine_timeout_waits_without_a_false_rejection() {
     let fx = Fixture::genesis(1);

@@ -11,7 +11,7 @@ use super::{
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
 use crate::{
-    engine::{Engine, PayloadVerdict},
+    engine::{Engine, EngineError, PayloadVerdict},
     envelope::{AnchorWitness, single_envelope},
     l1::{L1Source, OwnFinality, own_finality},
     metrics::AbciMetrics,
@@ -35,8 +35,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
             None => return Err(AbciError::Uninitialized("ProcessProposal")),
             Some(state) => {
                 let mut backoff = super::finalize::Backoff::new("proposal dependency", height);
+                let mut refused = 0;
                 loop {
                     let result = self.judge(state, &req).await;
+                    if let Err(Rejection::Engine(error @ EngineError::RebuildRefused(_))) = &result
+                    {
+                        refused += 1;
+                        if refused == super::REBUILD_ATTEMPTS {
+                            break Err(Rejection::PayloadInvalid(format!(
+                                "{error}, {refused} times"
+                            )));
+                        }
+                    }
                     if result.as_ref().err().is_some_and(Rejection::retryable_dependency) {
                         let rejection = result.as_ref().expect_err("retryable rejection");
                         let reason = if matches!(

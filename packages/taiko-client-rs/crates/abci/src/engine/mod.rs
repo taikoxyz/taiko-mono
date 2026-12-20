@@ -147,6 +147,13 @@ pub enum EngineError {
         /// The JSON-RPC error message.
         message: String,
     },
+    /// The rebuild of a received block ([`Engine::new_payload`]) failed with a retryable
+    /// [`EngineError::ErrorReply`]. alethia-reth answers a build that fails on the block's own
+    /// inputs, such as a block access list over the EIP-7928 item limit, with the same `-32603`
+    /// as a provider fault, so `ProcessProposal` retries it only
+    /// [`REBUILD_ATTEMPTS`](crate::app::REBUILD_ATTEMPTS) times.
+    #[error("the engine refused to rebuild the block: {0}")]
+    RebuildRefused(Box<EngineError>),
     /// The reply (or the request) could not be decoded (encoded); repeats on retry.
     #[error("engine RPC gave no usable reply: {0}")]
     BadReply(String),
@@ -196,13 +203,15 @@ impl EngineError {
     /// | `ErrorReply` `-32603`                      | yes       | internal error                  |
     /// | `ErrorReply` `-32099..=-32000`             | yes       | implementation-defined error    |
     /// | `ErrorReply`, any other code               | yes       | unknown, so not a known verdict |
+    /// | [`RebuildRefused`](Self::RebuildRefused)   | yes       | a retryable rebuild reply       |
     /// | [`BadReply`](Self::BadReply)               | no        | JSON of the wrong shape         |
     /// | every other variant                        | no        | malformed block, setup, verdict |
     ///
-    /// reth answers `-32603` on shutdown and provider faults, never for a bad block.
+    /// reth answers `-32603` on shutdown and provider faults, and alethia-reth also when a
+    /// rebuild fails on the block's own inputs ([`RebuildRefused`](Self::RebuildRefused)).
     pub const fn is_retryable(&self) -> bool {
         match self {
-            Self::Transport(_) => true,
+            Self::Transport(_) | Self::RebuildRefused(_) => true,
             Self::ErrorReply { code, .. } => {
                 !matches!(*code, -38100 | -38005..=-38001 | -32700 | -32602..=-32600)
             }

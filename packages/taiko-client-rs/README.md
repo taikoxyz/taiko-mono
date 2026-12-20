@@ -272,7 +272,9 @@ first landing is final in own L1, keep S's state and set a proof window of at le
 A safety halt (a committed block or the execution engine contradicting the app state) exits the
 process with status 2. Investigate before restarting. An expired anchor or back-pressure can
 prevent a proposal or cause a validator to reject it. On an EL timeout, a dropped connection
-or a `SYNCING` response, `ProcessProposal` and `FinalizeBlock` both wait and retry. The local
+or a `SYNCING` response, `ProcessProposal` and `FinalizeBlock` both wait and retry. When the EL
+answers the block's rebuild with an internal error three times, `ProcessProposal` rejects the
+block, because alethia-reth gives the same error for a block that it can never build. The local
 CometBFT node cannot process votes or advance rounds until the call returns. At the lowest
 undecided height, if waiting validators hold at least a third of that signing set's power,
 the others cannot form a new quorum. Earlier votes can still decide the block. A wait in

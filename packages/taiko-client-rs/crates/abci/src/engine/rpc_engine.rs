@@ -319,7 +319,8 @@ impl Engine for RpcEngine {
 
     /// Rebuilds `block` from [`rebuild_attributes`] to learn its block access list, then sends
     /// the rebuilt payload to `engine_newPayloadV5` ([`repair_invalid`] applies). A build status
-    /// other than `VALID` is the verdict, and so is a rebuild that differs from `block`.
+    /// other than `VALID` is the verdict, and so is a rebuild that differs from `block`. A
+    /// retryable error reply to the rebuild is [`EngineError::RebuildRefused`].
     async fn new_payload(&self, block: &ExecutionBlock) -> Result<PayloadVerdict, EngineError> {
         let attrs = rebuild_attributes(block)?;
         let (payload, root) = match self.build_payload(block.header.parent_hash, attrs).await {
@@ -327,6 +328,9 @@ impl Engine for RpcEngine {
             Err(EngineError::BuildNotStarted(
                 status @ (PayloadVerdict::Invalid(_) | PayloadVerdict::Syncing),
             )) => return Ok(status),
+            Err(error @ EngineError::ErrorReply { .. }) if error.is_retryable() => {
+                return Err(EngineError::RebuildRefused(Box::new(error)));
+            }
             Err(error) => return Err(error),
         };
         let rebuilt = block_from_payload(&payload, root)?;
@@ -1210,6 +1214,17 @@ mod tests {
             "{err:?}"
         );
         assert!(!err.is_retryable(), "an unknown payload is a verdict");
+
+        m.auth.push_success(&fcu(status("VALID", None), Some("0x0000000000000001")));
+        m.auth.push(error(-32603, "block access list exceeds the item limit"));
+        let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::RebuildRefused(reply)
+                if matches!(&**reply, EngineError::ErrorReply { call, code: -32603, .. }
+                    if call.contains("engine_getPayloadV6"))),
+            "{err:?}"
+        );
+        assert!(err.is_retryable(), "a refused rebuild may be transient");
 
         push_rebuild(&m.auth);
         m.auth.push(error(-32603, "beacon consensus engine task stopped"));

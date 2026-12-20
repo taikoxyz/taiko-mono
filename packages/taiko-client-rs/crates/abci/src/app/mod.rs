@@ -83,6 +83,11 @@ pub const ELSYNC_POLL: Duration = Duration::from_secs(1);
 /// any other engine error is the EL's deterministic answer and halts.
 pub const FINALIZE_RETRY_INITIAL: Duration = Duration::from_millis(100);
 
+/// How many times `ProcessProposal` asks the EL to rebuild a block before it rejects the block
+/// ([`EngineError::RebuildRefused`]). The EL cannot tell a block it can never build apart from
+/// a passing fault, and waiting forever would stop this node's consensus at that height.
+pub const REBUILD_ATTEMPTS: u32 = 3;
+
 /// Cap of the doubling pause between retries.
 pub const FINALIZE_RETRY_MAX: Duration = Duration::from_secs(5);
 
