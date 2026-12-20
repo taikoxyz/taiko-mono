@@ -450,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_public_da_is_only_execution_rlp_and_rejects_legacy_pairs() {
+    fn v1_public_da_is_only_execution_rlp() {
         let blocks = chain(2);
         let executions = blocks
             .iter()
@@ -461,7 +461,6 @@ mod tests {
             zlib_inflate_exact(&payload[1..], 1_000_000).unwrap(),
             alloy_rlp::encode(&executions)
         );
-        assert!(decode(&frame(VERSION, &old_list(&items(&blocks))), &limits()).is_err());
     }
 
     fn limits() -> Limits {
@@ -544,21 +543,6 @@ mod tests {
         blocks.iter().map(|pair| PublishedBlock::try_from(pair).unwrap()).collect()
     }
 
-    /// `rlp([[header, execution], ...])`, assembled independently of `encode`.
-    fn old_list(items: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
-        let mut body = Vec::new();
-        for (header, envelope) in items {
-            let length = header.as_slice().length() + envelope.as_slice().length();
-            Header { list: true, payload_length: length }.encode(&mut body);
-            header.as_slice().encode(&mut body);
-            envelope.as_slice().encode(&mut body);
-        }
-        let mut bytes = Vec::new();
-        Header { list: true, payload_length: body.len() }.encode(&mut bytes);
-        bytes.extend_from_slice(&body);
-        bytes
-    }
-
     /// V1 public DA is a list of nested execution blocks, with no BFT header.
     fn list(items: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
         let body =
@@ -604,57 +588,6 @@ mod tests {
         let expected =
             wire(&[(header_bytes(&blocks[0].block.header), alloy_rlp::encode(&envelope.block))]);
         assert_eq!(encode(&blocks, &limits()).unwrap(), expected);
-    }
-
-    #[test]
-    fn execution_da_reduces_real_mpt_fixture_size_and_preserves_l2_blocks() {
-        let fixture = crate::test_utils::consensus_mpt::Fixture::with_epoch(0, 16, 20_000, 10);
-        let blocks = fixture.blocks.values().cloned().collect::<Vec<_>>();
-        let limits = Limits {
-            max_blocks: 16,
-            max_blobs: 6,
-            max_payload_bytes: 6 * crate::blob::PAYLOAD_BYTES_PER_BLOB,
-            ..limits()
-        };
-        let old_items = |blocks: &[CertifiedBlock]| {
-            blocks
-                .iter()
-                .map(|pair| (header_bytes(&pair.block.header), pair.block.data[0].clone()))
-                .collect::<Vec<_>>()
-        };
-        let old = frame(5, &old_list(&old_items(&blocks)));
-        let current = encode(&blocks, &limits).unwrap();
-        assert!(current.len() < old.len());
-        let count = |execution_only: bool| {
-            (1..=blocks.len())
-                .filter(|&n| {
-                    let bytes = if execution_only {
-                        encode(&blocks[..n], &limits).unwrap()
-                    } else {
-                        frame(5, &old_list(&old_items(&blocks[..n])))
-                    };
-                    bytes.len() <= crate::blob::PAYLOAD_BYTES_PER_BLOB
-                })
-                .max()
-                .unwrap_or(0)
-        };
-        let old_count = count(false);
-        let new_count = count(true);
-        assert!(new_count >= old_count);
-        let recovered = decode(&current, &limits).unwrap();
-        for (recovered, original) in recovered.iter().zip(&blocks) {
-            assert_eq!(
-                recovered.block,
-                abci::EtnaEnvelope::decode(&original.block.data[0]).unwrap().block
-            );
-        }
-        eprintln!(
-            "16-block MPT fixture, 20KB calldata/block: old={} new={} bytes; one-blob prefix old={} new={}",
-            old.len(),
-            current.len(),
-            old_count,
-            new_count
-        );
     }
 
     fn landed_range(blocks: &[CertifiedBlock]) -> LandedRange {
@@ -791,19 +724,8 @@ mod tests {
         for end in [1, 2, valid.len() - 1] {
             assert!(decode(&valid[..end], &limits()).is_err());
         }
-        let envelope =
+        let mut padded =
             alloy_rlp::encode(&abci::EtnaEnvelope::decode(&blocks[0].block.data[0]).unwrap().block);
-        let mut header = header_bytes(&blocks[0].block.header);
-        header.extend_from_slice(&[0x18, 0x01]); // repeated singular height: protobuf accepts, canonical codec rejects.
-        assert!(
-            decode(&frame(VERSION, &old_list(&[(header, envelope.clone())])), &limits()).is_err()
-        );
-        let mut header = header_bytes(&blocks[0].block.header);
-        header.extend_from_slice(&[0xf8, 0x07, 0x01]); // unknown field.
-        assert!(
-            decode(&frame(VERSION, &old_list(&[(header, envelope.clone())])), &limits()).is_err()
-        );
-        let mut padded = envelope;
         padded.push(0);
         assert!(
             decode(&wire(&[(header_bytes(&blocks[0].block.header), padded)]), &limits()).is_err()

@@ -16,7 +16,6 @@ alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", re
 alloy-consensus = { version = "2.4.2", features = ["serde"] }
 alloy-genesis = "2.4.2"
 alloy-primitives = { version = "1.6.1", features = ["serde"] }
-alloy-rlp = "0.3.16"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
 reth-chainspec = { git = "https://github.com/ethereum-optimism/reth", tag = "op-v2.8.1-1" }
@@ -41,6 +40,7 @@ thiserror = "2"
 
 [dev-dependencies]
 alloy-eips = "2.4.2"
+alloy-rlp = "0.3.16"
 alloy-trie = { version = "0.9.5", features = ["ethereum"] }
 
 [profile.dev]
