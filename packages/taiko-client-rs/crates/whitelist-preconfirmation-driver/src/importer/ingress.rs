@@ -16,6 +16,7 @@ use protocol::codec::ZlibTxListCodec;
 use tracing::{debug, warn};
 
 use crate::{
+    cache::unix_seconds,
     codec::{
         DecodedUnsafePayload, MAX_COMPRESSED_TX_LIST_BYTES, MAX_DECOMPRESSED_TX_LIST_BYTES,
         WhitelistExecutionPayloadEnvelope,
@@ -32,6 +33,15 @@ use super::{
         validate_execution_payload_for_preconf,
     },
 };
+
+/// Gossip topic an envelope arrived on.
+#[derive(Clone, Copy)]
+enum IngressSource {
+    /// preconfBlocks gossip.
+    Payload,
+    /// responsePreconfBlocks reply.
+    Response,
+}
 
 /// Return whether an envelope is at or below a written event-confirmed tip.
 pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option<u64>) -> bool {
@@ -50,8 +60,15 @@ impl WhitelistPreconfirmationImporter {
     async fn ingest_validated_envelope(
         &mut self,
         envelope: Arc<WhitelistExecutionPayloadEnvelope>,
-        ingress_source: &'static str,
+        source: IngressSource,
     ) {
+        let ingress_source = match source {
+            IngressSource::Payload => "payload",
+            IngressSource::Response => "response",
+        };
+        if matches!(source, IngressSource::Payload) {
+            self.state.record_pending_gossip(&envelope, unix_seconds()).await;
+        }
         let confirmed_tip = match self.head_l1_origin_block_id().await {
             Ok(tip) => tip,
             Err(err) => {
@@ -117,7 +134,7 @@ impl WhitelistPreconfirmationImporter {
         payload: DecodedUnsafePayload,
     ) -> Result<()> {
         let envelope = normalize_unsafe_payload_envelope(payload.envelope, payload.wire_signature);
-        self.validate_and_ingest(envelope, "payload").await
+        self.validate_and_ingest(envelope, IngressSource::Payload).await
     }
 
     /// Handle an incoming unsafe response from the `responsePreconfBlocks` topic.
@@ -125,7 +142,7 @@ impl WhitelistPreconfirmationImporter {
         &mut self,
         envelope: WhitelistExecutionPayloadEnvelope,
     ) -> Result<()> {
-        self.validate_and_ingest(envelope, "response").await
+        self.validate_and_ingest(envelope, IngressSource::Response).await
     }
 
     /// Run payload-level validation and ingest the envelope, tagged with its ingress source.
@@ -135,7 +152,7 @@ impl WhitelistPreconfirmationImporter {
     async fn validate_and_ingest(
         &mut self,
         envelope: WhitelistExecutionPayloadEnvelope,
-        ingress_source: &'static str,
+        ingress_source: IngressSource,
     ) -> Result<()> {
         validate_execution_payload_for_preconf(
             &envelope.execution_payload,

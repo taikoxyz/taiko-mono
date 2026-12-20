@@ -1,7 +1,7 @@
 import EtnaModel.PerBlockCommittee
 
 /-! Decoded landing-proof validator openings and commit checks. The fixed generation origin
-and the slot 285 checkpoint are authenticated inputs. The adapters open header and state
+and the slot 257 checkpoint are authenticated inputs. The adapters open header and state
 commitments and verify canonical secp256k1eth vote signatures. -/
 namespace Etna.Design.PerBlockGuest
 open PerBlockCommittee

@@ -75,6 +75,58 @@ theorem transaction_preserves_snapshot {s : State} {adapters : Adapters} {ctx : 
       exact ⟨rfl, rfl⟩
     · cases applied
 
+/-- A registrar update writes just the requested flag and emits the requested value, even
+when that value was already stored (STAKE-4.1-40b). -/
+theorem set_key_allowed_effects {s : State} {adapters : Adapters} {ctx : Context}
+    {ckAddr : Nat} {allowed : Bool} {result : Result}
+    (ok : execute s adapters ctx (.setKeyAllowed ckAddr allowed) = some result) :
+    s.config.registrar ≠ 0 ∧ ctx.caller = s.config.registrar ∧
+      result.keyAllowedSet = some (ckAddr, allowed) ∧ result.transfers = [] ∧
+      result.state.bonds = s.bonds ∧ result.state.seats = s.seats ∧
+      result.state.snapshot = s.snapshot ∧ result.state.minStake = s.minStake ∧
+      ∀ addr, keyAllowed result.state addr =
+        if addr = ckAddr then allowed else keyAllowed s addr := by
+  simp only [execute, transact] at ok
+  split at ok
+  · cases ok
+  split at ok
+  next permitted =>
+    cases Option.some.inj ok
+    refine ⟨permitted.1, permitted.2, rfl, rfl, rfl, rfl, rfl, rfl, fun addr ↦ ?_⟩
+    apply Bool.eq_iff_iff.mpr
+    cases allowed <;> by_cases same : addr = ckAddr <;> simp [keyAllowed, same]
+  · cases ok
+
+/-- A key off the allowlist cannot register or regain a seat by topping up (STAKE-4.1-14a). -/
+theorem unlisted_key_cannot_take_seat {s : State} {adapters : Adapters} {ctx : Context}
+    {key : Key} (enabled : s.config.registrar ≠ 0) (denied : keyAllowed s key.ckAddr = false) :
+    (∀ amount pop, execute s adapters ctx (.register key amount pop) = none) ∧
+      ∀ id bond amount, bondAt s id = some bond → bond.key = key → bond.seat = none →
+        s.minStake ≤ bond.effStake + amount → execute s adapters ctx (.topUp id amount) = none := by
+  constructor
+  · intro amount pop
+    simp only [execute, transact]
+    split
+    · rfl
+    split
+    · rfl
+    next valid =>
+      have enough := Nat.le_of_not_lt (show ¬ amount < s.minStake from fun low ↦ by
+        simp [low] at valid)
+      have owner : ctx.caller ≠ 0 := fun zero ↦ by simp [zero] at valid
+      simp [keyAllowed] at denied
+      simp [seatEligibleBond, eligible, Bond.withdrawn, owner, enough, enabled, keyAllowed, denied]
+  · intro id bond amount found same vacant enough
+    simp only [execute, transact, found, Option.bind_eq_bind, Option.bind_some]
+    split
+    · rfl
+    split
+    next valid =>
+      have owner : bond.owner ≠ 0 := by simpa [Bond.withdrawn] using valid.2.1
+      simp [seatEligibleBond, eligible, Bond.withdrawn, owner, valid.2.2.1, enough, vacant,
+        enabled, same, denied]
+    · rfl
+
 /-- The initializer checks the same bounds as genesis and emits the update event. -/
 theorem initialize_min_stake (config : Config) (genesis : Bool) :
     initializeStaking config genesis =
@@ -260,8 +312,8 @@ private structure Core (adapters : Adapters) (s : State) : Prop where
 private theorem core_frame {adapters : Adapters} {s t : State} (core : Core adapters s)
     (config : t.config = s.config) (bonds : t.bonds = s.bonds) (seats : t.seats = s.seats)
     (minimum : t.minStake = s.minStake) : Core adapters t := by
-  obtain ⟨tc, tb, ts, tg, tn, tm⟩ := t
-  obtain ⟨sc, sb, ss, sg, sn, sm⟩ := s
+  obtain ⟨tc, tb, ts, tg, tn, tm, ta⟩ := t
+  obtain ⟨sc, sb, ss, sg, sn, sm, sa⟩ := s
   simp only at config bonds seats minimum
   subst config bonds seats minimum
   exact ⟨core.size, core.occupied, core.recorded, core.drained, core.keys, core.minimum⟩
@@ -372,6 +424,8 @@ private theorem core_seatEligibleBond {adapters : Adapters} {s t : State} {id : 
   unfold seatEligibleBond at seated
   split at seated
   next admitted =>
+    split at seated
+    · cases seated
     obtain ⟨k, vacant, seated⟩ := Option.bind_eq_some_iff.mp seated
     cases Option.some.inj seated
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at admitted
@@ -597,9 +651,10 @@ private def Bounded (c : Config) : Prop :=
 
 private theorem frame_eq {s t : State} (config : t.config = s.config)
     (generation : t.generation = s.generation) (snapshot : t.snapshot = s.snapshot) :
-    { s with bonds := t.bonds, seats := t.seats, minStake := t.minStake } = t := by
-  obtain ⟨tc, tb, ts, tg, tn, tm⟩ := t
-  obtain ⟨sc, sb, ss, sg, sn, sm⟩ := s
+    { s with bonds := t.bonds, seats := t.seats, minStake := t.minStake,
+             allowedKeys := t.allowedKeys } = t := by
+  obtain ⟨tc, tb, ts, tg, tn, tm, ta⟩ := t
+  obtain ⟨sc, sb, ss, sg, sn, sm, sa⟩ := s
   simp only at config generation snapshot
   subst config generation snapshot
   rfl
@@ -664,6 +719,13 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
       ∀ seat occupant, liveSeat result.state seat = some occupant →
         liveSeat s seat = some occupant ∨ occupant.misses = 0 := by
   cases action with
+  | setKeyAllowed ckAddr allowed =>
+    simp only [transact] at done
+    split at done
+    · cases Option.some.inj done
+      exact ⟨core_frame core rfl rfl rfl rfl, rfl, rfl, rfl, grows_refl _ _ _, fun _ ↦ rfl,
+        fun _ _ live ↦ Or.inl live⟩
+    · cases done
   | setMinStake value =>
     simp only [transact] at done
     split at done
@@ -700,11 +762,15 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
         cases ok : adapters.registerOK ctx.caller key pop with
         | true => rfl
         | false => simp [ok] at rejected
+      have owner : (ctx.caller == 0) = false := by
+        cases zero : ctx.caller == 0 with
+        | false => rfl
+        | true => simp [zero] at rejected
       have pushed := core_push (bond := { key, owner := ctx.caller, effStake := amount })
-        core rfl rfl fresh registered
+        core rfl owner fresh registered
       obtain ⟨updatedCore, updatedConfig, updatedSnapshot, updatedGeneration, ⟨slot, updatedBonds⟩,
         updatedSeats⟩ := core_seatEligibleBond pushed Array.getElem?_push_size rfl rfl
-          (fun _ held ↦ by cases held) (fun withdrawn ↦ by cases withdrawn) seated
+          (fun _ held ↦ by cases held) (fun withdrawn ↦ by cases owner.symm.trans withdrawn) seated
       refine ⟨updatedCore, updatedConfig, updatedSnapshot, updatedGeneration,
         ⟨fun i old read ↦ ?_, fun i bond read late ↦ ?_⟩, fun _ ↦ ?_, updatedSeats⟩
       · refine ⟨old, ?_, moves_of rfl (Or.inl rfl) (Or.inl rfl) rfl⟩
@@ -741,7 +807,7 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
             have ok := seated_bond core found (show bond.seat = some seat from held)
             simp only [eligible, decide_eq_true_eq] at ok ⊢
             exact ⟨unwithdrawn, open', Nat.le_trans ok.2.2 (Nat.le_add_right _ _)⟩)
-          (fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn) seated
+          (fun withdrawn ↦ by cases unwithdrawn.symm.trans withdrawn) seated
       refine ⟨updatedCore, updatedConfig, updatedSnapshot, updatedGeneration, ?_, fun _ ↦ ?_,
         updatedSeats⟩
       · rw [updatedBonds]
@@ -762,7 +828,7 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
       obtain ⟨bonds, -, config, snapshot, generation⟩ :=
         releaseSeat_frame s id { bond with exitHeight := ctx.height }
       refine ⟨core_releaseSeat core found rfl rfl
-          (fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn),
+          (fun withdrawn ↦ by cases unwithdrawn.symm.trans withdrawn),
         config, snapshot, generation, ?_, fun _ ↦ ?_, fun seat occupant live ↦ ?_⟩
       · rw [bonds]
         refine grows_set found (moves_of rfl (Or.inr ?_) (Or.inl rfl) rfl)
@@ -792,19 +858,19 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
         simp only [eligible, decide_eq_true_eq] at ok
         exact absurd ok.2.1 exited
       · have balance := principal_set (t := writeBond s id
-          { bond with owner := 0, effStake := 0, withdrawn := true }) found rfl
+          { bond with owner := 0, effStake := 0 }) found rfl
         dsimp only at balance ⊢
         split <;> simp only [paidOut, paidIn] at balance ⊢ <;> omega
     · cases done
-  | slashDoubleSign id a b sigA sigB =>
+  | slashDoubleSign generation a b sigA sigB =>
     unfold transact at done
     dsimp only at done
+    obtain ⟨id, -, done⟩ := Option.bind_eq_some_iff.mp done
     obtain ⟨bond, found, done⟩ := Option.bind_eq_some_iff.mp done
     have found : s.bonds[id]? = some bond := found
     split at done
-    next allowed =>
+    next =>
       cases Option.some.inj done
-      obtain ⟨unwithdrawn, -, -⟩ := allowed
       obtain ⟨bonds, -, config, snapshot, generation⟩ := releaseSeat_frame s id
         { bond with effStake := 0, exitHeight := min bond.exitHeight ctx.height }
       refine ⟨core_releaseSeat core found rfl rfl (fun _ ↦ rfl),
@@ -839,7 +905,7 @@ private theorem transact_spec {adapters : Adapters} {s : State} {ctx : Context}
           exitHeight := min bond.exitHeight ctx.height
           forfeited := true }
       refine ⟨core_releaseSeat core found rfl rfl
-          (fun withdrawn ↦ by rw [unwithdrawn] at withdrawn; cases withdrawn),
+          (fun withdrawn ↦ by cases unwithdrawn.symm.trans withdrawn),
         config, snapshot, generation, ?_, fun bounded ↦ ?_, fun seat occupant live ↦ ?_⟩
       · rw [bonds]
         exact grows_set found (moves_of rfl (Or.inr rfl) (Or.inr ⟨rfl, rfl⟩) rfl)

@@ -11,7 +11,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-49423408723923ad"],
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-d63dc67128f76ea3"],
       "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: commit_pipeline. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
@@ -23,7 +23,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-49423408723923ad"],
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-d63dc67128f76ea3"],
       "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: hplus2. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
@@ -35,7 +35,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-49423408723923ad"],
+      "sources": ["CURRENT_EN-d63dc67128f76ea3"],
       "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_append. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
@@ -47,7 +47,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-49423408723923ad"],
+      "sources": ["CURRENT_EN-d63dc67128f76ea3"],
       "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_height. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
     },
     {
@@ -81,7 +81,7 @@
       "assumptions": ["Decoded deployment parameters accepted by Config.valid"],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-940f282c2842edb5", "CURRENT_EN-49c4429a94c282b8"],
+      "sources": ["CURRENT_EN-940f282c2842edb5", "CURRENT_EN-8da036a4837ab517"],
       "scope": "The accepted penalty interval and release threshold are ordered positive uint16 values, and the penalty rate is in 1 through 10000 basis points."
     },
     {
@@ -110,6 +110,41 @@
     },
     {
       "module": "EtnaProofs.L2Staking",
+      "declaration": "Etna.Design.L2Staking.set_key_allowed_effects",
+      "type": "∀ {s : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters} {ctx : Etna.Design.L2Staking.Context}\n  {ckAddr : Nat} {allowed : Bool} {result : Etna.Design.L2Staking.Result},\n  Etna.Design.L2Staking.execute s adapters ctx (Etna.Design.L2Staking.Action.setKeyAllowed ckAddr allowed) =\n      Option.some result →\n    s.config.registrar ≠ 0 ∧\n      ctx.caller = s.config.registrar ∧\n        result.keyAllowedSet = Option.some (ckAddr, allowed) ∧\n          result.transfers = [] ∧\n            result.state.bonds = s.bonds ∧\n              result.state.seats = s.seats ∧\n                result.state.snapshot = s.snapshot ∧\n                  result.state.minStake = s.minStake ∧\n                    ∀ (addr : Nat),\n                      Etna.Design.L2Staking.keyAllowed result.state addr =\n                        if addr = ckAddr then allowed else Etna.Design.L2Staking.keyAllowed s addr",
+      "assumptions": [
+        "The caller and key address are decoded. Proxy upgrades are external."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-815d4cfd007a8455",
+        "CURRENT_EN-786167d4fe8bdfdf",
+        "CURRENT_EN-948b59c2b5bcd914"
+      ],
+      "scope": "A successful setKeyAllowed requires the nonzero registrar, changes only the selected flag and emits its value. Bonds, seats, the snapshot and the minimum stay unchanged."
+    },
+    {
+      "module": "EtnaProofs.L2Staking",
+      "declaration": "Etna.Design.L2Staking.unlisted_key_cannot_take_seat",
+      "type": "∀ {s : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters} {ctx : Etna.Design.L2Staking.Context}\n  {key : Etna.Design.L2Staking.Key},\n  s.config.registrar ≠ 0 →\n    Etna.Design.L2Staking.keyAllowed s key.ckAddr = Bool.false →\n      (∀ (amount : Nat) (pop : Etna.Design.Hash),\n          Etna.Design.L2Staking.execute s adapters ctx (Etna.Design.L2Staking.Action.register key amount pop) =\n            Option.none) ∧\n        ∀ (id : Nat) (bond : Etna.Design.L2Staking.Bond) (amount : Nat),\n          Etna.Design.L2Staking.bondAt s id = Option.some bond →\n            bond.key = key →\n              bond.seat = Option.none →\n                s.minStake ≤ bond.effStake + amount →\n                  Etna.Design.L2Staking.execute s adapters ctx (Etna.Design.L2Staking.Action.topUp id amount) =\n                    Option.none",
+      "assumptions": [
+        "The caller, key and amount are decoded. Registration and token transfers are adapters."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": [
+        "CURRENT_EN-815d4cfd007a8455",
+        "CURRENT_EN-68bfa9038625205b",
+        "CURRENT_EN-78acae9bcde2580f",
+        "CURRENT_EN-f231e6e84c4b3083",
+        "CURRENT_EN-786167d4fe8bdfdf",
+        "CURRENT_EN-948b59c2b5bcd914"
+      ],
+      "scope": "With a nonzero registrar, an unlisted key cannot register or take a vacant seat through a top-up."
+    },
+    {
+      "module": "EtnaProofs.L2Staking",
       "declaration": "Etna.Design.L2Staking.reachable_call_bond_step",
       "type": "∀ {adapters : Etna.Design.L2Staking.Adapters} {s : Etna.Design.L2Staking.State},\n  Etna.Design.L2Staking.Reachable adapters s →\n    ∀ (call : Nat × Etna.Design.L2Staking.Call),\n      (Etna.Design.L2Staking.applyCall adapters s call).config = s.config ∧\n        ∀ (id : Nat) (old : Etna.Design.L2Staking.Bond),\n          Etna.Design.L2Staking.bondAt s id = Option.some old →\n            ∃ new,\n              Etna.Design.L2Staking.bondAt (Etna.Design.L2Staking.applyCall adapters s call) id = Option.some new ∧\n                new.key = old.key ∧\n                  (new.exitHeight = old.exitHeight ∨ new.exitHeight = Min.min old.exitHeight call.fst) ∧\n                    (old.forfeited = Bool.true → new.forfeited = Bool.true) ∧\n                      (new.forfeited = Bool.true →\n                          old.forfeited = Bool.true ∨ new.exitHeight = Min.min old.exitHeight call.fst) ∧\n                        (old.withdrawn = Bool.true → new.withdrawn = Bool.true) ∧\n                          (new.withdrawn = Bool.true →\n                            old.withdrawn = Bool.true ∨\n                              new.exitHeight = old.exitHeight ∧ old.exitHeight + s.config.withdrawalDelay ≤ call.fst)",
       "assumptions": [
@@ -121,7 +156,7 @@
       "sources": [
         "CURRENT_EN-88a94547f15c5ecc",
         "CURRENT_EN-2c3fc20a62ede50c",
-        "CURRENT_EN-d29276d93f1badbf",
+        "CURRENT_EN-f4d3ea8429dbee80",
         "CURRENT_EN-569632a117833fb9"
       ],
       "scope": "One call keeps the configuration and every issued bond at its id with its key. The exit stays or becomes the lower of the old exit and the call’s height, the forfeiture flag is never reset and is set only with such an exit, and a withdrawal is never undone and comes withdrawalDelay or more blocks after an unchanged exit."
@@ -149,8 +184,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-be8274c0bb9cde5d", "CURRENT_EN-b7db5cf4ad187665"],
-      "scope": "bondInSeat and seatOfBond agree in both directions, every held seat is below n_max, and no bond holds two seats."
+      "sources": ["CURRENT_EN-9bfc65b2b3a13b6a", "CURRENT_EN-8beeae4fe8c1e61a"],
+      "scope": "bondInSeat and the seat projected from bondAt agree in both directions, every held seat is below n_max, and no bond holds two seats."
     },
     {
       "module": "EtnaProofs.L2Staking",
@@ -162,7 +197,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-be8274c0bb9cde5d", "CURRENT_EN-33658686bbcb5dee"],
+      "sources": ["CURRENT_EN-9bfc65b2b3a13b6a", "CURRENT_EN-3fdbb98301df1793"],
       "scope": "A seated bond has no withdrawal or exit and meets the current minimum."
     },
     {
@@ -192,7 +227,7 @@
       "sources": [
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-3641a96b1f1f069b",
-        "CURRENT_EN-eb984017a8768d9a"
+        "CURRENT_EN-9d76fc34264a6bdb"
       ],
       "scope": "Every snapshot member has power at least 1 and below 2^64, because a block start that would record a wider power fails. The supply check of validMembers is not linked."
     },
@@ -207,7 +242,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-be8274c0bb9cde5d",
+        "CURRENT_EN-9bfc65b2b3a13b6a",
         "CURRENT_EN-569632a117833fb9",
         "CURRENT_EN-4c6772a85c3ff307"
       ],
@@ -224,8 +259,8 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-5634a9d2b2df6bec",
-        "CURRENT_EN-d29276d93f1badbf",
+        "CURRENT_EN-f231e6e84c4b3083",
+        "CURRENT_EN-f4d3ea8429dbee80",
         "CURRENT_EN-ccff0561f3428ef9",
         "CURRENT_EN-940f282c2842edb5",
         "CURRENT_EN-b59a863c1347f710"
@@ -269,7 +304,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-1bccbea1a61b1c32", "CURRENT_EN-45bb80e864aafc05"],
+      "sources": ["CURRENT_EN-fa31e77017c991f4", "CURRENT_EN-45bb80e864aafc05"],
       "scope": "The maximum uint256 threshold yields the anchored fallback independently of the L2 snapshot."
     },
     {
@@ -281,7 +316,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-8004c4e6a5fc6a31"],
+      "sources": ["CURRENT_EN-365427d274fac95f"],
       "scope": "The decoded fallback opens the committed hash and gives each supplied key power one."
     },
     {
@@ -294,9 +329,9 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-cbfda1a6ef1ac59d",
-        "CURRENT_EN-5a9ec60d4802ed5e",
-        "CURRENT_EN-ed65efbdb84bce38"
+        "CURRENT_EN-2910e60474ce4b93",
+        "CURRENT_EN-54db88c1b6d4a906",
+        "CURRENT_EN-11076f2c9d211f45"
       ],
       "scope": "The first two sets use the generation origin’s commitment, independent of later state."
     },
@@ -309,7 +344,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-cbfda1a6ef1ac59d", "CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-2910e60474ce4b93", "CURRENT_EN-11076f2c9d211f45"],
       "scope": "A decision at H supplies the set at H plus two."
     },
     {
@@ -357,7 +392,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb"],
       "scope": "Reading width big-endian bytes back gives the value modulo 256^width, so a field that fits its width round-trips."
     },
     {
@@ -369,7 +404,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb"],
       "scope": "Every byte string is the big-endian encoding, at its own length, of the value it reads as."
     },
     {
@@ -379,7 +414,7 @@
       "assumptions": ["Every cut leaf fits one bytes32 word"],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-fa548d0d5be167e6"],
+      "sources": ["CURRENT_EN-eb873c8d7499b05e"],
       "scope": "The packed bytes encode the ordered cut leaves uniquely without an array offset or length word."
     },
     {
@@ -391,20 +426,8 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-fa548d0d5be167e6"],
+      "sources": ["CURRENT_EN-eb873c8d7499b05e"],
       "scope": "The three-word ABI preimage at a given height binds the EL and Comet hashes."
-    },
-    {
-      "module": "EtnaProofs.Encoding",
-      "declaration": "Etna.Design.Encoding.cutHashPreimage_inner",
-      "type": "∀ {generation p h inner inner' : Nat},\n  inner < Etna.Design.limit256 →\n    inner' < Etna.Design.limit256 →\n      Etna.Design.Encoding.cutHashPreimage generation p h inner =\n          Etna.Design.Encoding.cutHashPreimage generation p h inner' →\n        inner = inner'",
-      "assumptions": [
-        "Both inner hashes fit bytes32, with the same public generation and range"
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-fa548d0d5be167e6"],
-      "scope": "Equality of the five-word outer ABI preimages fixes the inner packed digest."
     },
     {
       "module": "EtnaProofs.Encoding",
@@ -415,7 +438,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Every chain_id is exactly 48 characters, all ASCII. The RFC 4648 alphabet itself is checked by the conformance vectors, not proved."
     },
     {
@@ -427,7 +450,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Two digests with the same chain_id are equal in all 256 bits: the string drops no digest bit."
     },
     {
@@ -439,7 +462,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-4d69b61b601ac061"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb", "CURRENT_EN-4d69b61b601ac061"],
       "scope": "Equal chain_ids come from equal L1 chain ids, L2 chain ids, Inbox addresses and generations. That votes over different chain_ids are distinct is not shown."
     },
     {
@@ -453,7 +476,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-3fb3989a1476c07e",
+        "CURRENT_EN-39cfe9829eaf63fb",
         "CURRENT_EN-4d69b61b601ac061",
         "CURRENT_EN-50be5a3336c584b6"
       ],
@@ -468,7 +491,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e", "CURRENT_EN-d0d30d5fb26d0f06"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb", "CURRENT_EN-d0d30d5fb26d0f06"],
       "scope": "extraData decodes to fields exactly when the fields fit uint48, uint48 and uint128 and encode to those 29 bytes, so decoding is strict and encoding is its inverse."
     },
     {
@@ -480,7 +503,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-3fb3989a1476c07e"],
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb"],
       "scope": "Bit seat % 8 of byte 28 − seat / 8 of the encoding is bit seat of missBitmap, for every seat below 128."
     },
     {
@@ -492,7 +515,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-eb984017a8768d9a"],
+      "sources": ["CURRENT_EN-9e486af75c68d54b", "CURRENT_EN-9d76fc34264a6bdb"],
       "scope": "Fields that fit 8, 256 and 64 bits pack into the record’s two words and decode back to the same key and power."
     },
     {
@@ -504,7 +527,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-eb984017a8768d9a"],
+      "sources": ["CURRENT_EN-9e486af75c68d54b", "CURRENT_EN-9d76fc34264a6bdb"],
       "scope": "A decoded record has a prefix below 2^8 and a power below 2^64, and is the packing of them, so it has no bit outside its fields."
     },
     {
@@ -516,7 +539,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-1d0039dae5351d84", "CURRENT_EN-3ae51e6da7b0077e"],
+      "sources": ["CURRENT_EN-9e486af75c68d54b", "CURRENT_EN-3ae51e6da7b0077e"],
       "scope": "A record whose second word has a bit at or above bit 72 makes the candidate unusable, wherever it lies among the records."
     },
     {
@@ -540,7 +563,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-88888401505802c7", "CURRENT_EN-eb67157fb297257f"],
+      "sources": ["CURRENT_EN-88888401505802c7", "CURRENT_EN-18443b53ae141345"],
       "scope": "Two key lists accepted under the same fallbackKeysHash are equal."
     },
     {
@@ -576,7 +599,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-4ab2f41de76b9c55", "CURRENT_EN-49c4429a94c282b8"],
+      "sources": ["CURRENT_EN-4ab2f41de76b9c55", "CURRENT_EN-8da036a4837ab517"],
       "scope": "The delay covers U, the 128-block full-store interval, one more signing height and the evidence window."
     },
     {
@@ -588,8 +611,20 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d251e1dcbc6abebf"],
+      "sources": ["CURRENT_EN-d251e1dcbc6abebf", "CURRENT_EN-30619222358b7b1a"],
       "scope": "Anchors accepted by the origin check cannot predate the generation L1 block."
+    },
+    {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.anchor_origin_fits",
+      "type": "∀ {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {height : Nat} {bytes : List UInt8}\n  {header : Etna.Design.PerBlockCommittee.ExtraData} {witness : Bool},\n  Etna.Design.PerBlockCommittee.decodeExtraData bytes = Option.some header →\n    Etna.Design.L2StakingProtocol.anchorFitsOrigin origin height header.anchorNumber witness = Bool.true →\n      origin.l1Block < Etna.Design.limit48",
+      "assumptions": [
+        "The generation record is authenticated and the header passes the decoded anchor floor check."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-30619222358b7b1a"],
+      "scope": "If a decoded extraData anchor reaches the generation floor, the L1 block number in the generation record fits uint48."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
@@ -600,7 +635,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-eb67157fb297257f"],
+      "sources": ["CURRENT_EN-18443b53ae141345"],
       "scope": "An accepted threshold update comes from the Inbox owner."
     },
     {
@@ -612,7 +647,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d4c7291d25b95528"],
+      "sources": ["CURRENT_EN-8ec0c8deca51332a"],
       "scope": "The new origin stores the Inbox fallback hash present at the write."
     },
     {
@@ -624,7 +659,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d4c7291d25b95528"],
+      "sources": ["CURRENT_EN-8ec0c8deca51332a"],
       "scope": "Writing one generation origin keeps each other generation origin."
     },
     {
@@ -634,32 +669,44 @@
       "assumptions": ["Decoded Inbox storage and origin write inputs"],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d4c7291d25b95528"],
+      "sources": ["CURRENT_EN-8ec0c8deca51332a"],
       "scope": "The origin copies maxAnchorAge at the time of the write."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
       "declaration": "Etna.Design.L2StakingProtocol.recover_checks_current_state",
-      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    caller = inbox.owner ∧ inbox.generation = Option.some authorization.generation ∧\n      authorization.checkpoint = inbox.checkpoint ∧ authorization.nonce = inbox.recoveryNonce ∧\n        timestamp ≤ authorization.validUntil",
+      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    caller = inbox.owner ∧\n      inbox.generation.isSome = Bool.true ∧\n        authorization.checkpoint = inbox.checkpoint ∧\n          authorization.nonce = inbox.recoveryNonce ∧ timestamp ≤ authorization.validUntil",
       "assumptions": [
         "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-f7e2b71973efaba8"],
-      "scope": "An accepted recovery is the owner’s and names the Inbox’s current generation, checkpoint c and nonce before its expiry."
+      "sources": ["CURRENT_EN-a9f22ad878b97506"],
+      "scope": "The owner authorizes the current checkpoint and nonce. Recovery checks the deadline and derives the generation from the Inbox."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
       "declaration": "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
-      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    next.generation = Option.some (authorization.generation + 1) ∧\n      next.originAt (authorization.generation + 1) =\n        Option.some ⟨inbox.checkpoint, l1Block, timestamp, inbox.settings.keysHash, inbox.timing⟩ ∧\n      next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
+      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        next.generation = Option.some (generation + 1) ∧\n          next.originAt (generation + 1) =\n              Option.some\n                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                  fallbackKeysHash := inbox.settings.keysHash, timing := inbox.timing } ∧\n            next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
       "assumptions": [
         "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-d4c7291d25b95528", "CURRENT_EN-343bb2508ac3f3a9"],
+      "sources": ["CURRENT_EN-8ec0c8deca51332a", "CURRENT_EN-343bb2508ac3f3a9"],
       "scope": "An accepted recovery records the next generation’s origin at the Inbox’s checkpoint c, keeps c and consumes the nonce."
+    },
+    {
+      "module": "EtnaProofs.L2StakingProtocol",
+      "declaration": "Etna.Design.L2StakingProtocol.recover_schedule",
+      "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    next.schedule.stopTime = 0 ∧\n      if authorization.rules = 0 then\n        next.schedule =\n          { inbox.schedule with stopTime := 0 }\n      else\n        authorization.rules = inbox.schedule.nextRules + 1 ∧\n          authorization.rules < Etna.Design.limit48 ∧\n            next.schedule = { activeRules := authorization.rules, nextRules := authorization.rules }",
+      "assumptions": [
+        "The input is a decoded Inbox schedule. Standalone schedule writes and event emission are external."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-842c14c0ff03d422"],
+      "scope": "Recovery clears the stop and preserves pending rules for a zero request. A nonzero request activates exactly nextRules plus one and resets both times."
     },
     {
       "module": "EtnaProofs.L2StakingProtocol",
@@ -687,7 +734,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-856ca8c049fd8c4a"],
+      "sources": ["CURRENT_EN-c9e1deb011668c1a"],
       "scope": "Every ordinary reference or ancestor header accepted by the decoded floor check is at or above the L1 origin."
     },
     {
@@ -699,7 +746,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38", "CURRENT_EN-5a9ec60d4802ed5e"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-54db88c1b6d4a906"],
       "scope": "A generation-origin checkpoint has no parent validator set and uses the fixed fallback set for the next two heights."
     },
     {
@@ -711,7 +758,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38", "CURRENT_EN-0d3dc863623c6aa5"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-b6db5c0370fd259d"],
       "scope": "At a non-origin checkpoint the parent and next signing sets open the authenticated header, or use the fixed origin set where it applies. The second successor uses the authenticated EL state and its anchor."
     },
     {
@@ -723,7 +770,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45"],
       "scope": "Accepted supplied validator sets are valid and match the authenticated set commitment."
     },
     {
@@ -759,7 +806,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-11076f2c9d211f45"],
       "scope": "The signing set comparison uses the keys and their powers, independent of order."
     },
     {
@@ -771,7 +818,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-a99589378d97c9be", "CURRENT_EN-11076f2c9d211f45"],
       "scope": "A successful boundary check of a required commit supplies an accepted decoded certificate."
     },
     {
@@ -795,7 +842,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38", "CURRENT_EN-a99589378d97c9be"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-a99589378d97c9be"],
       "scope": "In an accepted landing over (p,h], every block’s validator hashes commit the sets the landing derives for it and its successor. Each block is an ancestor, through last-block hashes, of a block at or above it whose commit passes validCommit for that block’s set, which signs every height between."
     },
     {
@@ -808,7 +855,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45"],
       "scope": "A landing that starts at the checkpoint an accepted landing leaves gets the earlier landing’s sets for p, p + 1 and p + 2, and the two join into one accepted landing."
     },
     {
@@ -820,7 +867,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38", "CURRENT_EN-0d3dc863623c6aa5"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-b6db5c0370fd259d"],
       "scope": "Each index has height p + 1 + index and the next block, when present, links to this block’s Comet hash."
     },
     {
@@ -834,10 +881,10 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-d1e53f04c801f945",
-        "CURRENT_EN-5a9ec60d4802ed5e",
+        "CURRENT_EN-6f1f4c2fc991c6a4",
+        "CURRENT_EN-54db88c1b6d4a906",
         "CURRENT_EN-c3a423f77429eddf",
-        "CURRENT_EN-ed65efbdb84bce38",
+        "CURRENT_EN-11076f2c9d211f45",
         "CURRENT_EN-a99589378d97c9be"
       ],
       "scope": "Across consecutive accepted landings from the generation origin, every landed block is covered as in accepted_landing_covered, with PerBlockCommittee.signingSet read from the landed blocks’ own post-states as the set function."
@@ -852,7 +899,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-5a9ec60d4802ed5e"],
+      "sources": ["CURRENT_EN-54db88c1b6d4a906"],
       "scope": "Stock CometBFT accepts the generation’s genesis, and its sets for o + 1 and o + 2 hold exactly the origin fallback keys at power 1."
     },
     {
@@ -869,7 +916,7 @@
         "CURRENT_EN-3ae51e6da7b0077e",
         "CURRENT_EN-2ccbaebc6cd5620b",
         "CURRENT_EN-c3a423f77429eddf",
-        "CURRENT_EN-cbfda1a6ef1ac59d"
+        "CURRENT_EN-2910e60474ce4b93"
       ],
       "scope": "At every validator state a node’s run reaches, stock CometBFT accepts the update list for a target that passes validMembers, so the node does not halt, and the set it schedules for H + 2 holds exactly the target’s keys and powers, including when the target shares no key with the set for H + 1."
     },
@@ -885,11 +932,11 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-868047212a02644f",
-        "CURRENT_EN-d1e53f04c801f945",
-        "CURRENT_EN-5a9ec60d4802ed5e",
+        "CURRENT_EN-6f1f4c2fc991c6a4",
+        "CURRENT_EN-54db88c1b6d4a906",
         "CURRENT_EN-2ccbaebc6cd5620b",
         "CURRENT_EN-c3a423f77429eddf",
-        "CURRENT_EN-cbfda1a6ef1ac59d"
+        "CURRENT_EN-2910e60474ce4b93"
       ],
       "scope": "In a node’s run of one generation, whatever the block-start call outcomes, the CometBFT set that signs each height H from o + 1 to the last block + 1 holds exactly the keys and powers of signingSet at H, read over the run’s own post-state decision words."
     },
@@ -905,21 +952,21 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-d1e53f04c801f945", "CURRENT_EN-cbfda1a6ef1ac59d"],
+      "sources": ["CURRENT_EN-6f1f4c2fc991c6a4", "CURRENT_EN-2910e60474ce4b93"],
       "scope": "Under execution equivalence, at every landed height the set the guest checks equals the node’s 4.3 set, and the node signed that height with a CometBFT set of exactly its keys and powers."
     },
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.land_spec",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {env : Etna.Design.Land.L1Env}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox} {input : Etna.Design.Land.LandInput}\n  {leaves : List Etna.Design.Hash} {proof : List UInt8},\n  Etna.Design.Land.land rules env inbox input leaves proof = Option.some next ↔\n    ∃ generation start origin current,\n      inbox.generation = Option.some generation ∧\n        inbox.generationStartHeight = Option.some start ∧\n          inbox.landingAt input.parentHeight = Option.some origin ∧\n            inbox.landingAt inbox.checkpoint = Option.some current ∧\n              (start ≤ input.parentHeight ∧\n                  input.parentHeight ≤ inbox.checkpoint ∧\n                    inbox.checkpoint < input.lastHeight ∧\n                      input.lastHeight < Etna.Design.limit48 ∧\n                        input.lastHeight - input.parentHeight ≤ rules.maxBatchBlocks ∧\n                          origin.elHash ≠ 0 ∧\n                            (origin.generation = generation ∨ input.parentHeight = start) ∧\n                              leaves.length = input.lastHeight - input.parentHeight - 1 ∧\n                                (inbox.checkpoint ≤ input.parentHeight ∨\n                                    leaves[inbox.checkpoint - input.parentHeight - 1]? =\n                                      Option.some (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash)) ∧\n                                  input.l1ReferenceBlockNumber < env.blockNumber ∧\n                                    env.blockHash input.l1ReferenceBlockNumber ≠ 0 ∧\n                                      1 ≤ env.blobs.length ∧\n                                        env.blobs.length ≤ 6 ∧\n                                          rules.verifyProof\n                                                (rules.statementHash\n                                                  (Etna.Design.Land.statement rules env generation input origin leaves))\n                                                proof =\n                                              Bool.true ∧\n                                            input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = Bool.true) ∧\n                next =\n                  { owner := inbox.owner, settings := inbox.settings, timing := inbox.timing,\n                    generation := inbox.generation, checkpoint := input.lastHeight,\n                    recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                    checkpointHash := input.lastBlockHash,\n                    landings :=\n                      { height := input.lastHeight, elHash := input.lastBlockHash, cometHash := input.lastCometHash,\n                          generation := generation, parent := inbox.checkpoint } ::\n                        inbox.landings,\n                    signals :=\n                      { height := input.lastHeight, hash := input.lastBlockHash, stateRoot := input.lastStateRoot } ::\n                        inbox.signals }",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {env : Etna.Design.Land.L1Env} {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8},\n  Etna.Design.Land.land rules env inbox input leaves proof = Option.some next ↔\n    ∃ generation start origin current,\n      inbox.generation = Option.some generation ∧\n        inbox.generationStartHeight = Option.some start ∧\n          inbox.landingAt input.parentHeight = Option.some origin ∧\n            inbox.landingAt inbox.checkpoint = Option.some current ∧\n              (start ≤ input.parentHeight ∧\n                  input.parentHeight ≤ inbox.checkpoint ∧\n                    inbox.checkpoint < input.lastHeight ∧\n                      input.lastHeight < Etna.Design.limit48 ∧\n                        input.lastHeight - input.parentHeight ≤ rules.maxBatchBlocks ∧\n                          origin.elHash ≠ 0 ∧\n                            leaves.length = input.lastHeight - input.parentHeight - 1 ∧\n                              (inbox.checkpoint ≤ input.parentHeight ∨\n                                  leaves[inbox.checkpoint - input.parentHeight - 1]? =\n                                    Option.some (rules.cutLeaf inbox.checkpoint current.elHash current.cometHash)) ∧\n                                input.l1ReferenceBlockNumber < env.blockNumber ∧\n                                  env.blockHash input.l1ReferenceBlockNumber ≠ 0 ∧\n                                    1 ≤ env.blobs.length ∧\n                                      env.blobs.length ≤ 6 ∧\n                                        rules.verifyProof\n                                              (rules.statementHash\n                                                (Etna.Design.Land.statement rules env generation input origin leaves))\n                                              proof =\n                                            Bool.true ∧\n                                          input.lastStateRoot ≠ 0 ∧ env.signalServiceWriteOK = Bool.true) ∧\n                next =\n                  { owner := inbox.owner, settings := inbox.settings, timing := inbox.timing,\n                    schedule := inbox.schedule, generation := inbox.generation, checkpoint := input.lastHeight,\n                    recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                    checkpointHash := input.lastBlockHash,\n                    landings :=\n                      { height := input.lastHeight, elHash := input.lastBlockHash, cometHash := input.lastCometHash,\n                          generation := generation, parent := inbox.checkpoint } ::\n                        inbox.landings,\n                    signals :=\n                      { height := input.lastHeight, hash := input.lastBlockHash, stateRoot := input.lastStateRoot } ::\n                        inbox.signals }",
       "assumptions": [
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "The SignalService write permission is an L1 environment input"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-fc045f02233caaf1", "CURRENT_EN-41087a3ae1a9f00d"],
-      "scope": "Steps 1 to 5 check the range, records, leaves, reference block, blobs and proof. Step 6 writes the checkpoint, the slot 285 record with parent c and the SignalService checkpoint atomically."
+      "sources": ["CURRENT_EN-57d1fc38dff6a605", "CURRENT_EN-41087a3ae1a9f00d"],
+      "scope": "Steps 1 to 5 check the range, records, leaves, reference block, blobs and proof. Step 6 writes the checkpoint, the slot 257 record with parent c and the SignalService checkpoint atomically."
     },
     {
       "module": "EtnaProofs.Land",
@@ -930,7 +977,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-fc045f02233caaf1", "CURRENT_EN-41087a3ae1a9f00d"],
+      "sources": ["CURRENT_EN-57d1fc38dff6a605", "CURRENT_EN-41087a3ae1a9f00d"],
       "scope": "A failed SignalService write leaves the entire Inbox unchanged, including the checkpoint, landing records and SignalService store."
     },
     {
@@ -944,27 +991,51 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-fc045f02233caaf1", "CURRENT_EN-8d4e69da306a2092"],
+      "sources": ["CURRENT_EN-57d1fc38dff6a605", "CURRENT_EN-8d4e69da306a2092"],
       "scope": "The already accepted input, leaves and proof are accepted unchanged at the eligible overlapping frontier."
     },
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.landingCutBinding_of_keccak",
-      "type": "∀ {rules : Etna.Design.Land.LandRules}\n  {keccak : Etna.Design.Encoding.Keccak256} {generation c : Nat} {input : Etna.Design.Land.LandInput}\n  {leaves : List Etna.Design.Hash} {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.CutEncodingMatches rules keccak →\n    (∀ (leaf : Etna.Design.Hash), leaf ∈ leaves → leaf < Etna.Design.limit256) →\n      tip.elHash < Etna.Design.limit256 →\n        tip.cometHash < Etna.Design.limit256 →\n          Etna.Design.Land.CutKeccakBinding keccak generation input c leaves tip →\n            Etna.Design.Land.LandingCutBinding rules generation input c leaves tip",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {keccak : Etna.Design.Encoding.Keccak256} {c : Nat}\n  {leaves : List Etna.Design.Hash} {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.CutEncodingMatches rules keccak →\n    (∀ (leaf : Etna.Design.Hash), leaf ∈ leaves → leaf < Etna.Design.limit256) →\n      tip.elHash < Etna.Design.limit256 →\n        tip.cometHash < Etna.Design.limit256 →\n          Etna.Design.Land.CutKeccakBinding keccak c leaves tip → Etna.Design.Land.LandingCutBinding rules c leaves tip",
       "assumptions": [
         "CutEncodingMatches connects the adapter to the exact Solidity ABI bytes",
         "The submitted leaf array and stored frontier fields fit the Solidity word types",
-        "CutKeccakBinding assumes no collision for the compared frontier leaf, outer commitment and packed inner list preimages"
+        "CutKeccakBinding assumes no collision for the compared frontier leaf and packed list preimages"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-fa548d0d5be167e6", "CURRENT_EN-fc045f02233caaf1"],
+      "sources": ["CURRENT_EN-eb873c8d7499b05e", "CURRENT_EN-57d1fc38dff6a605"],
       "scope": "Derives LandingCutBinding from injective bounded encodings and the separate transaction-local Keccak assumptions."
     },
     {
       "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.reachable_parent_generation",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox}\n  {generation start height : Nat} {parent : Etna.Design.Checkpoint},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    inbox.generation = Option.some generation →\n      inbox.generationStartHeight = Option.some start →\n        inbox.landingAt height = Option.some parent → start ≤ height → parent.generation = generation ∨ height = start",
+      "assumptions": [
+        "Only modeled Inbox calls follow the start write. The rollback upgrade is external."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-41087a3ae1a9f00d"],
+      "scope": "A retained parent at or above the current generation start belongs to the current generation or is the start itself."
+    },
+    {
+      "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.same_nonce_same_generation",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {initial final : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Steps rules initial final →\n    initial.recoveryNonce ≤ final.recoveryNonce ∧\n      (initial.recoveryNonce = final.recoveryNonce → initial.generation = final.generation)",
+      "assumptions": [
+        "The run consists of modeled Inbox calls without upgrades."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-a9f22ad878b97506"],
+      "scope": "The recovery nonce never decreases. Two states in the same run with the same nonce have the same generation."
+    },
+    {
+      "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.reachable_recoverWithFallback",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (l1Block timestamp validUntil : Nat),\n          generation + 1 < Etna.Design.limit48 →\n            inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n              l1Block < Etna.Design.limit48 →\n                timestamp < Etna.Design.limit48 →\n                  timestamp ≤ validUntil →\n                    ∃ next,\n                      Etna.Design.L2StakingProtocol.recoverWithFallback inbox inbox.owner l1Block timestamp\n                            { generation := generation, checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce,\n                              validUntil := validUntil } =\n                          Option.some next ∧\n                        next.generation = Option.some (generation + 1) ∧\n                          next.originAt (generation + 1) =\n                              Option.some\n                                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                  fallbackKeysHash := inbox.settings.keysHash, timing := inbox.timing } ∧\n                            next.settings.minTotalStake = Etna.Design.PerBlockCommittee.forceFallback ∧\n                              next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (l1Block timestamp validUntil : Nat),\n          generation + 1 < Etna.Design.limit48 →\n            inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n              l1Block < Etna.Design.limit256 →\n                timestamp < Etna.Design.limit256 →\n                  timestamp ≤ validUntil →\n                    ∃ next,\n                      Etna.Design.L2StakingProtocol.recoverWithFallback inbox inbox.owner l1Block timestamp\n                            { checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce, validUntil := validUntil,\n                              rules := 0 } =\n                          Option.some next ∧\n                        next.generation = Option.some (generation + 1) ∧\n                          next.originAt (generation + 1) =\n                              Option.some\n                                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                  fallbackKeysHash := inbox.settings.keysHash, timing := inbox.timing } ∧\n                            next.settings.minTotalStake = Etna.Design.PerBlockCommittee.forceFallback ∧\n                              next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
       "assumptions": [
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "Reachable Inbox states: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation"
@@ -972,29 +1043,29 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-45bc61ea93f11cd2",
-        "CURRENT_EN-878734c056159cec",
+        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-842c14c0ff03d422",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
-      "scope": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover, authorized for the current generation, c and nonce, succeeds while the counters fit their words; the new origin is at c with the Inbox’s fallback key hash, c stays and the nonce is consumed."
+      "scope": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover, authorized for c and the current nonce with rules zero, succeeds while the counters fit their words; the new origin is at c with the Inbox’s fallback key hash, c stays and the nonce is consumed."
     },
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.reachable_setFallbackKeys_recover",
-      "type": "∀ {rules : Etna.Design.Land.LandRules}\n  {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (committee : Etna.Design.PerBlockCommittee.Rules) (keys : List Etna.Design.Hash)\n          (l1Block timestamp validUntil : Nat),\n          Etna.Design.PerBlockCommittee.validFallbackKeys committee keys = Bool.true →\n            committee.hashFallbackKeys keys < Etna.Design.limit256 →\n              generation + 1 < Etna.Design.limit48 →\n                inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n                  l1Block < Etna.Design.limit48 →\n                    timestamp < Etna.Design.limit48 →\n                      timestamp ≤ validUntil →\n                        ∃ settings next,\n                          Etna.Design.L2StakingProtocol.setFallbackKeys committee inbox.owner inbox.owner inbox.settings\n                                keys =\n                              Option.some settings ∧\n                            Etna.Design.L2StakingProtocol.recover\n                                  { owner := inbox.owner, settings := settings, timing := inbox.timing,\n                                    generation := inbox.generation, checkpoint := inbox.checkpoint,\n                                    recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                                    checkpointHash := inbox.checkpointHash, landings := inbox.landings,\n                                    signals := inbox.signals }\n                                  inbox.owner l1Block timestamp\n                                  { generation := generation, checkpoint := inbox.checkpoint,\n                                    nonce := inbox.recoveryNonce, validUntil := validUntil } =\n                                Option.some next ∧\n                              next.generation = Option.some (generation + 1) ∧\n                                next.originAt (generation + 1) =\n                                    Option.some\n                                      { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                        fallbackKeysHash := committee.hashFallbackKeys keys, timing := inbox.timing } ∧\n                                  Etna.Design.PerBlockCommittee.fallback committee (committee.hashFallbackKeys keys)\n                                      keys =\n                                    Option.some (List.map (fun key => { key := key, power := 1 }) keys)",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (committee : Etna.Design.PerBlockCommittee.Rules) (keys : List Etna.Design.Hash)\n          (l1Block timestamp validUntil : Nat),\n          Etna.Design.PerBlockCommittee.validFallbackKeys committee keys = Bool.true →\n            committee.hashFallbackKeys keys < Etna.Design.limit256 →\n              generation + 1 < Etna.Design.limit48 →\n                inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n                  l1Block < Etna.Design.limit256 →\n                    timestamp < Etna.Design.limit256 →\n                      timestamp ≤ validUntil →\n                        ∃ settings next,\n                          Etna.Design.L2StakingProtocol.setFallbackKeys committee inbox.owner inbox.owner inbox.settings\n                                keys =\n                              Option.some settings ∧\n                            Etna.Design.L2StakingProtocol.recover\n                                  { owner := inbox.owner, settings := settings, timing := inbox.timing,\n                                    schedule := inbox.schedule, generation := inbox.generation,\n                                    checkpoint := inbox.checkpoint, recoveryNonce := inbox.recoveryNonce,\n                                    origins := inbox.origins, checkpointHash := inbox.checkpointHash,\n                                    landings := inbox.landings, signals := inbox.signals }\n                                  inbox.owner l1Block timestamp\n                                  { checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce,\n                                    validUntil := validUntil, rules := 0 } =\n                                Option.some next ∧\n                              next.generation = Option.some (generation + 1) ∧\n                                next.originAt (generation + 1) =\n                                    Option.some\n                                      { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                        fallbackKeysHash := committee.hashFallbackKeys keys, timing := inbox.timing } ∧\n                                  Etna.Design.PerBlockCommittee.fallback committee (committee.hashFallbackKeys keys)\n                                      keys =\n                                    Option.some (List.map (fun key => { key := key, power := 1 }) keys)",
       "assumptions": [
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "Reachable Inbox states: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-52d518c836e2f6a0", "CURRENT_EN-878734c056159cec"],
+      "sources": ["CURRENT_EN-792341f1920aaf49", "CURRENT_EN-842c14c0ff03d422"],
       "scope": "From every reachable Inbox state, the owner’s setFallbackKeys with valid keys then recover succeeds while the counters fit; the new origin at c holds the new keys’ hash, which opens to exactly those keys at power 1."
     },
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.recovery_lands_again",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {genesisHeight startHash : Nat} {inbox recovered : Etna.Design.L2StakingProtocol.Inbox} {l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization} {env : Etna.Design.Land.L1Env}\n  {originKeys : List Etna.Design.Hash} {next : Etna.Design.Land.NextBlock},\n  Etna.Design.Land.LandedHashNonzero rules →\n    Etna.Design.Land.ProofComplete rules guest valid →\n      Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n        Etna.Design.Land.Recovery guest.boundary.committee inbox l1Block timestamp authorization recovered →\n          Etna.Design.Land.FallbackSigns guest recovered (authorization.generation + 1) originKeys next.block →\n            Etna.Design.Land.ExecutionLive rules valid env recovered (authorization.generation + 1) next →\n              Etna.Design.Land.L1Live guest env recovered (authorization.generation + 1) next.reference →\n                inbox.checkpoint + 1 < Etna.Design.limit48 →\n                  1 ≤ rules.maxBatchBlocks →\n                    ∃ proof landed,\n                      Etna.Design.Land.land rules env recovered (next.input inbox.checkpoint) [] proof =\n                          Option.some landed ∧\n                        landed.checkpoint = inbox.checkpoint + 1 ∧\n                          landed.generation = Option.some (authorization.generation + 1)",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {genesisHeight startHash : Nat} {inbox recovered : Etna.Design.L2StakingProtocol.Inbox} {l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization} {env : Etna.Design.Land.L1Env}\n  {originKeys : List Etna.Design.Hash} {next : Etna.Design.Land.NextBlock},\n  Etna.Design.Land.LandedHashNonzero rules →\n    Etna.Design.Land.ProofComplete rules guest valid →\n      Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n        Etna.Design.Land.Recovery guest.boundary.committee inbox l1Block timestamp authorization recovered →\n          ∀ {generation : Nat},\n            inbox.generation = Option.some generation →\n              Etna.Design.Land.FallbackSigns guest recovered (generation + 1) originKeys next.block →\n                Etna.Design.Land.ExecutionLive rules valid env recovered (generation + 1) next →\n                  Etna.Design.Land.L1Live guest env recovered (generation + 1) next.reference →\n                    inbox.checkpoint + 1 < Etna.Design.limit48 →\n                      1 ≤ rules.maxBatchBlocks →\n                        ∃ proof landed,\n                          Etna.Design.Land.land rules env recovered (next.input inbox.checkpoint) [] proof =\n                              Option.some landed ∧\n                            landed.checkpoint = inbox.checkpoint + 1 ∧ landed.generation = Option.some (generation + 1)",
       "assumptions": [
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "Reachable Inbox states: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation",
@@ -1003,20 +1074,20 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-45bc61ea93f11cd2",
-        "CURRENT_EN-52d518c836e2f6a0",
-        "CURRENT_EN-dd9eee0393a15160",
+        "CURRENT_EN-57d1fc38dff6a605",
+        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-792341f1920aaf49",
+        "CURRENT_EN-649b3638bef36835",
         "CURRENT_EN-343bb2508ac3f3a9",
-        "CURRENT_EN-7f2fb0362cc5d6fa",
-        "CURRENT_EN-5a9ec60d4802ed5e"
+        "CURRENT_EN-685e980fd9db41e4",
+        "CURRENT_EN-54db88c1b6d4a906"
       ],
       "scope": "From every reachable state, after either recovery path, the landing (c, c + 1] of the new generation’s first block is accepted and moves c to c + 1; the proof builds the one-block segment and does not assume that land succeeds."
     },
     {
       "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.recovered_run_signed_by_fallback",
-      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity} {inbox recovered : Etna.Design.L2StakingProtocol.Inbox}\n  {caller l1Block timestamp : Nat} {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {staking : Etna.Design.L2Staking.State} {genesis : Etna.Design.ValidatorState.CommitState}\n  {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput} {trace : List Etna.Design.NodeRun.NodeBlock}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment},\n  Etna.Design.L2StakingProtocol.recoverWithFallback inbox caller l1Block timestamp authorization =\n      Option.some recovered →\n    recovered.originAt (authorization.generation + 1) = Option.some origin →\n      Etna.Design.NodeRun.lossless rules.committee identity →\n        Etna.Design.L2StakingProtocol.genesisValidators rules.committee identity origin originKeys =\n            Option.some genesis →\n          Etna.Design.NodeRun.nodeRun rules.committee identity origin (authorization.generation + 1) staking genesis\n                blocks =\n              Option.some trace →\n            (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n                Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n                  Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n                    rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n              (∀ (seg : Etna.Design.LandingSegment.Segment),\n                  seg ∈ start :: run →\n                    ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n                      last ∈ seg.blocks.getLast? →\n                        rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n                start.checkpoint.height = origin.height →\n                  Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n                    (∀ (seg : Etna.Design.LandingSegment.Segment),\n                        seg ∈ start :: run →\n                          Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg =\n                            Bool.true) →\n                      (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                          b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                            Etna.Design.NodeRun.nodeInput trace b.header.height = Option.some b.input) →\n                        (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                            b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                              b.input.anchor =\n                                  { minTotalStake := Etna.Design.PerBlockCommittee.forceFallback,\n                                    fallbackKeysHash := inbox.settings.keysHash } ∧\n                                b.input.fallbackKeys = originKeys) →\n                          ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n                            blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                              ∃ members,\n                                Etna.Design.PerBlockCommittee.fallback rules.committee inbox.settings.keysHash\n                                      originKeys =\n                                    Option.some members ∧\n                                  Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                                        (Etna.Design.LandingSegment.landedInput\n                                          (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                                        blk.header.height =\n                                      Option.some members ∧\n                                    ∃ s,\n                                      s ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace ∧\n                                        s.height + 1 = blk.header.height ∧\n                                          (Etna.Design.NodeRun.cometWeights s.current).Perm\n                                            (Etna.Design.NodeRun.weights identity members)",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity} {inbox recovered : Etna.Design.L2StakingProtocol.Inbox}\n  {caller l1Block timestamp : Nat} {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {staking : Etna.Design.L2Staking.State} {genesis : Etna.Design.ValidatorState.CommitState}\n  {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput} {trace : List Etna.Design.NodeRun.NodeBlock}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment},\n  Etna.Design.L2StakingProtocol.recoverWithFallback inbox caller l1Block timestamp authorization =\n      Option.some recovered →\n    ∀ {generation : Nat},\n      inbox.generation = Option.some generation →\n        recovered.originAt (generation + 1) = Option.some origin →\n          Etna.Design.NodeRun.lossless rules.committee identity →\n            Etna.Design.L2StakingProtocol.genesisValidators rules.committee identity origin originKeys =\n                Option.some genesis →\n              Etna.Design.NodeRun.nodeRun rules.committee identity origin (generation + 1) staking genesis blocks =\n                  Option.some trace →\n                (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n                    Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n                      Etna.Design.PerBlockCommittee.validMembers rules.committee others = Bool.true →\n                        rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n                  (∀ (seg : Etna.Design.LandingSegment.Segment),\n                      seg ∈ start :: run →\n                        ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n                          last ∈ seg.blocks.getLast? →\n                            rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n                    start.checkpoint.height = origin.height →\n                      Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n                        (∀ (seg : Etna.Design.LandingSegment.Segment),\n                            seg ∈ start :: run →\n                              Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg =\n                                Bool.true) →\n                          (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                              b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                                Etna.Design.NodeRun.nodeInput trace b.header.height = Option.some b.input) →\n                            (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                                b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                                  b.input.anchor =\n                                      { minTotalStake := Etna.Design.PerBlockCommittee.forceFallback,\n                                        fallbackKeysHash := inbox.settings.keysHash } ∧\n                                    b.input.fallbackKeys = originKeys) →\n                              ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n                                blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                                  ∃ members,\n                                    Etna.Design.PerBlockCommittee.fallback rules.committee inbox.settings.keysHash\n                                          originKeys =\n                                        Option.some members ∧\n                                      Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                                            (Etna.Design.LandingSegment.landedInput\n                                              (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                                            blk.header.height =\n                                          Option.some members ∧\n                                        ∃ s,\n                                          s ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace ∧\n                                            s.height + 1 = blk.header.height ∧\n                                              (Etna.Design.NodeRun.cometWeights s.current).Perm\n                                                (Etna.Design.NodeRun.weights identity members)",
       "assumptions": [
         "The premises of NodeRun.node_signs_landed: decoded block-start inputs, the adapter’s key labels and addresses injective on valid keys, an injective validator-set hash, terminal post-state openings and execution equivalence",
         "Stated premise: every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recovery, and carries the origin’s fallback key list"
@@ -1024,12 +1095,12 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-45bc61ea93f11cd2",
-        "CURRENT_EN-dd9eee0393a15160",
-        "CURRENT_EN-7f2fb0362cc5d6fa",
+        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-649b3638bef36835",
+        "CURRENT_EN-685e980fd9db41e4",
         "CURRENT_EN-45bb80e864aafc05",
-        "CURRENT_EN-5a9ec60d4802ed5e",
-        "CURRENT_EN-1bccbea1a61b1c32"
+        "CURRENT_EN-54db88c1b6d4a906",
+        "CURRENT_EN-fa31e77017c991f4"
       ],
       "scope": "After recoverWithFallback, while the landed anchors prove the sentinel, the guest’s set at every landed height of the new generation is the fallback key set the origin records, and the node signs that height with exactly those keys at power 1, whatever L2 staking state the run starts from."
     },
@@ -1043,7 +1114,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-1017653fdba6e267",
+        "CURRENT_EN-6a2e863778c29ac9",
         "CURRENT_ANCHORLESS-0c83492d6b11ae8e"
       ],
       "scope": "Over every call sequence, each call run under the root resolution of its moment, a message left RETRIABLE or DONE was processed with a proof verified against the resolution of that call."
@@ -1055,19 +1126,19 @@
       "assumptions": [
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "Reachable Inbox states: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation",
-        "Stated premise, none about consensus: VerifierSound (both proof systems, their guests and the statement encoding are sound). The root is the start write’s (S, hash); its authenticity is the deployment’s (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a)"
+        "Stated premise, none about consensus: VerifierSound (both proof systems, their guests and the statement encoding are sound). The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a)"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
         "CURRENT_EN-14d34de087a6d392",
-        "CURRENT_EN-fc045f02233caaf1",
-        "CURRENT_EN-66d705a21b2eefff",
-        "CURRENT_EN-ed65efbdb84bce38",
-        "CURRENT_EN-9ce3f4982bd1be74",
-        "CURRENT_EN-d4c7291d25b95528"
+        "CURRENT_EN-57d1fc38dff6a605",
+        "CURRENT_EN-f1fcd207cfb36185",
+        "CURRENT_EN-11076f2c9d211f45",
+        "CURRENT_EN-204d37523fff1c8c",
+        "CURRENT_EN-8ec0c8deca51332a"
       ],
-      "scope": "In every reachable Inbox state, every retained slot 285 record and every SignalService checkpoint the Inbox saved ends a chain of certified landings from the start write’s record at S. A recovery generation’s landings start at the record retained at c, so a recovery adds no root."
+      "scope": "In every reachable Inbox state, every retained slot 257 record and every SignalService checkpoint the Inbox saved ends a chain of certified landings from the start write’s record at S. A recovery generation’s landings start at the record retained at c, so a recovery adds no root."
     },
     {
       "module": "EtnaProofs.Funds",
@@ -1081,15 +1152,15 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-1317186b0c6d9769",
-        "CURRENT_EN-fc045f02233caaf1",
+        "CURRENT_EN-57d1fc38dff6a605",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
-      "scope": "From every reachable Inbox state, every modeled call keeps or raises c, leaves the slot 285 record at every height at or below c unchanged and keeps every saved SignalService checkpoint readable with the same values. Upgrades, including the rollback after verifier failure, are outside the modeled calls."
+      "scope": "From every reachable Inbox state, every modeled call keeps or raises c, leaves the slot 257 record at every height at or below c unchanged and keeps every saved SignalService checkpoint readable with the same values. Upgrades, including the rollback after verifier failure, are outside the modeled calls."
     },
     {
       "module": "EtnaProofs.Funds",
       "declaration": "Etna.Design.Funds.overlap_settles_suffix",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules}\n  {valid : Etna.Design.Land.ExecutionValid} {config : Etna.Design.SignalService.L2Config}\n  {beacon : Nat → Option Etna.Design.Hash} {genesisHeight startHash : Nat}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {calls : List ((Nat → Option Etna.Design.Hash) × Etna.Design.Bridge.Call)} {env : Etna.Design.Land.L1Env}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8} {generation : Nat}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.VerifierSound rules guest valid →\n    Etna.Design.Funds.Run rules config beacon genesisHeight startHash inbox calls →\n      Etna.Design.Land.GuestCutWidths rules valid →\n        inbox.generation = Option.some generation →\n          inbox.landingAt inbox.checkpoint = Option.some tip →\n            input.parentHeight < inbox.checkpoint →\n              Etna.Design.Land.LandingCutBinding rules generation input inbox.checkpoint leaves tip →\n                Etna.Design.Land.land rules env inbox input leaves proof = Option.some next →\n                  have count := inbox.checkpoint - input.parentHeight;\n                  ∃ record origin keys segment,\n                    inbox.landingAt input.parentHeight = Option.some record ∧\n                      have st := Etna.Design.Land.statement rules env generation input record leaves;\n                      guest.openOrigin st.referenceHash st.generation = Option.some origin ∧\n                        Etna.Design.Land.CertifiesSegment rules guest valid origin st keys segment ∧\n                          (∃ cut,\n                              segment.blocks[count - 1]? = Option.some cut ∧\n                                cut.header.height = inbox.checkpoint ∧\n                                  cut.elHash = tip.elHash ∧ cut.cometHash = tip.cometHash) ∧\n                            (List.drop count segment.blocks).length = input.lastHeight - inbox.checkpoint ∧\n                              Option.map (fun x => x.header.lastBlockHash) (List.drop count segment.blocks).head? =\n                                  Option.some (Option.some tip.cometHash) ∧\n                                next.checkpoint = input.lastHeight ∧\n                                  next.landings = Etna.Design.Funds.landedRecord st inbox.checkpoint :: inbox.landings ∧\n                                    (∀ (height : Nat),\n                                        height ≤ inbox.checkpoint → next.landingAt height = inbox.landingAt height) ∧\n                                      (∀ (height : Nat) (signal : Etna.Design.Signal),\n                                          inbox.signalAt height = Option.some signal →\n                                            next.signalAt height = Option.some signal) ∧\n                                        Etna.Design.SignalService.stateRoot config beacon\n                                              (Etna.Design.Funds.checkpointStore next) input.lastHeight =\n                                            Option.some input.lastStateRoot ∧\n                                          Etna.Design.Funds.Run rules config beacon genesisHeight startHash next calls",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {config : Etna.Design.SignalService.L2Config} {beacon : Nat → Option Etna.Design.Hash} {genesisHeight startHash : Nat}\n  {inbox next : Etna.Design.L2StakingProtocol.Inbox}\n  {calls : List ((Nat → Option Etna.Design.Hash) × Etna.Design.Bridge.Call)} {env : Etna.Design.Land.L1Env}\n  {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash} {proof : List UInt8} {generation : Nat}\n  {tip : Etna.Design.Checkpoint},\n  Etna.Design.Land.VerifierSound rules guest valid →\n    Etna.Design.Funds.Run rules config beacon genesisHeight startHash inbox calls →\n      Etna.Design.Land.GuestCutWidths rules valid →\n        inbox.generation = Option.some generation →\n          inbox.landingAt inbox.checkpoint = Option.some tip →\n            input.parentHeight < inbox.checkpoint →\n              Etna.Design.Land.LandingCutBinding rules inbox.checkpoint leaves tip →\n                Etna.Design.Land.land rules env inbox input leaves proof = Option.some next →\n                  have count := inbox.checkpoint - input.parentHeight;\n                  ∃ record origin keys segment,\n                    inbox.landingAt input.parentHeight = Option.some record ∧\n                      have st := Etna.Design.Land.statement rules env generation input record leaves;\n                      guest.openOrigin st.referenceHash st.generation = Option.some origin ∧\n                        Etna.Design.Land.CertifiesSegment rules guest valid origin st keys segment ∧\n                          (∃ cut,\n                              segment.blocks[count - 1]? = Option.some cut ∧\n                                cut.header.height = inbox.checkpoint ∧\n                                  cut.elHash = tip.elHash ∧ cut.cometHash = tip.cometHash) ∧\n                            (List.drop count segment.blocks).length = input.lastHeight - inbox.checkpoint ∧\n                              Option.map (fun x => x.header.lastBlockHash) (List.drop count segment.blocks).head? =\n                                  Option.some (Option.some tip.cometHash) ∧\n                                next.checkpoint = input.lastHeight ∧\n                                  next.landings = Etna.Design.Funds.landedRecord st inbox.checkpoint :: inbox.landings ∧\n                                    (∀ (height : Nat),\n                                        height ≤ inbox.checkpoint → next.landingAt height = inbox.landingAt height) ∧\n                                      (∀ (height : Nat) (signal : Etna.Design.Signal),\n                                          inbox.signalAt height = Option.some signal →\n                                            next.signalAt height = Option.some signal) ∧\n                                        Etna.Design.SignalService.stateRoot config beacon\n                                              (Etna.Design.Funds.checkpointStore next) input.lastHeight =\n                                            Option.some input.lastStateRoot ∧\n                                          Etna.Design.Funds.Run rules config beacon genesisHeight startHash next calls",
       "assumptions": [
         "VerifierSound and the same joint Inbox and Bridge run",
         "LandingCutBinding for the actual submitted vector and frontier leaf",
@@ -1099,11 +1170,11 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-fc045f02233caaf1",
+        "CURRENT_EN-57d1fc38dff6a605",
         "CURRENT_EN-41087a3ae1a9f00d",
         "CURRENT_EN-8d4e69da306a2092",
-        "CURRENT_EN-ed65efbdb84bce38",
-        "CURRENT_EN-0d3dc863623c6aa5"
+        "CURRENT_EN-11076f2c9d211f45",
+        "CURRENT_EN-b6db5c0370fd259d"
       ],
       "scope": "At the actual checkpoint c, the guest cut matches both saved hashes. The suffix of h − c blocks links to c. The joint run preserves old records and SignalService checkpoints and makes the new root readable by the Bridge."
     },
@@ -1115,14 +1186,14 @@
         "Decoded Merkle verification, signal-slot derivation and EIP-4788 reads; message invocation results are inputs",
         "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
         "The joint L1 run: from a reachable Inbox state, the Inbox’s modeled calls and the Bridge’s calls in any order; the SignalService holds exactly the checkpoints the Inbox saved, its only syncer",
-        "Stated premise, none about consensus: VerifierSound (both proof systems, their guests and the statement encoding are sound). The root is the start write’s (S, hash); its authenticity is the deployment’s (START-10-5) or setOrigin’s reads of the Unzen Inbox (LAND-6.1-8a)",
+        "Stated premise, none about consensus: VerifierSound (both proof systems, their guests and the statement encoding are sound). The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a)",
         "Stated premise: usesBeaconRoots = false, the L1 SignalService’s configuration (START-10-5)"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
         "CURRENT_EN-14d34de087a6d392",
-        "CURRENT_EN-1017653fdba6e267",
+        "CURRENT_EN-6a2e863778c29ac9",
         "CURRENT_ANCHORLESS-5c1a7b7159a15357",
         "CURRENT_ANCHORLESS-3d8529ff3ae698ef",
         "CURRENT_ANCHORLESS-6903e5110f24ea58",
@@ -1141,7 +1212,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-ed65efbdb84bce38"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45"],
       "scope": "Across consecutive accepted landings from the generation origin, the landed blocks form one hash chain: the block at index i is at height o + 1 + i, its Comet header opens at its hash, and the next block’s last_block_id holds that hash."
     },
     {
@@ -1156,7 +1227,7 @@
       "sources": [
         "CURRENT_EN-1317186b0c6d9769",
         "CURRENT_EN-f0494e20f505e8af",
-        "CURRENT_EN-0abceb4b653d6fa9"
+        "CURRENT_EN-345432f8faf9989b"
       ],
       "scope": "Two commits that pass validCommit for one member list at one height and round, for different block ids, share signing members with more than a third of its power, and each of them has two counted precommits that form STAKE-4.1-32’s same-round pair."
     },
@@ -1171,7 +1242,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-1317186b0c6d9769", "CURRENT_EN-0abceb4b653d6fa9"],
+      "sources": ["CURRENT_EN-1317186b0c6d9769", "CURRENT_EN-345432f8faf9989b"],
       "scope": "Two runs of accepted landings from the generation origin that land different blocks at a height agree on the signing set at the lowest such height, and the commits that cover their two blocks there share signers with more than a third of that set’s power. When the commits share height and round each common signer double signed in one round; otherwise the case is cross-height or cross-round, attributable but outside same-round slashing."
     },
     {
@@ -1192,7 +1263,7 @@
     {
       "module": "EtnaProofs.Accountability",
       "declaration": "Etna.Design.Accountability.candidate_double_sign_slashable",
-      "type": "∀ {adapters : Etna.Design.L2Staking.Adapters}\n  {address : Etna.Design.Hash → Nat} {rules : Etna.Design.PerBlockCommittee.Rules}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {inputAt : Nat → Option Etna.Design.PerBlockCommittee.DecisionInput} {unsettled evidenceWindow : Nat}\n  {parent : Etna.Design.L2Staking.State} {started : Etna.Design.L2Staking.Result} {decided generation missBitmap : Nat}\n  {anchor : Etna.Design.PerBlockCommittee.Anchor} {fallbackKeys : List Etna.Design.Hash}\n  {members : List Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.Accountability.CanonicalRegistration adapters address →\n    Etna.Design.Accountability.PaysOut adapters →\n      (∃ config calls,\n          parent = Etna.Design.L2Staking.runCalls adapters (Etna.Design.L2Staking.State.empty config) calls ∧\n            List.Pairwise (fun a b => a.fst ≤ b.fst) calls ∧\n              ∀ (call : Nat × Etna.Design.L2Staking.Call), call ∈ calls → call.fst ≤ decided) →\n        parent.config.valid unsettled evidenceWindow = Bool.true →\n          Etna.Design.L2Staking.blockStartTransition parent decided Etna.Design.L2Staking.systemCaller generation\n                missBitmap Bool.true =\n              Option.some started →\n            origin.height < decided →\n              inputAt decided =\n                  Option.some\n                    { snapshot := Etna.Design.L2StakingProtocol.snapshotWords started.state.snapshot, anchor := anchor,\n                      fallbackKeys := fallbackKeys } →\n                anchor.minTotalStake < Etna.Design.limit256 ∧ anchor.fallbackKeysHash < Etna.Design.limit256 →\n                  Etna.Design.PerBlockCommittee.usableCandidate rules decided anchor.minTotalStake\n                        (Etna.Design.L2StakingProtocol.snapshotWords started.state.snapshot) =\n                      Option.some members →\n                    Etna.Design.PerBlockCommittee.signingSet rules origin originKeys inputAt (decided + 2) =\n                        Option.some members ∧\n                      (∀ (checkpoint height : Nat),\n                          decided + 2 + unsettled ≤ height →\n                            Etna.Design.L2StakingProtocol.withinUnsettled unsettled checkpoint height = Bool.true →\n                              decided + 2 ≤ checkpoint) ∧\n                        ∃ stored since,\n                          Etna.Design.L2Staking.Reachable adapters stored ∧\n                            started.state = Etna.Design.L2Staking.runCalls adapters stored since ∧\n                              stored.snapshot =\n                                  Etna.Design.L2Staking.buildSnapshot stored\n                                    started.state.snapshot.lastFullStoreHeight ∧\n                                (started.state.snapshot =\n                                    have __src := stored.snapshot;\n                                    { height := decided, totalStake := __src.totalStake, seats := __src.seats,\n                                      lastFullStoreHeight := __src.lastFullStoreHeight }) ∧\n                                  ∀ (member : Etna.Design.PerBlockCommittee.Member),\n                                    member ∈ members →\n                                      0 < member.power ∧\n                                        ∃ id seat bond,\n                                          Etna.Design.L2Staking.bondForKey started.state (address member.key) =\n                                              Option.some id ∧\n                                            Etna.Design.L2Staking.bondInSeat stored seat = Option.some id ∧\n                                              Etna.Design.L2Staking.bondAt stored id = Option.some bond ∧\n                                                member.power = bond.effStake / stored.config.vpUnit ∧\n                                                  ∀ (calls : List (Nat × Etna.Design.L2Staking.Call))\n                                                    (report : Etna.Design.L2Staking.Context),\n                                                    (∀ (call : Nat × Etna.Design.L2Staking.Call),\n                                                        call ∈ calls → decided ≤ call.fst ∧ call.fst ≤ report.height) →\n                                                      report.height < decided + 2 + unsettled + evidenceWindow →\n                                                        report.entered = Bool.false →\n                                                          ∃ held,\n                                                            Etna.Design.L2Staking.bondAt\n                                                                  (Etna.Design.L2Staking.runCalls adapters started.state\n                                                                    calls)\n                                                                  id =\n                                                                Option.some held ∧\n                                                              held.withdrawn = Bool.false ∧\n                                                                decided + 2 ≤\n                                                                    held.exitHeight +\n                                                                        Etna.Design.L2Staking.storeInterval +\n                                                                      1 ∧\n                                                                  Etna.Design.L2Staking.bondForKey\n                                                                        (Etna.Design.L2Staking.runCalls adapters\n                                                                          started.state calls)\n                                                                        (address member.key) =\n                                                                      Option.some id ∧\n                                                                    (0 < held.effStake →\n                                                                      ∀ (a b : Etna.Design.L2Staking.Vote)\n                                                                        (sigA sigB : Etna.Design.Hash),\n                                                                        Etna.Design.L2Staking.doubleSign\n                                                                              (Etna.Design.L2Staking.runCalls adapters\n                                                                                started.state calls)\n                                                                              adapters id a b sigA sigB =\n                                                                            Bool.true →\n                                                                          ∃ result,\n                                                                            Etna.Design.L2Staking.execute\n                                                                                  (Etna.Design.L2Staking.runCalls\n                                                                                    adapters started.state calls)\n                                                                                  adapters report\n                                                                                  (Etna.Design.L2Staking.Action.slashDoubleSign\n                                                                                    id a b sigA sigB) =\n                                                                                Option.some result ∧\n                                                                              Option.map\n                                                                                    Etna.Design.L2Staking.Bond.effStake\n                                                                                    (Etna.Design.L2Staking.bondAt\n                                                                                      result.state id) =\n                                                                                  Option.some 0 ∧\n                                                                                Etna.Design.L2Staking.paidOut\n                                                                                    result.transfers =\n                                                                                  held.effStake)",
+      "type": "∀ {adapters : Etna.Design.L2Staking.Adapters} {address : Etna.Design.Hash → Nat}\n  {rules : Etna.Design.PerBlockCommittee.Rules} {origin : Etna.Design.PerBlockCommittee.GenerationOrigin}\n  {originKeys : List Etna.Design.Hash} {inputAt : Nat → Option Etna.Design.PerBlockCommittee.DecisionInput}\n  {unsettled evidenceWindow : Nat} {parent : Etna.Design.L2Staking.State} {started : Etna.Design.L2Staking.Result}\n  {decided generation missBitmap : Nat} {anchor : Etna.Design.PerBlockCommittee.Anchor}\n  {fallbackKeys : List Etna.Design.Hash} {members : List Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.Accountability.CanonicalRegistration adapters address →\n    Etna.Design.Accountability.PaysOut adapters →\n      (∃ config calls,\n          parent = Etna.Design.L2Staking.runCalls adapters (Etna.Design.L2Staking.State.empty config) calls ∧\n            List.Pairwise (fun a b => a.fst ≤ b.fst) calls ∧\n              ∀ (call : Nat × Etna.Design.L2Staking.Call), call ∈ calls → call.fst ≤ decided) →\n        parent.config.valid unsettled evidenceWindow = Bool.true →\n          Etna.Design.L2Staking.blockStartTransition parent decided Etna.Design.L2Staking.systemCaller generation\n                missBitmap Bool.true =\n              Option.some started →\n            origin.height < decided →\n              inputAt decided =\n                  Option.some\n                    { snapshot := Etna.Design.L2StakingProtocol.snapshotWords started.state.snapshot, anchor := anchor,\n                      fallbackKeys := fallbackKeys } →\n                anchor.minTotalStake < Etna.Design.limit256 ∧ anchor.fallbackKeysHash < Etna.Design.limit256 →\n                  Etna.Design.PerBlockCommittee.usableCandidate rules decided anchor.minTotalStake\n                        (Etna.Design.L2StakingProtocol.snapshotWords started.state.snapshot) =\n                      Option.some members →\n                    Etna.Design.PerBlockCommittee.signingSet rules origin originKeys inputAt (decided + 2) =\n                        Option.some members ∧\n                      (∀ (checkpoint height : Nat),\n                          decided + 2 + unsettled ≤ height →\n                            Etna.Design.L2StakingProtocol.withinUnsettled unsettled checkpoint height = Bool.true →\n                              decided + 2 ≤ checkpoint) ∧\n                        ∃ stored since,\n                          Etna.Design.L2Staking.Reachable adapters stored ∧\n                            started.state = Etna.Design.L2Staking.runCalls adapters stored since ∧\n                              stored.snapshot =\n                                  Etna.Design.L2Staking.buildSnapshot stored\n                                    started.state.snapshot.lastFullStoreHeight ∧\n                                (started.state.snapshot =\n                                    have __src := stored.snapshot;\n                                    { height := decided, totalStake := __src.totalStake, seats := __src.seats,\n                                      lastFullStoreHeight := __src.lastFullStoreHeight }) ∧\n                                  ∀ (member : Etna.Design.PerBlockCommittee.Member),\n                                    member ∈ members →\n                                      0 < member.power ∧\n                                        ∃ id seat bond,\n                                          Etna.Design.L2Staking.bondForKey started.state (address member.key) =\n                                              Option.some id ∧\n                                            Etna.Design.L2Staking.bondInSeat stored seat = Option.some id ∧\n                                              Etna.Design.L2Staking.bondAt stored id = Option.some bond ∧\n                                                member.power = bond.effStake / stored.config.vpUnit ∧\n                                                  ∀ (calls : List (Nat × Etna.Design.L2Staking.Call))\n                                                    (report : Etna.Design.L2Staking.Context),\n                                                    (∀ (call : Nat × Etna.Design.L2Staking.Call),\n                                                        call ∈ calls → decided ≤ call.fst ∧ call.fst ≤ report.height) →\n                                                      report.height < decided + 2 + unsettled + evidenceWindow →\n                                                        report.entered = Bool.false →\n                                                          ∃ held,\n                                                            Etna.Design.L2Staking.bondAt\n                                                                  (Etna.Design.L2Staking.runCalls adapters started.state\n                                                                    calls)\n                                                                  id =\n                                                                Option.some held ∧\n                                                              held.withdrawn = Bool.false ∧\n                                                                decided + 2 ≤\n                                                                    held.exitHeight +\n                                                                        Etna.Design.L2Staking.storeInterval +\n                                                                      1 ∧\n                                                                  Etna.Design.L2Staking.bondForKey\n                                                                        (Etna.Design.L2Staking.runCalls adapters\n                                                                          started.state calls)\n                                                                        (address member.key) =\n                                                                      Option.some id ∧\n                                                                    (0 < held.effStake →\n                                                                      ∀ (gen : Nat) (a b : Etna.Design.L2Staking.Vote)\n                                                                        (sigA sigB : Etna.Design.Hash),\n                                                                        Etna.Design.L2Staking.doubleSign\n                                                                              (Etna.Design.L2Staking.runCalls adapters\n                                                                                started.state calls)\n                                                                              adapters gen a b sigA sigB =\n                                                                            Option.some id →\n                                                                          ∃ result,\n                                                                            Etna.Design.L2Staking.execute\n                                                                                  (Etna.Design.L2Staking.runCalls\n                                                                                    adapters started.state calls)\n                                                                                  adapters report\n                                                                                  (Etna.Design.L2Staking.Action.slashDoubleSign\n                                                                                    gen a b sigA sigB) =\n                                                                                Option.some result ∧\n                                                                              Option.map\n                                                                                    Etna.Design.L2Staking.Bond.effStake\n                                                                                    (Etna.Design.L2Staking.bondAt\n                                                                                      result.state id) =\n                                                                                  Option.some 0 ∧\n                                                                                Etna.Design.L2Staking.paidOut\n                                                                                    result.transfers =\n                                                                                  held.effStake)",
       "assumptions": [
         "Decoded L2 staking calls and block starts; registration checks, vote recovery and token transfers are adapters",
         "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report.",
@@ -1214,37 +1285,37 @@
     {
       "module": "EtnaProofs.Accountability",
       "declaration": "Etna.Design.Accountability.double_sign_reported",
-      "type": "∀ {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String} {generation : Nat}\n  {address : Etna.Design.Hash → Nat} {report : Etna.Design.PerBlockGuest.Vote → Etna.Design.Accountability.Report}\n  {staking : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters} {key : Etna.Design.Hash}\n  {a b : Etna.Design.PerBlockGuest.Vote} {id : Nat},\n  Etna.Design.Accountability.ReportsVotes verify chainId generation address adapters.recoverVote report →\n    Etna.Design.Accountability.DoubleSign verify chainId key a b →\n      address key ≠ 0 →\n        Etna.Design.L2Staking.bondForKey staking (address key) = Option.some id →\n          generation ≤ staking.generation →\n            Etna.Design.L2Staking.doubleSign staking adapters id (report a).vote (report b).vote (report a).signature\n                (report b).signature =\n              Bool.true",
+      "type": "∀ {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String} {generation : Nat}\n  {address : Etna.Design.Hash → Nat} {report : Etna.Design.PerBlockGuest.Vote → Etna.Design.Accountability.Report}\n  {staking : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters} {key : Etna.Design.Hash}\n  {a b : Etna.Design.PerBlockGuest.Vote} {id : Nat},\n  Etna.Design.Accountability.ReportsVotes verify chainId generation address adapters.recoverVote report →\n    Etna.Design.Accountability.DoubleSign verify chainId key a b →\n      address key ≠ 0 →\n        Etna.Design.L2Staking.bondForKey staking (address key) = Option.some id →\n          generation < Etna.Design.limit48 →\n            generation ≤ staking.generation →\n              Etna.Design.L2Staking.doubleSign staking adapters generation (report a).vote (report b).vote\n                  (report a).signature (report b).signature =\n                Option.some id",
       "assumptions": [
         "Decoded commits and votes; vote verification under the generation chain id is an adapter",
         "Decoded L2 staking calls and block starts; registration checks, vote recovery and token transfers are adapters",
-        "Stated premises: the reporter submits each verified vote with its type, height, round, the generation and a block id encoding that keeps distinct ids distinct; recovery returns the vote key’s address; no key has address 0; the votes’ generation is not past the ledger’s"
+        "Stated premises: the reporter submits each verified vote with its type, height, round, a shared uint48 generation and a block id encoding that keeps distinct ids distinct; recovery returns the vote key’s address; no key has address 0; the votes’ generation is not past the ledger’s"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-f069bc2542c0c6e6",
-        "CURRENT_EN-0abceb4b653d6fa9",
-        "CURRENT_EN-a319194724fb8c65"
+        "CURRENT_EN-ba2fed8e0afd2de5",
+        "CURRENT_EN-345432f8faf9989b",
+        "CURRENT_EN-35bbe032f6b6e4ab"
       ],
-      "scope": "Two verified guest votes of one key, type, height and round for different blocks, reported field for field, pass doubleSign against the bond registered to the key’s address."
+      "scope": "For a verified double sign in a single admissible generation, doubleSign returns the bond registered to the signer."
     },
     {
       "module": "EtnaProofs.Accountability",
       "declaration": "Etna.Design.Accountability.unbonded_double_sign_reverts",
-      "type": "∀ {staking : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters}\n  {ctx : Etna.Design.L2Staking.Context} {id : Nat} {a b : Etna.Design.L2Staking.Vote} {sigA sigB : Etna.Design.Hash},\n  (∀ (signer : Nat),\n      adapters.recoverVote a sigA = Option.some signer →\n        Etna.Design.L2Staking.bondForKey staking signer = Option.none) →\n    Etna.Design.L2Staking.execute staking adapters ctx (Etna.Design.L2Staking.Action.slashDoubleSign id a b sigA sigB) =\n      Option.none",
+      "type": "∀ {staking : Etna.Design.L2Staking.State} {adapters : Etna.Design.L2Staking.Adapters}\n  {ctx : Etna.Design.L2Staking.Context} {generation : Nat} {a b : Etna.Design.L2Staking.Vote}\n  {sigA sigB : Etna.Design.Hash},\n  (∀ (signer : Nat),\n      adapters.recoverVote generation a sigA = Option.some signer →\n        Etna.Design.L2Staking.bondForKey staking signer = Option.none) →\n    Etna.Design.L2Staking.execute staking adapters ctx\n        (Etna.Design.L2Staking.Action.slashDoubleSign generation a b sigA sigB) =\n      Option.none",
       "assumptions": [
         "Decoded L2 staking calls and block starts; registration checks, vote recovery and token transfers are adapters"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-f92f2ffa08075404", "CURRENT_EN-a319194724fb8c65"],
+      "sources": ["CURRENT_EN-f92f2ffa08075404", "CURRENT_EN-35bbe032f6b6e4ab"],
       "scope": "slashDoubleSign reverts when the first vote’s recovered signer has no registered bond."
     },
     {
       "module": "EtnaProofs.Accountability",
       "declaration": "Etna.Design.Accountability.fallback_double_sign_unslashable",
-      "type": "∃ rules verify chainId adapters address staking anchor fallbackKeys members first second,\n  Etna.Design.L2Staking.Reachable adapters staking ∧\n    Etna.Design.Accountability.CanonicalRegistration adapters address ∧\n      staking.snapshot.height = 2 ∧\n        Etna.Design.L2Staking.bondInSeat staking 0 = Option.some 0 ∧\n          Etna.Design.PerBlockCommittee.usableCandidate rules 2 anchor.minTotalStake\n                (Etna.Design.L2StakingProtocol.snapshotWords staking.snapshot) =\n              Option.none ∧\n            Etna.Design.PerBlockCommittee.decision rules 2\n                  (Etna.Design.L2StakingProtocol.snapshotWords staking.snapshot) anchor fallbackKeys =\n                Option.some members ∧\n              Etna.Design.PerBlockGuest.validCommit rules verify chainId 4 first.blockId.hash members first =\n                  Bool.true ∧\n                Etna.Design.PerBlockGuest.validCommit rules verify chainId 4 second.blockId.hash members second =\n                    Bool.true ∧\n                  first.round = second.round ∧\n                    first.blockId ≠ second.blockId ∧\n                      Etna.Design.Accountability.commonSigners verify chainId members first second = members ∧\n                        ∀ (member : Etna.Design.PerBlockCommittee.Member),\n                          member ∈ members →\n                            Etna.Design.L2Staking.bondForKey staking (address member.key) = Option.none ∧\n                              ∀ (id : Nat) (a b : Etna.Design.L2Staking.Vote) (sigA sigB : Etna.Design.Hash)\n                                (ctx : Etna.Design.L2Staking.Context),\n                                adapters.recoverVote a sigA = Option.some (address member.key) →\n                                  Etna.Design.L2Staking.execute staking adapters ctx\n                                      (Etna.Design.L2Staking.Action.slashDoubleSign id a b sigA sigB) =\n                                    Option.none",
+      "type": "∃ rules verify chainId adapters address staking anchor fallbackKeys members first second,\n  Etna.Design.L2Staking.Reachable adapters staking ∧\n    Etna.Design.Accountability.CanonicalRegistration adapters address ∧\n      staking.snapshot.height = 2 ∧\n        Etna.Design.L2Staking.bondInSeat staking 0 = Option.some 0 ∧\n          Etna.Design.PerBlockCommittee.usableCandidate rules 2 anchor.minTotalStake\n                (Etna.Design.L2StakingProtocol.snapshotWords staking.snapshot) =\n              Option.none ∧\n            Etna.Design.PerBlockCommittee.decision rules 2\n                  (Etna.Design.L2StakingProtocol.snapshotWords staking.snapshot) anchor fallbackKeys =\n                Option.some members ∧\n              Etna.Design.PerBlockGuest.validCommit rules verify chainId 4 first.blockId.hash members first =\n                  Bool.true ∧\n                Etna.Design.PerBlockGuest.validCommit rules verify chainId 4 second.blockId.hash members second =\n                    Bool.true ∧\n                  first.round = second.round ∧\n                    first.blockId ≠ second.blockId ∧\n                      Etna.Design.Accountability.commonSigners verify chainId members first second = members ∧\n                        ∀ (member : Etna.Design.PerBlockCommittee.Member),\n                          member ∈ members →\n                            Etna.Design.L2Staking.bondForKey staking (address member.key) = Option.none ∧\n                              ∀ (generation : Nat) (a b : Etna.Design.L2Staking.Vote) (sigA sigB : Etna.Design.Hash)\n                                (ctx : Etna.Design.L2Staking.Context),\n                                adapters.recoverVote generation a sigA = Option.some (address member.key) →\n                                  Etna.Design.L2Staking.execute staking adapters ctx\n                                      (Etna.Design.L2Staking.Action.slashDoubleSign generation a b sigA sigB) =\n                                    Option.none",
       "assumptions": [
         "Decoded commits and votes; vote verification under the generation chain id is an adapter",
         "Decoded L2 staking calls and block starts; registration checks, vote recovery and token transfers are adapters"
@@ -1257,7 +1328,7 @@
         "CURRENT_EN-1317186b0c6d9769",
         "CURRENT_EN-f0494e20f505e8af"
       ],
-      "scope": "A witness: a ledger reached from its empty state holds one seated bond below the anchor’s threshold, so decision opens the fallback keys. They sign two valid commits for different blocks at one height and round, none has a registered bond, and slashDoubleSign reverts against every bond for evidence recovered to a fallback key’s address."
+      "scope": "A witness: a ledger reached from its empty state holds one seated bond below the anchor’s threshold, so decision opens the fallback keys. They sign two valid commits for different blocks at one height and round, none has a registered bond, and slashDoubleSign reverts for evidence recovered to a fallback key’s address."
     },
     {
       "module": "EtnaProofs.PerBlockGuest",
@@ -1281,11 +1352,11 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-0e8c410627cada1b",
+        "CURRENT_EN-61d9c05c857d75c6",
         "CURRENT_EN-2fea552454487130",
-        "CURRENT_EN-49c4429a94c282b8",
+        "CURRENT_EN-8da036a4837ab517",
         "CURRENT_EN-ce95dea39108aeaa",
-        "CURRENT_EN-08d993d5e8deda81"
+        "CURRENT_EN-815d4cfd007a8455"
       ],
       "scope": "The initializer and genesis set the same bounded minimum. Only the initializer emits MinStakeUpdated."
     },
@@ -1299,10 +1370,10 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-29546a37c656c078",
-        "CURRENT_EN-0e8c410627cada1b",
+        "CURRENT_EN-f04ed4dc13634722",
+        "CURRENT_EN-61d9c05c857d75c6",
         "CURRENT_EN-0c4e1ac856be3497",
-        "CURRENT_EN-08d993d5e8deda81"
+        "CURRENT_EN-815d4cfd007a8455"
       ],
       "scope": "The non-reentrant update succeeds exactly for the DAO and a uint256 at least vp_unit."
     },
@@ -1316,11 +1387,11 @@
       "bridge_level": "spec-proved",
       "role": "supporting",
       "sources": [
-        "CURRENT_EN-0e8c410627cada1b",
-        "CURRENT_EN-33658686bbcb5dee",
-        "CURRENT_EN-be8274c0bb9cde5d",
-        "CURRENT_EN-1d0039dae5351d84",
-        "CURRENT_EN-08d993d5e8deda81"
+        "CURRENT_EN-61d9c05c857d75c6",
+        "CURRENT_EN-3fdbb98301df1793",
+        "CURRENT_EN-9bfc65b2b3a13b6a",
+        "CURRENT_EN-9e486af75c68d54b",
+        "CURRENT_EN-815d4cfd007a8455"
       ],
       "scope": "A successful update records the minimum, clears seats below it in seat order and preserves bond balances, exits and the stored snapshot."
     },
@@ -1334,10 +1405,10 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-0e8c410627cada1b",
+        "CURRENT_EN-61d9c05c857d75c6",
         "CURRENT_EN-2fea552454487130",
         "CURRENT_EN-0c4e1ac856be3497",
-        "CURRENT_EN-49c4429a94c282b8"
+        "CURRENT_EN-8da036a4837ab517"
       ],
       "scope": "From a validated configuration every reachable live minimum is a uint256 at least vp_unit."
     },
@@ -1350,8 +1421,32 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-08d993d5e8deda81"],
+      "sources": ["CURRENT_EN-815d4cfd007a8455"],
       "scope": "The 36-byte call carries the exact uint256 value as the sole event data word, with only the signature topic."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.key_allowed_encoding",
+      "type": "∀ {ckAddr : Nat},\n  ckAddr < 2 ^ 160 →\n    ∀ (allowed : Bool),\n      (Etna.Design.Encoding.setKeyAllowedCalldata ckAddr allowed).length = 68 ∧\n        List.take 4 (Etna.Design.Encoding.setKeyAllowedCalldata ckAddr allowed) = [180, 223, 216, 59] ∧\n          Etna.Design.Encoding.readBE\n                (List.take 32 (List.drop 4 (Etna.Design.Encoding.setKeyAllowedCalldata ckAddr allowed))) =\n              ckAddr ∧\n            (Etna.Design.Encoding.keyAllowedSetLog ckAddr allowed).fst =\n                [79612870109195356723993988395536476520644949715883323019810902600129106339441, ckAddr] ∧\n              List.drop 36 (Etna.Design.Encoding.setKeyAllowedCalldata ckAddr allowed) =\n                  (Etna.Design.Encoding.keyAllowedSetLog ckAddr allowed).snd ∧\n                Etna.Design.Encoding.readBE (Etna.Design.Encoding.keyAllowedSetLog ckAddr allowed).snd = allowed.toNat",
+      "assumptions": [
+        "The address fits 160 bits. The selector and event signature hash are constants."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-815d4cfd007a8455"],
+      "scope": "The 68-byte setKeyAllowed call carries the indexed address and the same flag as the KeyAllowedSet data word."
+    },
+    {
+      "module": "EtnaProofs.Encoding",
+      "declaration": "Etna.Design.Encoding.bounded_anchor_fits",
+      "type": "∀ {header bytes : Nat} {paths : List (List Nat)},\n  header ≤ 4096 →\n    paths.length = 7 →\n      (∀ (path : List Nat), path ∈ paths → path.length ≤ 65 ∧ ∀ (n : Nat), n ∈ path → n ≤ 532) →\n        bytes ≤ Etna.Design.Encoding.anchorItemBound header paths →\n          bytes < 250000 ∧ Etna.Design.Encoding.anchorItemFits bytes = Bool.true",
+      "assumptions": [
+        "The decoded witness follows the Appendix A layout and the stated byte bounds. An adapter supplies path lengths and accounts for RLP framing."
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-39cfe9829eaf63fb"],
+      "scope": "The size bound for the L1 header and seven bounded proof paths stays below 250,000 bytes, so the anchor fits the 262,144-byte limit."
     },
     {
       "module": "EtnaProofs.L2Staking",
@@ -1363,11 +1458,11 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-0e8c410627cada1b",
-        "CURRENT_EN-be8274c0bb9cde5d",
-        "CURRENT_EN-33658686bbcb5dee",
-        "CURRENT_EN-b7db5cf4ad187665",
-        "CURRENT_EN-08d993d5e8deda81"
+        "CURRENT_EN-61d9c05c857d75c6",
+        "CURRENT_EN-9bfc65b2b3a13b6a",
+        "CURRENT_EN-3fdbb98301df1793",
+        "CURRENT_EN-8beeae4fe8c1e61a",
+        "CURRENT_EN-815d4cfd007a8455"
       ],
       "scope": "Each previously seated bond has a release event exactly when its stake is below the new minimum. Its live lookup agrees, and lowering the minimum preserves every occupied seat."
     }

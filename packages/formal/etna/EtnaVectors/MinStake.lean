@@ -5,8 +5,8 @@ namespace Etna.Vectors.MinStake
 open Design Design.L2Staking
 
 private def unit : Nat := 10^24
-private def config : Config := ⟨4, unit, 10^18, 3, 9, 100, 302529, 100, 21, 20, 1000⟩
-private def adapters : Adapters := ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
+private def config : Config := ⟨4, unit, 10^18, 3, 9, 100, 302529, 100, 21, 20, 1000, 0⟩
+private def adapters : Adapters := ⟨fun _ _ _ ↦ true, fun _ _ _ ↦ none, fun _ ↦ true⟩
 
 -- Seat 0 holds bond 4 after the first bond exits. Bond order would release 3 before 4.
 private def ledger : State :=

@@ -17,7 +17,7 @@ python3 scripts/check_current_vectors.py
 The node (Go and Rust), the contracts (Solidity) and both guests must run the files that
 cover what they implement in their own CI: `extra_data.json` and `miss_bitmap.json` in every
 node, guest and execution client that builds the block-start call, `snapshot_seats.json` and `chain_id.json` in nodes, guests and the staking
-contract, `min_stake.json` in the staking contract and its governance tooling, and
+contract, `min_stake.json` and `key_allowed.json` in the staking contract and its governance tooling, and
 `fallback_keys.json` in the Inbox and in every reader of the fallback commitment.
 Wiring those consumers is follow-up work in the implementation pull requests.
 
@@ -84,6 +84,15 @@ the bond id or `null` at each seat. The raise releases bond 4 before bond 3 beca
 holds seat 0. Rejected calls leave the initial minimum and all seats intact.
 The selector and topic can be checked with `cast sig 'setMinStake(uint256)'` and
 `cast keccak 'MinStakeUpdated(uint256)'`.
+
+## `key_allowed.json`
+
+Schema `etna-current-key-allowed-1`. Each case starts with the flag `prior` for `ckAddr`.
+Only a nonzero registrar can call `setKeyAllowed`. Each successful call emits
+`KeyAllowedSet`, even when the value stays the same. The second topic holds the address
+padded to 32 bytes. The data word holds the new flag. A rejected call preserves the flag
+and emits no event. Check the selector with `cast sig 'setKeyAllowed(address,bool)'`
+and the first topic with `cast keccak 'KeyAllowedSet(address,bool)'`.
 
 ## `chain_id.json`
 

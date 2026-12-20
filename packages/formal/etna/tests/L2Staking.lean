@@ -1,12 +1,12 @@
 import EtnaModel.L2Staking
 
-open Etna.Design (limit256)
+open Etna.Design (limit48 limit256)
 open Etna.Design.L2Staking
 
 namespace L2StakingTests
 
 -- Small balances keep the seat and rounding cases readable. Validate deployment units separately.
-def config : Config := ⟨2, 10, 3, 2, 5, 2000, 5, 2000, 99, 9, 2500⟩
+def config : Config := ⟨2, 10, 3, 2, 5, 2000, 5, 2000, 99, 9, 2500, 0⟩
 def deployment : Config :=
   { config with minStake := 10^24, vpUnit := 867361738, withdrawalDelay := 139 }
 
@@ -22,7 +22,7 @@ example : ({ deployment with missLimit := 65535, missReleaseLimit := 65535 }).va
 
 def auth : Adapters :=
   { registerOK := fun caller _ proof ↦ caller == proof
-    recoverVote := fun _ sig ↦ some sig
+    recoverVote := fun _ _ sig ↦ some sig
     transfersOK := fun _ ↦ true }
 
 def rejectTransfers : Adapters := { auth with transfersOK := fun _ ↦ false }
@@ -46,6 +46,7 @@ example : (bondForKey both 101, seatOfBond both 0, bondInSeat both 0) =
     (some 0, some 0, some 0) := by decide +kernel
 example : (bondForKey both 103, seatOfBond both 2, bondInSeat both 2) =
     (none, none, none) := by decide +kernel
+example : execute vacant auth (atBlock 18 0) (.register keyA 11 0) = none := by decide +kernel
 example : execute vacant auth (atBlock 18 1) (.register keyA 9 1) = none := by decide +kernel
 example : execute vacant auth (atBlock 18 1) (.register keyA 11 2) = none := by decide +kernel
 example : execute vacant rejectTransfers (atBlock 18 1) (.register keyA 11 1) = none :=
@@ -164,7 +165,7 @@ example : execute exited auth (atBlock 26 4) (.withdraw 1 4) = none := by decide
 example : (execute exited auth (atBlock 26 2) (.withdraw 1 4)).map Result.transfers =
     some [.pay 4 21] := by decide +kernel
 example : bondAt withdrawn 1 = some {
-    key := keyB, owner := 0, effStake := 0, exitHeight := 21, withdrawn := true } :=
+    key := keyB, owner := 0, effStake := 0, exitHeight := 21 } :=
   by decide +kernel
 example : bondForKey withdrawn 102 = some 1 := by decide +kernel
 example : execute withdrawn auth (atBlock 26 2) (.register keyB 11 2) = none := by decide +kernel
@@ -192,30 +193,38 @@ example : (recovered.snapshot.lastFullStoreHeight,
     (127, 128, 2, 141) := by decide +kernel
 
 -- Evidence may be historical. The part-set header is part of the signed block identity.
-def voteA : Vote := ⟨2, 18, 1, ⟨some 71, 2, some 72⟩, -1, 10, 1⟩
+def voteA : Vote := ⟨2, 18, 1, ⟨some 71, 2, some 72⟩, -1, 10⟩
 def voteB : Vote := { voteA with blockId := ⟨some 71, 3, some 72⟩ }
-def slashed : State := after firstMiss (atBlock 20 1) (.slashDoubleSign 0 voteA voteB 101 101)
+def slashed : State := after firstMiss (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 101 101)
 
 -- The protobuf nil vote omits both hashes. Each present zero word is a different identity.
 def nilVote : Vote := { voteA with blockId := ⟨none, 0, none⟩ }
 
-example : doubleSign firstMiss auth 0 nilVote { nilVote with blockId := ⟨some 0, 0, none⟩ }
-    101 101 = true := by decide +kernel
-example : doubleSign firstMiss auth 0 nilVote { nilVote with blockId := ⟨none, 0, some 0⟩ }
-    101 101 = true := by decide +kernel
-example : doubleSign firstMiss auth 0 nilVote { nilVote with blockId := ⟨some 0, 0, some 0⟩ }
-    101 101 = true := by decide +kernel
-example : doubleSign firstMiss auth 0 nilVote nilVote 101 101 = false := by decide +kernel
+example : doubleSign firstMiss auth 1 nilVote { nilVote with blockId := ⟨some 0, 0, none⟩ }
+    101 101 = some 0 := by decide +kernel
+example : doubleSign firstMiss auth 1 nilVote { nilVote with blockId := ⟨none, 0, some 0⟩ }
+    101 101 = some 0 := by decide +kernel
+example : doubleSign firstMiss auth 1 nilVote { nilVote with blockId := ⟨some 0, 0, some 0⟩ }
+    101 101 = some 0 := by decide +kernel
+example : doubleSign firstMiss auth 1 nilVote nilVote 101 101 = none := by decide +kernel
 
-example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 0 voteA voteB 101 102) =
+example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 101 102) =
     none := by decide +kernel
-example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 0 voteA voteB 102 102) =
+example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 103 103) =
     none := by decide +kernel
-example : doubleSign firstMiss auth 0 { voteA with generation := 3 }
-    { voteB with generation := 3 } 101 101 = false := by decide +kernel
-example : doubleSign firstMiss auth 0 voteA { voteA with timestampSeconds := 0 } 101 101 =
-    false := by decide +kernel
-example : (execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 0 voteA voteB 101 101)).map
+example :
+    let target := after firstMiss (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 102 102)
+    (balance target 0, balance target 1) = (some 11, some 0) := by decide +kernel
+example : doubleSign firstMiss auth 3 voteA voteB 101 101 = none := by decide +kernel
+example : doubleSign { firstMiss with generation := limit48 } auth limit48 voteA voteB 101 101 =
+    none := by decide +kernel
+example : doubleSign firstMiss auth 1 voteA { voteA with timestampSeconds := 0 } 101 101 =
+    none := by decide +kernel
+example :
+    let inDomain := { auth with recoverVote := fun gen _ sig ↦ if gen = 1 then some sig else none }
+    doubleSign firstMiss inDomain 1 voteA voteB 101 101 = some 0 ∧
+    doubleSign firstMiss inDomain 2 voteA voteB 101 101 = none := by decide +kernel
+example : (execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 101 101)).map
     Result.transfers = some [.pay 1 2, .pay 99 9] := by decide +kernel
 example : (balance slashed 0, seatOfBond slashed 0, slashed.snapshot) =
     (some 0, none, firstMiss.snapshot) := by decide +kernel
@@ -393,5 +402,57 @@ example :
     changed.map Result.minStakeEvents = some (.minStakeUpdated (limit256 - 1) ::
       (List.range 128).map fun seat ↦ .seatReleased (127 - seat) seat) ∧
     changed.map (fun r ↦ r.state.seats) = some (Array.replicate 128 none) := by decide +kernel
+
+private def gated := State.empty { config with registrar := 8 }
+private def permit : Action := .setKeyAllowed keyA.ckAddr true
+private def allowed := after gated (atBlock 18 8) permit
+private def seated := start (after allowed (atBlock 18 1) (.register keyA 11 1)) 19 0
+private def revoked := after seated (atBlock 19 8) (.setKeyAllowed keyA.ckAddr false)
+
+example :
+    execute gated auth (atBlock 18 config.dao) permit = none ∧
+    execute vacant auth (atBlock 18 0) permit = none ∧
+    keyAllowed first keyA.ckAddr = false ∧ seatForKey first keyA.ckAddr = some 0 ∧
+    execute gated auth (atBlock 18 1) (.register keyA 11 1) = none ∧
+    keyAllowed allowed keyA.ckAddr = true ∧
+    (execute allowed auth (atBlock 18 8) permit).bind Result.keyAllowedSet = some (101, true) ∧
+    execute allowed auth (atBlock 18 2) (.register keyB 11 2) = none := by decide +kernel
+
+example :
+    (execute seated auth (atBlock 19 8) (.setKeyAllowed 101 false)).bind Result.keyAllowedSet =
+      some (101, false) ∧
+    keyAllowed revoked 101 = false ∧ seatForKey revoked 101 = some 0 ∧
+    (bondAt revoked 0).map Bond.exitHeight = some noExit ∧ revoked.snapshot = seated.snapshot ∧
+    balance (after revoked (atBlock 19 1) (.topUp 0 1)) 0 = some 12 := by decide +kernel
+
+-- A top-up below the new minimum succeeds. The one that would take a seat needs permission.
+example :
+    let unseated := update revoked 13
+    let below := after unseated (atBlock 20 1) (.topUp 0 1)
+    let restored := after below (atBlock 20 8) permit
+    (balance below 0, seatOfBond below 0) = (some 12, none) ∧
+    execute below auth (atBlock 20 1) (.topUp 0 1) = none ∧
+    seatOfBond restored 0 = none ∧
+    seatOfBond (after restored (atBlock 20 1) (.topUp 0 1)) 0 = some 0 := by decide +kernel
+
+-- STAKE-4.1-40b.h. The miss release leaves enough stake to retake the seat.
+example :
+    let topped := after revoked (atBlock 19 1) (.topUp 0 10)
+    let missed := [20, 21, 22, 23, 24].foldl (fun s h ↦ start s h 1) topped
+    let restored := after missed (atBlock 24 8) permit
+    (balance missed 0, seatOfBond missed 0) = (some 12, none) ∧
+    execute missed auth (atBlock 24 1) (.topUp 0 1) = none ∧
+    seatOfBond restored 0 = none ∧
+    seatOfBond (after restored (atBlock 24 1) (.topUp 0 1)) 0 = some 0 := by decide +kernel
+
+example :
+    let paused := { allowed with config := config }
+    let replaced := { paused with config := { config with registrar := 7 } }
+    execute paused auth (atBlock 18 8) (.setKeyAllowed 101 false) = none ∧
+    seatOfBond (after paused (atBlock 18 2) (.register keyB 11 2)) 0 = some 0 ∧
+    keyAllowed paused 101 = true ∧ keyAllowed replaced 101 = true ∧
+    execute replaced auth (atBlock 18 8) (.setKeyAllowed 101 false) = none ∧
+    keyAllowed (after replaced (atBlock 18 7) (.setKeyAllowed 101 false)) 101 = false ∧
+    seatOfBond (after replaced (atBlock 18 1) (.register keyA 11 1)) 0 = some 0 := by decide +kernel
 
 end L2StakingTests

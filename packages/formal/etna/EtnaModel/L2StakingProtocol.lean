@@ -39,19 +39,29 @@ def setMinTotalStake (owner caller : Nat) (settings : FallbackSettings) (value :
   if caller = owner ∧ value < limit256 then some { settings with minTotalStake := value }
   else none
 
+/-- The four decoded fields of slot 260 (STOR-B-15a). -/
+structure RulesSchedule where
+  activeRules : Nat := 0
+  nextRules : Nat := 0
+  rulesTime : Nat := 0
+  stopTime : Nat := 0
+  deriving DecidableEq, Repr
+
 /-- The authority and settlement slice of the Inbox. `checkpoint` and `checkpointHash` are
-lastCheckpoint (slots 270/271), the height c and EL hash that the start write sets to S and the
+lastCheckpoint (slots 253/254), the height c and EL hash that the start write sets to S and the
 start's hash and each landing (`Land.land`) advances. -/
 structure Inbox where
   owner : Nat
   settings : FallbackSettings
+  /-- The current implementation’s immutable, copied only when writing a new generation. -/
   timing : GenerationTiming
+  schedule : RulesSchedule := {}
   generation : Option Nat := none
   checkpoint : Nat := 0
   recoveryNonce : Nat := 0
   origins : List (Nat × GenerationOrigin) := []
   checkpointHash : Hash := 0
-  /-- Slot 285 landing records, newest first. No record is voided: only a verifier-failure
+  /-- Slot 257 landing records, newest first. No record is voided: only a verifier-failure
   rollback (RECOV-8-27), an upgrade outside the model, voids one. -/
   landings : List Checkpoint := []
   /-- The SignalService checkpoints that landings saved, newest first. -/
@@ -61,12 +71,12 @@ structure Inbox where
 def Inbox.originAt (inbox : Inbox) (generation : Nat) : Option GenerationOrigin :=
   (inbox.origins.find? (fun entry => entry.1 == generation)).map Prod.snd
 
-/-- `generationStartHeight()`: the current generation's origin height, read from slot 290. -/
+/-- The current generation’s start height, read from slot 258. -/
 def Inbox.generationStartHeight (inbox : Inbox) : Option Nat := do
   let generation ← inbox.generation
   (inbox.originAt generation).map (·.height)
 
-/-- The slot 285 record at a height; `none` is a missing record. -/
+/-- The slot 257 record at a height; `none` is a missing record. -/
 def Inbox.landingAt (inbox : Inbox) (height : Nat) : Option Checkpoint :=
   inbox.landings.find? (·.height == height)
 
@@ -74,8 +84,8 @@ def Inbox.landingAt (inbox : Inbox) (height : Nat) : Option Checkpoint :=
 def Inbox.signalAt (inbox : Inbox) (height : Nat) : Option Signal :=
   inbox.signals.find? (·.height == height)
 
-/-- The schedule calls use slot 282 until the start is written. Thereafter they use the
-current generation's fixed origin. -/
+/-- Schedule calls use the implementation’s maximum anchor age before the start write,
+then the fixed value in the current generation record. -/
 def Inbox.scheduleMaxAnchorAge (inbox : Inbox) : Option Nat :=
   match inbox.generation with
   | none => some inbox.timing.maxAnchorAge
@@ -83,7 +93,7 @@ def Inbox.scheduleMaxAnchorAge (inbox : Inbox) : Option Nat :=
 
 def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : Option Inbox :=
   if (inbox.originAt generation).isNone && inbox.timing.fitsStorage &&
-      decide (height < limit48 ∧ l1Block < limit48 ∧ timestamp < limit48) then
+      decide (height < limit48 ∧ l1Block < limit256 ∧ timestamp < limit256) then
     let origin : GenerationOrigin :=
       { height, l1Block, timestamp, fallbackKeysHash := inbox.settings.keysHash,
         timing := inbox.timing }
@@ -91,11 +101,11 @@ def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : O
   else none
 
 /-- Called after the decoded start write's authorization and start-data checks. It writes
-generation 0's origin, lastCheckpoint = (S, the start's hash) and S's slot 285 record: parent S,
+generation 0's origin, lastCheckpoint = (S, the start's hash) and S's slot 257 record: parent S,
 generation 0, the start's hash and Comet hash 0 (START-10-5b, STOR-B-9). The start
-is written exactly when its hash is nonzero. -/
+write sets generation 0’s nonzero L1 block number (STOR-B-13). -/
 def start (inbox : Inbox) (height l1Block timestamp hash : Nat) : Option Inbox :=
-  if inbox.generation.isNone && hash != 0 then
+  if inbox.generation.isNone && hash != 0 && decide (0 < l1Block ∧ l1Block < limit48) then
     (recordOrigin inbox 0 height l1Block timestamp).map fun next ↦
       { next with checkpoint := height, checkpointHash := hash,
                   landings := ⟨height, hash, 0, 0, height⟩ :: next.landings }
@@ -108,23 +118,26 @@ def invalidateRecoveryNonce (inbox : Inbox) (caller expected : Nat) : Option Inb
   else none
 
 structure RecoveryAuthorization where
-  generation : Nat
   checkpoint : Nat
   nonce : Nat
   validUntil : Nat
+  rules : Nat
   deriving DecidableEq, Repr
 
-/-- The origin and nonce transition for a plain recovery, which starts the next generation
-at the Inbox's current checkpoint c. Verifier replacement is outside this projection. -/
+/-- Recovery clears stopTime. Zero keeps the pending rules change. A nonzero value must
+install the next ruleset immediately (RECOV-8-47a). -/
 def recover (inbox : Inbox) (caller l1Block timestamp : Nat)
     (authorization : RecoveryAuthorization) : Option Inbox := do
   let generation ← inbox.generation
-  if caller = inbox.owner ∧ authorization.generation = generation ∧
-      authorization.checkpoint = inbox.checkpoint ∧ authorization.nonce = inbox.recoveryNonce ∧
-      timestamp ≤ authorization.validUntil ∧ generation + 1 < limit48 ∧
-      inbox.recoveryNonce + 1 < limit256 then
+  if caller = inbox.owner ∧ authorization.checkpoint = inbox.checkpoint ∧
+      authorization.nonce = inbox.recoveryNonce ∧ timestamp ≤ authorization.validUntil ∧
+      generation + 1 < limit48 ∧ inbox.recoveryNonce + 1 < limit256 ∧
+      (authorization.rules = 0 ∨
+        authorization.rules = inbox.schedule.nextRules + 1 ∧ authorization.rules < limit48) then
     let next ← recordOrigin inbox (generation + 1) inbox.checkpoint l1Block timestamp
-    return { next with recoveryNonce := inbox.recoveryNonce + 1 }
+    let schedule := if authorization.rules = 0 then { inbox.schedule with stopTime := 0 }
+      else { activeRules := authorization.rules, nextRules := authorization.rules : RulesSchedule }
+    return { next with recoveryNonce := inbox.recoveryNonce + 1, schedule }
   else none
 
 def recoverWithFallback (inbox : Inbox) (caller l1Block timestamp : Nat)

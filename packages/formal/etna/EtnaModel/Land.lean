@@ -19,13 +19,13 @@ structure LandInput where
   l1ReferenceBlockNumber : Nat
   deriving DecidableEq, Repr
 
-/-- The words step 5's statement binds (appendix A). The deployment constants and configHash
-are fixed per deployment and folded into `LandRules.statementHash`. -/
+/-- The variable words of ENC-A-35. The tag, L1 chain ID, Inbox address and config hash are
+fixed by `LandRules.statementHash`. The reference hash commits the number through its header. -/
 structure Statement where
   generation : Nat
-  input : LandInput
-  /-- p's slot 285 record, which gives parentHash and parentCometHash. -/
-  origin : Checkpoint
+  parent : ProofCheckpoint
+  terminal : ProofCheckpoint
+  lastStateRoot : Hash
   referenceHash : Hash
   blobsHash : Hash
   cutHash : Hash
@@ -35,8 +35,8 @@ structure Statement where
 structure LandRules where
   /-- `cutLeaf(x) = keccak256(abi.encode(x, blockHash, cometHash))`. -/
   cutLeaf : Nat → Hash → Hash → Hash
-  /-- `keccak256(abi.encode("ETNA_LAND_CUTS_V1", generation, p, h, keccak256(leaves)))`. -/
-  cutHash : Nat → Nat → Nat → List Hash → Hash
+  /-- `keccak256(abi.encodePacked(leaves))`. -/
+  cutHash : List Hash → Hash
   /-- `keccak256(abi.encodePacked(blobs))`. -/
   blobsHash : List Hash → Hash
   statementHash : Statement → Hash
@@ -57,8 +57,9 @@ structure L1Env where
 /-- Step 5's statement for a landing of `generation` from p's record `origin`. -/
 def statement (rules : LandRules) (env : L1Env) (generation : Nat) (input : LandInput)
     (origin : Checkpoint) (leaves : List Hash) : Statement :=
-  ⟨generation, input, origin, env.blockHash input.l1ReferenceBlockNumber,
-    rules.blobsHash env.blobs, rules.cutHash generation input.parentHeight input.lastHeight leaves⟩
+  ⟨generation, ⟨input.parentHeight, origin.elHash, origin.cometHash⟩,
+    ⟨input.lastHeight, input.lastBlockHash, input.lastCometHash⟩, input.lastStateRoot,
+    env.blockHash input.l1ReferenceBlockNumber, rules.blobsHash env.blobs, rules.cutHash leaves⟩
 
 /-- `land(input, leaves, proof)`: the reference Solidity's checks in order, all before the
 atomic update (LAND-6.1-6, LAND-6.1-11). It takes no caller or value (LAND-6.1-1). A missing
@@ -74,8 +75,8 @@ def land (rules : LandRules) (env : L1Env) (inbox : Inbox) (input : LandInput)
     let c := inbox.checkpoint
     if -- 1. Range.
         start ≤ p ∧ p ≤ c ∧ c < h ∧ h < limit48 ∧ h - p ≤ rules.maxBatchBlocks ∧
-        -- 2. A written origin record in the current generation, or the generation's start.
-        origin.elHash ≠ 0 ∧ (origin.generation = generation ∨ p = start) ∧
+        -- 2. A written parent record.
+        origin.elHash ≠ 0 ∧
         -- 3. The leaves of (p,h); the leaf at c matches c's record.
         leaves.length = h - p - 1 ∧
         (c ≤ p ∨ leaves[c - p - 1]? =
@@ -119,14 +120,19 @@ inductive Step (rules : LandRules) : Inbox → Inbox → Prop
       L2StakingProtocol.invalidateRecoveryNonce inbox caller expected = some next →
       Step rules inbox next
 
+/-- Any sequence of modeled calls after a recovery authorization was issued. -/
+inductive Steps (rules : LandRules) (initial : Inbox) : Inbox → Prop
+  | refl : Steps rules initial initial
+  | step {inbox next : Inbox} :
+      Steps rules initial inbox → Step rules inbox next → Steps rules initial next
+
 /-- The Inbox states that the start write at S = `genesisHeight` with the start's hash
-`startHash`, then any sequence of modeled calls, reach. Before the start only owner settings,
-slot 282 and the nonce can change, so the start applies to an Inbox whose other storage is
-empty. -/
+`startHash`, then any sequence of modeled calls, reach. The start can inherit a rules
+schedule and an invalidated recovery nonce (START-10.1-5c, RECOV-8.3-9). -/
 inductive Reachable (rules : LandRules) (genesisHeight startHash : Nat) : Inbox → Prop
   | start {owner : Nat} {settings : FallbackSettings} {timing : GenerationTiming}
-      {nonce l1Block timestamp : Nat} {inbox : Inbox} :
-      L2StakingProtocol.start { owner, settings, timing, recoveryNonce := nonce }
+      {schedule : RulesSchedule} {nonce l1Block timestamp : Nat} {inbox : Inbox} :
+      L2StakingProtocol.start { owner, settings, timing, schedule, recoveryNonce := nonce }
         genesisHeight l1Block timestamp startHash = some inbox →
       Reachable rules genesisHeight startHash inbox
   | step {inbox next : Inbox} : Reachable rules genesisHeight startHash inbox →
@@ -155,7 +161,7 @@ def MatchesLandingCut (rules : LandRules) (inbox : Inbox) (input : LandInput)
 /-! ### What a verified statement means -/
 
 /-- The guest's adapters: the landing segment's, the generation's chain_id (appendix A;
-`Encoding.ChainIdsFrom` states its derivation) and the slot 290 origin record of a generation
+`Encoding.ChainIdsFrom` states its derivation) and the slot 258 origin record of a generation
 under the L1 block with a given hash (PROOF-6.2-11, PROOF-6.2-14). -/
 structure GuestRules where
   boundary : BoundaryRules
@@ -171,16 +177,12 @@ abbrev ExecutionValid := Statement → Segment → Prop
 def CutEncodingMatches (rules : LandRules) (keccak : Encoding.Keccak256) : Prop :=
   rules.cutLeaf = Encoding.hashCutLeaf keccak ∧ rules.cutHash = Encoding.hashCut keccak
 
-/-- No collision is used in this transaction's three comparisons: the frontier leaf, the
-outer cut commitment, and the packed inner array. Candidates are ABI encodings of decoded cuts. -/
-def CutKeccakBinding (keccak : Encoding.Keccak256) (generation : Nat) (input : LandInput)
-    (c : Nat) (leaves : List Hash) (tip : Checkpoint) : Prop :=
-  let packed := Encoding.packedCutLeaves leaves
-  let outer := Encoding.cutHashPreimage generation input.parentHeight input.lastHeight
+/-- The packed array and the frontier leaf bind the compared preimages. -/
+def CutKeccakBinding (keccak : Encoding.Keccak256) (c : Nat) (leaves : List Hash)
+    (tip : Checkpoint) : Prop :=
   (∀ other, (∀ leaf ∈ other, leaf < limit256) →
-    let candidate := Encoding.packedCutLeaves other
-    Encoding.KeccakBinds keccak (outer (keccak packed)) (outer (keccak candidate)) ∧
-    Encoding.KeccakBinds keccak packed candidate) ∧
+    Encoding.KeccakBinds keccak (Encoding.packedCutLeaves leaves)
+      (Encoding.packedCutLeaves other)) ∧
   (∀ elHash cometHash, elHash < limit256 → cometHash < limit256 →
       Encoding.KeccakBinds keccak
         (Encoding.cutLeafPreimage c tip.elHash tip.cometHash)
@@ -194,11 +196,10 @@ def GuestCutWidths (rules : LandRules) (valid : ExecutionValid) : Prop :=
 
 /-- Binding for this transaction's decoded cut vector and actual frontier leaf. The candidate
 values come from bytes32 digests and uint fields, so the same bytes cannot be read as wider Nats. -/
-def LandingCutBinding (rules : LandRules) (generation : Nat) (input : LandInput)
-    (c : Nat) (leaves : List Hash) (tip : Checkpoint) : Prop :=
+def LandingCutBinding (rules : LandRules) (c : Nat) (leaves : List Hash)
+    (tip : Checkpoint) : Prop :=
   (∀ other, (∀ leaf ∈ other, leaf < limit256) →
-      rules.cutHash generation input.parentHeight input.lastHeight leaves =
-      rules.cutHash generation input.parentHeight input.lastHeight other → leaves = other) ∧
+      rules.cutHash leaves = rules.cutHash other → leaves = other) ∧
   (∀ elHash cometHash, elHash < limit256 → cometHash < limit256 →
       rules.cutLeaf c tip.elHash tip.cometHash =
       rules.cutLeaf c elHash cometHash →
@@ -215,11 +216,9 @@ def CertifiesSegment (rules : LandRules) (guest : GuestRules) (valid : Execution
     (seg : Segment) : Prop :=
   acceptSegment guest.boundary guest.verifyVote (guest.chainId st.generation) origin originKeys
     seg = true ∧
-  seg.checkpoint = ⟨st.input.parentHeight, st.origin.elHash, st.origin.cometHash⟩ ∧
-  terminalCheckpoint seg =
-    some ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastCometHash⟩ ∧
-  st.cutHash = rules.cutHash st.generation st.input.parentHeight st.input.lastHeight
-    (interiorLeaves rules seg) ∧
+  seg.checkpoint = st.parent ∧
+  terminalCheckpoint seg = some st.terminal ∧
+  st.cutHash = rules.cutHash (interiorLeaves rules seg) ∧
   valid st seg
 
 /-- A certified statement: some segment that `acceptSegment` accepts under the generation's
@@ -253,7 +252,7 @@ def ProofComplete (rules : LandRules) (guest : GuestRules) (valid : ExecutionVal
 and step 2 rejects an origin record with EL hash 0. Discharged by `VerifierSound` with
 keccak256 preimage resistance: a certified terminal hash is an EL header's keccak256. -/
 def LandedHashNonzero (rules : LandRules) : Prop :=
-  ∀ st proof, rules.verifyProof (rules.statementHash st) proof = true → st.input.lastBlockHash ≠ 0
+  ∀ st proof, rules.verifyProof (rules.statementHash st) proof = true → st.terminal.elHash ≠ 0
 
 /-- Block c + 1 of a recovered generation with the inputs of its landing. -/
 structure NextBlock where

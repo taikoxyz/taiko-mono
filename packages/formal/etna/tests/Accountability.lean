@@ -217,11 +217,11 @@ private def address (key : Hash) : Nat := key % 2^160
 private def adapters : L2Staking.Adapters :=
   { registerOK := fun _ key _ ↦ decide (key.ckPrefix < 2^8 ∧
       key.ckAddr = address (compressedKey key.ckPrefix key.ckX))
-    recoverVote := fun _ signature ↦ some signature
+    recoverVote := fun _ _ signature ↦ some signature
     transfersOK := fun _ ↦ true }
 
 private def unit : Nat := 867361738
-private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 134, 1000, 99, 9, 2500⟩
+private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 134, 1000, 99, 9, 2500, 0⟩
 
 private def history : List (Nat × L2Staking.Call) :=
   [(127, .transaction 227 1 (.register ⟨11, 2, 11⟩ (2 * unit) 0)),
@@ -265,9 +265,16 @@ example : (L2Staking.seatOfBond started.state 0, started.state.snapshot.lastFull
     (L2Staking.onBlockStart started.state 256 L2Staking.systemCaller 0 0 true).snapshot.totalStake)
     = (none, 128, 255, 6 * unit, 4 * unit) := by decide +kernel
 
+-- At exit + 130, the decision at 256 has dropped the member that signed through 257.
+example :
+    let refreshed := L2Staking.onBlockStart started.state 256 L2Staking.systemCaller 0 0 true
+    usableCandidate stakingRules 256 anchor.minTotalStake
+      (L2StakingProtocol.snapshotWords refreshed.snapshot) = some candidateSet.tail :=
+  by decide +kernel
+
 private def report (height : Nat) : L2Staking.Context := ⟨height, 100 + height, 5, false⟩
 private def voteAt (round : Nat) (hash : Hash) : L2Staking.Vote :=
-  ⟨2, 257, round, ⟨some hash, 1, some 900⟩, 0, 0, 0⟩
+  ⟨2, 257, round, ⟨some hash, 1, some 900⟩, 0, 0⟩
 private def slash (round : Nat) : L2Staking.Action :=
   .slashDoubleSign 0 (voteAt 0 741) (voteAt round 742) 11 11
 
@@ -317,7 +324,7 @@ private def encode : Option BlockId → L2Staking.VoteBlockId
   | some id => ⟨some id.hash, id.partSetTotal, some id.partSetHash⟩
 
 private def reportOf (vote : Vote) : Report :=
-  ⟨⟨vote.voteType, vote.height, vote.round, encode vote.blockId, 0, 0, 0⟩, address vote.key⟩
+  ⟨⟨vote.voteType, vote.height, vote.round, encode vote.blockId, 0, 0⟩, address vote.key⟩
 
 private theorem encode_injective : ∀ {x y : Option BlockId}, encode x = encode y → x = y
   | none, none, _ => rfl
@@ -329,7 +336,7 @@ private theorem encode_injective : ∀ {x y : Option BlockId}, encode x = encode
     rfl
 
 private theorem reports : ReportsVotes verify chainId 0 address adapters.recoverVote reportOf :=
-  ⟨fun _ _ ↦ ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ _ _ same ↦ encode_injective same⟩
+  ⟨fun _ _ ↦ ⟨rfl, rfl, rfl, rfl⟩, fun _ _ _ _ same ↦ encode_injective same⟩
 
 -- The evidence link's premises hold together: the guest pair of `compressedKey 2 11` at 257,
 -- reported, passes `doubleSign` against bond 0.
@@ -337,10 +344,10 @@ private def guestVote (hash : Hash) : Vote :=
   ⟨compressedKey 2 11, 2, 257, 0, some ⟨hash, 1, 900⟩, 92, [38]⟩
 example : L2Staking.doubleSign started.state adapters 0 (reportOf (guestVote 741)).vote
     (reportOf (guestVote 742)).vote (reportOf (guestVote 741)).signature
-    (reportOf (guestVote 742)).signature = true :=
+    (reportOf (guestVote 742)).signature = some 0 :=
   double_sign_reported reports
     ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩ (by decide)
-    (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide) (by decide +kernel)
 
 -- The transaction follows the full store. The key still holds a third of the power for 130.
 private def recorded : L2Staking.State :=

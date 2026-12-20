@@ -34,6 +34,26 @@ contract InboxProposeTest is InboxTestBase {
         );
     }
 
+    function test_propose_CutoffClosesProposalsButAllowsFinalProof() public {
+        assertEq(inbox.proposeCutoff(), 0);
+        uint48 cutoff = INITIAL_BLOCK_TIMESTAMP + 1 days;
+        inbox.upgradeTo(address(new Inbox(config, cutoff)));
+        assertEq(inbox.proposeCutoff(), cutoff);
+
+        vm.warp(cutoff - 1);
+        IInbox.ProveInput memory proof = _buildBatchInput(1);
+        bytes memory input = codec.encodeProposeInput(_defaultProposeInput());
+        for (uint256 i; i < 2; ++i) {
+            _advanceBlock();
+            vm.expectRevert(Inbox.ProposalsClosed.selector);
+            vm.prank(proposer);
+            inbox.propose("", input);
+        }
+
+        _prove(proof);
+        assertEq(inbox.getCoreState().lastFinalizedProposalId, 1);
+    }
+
     function test_propose_RevertWhen_DeadlinePassed() public {
         IInbox.ProposeInput memory input = _defaultProposeInput();
         input.deadline = uint48(block.timestamp - 1);

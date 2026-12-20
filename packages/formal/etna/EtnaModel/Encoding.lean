@@ -31,9 +31,31 @@ def setMinStakeCalldata (value : Nat) : List UInt8 :=
 def minStakeUpdatedLog (value : Nat) : List Hash × List UInt8 :=
   ([0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef], word value)
 
+/-- ENC-A-54. The selector is the first four bytes of keccak256("setKeyAllowed(address,bool)"). -/
+def setKeyAllowedCalldata (ckAddr : Nat) (allowed : Bool) : List UInt8 :=
+  [0xb4, 0xdf, 0xd8, 0x3b] ++ word ckAddr ++ word allowed.toNat
+
+/-- ENC-A-55 indexes the key address and leaves the flag in the data word. -/
+def keyAllowedSetLog (ckAddr : Nat) (allowed : Bool) : List Hash × List UInt8 :=
+  ([0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671, ckAddr],
+   word allowed.toNat)
+
 /-- `bytes32("...")`: the tag's ASCII bytes, right-padded with zeros to one word (ENC-A-5). -/
 def tagWord (tag : String) : List UInt8 :=
   ((tag.toList.map fun c : Char ↦ UInt8.ofNat c.toNat) ++ List.replicate 32 0).take 32
+
+/-- ENC-A-21a counts the entire anchor item, including its outer RLP list header. -/
+def anchorItemFits (bytes : Nat) : Bool := decide (bytes ≤ 262144)
+
+/-- Upper bound for the RLP layout in ENC-A-13 and ENC-A-24. Each list header costs at most
+nine bytes. The raw L1 header and each MPT node need at most three prefix bytes at their
+specified sizes. The address uses 21 bytes and each other scalar at most 33. -/
+def anchorItemBound (header : Nat) (paths : List (List Nat)) : Nat :=
+  let lists := 4 * 9 -- anchor, pair, account witness and storage entries
+  let account := 21 + 4 * 33
+  let slots := 6 * (9 + 2 * 33)
+  let proofs := paths.map fun nodes ↦ 9 + (nodes.map (· + 3)).sum
+  lists + (header + 3) + account + slots + proofs.sum
 
 /-- ENC-A-29: Solidity `abi.encode(height, blockHash, cometHash)`. -/
 def cutLeafPreimage (height blockHash cometHash : Nat) : List UInt8 :=
@@ -41,10 +63,6 @@ def cutLeafPreimage (height blockHash cometHash : Nat) : List UInt8 :=
 
 /-- ENC-A-30: `abi.encodePacked(bytes32[])`, in order, with no offset or length word. -/
 def packedCutLeaves (leaves : List Hash) : List UInt8 := leaves.flatMap word
-
-/-- ENC-A-30: the five static ABI words in the outer cut commitment. -/
-def cutHashPreimage (generation p h leavesHash : Nat) : List UInt8 :=
-  tagWord "ETNA_LAND_CUTS_V1" ++ word generation ++ word p ++ word h ++ word leavesHash
 
 /-- A Keccak-256 adapter returns a Solidity bytes32 word. -/
 abbrev Keccak256 := List UInt8 → Fin limit256
@@ -57,9 +75,9 @@ def KeccakBinds (keccak : Keccak256) (committed candidate : List UInt8) : Prop :
 def hashCutLeaf (keccak : Keccak256) (height blockHash cometHash : Nat) : Hash :=
   keccak (cutLeafPreimage height blockHash cometHash)
 
-/-- The outer cut hash over the inner hash of the packed bytes32 array. -/
-def hashCut (keccak : Keccak256) (generation p h : Nat) (leaves : List Hash) : Hash :=
-  keccak (cutHashPreimage generation p h (keccak (packedCutLeaves leaves)))
+/-- ENC-A-30. The statement binds generation and range separately. -/
+def hashCut (keccak : Keccak256) (leaves : List Hash) : Hash :=
+  keccak (packedCutLeaves leaves)
 
 /-- ENC-A-6's preimage: `abi.encode(bytes32("ETNA_COMET_DOMAIN_V1"), uint256(l1ChainId),
 uint256(l2ChainId), address(inbox), uint48(generation))`, five words. -/

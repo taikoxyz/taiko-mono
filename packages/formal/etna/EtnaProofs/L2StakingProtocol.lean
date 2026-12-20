@@ -1,4 +1,5 @@
 import EtnaModel.L2StakingProtocol
+import EtnaProofs.Encoding
 
 namespace Etna.Design.L2StakingProtocol
 
@@ -23,6 +24,16 @@ theorem accepted_anchor_at_or_after_origin (origin : PerBlockCommittee.Generatio
     origin.l1Block ≤ anchorNumber := by
   simp only [anchorFitsOrigin, Bool.and_eq_true, decide_eq_true_eq] at accepted
   exact accepted.1.2
+
+/-- A generation can have a valid anchor only if its L1 start fits extraData (CONS-3.4-4). -/
+theorem anchor_origin_fits {origin : PerBlockCommittee.GenerationOrigin} {height : Nat}
+    {bytes : List UInt8} {header : PerBlockCommittee.ExtraData} {witness : Bool}
+    (decoded : PerBlockCommittee.decodeExtraData bytes = some header)
+    (accepted : anchorFitsOrigin origin height header.anchorNumber witness = true) :
+    origin.l1Block < limit48 := by
+  have fits := (PerBlockCommittee.decodeExtraData_iff.mp decoded).1
+  simp only [PerBlockCommittee.ExtraData.fits, decide_eq_true_eq] at fits
+  exact Nat.lt_of_le_of_lt (accepted_anchor_at_or_after_origin _ _ _ _ accepted) fits.2.1
 
 theorem threshold_requires_owner (owner caller : Nat) (settings next : FallbackSettings)
     (value : Nat) (accepted : setMinTotalStake owner caller settings value = some next) :
@@ -65,20 +76,20 @@ theorem recorded_origin_uses_timing (inbox next : Inbox)
     simp [Inbox.originAt]
   · contradiction
 
-/-- An accepted recovery is the owner's, names the current generation, checkpoint c and nonce,
+/-- An accepted recovery is the owner’s, names the current checkpoint c and nonce,
 and executes no later than its expiry. -/
 theorem recover_checks_current_state {inbox next : Inbox} {caller l1Block timestamp : Nat}
     {authorization : RecoveryAuthorization}
     (accepted : recover inbox caller l1Block timestamp authorization = some next) :
-    caller = inbox.owner ∧ inbox.generation = some authorization.generation ∧
+    caller = inbox.owner ∧ inbox.generation.isSome = true ∧
       authorization.checkpoint = inbox.checkpoint ∧ authorization.nonce = inbox.recoveryNonce ∧
       timestamp ≤ authorization.validUntil := by
   unfold recover at accepted
   obtain ⟨generation, current, rest⟩ := Option.bind_eq_some_iff.mp accepted
   split at rest
   next checks =>
-    obtain ⟨owner, named, checkpoint, nonce, fresh, _⟩ := checks
-    exact ⟨owner, named ▸ current, checkpoint, nonce, fresh⟩
+    obtain ⟨owner, checkpoint, nonce, fresh, _⟩ := checks
+    exact ⟨owner, by simp [current], checkpoint, nonce, fresh⟩
   next => contradiction
 
 /-- An accepted recovery starts the next generation at the Inbox's checkpoint c with the
@@ -86,12 +97,13 @@ current L1 block, fallback hash and timing word. It leaves c unchanged and consu
 theorem recover_origin_at_checkpoint {inbox next : Inbox} {caller l1Block timestamp : Nat}
     {authorization : RecoveryAuthorization}
     (accepted : recover inbox caller l1Block timestamp authorization = some next) :
-    next.generation = some (authorization.generation + 1) ∧
-      next.originAt (authorization.generation + 1) =
+    ∃ generation, inbox.generation = some generation ∧
+      next.generation = some (generation + 1) ∧
+      next.originAt (generation + 1) =
         some ⟨inbox.checkpoint, l1Block, timestamp, inbox.settings.keysHash, inbox.timing⟩ ∧
       next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1 := by
   unfold recover at accepted
-  obtain ⟨generation, _, rest⟩ := Option.bind_eq_some_iff.mp accepted
+  obtain ⟨generation, current, rest⟩ := Option.bind_eq_some_iff.mp accepted
   split at rest
   next checks =>
     obtain ⟨recorded, written, equal⟩ := Option.bind_eq_some_iff.mp rest
@@ -100,8 +112,32 @@ theorem recover_origin_at_checkpoint {inbox next : Inbox} {caller l1Block timest
     split at written
     next =>
       cases Option.some.inj written
-      simp [Inbox.originAt, checks.2.1]
+      exact ⟨generation, current, rfl, by simp [Inbox.originAt], rfl, rfl⟩
     next => contradiction
+  next => contradiction
+
+/-- Recovery clears the stop. Only the successor of nextRules may replace the schedule. -/
+theorem recover_schedule {inbox next : Inbox} {caller l1Block timestamp : Nat}
+    {authorization : RecoveryAuthorization}
+    (accepted : recover inbox caller l1Block timestamp authorization = some next) :
+    next.schedule.stopTime = 0 ∧
+      (if authorization.rules = 0 then
+        next.schedule = { inbox.schedule with stopTime := 0 }
+      else
+        authorization.rules = inbox.schedule.nextRules + 1 ∧ authorization.rules < limit48 ∧
+        next.schedule = ⟨authorization.rules, authorization.rules, 0, 0⟩) := by
+  unfold recover at accepted
+  obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp accepted
+  split at rest
+  next checks =>
+    obtain ⟨_, written, equal⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj equal
+    obtain ⟨-, -, -, -, -, -, permitted⟩ := checks
+    by_cases zero : authorization.rules = 0
+    · simp [zero]
+    · obtain ⟨successor, fits⟩ := permitted.resolve_left zero
+      simp only [ite_eq_right zero, true_and, and_true]
+      exact ⟨successor, fits⟩
   next => contradiction
 
 /-- An accepted block start decodes the header field, whose generation is the chain's and whose

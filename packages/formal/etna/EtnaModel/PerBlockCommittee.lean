@@ -109,13 +109,13 @@ def decision (rules : Rules) (height : Nat) (snapshot : Snapshot) (anchor : Anch
     | none => fallback rules anchor.fallbackKeysHash fallbackKeys
   else none
 
-/-- The decoded slot 282 word copied into word five of the generation origin. -/
+/-- The Inbox implementation’s immutable copied to word five of the generation record. -/
 structure GenerationTiming where
   maxAnchorAge : Nat
   deriving DecidableEq, Repr
 
 def GenerationTiming.fitsStorage (timing : GenerationTiming) : Bool :=
-  decide (timing.maxAnchorAge < limit48)
+  decide (1152 ≤ timing.maxAnchorAge ∧ timing.maxAnchorAge < limit48)
 
 structure GenerationOrigin where
   height : Nat

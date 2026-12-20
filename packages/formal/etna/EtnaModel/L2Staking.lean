@@ -23,6 +23,7 @@ structure Config where
   slashSink : Nat
   dao : Nat
   forfeitBps : Nat
+  registrar : Nat := 0
   deriving DecidableEq, Repr
 
 /-- Deployment constraints on the modeled parameters. The evidence window is a deployment
@@ -46,10 +47,11 @@ structure Bond where
   owner : Nat
   effStake : Nat
   exitHeight : Nat := noExit
-  withdrawn : Bool := false
   forfeited : Bool := false
   seat : Option Nat := none
   deriving DecidableEq, Repr
+
+def Bond.withdrawn (bond : Bond) : Bool := bond.owner == 0
 
 structure LiveSeat where
   bondId : Nat
@@ -89,11 +91,14 @@ structure State where
   generation : Nat := 0
   snapshot : Snapshot := {}
   minStake : Nat := config.minStake
+  allowedKeys : List Nat := []
   deriving DecidableEq, Repr
 
 /-- Empty ledger for an already validated deployment. -/
 def State.empty (config : Config) : State :=
   { config, seats := Array.replicate config.nMax none }
+
+def keyAllowed (s : State) (ckAddr : Nat) : Bool := s.allowedKeys.contains ckAddr
 
 def bondAt (s : State) (id : Nat) : Option Bond := s.bonds[id]?
 
@@ -131,9 +136,11 @@ def releaseSeat (s : State) (id : Nat) (bond : Bond) : State :=
 its own seat and counter. A full table fails the operation that needs a new seat. -/
 def seatEligibleBond (s : State) (id : Nat) (bond : Bond) : Option State := do
   if eligible s.minStake bond && bond.seat.isNone then
-    let seat ← s.seats.findIdx? Option.isNone
-    let updated := writeBond s id { bond with seat := some seat }
-    pure (writeSeat updated seat (some ⟨id, 0⟩))
+    if s.config.registrar ≠ 0 ∧ keyAllowed s bond.key.ckAddr = false then none
+    else
+      let seat ← s.seats.findIdx? Option.isNone
+      let updated := writeBond s id { bond with seat := some seat }
+      pure (writeSeat updated seat (some ⟨id, 0⟩))
   else
     pure (writeBond s id bond)
 
@@ -154,7 +161,6 @@ structure Vote where
   blockId : VoteBlockId
   timestampSeconds : Int
   timestampNanos : Int
-  generation : Nat
   deriving DecidableEq, Repr
 
 inductive Transfer where
@@ -169,7 +175,7 @@ Token validation covers every requested transfer of the configured L2 TAIKO toke
 returns false if the transaction must revert. -/
 structure Adapters where
   registerOK : Nat → Key → Hash → Bool
-  recoverVote : Vote → Hash → Option Nat
+  recoverVote : Nat → Vote → Hash → Option Nat
   transfersOK : List Transfer → Bool
 
 structure Context where
@@ -184,9 +190,10 @@ inductive Action where
   | topUp (bondId amount : Nat)
   | requestExit (bondId : Nat)
   | withdraw (bondId to : Nat)
-  | slashDoubleSign (bondId : Nat) (a b : Vote) (sigA sigB : Hash)
+  | slashDoubleSign (generation : Nat) (a b : Vote) (sigA sigB : Hash)
   | forfeit (bondId : Nat) (incidentId : Hash) (validUntil : Nat)
   | setMinStake (value : Nat)
+  | setKeyAllowed (ckAddr : Nat) (allowed : Bool)
   deriving DecidableEq, Repr
 
 structure Forfeiture where
@@ -207,6 +214,7 @@ structure Result where
   registeredId : Option Nat := none
   forfeiture : Option Forfeiture := none
   minStakeEvents : List MinStakeEvent := []
+  keyAllowedSet : Option (Nat × Bool) := none
   deriving DecidableEq, Repr
 
 /-- Genesis writes the same minimum as the initializer but emits no event. -/
@@ -236,23 +244,31 @@ def applyMinimum (s : State) (value : Nat) : Result :=
 
 /-- Match the complete vote identities and the recovered signer to the permanently issued
 bond. The votes may use a historical generation and need no committee membership proof. -/
-def doubleSign (s : State) (adapters : Adapters) (id : Nat) (a b : Vote)
-    (sigA sigB : Hash) : Bool :=
-  decide ((a.kind = 1 ∨ a.kind = 2) ∧ a.kind = b.kind ∧ a.height = b.height ∧
-    a.round = b.round ∧ a.generation = b.generation ∧ a.generation ≤ s.generation ∧
-    a.blockId ≠ b.blockId) &&
-  match adapters.recoverVote a sigA, adapters.recoverVote b sigB with
-  | some x, some y => decide (x ≠ 0 ∧ x = y ∧ bondForKey s x = some id)
-  | _, _ => false
+def doubleSign (s : State) (adapters : Adapters) (generation : Nat) (a b : Vote)
+    (sigA sigB : Hash) : Option Nat :=
+  if (a.kind = 1 ∨ a.kind = 2) ∧ a.kind = b.kind ∧ a.height = b.height ∧
+      a.round = b.round ∧ generation < limit48 ∧ generation ≤ s.generation ∧
+      a.blockId ≠ b.blockId then
+    match adapters.recoverVote generation a sigA, adapters.recoverVote generation b sigB with
+    | some x, some y => if x ≠ 0 ∧ x = y then bondForKey s x else none
+    | _, _ => none
+  else none
 
 def transact (s : State) (adapters : Adapters) (ctx : Context) : Action → Option Result
+  | .setKeyAllowed ckAddr allowed =>
+      if s.config.registrar ≠ 0 ∧ ctx.caller = s.config.registrar then
+        let others := s.allowedKeys.filter (· != ckAddr)
+        some {
+          state := { s with allowedKeys := if allowed then ckAddr :: others else others }
+          keyAllowedSet := some (ckAddr, allowed) }
+      else none
   | .setMinStake value =>
       if ctx.caller = s.config.dao ∧ s.config.vpUnit ≤ value ∧ value < limit256 then
         some (applyMinimum s value)
       else none
   | .register key amount pop => do
       let id := s.bonds.size
-      if amount < s.minStake || limit256 ≤ amount || limit256 ≤ id ||
+      if ctx.caller == 0 || amount < s.minStake || limit256 ≤ amount || limit256 ≤ id ||
           (bondForKey s key.ckAddr).isSome || !adapters.registerOK ctx.caller key pop then none
       else
         let bond := { key, owner := ctx.caller, effStake := amount : Bond }
@@ -280,13 +296,14 @@ def transact (s : State) (adapters : Adapters) (ctx : Context) : Action → Opti
       if bond.withdrawn = false ∧ bond.exitHeight ≠ noExit ∧
           bond.exitHeight + s.config.withdrawalDelay ≤ ctx.height ∧
           (bond.effStake = 0 ∨ ctx.caller = bond.owner) then
-        let updated := writeBond s id { bond with owner := 0, effStake := 0, withdrawn := true }
+        let updated := writeBond s id { bond with owner := 0, effStake := 0 }
         let transfers := if bond.effStake = 0 then [] else [.pay recipient bond.effStake]
         pure { state := updated, transfers }
       else none
-  | .slashDoubleSign id a b sigA sigB => do
+  | .slashDoubleSign generation a b sigA sigB => do
+      let id ← doubleSign s adapters generation a b sigA sigB
       let bond ← bondAt s id
-      if bond.withdrawn = false ∧ 0 < bond.effStake ∧ doubleSign s adapters id a b sigA sigB then
+      if bond.withdrawn = false ∧ 0 < bond.effStake then
         let bounty := bond.effStake * s.config.slashBountyBps / 10000
         let updated := releaseSeat s id
           { bond with effStake := 0, exitHeight := min bond.exitHeight ctx.height }
@@ -320,7 +337,8 @@ def execute (s : State) (adapters : Adapters) (ctx : Context)
       let updated := { s with
         bonds := result.state.bonds
         seats := result.state.seats
-        minStake := result.state.minStake }
+        minStake := result.state.minStake
+        allowedKeys := result.state.allowedKeys }
       pure { result with state := updated }
     else none
 

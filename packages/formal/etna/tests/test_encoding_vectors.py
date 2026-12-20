@@ -54,7 +54,7 @@ class EncodingVectorTests(unittest.TestCase):
     def test_rule_ids_exist(self):
         spec = SPEC.read_text()
         for name in ['extra_data.json', 'snapshot_seats.json', 'miss_bitmap.json',
-                     'fallback_keys.json', 'chain_id.json', 'min_stake.json']:
+                     'fallback_keys.json', 'chain_id.json', 'min_stake.json', 'key_allowed.json']:
             text = (DIRECTORY/name).read_text()
             for rule in set(re.findall(r'"([A-Z]+-[0-9A-Z.]+-[0-9]+[a-z]?)"', text)):
                 self.assertIn(f'[{rule}]', spec, (name, rule))
@@ -83,6 +83,26 @@ class EncodingVectorTests(unittest.TestCase):
                     seats.append(bond)
             self.assertEqual(case['expect'], {'accepted': accepted, 'minStake': minimum,
                                               'events': events, 'seats': seats}, case['id'])
+
+    def test_key_allowed(self):
+        data = load('key_allowed.json')
+        self.assertEqual(data['schema'], 'etna-current-key-allowed-1')
+        topic = '0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671'
+        self.assertIn(topic, SPEC.read_text())
+        self.assertEqual([v['id'] for v in data['vectors']],
+                         ['disabled', 'owner-not-registrar', 'allow', 'repeat', 'remove'])
+        for case in data['vectors']:
+            key = word(number(case['ckAddr']))
+            flag = word(case['allowed'])
+            self.assertEqual(raw(case['calldata']), bytes.fromhex('b4dfd83b') + key + flag)
+            accepted = number(case['registrar']) != 0 and case['caller'] == case['registrar']
+            event = {'event': 'KeyAllowedSet', 'topics': [topic, '0x' + key.hex()],
+                     'data': '0x' + flag.hex()}
+            self.assertEqual(case['expect'], {
+                'accepted': accepted,
+                'keyAllowed': case['allowed'] if accepted else case['prior'],
+                'events': [event] if accepted else [],
+            }, case['id'])
 
     def test_extra_data(self):
         data = load('extra_data.json')

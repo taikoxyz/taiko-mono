@@ -61,6 +61,7 @@ type ethClient interface {
 	ChainID(ctx context.Context) (*big.Int, error)
 	EstimateGas(ctx context.Context, msg ethereum.CallMsg) (uint64, error)
 	BalanceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (*big.Int, error)
+	CallContract(ctx context.Context, call ethereum.CallMsg, blockNumber *big.Int) ([]byte, error)
 	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
 }
 
@@ -80,6 +81,7 @@ type Processor struct {
 	ecdsaKey *ecdsa.PrivateKey
 
 	srcSignalService relayer.SignalService
+	destService      signalServiceCache
 
 	destBridge       relayer.Bridge
 	destERC20Vault   relayer.TokenVault
@@ -790,6 +792,7 @@ func isTransientProcessMessageError(err error) bool {
 		// dead-lettered, and the dead-letter queue has no consumer. A claim nobody had processed
 		// was parked there for good. The sentinel is %w-wrapped, so this matches it exactly.
 		errors.Is(err, core.ErrNonceTooLow) ||
+		errors.Is(err, proof.ErrProofUnavailable) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

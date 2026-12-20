@@ -122,6 +122,28 @@ theorem min_stake_encoding {value : Nat} (fits : value < limit256) :
   generalize word value = data at size decoded ⊢
   exact ⟨by simp [size], rfl, rfl, rfl, decoded⟩
 
+/-- The indexed address and the event data identify both arguments of setKeyAllowed. -/
+theorem key_allowed_encoding {ckAddr : Nat} (fits : ckAddr < 2^160) (allowed : Bool) :
+    (setKeyAllowedCalldata ckAddr allowed).length = 68 ∧
+    (setKeyAllowedCalldata ckAddr allowed).take 4 = [0xb4, 0xdf, 0xd8, 0x3b] ∧
+    readBE (((setKeyAllowedCalldata ckAddr allowed).drop 4).take 32) = ckAddr ∧
+    (keyAllowedSetLog ckAddr allowed).1 =
+      [0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671, ckAddr] ∧
+    (setKeyAllowedCalldata ckAddr allowed).drop 36 = (keyAllowedSetLog ckAddr allowed).2 ∧
+    readBE (keyAllowedSetLog ckAddr allowed).2 = allowed.toNat := by
+  have address : readBE (word ckAddr) = ckAddr := by
+    rw [word, readBE_bytesBE, word_limit, Nat.mod_eq_of_lt (show ckAddr < limit256 by
+      unfold limit256
+      omega)]
+  have flag : readBE (word allowed.toNat) = allowed.toNat := by
+    rw [word, readBE_bytesBE, word_limit, Nat.mod_eq_of_lt (by cases allowed <;> decide)]
+  have size := word_length ckAddr
+  have dataSize := word_length allowed.toNat
+  unfold setKeyAllowedCalldata keyAllowedSetLog
+  generalize word ckAddr = addr at size address ⊢
+  generalize word allowed.toNat = data at dataSize flag ⊢
+  simp [size, dataSize, address, flag, List.take_append, List.drop_append]
+
 private theorem word_inj {a b : Nat} (same : word a = word b) : a % limit256 = b % limit256 := by
   have values := congrArg readBE same
   rwa [word, word, readBE_bytesBE, readBE_bytesBE, word_limit] at values
@@ -129,6 +151,35 @@ private theorem word_inj {a b : Nat} (same : word a = word b) : a % limit256 = b
 private theorem word_fits_injective {a b : Nat} (aFits : a < limit256) (bFits : b < limit256)
     (same : word a = word b) : a = b := by
   simpa only [Nat.mod_eq_of_lt aFits, Nat.mod_eq_of_lt bFits] using word_inj same
+
+private theorem map_sum_bound {α : Type} (items : List α) (size : α → Nat) (bound : Nat)
+    (fits : ∀ item ∈ items, size item ≤ bound) :
+    (items.map size).sum ≤ items.length * bound := by
+  induction items with
+  | nil => simp
+  | cons head tail ih =>
+    have first := fits head List.mem_cons_self
+    have rest := ih fun x hx ↦ fits x (List.mem_cons_of_mem _ hx)
+    simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul]
+    omega
+
+/-- The seven bounded proof paths and the L1 header fit the anchor limit even with RLP
+overhead. Raw path authentication and RLP decoding are adapter obligations. -/
+theorem bounded_anchor_fits {header bytes : Nat} {paths : List (List Nat)}
+    (raw : header ≤ 4096) (count : paths.length = 7)
+    (nodes : ∀ path ∈ paths, path.length ≤ 65 ∧ ∀ n ∈ path, n ≤ 532)
+    (layout : bytes ≤ anchorItemBound header paths) :
+    bytes < 250000 ∧ anchorItemFits bytes = true := by
+  have proofs := map_sum_bound paths (fun path ↦ 9 + (path.map (· + 3)).sum)
+      (9 + 65 * 535) (by
+        intro path member
+        obtain ⟨length, widths⟩ := nodes path member
+        have := map_sum_bound path (· + 3) 535 (fun n hn ↦ Nat.add_le_add_right (widths n hn) 3)
+        omega)
+  dsimp only [anchorItemBound] at layout
+  simp only [anchorItemFits, decide_eq_true_eq]
+  rw [count] at proofs
+  omega
 
 /-- A list of bytes32 cuts is recovered uniquely from its Solidity packed encoding. -/
 theorem packedCutLeaves_injective {left right : List Hash}
@@ -163,13 +214,6 @@ theorem cutLeafPreimage_fields {height el comet el' comet' : Nat}
   obtain ⟨elEq, cometEq⟩ := List.append_inj same (by simp [word_length])
   exact ⟨word_fits_injective elFits' elFits elEq.symm,
     word_fits_injective cometFits' cometFits cometEq.symm⟩
-
-/-- For fixed generation and range, equality of the outer ABI preimages binds the inner digest. -/
-theorem cutHashPreimage_inner {generation p h inner inner' : Nat}
-    (fits : inner < limit256) (fits' : inner' < limit256)
-    (same : cutHashPreimage generation p h inner = cutHashPreimage generation p h inner') :
-    inner = inner' := by
-  exact word_fits_injective fits fits' ((List.append_right_inj _).mp same)
 
 private theorem ascii_toNat {n : Nat} (ascii : n < 128) : (Char.ofNat n).toNat = n := by
   unfold Char.ofNat

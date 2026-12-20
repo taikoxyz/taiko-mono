@@ -10,7 +10,7 @@ def limit48 : Nat := 2^48
 
 def limit256 : Nat := 2^256
 
-/-- Slot 285 landing record, keyed by `height`, three storage words: the packed actual
+/-- Slot 257 landing record, keyed by `height`, three storage words: the packed actual
 parent c and generation, then the EL hash and the CometBFT hash (STOR-B-9). The state
 root lives only in the SignalService checkpoint. -/
 structure Checkpoint where

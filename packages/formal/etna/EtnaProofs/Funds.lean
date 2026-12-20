@@ -8,10 +8,10 @@ open Land L2StakingProtocol SignalService
 
 /-- The start write leaves c = S, S's record alone and no SignalService checkpoint. -/
 private theorem start_storage {owner : Nat} {settings : FallbackSettings}
-    {timing : PerBlockCommittee.GenerationTiming} {nonce genesisHeight l1Block timestamp startHash : Nat}
-    {inbox : Inbox}
-    (started : start { owner, settings, timing, recoveryNonce := nonce } genesisHeight l1Block
-      timestamp startHash = some inbox) :
+    {timing : PerBlockCommittee.GenerationTiming} {schedule : RulesSchedule}
+    {nonce genesisHeight l1Block timestamp startHash : Nat} {inbox : Inbox}
+    (started : start { owner, settings, timing, schedule, recoveryNonce := nonce }
+      genesisHeight l1Block timestamp startHash = some inbox) :
     inbox.checkpoint = genesisHeight ∧ inbox.landings = [startRecord genesisHeight startHash] ∧
       inbox.signals = [] := by
   unfold start at started
@@ -26,7 +26,7 @@ private theorem start_storage {owner : Nat} {settings : FallbackSettings}
     next => contradiction
   next => contradiction
 
-/-- A modeled call is a `land`, or keeps c, the slot 285 records and the SignalService
+/-- A modeled call is a `land`, or keeps c, the slot 257 records and the SignalService
 checkpoints. -/
 private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step rules inbox next) :
     (∃ env input leaves proof, land rules env inbox input leaves proof = some next) ∨
@@ -59,7 +59,7 @@ private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step
       exact ⟨rfl, rfl, rfl⟩
     · contradiction
 
-/-- Custody (H1'). In every reachable Inbox state, every retained slot 285 record ends a chain
+/-- Custody (H1'). In every reachable Inbox state, every retained slot 257 record ends a chain
 of certified landings from the record the start write left at S with the start's hash, and so
 does every SignalService checkpoint the Inbox saved, at its landing's terminal height, EL hash
 and state root. A recovery generation's first landing starts at the record retained at c, which
@@ -69,7 +69,7 @@ The premises are `VerifierSound` and the start write `reachable` begins with. No
 consensus: no honest majority, signer count or stake, so the chain holds whatever the committee
 or the fallback key set signs. That (S, the start's hash) is the block the chain continues is
 the start write's own authenticity: on a new network the DAO's initialization writes the
-genesis hash (START-10-5); on a switching network `setOrigin` takes the Unzen Inbox's last
+genesis hash (START-10-5); on a switching network `setEtnaGenesis` takes the Unzen Inbox's last
 finalized hash, which the Unzen proofs authenticate, at the height the multisig names
 (LAND-6.1-8a). -/
 theorem reachable_checkpoints_certified {rules : LandRules} {guest : GuestRules}
@@ -91,16 +91,21 @@ theorem reachable_checkpoints_certified {rules : LandRules} {guest : GuestRules}
     obtain ⟨records, signals⟩ := ih
     rcases step_cases step with ⟨env, input, leaves, proof, accepted⟩ | ⟨-, same, sameSignals⟩
     · obtain ⟨generation, _, origin, _, -, -, originAt, -, checks, rfl⟩ := land_spec.mp accepted
-      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
       have chained := records origin (List.mem_of_find?_eq_some originAt)
       have certified := sound _ _ verified
+      have parentHeight : origin.height = input.parentHeight := by
+        simpa using List.find?_some originAt
+      have parent : (statement rules env generation input origin leaves).parent =
+          ⟨origin.height, origin.elHash, origin.cometHash⟩ := by
+        simp [statement, parentHeight]
       refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
       · rcases List.mem_cons.mp listed with rfl | old
         · exact CertifiedChain.landed (st := statement rules env generation input origin leaves)
-            chained certified
+            chained parent certified
         · exact records record old
       · rcases List.mem_cons.mp listed with rfl | old
-        · exact ⟨_, chained, certified, rfl⟩
+        · exact ⟨_, _, chained, parent, certified, rfl⟩
         · exact signals signal old
     · rw [same, sameSignals]
       exact ⟨records, signals⟩
@@ -124,7 +129,7 @@ private theorem signals_at_or_below {rules : LandRules} {genesisHeight startHash
       exact ih
 
 /-- Checkpoints only grow. From every reachable Inbox state, each modeled call keeps or raises c,
-leaves the slot 285 record at every height at or below c as it was (none is overwritten,
+leaves the slot 257 record at every height at or below c as it was (none is overwritten,
 removed or added there), and keeps every SignalService checkpoint the Inbox saved readable with
 the same height, hash and state root. The modeled calls include no rollback: the spec's single
 exception, the settlement rollback a DAO upgrade executes after verifier failure (RECOV-8-27),
@@ -182,7 +187,7 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
     (widths : GuestCutWidths rules valid) (gen : inbox.generation = some generation)
     (atTip : inbox.landingAt inbox.checkpoint = some tip)
     (pBelow : input.parentHeight < inbox.checkpoint)
-    (binding : LandingCutBinding rules generation input inbox.checkpoint leaves tip)
+    (binding : LandingCutBinding rules inbox.checkpoint leaves tip)
     (accepted : land rules env inbox input leaves proof = some next) :
     let count := inbox.checkpoint - input.parentHeight
     ∃ (record : Checkpoint) (origin : PerBlockCommittee.GenerationOrigin) (keys : List Hash)
@@ -208,7 +213,7 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
   subst g
   have sameTip : current = tip := Option.some.inj (atCurrent.symm.trans atTip)
   subst current
-  obtain ⟨-, -, cBelow, heightBound, -, -, -, leafCount, checkCut, -, -, -, -,
+  obtain ⟨-, -, cBelow, heightBound, -, -, leafCount, checkCut, -, -, -, -,
     verified, rootNonzero, -⟩ := checks
   have actualLeaf := checkCut.resolve_left (by omega)
   let st := statement rules env generation input record leaves

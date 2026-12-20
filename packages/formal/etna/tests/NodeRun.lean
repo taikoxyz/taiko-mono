@@ -38,8 +38,8 @@ private def key (x : Nat) : Hash := compressedKey 2 x
 
 private def floor : Nat := 10^27 / 4
 private def config : L2Staking.Config :=
-  ⟨4, floor, floor, 3, 9, 1000, 302529, 100, 21, 20, 1000⟩
-private def adapters : L2Staking.Adapters := ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
+  ⟨4, floor, floor, 3, 9, 1000, 302529, 100, 21, 20, 1000, 0⟩
+private def adapters : L2Staking.Adapters := ⟨fun _ _ _ ↦ true, fun _ _ _ ↦ none, fun _ ↦ true⟩
 
 private def bytesBE (width value : Nat) : List UInt8 :=
   (List.range width).reverse.map fun i ↦ UInt8.ofNat (value / 256 ^ i)

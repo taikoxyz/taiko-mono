@@ -51,7 +51,7 @@ private def guest : GuestRules :=
 private def leafOf (height : Nat) (elHash cometHash : Hash) : Hash :=
   if height = 101 ∧ elHash = 701 ∧ cometHash = 801 then 1 else 0
 
-private def cutOf (_generation _p _h : Nat) (leaves : List Hash) : Hash :=
+private def cutOf (leaves : List Hash) : Hash :=
   if leaves = [1] then 1 else 0
 
 private def env : L1Env := ⟨1000, fun n ↦ if n < 1000 then 5000 + n else 0, [7], true⟩
@@ -61,12 +61,14 @@ private def recordA : Checkpoint := ⟨101, 701, 801, 0, 100⟩
 private def leaf101 : Hash := leafOf 101 701 801
 
 /-- Block x of generation 0 has state root 400 + x; generation 1's block 102 has 512. -/
-private def stA : Statement := ⟨0, ⟨100, 101, 701, 801, 501, 20⟩, startRec, 5020, 7,
-  cutOf 0 100 101 []⟩
-private def stB : Statement := ⟨0, ⟨100, 102, 702, 802, 502, 20⟩, startRec, 5020, 7,
-  cutOf 0 100 102 [leaf101]⟩
-private def stC : Statement := ⟨1, ⟨101, 102, 712, 812, 512, 20⟩, recordA, 5020, 7,
-  cutOf 1 101 102 []⟩
+private def inputA : LandInput := ⟨100, 101, 701, 801, 501, 20⟩
+private def inputB : LandInput := ⟨100, 102, 702, 802, 502, 20⟩
+private def inputC : LandInput := ⟨101, 102, 712, 812, 512, 20⟩
+
+private def stA : Statement := ⟨0, ⟨100, 900, 0⟩, ⟨101, 701, 801⟩, 501, 5020, 7, cutOf []⟩
+private def stB : Statement :=
+  ⟨0, ⟨100, 900, 0⟩, ⟨102, 702, 802⟩, 502, 5020, 7, cutOf [leaf101]⟩
+private def stC : Statement := ⟨1, ⟨101, 701, 801⟩, ⟨102, 712, 812⟩, 512, 5020, 7, cutOf []⟩
 
 private def certified : List Statement := [stA, stB, stC]
 
@@ -115,23 +117,23 @@ private theorem sound : VerifierSound rules guest valid := by
 private def inbox0 : Inbox := { owner := 20, settings := ⟨[keyA], 10, 1⟩, timing := ⟨1152⟩ }
 private def started : Inbox := (start inbox0 100 20 200 900).getD inbox0
 private def laterEnv : L1Env := { env with blockNumber := 1001 }
-private def landedA : Inbox := (land rules env started stA.input [] [1]).getD started
-private def landedB : Inbox := (land rules laterEnv landedA stB.input [leaf101] [1]).getD landedA
+private def landedA : Inbox := (land rules env started inputA [] [1]).getD started
+private def landedB : Inbox := (land rules laterEnv landedA inputB [leaf101] [1]).getD landedA
 private def sentinelSet : Inbox := { landedA with settings := ⟨[keyA], 10, forceFallback⟩ }
 private def recovered : Inbox :=
-  (recover sentinelSet 20 30 300 ⟨0, 101, 0, 400⟩).getD sentinelSet
-private def landedC : Inbox := (land rules env recovered stC.input [] [1]).getD recovered
+  (recover sentinelSet 20 30 300 ⟨101, 0, 400, 0⟩).getD sentinelSet
+private def landedC : Inbox := (land rules env recovered inputC [] [1]).getD recovered
 
 private theorem reachedStart : Reachable rules 100 900 started :=
-  .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨1152⟩) (nonce := 0)
-    (l1Block := 20) (timestamp := 200) (by decide)
+  .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨1152⟩)
+    (schedule := {}) (nonce := 0) (l1Block := 20) (timestamp := 200) (by decide)
 
 private theorem reachedA : Reachable rules 100 900 landedA :=
-  .step reachedStart (.landed (env := env) (input := stA.input) (leaves := []) (proof := [1])
+  .step reachedStart (.landed (env := env) (input := inputA) (leaves := []) (proof := [1])
     (by decide))
 
 private theorem reachedB : Reachable rules 100 900 landedB :=
-  .step reachedA (.landed (env := laterEnv) (input := stB.input) (leaves := [leaf101]) (proof := [1])
+  .step reachedA (.landed (env := laterEnv) (input := inputB) (leaves := [leaf101]) (proof := [1])
     (by decide))
 
 private theorem reachedSentinel : Reachable rules 100 900 sentinelSet :=
@@ -140,11 +142,21 @@ private theorem reachedSentinel : Reachable rules 100 900 sentinelSet :=
 
 private theorem reachedRecovered : Reachable rules 100 900 recovered :=
   .step reachedSentinel (.recover (caller := 20) (l1Block := 30) (timestamp := 300)
-    (authorization := ⟨0, 101, 0, 400⟩) (by decide))
+    (authorization := ⟨101, 0, 400, 0⟩) (by decide))
 
 private theorem reachedC : Reachable rules 100 900 landedC :=
-  .step reachedRecovered (.landed (env := env) (input := stC.input) (leaves := []) (proof := [1])
+  .step reachedRecovered (.landed (env := env) (input := inputC) (leaves := []) (proof := [1])
     (by decide))
+
+example : recordA.generation = 0 ∨ 101 = 100 :=
+  reachable_parent_generation reachedB (by decide) (by decide) (by decide) (by decide)
+
+example : started.generation = landedB.generation := by
+  have steps : Steps rules started landedB :=
+    .step (.step .refl (.landed (next := landedA) (env := env) (input := inputA)
+      (leaves := []) (proof := [1]) (by decide)))
+      (.landed (env := laterEnv) (input := inputB) (leaves := [leaf101]) (proof := [1]) (by decide))
+  exact (same_nonce_same_generation steps).2 (by decide)
 
 -- Two landings from p = 100: the second names actual parent c = 101. Both saved checkpoints
 -- are certified, each at the end of a chain from the start record.
@@ -162,8 +174,8 @@ example : recovered.generationStartHeight = some 101 ∧ recovered.checkpoint = 
     landedC.signals = [⟨102, 712, 512⟩, ⟨101, 701, 501⟩] := by decide
 
 example : CertifiedChain rules guest valid startRec ⟨102, 712, 812, 1, 101⟩ :=
-  .landed (st := stC) (.landed (st := stA) .root (sound stA [1] (by decide)))
-    (sound stC [1] (by decide))
+  .landed (st := stC) (record := recordA)
+    (.landed (st := stA) .root rfl (sound stA [1] (by decide))) rfl (sound stC [1] (by decide))
 
 example : ∀ record ∈ landedC.landings, CertifiedChain rules guest valid startRec record :=
   (reachable_checkpoints_certified sound reachedC).1
@@ -177,16 +189,16 @@ private def adapters : Bridge.Adapters := ⟨fun root slot proof ↦ slot < 10 &
 private def fresh : Bridge.Contracts := ⟨fun _ ↦ .new⟩
 private def resolveB : Nat → Option Hash := stateRoot l1 beacon (checkpointStore landedB)
 
-private theorem matchesCut : MatchesLandingCut rules landedA stB.input [leaf101] recordA := by
+private theorem matchesCut : MatchesLandingCut rules landedA inputB [leaf101] recordA := by
   unfold MatchesLandingCut
   decide
 
-private theorem bindsCut : LandingCutBinding rules 0 stB.input landedA.checkpoint [leaf101] recordA := by
+private theorem bindsCut : LandingCutBinding rules landedA.checkpoint [leaf101] recordA := by
   constructor
   · intro other _ sameHash
     by_cases equal : other = [1]
     · simp [leaf101, leafOf, equal]
-    · change cutOf 0 100 102 [1] = cutOf 0 100 102 other at sameHash
+    · change cutOf [1] = cutOf other at sameHash
       simp [cutOf, equal] at sameHash
   · intro elHash cometHash _ _ sameHash
     change leafOf 101 701 801 = leafOf 101 elHash cometHash at sameHash
@@ -194,9 +206,9 @@ private theorem bindsCut : LandingCutBinding rules 0 stB.input landedA.checkpoin
 
 -- The exact same input, leaf vector and proof can land from p before the competitor or above
 -- c after it. The second case keeps the checkpoint saved by the competing landing.
-private def prepared : Inbox := (land rules env started stB.input [leaf101] [1]).getD started
+private def prepared : Inbox := (land rules env started inputB [leaf101] [1]).getD started
 
-private theorem replayed : land rules laterEnv landedA stB.input [leaf101] [1] = some landedB := by
+private theorem replayed : land rules laterEnv landedA inputB [leaf101] [1] = some landedB := by
   obtain ⟨next, result⟩ := land_reuses_proof_at_cut (base := started) (preparedEnv := env)
     (env := laterEnv) (proof := [1])
     (prepared := prepared) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
@@ -208,8 +220,8 @@ private theorem stitched :
       Run rules l1 beacon 100 900 landedB [] := by
   have result := overlap_settles_suffix
     (config := l1) (beacon := beacon) (tip := recordA) (generation := 0) (next := landedB)
-    (input := stB.input) (leaves := [leaf101]) (proof := [1]) sound
-    (Run.inboxCall (Run.start reachedStart) (.landed (env := env) (input := stA.input)
+    (input := inputB) (leaves := [leaf101]) (proof := [1]) sound
+    (Run.inboxCall (Run.start reachedStart) (.landed (env := env) (input := inputA)
       (leaves := []) (proof := [1]) (by decide))) widths (by decide) (by decide) (by decide) bindsCut replayed
   obtain ⟨_, _, _, _, -, -, -, -, -, -, height, -, keeps, -, root, run⟩ := result
   exact ⟨height, (keeps 101 (by decide)).trans (by decide), root, run⟩

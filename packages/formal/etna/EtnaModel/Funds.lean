@@ -2,26 +2,26 @@ import EtnaModel.Land
 import EtnaModel.Bridge
 
 /-! Fund safety on L1 (section 1, Funds and Finality): the chains of certified landings that end
-at the Inbox's slot 285 records and SignalService checkpoints, and a run of the Inbox together
+at the Inbox's slot 257 records and SignalService checkpoints, and a run of the Inbox together
 with the L1 Bridge, whose SignalService holds exactly the checkpoints the Inbox saved. -/
 namespace Etna.Design.Funds
 open Land L2StakingProtocol SignalService
 
-/-- The slot 285 record the start write leaves at S: the start's hash, Comet hash 0,
+/-- The slot 257 record the start write leaves at S: the start's hash, Comet hash 0,
 generation 0 and parent S (START-10-5b, STOR-B-9). -/
 def startRecord (genesisHeight startHash : Nat) : Checkpoint :=
   ⟨genesisHeight, startHash, 0, 0, genesisHeight⟩
 
-/-- The slot 285 record a landing of `st` leaves with actual parent c (6.1 step 6): its terminal
+/-- The slot 257 record a landing of `st` leaves with actual parent c (6.1 step 6): its terminal
 height, EL hash, Comet hash and generation. -/
 def landedRecord (st : Statement) (parent : Nat) : Checkpoint :=
-  ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastCometHash,
+  ⟨st.terminal.height, st.terminal.elHash, st.terminal.cometHash,
     st.generation, parent⟩
 
 /-- The SignalService checkpoint a landing of `st` saves: its terminal height, EL hash and state
 root. -/
 def savedSignal (st : Statement) : Signal :=
-  ⟨st.input.lastHeight, st.input.lastBlockHash, st.input.lastStateRoot⟩
+  ⟨st.terminal.height, st.terminal.elHash, st.lastStateRoot⟩
 
 /-- `CertifiedChain root record`: a chain of certified landings leads from `root` to `record`.
 Each link is a `CertifiedLanding`, what `VerifierSound` concludes for one verified statement: a
@@ -30,7 +30,9 @@ to its terminal block, with valid execution. -/
 inductive CertifiedChain (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
     (root : Checkpoint) : Checkpoint → Prop
   | root : CertifiedChain rules guest valid root root
-  | landed {st : Statement} {parent : Nat} : CertifiedChain rules guest valid root st.origin →
+  | landed {st : Statement} {parent : Nat} {record : Checkpoint} :
+      CertifiedChain rules guest valid root record →
+      st.parent = ⟨record.height, record.elHash, record.cometHash⟩ →
       CertifiedLanding rules guest valid st →
       CertifiedChain rules guest valid root (landedRecord st parent)
 
@@ -39,8 +41,9 @@ its height, EL hash and state root are those of that landing's terminal block, a
 valid execution ends. -/
 def CertifiedCheckpoint (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
     (root : Checkpoint) (signal : Signal) : Prop :=
-  ∃ st, CertifiedChain rules guest valid root st.origin ∧ CertifiedLanding rules guest valid st ∧
-    signal = savedSignal st
+  ∃ st record, CertifiedChain rules guest valid root record ∧
+    st.parent = ⟨record.height, record.elHash, record.cometHash⟩ ∧
+    CertifiedLanding rules guest valid st ∧ signal = savedSignal st
 
 /-- The L1 SignalService's checkpoint store: the state root of each checkpoint the Inbox saved,
 under its height. -/

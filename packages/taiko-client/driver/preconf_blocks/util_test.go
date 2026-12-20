@@ -45,7 +45,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestCheckMessageBlockNumber() {
 		s.Nil(err)
 	}
 
-	_, err = checkMessageBlockNumber(context.Background(), s.RPCClient, e)
+	_, err = s.s.checkMessageBlockNumber(context.Background(), e)
 	if headL1Origin != nil && uint64(e.ExecutionPayload.BlockNumber) <= headL1Origin.BlockID.Uint64() {
 		s.NotNil(err)
 		return
@@ -75,12 +75,12 @@ func (s *PreconfBlockAPIServerTestSuite) TestSetHeadL1OriginUnblocksGuard() {
 	atGuard, err := blockToEnvelope(l2Head, nil, nil, nil)
 	s.Nil(err)
 	atGuard.ExecutionPayload.BlockNumber = eth.Uint64Quantity(pinnedBlockID.Uint64())
-	_, err = checkMessageBlockNumber(ctx, s.RPCClient, atGuard)
+	_, err = s.s.checkMessageBlockNumber(ctx, atGuard)
 	s.NotNil(err)
 
 	above, err := blockToEnvelope(l2Head, nil, nil, nil)
 	s.Nil(err)
 	above.ExecutionPayload.BlockNumber = eth.Uint64Quantity(pinnedBlockID.Uint64() + 1)
-	_, err = checkMessageBlockNumber(ctx, s.RPCClient, above)
+	_, err = s.s.checkMessageBlockNumber(ctx, above)
 	s.Nil(err)
 }

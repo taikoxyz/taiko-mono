@@ -469,12 +469,14 @@ private theorem candidate_member {rules : Rules} {s : L2Staking.State}
   · cases candidate
 
 private theorem slash_succeeds {s : L2Staking.State} {adapters : L2Staking.Adapters}
-    {ctx : L2Staking.Context} {id : Nat} {a b : L2Staking.Vote} {sigA sigB : Hash} {bond : Bond}
+    {ctx : L2Staking.Context} {id generation : Nat} {a b : L2Staking.Vote}
+    {sigA sigB : Hash} {bond : Bond}
     (paysOut : PaysOut adapters) (notEntered : ctx.entered = false)
     (bounded : s.config.slashBountyBps < 10000) (found : s.bonds[id]? = some bond)
     (unwithdrawn : bond.withdrawn = false) (staked : 0 < bond.effStake)
-    (evidence : L2Staking.doubleSign s adapters id a b sigA sigB = true) :
-    ∃ result, L2Staking.execute s adapters ctx (.slashDoubleSign id a b sigA sigB) = some result ∧
+    (evidence : L2Staking.doubleSign s adapters generation a b sigA sigB = some id) :
+    ∃ result, L2Staking.execute s adapters ctx (.slashDoubleSign generation a b sigA sigB) =
+      some result ∧
       (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
       paidOut result.transfers = bond.effStake := by
   have bountyLe : bond.effStake * s.config.slashBountyBps / 10000 ≤ bond.effStake :=
@@ -651,11 +653,11 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
             held.withdrawn = false ∧
             decided + 2 ≤ held.exitHeight + L2Staking.storeInterval + 1 ∧
             bondForKey (runCalls adapters started.state calls) (address member.key) = some id ∧
-            (0 < held.effStake → ∀ a b sigA sigB,
-              L2Staking.doubleSign (runCalls adapters started.state calls) adapters id a b sigA
-                sigB = true →
+            (0 < held.effStake → ∀ gen a b sigA sigB,
+              L2Staking.doubleSign (runCalls adapters started.state calls) adapters gen a b sigA
+                sigB = some id →
               ∃ result, L2Staking.execute (runCalls adapters started.state calls) adapters report
-                  (.slashDoubleSign id a b sigA sigB) = some result ∧
+                  (.slashDoubleSign gen a b sigA sigB) = some result ∧
                 (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
                 paidOut result.transfers = held.effStake) := by
   obtain ⟨config, prior, built, ordered, before⟩ := history
@@ -745,7 +747,7 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
     · have := withdrawnLate withdrawn
       omega
   have finalIndex := (L2Staking.reachable_keys_registered finalReachable heldAt).2
-  refine ⟨held, heldAt, notWithdrawn, by omega, ?_, fun staked a b sigA sigB evidence ↦
+  refine ⟨held, heldAt, notWithdrawn, by omega, ?_, fun staked gen a b sigA sigB evidence ↦
     slash_succeeds paysOut notEntered (by rw [finalConfig]; omega) heldAt notWithdrawn staked
       evidence⟩
   rw [keyIs, ← addressIs, ← heldKey]
@@ -762,32 +764,31 @@ theorem double_sign_reported {verify : VerifyVote} {chainId : String} {generatio
     (reports : ReportsVotes verify chainId generation address adapters.recoverVote report)
     (doubled : DoubleSign verify chainId key a b) (addressed : address key ≠ 0)
     (registered : bondForKey staking (address key) = some id)
-    (current : generation ≤ staking.generation) :
-    L2Staking.doubleSign staking adapters id (report a).vote (report b).vote (report a).signature
-      (report b).signature = true := by
+    (fits : generation < limit48) (current : generation ≤ staking.generation) :
+    L2Staking.doubleSign staking adapters generation (report a).vote (report b).vote
+      (report a).signature (report b).signature = some id := by
   obtain ⟨aKey, bKey, kind, sameKind, sameHeight, sameRound, differ, aOk, bOk⟩ := doubled
-  obtain ⟨aKind, aHeight, aRound, aGeneration, aRecovers⟩ := reports.1 a aOk
-  obtain ⟨bKind, bHeight, bRound, bGeneration, bRecovers⟩ := reports.1 b bOk
+  obtain ⟨aKind, aHeight, aRound, aRecovers⟩ := reports.1 a aOk
+  obtain ⟨bKind, bHeight, bRound, bRecovers⟩ := reports.1 b bOk
   have distinct : (report a).vote.blockId ≠ (report b).vote.blockId :=
     fun same ↦ differ (reports.2 a b aOk bOk same)
   unfold L2Staking.doubleSign
   rw [aRecovers, bRecovers, aKey, bKey]
-  simp only [Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, distinct⟩, addressed,
-    trivial, registered⟩
+  rw [ite_eq_left ⟨by omega, by omega, by omega, by omega, fits, current, distinct⟩]
+  exact (ite_eq_left ⟨addressed, rfl⟩).trans registered
 
 /-- `slashDoubleSign` reverts when the first vote's recovered signer has no registered bond. -/
 theorem unbonded_double_sign_reverts {staking : L2Staking.State} {adapters : L2Staking.Adapters}
-    {ctx : L2Staking.Context} {id : Nat} {a b : L2Staking.Vote} {sigA sigB : Hash}
-    (unbonded : ∀ signer, adapters.recoverVote a sigA = some signer →
+    {ctx : L2Staking.Context} {generation : Nat} {a b : L2Staking.Vote} {sigA sigB : Hash}
+    (unbonded : ∀ signer, adapters.recoverVote generation a sigA = some signer →
       bondForKey staking signer = none) :
-    L2Staking.execute staking adapters ctx (.slashDoubleSign id a b sigA sigB) = none := by
-  have rejected : L2Staking.doubleSign staking adapters id a b sigA sigB = false := by
+    L2Staking.execute staking adapters ctx (.slashDoubleSign generation a b sigA sigB) = none := by
+  have rejected : L2Staking.doubleSign staking adapters generation a b sigA sigB = none := by
     unfold L2Staking.doubleSign
-    cases recovered : adapters.recoverVote a sigA with
+    cases recovered : adapters.recoverVote generation a sigA with
     | none => simp
     | some signer =>
-      cases adapters.recoverVote b sigB with
+      cases adapters.recoverVote generation b sigB with
       | none => simp
       | some _ => simp [unbonded signer recovered]
   simp [L2Staking.execute, L2Staking.transact, rejected]
@@ -799,12 +800,12 @@ private def witnessAddress (key : Hash) : Nat := key % 2^160
 private def witnessAdapters : L2Staking.Adapters :=
   { registerOK := fun _ key _ ↦ decide (key.ckPrefix < 2^8 ∧
       key.ckAddr = witnessAddress (compressedKey key.ckPrefix key.ckX))
-    recoverVote := fun _ signature ↦ some signature
+    recoverVote := fun _ _ signature ↦ some signature
     transfersOK := fun _ ↦ true }
 
 /-- One seat, deployment units, `withdrawalDelay` 7 = 3 + 2 + 2. -/
 private def witnessConfig : L2Staking.Config :=
-  ⟨1, 867361738, 867361738, 1, 1, 10000, 7, 0, 99, 9, 2500⟩
+  ⟨1, 867361738, 867361738, 1, 1, 10000, 7, 0, 99, 9, 2500, 0⟩
 
 /-- One bond, key prefix 3 and x 8, registers at height 1; the block start at 2 seats it in the
 snapshot. -/
@@ -844,8 +845,10 @@ theorem fallback_double_sign_unslashable :
       first.round = second.round ∧ first.blockId ≠ second.blockId ∧
       commonSigners verify chainId members first second = members ∧
       ∀ member ∈ members, bondForKey staking (address member.key) = none ∧
-        ∀ id a b sigA sigB ctx, adapters.recoverVote a sigA = some (address member.key) →
-          L2Staking.execute staking adapters ctx (.slashDoubleSign id a b sigA sigB) = none := by
+        ∀ generation a b sigA sigB ctx,
+          adapters.recoverVote generation a sigA = some (address member.key) →
+          L2Staking.execute staking adapters ctx (.slashDoubleSign generation a b sigA sigB) =
+            none := by
   refine ⟨witnessRules, fun _ _ ↦ true, "etna", witnessAdapters, witnessAddress, witnessStaking,
     ⟨10^18, 7⟩, [compressedKey 2 5, compressedKey 2 6], witnessMembers, witnessCommit 100,
     witnessCommit 101, ⟨_, _, rfl⟩, ?_, by decide +kernel, by decide +kernel, by decide +kernel,
@@ -856,7 +859,7 @@ theorem fallback_double_sign_unslashable :
   · have choices : member = ⟨compressedKey 2 5, 1⟩ ∨ member = ⟨compressedKey 2 6, 1⟩ := by
       simpa [witnessMembers] using listed
     rcases choices with rfl | rfl <;>
-      refine ⟨by decide +kernel, fun id a b sigA sigB ctx recovered ↦
+      refine ⟨by decide +kernel, fun generation a b sigA sigB ctx recovered ↦
         unbonded_double_sign_reverts fun signer other ↦ ?_⟩ <;>
       rw [recovered] at other <;> cases other <;> decide +kernel
 

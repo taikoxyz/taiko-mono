@@ -32,11 +32,11 @@ private def landed : Option Inbox := do
 
 private def restarted : Option Inbox := do
   let inbox ← landed
-  recoverWithFallback inbox 20 27 270 ⟨0, 111, 0, 280⟩
+  recoverWithFallback inbox 20 27 270 ⟨111, 0, 280, 0⟩
 
 -- The start write sets c to S. An authorization naming an earlier c fails after the landing.
 example : ((start initialInbox 100 20 200 1).map Inbox.checkpoint,
-    (do let inbox ← landed; recoverWithFallback inbox 20 27 270 ⟨0, 100, 0, 280⟩)) =
+    (do let inbox ← landed; recoverWithFallback inbox 20 27 270 ⟨100, 0, 280, 0⟩)) =
     (some 100, none) := by decide
 
 -- Recovery latches the fallback hash in the new origin at c and keeps the old origin.
@@ -48,7 +48,7 @@ example : (do
       recoveryOrigin.height, recoveryOrigin.l1Block, inbox.settings.minTotalStake,
       inbox.recoveryNonce)) = some (1, 2, 111, 27, forceFallback, 1) := by decide
 
--- Rewriting slot 282 changes the next origin and leaves the running generation fixed.
+-- An upgrade changes the next record and leaves the running generation fixed.
 example : (do
     let started ← start initialInbox 100 20 200 1
     let updated := { started with timing := ⟨1800⟩ }
@@ -61,12 +61,50 @@ example : (do
     some ((some 1152, some 1152, some 1800), (true, false, true)) :=
   by decide
 
+example : start initialInbox 100 0 200 1 = none ∧
+    start initialInbox 100 limit48 200 1 = none ∧
+    start { initialInbox with timing := ⟨1151⟩ } 100 20 200 1 = none := by decide
+
+private def withSchedule (rules : Nat) : Option Inbox := do
+  let inbox ← landed
+  recover { inbox with schedule := ⟨1, 2, 400, 500⟩ } 20 27 270 ⟨111, 0, 270, rules⟩
+
+example : (withSchedule 0).map Inbox.schedule = some ⟨1, 2, 400, 0⟩ ∧
+    (withSchedule 3).map Inbox.schedule = some ⟨3, 3, 0, 0⟩ ∧
+    withSchedule 2 = none ∧ withSchedule 4 = none := by decide
+
+-- The matching nonce authorizes one recovery even when c stays fixed.
+example : (do
+    let inbox ← restarted
+    let next ← recover inbox 20 limit48 limit48 ⟨111, 1, limit48, 0⟩
+    return (next.generation, next.recoveryNonce, next.checkpoint)) =
+    some (some 2, 2, 111) := by decide
+
+-- Slot 258 can store a recovery block number that no uint48 anchor can reach.
+example (bytes : List UInt8) (header : PerBlockCommittee.ExtraData)
+    (decoded : PerBlockCommittee.decodeExtraData bytes = some header) :
+    anchorFitsOrigin ⟨111, limit48, limit48, 2, ⟨1800⟩⟩ 112 header.anchorNumber true = false := by
+  apply Bool.eq_false_iff.mpr
+  intro accepted
+  exact Nat.lt_irrefl limit48 (anchor_origin_fits decoded accepted)
+
+example :
+    let origin : PerBlockCommittee.GenerationOrigin := ⟨111, limit48 - 1, limit48, 2, ⟨1800⟩⟩
+    let header : PerBlockCommittee.ExtraData := ⟨2, limit48 - 1, 0⟩
+    PerBlockCommittee.decodeExtraData (PerBlockCommittee.encodeExtraData header) = some header ∧
+      anchorFitsOrigin origin 112 header.anchorNumber true = true := by decide +kernel
+
+example : (do
+    let inbox ← landed
+    let advanced ← invalidateRecoveryNonce inbox 20 0
+    recover advanced 20 27 270 ⟨111, 0, 280, 0⟩) = none := by decide
+
 example : start { initialInbox with timing := ⟨limit48⟩ } 100 20 200 1 = none :=
   by decide
 
 example : (do
     let inbox ← restarted
-    recoverWithFallback inbox 20 28 271 ⟨0, 111, 0, 280⟩) = none := by decide
+    recoverWithFallback inbox 20 28 271 ⟨111, 0, 280, 0⟩) = none := by decide
 
 example : (do
     let inbox ← restarted
@@ -78,10 +116,10 @@ example : (do
 private def stakeFloor : Nat := 10^27 / 2
 
 private def stakeConfig : L2Staking.Config :=
-  ⟨2, stakeFloor, stakeFloor, 3, 9, 1000, 302529, 100, 21, 20, 1000⟩
+  ⟨2, stakeFloor, stakeFloor, 3, 9, 1000, 302529, 100, 21, 20, 1000, 0⟩
 
 private def adapters : L2Staking.Adapters :=
-  ⟨fun _ _ _ ↦ true, fun _ _ ↦ none, fun _ ↦ true⟩
+  ⟨fun _ _ _ ↦ true, fun _ _ _ ↦ none, fun _ ↦ true⟩
 
 private def bytesBE (width value : Nat) : List UInt8 :=
   (List.range width).reverse.map fun i ↦ UInt8.ofNat (value / 256 ^ i)

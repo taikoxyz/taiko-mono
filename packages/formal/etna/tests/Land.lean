@@ -16,8 +16,7 @@ private def inbox0 : Inbox := { owner := 20, settings := ⟨[keyA], 10, 1⟩, ti
 private def leafOf (height : Nat) (elHash cometHash : Hash) : Hash :=
   height + 1000 * elHash + 1000000 * cometHash
 
-private def cutOf (generation p h : Nat) (leaves : List Hash) : Hash :=
-  generation + 3 * p + 5 * h + 7 * leaves.sum
+private def cutOf (leaves : List Hash) : Hash := 7 * leaves.sum
 
 /-- Adapters whose verifier accepts proof [1] for the statements `accept` lists. -/
 private def landRules (accept : Statement → Bool) : LandRules :=
@@ -88,25 +87,24 @@ private def rewound : Option Inbox :=
 example : landFrom rewound (landInput 104 105) [] = none ∧
     landFrom rewound (landInput 102 105) [leaf 103, leaf 104] = some 105 := by decide
 
--- Recovery at c = 104 starts generation 1 there. Origin p = 104 holds generation 0's record and
--- is accepted as the generation's start. A record of generation 0 at 106 > 104 is rejected as an
--- origin, and the same record written in generation 1 is accepted.
+-- After recovery the retained record at 104 is usable. The earlier one at 102 is not.
 private def recovered : Option Inbox := do
   let inbox ← afterB
-  recoverWithFallback inbox 20 30 300 ⟨0, 104, 0, 400⟩
+  recoverWithFallback inbox 20 30 300 ⟨104, 0, 400, 0⟩
 
-private def staleAbove (generation : Nat) : Option Inbox :=
+-- A synthetic state exercises the removal of the redundant generation comparison.
+private def staleAbove : Option Inbox :=
   recovered.map fun inbox ↦
     { inbox with checkpoint := 106, checkpointHash := 706,
-                 landings := ⟨106, 706, 806, generation, 104⟩ :: inbox.landings }
+                 landings := ⟨106, 706, 806, 0, 104⟩ :: inbox.landings }
 
 example : recovered.map (·.generation) = some (some 1) ∧
     recovered.map (·.generationStartHeight) = some (some 104) ∧
     recovered.map (·.settings.minTotalStake) = some forceFallback ∧
     recovered.map (·.landingAt 104) = some (some ⟨104, 704, 804, 0, 102⟩) ∧
     landFrom recovered (landInput 104 105) [] = some 105 ∧
-    landFrom (staleAbove 0) (landInput 106 107) [] = none ∧
-    landFrom (staleAbove 1) (landInput 106 107) [] = some 107 := by decide
+    landFrom recovered (landInput 102 105) [leaf 103, leaf 104] = none ∧
+    landFrom staleAbove (landInput 106 107) [] = some 107 := by decide
 
 /-! A captured staking state: every one of the 128 seats is held by one owner. After
 `recoverWithFallback`, the fallback key signs (104, 107], and the snapshot at 105 decides the
@@ -177,9 +175,18 @@ private def block101 : SegmentBlock :=
 private def next101 : NextBlock := ⟨block101, 501, 20⟩
 
 private def certifiedStatement : Statement :=
-  ⟨1, next101.input 100, ⟨100, 900, 0, 0, 100⟩, 5020, 7, cutOf 1 100 101 []⟩
+  ⟨1, ⟨100, 900, 0⟩, ⟨101, 701, 801⟩, 501, 5020, 7, cutOf []⟩
 
 private def strictRules : LandRules := landRules (· == certifiedStatement)
+
+-- Only the reference header hash reaches the statement. The parent contributes its two hashes.
+example : statement strictRules env 1 (next101.input 100) ⟨100, 900, 0, 0, 100⟩ [] =
+      certifiedStatement ∧
+    statement strictRules { env with blockHash := fun _ ↦ 5020 } 1
+      { next101.input 100 with l1ReferenceBlockNumber := 22 } ⟨100, 900, 0, 4, 80⟩ [] =
+      certifiedStatement ∧
+    statement strictRules env 1 { next101.input 100 with l1ReferenceBlockNumber := 22 }
+      ⟨100, 900, 0, 0, 100⟩ [] ≠ certifiedStatement := by decide
 
 private def guest : GuestRules :=
   ⟨boundaryFor [block101], verifyVote, fun _ ↦ "etna",
@@ -211,10 +218,10 @@ private theorem sound : VerifierSound strictRules guest valid := by
     by decide +kernel, rfl, by decide, rfl, rfl⟩
 
 private theorem reachable : Reachable strictRules 100 900 startedAt100 :=
-  .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨1152⟩) (nonce := 0)
-    (l1Block := 20) (timestamp := 200) (by decide)
+  .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨1152⟩)
+    (schedule := {}) (nonce := 0) (l1Block := 20) (timestamp := 200) (by decide)
 
-private theorem recovery : Recovery committee startedAt100 30 300 ⟨0, 100, 0, 400⟩ recoveredAt100 :=
+private theorem recovery : Recovery committee startedAt100 30 300 ⟨100, 0, 400, 0⟩ recoveredAt100 :=
   .withFallback (by decide)
 
 private theorem signs : FallbackSigns guest recoveredAt100 1 [keyA] next101.block :=
@@ -231,7 +238,7 @@ private theorem live : L1Live guest env recoveredAt100 1 next101.reference := by
 example : ∃ proof landed,
     land strictRules env recoveredAt100 (next101.input 100) [] proof = some landed ∧
       landed.checkpoint = 101 ∧ landed.generation = some 1 :=
-  recovery_lands_again (guest := guest) hashes complete reachable recovery signs executes live
+  recovery_lands_again (guest := guest) hashes complete reachable recovery rfl signs executes live
     (by decide) (by decide)
 
 -- The verifier fixture is sound too, and land accepts the certified statement's proof.

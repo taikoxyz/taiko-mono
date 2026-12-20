@@ -1,0 +1,8 @@
+{
+  "on_block_start_all_sign": "32154",
+  "on_block_start_all_sign_staking_slots": "11",
+  "on_block_start_all_sign_token_slots": "0",
+  "on_block_start_unchanged_boundary": "1782471",
+  "on_block_start_unchanged_boundary_staking_slots": "780",
+  "on_block_start_unchanged_boundary_token_slots": "0"
+}

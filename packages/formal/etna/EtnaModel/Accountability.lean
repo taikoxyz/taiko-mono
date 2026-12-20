@@ -70,12 +70,12 @@ structure Report where
 generation and a block identity that keeps distinct ids distinct, and the staking contract
 recovers the address of the vote's key from the reported signature. -/
 def ReportsVotes (verify : VerifyVote) (chainId : String) (generation : Nat)
-    (address : Hash → Nat) (recover : L2Staking.Vote → Hash → Option Nat)
+    (address : Hash → Nat) (recover : Nat → L2Staking.Vote → Hash → Option Nat)
     (report : Vote → Report) : Prop :=
   (∀ vote, verify chainId vote = true →
     (report vote).vote.kind = vote.voteType ∧ (report vote).vote.height = vote.height ∧
-      (report vote).vote.round = vote.round ∧ (report vote).vote.generation = generation ∧
-      recover (report vote).vote (report vote).signature = some (address vote.key)) ∧
+      (report vote).vote.round = vote.round ∧
+      recover generation (report vote).vote (report vote).signature = some (address vote.key)) ∧
   ∀ a b, verify chainId a = true → verify chainId b = true →
     (report a).vote.blockId = (report b).vote.blockId → a.blockId = b.blockId
 
