@@ -13,7 +13,7 @@ block store at `initial_height` and the state at 0, and the handshake panics wit
 generation's genesis validators precommitted it. They are the keys of the fallback key list whose
 hash the generation's record holds, each at power 1, and they sign the generation's first
 two blocks whatever the staking candidate is. Never wipe the stores and let the validators propose
-again, and never start fresh rounds to replace it (vector 9.t); keep the signers of affected
+again, and never start fresh rounds to replace it; keep the signers of affected
 validators fenced until a recovered node holds that exact block.
 
 The repair does not depend on which keys sign: it reads the validator set from the home's

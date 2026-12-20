@@ -202,7 +202,7 @@ is no invalid evidence: take the settled EL state at c first
 ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
 
 `prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
-with the other operators (ACC §2.2): every honest node of the generation has the same genesis.
+with the other operators: every honest node of the generation has the same genesis.
 Check that `fallback_keys_hash` and `generation_keys` are the list the DAO's proposal left in slot
 255, `max_anchor_age` is the Inbox implementation's `maxAnchorAge()` when `recover`
 executed, and `min_total_stake` the value it left in slot 256. A later checkpoint never changes
