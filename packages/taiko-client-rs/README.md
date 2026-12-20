@@ -1045,8 +1045,9 @@ this artifact refresh. The client's unit tests also read the Etna vectors shared
 Regenerate the legacy Inbox and Anchor Rust bindings with `script/gen_bindings.sh`.
 It uses the workspace's Alloy dependency.
 Generated binding sources must not be edited or formatted manually.
-`just check-lander-artifacts` (the CI job "Lander artifacts") regenerates both the Etna artifacts
-and legacy bindings and fails unless every generated file equals the committed one.
+`just check-lander-artifacts` (the CI job "Lander Artifacts") regenerates both the Etna artifacts
+and legacy bindings and fails unless every generated file equals the committed one. CI runs it on
+client changes and nightly, not on contract changes, so the next client run catches stale files.
 Regenerate test-only `InboxSetter` and `FeeRoutingFixture` artifacts with
 `script/gen_test_harness_artifacts.sh`; given an alethia-reth checkout at the pinned revision
 (`script/gen_test_harness_artifacts.sh /path/to/alethia-reth`), it also
