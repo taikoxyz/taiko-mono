@@ -341,10 +341,10 @@ request bytes (its block and commit protobufs plus 48 KiB of staking reads and l
 the budget, and refuses, before proving, a request beyond 240 MiB.
 
 `--land-to HEIGHT` runs the lander once: it lands exactly one batch from the latest checkpoint p
-to HEIGHT, with the same selection and leaves as any batch, and exits 0 once that
-landing is confirmed. It waits while the decided tip is below HEIGHT and ignores `--min-blocks`
-and `--max-batch-wait`. It exits nonzero when p is already at or above HEIGHT, when HEIGHT − p
-exceeds the batch cap, when the blocks do not fit one batch, when another landing reaches or
+to HEIGHT, with the same selection and leaves as any batch, and exits 0 once a landing ending at
+HEIGHT is confirmed, whoever sent it. It waits while the decided tip is below HEIGHT and ignores
+`--min-blocks` and `--max-batch-wait`. It exits nonzero when p is already at or above HEIGHT, when
+HEIGHT − p exceeds the batch cap, when the blocks do not fit one batch, when another landing
 passes HEIGHT first, or on a signal. It has no environment variable. A checkpoint import
 producer uses it to land the height after its stock snapshot
 ([procedure](docs/checkpoint-import.md#stock-snapshot-for-the-producer-check)).

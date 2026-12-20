@@ -91,10 +91,10 @@ pub struct LanderArgs {
     /// Required canonical confirmations, counting the receipt's own block.
     #[clap(long = "confirmations", env = "LANDER_CONFIRMATIONS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     pub confirmations: u64,
-    /// Land exactly one batch ending at this L2 height, then exit 0 once it is confirmed, as any
-    /// landing is. Waits while the decided tip is below it, without the batch collection wait.
-    /// Exits nonzero when the latest checkpoint is, or becomes, at or above it, or when it lies
-    /// more than the batch cap above that checkpoint. A one-shot command, so it has no
+    /// Land exactly one batch ending at this L2 height, then exit 0 once a landing ending there
+    /// is confirmed, whoever sent it. Waits while the decided tip is below it, without the batch
+    /// collection wait. Exits nonzero when the latest checkpoint is already at or above it, moves
+    /// past it, or lies more than the batch cap below it. A one-shot command, so it has no
     /// environment variable.
     #[clap(long = "land-to", value_name = "HEIGHT", value_parser = clap::value_parser!(u64).range(1..))]
     pub land_to: Option<u64>,
