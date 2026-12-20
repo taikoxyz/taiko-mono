@@ -536,6 +536,13 @@ impl LandingSource for FixtureLanding {
     async fn canonical_hash(&self, number: u64) -> lander::error::Result<B256> {
         self.rpc.canonical_hash(number).await
     }
+    async fn landing_witness(
+        &self,
+        snapshot: &LandingSnapshot,
+        height: u64,
+    ) -> lander::error::Result<abci::AccountWitness> {
+        self.rpc.landing_witness(snapshot, height).await
+    }
     async fn validate_reference(
         &self,
         snapshot: &LandingSnapshot,

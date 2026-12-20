@@ -1046,10 +1046,13 @@ impl LandingSource for Fixture {
     async fn snapshot(&self) -> Result<LandingSnapshot> {
         Ok(self.snapshot.clone())
     }
-    async fn landed(&self, snapshot: &LandingSnapshot, height: u64) -> Result<bool> {
+    async fn landing_witness(
+        &self,
+        snapshot: &LandingSnapshot,
+        height: u64,
+    ) -> Result<AccountWitness> {
         let slots = inbox::landing_record_slots(height);
-        let witness = self.import_witness(self.params.inbox, &slots, snapshot.l1_block_number);
-        crate::l1::landing_recorded(snapshot, &witness, height)
+        Ok(self.import_witness(self.params.inbox, &slots, snapshot.l1_block_number))
     }
     async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext> {
         Ok(ParentContext {

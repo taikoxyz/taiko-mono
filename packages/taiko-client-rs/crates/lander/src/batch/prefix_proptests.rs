@@ -99,6 +99,9 @@ impl LandingSource for Decided {
     async fn canonical_hash(&self, _: u64) -> Result<B256> {
         Err(unread("L1"))
     }
+    async fn landing_witness(&self, _: &LandingSnapshot, _: u64) -> Result<AccountWitness> {
+        Err(unread("L1"))
+    }
 
     async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {
         Err(unread("L1"))

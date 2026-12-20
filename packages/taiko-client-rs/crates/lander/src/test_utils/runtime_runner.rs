@@ -258,6 +258,9 @@ impl LandingSource for MockL1 {
     async fn deployment(&self, _: &LandingSnapshot) -> Result<crate::l1::Deployment> {
         unreachable!("the runner reads no deployment getters")
     }
+    async fn landing_witness(&self, _: &LandingSnapshot, _: u64) -> Result<abci::AccountWitness> {
+        unreachable!("runner mock never walks past the checkpoint")
+    }
     /// As the RPC does, a block above the head is not found.
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
         let control = self.control.lock().unwrap();

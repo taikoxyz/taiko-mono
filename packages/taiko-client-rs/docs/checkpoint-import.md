@@ -76,9 +76,9 @@ Stock CometBFT cannot be told to stop at a height, and a landing can end at any 
    taiko-client lander … --land-to 600
    ```
 
-   The run submits one batch from the latest checkpoint to s, waits until s is decided, and exits 0 once a landing ending at s is confirmed. That landing may be another lander's or one sent before the stop, and a later landing may have passed it since: export needs only s's landing record, which stays. The run exits nonzero without landing in these cases:
+   The run submits at most one batch from the latest checkpoint to s, waits until s is decided, and exits 0 once a landing ending at s is confirmed on the chain of landings that leads to the latest checkpoint. That landing may be another lander's or one sent before the stop, and a later landing may have passed it since: export needs only s's landing record on that chain, and a later landing keeps it there. The run exits nonzero without landing in these cases:
 
-   - the checkpoint is at or above s and no landing ended at s, for example because a landing sent before the stop, or another lander's, covered s without ending there;
+   - the checkpoint is at or above s and no landing on its chain ended at s, for example because a landing sent before the stop, or another lander's, covered s without ending there;
    - s lies more than the batch cap above the latest checkpoint (the lower of `--max-blocks` and the Inbox's `maxBatchBlocks`).
 
    In either case, take a new snapshot from step 2, with the regular lander still stopped.

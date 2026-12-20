@@ -255,22 +255,31 @@ impl Runner {
     }
 
     /// Confirm a landing at `confirmations` depth: the job's, by its receipt or once its end is
-    /// the checkpoint, or with `--land-to` any landing recorded there, whoever sent it and
-    /// whenever. `None` while there is none, so the job goes on; a reorged one is sent again.
+    /// the checkpoint, or with `--land-to` any landing that ended there on the settled history,
+    /// whoever sent it and whenever. `None` while the snapshot shows none, so the job goes on; a
+    /// reorged one is sent again.
     async fn confirm(&mut self, snapshot: &LandingSnapshot) -> Result<Option<StepOutcome>> {
         let (end, here) = if let Some(end) = self.batches.land_to() {
-            (end, self.l1.landed(snapshot, end).await?)
+            (end, crate::l1::landed(&*self.l1, snapshot, end).await?)
         } else if let Some(job) = &self.job {
             let batch = &job.request.batch;
             (crate::types::protocol_u48(batch.input.lastHeight)?, ends_at(snapshot, batch)?)
         } else {
             return Ok(None);
         };
+        if !here {
+            // A reorg took the landing, a rollback voided it without one, or, for a job, a later
+            // landing passed its end; its recorded block no longer counts.
+            if self.landed_at.take().is_some() {
+                tracing::warn!(landed_height = end, "lander landing no longer shows on L1");
+            }
+            return Ok(None);
+        }
         // The first still-canonical of the recorded block and the snapshot's block counts, so a
         // new branch landing the same end counts from its own block.
         let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
         let mut landed_at = None;
-        for (number, hash) in self.landed_at.into_iter().chain(here.then_some(snapshot_block)) {
+        for (number, hash) in self.landed_at.into_iter().chain([snapshot_block]) {
             // A block above the head left with a reorg; the RPC would not find it.
             if number <= snapshot.l1_block_number && self.l1.canonical_hash(number).await? == hash {
                 landed_at = Some((number, hash));
@@ -280,11 +289,8 @@ impl Runner {
         }
         self.landed_at = landed_at;
         let Some((number, _)) = landed_at else {
-            if here {
-                // The snapshot that shows the landing is itself no longer canonical.
-                return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
-            }
-            return Ok(None);
+            // The snapshot that shows the landing is itself no longer canonical.
+            return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
         };
         if snapshot.l1_block_number.saturating_add(1) <
             number.saturating_add(self.config.confirmations)

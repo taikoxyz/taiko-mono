@@ -1011,10 +1011,11 @@ async fn starting_witness_is_read_at_the_reference_hash() {
     assert_eq!(l1.requests.lock().unwrap().len(), 1);
 }
 
-/// A landing passed by a later one keeps its record; a covered height and a forged proof do not
-/// count.
+/// A landing passed by a later one still counts through the parent links, read at the snapshot's
+/// hash; a covered height and a forged proof do not. The checkpoint and heights at or below the
+/// start need no proof.
 #[tokio::test]
-async fn landed_reads_the_retained_record_at_the_snapshot_hash() {
+async fn landed_walks_the_parent_links_at_the_snapshot_hash() {
     let mut f = crate::test_utils::consensus_mpt::Fixture::new(0, 7);
     f.advance_import_frontier(6, 0, 0);
     f.advance_import_frontier(7, 6, 0);
@@ -1028,8 +1029,11 @@ async fn landed_reads_the_retained_record_at_the_snapshot_hash() {
     let pin = snapshot.l1_block_hash;
     let forge = Arc::new(Mutex::new(false));
     let forged = forge.clone();
+    let proofs = Arc::new(Mutex::new(0));
+    let counted = proofs.clone();
     let l1 = rpc(move |request| {
         assert_eq!(request["method"], "eth_getProof");
+        *counted.lock().unwrap() += 1;
         assert_eq!(request["params"][2], json!({"blockHash": pin, "requireCanonical": true}));
         let (_, witness) = states.iter().find(|(slots, _)| slots == &request["params"][1]).unwrap();
         let mut witness = witness.clone();
@@ -1040,11 +1044,17 @@ async fn landed_reads_the_retained_record_at_the_snapshot_hash() {
     })
     .await;
     let source = RpcLandingSource::new(l1.provider.clone(), l1.provider.clone(), f.params.clone());
-    for (height, landed) in [(0, false), (5, false), (6, true), (7, true)] {
-        assert_eq!(source.landed(&snapshot, height).await.unwrap(), landed, "{height}");
+    for (height, landed, reads) in [(0, false, 0), (5, false, 2), (6, true, 1), (7, true, 0)] {
+        *proofs.lock().unwrap() = 0;
+        assert_eq!(
+            crate::l1::landed(&source, &snapshot, height).await.unwrap(),
+            landed,
+            "{height}"
+        );
+        assert_eq!(*proofs.lock().unwrap(), reads, "{height}");
     }
     *forge.lock().unwrap() = true;
-    assert!(matches!(source.landed(&snapshot, 6).await, Err(LanderError::Safety(_))));
+    assert!(matches!(crate::l1::landed(&source, &snapshot, 6).await, Err(LanderError::Safety(_))));
 }
 
 #[tokio::test]

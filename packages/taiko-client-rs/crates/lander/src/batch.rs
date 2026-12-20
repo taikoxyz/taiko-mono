@@ -1609,8 +1609,12 @@ mod tests {
             self.fixture().snapshot().await
         }
 
-        async fn landed(&self, snapshot: &LandingSnapshot, height: u64) -> Result<bool> {
-            self.fixture().landed(snapshot, height).await
+        async fn landing_witness(
+            &self,
+            snapshot: &LandingSnapshot,
+            height: u64,
+        ) -> Result<abci::AccountWitness> {
+            self.fixture().landing_witness(snapshot, height).await
         }
 
         async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext> {
@@ -1705,27 +1709,24 @@ mod tests {
         }
     }
 
-    /// When another lander's landing reaches `--land-to` 6, relative to the run.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum OtherLanding {
-        /// It ends at 6 before the run starts.
-        Before,
-        /// It lands 7 from 0, skipping 6, before the run starts.
-        SkipsBefore,
-        /// It ends at 6 while the run waits for the decided tip.
-        WhileWaiting,
-        /// It ends at 6 while the run proves.
-        WhileProving,
-        /// It ends at 6 while the run proves, and the prover then cancels.
-        ThenCancelled,
-        /// It ends at 6, and a next one lands 7, while the run proves.
-        ThenPast,
-        /// It lands 7 from 0, skipping 6, while the run proves.
-        SkipsWhileProving,
+    /// Landings `(height, parent, recovery nonce)` in order. An entry below the checkpoint with a
+    /// new nonce is a rollback to it, which leaves the voided records in place.
+    type Landings = &'static [(u64, u64, u64)];
+
+    fn landed_fixture(tip: u64, landings: Landings) -> Fixture {
+        let mut fixture = Fixture::new(0, tip);
+        for &(height, parent, nonce) in landings {
+            fixture.advance_import_frontier(height, parent, nonce);
+        }
+        fixture
     }
 
-    /// Lands as another lander while the run proves; the run itself never needs to send.
-    struct Competitor(Arc<TrackingSource>, OtherLanding);
+    /// Another lander, whose landings appear while the run proves; the run itself never sends.
+    struct Competitor {
+        source: Arc<TrackingSource>,
+        proving: Landings,
+        cancel: bool,
+    }
 
     #[async_trait]
     impl crate::proof::ProofProvider for Competitor {
@@ -1734,20 +1735,9 @@ mod tests {
             request: &ProofRequest,
         ) -> std::result::Result<Bytes, crate::proof::ProofError> {
             assert_eq!(request.batch.input.lastHeight.to::<u64>(), 6);
-            let mut next = Fixture::new(0, 7);
-            match self.1 {
-                OtherLanding::WhileProving | OtherLanding::ThenCancelled => {
-                    next.advance_import_frontier(6, 0, 0)
-                }
-                OtherLanding::ThenPast => {
-                    next.advance_import_frontier(6, 0, 0);
-                    next.advance_import_frontier(7, 6, 0);
-                }
-                OtherLanding::SkipsWhileProving => next.advance_import_frontier(7, 0, 0),
-                other => panic!("{other:?} never proves"),
-            }
-            *self.0.fixture.write().unwrap() = Arc::new(next);
-            if self.1 == OtherLanding::ThenCancelled {
+            assert!(!self.proving.is_empty(), "this run never proves");
+            *self.source.fixture.write().unwrap() = Arc::new(landed_fixture(7, self.proving));
+            if self.cancel {
                 return Err(crate::proof::ProofError::Cancelled("task cancelled".into()));
             }
             Ok(Bytes::from_static(&[0]))
@@ -1764,30 +1754,35 @@ mod tests {
         }
     }
 
-    /// `--land-to` ends with success once any landing ended there, whenever it landed and even
-    /// after a next one passed it, and fails once the checkpoint passes it without one.
+    /// `--land-to 6` exits 0 once a landing ended at 6 on the settled history, whenever it landed
+    /// and even after a next one passed it. It fails once the checkpoint passes 6 without one,
+    /// a record that a rollback stranded or voided included.
     #[tokio::test]
     async fn land_to_settles_any_landing_that_ended_there() {
         use crate::runner::{Runner, RunnerConfig, StepOutcome};
         use std::time::Duration;
-        for other in [
-            OtherLanding::Before,
-            OtherLanding::SkipsBefore,
-            OtherLanding::WhileWaiting,
-            OtherLanding::WhileProving,
-            OtherLanding::ThenCancelled,
-            OtherLanding::ThenPast,
-            OtherLanding::SkipsWhileProving,
+        const NONE: Landings = &[];
+        const SIX: Landings = &[(6, 0, 0)];
+        const SKIP: Landings = &[(7, 0, 0)];
+        const PAST: Landings = &[(6, 0, 0), (7, 6, 0)];
+        const VIA_3: Landings = &[(3, 0, 0), (6, 3, 0)];
+        const ROLLBACK: Landings = &[(3, 0, 0), (6, 3, 0), (3, 0, 1), (7, 3, 1)];
+        // Tip, confirmations, landings before the run, after its first (waiting) step and while
+        // it proves, whether the prover cancels, and whether the run exits 0.
+        for (tip, confirmations, before, waiting, proving, cancel, ok) in [
+            (7, 1, SIX, NONE, NONE, false, true),
+            (7, 1, SKIP, NONE, NONE, false, false),
+            (7, 1, ROLLBACK, NONE, NONE, false, false),
+            (5, 1, NONE, SIX, NONE, false, true),
+            (7, 3, VIA_3, ROLLBACK, NONE, false, false),
+            (7, 1, NONE, NONE, SIX, false, true),
+            (7, 1, NONE, NONE, SIX, true, true),
+            (7, 1, NONE, NONE, PAST, false, true),
+            (7, 1, NONE, NONE, SKIP, false, false),
         ] {
-            let mut start =
-                Fixture::new(0, if other == OtherLanding::WhileWaiting { 5 } else { 7 });
-            match other {
-                OtherLanding::Before => start.advance_import_frontier(6, 0, 0),
-                OtherLanding::SkipsBefore => start.advance_import_frontier(7, 0, 0),
-                _ => {}
-            }
-            let source = TrackingSource::new(start);
-            let competitor = Arc::new(Competitor(source.clone(), other));
+            let case = format!("{before:?} {waiting:?} {proving:?} cancel={cancel}");
+            let source = TrackingSource::new(landed_fixture(tip, before));
+            let competitor = Arc::new(Competitor { source: source.clone(), proving, cancel });
             let mut runner = Runner::new(
                 Arc::new(source.builder(6).with_land_to(Some(6))),
                 source.clone(),
@@ -1798,24 +1793,19 @@ mod tests {
                     poll_interval: Duration::from_millis(10),
                     proof_timeout: Duration::from_secs(10),
                     retry_max_delay: Duration::from_secs(1),
-                    confirmations: 1,
+                    confirmations,
                 },
             )
             .unwrap();
-            if other == OtherLanding::WhileWaiting {
-                assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-                let mut next = Fixture::new(0, 6);
-                next.advance_import_frontier(6, 0, 0);
-                *source.fixture.write().unwrap() = Arc::new(next);
+            if !waiting.is_empty() {
+                assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting, "{case}");
+                *source.fixture.write().unwrap() = Arc::new(landed_fixture(7, waiting));
             }
             let result = tokio::time::timeout(Duration::from_secs(30), runner.run()).await.unwrap();
-            if matches!(other, OtherLanding::SkipsBefore | OtherLanding::SkipsWhileProving) {
-                assert!(
-                    matches!(result, Err(LanderError::Configuration(_))),
-                    "{other:?}: {result:?}"
-                );
+            if ok {
+                result.unwrap_or_else(|error| panic!("{case}: {error}"));
             } else {
-                result.unwrap_or_else(|error| panic!("{other:?}: {error}"));
+                assert!(matches!(result, Err(LanderError::Configuration(_))), "{case}: {result:?}");
             }
         }
     }

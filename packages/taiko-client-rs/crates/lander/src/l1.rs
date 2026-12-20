@@ -142,11 +142,12 @@ pub trait LandingSource: Send + Sync {
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment>;
     /// The canonical L1 hash at a requested number, including receipt blocks.
     async fn canonical_hash(&self, number: u64) -> Result<B256>;
-    /// Whether the snapshot's block retains a landing that ended at `height` in its generation
-    /// ([`landing_recorded`]). The default sees only the snapshot's own checkpoint.
-    async fn landed(&self, snapshot: &LandingSnapshot, height: u64) -> Result<bool> {
-        Ok(snapshot.checkpoint_height == height)
-    }
+    /// The Inbox proof of `height`'s slot 257 record under the snapshot's block ([`landed`]).
+    async fn landing_witness(
+        &self,
+        snapshot: &LandingSnapshot,
+        height: u64,
+    ) -> Result<AccountWitness>;
     /// Reject a reference that is no longer canonical, past, or retained.
     async fn validate_reference(
         &self,
@@ -504,17 +505,19 @@ impl LandingSource for RpcLandingSource {
         self.anchors.canonical_hash(number).await.map_err(anchor_error)
     }
 
-    async fn landed(&self, snapshot: &LandingSnapshot, height: u64) -> Result<bool> {
-        let witness = self
-            .anchors
+    async fn landing_witness(
+        &self,
+        snapshot: &LandingSnapshot,
+        height: u64,
+    ) -> Result<AccountWitness> {
+        self.anchors
             .account_witness_hash_canonical(
                 self.params.inbox,
                 &inbox::landing_record_slots(height),
                 snapshot.l1_block_hash,
             )
             .await
-            .map_err(anchor_error)?;
-        landing_recorded(snapshot, &witness, height)
+            .map_err(anchor_error)
     }
 
     async fn validate_reference(
@@ -619,28 +622,37 @@ pub fn snapshot_landing_slots(start: u64, height: u64) -> Vec<B256> {
     slots
 }
 
-/// Whether `witness`, an Inbox proof under the snapshot's block, holds a slot 257 record of a
-/// landing that ended at `height` in the snapshot's generation. A later landing keeps the record;
-/// the start write is not a landing. A proof that does not verify is `Safety`.
-pub(crate) fn landing_recorded(
+/// Whether a landing ended at `height` on the snapshot's settled history: the checkpoint or an
+/// ancestor through slot 257 parent links, as export requires (DATA-5.3-4). A rollback can strand
+/// an old record off that chain, so a record alone does not count. Reads one proof per link above
+/// `height`, none while the checkpoint is at or below it.
+pub(crate) async fn landed<L: LandingSource + ?Sized>(
+    l1: &L,
     snapshot: &LandingSnapshot,
-    witness: &AccountWitness,
     height: u64,
 ) -> Result<bool> {
-    let slots = inbox::landing_record_slots(height);
-    if witness.address != snapshot.inbox {
-        return Err(LanderError::Safety("landing record proof names another Inbox".into()));
+    let start = snapshot.start_height();
+    if height <= start {
+        return Ok(false);
     }
-    let storage = verify_account_witness(snapshot.l1_header.state_root(), witness, &slots)
-        .map_err(|e| LanderError::Safety(format!("Inbox landing record proof: {e}")))?;
-    let start = snapshot.genesis.genesis_height;
-    Ok(height > start &&
-        inbox::LandingRecord::decode(
-            slots.map(|slot| storage.get(slot).expect("verified landing slot")),
-        )
-        .is_some_and(|record| {
-            record.valid_at(height, start) && record.generation == snapshot.generation
-        }))
+    let mut at = snapshot.checkpoint_height;
+    while at > height {
+        let slots = inbox::landing_record_slots(at);
+        let witness = l1.landing_witness(snapshot, at).await?;
+        if witness.address != snapshot.inbox {
+            return Err(LanderError::Safety("landing record proof names another Inbox".into()));
+        }
+        let storage = verify_account_witness(snapshot.l1_header.state_root(), &witness, &slots)
+            .map_err(|e| LanderError::Safety(format!("Inbox landing record proof: {e}")))?;
+        // `valid_at` puts the parent in [start, at), so the walk ends.
+        at = inbox::LandingRecord::decode(slots.map(|slot| storage.get(slot).expect("verified")))
+            .filter(|record| record.valid_at(at, start) && record.generation == snapshot.generation)
+            .ok_or_else(|| {
+                LanderError::Safety(format!("settled landing {at} has no valid record"))
+            })?
+            .parent_height;
+    }
+    Ok(at == height)
 }
 
 /// Decode all snapshot fields from an address-bound proof under the exact raw canonical header.
