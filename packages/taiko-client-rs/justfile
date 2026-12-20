@@ -43,8 +43,8 @@ udeps:
 test *ARGS:
   ./tests/entrypoint.sh "$@"
 
-# Every docker scenario, including the slow ones `test` skips. CI runs it on main,
-# nightly and on manual dispatch; `verify` runs it locally. Extra args go to nextest.
+# Every docker scenario, including the slow ones `test` skips. CI runs it on main
+# and on manual dispatch; `verify` runs it locally. Extra args go to nextest.
 test-full *ARGS:
   ./tests/entrypoint.sh --full "$@"
 

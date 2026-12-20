@@ -27,9 +27,9 @@ cd "$DIR/.."
 
 # Internal selectors used by the fixed `just test-smoke` and `just test-full` recipes. Shift only
 # this leading flag so all remaining arguments retain their nextest meaning. By default one slow
-# scenario is left to the full run (main, nightly, `just verify`). The L1 finality stall needs
-# about 1,150 L2 blocks to age past the 1152 s anchor floor; unit tests cover its halt-and-resume
-# rule.
+# scenario is left to the full run (main, manual dispatch, `just verify`). The L1 finality stall
+# needs about 1,150 L2 blocks to age past the 1152 s anchor floor; unit tests cover its
+# halt-and-resume rule.
 filter='kind(test) & !test(=stale_l1_finality_pauses_and_resumes_l2)'
 if [[ "${1:-}" == "--smoke" ]]; then
     shift

@@ -29,8 +29,6 @@ on:
       - ".github/actions/setup-taiko-client-rs/**"
       - "!**/*.md"
   # The full docker suite, including the slow scenarios pull requests skip.
-  schedule:
-    - cron: "30 19 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -288,7 +286,7 @@ jobs:
         run: just checkpoint-import-resources
 
   # The fixtures and bindings build from packages/protocol, which the paths above leave out, so a
-  # contract change that skips regenerating them fails the next client run or the nightly one.
+  # contract change that skips regenerating them fails the next client run.
   artifacts:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
     name: Lander Artifacts
