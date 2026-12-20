@@ -153,9 +153,9 @@ on replay. The signer's side is in
    `python3 script/etna_validator.py stop-on-precommit` (`--timeout S`, 600 s by default). The
    stop needs the log observer on the running Comet (`log_format = "json"`, below), goleveldb
    stores and a last signature with a replay binding. Without them the command prints
-   `{"stopped": false, "refused": "<reason>"}`, arms nothing, keeps the pair running and exits 1;
-   fix the cause and run it again. Armed, the signer closes after its next bound precommit, the
-   supervisor stops Comet and then the signer and stays alive
+   `etna supervisor: stop-on-precommit refused: <reason>` on stderr, arms nothing, keeps the pair
+   running and exits 1; fix the cause and run it again. Armed, the signer closes after its next
+   bound precommit, the supervisor stops Comet and then the signer and stays alive
    (`etna_supervisor_stopped_for_upgrade`), and the command prints the outcome, for example
    `{"stopped": true, "height": 1205, "round": 3}`, and exits 0. On its timeout it exits 1 and the
    stop stays armed until the supervisor restarts.
@@ -790,8 +790,9 @@ committing those values to the Inbox.
 - **Every node** reads L1 headers and the `finalized` block from its own L1 node to check that
   anchored L1 headers are canonical and final, and obtains the fallback key lists the anchors
   prove (below).
-- **Validators** also build proposals, so their L1 node must serve `eth_getProof` (EIP-1186) of
-  the Inbox at its own `finalized` block, which a proposal proves when its anchor moves.
+- **Every node's** L1 node must serve `eth_getProof` (EIP-1186) of the Inbox at its own
+  `finalized` block: the checkpoint trust check proves the latest checkpoint and its landing
+  record there, and a validator's proposal proves the Inbox when its anchor moves.
 - **Fallback key lists.** Every node, the lander, `abci-genesis`, `abci-recover prepare` and
   checkpoint import obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
