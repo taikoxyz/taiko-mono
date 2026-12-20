@@ -1,0 +1,112 @@
+name: "Lander artifacts"
+permissions:
+  contents: read
+
+# The client's Etna fixtures and bindings are generated from this checkout's packages/protocol, so
+# a contract change must regenerate them too. Kept apart from the client CI so that such a change
+# does not run the Docker suite. The protocol paths are protocol.yml's own.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+      - ".github/actions/install-pnpm-dependencies/**"
+      - ".github/workflows/taiko-client-rs--artifacts.yml"
+      - "packages/protocol/**"
+      - "!packages/protocol/contract_layout_*"
+      - "!packages/protocol/audit/**"
+      - "!packages/protocol/docs/**"
+      - "!packages/protocol/simulation/**"
+      - "!packages/protocol/deployments/**"
+      - "!packages/protocol/script/layer2/hekla/**"
+      - "!packages/protocol/script/layer2/mainnet/**"
+      - "!packages/protocol/script/layer1/hekla/**"
+      - "!packages/protocol/script/layer1/mainnet/**"
+      - "!packages/protocol/script/layer1/preconf/**"
+      - "!packages/protocol/script/layer1/provers/**"
+      - "!packages/protocol/script/layer1/team/**"
+      - "packages/taiko-client-rs/Cargo.toml"
+      - "packages/taiko-client-rs/justfile"
+      - "packages/taiko-client-rs/script/gen_lander_artifacts.sh"
+      - "packages/taiko-client-rs/script/gen_bindings.sh"
+      - "packages/taiko-client-rs/script/check_lander_artifacts.sh"
+      - "packages/taiko-client-rs/crates/bindings/**"
+      - "packages/taiko-client-rs/crates/lander/tests/fixtures/contracts/**"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+      - ".github/actions/install-pnpm-dependencies/**"
+      - ".github/workflows/taiko-client-rs--artifacts.yml"
+      - "packages/protocol/**"
+      - "!packages/protocol/contract_layout_*"
+      - "!packages/protocol/audit/**"
+      - "!packages/protocol/docs/**"
+      - "!packages/protocol/simulation/**"
+      - "!packages/protocol/deployments/**"
+      - "!packages/protocol/script/layer2/hekla/**"
+      - "!packages/protocol/script/layer2/mainnet/**"
+      - "!packages/protocol/script/layer1/hekla/**"
+      - "!packages/protocol/script/layer1/mainnet/**"
+      - "!packages/protocol/script/layer1/preconf/**"
+      - "!packages/protocol/script/layer1/provers/**"
+      - "!packages/protocol/script/layer1/team/**"
+      - "packages/taiko-client-rs/Cargo.toml"
+      - "packages/taiko-client-rs/justfile"
+      - "packages/taiko-client-rs/script/gen_lander_artifacts.sh"
+      - "packages/taiko-client-rs/script/gen_bindings.sh"
+      - "packages/taiko-client-rs/script/check_lander_artifacts.sh"
+      - "packages/taiko-client-rs/crates/bindings/**"
+      - "packages/taiko-client-rs/crates/lander/tests/fixtures/contracts/**"
+
+concurrency:
+  group: taiko-client-rs-artifacts-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lander-artifacts:
+    if: ${{ github.event.pull_request.draft == false  && !startsWith(github.head_ref, 'release-please') && !startsWith(github.head_ref, 'dependabot') }}
+    name: Lander artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # As .github/actions/install-pnpm-dependencies: git-hosted pnpm dependencies over HTTPS.
+      - name: Set up Git to use HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          # A release built from the commit recorded in
+          # crates/lander/tests/fixtures/contracts/manifest.json (`foundryVersion`).
+          version: v1.7.1
+
+      # No version: pnpm/action-setup reads `packageManager` from package.json (#22413).
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Setup just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: 1.5.0
+
+      - name: Regenerate and compare
+        working-directory: packages/taiko-client-rs
+        run: just check-lander-artifacts
