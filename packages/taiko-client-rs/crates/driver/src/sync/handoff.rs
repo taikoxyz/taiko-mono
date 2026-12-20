@@ -147,11 +147,10 @@ async fn verify_proposal_origin(
     else {
         return Ok(None);
     };
-    if canonical.header.number != origin_number ||
-        canonical.header.inner.hash_slow() != canonical.header.hash
-    {
+    // The closing proposal hash below authenticates the timestamp and parent hash read here.
+    if canonical.header.number != origin_number {
         return Err(SyncError::InvalidEtnaHandoff(
-            "canonical local L1 header is internally inconsistent",
+            "local L1 node answered with a header of another height",
         ));
     }
     if canonical.header.hash != origin_hash {
@@ -246,12 +245,10 @@ pub(crate) async fn try_unzen_end(
     if finalized.header.timestamp < fork_timestamp {
         return Ok(None);
     }
+    // L1 headers are never re-encoded: a fork may append fields this client does not know. The
+    // own L1 node is trusted here as for every Inbox read, and etna-handoff compares the result
+    // with the Etna start finalized on L1.
     let finalized_hash = finalized.header.hash;
-    if finalized.header.inner.hash_slow() != finalized_hash {
-        return Err(SyncError::InvalidEtnaHandoff(
-            "local finalized L1 header has an inconsistent hash",
-        ));
-    }
     let core = rpc
         .shasta
         .inbox
@@ -424,8 +421,7 @@ pub(crate) async fn try_unzen_end(
             .map_err(RpcClientError::from)?;
         receipt_valid = observation.is_some_and(|observation| {
             observation.header.hash == receipt.finalized_l1_hash &&
-                observation.header.timestamp >= fork_timestamp &&
-                observation.header.inner.hash_slow() == observation.header.hash
+                observation.header.timestamp >= fork_timestamp
         });
     }
 
