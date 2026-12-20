@@ -174,13 +174,10 @@ the upgraded node can confirm on replay:
    precommit cannot be confirmed, H stays fenced and the validator signs again above H once its
    node has committed H.
 
-The ABCI app supports new networks with Etna start S = 0 and authenticated nonzero starts
-through [the restored Unzen driver handoff](docs/unzen-etna-handoff.md). The standalone lander
-lands batches ending at any height above S, starting from generation 0's generation keys,
-with first-landing switch checks. It retains the raw L2 SignalService and `EtnaStaking`
-implementation proofs at S for the proof backend.
-[Checkpoint import](docs/checkpoint-import.md) supports nonzero starts using a separately obtained
-offline EL dataset and the operator's original EL chainspec.
+The ABCI app, the standalone lander and [checkpoint import](docs/checkpoint-import.md) support
+Etna start S = 0 and an authenticated nonzero start after
+[the Unzen driver handoff](docs/unzen-etna-handoff.md); its
+[First landing](docs/unzen-etna-handoff.md#first-landing) section covers the lander's switch checks.
 
 ## Prerequisites
 
@@ -250,19 +247,12 @@ header at the Etna start S whose hash matches the start hash in S's landing reco
 verifies its authenticated c/R start and generation genesis; see the
 [recovery runbook](docs/governance-recovery.md).
 
-On a network that switched from Unzen (a nonzero Etna start S and a `[switch]` table, see the
-[handoff runbook](docs/unzen-etna-handoff.md)), run alethia-reth with exactly the
-`fork_timestamp` the app uses: the app cannot read the EL's Etna time, so a different value
-shows up as EL errors around the fork, not as a trust check failure. Before every trust grant
-the app checks that `fork_timestamp` equals the switching EtnaInbox's immutable
-`etnaForkTime()`, read by `eth_call` at its finalized L1 block's hash, so `--l1.http` must serve
-hash-pinned `eth_call` (SYNC-9-5a). While the Inbox's latest checkpoint is S, trust also needs
-two `eth_getProof` reads at S's hash from `--l2.http`: the L2 SignalService proxy's and the
-`EtnaStaking` proxy's implementation slots, which must hold the `[switch]` table's
-`signal_service_implementation` and `staking_implementation`. reth's `--rpc.eth-proof-window`
-is 0 by default, so those proofs fail once the head passes S and trust stays closed. Until the
-first landing is final in own L1, keep S's state and set a proof window of at least
-`unsettled_limit` blocks plus a margin, or point `--l2.http` at an archive endpoint.
+On a network that switched from Unzen (a nonzero Etna start S and a `[switch]` table), run
+alethia-reth with exactly the client's `fork_timestamp`, and give the app an `--l1.http` that
+serves `eth_call` pinned to a block hash. Until the first landing is final in own L1,
+`--l2.http` must also serve proofs of S's state. The handoff runbook describes
+[these checks](docs/unzen-etna-handoff.md#required-deployment-inputs) and
+[the proof window they need](docs/unzen-etna-handoff.md#ss-state-until-the-first-landing).
 
 A safety halt (a committed block or the execution engine contradicting the app state) exits the
 process with status 2. Investigate before restarting. An expired anchor or back-pressure can
@@ -274,10 +264,9 @@ the others cannot form a new quorum. Earlier votes can still decide the block. A
 `FinalizeBlock(H)` starts after H is decided and affects only later sets that include the key.
 Query `/status` for the head, generation, the next two signing sets and the current `halt_reason`.
 
-A superseded generation is permanent. A proposal whose anchor shows a higher Inbox `recoveryGeneration` is refused and trust
-is revoked while the process keeps running. A decided block carrying such an anchor, or a startup
-or signer-session trust check finding a different generation, is a safety halt. Restart only
-under the new generation.
+A superseded generation is permanent: the old generation's app refuses and halts as the recovery
+runbook's [Failures](docs/governance-recovery.md#failures) section describes. Restart only under
+the new generation.
 
 `/status` (field `signers`) and the ABCI query `/signers` report where the sets that sign the
 next two heights come from, as `next` and `after`: the source (`candidate` or `fallback`), the
@@ -443,20 +432,16 @@ anchor's hash or the list's `FallbackKeysUpdated` log; see L1 node requirements)
 
 ### `abci-import`
 
-Export a landed Etna checkpoint package, then import it into fresh app, stock Comet and execution
-stores with one `import` command, published together as `ROOT/ready/{app,comet,el}`. Plain
-`abci`, the EL and stock Comet then run those stores. See the
-[checkpoint import runbook](docs/checkpoint-import.md) for the stopped EL source, original genesis,
-validator-state preimage archive and startup. An import grants no signing readiness. A
-validator resumes with its registered or fallback key and the same chain_id's HRS after matching
-its own finalized target. `export` reads the `EtnaStaking` proof at s with `eth_getProof` from an
-archive EL and obtains the fallback key list s's anchor proves from its own L1 (by
-`getFallbackKeys()` at the anchor's hash, or the list's log); `export` and `import` bound each
-own-L1 read at 30 s.
-The EL helper derives the original block-zero hash from the operator's `--el-chain` using
-`etna-el-import chain-identity --chain PATH --chain-id N`. Import pins the install and its receipt
-to that identity, independently of the Inbox's Etna start hash H\* at S.
-The [client rule inventory](docs/etna-conformance.md) and
+`export` collects a landed Etna checkpoint package from an archive node. `import` authenticates it
+against own finalized L1 and installs fresh app, stock Comet and execution stores, published
+together as `ROOT/ready/{app,comet,el}`, which plain `abci`, the EL and stock Comet then run. An
+import grants no signing readiness: a validator resumes with its registered or fallback key and
+the same chain_id's HRS after matching its own finalized target. `export` and `import` bound each
+own-L1 read at 30 s. Import pins the EL install and its receipt to the original block-zero hash
+that `etna-el-import chain-identity` derives from `--el-chain`, independently of the Inbox's Etna
+start hash H\* at S. The [checkpoint import runbook](docs/checkpoint-import.md) covers the package
+and what `export` reads, the stopped EL source, the validator-state preimage archive, signer state
+and startup. The [client rule inventory](docs/etna-conformance.md) and
 [local resource limits](docs/checkpoint-import-resources.md) describe the reproducible checks.
 
 ### `abci-recover`
@@ -464,16 +449,10 @@ The [client rule inventory](docs/etna-conformance.md) and
 Three one-shot commands: `prepare` authenticates a requested generation on own finalized L1 and
 writes a plan file, `install` writes a fresh Comet home and an empty app directory from it, and
 `status` summarizes a plan offline. The operator stops the old services and starts the new ones;
-no command starts, stops or signals a process. Follow the
-[governance recovery runbook](docs/governance-recovery.md) for the exact commands, the signer
-environment of the new generation, the start order and full nodes. Recovery requires usable local
-EL state at c, the block of the retained landing; a node whose EL holds another block there, or
-none, takes the settled one first (runbook, "Take the settled EL state at c"). The new
-generation starts on the fallback keys its generation record names: `prepare` obtains that list by
-its hash from the own L1 at R, bounding each L1 read at 30 s rather than the whole fetch, and
-`status` lists those keys, R's `minTotalStake` and, with `--public-key`, whether this node's key
-is one of them. `abci-recover` imports no snapshots and retains the dummy-proof development
-scope.
+no command starts, stops or signals a process. `abci-recover` imports no snapshots and retains the
+dummy-proof development scope. Follow the [governance recovery runbook](docs/governance-recovery.md)
+for the exact commands, the EL state at c that recovery requires, the generation keys that sign
+first, the signer environment of the new generation, the start order and full nodes.
 
 ### `abci-genesis`
 
@@ -692,33 +671,25 @@ committing those values to the Inbox.
    ```
 
    The signer serves only `<ETNA_PRIV_STATE_DIR>/<ETNA_CHAIN_ID>.json`, one schema-3 signer state
-   per full chain_id (the stock HRS fields plus its store binding and height floor), and refuses
-   with exit 3 a missing or malformed domains log, a chain_id the log does not list, a logged
-   chain_id whose state is missing, a stock FilePV state and an unauthentic or
-   ambiguous HRS (RECOV-8.2-1..3); see [the signer README](tools/etna-signer/README.md#refusal-matrix-and-exit-codes).
+   per full chain_id, and exits 3 when the signing state is lost or uncertain, as the signer's
+   [refusal matrix](tools/etna-signer/README.md#refusal-matrix-and-exit-codes) lists.
 
    The supervisor serves the signer's private channel at `<run>/signer.sock` in its run directory,
    `ETNA_SUPERVISOR_RUN_DIR` (default `<app-store>/supervisor`, created mode 0700 and refused if
-   another UID owns it, it is open to others or it is a symlink), and tells the signer, on every
-   Comet connection, which Comet process it started and the store instance ID in
-   `<comet-home>/data/etna-store-instance`, which it writes fresh for a home without one. The
-   signer binds its key to that ID and, for a key that signed at H, fences H with a durable floor
-   of H + 1 whenever continuity with the last decision is not established: a rebuilt or imported
-   home, a changed ID, and a restarted Comet whose replay of H cannot be confirmed (RECOV-8.2-2;
-   [Store binding and the height floor](tools/etna-signer/README.md#store-binding-and-the-height-floor)).
+   another UID owns it, it is open to others or it is a symlink). Through it the signer binds its
+   key to the Comet home's store instance ID, `<comet-home>/data/etna-store-instance`, and fences
+   its last signed height whenever continuity is not established
+   ([Store binding and the height floor](tools/etna-signer/README.md#store-binding-and-the-height-floor)).
    Never copy that file between homes or restore it with an older database.
 
-   A restarted pair can resume at an undecided height only through a confirmed [same-height
-   replay](tools/etna-signer/README.md#same-height-replay), and only when the supervisor can follow
-   Comet's replay: set `log_format = "json"` in config.toml, keep the consensus module at Info
-   (`log_level = "info"`, the stock default, or for example `consensus:info,*:error`) and use
-   goleveldb stores. The supervisor then gives Comet's stdout a pipe it owns and forwards every
-   line to its own stdout, and before every start runs `etna-signer wal-preflight` and
-   `comet-head` as the Comet UID against the stopped stores and WAL. It checks these settings,
-   with their `CMT_*` and argv overrides, again before every Comet start (START-10-6). A start
-   with another log configuration reports `etna_supervisor_log_observer_disabled` with the failed
-   setting and keeps observer-dependent signing closed: that restart fences the last signed
-   height, and `stop-on-precommit` refuses to arm. A restart of every validator at the same
+   A restarted pair can resume at an undecided height only through a confirmed
+   [same-height replay](tools/etna-signer/README.md#same-height-replay), which needs the
+   supervisor's log observer: set `log_format = "json"` in config.toml, keep the consensus module
+   at Info (`log_level = "info"`, the stock default, or for example `consensus:info,*:error`) and
+   use goleveldb stores. The supervisor checks these settings, with their `CMT_*` and argv
+   overrides, before every Comet start. A start with another configuration reports
+   `etna_supervisor_log_observer_disabled`, naming the failed setting: that restart fences the last
+   signed height, and `stop-on-precommit` refuses to arm. A restart of every validator at the same
    undecided height then stalls that height until governance recovery.
 
    The host supervisor requires Bash and Python 3.11+ (`tomllib`); the production image
@@ -853,6 +824,24 @@ committing those values to the Inbox.
 - `abci-genesis` reads the initialization block and the generation key list there; a node
   without that block's state gives the list from its `FallbackKeysUpdated` log instead.
 
+### L1 beacon node requirements
+
+The Unzen driver, behind `driver`, `whitelist-preconfirmation-driver` and `etna-handoff`, reads
+each proposal's blobs from the L1 beacon node set by `--l1.beacon`, through
+`GET /eth/v1/beacon/blobs/{block_id}?versioned_hashes=...`, and checks every blob against its
+versioned hash. On Prysm, use v7.1.8 or later: v6.1.0 to v7.1.7 drop the connection when a
+requested blob appears twice in its block
+([OffchainLabs/prysm#17199](https://github.com/OffchainLabs/prysm/pull/17199)), and the driver
+then needs the blob server set by `--blob.server`.
+
+Since Fulu (PeerDAS), a beacon node keeps only the data columns it custodies, so only a
+**supernode** (custodies every column) or a **semi-supernode** (custodies half of them, enough to
+reconstruct every blob) can serve full blobs. Point `--l1.beacon` at such a node, or set
+`--blob.server` to another blob source: when the beacon node cannot return a blob, the driver asks
+the blob server, and without one derivation stalls until the blob is available. Beacon nodes also
+prune blobs after 4096 epochs (about 18 days), so syncing older proposals needs `--blob.server` as
+well.
+
 ### Restarts
 
 - Stop CometBFT first while `taiko-client abci` can still answer in-flight requests, then stop
@@ -863,13 +852,9 @@ committing those values to the Inbox.
   the pair; allow the supervisor to send SIGKILL when its graceful stop expires. Preserve the
   CometBFT home, validator signing state and ABCI store so the normal handshake can recover.
   This is a CometBFT process-lifecycle limitation, not a request to edit or discard chain state.
-- The normal handshake cannot resume one case (spec CONS-3.1-9): a crash inside a generation's
-  first block, between CometBFT saving that block and saving its state, when the generation's
-  `initial_height` is above 1 (a recovery generation with c above 0, or a nonzero Etna start).
-  Stock CometBFT v0.40.1 then stops at its handshake whatever the app reports. The offline
-  `etna-comet-import repair-first-block` installs the certified block on the stopped home,
-  preserving the original stores and fencing the signer with a fresh store instance ID; see
-  [First-block repair](docs/first-block-repair.md).
+- The normal handshake cannot resume one case: a crash inside the first block of a generation
+  whose `initial_height` is above 1. Repair it offline with `etna-comet-import repair-first-block`,
+  as [First-block repair](docs/first-block-repair.md) describes.
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,

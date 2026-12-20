@@ -40,9 +40,9 @@ time and its state root against the L1 SignalService checkpoint at S, and that S
 block (SYNC-9-5a). A proof the EL cannot serve yet keeps signing closed; another implementation
 halts the app. Before every trust grant, whatever the latest checkpoint, it also reads the switching
 EtnaInbox's immutable `etnaForkTime()` by `eth_call` at the hash of the own finalized L1 block
-that proved the checkpoint. Signing stays closed if that value is unavailable, and a mismatch with
-`fork_timestamp` halts the app. A nonzero S without a `[switch]` table also keeps signing closed,
-at every checkpoint. Formal network parameters must be compiled into their chain configuration.
+that proved the checkpoint, so `--l1.http` must serve `eth_call` pinned to a block hash. Signing
+stays closed if that value is unavailable, and a mismatch with `fork_timestamp` halts the app. A
+nonzero S without a `[switch]` table also keeps signing closed, at every checkpoint. Formal network parameters must be compiled into their chain configuration.
 
 ### The EL's Etna time
 

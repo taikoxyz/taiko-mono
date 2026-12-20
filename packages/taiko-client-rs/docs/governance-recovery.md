@@ -392,11 +392,13 @@ local FilePV in the new home, which never signs.
 
 ## Failures
 
-Once an anchor shows a newer generation, the old generation can only stop: its app rejects and
-revokes trust, and a decided block or startup check that finds another generation is a terminal
-safety halt with generic fatal evidence in the old app directory (RECOV-8-14..16). Safety halts
-need investigation; preserve the fatal evidence, supervisor latches and signer-unsafe records,
-every HRS, the domains log with any `<chain_id>.signer-unsafe` marker beside it, and the WAL.
+Once an anchor shows a newer generation (a higher Inbox `recoveryGeneration`), the old generation
+can only stop. Its app refuses a proposal carrying that anchor and revokes trust while the process
+keeps running. A decided block carrying it, or a startup or signer-session trust check that finds
+another generation, is a terminal safety halt with generic fatal evidence in the old app directory
+(RECOV-8-14..16). Safety halts need investigation; preserve the fatal evidence, supervisor latches
+and signer-unsafe records, every HRS, the domains log with any `<chain_id>.signer-unsafe` marker
+beside it, and the WAL.
 Run the new generation from fresh stores as above, never by clearing the old ones.
 
 Read trust from the app's `/status` ABCI query, not from `abci-recover status` or Comet's sync
