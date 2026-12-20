@@ -42,15 +42,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 02f4695b2034d38472978583645663b766902674
-
-      # From 02f4695b2 both cargo stages fetch the same git dependencies, and concurrent clones into
-      # the shared cache mounts fail with "revision not found". Each stage gets its own copy.
-      - name: Separate the cargo cache mounts
-        run: |
-          sed -i -E 's#--mount=type=cache,target=/usr/local/cargo/(registry|git)#&,sharing=private#' \
-            packages/taiko-client-rs/Dockerfile
-          test "$(grep -c 'sharing=private' packages/taiko-client-rs/Dockerfile)" = 4
+          ref: c8f089b1d0061e1147b8c99930d9443dc18d50ed
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
@@ -83,9 +75,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-02f4695
+            type=raw,value=sha-c8f089b
           labels: |
-            org.opencontainers.image.revision=02f4695b2034d38472978583645663b766902674
+            org.opencontainers.image.revision=c8f089b1d0061e1147b8c99930d9443dc18d50ed
 
       - name: Build and push by digest
         id: build
@@ -154,9 +146,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-02f4695
+            type=raw,value=sha-c8f089b
           labels: |
-            org.opencontainers.image.revision=02f4695b2034d38472978583645663b766902674
+            org.opencontainers.image.revision=c8f089b1d0061e1147b8c99930d9443dc18d50ed
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
