@@ -599,15 +599,9 @@ async fn proof_deadline_retries_and_backend_rejection_stops_without_landing() {
     assert_eq!(fixture.lands(), 0);
 }
 
-/// The batch's own end, landed by another lander, is kept for confirmation, not rebuilt.
 #[tokio::test]
 async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obsolete_one() {
-    for (change, expected, lands) in [
-        (Some(6), StepOutcome::Settled, 1),
-        (Some(1), StepOutcome::Settled, 1),
-        (Some(12), StepOutcome::Waiting, 0),
-        (None, StepOutcome::Rebuild, 0),
-    ] {
+    for (change, landed) in [(Some(6), true), (Some(1), true), (Some(12), false), (None, false)] {
         let fixture = Fixture::new();
         fixture.set(|c| {
             c.on_prove = Some(Box::new(move |c: &mut Control| match change {
@@ -616,8 +610,9 @@ async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obso
             }));
         });
         let mut runner = fixture.runner();
+        let expected = if landed { StepOutcome::Settled } else { StepOutcome::Rebuild };
         assert_eq!(runner.step().await.unwrap(), expected, "{change:?}");
-        assert_eq!(fixture.lands(), lands, "{change:?}");
+        assert_eq!(fixture.lands(), usize::from(landed), "{change:?}");
     }
 }
 
@@ -682,7 +677,7 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
         });
         let result = fixture.runner().step().await;
         if competition {
-            assert_eq!(result.unwrap(), StepOutcome::Waiting);
+            assert_eq!(result.unwrap(), StepOutcome::Rebuild);
         } else {
             assert!(matches!(result, Err(LanderError::Reverted(_))));
         }

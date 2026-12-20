@@ -1011,6 +1011,42 @@ async fn starting_witness_is_read_at_the_reference_hash() {
     assert_eq!(l1.requests.lock().unwrap().len(), 1);
 }
 
+/// A landing passed by a later one keeps its record; a covered height and a forged proof do not
+/// count.
+#[tokio::test]
+async fn landed_reads_the_retained_record_at_the_snapshot_hash() {
+    let mut f = crate::test_utils::consensus_mpt::Fixture::new(0, 7);
+    f.advance_import_frontier(6, 0, 0);
+    f.advance_import_frontier(7, 6, 0);
+    let snapshot = f.snapshot.clone();
+    let states = (0..=7)
+        .map(|height| {
+            let slots = abci::l1::layout::inbox::landing_record_slots(height);
+            (json!(slots), f.import_witness(f.params.inbox, &slots, snapshot.l1_block_number))
+        })
+        .collect::<Vec<_>>();
+    let pin = snapshot.l1_block_hash;
+    let forge = Arc::new(Mutex::new(false));
+    let forged = forge.clone();
+    let l1 = rpc(move |request| {
+        assert_eq!(request["method"], "eth_getProof");
+        assert_eq!(request["params"][2], json!({"blockHash": pin, "requireCanonical": true}));
+        let (_, witness) = states.iter().find(|(slots, _)| slots == &request["params"][1]).unwrap();
+        let mut witness = witness.clone();
+        if *forged.lock().unwrap() {
+            witness.storage[1].value ^= U256::from(1);
+        }
+        proof_json(&witness)
+    })
+    .await;
+    let source = RpcLandingSource::new(l1.provider.clone(), l1.provider.clone(), f.params.clone());
+    for (height, landed) in [(0, false), (5, false), (6, true), (7, true)] {
+        assert_eq!(source.landed(&snapshot, height).await.unwrap(), landed, "{height}");
+    }
+    *forge.lock().unwrap() = true;
+    assert!(matches!(source.landed(&snapshot, 6).await, Err(LanderError::Safety(_))));
+}
+
 #[tokio::test]
 async fn recovery_finality_waits_for_proven_generation_and_rejects_tampering() {
     for (requested, tamper) in [(1, false), (2, false), (3, false), (2, true)] {

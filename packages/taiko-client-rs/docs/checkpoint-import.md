@@ -76,13 +76,12 @@ Stock CometBFT cannot be told to stop at a height, and a landing can end at any 
    taiko-client lander … --land-to 600
    ```
 
-   The run submits one batch from the latest checkpoint to s, waits until s is decided, and exits 0 once a landing ending at s is confirmed. That landing may be another lander's: it commits the same checkpoint, so the snapshot stays valid. The run exits nonzero without landing in these cases:
+   The run submits one batch from the latest checkpoint to s, waits until s is decided, and exits 0 once a landing ending at s is confirmed. That landing may be another lander's or one sent before the stop, and a later landing may have passed it since: export needs only s's landing record, which stays. The run exits nonzero without landing in these cases:
 
-   - the latest checkpoint is already at or above s, for example because a landing sent before the stop ended there or past it;
-   - s lies more than the batch cap above the latest checkpoint (the lower of `--max-blocks` and the Inbox's `maxBatchBlocks`);
-   - another lander's landing passes s first.
+   - the checkpoint is at or above s and no landing ended at s, for example because a landing sent before the stop, or another lander's, covered s without ending there;
+   - s lies more than the batch cap above the latest checkpoint (the lower of `--max-blocks` and the Inbox's `maxBatchBlocks`).
 
-   In any of these cases, take a new snapshot from step 2, with the regular lander still stopped.
+   In either case, take a new snapshot from step 2, with the regular lander still stopped.
 
 6. Restart your regular lander.
 7. Once your own L1 has finalized the landing, export s = 600 with `--comet-state-dir /srv/etna/stock-state`.

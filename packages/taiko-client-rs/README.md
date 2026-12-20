@@ -321,12 +321,13 @@ request bytes (its block and commit protobufs plus 48 KiB of staking reads and l
 the budget, and refuses, before proving, a larger request.
 
 `--land-to HEIGHT` runs the lander once: it lands exactly one batch from the latest checkpoint p
-to HEIGHT, with the same selection and leaves as any batch, and exits 0 once a landing ending at
-HEIGHT is confirmed, whoever sent it. It waits while the decided tip is below HEIGHT and ignores
-`--min-blocks` and `--max-batch-wait`. It exits nonzero when p is already at or above HEIGHT, when
-HEIGHT − p exceeds the batch cap, when the blocks do not fit one batch, when another landing
-passes HEIGHT first, or on a signal. It has no environment variable. A checkpoint import
-producer uses it to land the height after its stock snapshot
+to HEIGHT, with the same selection and leaves as any batch. It exits 0 once the Inbox holds a
+confirmed landing record at HEIGHT in the current generation, whoever sent that landing and
+whenever, before the run included; a later landing keeps the record. It waits while the decided
+tip is below HEIGHT and ignores `--min-blocks` and `--max-batch-wait`. It exits nonzero when the
+checkpoint is at or above HEIGHT with no landing ending there, when HEIGHT − p exceeds the batch
+cap, when the blocks do not fit one batch, or on a signal. It has no environment variable. A
+checkpoint import producer uses it to land the height after its stock snapshot
 ([procedure](docs/checkpoint-import.md#stock-snapshot-for-the-producer-check)).
 
 On every network the lander reads `eth_getProof` of the `EtnaStaking` proxy from `--l2.http`,

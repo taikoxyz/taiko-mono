@@ -85,15 +85,12 @@ impl CheckpointId {
     }
 }
 
-/// A prepared batch and, once obtained, its proof and where it landed.
+/// A prepared batch and, once obtained, its proof.
 struct Job {
     /// The batch.
     request: ProofRequest,
     /// Its proof, once the provider returned it.
     proof: Option<Bytes>,
-    /// The L1 block (number, hash) holding its landing: the receipt's, or the first snapshot
-    /// block whose checkpoint is its end.
-    landed_at: Option<(u64, B256)>,
 }
 
 /// Requests the prover cancelled from one checkpoint; resubmitting one hits the same task.
@@ -119,6 +116,9 @@ pub struct Runner {
     proofs: Arc<dyn ProofProvider>,
     /// The batch being proved, landed or confirmed, kept across temporary failures.
     job: Option<Job>,
+    /// The L1 block (number, hash) holding the landing being confirmed ([`Self::confirm`]): the
+    /// receipt's, or the first snapshot block that shows it.
+    landed_at: Option<(u64, B256)>,
     /// Cancelled requests at the latest such checkpoint; rebuilt at most every
     /// [`CANCELLED_HOLD_BLOCKS`] and submitted only with a new statement.
     cancelled: Option<Cancelled>,
@@ -146,6 +146,7 @@ impl Runner {
             sender,
             proofs,
             job: None,
+            landed_at: None,
             cancelled: None,
             waiting: None,
             landed: None,
@@ -153,8 +154,8 @@ impl Runner {
         })
     }
 
-    /// Run until dropped or a fatal error; with [`BatchSource::land_to`], until that landing
-    /// settles.
+    /// Run until dropped or a fatal error; with [`BatchSource::land_to`], until a landing that
+    /// ended there settles.
     pub async fn run(&mut self) -> Result<()> {
         let exact = self.batches.land_to();
         let mut retry_delay = self.config.poll_interval;
@@ -210,10 +211,17 @@ impl Runner {
             l1_height = snapshot.l1_block_number,
             "lander coherent checkpoint"
         );
+        if let Some(outcome) = self.confirm(&snapshot).await? {
+            return Ok(outcome);
+        }
         let mut job = match self.job.take() {
-            Some(job) => match self.resume(&snapshot, job).await? {
-                Ok(job) => job,
-                Err(outcome) => return Ok(outcome),
+            Some(job) => match self.current(&snapshot, &job.request.batch).await {
+                Ok(true) => job,
+                Ok(false) => return Ok(StepOutcome::Rebuild),
+                Err(error) => {
+                    self.job = Some(job);
+                    return Err(error);
+                }
             },
             None => {
                 let checkpoint = CheckpointId::of(&snapshot);
@@ -236,77 +244,60 @@ impl Runner {
                     held.at = l1_block;
                     return Ok(StepOutcome::Waiting);
                 }
-                Job { request, proof: None, landed_at: None }
+                Job { request, proof: None }
             }
         };
         let outcome = self.prove_and_land(&mut job, l1_block).await;
-        if outcome.is_err() || job.landed_at.is_some() {
+        if outcome.is_err() || self.landed_at.is_some() {
             self.job = Some(job);
         }
         outcome
     }
 
-    /// Continue a kept job, or end it: `Err` carries the step's outcome. A batch whose end became
-    /// the checkpoint landed, whoever sent it; a reorged landing is sent again.
-    async fn resume(
-        &mut self,
-        snapshot: &LandingSnapshot,
-        mut job: Job,
-    ) -> Result<std::result::Result<Job, StepOutcome>> {
-        let last = crate::types::protocol_u48(job.request.batch.input.lastHeight)?;
-        let landed_here = ends_at(snapshot, &job.request.batch)?;
+    /// Confirm a landing at `confirmations` depth: the job's, by its receipt or once its end is
+    /// the checkpoint, or with `--land-to` any landing recorded there, whoever sent it and
+    /// whenever. `None` while there is none, so the job goes on; a reorged one is sent again.
+    async fn confirm(&mut self, snapshot: &LandingSnapshot) -> Result<Option<StepOutcome>> {
+        let (end, here) = if let Some(end) = self.batches.land_to() {
+            (end, self.l1.landed(snapshot, end).await?)
+        } else if let Some(job) = &self.job {
+            let batch = &job.request.batch;
+            (crate::types::protocol_u48(batch.input.lastHeight)?, ends_at(snapshot, batch)?)
+        } else {
+            return Ok(None);
+        };
         // The first still-canonical of the recorded block and the snapshot's block counts, so a
         // new branch landing the same end counts from its own block.
-        let previous = job.landed_at.take();
         let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
-        for (number, hash) in previous.into_iter().chain(landed_here.then_some(snapshot_block)) {
+        let mut landed_at = None;
+        for (number, hash) in self.landed_at.into_iter().chain(here.then_some(snapshot_block)) {
             // A block above the head left with a reorg; the RPC would not find it.
-            let canonical = number <= snapshot.l1_block_number &&
-                match self.l1.canonical_hash(number).await {
-                    Ok(canonical) => canonical == hash,
-                    Err(error) => {
-                        job.landed_at = previous;
-                        self.job = Some(job);
-                        return Err(error);
-                    }
-                };
-            if canonical {
-                job.landed_at = Some((number, hash));
+            if number <= snapshot.l1_block_number && self.l1.canonical_hash(number).await? == hash {
+                landed_at = Some((number, hash));
                 break;
             }
             tracing::warn!(block_number = number, "lander landing was reorganized out");
         }
-        if landed_here && job.landed_at.is_none() {
-            // The snapshot that shows the end is itself no longer canonical.
-            self.job = Some(job);
+        self.landed_at = landed_at;
+        let Some((number, _)) = landed_at else {
+            if here {
+                // The snapshot that shows the landing is itself no longer canonical.
+                return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
+            }
+            return Ok(None);
+        };
+        if snapshot.l1_block_number.saturating_add(1) <
+            number.saturating_add(self.config.confirmations)
+        {
+            return Ok(Some(StepOutcome::Waiting));
+        }
+        // The depth counts up to the snapshot's block, which must still be canonical too.
+        if self.l1.canonical_hash(snapshot.l1_block_number).await? != snapshot.l1_block_hash {
             return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
         }
-        if let Some((number, _)) = job.landed_at {
-            if snapshot.l1_block_number.saturating_add(1) <
-                number.saturating_add(self.config.confirmations)
-            {
-                self.job = Some(job);
-                return Ok(Err(StepOutcome::Waiting));
-            }
-            // The depth counts up to the snapshot's block, which must still be canonical too.
-            let head = match self.l1.canonical_hash(snapshot.l1_block_number).await {
-                Ok(canonical) if canonical == snapshot.l1_block_hash => {
-                    return Ok(Err(self.settle(last)))
-                }
-                Ok(_) => LanderError::Temporary("L1 snapshot was reorganized; retrying".into()),
-                Err(error) => error,
-            };
-            self.job = Some(job);
-            return Err(head);
-        }
-        match self.current(snapshot, &job.request.batch).await {
-            Ok(true) => Ok(Ok(job)),
-            Ok(false) => Ok(Err(StepOutcome::Rebuild)),
-            Err(error) => {
-                self.job = Some(job);
-                Err(error)
-            }
-        }
+        self.job = None;
+        self.landed_at = None;
+        Ok(Some(self.settle(end)))
     }
 
     /// Record a settled landing ending at `last`.
@@ -420,18 +411,23 @@ impl Runner {
                 };
                 job.proof = Some(proof.clone());
                 // Proving takes time: recheck the checkpoint and reference before paying.
-                if let Some(outcome) = self.recheck(job).await? {
-                    return Ok(outcome);
+                if !self.current(&self.l1.snapshot().await?, &job.request.batch).await? {
+                    return Ok(StepOutcome::Rebuild);
                 }
                 proof
             }
         };
-        let receipt = match self.sender.land(&job.request.batch, &proof).await {
+        let batch = &job.request.batch;
+        let receipt = match self.sender.land(batch, &proof).await {
             Ok(receipt) => receipt,
             // The checkpoint can advance between the recheck and gas estimation; only a
             // rejection of a still-current batch stops the lander.
             Err(error @ LanderError::Reverted(_)) => {
-                return self.recheck(job).await?.ok_or(error);
+                return if self.current(&self.l1.snapshot().await?, batch).await? {
+                    Err(error)
+                } else {
+                    Ok(StepOutcome::Rebuild)
+                };
             }
             Err(error) => return Err(error),
         };
@@ -439,31 +435,16 @@ impl Runner {
             // Estimation passed, so the state changed before inclusion; a deterministic failure
             // would stop at estimation next time.
             tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-                "lander landing reverted after estimation");
-            return Ok(self.recheck(job).await?.unwrap_or(StepOutcome::Rebuild));
+                "lander landing reverted after estimation; rebuilding");
+            return Ok(StepOutcome::Rebuild);
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
             "lander landing mined");
         if self.config.confirmations > 1 {
-            job.landed_at = Some((receipt.block_number, receipt.block_hash));
+            self.landed_at = Some((receipt.block_number, receipt.block_hash));
             return Ok(StepOutcome::Waiting);
         }
-        Ok(self.settle(crate::types::protocol_u48(job.request.batch.input.lastHeight)?))
-    }
-
-    /// Recheck the job on the latest snapshot: `None` while it still lands there. A batch whose
-    /// end became the checkpoint landed, whoever sent it, and waits for [`Self::resume`] to
-    /// confirm it; any other is rebuilt.
-    async fn recheck(&self, job: &mut Job) -> Result<Option<StepOutcome>> {
-        let snapshot = self.l1.snapshot().await?;
-        if self.current(&snapshot, &job.request.batch).await? {
-            return Ok(None);
-        }
-        if ends_at(&snapshot, &job.request.batch)? {
-            job.landed_at = Some((snapshot.l1_block_number, snapshot.l1_block_hash));
-            return Ok(Some(StepOutcome::Waiting));
-        }
-        Ok(Some(StepOutcome::Rebuild))
+        Ok(self.settle(crate::types::protocol_u48(batch.input.lastHeight)?))
     }
 
     /// Whether the batch still lands on `snapshot`: the checkpoint is on its range and its
