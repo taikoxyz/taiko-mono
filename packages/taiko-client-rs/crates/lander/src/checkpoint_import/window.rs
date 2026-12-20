@@ -1,8 +1,8 @@
 //! Exact stock evidence age semantics and constant predecessor-header framing.
 use super::*;
 
-/// Stock evidence expiry at committed state s: both START-10-21 limits strictly exceeded, to the
-/// nanosecond. Future evidence never expires.
+/// Stock evidence expiry at committed state s: both evidence age limits (blocks and duration)
+/// strictly exceeded, to the nanosecond. Future evidence never expires.
 pub fn evidence_expired(
     post_height: u64,
     post_time: tendermint::Time,

@@ -274,7 +274,7 @@ async fn m_max_with_a_usable_looking_candidate_falls_back() {
     assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
 }
 
-/// COMM-4.3-3a: a minimum of 2^256 − 1 depends on no L2 state.
+/// A minimum of 2^256 − 1 depends on no L2 state.
 #[tokio::test(start_paused = true)]
 async fn m_max_decides_while_the_el_cannot_serve_the_snapshot() {
     const FAILURES: usize = 10_000;
@@ -477,7 +477,7 @@ async fn same_set_returns_an_empty_list() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
-/// RECOV-8-20 (8.md 20.h): the penalty takes the total to exactly the minimum.
+/// The penalty takes the total to exactly the minimum.
 #[tokio::test]
 async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     let fx = started_at(126, GenesisSpec::new(2));
@@ -497,7 +497,7 @@ async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
 }
 
-/// RECOV-8-20 (8.md 20.i and 20.j).
+/// The updates list only the penalized key, at its lowered power.
 #[tokio::test]
 async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     let fx = started_at(125, GenesisSpec::new(2));
@@ -520,7 +520,7 @@ async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
-/// RECOV-8-20 (8.md 20.k): the diff is empty when the candidate is exactly the fallback keys.
+/// The diff is empty when the candidate is exactly the fallback keys.
 #[tokio::test]
 async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fallback_keys() {
     let fx = started_at(126, GenesisSpec::new(2));

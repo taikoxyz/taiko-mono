@@ -33,7 +33,7 @@ class CompletedPhaseDeadline(unittest.TestCase):
 class ProfileCommands(unittest.TestCase):
     def test_profiles_cover_both_unsettled_limits(self):
         self.assertEqual(bench.UNSETTLED_LIMITS, (151_200, 262_144))
-        # Every profile keeps a settled prefix below its U-frame window.
+        # Every profile keeps a settled prefix below its unsettled window.
         for unsettled in bench.UNSETTLED_LIMITS:
             for height in bench.HEIGHTS:
                 self.assertGreater(height - unsettled, 1)
@@ -53,7 +53,7 @@ class ProfileCommands(unittest.TestCase):
                         genesis_hash="0x" + "55" * 32, finalized_hash="0x" + "66" * 32, l1_calls=17,
                         frames=2, el_prefix_headers=1, terminal_q=4)
         receipts = {
-            # The EL installs q = s - U through s.
+            # The EL installs the unsettled limit + 1 headers ending at the checkpoint.
             "el-install": dict(header_count=unsettled + 1, first_header=4, height=5,
                                block_hash=el_hash, state_root=state_root,
                                finalized_hash=verified["finalized_hash"]),

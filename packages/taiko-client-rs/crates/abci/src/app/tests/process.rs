@@ -241,7 +241,7 @@ fn unparseable_anchor_envelope(env: &EtnaEnvelope, anchor: u64) -> Bytes {
     tx.into()
 }
 
-/// RECOV-8-6, CONS-3.3-5: never waits on a number the proposer chose; FinalizeBlock still waits.
+/// Never waits on a number the proposer chose; FinalizeBlock still waits.
 #[tokio::test(start_paused = true)]
 async fn unparseable_anchor_the_own_l1_cannot_confirm_is_rejected_without_waiting() {
     let fx = Fixture::genesis(1);
@@ -681,7 +681,7 @@ async fn engine_timeout_waits_without_a_false_rejection() {
     assert!(tokio::time::timeout(Duration::from_secs(60), judge(&mut app, &env)).await.is_err());
 }
 
-/// CONS-3.3-5, RECOV-8-5 5.e/5.f: an unreachable L1 has not finalized the anchor in this view.
+/// An unreachable L1 has not finalized the anchor in this view.
 #[tokio::test(start_paused = true)]
 async fn l1_timeout_and_outage_reject_the_anchor_at_once() {
     let fx = Fixture::genesis(1);
@@ -702,7 +702,7 @@ async fn l1_timeout_and_outage_reject_the_anchor_at_once() {
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 }
 
-/// RECOV-8-5 5.e: accepted once this node's view catches up, as in a later round.
+/// Accepted once this node's view catches up, as in a later round.
 #[tokio::test(start_paused = true)]
 async fn an_anchor_the_own_l1_has_not_finalized_yet_is_rejected_without_waiting() {
     let fx = Fixture::genesis(1);

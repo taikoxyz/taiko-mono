@@ -72,11 +72,10 @@ for name, manifest_name in [("InboxSetter", "manifest.json"), ("FeeRoutingFixtur
 PYTHON
 
 # Optional regeneration of the pinned EL inputs: `$1` is an alethia-reth checkout at the pinned
-# revision and `$2` a taiko-mono checkout at the protocol revision gen_lander_artifacts.sh pins, with
-# the protocol package's dependencies installed (gen_lander_artifacts.sh installs them). The devnet
-# genesis is alethia-reth's devnet genesis with that protocol revision's Etna predeploys laid over
-# it: its genesis generator on the harness configuration below, then its
-# script/layer2/build_etna_genesis.py. Runtime tests only consume committed files.
+# revision and `$2` a taiko-mono checkout at the protocol pin of gen_lander_artifacts.sh, which also
+# installs its dependencies. The devnet genesis is alethia-reth's devnet genesis with that
+# revision's Etna predeploys, built by the protocol's genesis generator and
+# script/layer2/build_etna_genesis.py.
 if [[ -n "${1:-}" ]]; then
 EL_CHECKOUT="$(cd "$1" && pwd)"
 PROTOCOL_CHECKOUT="$(cd "${2:?usage: gen_test_harness_artifacts.sh [<alethia-reth-checkout> <taiko-mono-checkout>]}" && pwd)"
@@ -88,15 +87,11 @@ fi
 git -C "$PROTOCOL_CHECKOUT" diff --quiet HEAD -- packages/protocol/contracts packages/protocol/script packages/protocol/test packages/protocol/foundry.toml
 PROTOCOL="$PROTOCOL_CHECKOUT/packages/protocol"
 GENESIS_DATA="$PROTOCOL/test/genesis/data"
-# The harness devnet: chain 167001 on an anvil L1 (chain 31337, the generator's default), the Inbox
-# at the client's built-in devnet address, where the harness installs it, and L1 SignalService and
-# TAIKO addresses that only fill the L2 predeploys' references (the harness deploys neither on
-# L1). EtnaStaking keeps the example's parameters except a zero registrar, which keeps registration
-# open to any key, and a missLimit and a missReleaseLimit that a test reaches in seconds: a seat
-# that keeps missing is penalized at 10 and 20 misses, and at 30 it is penalized again and released.
-# Each of anvil's first four dev accounts, which the alethia-reth devnet genesis funds with ETH,
-# gets a premint of three minStakes: enough to register a validator key with two and still top the
-# bond up.
+# The harness devnet: chain 167001 on an anvil L1 (chain 31337), the Inbox at the client's built-in
+# devnet address, and L1 SignalService and TAIKO addresses that only fill L2 references. EtnaStaking
+# keeps the example's parameters except a zero registrar (open registration) and miss limits a test
+# reaches in seconds. Anvil's first four dev accounts get three minStakes each: two to register a
+# key and one to top the bond up.
 L1_SIGNAL_SERVICE=0x00000000000000000000000000000000E7A10005
 L1_INBOX=0x00000000000000000000000000000000E7A10001
 L1_TAIKO_TOKEN=0x00000000000000000000000000000000E7A10007

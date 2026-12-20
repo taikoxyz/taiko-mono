@@ -27,15 +27,15 @@ const maxControlFrame = 16 * 1024
 const controlSchema = 2
 
 // trustResponse is the part of the app's trust snapshot the gate reads. The app reports
-// "ready" only after its own checks (SYNC-9-5, RECOV-8.2-4), so other fields are ignored.
+// "ready" only after its own checks, so other fields are ignored.
 type trustResponse struct {
 	SchemaVersion uint64  `json:"schema_version"`
 	SessionID     string  `json:"session_id"`
 	ChainID       *string `json:"chain_id"`
 	Phase         string  `json:"phase"`
 	Reason        *string `json:"reason"`
-	// EligibleHeight is the only height the app admits for signing (SYNC-9-10); a ready reply
-	// without it refuses.
+	// EligibleHeight is the only height the app admits for signing; a ready reply without it
+	// refuses.
 	EligibleHeight *uint64 `json:"eligible_height"`
 }
 
@@ -46,9 +46,9 @@ var errControlUnavailable = errors.New("checkpoint trust control unavailable")
 // refusal is final.
 var errTrustPending = errors.New("checkpoint trust pending")
 
-// signingHold bounds the trust decision for one signing request (SYNC-9-6a, SYNC-9-12). It stays
-// below Comet's fixed 5 s signer read timeout, after which Comet retries (SYNC-9-11), and leaves
-// an authorized step 1.5 s for its four fsyncs.
+// signingHold bounds the trust decision for one signing request. It stays below Comet's fixed 5 s
+// signer read timeout, after which Comet retries, and leaves an authorized step 1.5 s for its four
+// fsyncs.
 const signingHold = 3500 * time.Millisecond
 
 // trustPoll is the pause between two trust rounds of one held signing request.
@@ -62,7 +62,7 @@ type gate struct {
 	session atomic.Pointer[string]
 	// conn is the current Comet transport and the Comet process its session was admitted for.
 	conn atomic.Pointer[cometConn]
-	// supervisor reports the Comet process and store instance it started (RECOV-8.2-2).
+	// supervisor reports the Comet process and store instance it started.
 	supervisor  supervisorClient
 	authorized  func(*trustResponse)
 	unavailable func(error)
@@ -81,7 +81,7 @@ func newGate(path string, timeout time.Duration) *gate {
 }
 
 // stopIfUncertain asks for exit with exitSigningStateUnsafe, so the supervisor halts instead
-// of restarting a signer whose state needs inspection (RECOV-8.2-3).
+// of restarting a signer whose state needs inspection.
 func (g *gate) stopIfUncertain(err error) bool {
 	if !errors.Is(err, errSigningStateUnsafe) {
 		return false
@@ -190,8 +190,8 @@ func uniqueJSON(d *json.Decoder) error {
 	return err
 }
 
-// verdict judges one check_session reply for a signing request at height (SYNC-9-10/9-11);
-// only "ready" at the eligible height admits. The caller matches the session.
+// verdict judges one check_session reply for a signing request at height; only "ready" at the
+// eligible height admits. The caller matches the session.
 func verdict(r *trustResponse, chain string, height int64) error {
 	reason := ""
 	if r.Reason != nil {
@@ -302,7 +302,7 @@ func (g *gate) publishObservation(denied bool) {
 	}
 }
 
-// begin opens and publishes a fresh closed session for the current transport (SYNC-9-4).
+// begin opens and publishes a fresh closed session for the current transport.
 func (g *gate) begin(deadline time.Time) (string, error) {
 	if g.isStopping() {
 		return "", errors.New("signer stopped")
@@ -330,8 +330,8 @@ func (g *gate) begin(deadline time.Time) (string, error) {
 }
 
 // dialer connects to Comet promptly and begins the connection's closed session before exposing
-// it, so Comet's first GetPubKey is answered within its 3 s accept and 5 s read timeouts
-// (START-10-6, SYNC-9-12). Every reconnect starts a new closed session (SYNC-9-4).
+// it, so Comet's first GetPubKey is answered within its 3 s accept and 5 s read timeouts. Every
+// reconnect starts a new closed session.
 func (g *gate) dialer(base privval.SocketDialer) privval.SocketDialer {
 	return func() (net.Conn, error) {
 		if g.isStopping() {
@@ -400,9 +400,8 @@ func (g *gate) handle(signer types.PrivValidator, req pv.Message, chain string) 
 		if invalid || requestChain != chain {
 			err = errors.New("invalid signing request or chain ID")
 		} else {
-			// The chain match and a fresh trust check bind every signature to this chain's state
-			// (RECOV-8.2-4/8.2-5, SYNC-9-10); admission binds it to the Comet process
-			// (RECOV-8.2-2).
+			// The chain match and a fresh trust check bind every signature to this chain's state;
+			// admission binds it to the Comet process.
 			var deadline time.Time
 			if deadline, err = g.authorize(signer, chain, height); err == nil {
 				if pv, ok := signer.(continuitySigner); ok {

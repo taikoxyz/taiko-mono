@@ -111,7 +111,7 @@ pub(super) async fn verify<L: abci::L1Source + ?Sized>(
     Ok(verified)
 }
 
-/// Add the genesis and the validator state for s (DATA-5.4-3) beside the verified `blocks.jsonl`.
+/// Add the genesis and the validator state for s beside the verified `blocks.jsonl`.
 pub(super) fn write_stock_dir(stock: &Path, v: &VerifiedImport) -> R<()> {
     write_new(&stock.join("genesis.json"), &serde_json::to_vec(v.genesis()).map_err(bad)?)?;
     write_new(&stock.join("validator-state.bin"), &v.state().val_state.encode())

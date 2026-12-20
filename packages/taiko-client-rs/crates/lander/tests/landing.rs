@@ -43,7 +43,7 @@ async fn assert_landed(
         fixture.checkpoint().await?,
         (request.batch.input.lastHeight.to(), request.batch.input.lastBlockHash)
     );
-    // The landed record holds the terminal EL and Comet hashes (STOR-B-9).
+    // The landed record holds the terminal EL and Comet hashes.
     let record = view(
         p,
         fixture.inbox,

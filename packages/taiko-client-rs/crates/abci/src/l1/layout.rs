@@ -1,4 +1,4 @@
-//! Normative L1 Inbox storage slots and, from etna-core, the L2 staking contract's. No I/O.
+//! L1 Inbox storage slots and, from etna-core, the L2 staking contract's layout. No I/O.
 //!
 //! Packed Solidity fields are decoded low-order-first.
 
@@ -25,11 +25,11 @@ pub mod inbox {
     /// `minTotalStake`, a whole `uint256`; mutable via `setMinTotalStake`. 2^256 − 1 makes no
     /// candidate usable.
     pub const MIN_TOTAL_STAKE: u64 = 256;
-    /// Checkpoint landing records, keyed by endpoint height (STOR-B-9).
+    /// Checkpoint landing records, keyed by endpoint height.
     pub const LANDINGS: u64 = 257;
     /// Immutable generation records, keyed by generation. Generation 0's holds S and `L1_0`.
     pub const GENERATIONS: u64 = 258;
-    /// The rules schedule (STOR-B-15a); see [`RulesSchedule`].
+    /// The rules schedule; see [`RulesSchedule`].
     pub const RULES_SCHEDULE: u64 = 260;
 
     /// The `N` consecutive words of a Solidity mapping element, wrapping as Solidity does.
@@ -46,8 +46,8 @@ pub mod inbox {
         mapping_words(LANDINGS, height)
     }
 
-    /// One decoded slot 257 record (STOR-B-9, ENC-A-3). The start write records parent S,
-    /// generation 0 and Comet hash 0.
+    /// One decoded slot 257 record. The start write records parent S, generation 0 and Comet
+    /// hash 0.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct LandingRecord {
         /// The actual parent checkpoint height c the landing settled from.
@@ -64,7 +64,7 @@ pub mod inbox {
         /// The lowest reserved bit of word 1.
         pub const RESERVED_BIT: usize = 96;
 
-        /// Checks the start write or the parent link of a later landing (STOR-B-9).
+        /// Checks the start write or the parent link of a later landing.
         pub fn valid_at(&self, height: u64, start_height: u64) -> bool {
             if self.el_hash.is_zero() {
                 return false;
@@ -87,7 +87,7 @@ pub mod inbox {
         }
     }
 
-    /// Decoded slot 260, the rules schedule (START-10.1-3e, STOR-B-15a).
+    /// Decoded slot 260, the rules schedule.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct RulesSchedule {
         /// The ruleset a block runs under before `rules_time`.
@@ -96,7 +96,7 @@ pub mod inbox {
         pub next_rules: u64,
         /// The block timestamp, in Unix seconds, from which `next_rules` applies.
         pub rules_time: u64,
-        /// The planned stop time in Unix seconds; 0 means no stop (START-10.1-14d).
+        /// The planned stop time in Unix seconds; 0 means no stop.
         pub stop_time: u64,
     }
 
@@ -114,7 +114,7 @@ pub mod inbox {
             }
         }
 
-        /// The ruleset of a block at `timestamp`, in Unix seconds (START-10.1-3f).
+        /// The ruleset of a block at `timestamp`, in Unix seconds.
         pub fn rules_at(&self, timestamp: u64) -> u64 {
             if timestamp >= self.rules_time { self.next_rules } else { self.active_rules }
         }
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(inbox::recovery_slots(2, 6), expected);
     }
 
-    /// STOR-B-9, STOR-B-23/24.
+    /// Landing records decode three words, reject reserved bits and occupy consecutive slots.
     #[test]
     fn landing_record_decodes_three_words_and_rejects_reserved_bits() {
         let max48 = (1u64 << 48) - 1;
@@ -409,7 +409,7 @@ mod tests {
         );
     }
 
-    /// STOR-B-15a, START-10.1-3f.
+    /// The rules schedule decodes its four packed fields.
     #[test]
     fn rules_schedule_decodes_four_fields() {
         let max48 = (1u64 << 48) - 1;

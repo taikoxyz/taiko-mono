@@ -25,7 +25,7 @@ import (
 const (
 	// genesisFile holds the original GenesisDoc JSON.
 	genesisFile = "genesis.json"
-	// validatorStateFile holds the raw appendix-A preimage of valStateHash(s) (DATA-5.4-3).
+	// validatorStateFile holds the raw validator-state preimage of valStateHash(s).
 	validatorStateFile = "validator-state.bin"
 	// blocksFile holds one Block JSON object per line, ascending from w+1 to s.
 	blocksFile = "blocks.jsonl"
@@ -39,7 +39,7 @@ type stockInput struct {
 	height int64
 	// current and next are the s+1 and s+2 sets.
 	current, next *types.ValidatorSet
-	// appHash is the post-s AppHash (CONS-3.1-8), installed, not recomputed.
+	// appHash is the post-s AppHash, installed, not recomputed.
 	appHash []byte
 	// blocks is the path of blocksFile.
 	blocks string
@@ -102,7 +102,7 @@ func (in *stockInput) walk(visit func(*blockRecord) error) error {
 	}
 }
 
-// state builds the post-s state (DATA-5.4-4).
+// state builds the post-s state.
 func (in *stockInput) state(terminal *blockRecord) (sm.State, error) {
 	if terminal == nil {
 		return sm.State{}, errors.New("empty consensus window")
@@ -173,8 +173,8 @@ func syncStockTree(path string) (err error) {
 	return f.Sync()
 }
 
-// Install creates an absent Comet home from a stock dir and checks it reopened read-only. It is
-// the offline store tool CONS-3.1-1 permits for 5.4 import: it never signs or reads signer state.
+// Install creates an absent Comet home from a stock dir and checks it reopened read-only. It is an
+// offline store tool: it never signs or reads signer state.
 func Install(home, stockDir string, appHash []byte) (Report, error) {
 	return installFresh(home, stockDir, appHash, syncStockTree)
 }
@@ -214,8 +214,7 @@ func installFresh(home, stockDir string, appHash []byte, flushTree func(string) 
 	if report, err = writeStores(filepath.Join(home, "data"), in); err != nil {
 		return Report{}, err
 	}
-	// A fresh instance ID makes a signer that signed on another home fence its last signed height
-	// (RECOV-8.2-2, DATA-5.4-7).
+	// A fresh instance ID makes a signer that signed on another home fence its last signed height.
 	if _, err = writeStoreInstance(filepath.Join(home, "data")); err != nil {
 		return Report{}, err
 	}
@@ -235,8 +234,8 @@ func installFresh(home, stockDir string, appHash []byte, flushTree func(string) 
 	return report, nil
 }
 
-// writeStores writes the window, historical records and post-s state (DATA-5.4-3/4) and an empty
-// evidence database (CONS-3.1-10).
+// writeStores writes the window, historical records and post-s state and an empty evidence
+// database.
 func writeStores(data string, in *stockInput) (Report, error) {
 	// NoSync is safe: a crash discards the unpublished image, which is synced whole afterwards.
 	options := &opt.Options{NoSync: true, ErrorIfExist: true}
@@ -406,7 +405,7 @@ func sameCommit(stored, input *types.Commit) bool {
 	return e1 == nil && e2 == nil && bytes.Equal(a, b)
 }
 
-// verifyReopened compares the reopened stores with a second decode of the stock dir (DATA-5.4-3).
+// verifyReopened compares the reopened stores with a second decode of the stock dir.
 // Stock LoadValidators is quadratic over a window, so it runs only at heights inside the evidence
 // age limits and at full sets; other heights use LoadValidatorsFast on the same record.
 func verifyReopened(home string, in *stockInput) (err error) {

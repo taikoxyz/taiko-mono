@@ -208,7 +208,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
         let mut pair = pair_with_envelope(envelope, set, &keys, f.blocks.get(&(height - 1)));
         pair.block.header.chain_id = rules::chain_id_for(&f.params, 2).unwrap().parse().unwrap();
         pair.block.header.next_validators_hash = f.signing_sets[&(height + 1)].validators.hash();
-        // At c + 1 the parent state is generation two's genesis state (RECOV-8.4-7).
+        // At c + 1 the parent state is generation two's genesis state.
         pair.block.header.app_hash = app_hash(parent.hash_slow(), &f.val_states[&(height - 1)]);
         super::super::consensus::resign(&mut pair, set, &keys);
         f.blocks.insert(height, pair);

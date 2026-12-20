@@ -1,5 +1,5 @@
 //! Fresh Comet home and empty app directory for a prepared generation. Install never reads,
-//! copies or creates a registered key, HRS or signing authority (RECOV-8.2-1..3).
+//! copies or creates a registered key, HRS or signing authority.
 use super::{
     RecoveryCommandError,
     plan::{RecoveryPlan, parent, read_bounded, sync_dir, write_new},
@@ -21,9 +21,8 @@ const HOME_DIRS: [&str; 3] = ["config", "data", "run"];
 /// Writes `home` and `app_dir` for `plan`, or completes an interrupted install of the same
 /// inputs; a repeated install changes nothing.
 ///
-/// A non-empty app directory is refused: an earlier generation's latches must never count
-/// (RECOV-8-14/16, SYNC-9-5c). genesis.json is written last as the completion marker. Nothing is
-/// chowned.
+/// A non-empty app directory is refused: an earlier generation's latches must never count.
+/// genesis.json is written last as the completion marker. Nothing is chowned.
 pub fn install(
     plan: &RecoveryPlan,
     comet_config: &Path,
@@ -238,8 +237,8 @@ fn validator_template(table: &toml::Table) -> Result<bool, RecoveryCommandError>
         .is_empty())
 }
 
-/// Whether a template keeps the settings every validator pins (START-10-6, LIMIT-12-2). Stock
-/// defaults may be absent; `p2p.pex` and `p2p.max_num_inbound_peers` must be set. A bare integer
+/// Whether a template keeps the settings every validator pins. Stock defaults may be absent;
+/// `p2p.pex` and `p2p.max_num_inbound_peers` must be set. A bare integer
 /// tolerance is nanoseconds to Comet, so only duration strings count.
 fn stock_validator_settings(table: &toml::Table) -> bool {
     // `Ok(None)` when a section on `path` is absent, `Err` when one is not a table.
@@ -367,7 +366,7 @@ struct TransportKey {
 }
 
 /// Validates stock CometBFT Ed25519 P2P key bytes. A registered FilePV key or another algorithm
-/// is never a transport identity (RECOV-8.2-2).
+/// is never a transport identity.
 pub fn validate_node_key(bytes: &[u8]) -> Result<(), RecoveryCommandError> {
     if bytes.len() > 16 * 1024 {
         return Err(RecoveryCommandError::Parse("Comet node key size"));
@@ -449,7 +448,7 @@ mod effective_config_tests {
             assert!(normalized(validator, &stock).is_ok(), "refused {stock}");
         }
         assert!(normalized(validator, "").is_ok(), "refused absent settings");
-        // LIMIT-12-2.
+        // Each p2p section below breaks a pinned validator setting.
         for p2p in [
             "max_num_inbound_peers=0",
             "pex=false",

@@ -34,7 +34,7 @@ import (
 // firstHeight is the fixtures' initial_height; the failure needs one above 1.
 const firstHeight = 71
 
-// firstBlockApp is a deterministic ABCI app with the Etna app's height rules (CONS-3.1-9).
+// firstBlockApp is a deterministic ABCI app with the Etna app's height rules.
 type firstBlockApp struct {
 	abci.BaseApplication
 	mu sync.Mutex
@@ -112,7 +112,7 @@ func (a *firstBlockApp) Commit(context.Context, *abci.RequestCommit) (*abci.Resp
 	return &abci.ResponseCommit{}, nil
 }
 
-// finalizeResponse is the Etna result: one fixed ExecTxResult per transaction (CONS-3.1-8).
+// finalizeResponse is the Etna result: one fixed ExecTxResult per transaction.
 func finalizeResponse(txs int, appHash []byte) *abci.ResponseFinalizeBlock {
 	results := make([]*abci.ExecTxResult, txs)
 	for i := range results {
@@ -334,7 +334,6 @@ func readInstance(t *testing.T, home string) string {
 	return strings.TrimSpace(string(raw))
 }
 
-// Vector 9.q.
 func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	home := f.home(t, true)
@@ -376,7 +375,7 @@ func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2: a refusal must not fence the signer needlessly.
+// A refusal must not fence the signer needlessly.
 func TestRepairWritesTheStoreInstanceOnlyWhenItChangesTheStores(t *testing.T) {
 	const prior = "0123456789abcdef0123456789abcdef"
 	withInstance := func(t *testing.T, home string) {
@@ -697,7 +696,6 @@ func TestSet129IsRefused(t *testing.T) {
 	})
 }
 
-// Vector 9.t.
 func TestRepairInstallsTheCertifiedBlockFromAPeerExport(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	peerHome := f.home(t, true)

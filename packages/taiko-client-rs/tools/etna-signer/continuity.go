@@ -30,11 +30,11 @@ type cometProcess struct {
 }
 
 // guardedPV signs for one chain_id from its schema-3 signer state: stock FilePV's HRS rules
-// exactly (SYNC-9-13) plus RECOV-8.2-2 continuity, a durable store-instance binding and a durable
-// minimum signable height. Every change is one atomic write of the whole state, durable before
-// anything that depends on it is released, so a crash can never equivocate.
+// exactly, plus replay continuity across Comet restarts, a durable store-instance binding and a
+// durable minimum signable height. Every change is one atomic write of the whole state, durable
+// before anything that depends on it is released, so a crash can never equivocate.
 //
-// A failed fsync latches (RECOV-8.2-3): every later request is refused and a fence is written.
+// A failed fsync latches: every later request is refused and a fence is written.
 // Because a same-boot restart's fsync can succeed over pages that never reached disk, each step
 // first makes an inflight marker naming this boot durable and removes it once the state is
 // durable; a restart on the same boot refuses a marker it finds (refuseInflight).
@@ -60,8 +60,8 @@ type guardedPV struct {
 	// refused holds heights at which a request was refused before reaching the state, even
 	// before a session was admitted.
 	refused map[int64]bool
-	// stopArmed: stop after the next persisted precommit (START-10.1-14b); closed then refuses
-	// every later request of this process.
+	// stopArmed: stop after the next persisted precommit, for a planned ruleset upgrade; closed
+	// then refuses every later request of this process.
 	stopArmed bool
 	closed    bool
 	// reported: the closure was handed to the gate to tell the supervisor.
@@ -69,8 +69,8 @@ type guardedPV struct {
 	logger   log.Logger
 }
 
-// replaySession is a restarted Comet process's same-height replay of the last signed height
-// (RECOV-8.2-2). Fresh signing at that height stays closed until an authenticated, uninterrupted
+// replaySession is a restarted Comet process's same-height replay of the last signed height.
+// Fresh signing at that height stays closed until an authenticated, uninterrupted
 // attempt repeats the saved vote. Anything else at that height raises the durable floor to
 // height + 1, except during tail repair or after a transient refusal, which keep it closed.
 type replaySession struct {
@@ -102,14 +102,14 @@ func (p *guardedPV) GetPubKey() (crypto.PubKey, error) {
 	return p.pub, nil
 }
 
-// errBelowFloor marks a request at a height the signer's durable floor fences (RECOV-8.2-2).
+// errBelowFloor marks a request at a height the signer's durable floor fences.
 var errBelowFloor = errors.New("height is fenced by the signer's durable floor (RECOV-8.2-2)")
 
-// admit durably binds or fences the signer state for report's process before it may sign
-// (RECOV-8.2-2). After a signature at H, a changed store instance raises the floor to at least
+// admit durably binds or fences the signer state for report's process before it may sign.
+// After a signature at H, a changed store instance raises the floor to at least
 // H + 1; the floor never decreases. A new Comet process on the bound instance enters a replay
 // session only when the supervisor verified the saved replay binding, else it is fenced. A
-// reconnect of the same process clears any replay confirmation (SYNC-9-4).
+// reconnect of the same process clears any replay confirmation.
 func (p *guardedPV) admit(report cometReport) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -262,7 +262,7 @@ func (p *guardedPV) floor() int64 {
 }
 
 // admissible refuses, before any HRS check, a request this signer may not sign at all; the floor
-// fences proposals and nil votes alike (RECOV-8.2-2). The caller holds mu.
+// fences proposals and nil votes alike. The caller holds mu.
 func (p *guardedPV) admissible(chain string, height int64) error {
 	switch {
 	case chain != p.chain:
@@ -349,7 +349,7 @@ func (p *guardedPV) SignVote(chain string, vote *tm.Vote) error {
 	return nil
 }
 
-// armStop arms the stop on a precommit (START-10.1-14b) under the signing lock; if the last
+// armStop arms the stop on a precommit under the signing lock; if the last
 // signature already is a precommit with a replay binding, the gate closes at once.
 func (p *guardedPV) armStop() (bool, int64, int32) {
 	p.mu.Lock()
@@ -370,8 +370,7 @@ func (p *guardedPV) armStop() (bool, int64, int32) {
 
 // closeAfterPrecommit closes an armed gate after a persisted precommit, but only one with a
 // replay binding: without it the restart would fence that height, and with every validator
-// stopped there the height could lack signers until governance recovery (RECOV-8.2-2). The
-// caller holds mu.
+// stopped there the height could lack signers until governance recovery. The caller holds mu.
 func (p *guardedPV) closeAfterPrecommit(step int8) {
 	if !p.stopArmed || step != stepPrecommit || p.closed {
 		return

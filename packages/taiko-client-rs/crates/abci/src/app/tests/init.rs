@@ -225,7 +225,7 @@ async fn init_chain_is_idempotent_at_genesis() {
     assert!(resp.validators.is_empty());
 }
 
-/// CONS-3.1-9 9.r/9.s: a crash between `FinalizeBlock` and `Commit` of block 1, with S = 0.
+/// A crash between `FinalizeBlock` and `Commit` of block 1, with S = 0.
 #[tokio::test]
 async fn re_sent_init_chain_after_a_crash_in_block_one_returns_the_same_app_hash() {
     let fx = Fixture::genesis(2);

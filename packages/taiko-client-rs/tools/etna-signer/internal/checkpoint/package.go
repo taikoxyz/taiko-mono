@@ -1,5 +1,5 @@
-// Package checkpoint installs a checkpoint window, already authenticated by the Rust caller
-// (DATA-5.4-2), into fresh offline stock CometBFT stores (DATA-5.4-3/4/5).
+// Package checkpoint installs a checkpoint window, already authenticated by the Rust caller, into
+// fresh offline stock CometBFT stores.
 package checkpoint
 
 import (
@@ -113,7 +113,8 @@ func validatorSet(input []Validator) (*types.ValidatorSet, error) {
 	return types.NewValidatorSet(vals), nil
 }
 
-// DecodeValState strictly reads appendix A, retaining signed priorities and stored proposers.
+// DecodeValState strictly decodes a validator-state preimage, retaining signed priorities and
+// stored proposers.
 func DecodeValState(raw []byte) (int64, *types.ValidatorSet, *types.ValidatorSet, error) {
 	bad := func() (int64, *types.ValidatorSet, *types.ValidatorSet, error) {
 		return 0, nil, nil, errors.New("noncanonical validator-state preimage")
@@ -228,7 +229,7 @@ func decodeGenesis(raw []byte) (*types.GenesisDoc, error) {
 }
 
 // checkFullSet holds a stored set to what stock requires of it, including a byte-exact protobuf
-// round trip (DATA-5.4-3).
+// round trip.
 func checkFullSet(set *types.ValidatorSet) error {
 	if err := set.ValidateBasic(); err != nil {
 		return fmt.Errorf("validator set fails stock ValidateBasic: %w", err)
@@ -265,7 +266,7 @@ func checkFullSet(set *types.ValidatorSet) error {
 }
 
 // decodeBlock decodes one line's canonical protobufs. Commits and links were checked by
-// authenticate_import (DATA-5.4-3); evidence is refused (CONS-3.1-10).
+// authenticate_import; evidence is refused.
 func decodeBlock(g *types.GenesisDoc, item Block) (*blockRecord, error) {
 	bb, e := decodeHex(item.Block, int(g.ConsensusParams.Block.MaxBytes))
 	if e != nil {

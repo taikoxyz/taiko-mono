@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn evidence_uses_post_s_state_and_strict_and_expiry() {
     let time = |seconds| tendermint::Time::from_unix_timestamp(seconds, 0).unwrap();
-    // START-10-21: 16 blocks and 3 min; both must be exceeded.
+    // Evidence age limits of 16 blocks and 3 min; both must be exceeded.
     assert!(!evidence_expired(200_000, time(800_000), 199_984, time(1)));
     assert!(!evidence_expired(200_000, time(800_000), 199_983, time(799_820)));
     assert!(evidence_expired(200_000, time(800_000), 199_983, time(799_819)));
@@ -36,7 +36,7 @@ fn nonlanded_and_other_generation_are_candidate_errors() {
     }
 }
 
-/// DATA-5.4-3/5: an uncommitted preimage is an invalid candidate; a committed one that does not
+/// An uncommitted preimage is an invalid candidate; a committed one that does not
 /// decode, or is for another height, is an authenticated contradiction.
 #[test]
 fn preimage_app_hash_mismatch_is_candidate_but_committed_invalid_preimage_is_safety() {
@@ -66,7 +66,7 @@ fn preimage_app_hash_mismatch_is_candidate_but_committed_invalid_preimage_is_saf
     }
 }
 
-/// The header `app_hash` of `block_hash` and the raw preimage `bytes` (ENC-A-29b).
+/// The header `app_hash` of `block_hash` and the raw preimage `bytes`.
 fn app_hash_of(block_hash: B256, bytes: &[u8]) -> tendermint::AppHash {
     let hash = abci::valstate::app_hash(block_hash, keccak256(bytes));
     tendermint::AppHash::try_from(hash.to_vec()).unwrap()
@@ -130,7 +130,7 @@ fn frames(fx: &Fixture, height: u64) -> Vec<Result<WindowBlock, ImportError>> {
     (fx.snapshot.start_height() + 1..=height)
         .map(|h| {
             let pair = &fx.blocks[&h];
-            // The set 4.3 gave the height signs it.
+            // The set selected for the height signs it.
             let committee = &fx.signing_sets[&h];
             Ok(WindowBlock {
                 block: pair.raw_block.clone(),
@@ -168,7 +168,7 @@ async fn reconstructs_exact_post_checkpoint_without_successor_or_execution_sourc
     );
 }
 
-/// DATA-5.4-3/8: the import derives the state after s from the s - 1 preimage.
+/// The import derives the state after s from the s - 1 preimage.
 #[tokio::test]
 async fn import_accepts_preimage_for_s_minus_1() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -206,7 +206,7 @@ async fn import_refuses_other_package_schemas() {
         .unwrap();
 }
 
-/// DATA-5.4-5: a preimage that does not give header(s)'s app_hash is an invalid candidate.
+/// A preimage that does not give header(s)'s app_hash is an invalid candidate.
 #[tokio::test]
 async fn import_rejects_preimage_with_wrong_app_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -273,7 +273,7 @@ async fn import_advances_s_once_with_no_updates() {
     );
 }
 
-/// DATA-5.4-4: the stock stores install header s + 1's app_hash, not the bare EL hash.
+/// The stock stores install header s + 1's app_hash, not the bare EL hash.
 #[tokio::test]
 async fn import_post_s_app_hash_is_app_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 7));
@@ -288,7 +288,7 @@ async fn import_post_s_app_hash_is_app_hash() {
     assert_ne!(imported.app_hash(), el_hash);
 }
 
-/// DATA-5.4-2: only w + 1's original envelope authenticates the publisher's EL header at w.
+/// Only w + 1's original envelope authenticates the publisher's EL header at w.
 #[tokio::test]
 async fn first_window_envelope_parent_hash_authenticates_the_execution_header_at_w() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -304,7 +304,7 @@ async fn first_window_envelope_parent_hash_authenticates_the_execution_header_at
     assert!(unlinked(&forged), "{forged:?}");
 }
 
-/// LAND-6.1-5: any height can be a checkpoint; s = 7 imports as the latest and as a retained one.
+/// Any height can be a checkpoint; s = 7 imports as the latest and as a retained one.
 #[tokio::test]
 async fn import_at_a_checkpoint_off_the_retired_grid() {
     let fx = std::sync::Arc::new(Fixture::new(7, 7));
@@ -331,7 +331,7 @@ async fn import_at_a_checkpoint_off_the_retired_grid() {
     assert_eq!(imported.state().val_state, fx.val_states[&7]);
 }
 
-/// A retained checkpoint below the latest finalized landing imports (ACC §7.7 older).
+/// A retained checkpoint below the latest finalized landing imports.
 #[tokio::test]
 async fn older_retained_checkpoint_below_the_latest_landing_imports() {
     let mut fx = Fixture::new(6, 18);
@@ -413,7 +413,7 @@ async fn contradicting_pending_set() -> (Fixture, ImportPackage) {
     (fx, package)
 }
 
-/// With an unreachable minimum stake the fallback keys sign s + 1 (4.3); an authenticated state
+/// With an unreachable minimum stake the fallback keys sign s + 1; an authenticated state
 /// with another set for s + 1 halts.
 #[tokio::test]
 async fn set_for_s_plus_1_other_than_the_list_a_maximal_minimum_selects_halts() {
@@ -640,7 +640,7 @@ async fn recovery_start_and_later_import_preserve_r_floor_and_historical_anchor(
 }
 
 /// A start import installs what InitChain persists; a recovery uses the sidecar's historical
-/// anchor, not R (DATA-5.4-1).
+/// anchor, not R.
 #[tokio::test]
 async fn start_import_installs_the_verified_genesis_start_state() {
     let fx = std::sync::Arc::new(Fixture::new(0, 0));
@@ -916,7 +916,7 @@ fn land_evidence(fx: &mut Fixture, at: u64, to: u64) {
     }
 }
 
-/// Vector 2.u: landed committed evidence halts; forged blocks or uncommitted evidence only
+/// Landed committed evidence halts; forged blocks or uncommitted evidence only
 /// reject the candidate.
 #[tokio::test]
 async fn window_evidence_halts_only_when_the_landed_chain_contains_it() {
@@ -1070,7 +1070,7 @@ async fn current_generation_change_rejects_before_any_consensus_reads() {
     );
 }
 
-/// DATA-5.4-5: a committed preimage whose sets differ from header(s)'s hashes is a contradiction.
+/// A committed preimage whose sets differ from header(s)'s hashes is a contradiction.
 #[tokio::test]
 async fn committed_preimage_contradicting_header_validator_hashes_halts() {
     for current in [true, false] {
@@ -1132,7 +1132,7 @@ fn header_floor_covers_blockhash_and_the_inherited_fence() {
     assert_eq!(header_floor(0, 70_000, 65_536), 4_465);
     assert_eq!(header_floor(0, 1000, 100), 745); // s-255 (BLOCKHASH) dominates
     assert_eq!(header_floor(600, 900, 3600), 600); // start bound
-    assert_eq!(header_floor(700, 900, 300), 645); // BLOCKHASH context may precede o (5.3)
+    assert_eq!(header_floor(700, 900, 300), 645); // BLOCKHASH context may precede o
     assert_eq!(header_floor(0, 6, 3600), 0);
 }
 
@@ -1169,7 +1169,7 @@ fn window_reaches_the_latest_anchor_witness_and_the_evidence_age() {
     }
 }
 
-/// Vector 2.v: the window holds every height within either age limit, inclusive. At s = 1802 it
+/// The window holds every height within either age limit, inclusive. At s = 1802 it
 /// reaches 1757 (4 s blocks), 1786 (12 s) and 1622 (1 s).
 #[test]
 fn window_keeps_every_height_within_either_age_limit_including_equality() {
@@ -1308,7 +1308,7 @@ async fn terminal_own_commit_cannot_authenticate_a_publisher_changed_last_commit
     );
 }
 
-/// DATA-5.4-2: only the own-L1 landing ties the window to the chain; a re-signed terminal header
+/// Only the own-L1 landing ties the window to the chain; a re-signed terminal header
 /// is refused.
 #[tokio::test]
 async fn terminal_comet_hash_must_equal_the_own_l1_finalized_landing() {
@@ -1334,7 +1334,7 @@ async fn terminal_comet_hash_must_equal_the_own_l1_finalized_landing() {
     );
 }
 
-/// DATA-5.4-2: real signatures cannot certify forged powers.
+/// Real signatures cannot certify forged powers.
 #[tokio::test]
 async fn frame_validators_must_match_the_header_validators_hash() {
     let fx = std::sync::Arc::new(Fixture::new(6, 6));
@@ -1395,7 +1395,7 @@ async fn import_accepts_a_128_key_fallback_set() {
     assert!(imported.state().val_state.current.entries.iter().all(|entry| entry.power == 1));
 }
 
-/// DATA-5.4-2: a landed validator-set or time link break halts; an unlanded one is refused.
+/// A landed validator-set or time link break halts; an unlanded one is refused.
 #[tokio::test]
 async fn window_validator_and_time_links_halt_only_when_the_landed_chain_contains_them() {
     for (case, landed) in
@@ -1437,7 +1437,7 @@ async fn window_validator_and_time_links_halt_only_when_the_landed_chain_contain
     }
 }
 
-/// DATA-5.4-4: an inherited EL fence that contradicts the retained EL headers halts.
+/// An inherited EL fence that contradicts the retained EL headers halts.
 #[tokio::test]
 async fn inherited_checkpoint_absent_from_the_authenticated_ancestry_halts() {
     let forged = B256::repeat_byte(0xee);
@@ -1623,7 +1623,7 @@ impl L1Source for RecedesAfterRecoveryCheck {
     }
 }
 
-/// An unfinalized recovery anchor is missing material, not a bad candidate (DATA-5.4-1/5).
+/// An unfinalized recovery anchor is missing material, not a bad candidate.
 #[tokio::test]
 async fn recovery_historical_anchor_not_final_in_own_l1_is_unavailable() {
     let fx =
@@ -1846,7 +1846,8 @@ async fn review_recovery_first_consensus_block_refuses_old_generation_commit() {
     );
 }
 
-/// The 4.3 tests' checkpoint: L1 11 anchors 7 to 22, so s − 1 and s share its anchor words.
+/// The set-selection tests' checkpoint: L1 11 anchors 7 to 22, so s − 1 and s share its anchor
+/// words.
 const S: u64 = 12;
 
 /// Slots 255 and 256: the generation key list's hash and the minimum total stake `minimum`.
@@ -2285,7 +2286,7 @@ async fn import_installs_the_set_that_signs_s_as_parent_signers() {
     );
 }
 
-/// At s = c + 1 the generation keys sign s + 1, and s decides s + 2 under 4.3.
+/// At s = c + 1 the generation keys sign s + 1, and s decides s + 2 by the usual set selection.
 #[tokio::test]
 async fn import_at_the_first_block_after_the_start_reports_the_generation_keys_for_s_plus_1() {
     let fx =

@@ -185,7 +185,6 @@ func TestNativeFilePVPublicKeyLowSInteropBoundary(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-3.
 func TestRuntimeNeverRecreatesMissingStateForExistingNativeKey(t *testing.T) {
 	_, key, state := filePV(t)
 	before, err := os.ReadFile(key)

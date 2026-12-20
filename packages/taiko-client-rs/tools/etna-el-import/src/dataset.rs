@@ -267,7 +267,7 @@ fn rebuild_legacy_hashes(factory: &ImportFactory, hashed: &TempDir) -> Result<()
     Ok(())
 }
 
-/// The one state-root computation (DATA-5.3-4): from the installed leaves, against the trusted
+/// The one state-root computation: from the installed leaves, against the trusted
 /// root, writing the trie caches in chunks.
 fn rebuild_tries(factory: &ImportFactory, expected: B256) -> Result<(), ImportError> {
     let mut intermediate = None;

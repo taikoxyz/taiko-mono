@@ -907,7 +907,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         )))
     }
 
-    /// Verify the successor x + 1 of the parent x in `state` (spec 4.3), then advance `state`.
+    /// Verify the successor x + 1 of the parent x in `state`, then advance `state`.
     ///
     /// Both commits verify before any read the block's contents select. Returns what the
     /// decision at x read, absent at the generation's start.
@@ -1097,9 +1097,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
 
     /// The authenticated anchor the decided `tip` consumes, used only for back-pressure urgency.
     ///
-    /// Blocks are not certificate-checked (BATCH-6.3-12a). Any failure to authenticate the newest
-    /// witness falls back to `start`, which never undercounts depth (BACKP-6.4-10), and is not
-    /// remembered.
+    /// Blocks are not certificate-checked. Any failure to authenticate the newest witness falls
+    /// back to `start`, which never undercounts depth, and is not remembered.
     async fn tip_anchor(
         &self,
         start: &AnchorState,
@@ -1477,7 +1476,7 @@ fn snapshot_values(words: &StakingWords) -> Vec<U256> {
         .collect()
 }
 
-/// Checks the exact descending header chain and every consumed anchor (PROOF-6.2-33/34).
+/// Checks the exact descending header chain and every consumed anchor.
 ///
 /// The tip's canonicality is checked separately by `validate_reference`.
 pub fn verify_reference_chain(
@@ -1711,7 +1710,7 @@ mod tests {
         }
     }
 
-    /// LAND-6.1-5, ENC-A-31.
+    /// A batch may end at any height and carries one cut leaf per interior height.
     #[tokio::test]
     async fn prefix_ends_at_any_height_with_one_leaf_per_interior_height() {
         let fixture = Arc::new(Fixture::new(0, 8));
@@ -1839,7 +1838,7 @@ mod tests {
         }
     }
 
-    /// Only preparation runs KZG, once (PROOF-6.2-35/38).
+    /// Only preparation runs KZG, once.
     #[tokio::test]
     async fn prepare_verifies_its_built_sidecar_exactly_once() {
         let source = TrackingSource::new(Fixture::new(24, 30));
@@ -2103,7 +2102,7 @@ mod tests {
         .unwrap()
     }
 
-    /// LAND-6.1-5: no rounding, down to one block.
+    /// No rounding, down to one block.
     #[test]
     fn batch_cap_is_the_lower_limit() {
         assert_eq!(batch_cap(16, u64::MAX).unwrap(), 16);
@@ -2311,7 +2310,7 @@ mod tests {
         ));
     }
 
-    /// LAND-6.1-7.
+    /// `--land-to` ends the batch exactly at its height, or the batch is refused.
     #[tokio::test]
     async fn land_to_ends_the_batch_exactly_at_its_height_or_refuses() {
         let fixture = Arc::new(Fixture::new(18, 30));
@@ -2490,7 +2489,7 @@ mod tests {
         }
     }
 
-    /// BACKP-6.4-10: a forged witness at 23 gives depth 30 − 6 = 24, not 30 − 18 = 12.
+    /// A forged witness at 23 gives depth 30 − 6 = 24, not 30 − 18 = 12.
     #[tokio::test]
     async fn an_unauthenticated_tip_anchor_counts_pressure_from_the_checkpoint_anchor() {
         let mut fixture = Fixture::new(18, 30);
@@ -2897,7 +2896,7 @@ mod tests {
         );
     }
 
-    /// PROOF-6.2-42: no `/val_state` query.
+    /// Landing never sends a `/val_state` query.
     #[tokio::test]
     async fn landing_never_queries_the_app_validator_state() {
         for (checkpoint, tip) in [(0, 12), (7, 13)] {
@@ -3112,7 +3111,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_refuses_a_fetched_reference_chain_that_breaks_ancestry() {
-        // `prepare` is the one place fetched links are checked (PROOF-6.2-34).
+        // `prepare` is the one place fetched links are checked.
         let mut fixture = Fixture::new(24, 30);
         let tip = fixture.snapshot.l1_block_number - 1;
         assert!(fixture.anchors.values().all(|anchor| anchor.number != tip));
@@ -3292,7 +3291,7 @@ mod tests {
             Err(LanderError::Safety(_))
         ));
     }
-    /// Per-height signing sets and `missBitmap` (spec 4.3).
+    /// Per-height signing sets and `missBitmap`.
     mod signing_sets {
         use super::*;
         use crate::{

@@ -202,7 +202,6 @@ func TestTerminalIOPreservesCauseAndTimeoutClassification(t *testing.T) {
 	}
 }
 
-// START-10-6.
 func TestCometDialerAcceptsOnlyUnixAndPinnedNoise(t *testing.T) {
 	key := filepath.Join(t.TempDir(), "transport.json")
 	if err := transportKeygen([]string{"--transport-key", key}, io.Discard); err != nil {
@@ -237,7 +236,6 @@ func TestCometDialerAcceptsOnlyUnixAndPinnedNoise(t *testing.T) {
 	}
 }
 
-// START-10-6 vector 6.p.
 func TestNoisePinsBothPeerIDs(t *testing.T) {
 	cometKey, signerKey := ed25519.GenPrivKey(), ed25519.GenPrivKey()
 	listener, _ := noisePair(t, cometKey, signerKey)

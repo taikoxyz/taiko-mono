@@ -23,7 +23,7 @@ pub(super) struct PreparationCache {
     pub(super) seat_words: BTreeMap<(B256, Address), U256>,
     /// Anchor proof; reuse requires a freshly matching header hash.
     pub(super) anchor: Option<AnchorWitness>,
-    /// Number and L1 timestamp of the last own finalized header read (CONS-3.3-4).
+    /// Number and L1 timestamp of the last own finalized header read.
     pub(super) finalized_time: Option<(u64, u64)>,
     /// Fallback key lists the height's proposals fetched, by hash; `Commit` drops them.
     fallback_keys: HashMap<B256, FallbackKeys>,

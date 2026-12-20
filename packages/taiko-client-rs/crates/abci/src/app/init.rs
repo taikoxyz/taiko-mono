@@ -29,8 +29,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ///
     /// CometBFT re-sends `InitChain` while the app reports height 0; a re-sent request must
     /// re-verify to exactly the stored start state. Missing inputs keep the request pending.
-    /// Success also counts as the EL reconcile of the current connection set. Answers appHash of
-    /// the start (CONS-3.1-8, ENC-A-29b.e), the same on every re-send (CONS-3.1-9).
+    /// Success also counts as the EL reconcile of the current connection set. Answers the start's
+    /// app hash, the same on every re-send.
     pub(super) async fn init_chain(
         &mut self,
         req: request::InitChain,
@@ -56,7 +56,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if restart && self.state.as_ref() != Some(&state) {
             return Err(AbciError::AlreadyInitialized);
         }
-        // Recorded on every InitChain: later records are recomputed from it (SYNC-9-5c).
+        // Recorded on every InitChain: later records are recomputed from it.
         self.store.save_val_state(&state.val_state)?;
         if restart {
             tracing::info!(chain_id = %state.chain_id, "InitChain re-sent at genesis; re-verified");
@@ -151,7 +151,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(state)
     }
 
-    /// Handles a failed startup attempt by its [`classify`] class (SYNC-9-7): missing data closes
+    /// Handles a failed startup attempt by its [`classify`] class: missing data closes
     /// readiness and waits out `backoff` for a retry; anything else fails.
     pub(super) async fn await_startup_input(
         &self,
@@ -229,7 +229,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 crate::recovery::bootstrap_from(&self.params, w, anchor, keys)?
             }
         };
-        // RECOV-8.1-7: the EL takes the settled block at c in place of its own.
+        // The EL takes the settled block at c in place of its own.
         let (number, hash) = (w.el_header.number, w.el_header.hash_slow());
         self.sync_el_to("EL sync to the recovery start", number, hash).await?;
         if let Some(parent) = w.parent_headers.first() &&
@@ -242,7 +242,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .into());
         }
         // The first recovered block executes on c's state: wait for it rather than halt on that
-        // first execution (SYNC-9-7).
+        // first execution.
         let state = self.engine.historical_state_available(hash);
         if !within("EL recovery start state read", self.opts.engine_timeout, state).await? {
             return Err(crate::RecoveryError::Unavailable(format!(

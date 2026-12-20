@@ -49,10 +49,9 @@ impl Driver {
 
     /// Derive Unzen proposals until finalized L1 proves the fork has closed its proposal stream.
     ///
-    /// The closing core-state read is pinned to that finalized L1 hash. This mode disables
-    /// preconfirmation ingress and returns only between completed serial proposal batches, so
-    /// no driver-owned Engine write remains in flight when the caller starts Etna. The caller
-    /// exclusively owns `receipt_path`; completion is durably recorded there before returning.
+    /// Preconfirmation ingress is off and it returns only between proposal batches, so no driver
+    /// Engine write is in flight when Etna starts. Completion is durably recorded in
+    /// `receipt_path`, which the caller owns, before returning.
     pub async fn run_until_etna(
         &self,
         fork_timestamp: u64,

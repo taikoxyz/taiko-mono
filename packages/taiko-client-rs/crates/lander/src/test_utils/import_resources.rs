@@ -167,7 +167,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
     let mut a = observe(&mut fx, 11, time(q0), (q0, keccak256(q0.to_be_bytes()), prefix_comet(q0)));
     vs.height = s;
     fx.val_states.insert(s, vs.clone());
-    // The package carries the state after s - 1 (DATA-5.4-3).
+    // The package carries the state after s - 1.
     let mut before = vs.clone();
     before.height = s - 1;
     fx.val_states.insert(s - 1, before);
@@ -279,7 +279,7 @@ async fn generate(dir: &Path, s: u64, period: u64, u: u64) {
             Some(last_results),
         );
         if h == s {
-            // Header(s) commits the preimage for s - 1 with ELHash(s - 1) (CONS-3.1-8).
+            // Header(s) commits the preimage for s - 1 with ELHash(s - 1).
             pair.block.header.app_hash = app_hash(parent.hash, &fx.val_states[&(s - 1)]);
             resign_at(&mut pair, &fx.committees[&0], &keys, native_time(h + 1));
         }

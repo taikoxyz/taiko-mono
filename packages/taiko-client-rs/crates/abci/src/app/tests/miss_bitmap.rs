@@ -349,7 +349,7 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     assert_eq!(parent_members(&proposer), members(&generation_set));
 }
 
-/// RECOV-8-20a (8.md 20a.b): B's LastCommit lists the candidate that signed B − 1; B + 1's
+/// B's LastCommit lists the candidate that signed B − 1; B + 1's
 /// lists the fallback keys, so its bitmap is 0.
 #[tokio::test]
 async fn first_fallback_block_counts_its_candidate_signed_parent() {

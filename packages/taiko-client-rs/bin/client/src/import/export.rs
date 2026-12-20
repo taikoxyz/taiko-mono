@@ -41,14 +41,14 @@ pub struct Request {
     #[arg(long)]
     pub out: PathBuf,
     /// Offline stock Comet data directory containing state.db at s - 1. Required beyond the
-    /// fixed start (DATA-5.4-8).
+    /// fixed start.
     #[arg(long)]
     pub comet_state_dir: Option<PathBuf>,
     /// Stock Comet helper used to compare the independent state snapshot before publication.
     #[arg(long, default_value = "etna-comet-import")]
     pub comet_helper: PathBuf,
-    /// The archived raw validator-state preimage after s - 1 (DATA-5.4-3), for a source app that
-    /// already pruned it.
+    /// The archived raw validator-state preimage after s - 1, for a source app that already
+    /// pruned it.
     #[arg(long)]
     pub validator_state: Option<PathBuf>,
 }
@@ -66,7 +66,7 @@ async fn header(provider: &alloy_provider::RootProvider, n: u64) -> R<Header> {
     }
     Ok(h)
 }
-/// Collect a package for `request.height`, authenticate it as `import` will (DATA-5.4-2) and
+/// Collect a package for `request.height`, authenticate it as `import` will and
 /// publish it at `request.out` by one rename. An interrupted export leaves a deletable
 /// `.<out>.export-*` directory.
 pub async fn run(own: &Own, request: &Request) -> R<Value> {
@@ -245,7 +245,7 @@ pub async fn run(own: &Own, request: &Request) -> R<Value> {
     sync(parent)?;
     Ok(json!({"phase":"exported","height":height,"generation":generation}))
 }
-/// Compare against the independent node's committed stock state before publishing (DATA-5.4-8).
+/// Compare against the independent node's committed stock state before publishing.
 async fn verify_stock(
     request: &Request,
     stock: &Path,
@@ -311,8 +311,8 @@ async fn decision_inputs<L: abci::L1Source + ?Sized>(
     Ok((staking, keys))
 }
 
-/// The validator-state preimage after `height - 1` (DATA-5.4-3/8), from `archived` or the app's
-/// `/val_state` query; none at the fixed start (DATA-5.4-1). Unauthenticated until verified.
+/// The validator-state preimage after `height - 1`, from `archived` or the app's `/val_state`
+/// query; none at the fixed start. Unauthenticated until verified.
 async fn preimage(
     comet: &impl CometSource,
     height: u64,
@@ -370,7 +370,7 @@ mod tests {
         }
     }
 
-    /// DATA-5.4-3/8.
+    /// Export reads the preimage at s - 1, or the archived file when given; none at the start.
     #[tokio::test]
     async fn export_reads_s_minus_1_at_non_multiple_of_6() {
         let archive = Archive::default();

@@ -31,9 +31,9 @@ pub(crate) struct HomeConfig<'a> {
     pub node: &'a crate::keys::NodeKey,
 }
 
-/// Writes a CometBFT home into `dir` with the P2P settings the supervisor requires (START-10-6,
-/// LIMIT-12-2), so a test full node syncs only with [`full_node_key`]. JSON logs let the
-/// supervisor follow replay and resume an undecided height (RECOV-8.2-2).
+/// Writes a CometBFT home into `dir` with the P2P settings the supervisor requires, so a test
+/// full node syncs only with [`full_node_key`]. JSON logs let the supervisor follow replay and
+/// resume an undecided height.
 pub(crate) fn write_home(dir: &Path, c: &HomeConfig<'_>) -> Result<()> {
     ensure!(!c.signer_addr.is_empty(), "validator harness requires priv_validator_laddr");
     let full_node = full_node_key().node_id();

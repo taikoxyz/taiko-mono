@@ -202,7 +202,7 @@ pub fn block_parts(block: &RawBlock) -> Result<tendermint::block::parts::Header,
 
 /// Checks the body against the header's commitments and returns its one transaction. The last
 /// commit must be empty at start + 1 and present after it. A certificate signs only the
-/// header, so landed blocks need this too. `app_hash` is not checked (PROOF-6.2-42).
+/// header, so landed blocks need this too. `app_hash` is not checked.
 pub fn verify_body_at_start<'a>(
     pair: CertifiedBlockRef<'a>,
     expected_height: u64,

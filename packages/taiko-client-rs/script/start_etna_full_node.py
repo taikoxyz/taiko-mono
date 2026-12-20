@@ -4,9 +4,8 @@
 An imported store starts like any other. Every start is one run of this launcher: holding the
 writer lease, and so with no Comet running on the home, it reads and checks the Comet config,
 copies the executable into a sealed memfd whose digest must be the one the deployment manifest
-pins (CONS-3.1-1), deletes the pending-evidence store, and nothing else (CONS-3.1-10,
-LIMIT-12-22), and execs exactly that memfd, as the validator supervisor does
-(etna_comet_guard.py).
+pins, deletes the pending-evidence store and nothing else, and execs exactly that memfd, as the
+validator supervisor does (etna_comet_guard.py).
 """
 import fcntl
 import importlib.util

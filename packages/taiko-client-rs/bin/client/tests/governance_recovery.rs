@@ -102,7 +102,7 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
             );
             build_unpromoted_generation_candidate(&f, old_head.hash).await?;
             let installed = commands.install_command(&plan, "first").await?;
-            // RECOV-8.2-1/8.2-5: a new HRS domain; the old chain's HRS keeps its bytes.
+            // A new HRS domain; the old chain's HRS keeps its bytes.
             let new_chain = installed.chain_id()?;
             assert_ne!(new_chain, old_chain);
             assert_eq!(
@@ -551,7 +551,7 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         commands.lander = true;
         let second_plan = commands.prepare_command(2).await?;
         assert_ne!(fs::read(&first_plan)?, fs::read(&second_plan)?);
-        // RECOV-8-14
+        // Generation two gets new stores; generation one's are never reused.
         let second_installed = commands.install_command(&second_plan, "g2").await?;
         let mut second = commands.start_recovered(&second_installed, "generation-two-zero").await?;
         wait_committed(&c.cmt, 1, &mut second).await?;

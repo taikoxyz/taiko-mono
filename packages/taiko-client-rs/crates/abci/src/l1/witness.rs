@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(facts.last_checkpoint_hash, B256::ZERO);
     }
 
-    /// STOR-B-15a, STOR-B-24.
+    /// Rules schedule bits above the stop time are reserved, so an anchor setting them fails.
     #[test]
     fn anchor_rejects_reserved_rules_schedule_bits_above_stop_time() {
         for (word, accepted) in [
@@ -509,8 +509,8 @@ mod tests {
         verify_genesis_inbox(state.state_root(), &w, INBOX)
     }
 
-    /// STOR-B-9: S's record must be the start write's: parent S, generation 0, Comet hash 0
-    /// and a nonzero EL hash, with no reserved bit set.
+    /// S's landing record must be the start write: parent S, generation 0, Comet hash 0, a
+    /// nonzero EL hash and no reserved bit set.
     #[test]
     fn genesis_requires_the_start_write_at_s() {
         let mut genesis = sample_genesis_record();

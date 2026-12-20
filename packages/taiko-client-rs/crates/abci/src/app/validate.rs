@@ -81,7 +81,7 @@ pub enum Rejection {
     /// The block's transactions are not exactly one well-formed envelope.
     #[error("malformed envelope: {0}")]
     Envelope(EnvelopeError),
-    /// `ProcessProposal`: a placeholder proposal with no transaction (RECOV-8-10).
+    /// `ProcessProposal`: a placeholder proposal with no transaction.
     #[error("placeholder proposal: the proposer built no block")]
     PlaceholderProposal,
     /// A header field or a consensus predicate fails ([`RuleViolation`]).
@@ -165,7 +165,7 @@ pub enum Rejection {
     /// `PrepareProposal`: the EL built a header that breaks the derived fields.
     #[error("built block breaks the derived header: {0}")]
     BuiltHeader(RuleViolation),
-    /// The raw execution block exceeds the block size bound (CONS-3.4-13).
+    /// The raw execution block exceeds the block size bound.
     #[error("execution block needs {bytes} RLP bytes, above the {max}-byte block size bound")]
     BlockSizeBound {
         /// Canonical execution block RLP length, in bytes.
@@ -448,7 +448,7 @@ fn candidate_anchor(
     }
 }
 
-/// Rejects raw execution blocks above the block size bound (CONS-3.4-13).
+/// Rejects raw execution blocks above the block size bound.
 pub fn check_execution_size(block: &crate::ExecutionBlock) -> Result<(), Rejection> {
     use alethia_reth_primitives::etna::ETNA_MAX_BLOCK_BYTES;
     use alloy_rlp::Encodable;

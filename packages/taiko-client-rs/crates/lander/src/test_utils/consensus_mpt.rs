@@ -269,7 +269,7 @@ pub(crate) fn l2_state(params: &ChainParams, words: Vec<(B256, U256)>) -> State 
     State::new(vec![(params.staking, words)])
 }
 
-/// appHash (ENC-A-29b) of `block_hash` and `state` as a header field.
+/// The appHash of `block_hash` and `state` as a header field.
 pub fn app_hash(block_hash: B256, state: &ValState) -> tendermint::AppHash {
     let hash = abci::valstate::app_hash(block_hash, state.hash());
     tendermint::AppHash::try_from(hash.to_vec()).unwrap()
@@ -418,7 +418,7 @@ impl Fixture {
         let comet = B256::from_slice(self.blocks[&height].block.header.hash().as_bytes());
         slots.insert(inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height));
         slots.insert(inbox::slot(inbox::LAST_CHECKPOINT_HASH), el.into());
-        slots.insert(inbox::slot(259), U256::from(recovery_nonce)); // STOR-B-15; not an anchor field.
+        slots.insert(inbox::slot(259), U256::from(recovery_nonce)); // Recovery nonce.
         for (slot, word) in inbox::landing_record_slots(height).into_iter().zip([
             U256::from(parent),
             el.into(),
@@ -442,9 +442,8 @@ impl Fixture {
         self.states.insert(next, state);
     }
 
-    /// Retain multiple landing records `(height, EL hash, Comet hash)` in the same finalized
-    /// root, including deliberate hash-authenticated contradiction fixtures supplied by the
-    /// caller. Each keeps its packed word and writes the three-word slot 257 record.
+    /// Writes landing records `(height, EL hash, Comet hash)` into the same finalized root,
+    /// contradictory ones included, each as its packed word and three-word slot 257 record.
     pub fn import_landings(&mut self, records: &[(u64, B256, B256)]) {
         let number = self.snapshot.l1_block_number;
         let mut accounts = self.states[&number]
@@ -906,7 +905,7 @@ impl Fixture {
             pair.block.header.time =
                 tendermint::Time::from_unix_timestamp(bft_time_secs as i64, 0).unwrap();
             pair.block.header.next_validators_hash = signing_sets[&(height + 1)].validators.hash();
-            // CONS-3.1-8: the parent's app_hash.
+            // The parent's app_hash.
             pair.block.header.app_hash = app_hash(parent.hash, &val_states[&(height - 1)]);
             super::consensus::resign(&mut pair, &signing_sets[&height], &keys);
             decide_at(
@@ -1584,7 +1583,7 @@ pub(crate) async fn import_package(
         start_header: Some(fx.headers[&0].clone()),
         recovery_bootstrap: None,
         boundary_header: None,
-        // The preimage for s - 1 that header(s)'s app_hash commits (DATA-5.4-3).
+        // The preimage for s - 1 that header(s)'s app_hash commits.
         validator_state: if height == 0 {
             Bytes::new()
         } else {

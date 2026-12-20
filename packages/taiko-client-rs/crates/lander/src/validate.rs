@@ -696,7 +696,7 @@ mod tests {
         }
     }
 
-    /// PROOF-6.2-17 (vectors 17.m..q).
+    /// A commit counts only one round of precommits for the block ID.
     #[test]
     fn commit_rule_counts_one_round_of_precommits_for_the_block_id() {
         const CHAIN: &str = "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4";
@@ -715,7 +715,7 @@ mod tests {
             block
         };
         assert!(verify(&all(Type::Prevote, 0, Some(id))).is_err(), "17.m");
-        // 17.n: rounds that only pass 2/3 together.
+        // Votes from two rounds that pass 2/3 only together.
         for round in [0u16, 1] {
             let mut block = original.clone();
             block.commit.round = round.into();
@@ -749,7 +749,7 @@ mod tests {
         .unwrap();
         let moved = tendermint::block::Id { part_set_header: parts, ..id };
         assert!(verify(&all(Type::Precommit, 0, Some(moved))).is_err(), "17.p");
-        // 17.q: a later-round commit is accepted.
+        // A later-round commit is accepted.
         let mut later = all(Type::Precommit, 2, Some(id));
         later.commit.round = 2u16.into();
         verify(&later).unwrap();
@@ -855,7 +855,7 @@ mod tests {
             Err(ValidationError::Commitment("evidence"))
         ));
         assert!(verify_structure(&original, None, 1, B256::repeat_byte(4)).is_err());
-        // The lander leaves app_hash unchecked (PROOF-6.2-42).
+        // The lander leaves app_hash unchecked.
         let mut block = original.clone();
         block.block.header.app_hash = vec![0; 32].try_into().unwrap();
         crate::test_utils::consensus::resign(&mut block, &committee, &keys);

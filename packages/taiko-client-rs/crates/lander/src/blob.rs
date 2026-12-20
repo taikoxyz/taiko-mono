@@ -1,4 +1,4 @@
-//! Canonical V6 blob construction and decoding in Unzen's blob encoding (DATA-5.2-2), through
+//! Canonical V6 blob construction and decoding in Unzen's blob encoding, through
 //! `protocol::shasta::BlobCoder`.
 use alloy_eips::eip7594::BlobTransactionSidecarVariant;
 use alloy_primitives::B256;
@@ -24,7 +24,7 @@ use alloy_eips::eip4844::{BYTES_PER_BLOB, Blob};
 /// four header bytes.
 pub const PAYLOAD_BYTES_PER_BLOB: usize = BYTES_PER_BLOB * 127 / 128 - 4;
 
-/// The most blobs one landing carries (LAND-6.1 step 5); not an operator setting.
+/// The most blobs one landing carries; not an operator setting.
 pub const MAX_LANDING_BLOBS: usize = 6;
 
 /// Number of blobs needed for a payload; does not allocate or compute KZG proofs.
@@ -63,7 +63,7 @@ pub fn build(payload: &[u8], limits: &Limits, mode: SidecarMode) -> Result<Prepa
     }
     let versioned_hashes = sidecar.versioned_hashes().collect();
     let prepared = PreparedBlobs { payload_bytes: payload.len(), sidecar, versioned_hashes };
-    // The hashes enter the statement only once the sidecar verifies (PROOF-6.2-35/38).
+    // The hashes enter the statement only once the sidecar verifies.
     verify(&prepared).map_err(|error| LanderError::Safety(format!("built blob {error}")))?;
     Ok(prepared)
 }
@@ -80,8 +80,8 @@ pub(crate) fn kzg_verifications() -> usize {
     KZG_VERIFICATIONS.with(std::cell::Cell::get)
 }
 
-/// Verify that the sidecar binds its blobs to the ordered versioned hashes (PROOF-6.2-35,
-/// BATCH-6.3-13). The lander's only KZG sidecar check.
+/// Verify that the sidecar binds its blobs to the ordered versioned hashes. The lander's only
+/// KZG sidecar check.
 pub fn verify(blobs: &PreparedBlobs) -> Result<()> {
     #[cfg(test)]
     KZG_VERIFICATIONS.with(|count| count.set(count.get() + 1));
@@ -159,7 +159,7 @@ mod tests {
         assert!(decode(&[blob], &limits(1)).is_err());
     }
 
-    /// ENC-A-23c/23d (vectors 23c.a, 23d.f): a top bit a masking decoder would accept.
+    /// A top bit in the first field element, which a masking decoder would accept.
     #[test]
     fn the_23c_a_blob_with_a_top_bit_in_its_first_field_element_does_not_decode() {
         let prepared = build(&[0xff], &limits(1), SidecarMode::Eip4844).unwrap();

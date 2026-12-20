@@ -1,11 +1,11 @@
-//! Node-local checkpoint trust read by the signing gate (SYNC-9-10) and trust status
-//! (SYNC-9-15), so no signature needs its own L1 read. Never enters the app hash.
+//! Node-local checkpoint trust read by the signing gate and trust status, so no signature needs
+//! its own L1 read. Never enters the app hash.
 //!
 //! Phases of one signer session ([`TrustPhase`]), moved by the sequential app worker:
-//! acquiring (every start and `begin_session`, SYNC-9-4) -> catching_up (a target is pending)
-//! -> ready (EL and Comet hashes match the latest known target, SYNC-9-5) -> halted. A
-//! contradiction before the first match exits the process (SYNC-9-7); after it, a conflict or a
-//! larger generation revokes trust while the process keeps running (SYNC-9-6a, RECOV-8-15).
+//! acquiring (every start and `begin_session`) -> catching_up (a target is pending) -> ready (EL
+//! and Comet hashes match the latest known target) -> halted. A contradiction before the first
+//! match exits the process; after it, a conflict or a larger generation revokes trust while the
+//! process keeps running.
 use std::{
     io::Read,
     sync::{Arc, Mutex, PoisonError},
@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// First pause of a ready session's checkpoint reads after a failure; doubles up to
-/// [`FOLLOW_RETRY_MAX`], so an unreachable L1 does not eat the worker's time (RECOV-8-5).
+/// [`FOLLOW_RETRY_MAX`], so an unreachable L1 does not eat the worker's time.
 pub const FOLLOW_RETRY_INITIAL: Duration = Duration::from_secs(1);
 
 /// Cap of the pause between the latest-checkpoint reads of a ready session.
@@ -131,7 +131,7 @@ pub struct TrustSnapshot {
     pub generation: Option<u64>,
     /// Recovery evidence summary; null for generation zero and before authentication.
     pub recovery_start: Option<RecoveryTrustStart>,
-    /// Current phase; only [`TrustPhase::Ready`] authorizes signing (SYNC-9-10/9-15).
+    /// Current phase; only [`TrustPhase::Ready`] authorizes signing.
     pub phase: TrustPhase,
     /// Latest authenticated checkpoint: matched while ready, pending otherwise.
     pub target: Option<CheckpointTarget>,
@@ -139,7 +139,7 @@ pub struct TrustSnapshot {
     pub committed_head: Option<BlockRef>,
     /// Available only when the current session is ready.
     pub trusted_consensus_head: Option<BlockRef>,
-    /// The only height admitted for signing (SYNC-9-10), set only while ready: the durable
+    /// The only height admitted for signing, set only while ready: the durable
     /// committed boundary plus one. At most `i64::MAX`.
     pub eligible_height: Option<u64>,
     /// Reason for remaining closed, if available.
@@ -411,7 +411,7 @@ impl TrustHandle {
     }
 
     /// Makes an anchor-proven `target` above the known and matched ones pending, closing signing
-    /// until compared (SYNC-9-6a, CONS-3.4-16). Errs with a revocation reason on a conflict.
+    /// until compared. Errs with a revocation reason on a conflict.
     pub(super) fn raise(&self, target: CheckpointTarget) -> Result<(), String> {
         let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let snapshot = &state.snapshot;
@@ -469,9 +469,9 @@ impl TrustHandle {
 enum Outcome {
     /// Publish the attempt's snapshot.
     Publish,
-    /// The read failed while a matched result stands: keep it and pause (RECOV-8-5).
+    /// The read failed while a matched result stands: keep it and pause.
     Unavailable(AbciError),
-    /// Revoke trust while the process keeps running (SYNC-9-6a, RECOV-8-15).
+    /// Revoke trust while the process keeps running.
     Revoke(Revocation),
 }
 
@@ -531,7 +531,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.store.directory().join("checkpoint-trust.sock")
     }
 
-    /// Performs one bounded trust attempt. A [`ErrorClass::Contradiction`] halts (SYNC-9-7);
+    /// Performs one bounded trust attempt. A [`ErrorClass::Contradiction`] halts;
     /// other errors become the retry reason; a conflict while following revokes trust.
     pub(crate) async fn refresh_trust(&mut self) -> Result<(), AbciError> {
         let mut snapshot = self.trust.snapshot();
@@ -569,7 +569,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Err(error) if classify(&error) == ErrorClass::Contradiction => {
                 let error = contradiction_halt(error);
                 // A stale result cannot halt a newer session. The fatal record makes the next
-                // start refuse (RECOV-8-16).
+                // start refuse.
                 if self.trust.revoke_if_session(&snapshot.session_id, error.to_string()) {
                     self.store.record_fatal(&error.to_string())?;
                     return Err(error);
@@ -583,7 +583,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// Revokes trust for the rest of the process, which keeps running (SYNC-9-6a, RECOV-8-15).
+    /// Revokes trust for the rest of the process, which keeps running.
     pub(super) fn revoke_checkpoint_trust(&self, reason: &str) {
         if self.trust.revoke(reason) {
             self.record_revocation(reason);
@@ -637,7 +637,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }));
             }
             Err(error) if classify(&error) == ErrorClass::Contradiction => return Err(error),
-            // A failed read never clears a known target (SYNC-9-6a); a matched one stands.
+            // A failed read never clears a known target; a matched one stands.
             Err(error) if snapshot.is_ready() && snapshot.target_matched() => {
                 return Ok(Outcome::Unavailable(error));
             }
@@ -709,7 +709,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             let header = self.pinned_header(&target).await?;
             self.verify_switch_genesis(&state.genesis, &header).await?;
         }
-        // Every session reads the latest checkpoint itself before it trusts (SYNC-9-4).
+        // Every session reads the latest checkpoint itself before it trusts.
         if snapshot.progress.observed_l1.is_none() {
             snapshot.reason = Some("waiting for the own finalized L1 view".into());
             return Ok(Outcome::Publish);
@@ -720,7 +720,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(Outcome::Publish)
     }
 
-    /// Re-authenticates a recovery generation's evidence for a new session (RECOV-8.4-2).
+    /// Re-authenticates a recovery generation's evidence for a new session.
     async fn recheck_recovery(&self, snapshot: &mut TrustSnapshot) -> Result<(), AbciError> {
         let bootstrap = self
             .store
@@ -757,7 +757,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Makes `latest` the pending target when above the known one and publishes at once, so
-    /// signing closes before the comparison (SYNC-9-6a). Returns `false` when L1 regressed below
+    /// signing closes before the comparison. Returns `false` when L1 regressed below
     /// the pending target.
     fn adopt(
         &self,
@@ -842,7 +842,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 self.confirm_target_header(&header).await?;
                 return Ok(Observation::Superseded(facts.recovery_generation));
             }
-            // Below R the own L1 lags (SYNC-9-7); from R on the generation never decreases.
+            // Below R the own L1 lags; from R on the generation never decreases.
             if let Some(recovery) = &state.recovery &&
                 number < recovery.l1_number
             {
@@ -874,7 +874,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }))
     }
 
-    /// Authenticates `target`'s slot 257 record (STOR-B-9) at the L1 block that proved it and
+    /// Authenticates `target`'s slot 257 record at the L1 block that proved it and
     /// returns its Comet block ID. A contradicting record is a safety halt.
     async fn read_landing(
         &self,
@@ -946,7 +946,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Reconfirms `header` is still own-finalized after its proofs were read. A receding view
-    /// retries; a different hash is a contradiction (SYNC-9-7).
+    /// retries; a different hash is a contradiction.
     async fn confirm_target_header(&self, header: &RawL1Header) -> Result<(), AbciError> {
         match within(
             "trust reconfirm finalized L1",
@@ -1002,7 +1002,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Follows parent hashes from the durable head down to the target and returns the conflict
-    /// when the EL hash there differs (SYNC-9-5). Broken ancestry halts; missing history retries.
+    /// when the EL hash there differs. Broken ancestry halts; missing history retries.
     async fn verify_link(
         &self,
         state: &AppState,
@@ -1080,7 +1080,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 }
 
-/// A checkpoint conflict: revocation when following (SYNC-9-6a), else a halt (SYNC-9-7).
+/// A checkpoint conflict: revocation when following, else a halt.
 fn mismatch(following: bool, conflict: String) -> Result<Outcome, AbciError> {
     if following {
         Ok(Outcome::Revoke(Revocation::Conflict(conflict)))

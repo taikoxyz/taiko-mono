@@ -360,7 +360,7 @@ pub fn signed_pair(
         validators_hash: committee.hash(),
         next_validators_hash: next.hash(),
         consensus_hash: Hash::Sha256([2; 32]),
-        // CONS-3.1-8; the lander leaves it unchecked (PROOF-6.2-42), so a zero hash stands in.
+        // The lander leaves app_hash unchecked, so a zero state hash stands in.
         app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
         last_results_hash: None,
         evidence_hash: Some(merkle(&[])),

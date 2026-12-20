@@ -3,7 +3,7 @@
 #
 # On linux/amd64 with a Docker daemon of that architecture, copy the official executable out of
 # the official image and check it against comet-manifest.json, the digest the validator
-# supervisor requires (CONS-3.1-1). Upstream published no executable for any other platform, so
+# supervisor requires. Upstream published no executable for any other platform, so
 # elsewhere build the exact unmodified source instead. That build is not the official executable
 # and the supervisor refuses it by default; for local tests this script writes
 # target/etna-signer/comet-manifest.test.json pinning it, which ETNA_COMET_MANIFEST may name.

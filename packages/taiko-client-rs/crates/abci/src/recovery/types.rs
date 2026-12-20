@@ -63,8 +63,8 @@ pub enum RecoveryError {
     /// Missing history, nonfinal inputs or failed acquisition; grants no authority.
     #[error("recovery input unavailable: {0}")]
     Unavailable(String),
-    /// The own EL does not hold the landing's settled block at c (RECOV-8.1-7). Unavailable
-    /// input, never a contradiction.
+    /// The own EL does not hold the landing's settled block at c. Unavailable input, never a
+    /// contradiction.
     #[error(
         "recovery input unavailable: the execution engine does not serve the settled block {el_hash} at recovery start {height}"
     )]

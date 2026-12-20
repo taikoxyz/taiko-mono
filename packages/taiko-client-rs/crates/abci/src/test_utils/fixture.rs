@@ -603,8 +603,8 @@ pub(crate) fn recovery_fixture_editing(
     (fx, l1, engine, witness)
 }
 
-/// [`AppOptions::default`] with no anchor hold and an anchor interval of 1 (CONS-3.3-4), so the
-/// proposer moves its anchor as soon as L1 finalizes.
+/// [`AppOptions::default`] with no anchor hold and an anchor interval of 1, so the proposer moves
+/// its anchor as soon as L1 finalizes.
 pub(crate) fn test_options() -> AppOptions {
     AppOptions {
         anchor_hold: std::time::Duration::ZERO,

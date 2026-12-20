@@ -274,7 +274,7 @@ async fn snapshot_stubs_ignore_unrepresentable_fields_and_keep_the_socket_open()
     server.abort();
 }
 
-/// CONS-3.1-9.
+/// Each new connection, not each request, bumps the connection epoch.
 #[tokio::test]
 async fn every_accepted_connection_bumps_the_app_connection_epoch() {
     let dir = tempfile::tempdir().unwrap();
@@ -531,7 +531,7 @@ impl AbciHandler for Halting {
     }
 }
 
-/// SYNC-9-12: a begun session is verified by the time the handshake `Info` is answered.
+/// A begun session is verified by the time the handshake `Info` is answered.
 #[tokio::test]
 async fn a_begun_session_is_checked_before_the_next_queued_request() {
     let fx = Fixture::genesis(1);

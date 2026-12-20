@@ -50,8 +50,8 @@ pub async fn select_export<L: L1Source + ?Sized>(
 /// Authenticate the original genesis, own-finalized generation and retained landing, then
 /// consume exactly one ascending native block window. Yields once per frame.
 ///
-/// This is the only window authentication (DATA-5.4-2): callers must hand the stock installer
-/// exactly these frames. The result never permits signing.
+/// This is the only window authentication: callers must hand the stock installer exactly these
+/// frames. The result never permits signing.
 pub async fn authenticate_import<L, I>(
     package: &ImportPackage,
     blocks: I,
@@ -127,7 +127,7 @@ where
         };
     let (landing, snapshot) =
         own_landing(own_l1, params, package.checkpoint_height, &fixed, recovery_witness).await?;
-    // The start state InitChain persists for the same genesis (DATA-5.4-1, RECOV-8.4-7).
+    // The start state InitChain persists for the same genesis.
     let mut state = fixed
         .start_state(package.genesis.chain_id.clone(), start_parent, start_anchor)
         .map_err(candidate)?;
@@ -216,7 +216,7 @@ where
     let mut terminal_root = None;
     let mut anchor_below = None;
     let mut terminal_app_hash = None;
-    // DATA-5.4-3.
+    // The validator state after s - 1, from s's authenticated preimage.
     let mut val_state_before = None;
     let fixed_params_hash = abci::genesis::GenesisConsensusParams::etna_hash();
     let mut rejected = None;
@@ -282,8 +282,8 @@ where
             }
         } else {
             verify_boundary(package.boundary_header.as_ref(), &pair, w, start)?;
-            // Only w + 1's envelope authenticates the EL header at w (DATA-5.4-2); a bad body
-            // is left to the checks below.
+            // Only w + 1's envelope authenticates the EL header at w; a bad body is left to the
+            // checks below.
             let transactions = pair.block.data.iter().cloned().map(Bytes::from).collect::<Vec<_>>();
             if pair.block.header.data_hash == Some(validate::data_hash(&pair.block.data)) &&
                 abci::single_envelope(&transactions)
@@ -395,7 +395,6 @@ where
     // s + 1's LastCommit lists the set that signs s, the current set after s - 1.
     state.parent_signers = before.current.entries.clone();
     state.anchor = latest_anchor.expect("terminal block has anchor");
-    // DATA-5.4-4, DATA-5.4-6.
     state.execution_floor =
         Some(abci::ExecutionFloor { number: landing.height, hash: state.parent.hash });
     let fence = state.anchor.inbox.last_checkpoint_height;
@@ -831,7 +830,7 @@ fn same_powers(set: &abci::valstate::ValSet, powers: &[(abci::key::ConsensusKey,
         powers.iter().copied().collect::<BTreeMap<_, _>>()
 }
 
-/// Where `set`, the set that signs s + 1 at `height` s, comes from (spec 4.3).
+/// Where `set`, the set that signs s + 1 at `height` s, comes from.
 ///
 /// The import lacks s − 1's post-state, so a set matching the anchor's list is reported as the
 /// list ([`FallbackReason::Imported`] unless the minimum is 2^256 − 1); anything else is a
@@ -888,8 +887,8 @@ fn next_signers(
     }
 }
 
-/// The set that signs s + 2, decided at `height` s as FinalizeBlock(s) does (spec 4.3), its
-/// source, and the fallback key list s's `anchor` proves.
+/// The set that signs s + 2, decided at `height` s as FinalizeBlock(s) does, its source, and the
+/// fallback key list s's `anchor` proves.
 ///
 /// A missing proof or list is unavailable; one that does not verify is a bad candidate.
 fn decide_after(
@@ -964,8 +963,8 @@ enum ContentFault {
     Unsupported(String),
 }
 
-/// Native header fields fixed for the whole generation (CONS-3.1-9, START-10-21,
-/// START-10.1-3d).
+/// Native header fields fixed for the whole generation: block and app version, chain id and
+/// consensus parameters.
 fn fixed_header_fault(
     header: &tendermint::block::Header,
     chain_id: &str,
@@ -983,7 +982,7 @@ fn fixed_header_fault(
     })
 }
 
-/// Refuse a header whose EvidenceHash is not the empty list's (CONS-3.1-10, DATA-5.4-5).
+/// Refuse a header whose EvidenceHash is not the empty list's.
 fn evidence_fault(header: &tendermint::block::Header) -> Option<ContentFault> {
     let empty = tendermint::Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<
         tendermint::crypto::default::Sha256,
@@ -1086,8 +1085,7 @@ struct DataProjection {
 }
 
 /// Read a block's height and, at s, check it against the landing before any other decoding,
-/// returning the authenticated `preimage` for s − 1. Oversized blocks (START-10-21) are refused
-/// first.
+/// returning the authenticated `preimage` for s − 1. Oversized blocks are refused first.
 fn check_header_projection(
     block: &Bytes,
     landing: &Landing,

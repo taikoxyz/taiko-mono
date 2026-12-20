@@ -1,6 +1,6 @@
 // etna-comet-import reads and verifies independent stock state for export, installs
 // authenticated checkpoint windows into fresh offline stock stores, and repairs a generation's
-// first block after the stock handshake stopped on it (CONS-3.1-9).
+// first block after the stock handshake stopped on it.
 package main
 
 import (
@@ -60,7 +60,7 @@ func run(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(report)
 }
 
-// snapshotHeight prints the committed height x of a stopped stock state snapshot as JSON.
+// snapshotHeight prints the committed height of a stopped stock state snapshot as JSON.
 func snapshotHeight(args []string) error {
 	flags := flag.NewFlagSet("snapshot-height", flag.ContinueOnError)
 	dir := flags.String("comet-state-dir", "", "offline snapshot directory containing the stock state.db")
@@ -133,7 +133,7 @@ func exportFirstBlock(args []string) error {
 }
 
 // repairFirstBlock repairs a stopped home whose stock handshake stops on the generation's first
-// block (CONS-3.1-9), printing one JSON report line.
+// block, printing one JSON report line.
 func repairFirstBlock(args []string) error {
 	flags := flag.NewFlagSet("repair-first-block", flag.ContinueOnError)
 	home := flags.String("home", "", "stopped stock home whose handshake stops on the first block")

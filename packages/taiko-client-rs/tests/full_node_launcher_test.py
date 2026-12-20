@@ -1,7 +1,6 @@
 """The full-node launcher's pre-start guards (script/start_etna_full_node.py and
 script/etna_comet_guard.py) with real child processes: the executable digest the deployment
-manifest pins (CONS-3.1-1) and the pending-evidence store deleted before every start
-(CONS-3.1-10, LIMIT-12-22)."""
+manifest pins and the pending-evidence store deleted before every start."""
 import fcntl
 import importlib.util
 import json
@@ -75,7 +74,7 @@ class FullNodeLauncherTests(unittest.TestCase):
     def test_only_the_pinned_executable_starts(self):
         """The executable whose digest the manifest pins for this platform starts; any other, an
         unsupported platform, a manifest for another release and a missing manifest are refused
-        before Comet starts (CONS-3.1-1 vector 1.f)."""
+        before Comet starts."""
         proc = self.launch()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.started(), [f"absent start --home {self.home}"])
@@ -126,7 +125,7 @@ class FullNodeLauncherTests(unittest.TestCase):
     def test_the_sealed_copy_is_the_one_executed(self):
         """The executable is copied into a sealed memfd as it is hashed, and the copy is what
         runs: a write to the file in place, or another file renamed over its path, after the
-        check reaches neither, and the copy refuses every write (CONS-3.1-1)."""
+        check reaches neither, and the copy refuses every write."""
         guard = guard_module()
         sealed = guard.sealed_comet_executable(json.loads(self.manifest.read_text()), str(self.stub))
         try:
@@ -151,7 +150,7 @@ class FullNodeLauncherTests(unittest.TestCase):
 
     def test_pending_evidence_store_is_deleted_before_every_start(self):
         """With no Comet on the home, every start deletes <db_dir>/evidence.db and nothing else:
-        the WAL, block and state stores and their neighbours stay (CONS-3.1-10 vectors 10.f/10.g)."""
+        the WAL, block and state stores and their neighbours stay."""
         data = self.home / "data"
         kept = {data / "blockstore.db/000001.ldb": "blocks", data / "state.db/000001.ldb": "state",
                 data / "cs.wal/wal": "wal", data / "priv_validator_state.json": "dummy",

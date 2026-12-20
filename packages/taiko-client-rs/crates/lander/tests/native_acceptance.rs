@@ -49,7 +49,7 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
     assert_eq!(event.data.lastHeight, request.batch.input.lastHeight);
     let height = request.batch.input.lastHeight.to::<u64>();
     assert_eq!(f.checkpoint().await?.0, height);
-    // The record holds the terminal EL and Comet hashes (STOR-B-9).
+    // The record holds the terminal EL and Comet hashes.
     let record = view(
         &f.anvil.provider,
         f.inbox,

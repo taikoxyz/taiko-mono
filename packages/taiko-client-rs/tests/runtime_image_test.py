@@ -35,7 +35,7 @@ for executable in ["/app/etna-signer", "/usr/bin/cometbft", "/app/taiko-client"]
 version = subprocess.check_output(["cometbft", "version"], text=True).strip()
 # Exact stock source 22a3494 retains this upstream stale version constant.
 assert version == "0.39.0+22a3494", version
-# CONS-3.1-1: upstream published no linux/arm64 executable, so the supervisor refuses that image.
+# Upstream published no linux/arm64 executable, so the supervisor refuses that image.
 manifest = json.loads(Path("/app/comet-manifest.json").read_text())
 assert (manifest["release"], manifest["source_commit"]) == ("v0.40.1", "22a34944f1b94d090d8a485433716cea8029a596"), manifest
 comet_sha256 = hashlib.sha256(Path("/usr/bin/cometbft").read_bytes()).hexdigest()
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                               comet_sha256=comet_sha256, official_executable=False,
                               supervisor_refuses_unofficial_comet=True)))
         raise SystemExit(0)
-    # CONS-3.1-10: the supervisor deletes this before every Comet start.
+    # The supervisor deletes this before every Comet start.
     (home / "data/evidence.db").mkdir()
     (home / "data/evidence.db/etna-pending-marker").write_text("pending")
     (home / "data/keep.marker").write_text("kept")

@@ -34,8 +34,8 @@ pub trait CometSource: Send + Sync {
     async fn status(&self) -> Result<CometStatus>;
     /// Reads a complete block and its decision certificate at exactly `height`.
     async fn block(&self, height: u64) -> Result<CertifiedBlock>;
-    /// Reads the unauthenticated validator-state preimage (ENC-A-29a) after `height`. Every
-    /// failure is [`LanderError::Temporary`].
+    /// Reads the unauthenticated validator-state preimage after `height`. Every failure is
+    /// [`LanderError::Temporary`].
     async fn val_state(&self, height: u64) -> Result<Vec<u8>>;
     /// Reads the unauthenticated keys and powers stored for `height` (`/validators`), in the
     /// node's order; the caller checks them against a header. More than [`MAX_SET_MEMBERS`]
@@ -695,8 +695,8 @@ mod tests {
     }
 
     /// At the tip, stock `/commit` marks the node's seen commit `canonical: false`. A handover
-    /// stalled at H + 2 leaves it as H + 1's only commit (ACCEPTANCE section 2, item 1), so it
-    /// reads like a canonical one; `verify_commit` still checks its signers.
+    /// stalled at H + 2 leaves it as H + 1's only commit, so it reads like a canonical one;
+    /// `verify_commit` still checks its signers.
     #[tokio::test]
     async fn reads_the_tip_commit_marked_noncanonical() {
         let (_, committee, keys) = committee(&[1]);

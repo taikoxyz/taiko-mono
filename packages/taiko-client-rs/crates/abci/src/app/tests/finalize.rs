@@ -1141,7 +1141,7 @@ fn only_anchor_confirmations(calls: &[L1Call]) -> bool {
     calls.iter().all(|c| matches!(c, L1Call::Finalized | L1Call::CanonicalHash(_)))
 }
 
-/// CONS-3.1-8, ENC-A-29b: the validator state after x, never before (29b.c).
+/// The app hash covers the validator state after the block, never the one before it.
 #[tokio::test]
 async fn finalize_block_and_info_answer_the_app_hash_of_the_block_and_validator_state() {
     let fx = short_limit();

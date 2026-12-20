@@ -57,8 +57,8 @@ pub struct AppState {
     /// `deserialize_with` stops serde from reading a missing key as `None`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub recovery: Option<RecoveryStart>,
-    /// The landed checkpoint s and ELHash(s) a checkpoint import installed this store at
-    /// (DATA-5.4-4); `None` for a store started by `InitChain`. Required, like `recovery`.
+    /// The checkpoint a checkpoint import installed this store at; `None` for a store started
+    /// by `InitChain`. Required, like `recovery`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub execution_floor: Option<ExecutionFloor>,
     /// Inbox account authenticated at genesis, so a restart cannot switch contracts.
@@ -68,8 +68,8 @@ pub struct AppState {
     /// The generation's maximum anchor age in seconds, from its generation record
     /// ([`RecoveryStart::max_anchor_age`]).
     pub max_anchor_age: u64,
-    /// Logical EL boundary (== `parent.number`); the Etna start S or c before the first generation
-    /// commit.
+    /// Logical EL boundary (== `parent.number`); before the first generation commit, the
+    /// boundary preceding the generation's first block.
     pub last_height: u64,
     /// Exact new-generation Comet block ID; zero before the first generation commit.
     pub last_comet_hash: B256,
@@ -249,13 +249,13 @@ impl From<Unusable> for FallbackReason {
     }
 }
 
-/// The oldest EL block a checkpoint-imported store holds with its state (DATA-5.4-4).
+/// The oldest EL block a checkpoint-imported store holds with its state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFloor {
     /// The checkpoint height s.
     pub number: u64,
-    /// ELHash(s).
+    /// The EL block hash at height s.
     pub hash: B256,
 }
 
@@ -395,7 +395,7 @@ impl Store {
     }
 
     /// Archive every committed height's validator-state preimage in an operator-managed
-    /// directory that is never pruned or overwritten (DATA-5.4-8).
+    /// directory that is never pruned or overwritten.
     pub fn with_val_archive(mut self, archive: Option<PathBuf>) -> Self {
         self.archive = archive;
         self
@@ -576,8 +576,7 @@ impl Store {
         self.val_updates().append(height, &body)
     }
 
-    /// Retires validator records below `floor` and returns how many files it removed
-    /// (SYNC-9-5c).
+    /// Retires validator records below `floor` and returns how many files it removed.
     ///
     /// Keeps the newest valid snapshot below `floor`, so s − 1 stays recomputable, and the
     /// updates above it; without one nothing is deleted.
@@ -640,8 +639,8 @@ impl Store {
         self.save_bytes(&bytes, "recovery-bootstrap.json", "recovery-bootstrap.json.tmp")
     }
 
-    /// Installs a checkpoint import landed at `s = state.last_height` as `Commit` would leave it
-    /// (DATA-5.4-4): bootstrap, Comet block ID, validator state, then the AppState last.
+    /// Installs a checkpoint import landed at `s = state.last_height` as `Commit` would leave it:
+    /// bootstrap, Comet block ID, validator state, then the AppState last.
     ///
     /// Each write is durable before the next, so a crash leaves no state and a rerun completes
     /// it. The caller syncs the directory itself. The floor must be s; a different installed
@@ -811,7 +810,7 @@ mod tests {
         }
     }
 
-    /// A package at any landed s needs s − 1's preimage (DATA-5.4-8), after pruning too.
+    /// A checkpoint package at s needs the validator-state preimage of s − 1, after pruning too.
     #[test]
     fn archived_preimage_survives_pruning() {
         let tmp = tempfile::tempdir().unwrap();

@@ -188,8 +188,7 @@ func TestSupervisorSIGKILLBeforeHaltRetainsSignerFence(t *testing.T) {
 }
 
 // A SIGKILL inside the state fsync leaves this boot's inflight marker: a restart on the same boot
-// exits 3 (RECOV-8.2-3); after a reboot the signer continues from the HRS (RECOV-8.2-1,
-// SYNC-9-13).
+// exits 3; after a reboot the signer continues from the HRS.
 func TestSIGKILLMidSignRefusesTheSameBootAndResumesAfterReboot(t *testing.T) {
 	_, key, state := filePV(t)
 	root := shortTemp(t)

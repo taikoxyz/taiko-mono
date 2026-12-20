@@ -17,8 +17,8 @@ mod window;
 pub use authenticate::{authenticate_import, select_export};
 pub use window::evidence_expired;
 
-/// Oldest canonical EL header needed for the next block's BLOCKHASH context and DATA-5.4-4's
-/// U ancestry fence.
+/// Oldest canonical EL header needed for the next block's BLOCKHASH context and the
+/// unsettled-depth (U) ancestry fence.
 pub fn header_floor(start: u64, height: u64, unsettled_limit: u64) -> u64 {
     height
         .saturating_sub(255)
@@ -100,8 +100,7 @@ pub struct ImportPackage {
     pub recovery_bootstrap: Option<abci::recovery::RecoveryBootstrap>,
     /// Predecessor header at w, authenticated by the first block's LastBlockID; absent at o.
     pub boundary_header: Option<tendermint::block::Header>,
-    /// Exact appendix-A preimage of valStateHash(s − 1) (DATA-5.4-3); empty only for
-    /// fixed-start initialization.
+    /// Exact preimage of valStateHash(s − 1); empty only for fixed-start initialization.
     pub validator_state: Bytes,
     /// Ascending linked EL prefix from at least min(w, [`header_floor`]) through w; empty when
     /// that range is only the start header. Streamed in `execution_headers.jsonl`.
@@ -128,8 +127,8 @@ pub struct ImportValidator {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowBlock {
-    /// Original unmodified stock protobuf, including its evidence list, which must be empty
-    /// (CONS-3.1-10), and LastCommit.
+    /// Original unmodified stock protobuf, including its evidence list, which must be empty,
+    /// and LastCommit.
     pub block: Bytes,
     /// Original canonical own-height commit protobuf; nonterminal copies equal LastCommit.
     pub commit: Bytes,
@@ -157,7 +156,7 @@ pub struct Landing {
 pub struct VerifiedImport {
     /// Exact post-checkpoint application metadata, with the validator state derived for s.
     state: AppState,
-    /// The validator state after s − 1 (DATA-5.4-3), absent on the fixed-genesis path.
+    /// The validator state after s − 1, absent on the fixed-genesis path.
     val_state_before: Option<ValState>,
     /// Original generation genesis, never normalized to s+1.
     genesis: GenesisDoc,
@@ -181,7 +180,7 @@ impl VerifiedImport {
     pub fn val_state_before(&self) -> Option<&ValState> {
         self.val_state_before.as_ref()
     }
-    /// The post-s AppHash the stores install and Info reports (DATA-5.4-4, CONS-3.1-8).
+    /// The post-s AppHash the stores install and Info reports.
     pub fn app_hash(&self) -> B256 {
         abci::valstate::app_hash(self.state.parent.hash, self.state.val_state.hash())
     }
@@ -245,8 +244,7 @@ fn validate_selected_landing(
     Ok(())
 }
 
-/// Authenticate the validator-state preimage for s − 1 against header(s)
-/// (DATA-5.4-3, DATA-5.4-5).
+/// Authenticate the validator-state preimage for s − 1 against header(s).
 ///
 /// An `app_hash` mismatch is a bad candidate; any later fault is `Safety`, since the header
 /// commits the preimage.

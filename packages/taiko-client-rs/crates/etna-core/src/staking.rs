@@ -1,5 +1,5 @@
-//! `EtnaStaking` storage layout (spec appendix B): the snapshot and key-to-seat words nodes and
-//! guests read. Slot arithmetic wraps in 256 bits; words are returned whole and unmasked.
+//! `EtnaStaking` storage layout: the snapshot and key-to-seat words nodes and guests read. Slot
+//! arithmetic wraps in 256 bits; words are returned whole and unmasked.
 
 use alloy_primitives::{Address, B256, U256, b256, keccak256};
 

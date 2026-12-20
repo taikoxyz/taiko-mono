@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::ImportError;
 
-/// U's largest value, 262,144, plus the inherited finalized checkpoint just below the range.
+/// The largest unsettled block limit, 262,144, plus the inherited finalized checkpoint just below
+/// the range.
 const MAX_HEADERS: u64 = 262_145;
 /// One manifest line's capacity; a canonical header's JSON line is under 2 KiB.
 const LINE_LIMIT: u64 = 16 * 1024;
@@ -42,9 +43,9 @@ pub struct HeaderManifest {
     pub chain_id: u64,
     /// Checkpoint proven by the inherited anchor; the next block may advance it.
     pub finalized_height: u64,
-    /// Hash at `finalized_height`; never replaced with s or zero.
+    /// Hash at `finalized_height`; never replaced with the terminal hash or zero.
     pub finalized_hash: B256,
-    /// Contiguous ascending context ending at s.
+    /// Contiguous ascending context ending at the terminal header.
     pub headers: Vec<Header>,
 }
 
@@ -191,17 +192,17 @@ impl VerifiedHeaders<'_> {
         &self.manifest.headers
     }
 
-    /// The terminal header s.
+    /// The terminal header.
     pub fn terminal(&self) -> &Header {
         self.manifest.headers.last().expect("verified range is nonempty")
     }
 
-    /// The inherited finalized checkpoint q and its hash.
+    /// The inherited finalized checkpoint and its hash.
     pub fn finalized(&self) -> (u64, B256) {
         (self.manifest.finalized_height, self.manifest.finalized_hash)
     }
 
-    /// Original EL genesis hash, not the generation's start o.
+    /// Original EL genesis hash, not the recovery generation's start.
     pub fn genesis_hash(&self) -> B256 {
         self.genesis_hash
     }

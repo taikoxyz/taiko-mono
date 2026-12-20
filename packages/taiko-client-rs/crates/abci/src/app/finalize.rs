@@ -112,7 +112,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             validator_updates = validator_updates.len(),
             "block finalized"
         );
-        // CONS-3.1-8: the validator state includes this response's updates.
+        // The app hash covers the validator state with this response's updates.
         let app_hash = app_hash(&next);
         self.pending = Some(next);
         self.pending_val_updates = updates;
@@ -125,11 +125,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Validates a decided block this node did not judge live (SYNC-9-1), including the
-    /// node-local anchor and checkpoint checks. A failed check is a safety halt.
+    /// Validates a decided block this node did not judge live, including the node-local anchor
+    /// and checkpoint checks. A failed check is a safety halt.
     ///
     /// Transactions that are not exactly one envelope wait while their anchor header is not yet
-    /// final or supported (RECOV-8-6).
+    /// final or supported.
     async fn validate_cold(
         &self,
         state: &AppState,
@@ -230,7 +230,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let (hash, min_total_stake) = (facts.fallback_keys_hash, facts.min_total_stake);
         let held =
             next.fallback_keys.get(&hash).cloned().or_else(|| self.prefetched_fallback_keys(hash));
-        // COMM-4.3-3a: a minimum of 2^256 − 1 rules every candidate out, so skip the read.
+        // A minimum of 2^256 − 1 rules every candidate out, so skip the read.
         let unusable = if min_total_stake == U256::MAX {
             None
         } else {
@@ -400,7 +400,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.publish_state_metrics();
         let state = self.state.as_ref().expect("committed state");
         self.trust.committed(state);
-        // SYNC-9-6a: a checkpoint above the last matched one stays pending until compared.
+        // A checkpoint above the last matched one stays pending until compared.
         self.observe_anchor_checkpoint(&state.anchor);
         Ok(response::Commit { data: Default::default(), retain_height: Height::from(0u32) })
     }
@@ -697,7 +697,7 @@ impl AnchorRead {
     }
 }
 
-/// The doubling pause schedule of one request's retries on missing data (SYNC-9-7).
+/// The doubling pause schedule of one request's retries on missing data.
 #[derive(Debug)]
 pub(super) struct Backoff {
     /// What is retried, for the logs, e.g. "the decided block".

@@ -162,7 +162,7 @@ impl LinuxRuntime {
             report["installed"] == true && report["start_height"] == commands.start_height,
             "{report}"
         );
-        // The runbook's signer step (RECOV-8.2-1/8.2-5).
+        // The runbook's signer step.
         let chain = self.chain_id()?;
         let hrs = format!("{SIGNER}/hrs/{chain}.json");
         let log = format!("{SIGNER}/domains/domains.log");
@@ -187,7 +187,7 @@ impl LinuxRuntime {
             serde_json::from_slice(&self.read(&format!("{HOME}/config/genesis.json"))?)?;
         Ok(genesis.chain_id)
     }
-    /// The operator's restart inside the runtime (START-10-6): app, supervisor, lander.
+    /// The operator's restart inside the runtime: app, supervisor, lander.
     pub async fn start_recovered(
         &self,
         f: &ContractFixture,
@@ -221,8 +221,7 @@ impl LinuxRuntime {
         })
         .await
         .context("recovered app never listened")??;
-        // The installed home is in the container, so its inbound peers are added here
-        // (LIMIT-12-2).
+        // The installed home is in the container, so its inbound peers are added here.
         let mut env: Vec<(String, String)> = test_harness::supervisor_command(
             Path::new(HOME),
             Path::new(APP),

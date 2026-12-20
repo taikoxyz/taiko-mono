@@ -11,9 +11,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "test_utils::consensus_mpt::import_resources::signed_checkpoint_resource_phase"
-# Unsettled limits U: the devnet's and the largest allowed; the EL installs U + 1 headers.
+# Unsettled block limits: the devnet's and the largest allowed; the EL installs limit + 1 headers.
 UNSETTLED_LIMITS = (151_200, 262_144)
-# Checkpoints s measured at each U.
+# Checkpoint heights measured at each limit.
 HEIGHTS = (400_008, 800_016)
 
 

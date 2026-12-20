@@ -391,7 +391,7 @@ mod tests {
         BlockId as RawBlockId, Header as RawHeader, PartSetHeader as RawPartSetHeader,
     };
 
-    /// DATA-5.2-5: an executionBlock of exactly 124,000 bytes (RLP headers counted) lands;
+    /// An executionBlock of exactly 124,000 bytes (RLP headers counted) lands;
     /// 124,001 does not.
     #[test]
     fn v1_landed_import_rejects_oversize_and_non_unzen_execution() {
@@ -907,7 +907,7 @@ mod tests {
         assert!(encoding_error(decode(&uncompressed, &limits())).contains("zlib"));
     }
 
-    /// DATA-5.2-3: items wrapped as byte strings are refused.
+    /// Items wrapped as byte strings are refused.
     #[test]
     fn payload_items_that_wrap_the_execution_block_in_a_byte_string_are_rejected() {
         let blocks = chain(2);
@@ -922,7 +922,7 @@ mod tests {
         assert!(decode(&frame(VERSION, &wrapped), &limits()).is_err());
     }
 
-    /// DATA-5.2-6: streams from any compressor settings, stored blocks included, are accepted.
+    /// Streams from any compressor settings, stored blocks included, are accepted.
     #[test]
     fn any_zlib_stream_of_the_canonical_list_is_accepted() {
         use flate2::{Compression, write::ZlibEncoder};

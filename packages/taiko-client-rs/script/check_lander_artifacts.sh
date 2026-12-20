@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
-# Check that script/gen_lander_artifacts.sh, run on the pinned protocol revision, reproduces the
-# committed lander contract fixtures and the shared Etna vectors (testdata/etna_vectors) byte for
-# byte.
-#
-# The pinned revision is checked out in a temporary git worktree (fetched from origin when it is
-# not local; with `--depth=1` only when the repository is already shallow, so a full clone stays
-# full). Needs a Foundry build of the commit that generated the fixtures (manifest.json
-# `foundryVersion`, the `Commit SHA:` line of `forge --version`), pnpm and python3; only the
-# commit is compared, because release channels print different version lines for the same build
-# (`1.5.1-stable` from foundryup, `1.5.1-v1.5.1` from foundry-toolchain). `pnpm install` needs the
-# network unless PNPM_OFFLINE=1 with a warm pnpm store.
+# Check that script/gen_lander_artifacts.sh, run on the pinned protocol revision in a temporary
+# worktree, reproduces the committed lander fixtures, bindings and Etna vectors byte for byte.
+# Needs pnpm, python3 and the Foundry build whose `Commit SHA:` manifest.json records; release
+# channels print different version lines for one commit, so only the commit is compared.
+# `pnpm install` needs the network unless PNPM_OFFLINE=1 with a warm pnpm store.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

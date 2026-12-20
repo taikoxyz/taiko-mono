@@ -17,11 +17,11 @@ import (
 
 // The domains log lists every chain_id whose HRS state was ever initialized for this key. It
 // lives on another volume than the states, so a logged chain without its state is lost signing
-// state, never a fresh start (RECOV-8.2-1/3).
+// state, never a fresh start.
 const domainsLogHeader = "etna-signer-domains-v1"
 
 // errSigningStateUnsafe marks signing state that is lost or uncertain. The supervisor latches the
-// exit; deleting or recreating state never restores service (RECOV-8.2-3).
+// exit; deleting or recreating state never restores service.
 var errSigningStateUnsafe = errors.New("signing state lost or uncertain (RECOV-8.2-3)")
 
 // exitSigningStateUnsafe is the exit status for errSigningStateUnsafe; other errors exit 1.
@@ -39,7 +39,7 @@ const maxDomainsLog = 1 << 20
 const maxChainIDLen = 50
 
 // validChainID accepts the stock length and the Etna `etna-<base64url>` charset, so a chain ID
-// is always one log line and one file name (START-10-15).
+// is always one log line and one file name.
 func validChainID(c string) error {
 	if len(c) == 0 || len(c) > maxChainIDLen {
 		return fmt.Errorf("chain ID must have 1 to %d characters", maxChainIDLen)
@@ -70,7 +70,7 @@ var syncDomainsLog = func(f *os.File) error {
 	return syncDirectory(filepath.Dir(f.Name()))
 }
 
-// ownerLock takes a nonblocking exclusive flock on a single-link lock file (RECOV-8.2-2).
+// ownerLock takes a nonblocking exclusive flock on a single-link lock file.
 func ownerLock(path string) (*os.File, error) {
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
@@ -205,7 +205,7 @@ func statePlacement(chain, state, log string) error {
 
 // initState durably creates chain's zero HRS, then logs the chain, under the key's owner lock and
 // the log's exclusive lock. A logged chain or an existing state is refused, so an HRS is never
-// reset (RECOV-8.2-1). A crash between the two leaves an unlogged zero state that serve refuses.
+// reset. A crash between the two leaves an unlogged zero state that serve refuses.
 func initState(chain, key, state, log string) error {
 	if err := statePlacement(chain, state, log); err != nil {
 		return err
@@ -278,8 +278,8 @@ func createZeroState(chain, state string) (err error) {
 }
 
 // openSigningState opens chain's HRS for serving. A refusal of the state itself is
-// errSigningStateUnsafe: nothing is created or reset (RECOV-8.2-1..3). The caller holds the locks
-// until release while serving (RECOV-8.2-2).
+// errSigningStateUnsafe: nothing is created or reset. The caller holds the locks until release
+// while serving.
 func openSigningState(chain, key, state, log string) (_ *guardedPV, release func(), err error) {
 	if err = statePlacement(chain, state, log); err != nil {
 		return nil, nil, err
@@ -326,7 +326,7 @@ func openSigningState(chain, key, state, log string) (_ *guardedPV, release func
 		return nil, nil, unsafeState("domains log %s: %v", log, err)
 	}
 	// An init-state killed before its fsync leaves a line a host crash can lose; make the log as
-	// read durable before any signature depends on it (RECOV-8.2-3).
+	// read durable before any signature depends on it.
 	if err = syncDomainsLog(journal); err != nil {
 		return nil, nil, unsafeState("domains log %s: fsync: %v", log, err)
 	}

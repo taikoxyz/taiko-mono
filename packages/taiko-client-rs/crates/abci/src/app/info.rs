@@ -23,19 +23,19 @@ pub const CODE_REJECTED: u32 = 1;
 pub const CHECK_TX_LOG: &str = "transactions go to the execution layer";
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Handles `Info`: the last committed height and its `app_hash` (CONS-3.1-8).
+    /// Handles `Info`: the last committed height and its `app_hash`.
     ///
     /// Reports height 0 while no block of this generation is committed, so CometBFT re-sends
     /// `InitChain`.
     ///
     /// The first `Info` on a new connection set reconciles the EL again, so `Info` never reports
-    /// a height the EL lacks (CONS-3.1-9). Later calls (e.g. RPC `/abci_info`, on the consensus
+    /// a height the EL lacks. Later calls (e.g. RPC `/abci_info`, on the consensus
     /// worker) answer from the committed state, so an EL hiccup cannot delay consensus.
     pub(super) async fn info(&mut self, _req: request::Info) -> Result<response::Info, AbciError> {
         let handshake = !self.el_reconciled();
         self.reconcile_el_once("startup Info").await?;
         if handshake && let Some(state) = &self.state {
-            // Logged for an operator diagnosing a CometBFT AppHash mismatch (SYNC-9-5c).
+            // Logged for an operator diagnosing a CometBFT AppHash mismatch.
             let report = super::AppHashReport::of(state);
             tracing::info!(%report, "handshake Info answers the committed app hash");
         }
@@ -55,7 +55,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Makes the EL serve the committed head before the server accepts any ABCI connection, so
-    /// CometBFT's handshake never meets a misaligned app (CONS-3.1-9). A contradiction is a
+    /// CometBFT's handshake never meets a misaligned app. A contradiction is a
     /// recorded safety halt. A no-op before `InitChain`.
     pub async fn align_startup(&mut self) -> Result<(), AbciError> {
         let result = self.reconcile_el_once("startup alignment").await;
@@ -77,7 +77,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Reconciles the EL with the committed state once per set of ABCI connections, retrying
-    /// missing data (SYNC-9-7).
+    /// missing data.
     ///
     /// Success records the count read before the reconcile started, so a connection accepted
     /// meanwhile makes the next `Info` reconcile again.
@@ -150,8 +150,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Makes sure the own EL serves the import's execution floor (DATA-5.4-4) and still holds its
-    /// state (DATA-5.4-6). Another block there is a safety halt; a missing one is missing data.
+    /// Makes sure the own EL serves the import's execution floor and still holds its state.
+    /// Another block there is a safety halt; a missing one is missing data.
     async fn check_execution_floor(&self, floor: ExecutionFloor) -> Result<(), AbciError> {
         let ExecutionFloor { number, hash } = floor;
         let timeout = self.opts.engine_timeout;
@@ -219,7 +219,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// records, never from CometBFT's.
     ///
     /// Retained from s − 1 (s the committed checkpoint, never below the start) through the
-    /// head; s − 1's is the preimage an import package at s carries (5.4).
+    /// head; s − 1's is the preimage an import package at s carries.
     pub fn val_state_preimage(&self, height: u64) -> Result<Vec<u8>, String> {
         let state = self.state.as_ref().ok_or("the app is not initialized")?;
         let floor = state.comet_history_floor().saturating_sub(1).max(state.start_height());

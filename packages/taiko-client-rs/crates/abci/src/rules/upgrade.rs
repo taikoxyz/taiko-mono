@@ -16,7 +16,7 @@ pub fn check_supported_rules(schedule: U256, timestamp: u64) -> Result<(), RuleV
     Ok(())
 }
 
-/// Applies the planned stop (START-10.1-14d) and the ruleset refusal.
+/// Applies the planned stop and the ruleset refusal.
 pub fn check_rules_schedule(
     schedule: U256,
     parent: &ParentInfo,

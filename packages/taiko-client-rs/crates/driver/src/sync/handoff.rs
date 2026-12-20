@@ -224,8 +224,7 @@ async fn verify_proposal_origin(
     }))
 }
 
-/// The last Unzen block, proven from Inbox state pinned to finalized L1; `None` while pending
-/// (WLP-INV-005/006).
+/// The last Unzen block, proven from Inbox state pinned to finalized L1; `None` while pending.
 pub(crate) async fn try_unzen_end(
     rpc: &Client,
     fork_timestamp: u64,

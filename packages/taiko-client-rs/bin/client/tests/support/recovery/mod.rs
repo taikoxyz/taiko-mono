@@ -287,7 +287,7 @@ impl Commands {
         }
         Ok(installed)
     }
-    /// The operator's restart on the installed stores (START-10-6).
+    /// The operator's restart on the installed stores.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -378,8 +378,7 @@ impl Commands {
     }
 }
 
-/// The runbook's signer step for a new generation (RECOV-8.2-1/8.2-5); earlier states keep their
-/// bytes.
+/// The runbook's signer step for a new generation; earlier states keep their bytes.
 pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     let log = test_harness::signer_domains_log(key_dir);
     let hrs = key_dir.join("hrs");

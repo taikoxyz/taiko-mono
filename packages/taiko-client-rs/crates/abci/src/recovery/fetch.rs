@@ -43,8 +43,7 @@ pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
 }
 
 /// [`authenticate_recovery`] through a read-only header reader instead of Engine access.
-/// A reader without the landing's block at c yields [`RecoveryError::StartNotHeld`]
-/// (RECOV-8.1-7).
+/// A reader without the landing's block at c yields [`RecoveryError::StartNotHeld`].
 pub async fn authenticate_recovery_with_headers<L, F, Fut>(
     l1: &L,
     params: &ChainParams,

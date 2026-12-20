@@ -258,7 +258,7 @@ pub(super) struct RpcLog {
     pub(super) removed: bool,
 }
 
-/// [`L1Source`] over a JSON-RPC provider at the operator's own L1 node (SYNC-9-16).
+/// [`L1Source`] over a JSON-RPC provider at the operator's own L1 node.
 ///
 /// Without `debug_getRawHeader` (e.g. anvil) the JSON header is re-encoded, but only while it has
 /// no field alloy's [`Header`] does not know, so a newer fork's fields are never dropped.

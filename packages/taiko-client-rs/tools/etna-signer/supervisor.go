@@ -27,12 +27,12 @@ const maxSupervisorFrame = 16 * 1024
 // deadline.
 var errSupervisorUnavailable = errors.New("supervisor channel unavailable")
 
-// supervisorClient is the signer's view of its supervisor (RECOV-8.2-2).
+// supervisorClient is the signer's view of its supervisor.
 type supervisorClient interface {
 	comet(deadline time.Time) (*cometReport, error)
 	observe(deadline time.Time) (*replayObservation, error)
 	wal(height int64, deadline time.Time) (*replayBinding, error)
-	// stopArmed and stopped implement the stop on a precommit (START-10.1-14b).
+	// stopArmed and stopped implement the stop after a precommit for a planned upgrade.
 	stopArmed(deadline time.Time) (bool, error)
 	stopped(height int64, round int32, deadline time.Time) error
 }
@@ -355,7 +355,7 @@ func (s *supervisorChannel) stopped(height int64, round int32, deadline time.Tim
 	return nil
 }
 
-// continuitySigner is a PrivValidator that enforces RECOV-8.2-2 itself.
+// continuitySigner is a PrivValidator that enforces the supervisor continuity checks itself.
 type continuitySigner interface {
 	types.PrivValidator
 	admit(cometReport) error
@@ -369,7 +369,7 @@ type continuitySigner interface {
 }
 
 // admitSession binds or fences the signer state for this transport's Comet before its first
-// signature (RECOV-8.2-2, SYNC-9-4). An unavailable channel is pending; a mismatch is final.
+// signature. An unavailable channel is pending; a mismatch is final.
 func (g *gate) admitSession(signer types.PrivValidator, deadline time.Time) error {
 	pv, ok := signer.(continuitySigner)
 	if !ok {
@@ -439,7 +439,7 @@ func (g *gate) requestFor(pv continuitySigner, height int64, deadline time.Time)
 	return request, nil
 }
 
-// armStop arms the stop on a precommit (START-10.1-14b).
+// armStop arms the stop on a precommit.
 func (g *gate) armStop(pv continuitySigner, deadline time.Time) {
 	if closed, height, round := pv.armStop(); closed {
 		g.reportStop(height, round, deadline)

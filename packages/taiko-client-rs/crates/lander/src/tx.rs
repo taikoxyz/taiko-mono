@@ -39,8 +39,7 @@ pub struct LandingReceipt {
     pub success: bool,
 }
 
-/// Sends one landing and waits until it is mined; only fees and the nonce are the sender's choice
-/// (BATCH-6.3-13).
+/// Sends one landing and waits until it is mined; only fees and the nonce are the sender's choice.
 #[async_trait]
 pub trait LandingSender: Send + Sync {
     /// The signing account.
@@ -143,7 +142,7 @@ pub fn signer_from_file(path: &Path) -> Result<PrivateKeySigner> {
 pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
     match error {
         // Estimation runs on the pending block, so a pending landing that covers the batch
-        // reverts it while the latest checkpoint has not moved (LAND-6.1-4).
+        // reverts it while the latest checkpoint has not moved.
         TxManagerError::ExecutionReverted { data: Some(ref data), .. }
             if data[..] == AlreadySettled::SELECTOR =>
         {

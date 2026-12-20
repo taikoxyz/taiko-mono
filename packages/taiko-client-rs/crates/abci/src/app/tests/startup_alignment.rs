@@ -1,4 +1,4 @@
-//! CONS-3.1-9: the EL is aligned with the committed head before the ABCI socket opens.
+//! The EL is aligned with the committed head before the ABCI socket opens.
 
 use std::time::Duration;
 
@@ -83,7 +83,7 @@ async fn handshake_info(stream: &mut TcpStream) -> pb::ResponseInfo {
     }
 }
 
-/// Vector 9.n: the two lost blocks are re-executed from retained bodies, signing closed.
+/// The two lost blocks are re-executed from retained bodies, signing closed.
 #[tokio::test]
 async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
     let fx = Fixture::genesis(1);
@@ -131,7 +131,7 @@ async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
     server.abort();
 }
 
-/// Vector 9.u: a lost body is reported and retried outside any handshake.
+/// A lost body is reported and retried outside any handshake.
 #[tokio::test]
 async fn startup_reports_the_missing_height_and_retries_without_serving() {
     let fx = Fixture::genesis(1);

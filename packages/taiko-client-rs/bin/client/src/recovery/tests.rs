@@ -275,7 +275,6 @@ impl Inputs {
 
 #[tokio::test]
 async fn prepare_authenticates_fixed_start_and_genesis() {
-    // RECOV-8.2-4, RECOV-8.4-2/7/9, START-10-15
     let source = Source::new();
     let params = source.params();
     let engine = ReadEngine::new(&source);
@@ -338,7 +337,7 @@ async fn prepare_authenticates_fixed_start_and_genesis() {
 
 #[tokio::test]
 async fn prepare_superseded_at_final_check_returns_no_plan() {
-    // RECOV-8-14: a newer generation on own finalized L1, at a second read or the final recheck.
+    // A newer generation on own finalized L1, at a second read or the final recheck.
     for first_reads in [1, 5] {
         let source = Source::new();
         let engine = ReadEngine::new(&source);
@@ -356,7 +355,6 @@ async fn prepare_superseded_at_final_check_returns_no_plan() {
 
 #[tokio::test]
 async fn prepare_later_checkpoint_keeps_fixed_genesis() {
-    // RECOV-8.4-15, SYNC-9-9
     let source = Source::new();
     let engine = ReadEngine::new(&source);
     let first = prepare(&source.params(), 1, source.clone(), &engine).await.unwrap();
@@ -369,7 +367,6 @@ async fn prepare_later_checkpoint_keeps_fixed_genesis() {
 
 #[tokio::test]
 async fn prepare_requires_el_state_at_start() {
-    // SYNC-9-16, RECOV-8.4-8
     let source = Source::new();
     let mut engine = ReadEngine::new(&source);
     engine.available = false;
@@ -387,7 +384,7 @@ async fn prepare_requires_el_state_at_start() {
 
 #[tokio::test]
 async fn prepare_reports_an_el_without_the_settled_block_at_c_as_missing() {
-    // RECOV-8.1-7/8.1-8: another block at c (vector 7.l) or none (7.i) is not invalid evidence.
+    // Another block at c, or none, is not invalid evidence.
     let source = Source::new();
     let w = source.witness();
     let settled = w.el_header.hash_slow();
@@ -513,7 +510,7 @@ async fn install_writes_genesis_config_and_p2p_key_into_fresh_stores() {
         };
         assert_eq!(names(&x.home), ["config", "data", "run"]);
         assert_eq!(names(&x.home.join("config")), ["config.toml", "genesis.json", "node_key.json"]);
-        // RECOV-8.2-2
+        // A fresh store instance ID.
         assert_eq!(names(&x.home.join("data")), [crate::store_instance::FILE]);
         assert!(crate::store_instance::valid(&read("data/etna-store-instance")));
         assert_eq!(mode(&x.home.join("data/etna-store-instance")), 0o600);
@@ -582,7 +579,7 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
     assert!(x.install(&plan).is_err());
     assert!(!x.home.join("config").exists() && !x.app.exists());
 
-    // RECOV-8-14/16, SYNC-9-5c
+    // An earlier generation's latch or snapshot in the app directory is refused.
     let snapshots = "val-state-00000000000000000000.log";
     for latch in ["fatal-evidence.txt", "validator-supervisor.halted", snapshots] {
         let x = inputs(VALIDATOR_TEMPLATE);
@@ -608,7 +605,7 @@ async fn install_refuses_foreign_home_used_app_store_tampered_plan_or_registered
         assert!(!x.home.exists() && !x.app.exists());
     }
 
-    // RECOV-8.2-2
+    // A registered key is never accepted as the P2P key.
     let x = inputs(VALIDATOR_TEMPLATE);
     let registered = test_harness::validator_keys(1)[0].priv_validator_key_json();
     let transport_shaped = serde_json::json!({"priv_key": registered["priv_key"].clone()});

@@ -52,7 +52,6 @@ func etnaParams() *types.ConsensusParams {
 	return params
 }
 
-// TestConsensusParamsAreFixed accepts only the fixed Etna params.
 func TestConsensusParamsAreFixed(t *testing.T) {
 	if BlockMaxBytes != 2097152 {
 		t.Fatal("block.max_bytes")
@@ -202,7 +201,6 @@ func loadState(t *testing.T, home string) sm.State {
 	return s
 }
 
-// RECOV-8.2-2.
 func TestInstallWritesAFreshStoreInstance(t *testing.T) {
 	p, term, _ := fixture(t)
 	seen := map[string]bool{}
@@ -226,7 +224,6 @@ func TestInstallWritesAFreshStoreInstance(t *testing.T) {
 	}
 }
 
-// DATA-5.4-4.
 func TestInstallCLIReportsStockTerminalIdentity(t *testing.T) {
 	work := t.TempDir()
 	binaryPath := filepath.Join(work, "etna-comet-import")
@@ -293,7 +290,7 @@ func TestStoredProposerAtSwitch(t *testing.T) {
 			}
 		}
 	}
-	// Vector 3.r: the proposer index is in canonical set order.
+	// The proposer index is in canonical set order.
 	p, term, vals = fixture(t)
 	next = types.NewValidatorSet([]*types.Validator{types.NewValidator(vals.Validators[0].PubKey, 10), types.NewValidator(key.PubKey(), 20)})
 	p.ValidatorState = makePreimage(100001, vals, next, 0, 1)
@@ -359,8 +356,7 @@ func addEvidence(t *testing.T, p *stockPackage, term *terminal, ev types.Evidenc
 	term.id = id
 }
 
-// CONS-3.1-10, DATA-5.4-3/5: the installer refuses evidence although authenticate_import
-// already halts on it.
+// The installer refuses evidence although authenticate_import already halts on it.
 func TestInstallRefusesEvidenceAndStartsWithAnEmptyPool(t *testing.T) {
 	p, term, vals := fixture(t)
 	addEvidence(t, p, &term, duplicateEvidence(t, 100000, time.Unix(150, 0).UTC(), vals))
@@ -407,7 +403,6 @@ func TestInstallRefusesEvidenceAndStartsWithAnEmptyPool(t *testing.T) {
 	}
 }
 
-// DATA-5.4-3.
 func TestTerminalCommitIsInstalledUnderBothCommitLookups(t *testing.T) {
 	p, term, _ := fixture(t)
 	home, dir := install(t, p, term)
@@ -492,7 +487,7 @@ func lightClientAttackVerdict(t *testing.T, data string, vals *types.ValidatorSe
 	return pool.CheckEvidence(types.EvidenceList{ev})
 }
 
-// DATA-5.4-3: light-client evidence at common height s needs C:s.
+// Light-client evidence at common height s needs C:s.
 func TestLightClientAttackAtTerminalHeightVerifies(t *testing.T) {
 	p, term, vals := fixture(t)
 	home, _ := install(t, p, term)
@@ -586,7 +581,7 @@ func windowFixture(t *testing.T) (*stockPackage, terminal, []*types.ValidatorSet
 	return p, term, sets
 }
 
-// ACCEPTANCE 7.5: a lunatic attack whose trusted signed header at s needs C:s.
+// A lunatic attack whose trusted signed header at s needs C:s.
 func TestLunaticLightClientAttackReadsCommonAndTerminalSignedHeaders(t *testing.T) {
 	p, term, sets := windowFixture(t)
 	home, _ := install(t, p, term)
@@ -695,7 +690,7 @@ func TestHistoricalValidatorLookupsAtChangesAndPeriodicCheckpoints(t *testing.T)
 	}
 }
 
-// DATA-5.4-3: LoadBlock can still reassemble the parts of a block with a wrong meta.
+// LoadBlock can still reassemble the parts of a block with a wrong meta.
 func TestReopenRefusesABlockMetaThatDiffersFromTheAuthenticatedHeader(t *testing.T) {
 	p, term, _ := windowFixture(t)
 	home, dir := install(t, p, term)
@@ -738,7 +733,7 @@ func rewriteValidatorsInfo(t *testing.T, home string, height int64, info *statep
 	}
 }
 
-// Vector 3.j: the periodic save height 100,000 must hold a full set.
+// The periodic save height 100,000 must hold a full set.
 func TestPeriodicSaveHeightNeedsAFullSet(t *testing.T) {
 	p, term, _ := windowFixture(t)
 	home, dir := install(t, p, term)
@@ -758,7 +753,7 @@ func TestPeriodicSaveHeightNeedsAFullSet(t *testing.T) {
 	}
 }
 
-// Vector 3.q: matching keys and powers are not enough without a valid stored proposer.
+// Matching keys and powers are not enough without a valid stored proposer.
 func TestStoredFullSetsNeedAMemberProposer(t *testing.T) {
 	outsider := types.NewValidator(secp256k1eth.PrivKey(bytes.Repeat([]byte{9}, 32)).PubKey(), 10)
 	for name, edit := range map[string]func(*types.ValidatorSet){

@@ -160,10 +160,8 @@ pub async fn connect_provider_with_timeout(url: Url) -> RpcResult<RootProvider> 
 /// Default HTTP request timeout, for callers without a deadline of their own.
 pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// The request timeout of an HTTP provider whose callers bound each call by `deadline`:
-/// `deadline`, but never below [`DEFAULT_HTTP_TIMEOUT`], which also bounds the calls made
-/// without a deadline of their own. The transport thus never cuts a call short of its caller's
-/// deadline.
+/// The request timeout for callers that bound each call by `deadline`: `deadline`, but never
+/// below [`DEFAULT_HTTP_TIMEOUT`], so the transport never cuts a call short of its deadline.
 pub fn http_timeout_for(deadline: Duration) -> Duration {
     deadline.max(DEFAULT_HTTP_TIMEOUT)
 }
@@ -173,9 +171,8 @@ fn reqwest_client_with_timeout(timeout: Duration) -> ReqwestClient {
     ReqwestClient::builder().timeout(timeout).build().expect("http client")
 }
 
-/// Build a [`RootProvider`] over HTTP(S) whose requests time out after `timeout`
-/// ([`DEFAULT_HTTP_TIMEOUT`] for callers without a deadline of their own). A caller with a
-/// longer deadline must pass at least that deadline, or the transport cuts its calls short.
+/// Build a [`RootProvider`] over HTTP(S) whose requests time out after `timeout`. A caller with
+/// a longer deadline must pass at least that deadline, or the transport cuts its calls short.
 pub fn connect_http_with_timeout(url: Url, timeout: Duration) -> RootProvider {
     let is_local = guess_local_url(url.as_str());
     let transport =
@@ -185,7 +182,6 @@ pub fn connect_http_with_timeout(url: Url, timeout: Duration) -> RootProvider {
 
 /// Build a credential-redacted provider with an HTTP response allocation cap, in bytes.
 /// Declared and streaming bodies are bounded before JSON decoding; redirects are disabled.
-/// Other constructors retain their existing response-size and redirect behavior.
 pub fn connect_http_with_limits(url: Url, timeout: Duration, max_bytes: usize) -> RootProvider {
     let is_local = guess_local_url(url.as_str());
     let client = ReqwestClient::builder()

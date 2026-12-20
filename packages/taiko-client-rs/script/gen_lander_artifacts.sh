@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Reproduce the Etna contract artifacts (the lander's Inbox bindings and the actual-contract
-# integration fixtures), and copy the Etna vectors shared with the contracts (testdata/etna_vectors)
-# from the same protocol revision. `PINNED_REVISION` is the only protocol pin: a re-pin edits it
-# and regenerates.
-# `script/check_lander_artifacts.sh` (`just check-lander-artifacts`) checks that this reproduces
+# Reproduce the Etna contract fixtures and copy the shared Etna vectors from the protocol revision
+# `PINNED_REVISION`, the only protocol pin. `just check-lander-artifacts` checks the result against
 # the committed files.
 set -euo pipefail
 

@@ -1,4 +1,4 @@
-//! Real CLI export and import; the published stores then run as ordinary ones (DATA-5.4-5/6).
+//! Real CLI export and import; the published stores then run as ordinary ones.
 use super::recovery::{
     CLIENT, Commands, Installed, package, process::Process, wait_checkpoint, wait_committed,
 };
@@ -100,7 +100,7 @@ async fn cli(base: &Path, tag: &str, args: &[String]) -> Result<Value> {
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
-/// SIGKILL mid-EL-install, rerun and restart (DATA-5.4-5/6).
+/// SIGKILL mid-EL-install, rerun and restart.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_latest_full_node_restarts_and_retries() -> Result<()> {
@@ -123,7 +123,7 @@ async fn checkpoint_import_across_a_candidate_and_fallback_switch() -> Result<()
     scenario(Scenario::AcrossSwitch).await
 }
 
-/// s = o (DATA-5.4-1).
+/// An import at the fixed start s = o runs stock InitChain from the original genesis.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn checkpoint_import_fixed_start_runs_original_stock_init_chain() -> Result<()> {
@@ -297,7 +297,7 @@ async fn older(f: &ContractFixture, c: &mut ContractConsensus, commands: &Comman
     let root = base.join("import");
     let ready = import(f, commands, &x, &root, "import").await?;
     ensure!(ready == json!({"phase": "ready", "generation": 0, "execution_floor": s}), "{ready}");
-    // DATA-5.4-7.
+    // The import leaves every signer file untouched.
     ensure!((fs::read(&hrs)?, fs::read(&wal)?) == original);
     for (path, bytes) in signer_files.iter().zip(&before) {
         ensure!(fs::read(path)? == *bytes, "checkpoint import changed {}", path.display());
@@ -392,7 +392,7 @@ async fn across_switch(
     node.stop().await
 }
 
-/// s = o (DATA-5.4-1): no app state is installed, and InitChain starts from the original genesis.
+/// s = o: no app state is installed, and InitChain starts from the original genesis.
 async fn fixed_start(
     f: &ContractFixture,
     c: &ContractConsensus,
@@ -454,7 +454,7 @@ struct Fixture {
 }
 
 /// Copy node 0's stock state DB once it commits `height`. Returns the copy's own height x, which
-/// can exceed `height`; it serves s = x + 1 (DATA-5.4-8).
+/// can exceed `height`; it serves s = x + 1.
 async fn capture_stock_state(c: &mut ContractConsensus, height: u64, out: &Path) -> Result<u64> {
     c.wait_for_height(height).await?;
     c.stop_node(0).await?;
@@ -619,7 +619,7 @@ async fn status(base: &Path, root: &Path, tag: &str) -> Result<Value> {
 /// A marker in a killed import's stage; no published store may contain it.
 const CRASH_LEFTOVER: &str = "left-by-killed-import";
 
-/// SIGKILL `import` mid-EL-install (DATA-5.4-5). The EL helper inherits the root lock and runs on.
+/// SIGKILL `import` mid-EL-install. The EL helper inherits the root lock and runs on.
 async fn crash_mid_install(
     f: &ContractFixture,
     commands: &Commands,
@@ -752,7 +752,7 @@ impl Node {
 }
 
 /// Stock Comet on `ready/comet` through the full-node launcher. Without `ETNA_COMET_MANIFEST`,
-/// the launcher's manifest check (CONS-3.1-1) uses the test manifest of the source build.
+/// the launcher's manifest check uses the test manifest of the source build.
 fn full_node(x: &Fixture, root: &Path, label: &str) -> Result<Process> {
     // The import installs no node key; a fresh one would be no validator's listed inbound peer.
     let key = root.join("ready/comet/config/node_key.json");
@@ -788,7 +788,7 @@ struct Follow {
     restart: bool,
 }
 
-/// Run a published root as an ordinary node up to Ready trust (DATA-5.4-6, SYNC-9).
+/// Run a published root as an ordinary node up to Ready trust.
 async fn follow(
     f: &ContractFixture,
     c: &ContractConsensus,
@@ -906,7 +906,7 @@ async fn older_follow(
     let hrs = test_harness::signer_hrs(&dir, &chain);
     let mut node = Node::start(f, commands, x, root, "older").await?;
     ensure!(fs::read(&hrs)? == original.0);
-    // Same chain_id, same HRS state (DATA-5.4-7, RECOV-8.2-1).
+    // Same chain_id, same HRS state.
     let mut command =
         test_harness::supervisor_command(&ready.join("comet"), &ready.join("app"), &dir, &chain)?;
     command
@@ -972,7 +972,7 @@ async fn older_follow(
         .context("imported HRS")?
         .parse::<u64>()?;
     ensure!(hrs >= new_height && new_height > old_height);
-    // The signer checks only phase, session and chain (SYNC-9-10); targets are app-side.
+    // The signer checks only phase, session and chain; targets are app-side.
     ensure!(
         supervisor
             .output()
@@ -1040,7 +1040,7 @@ pub fn enable_recovery_archive(commands: &mut Commands) -> Result<()> {
     Ok(())
 }
 
-/// Import a generation-one full node at the recovery start s = 6 (DATA-5.4-1, RECOV-8.4) and at
+/// Import a generation-one full node at the recovery start s = 6 and at
 /// `landed`, the height after the `stock` snapshot.
 pub async fn recovered(
     f: &ContractFixture,
@@ -1081,7 +1081,7 @@ pub async fn recovered(
         for h in 7..=s {
             blocks.push(c.cmt.envelope(h).await?.block);
         }
-        // An import at s carries the state after s - 1 (DATA-5.4-3).
+        // An import at s carries the state after s - 1.
         let preimage = archive.join(format!("{domain}-{}.bin", s - 1));
         let export = Export {
             s,

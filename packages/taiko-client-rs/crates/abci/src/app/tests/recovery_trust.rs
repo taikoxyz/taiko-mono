@@ -1,5 +1,5 @@
-//! Checkpoint trust in a recovery generation (g ≥ 1): RECOV-8.4-2, SYNC-9-4, SYNC-9-6a,
-//! RECOV-8-15 and RECOV-8-16.
+//! Checkpoint trust in a recovery generation (g ≥ 1): session checks, following, revocation and
+//! halts.
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -109,7 +109,7 @@ async fn recovery_start_reports_the_fallback_keys_hash() {
     assert!(wire["recovery_start"].get("committee_hash").is_none());
 }
 
-/// SYNC-9-6a 6a.g, RECOV-8-5: each read fails while a newer finalized block is to be followed.
+/// Each read fails while a newer finalized block is to be followed.
 #[tokio::test(start_paused = true)]
 async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
     let dir = tempfile::tempdir().unwrap();
@@ -132,8 +132,8 @@ async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
     assert_eq!(app.trust.snapshot().session_id, session);
 }
 
-/// SYNC-9-7 7.a/7.e: below R the Inbox still shows the older generation, which is missing
-/// data, not a contradiction.
+/// Below R the Inbox still shows the older generation, which is missing data, not a
+/// contradiction.
 #[tokio::test(start_paused = true)]
 async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
     let dir = tempfile::tempdir().unwrap();
@@ -219,7 +219,7 @@ async fn a_recovery_session_authenticates_its_evidence_once() {
     assert!(app.l1().calls()[before..].contains(&L1Call::CanonicalHash(r)), "R checked again");
 }
 
-/// SYNC-9-7 7.b, RECOV-8.4-2: R off-chain at startup, or the historical anchor at a new session.
+/// R off-chain at startup, or the historical anchor at a new session.
 #[tokio::test]
 async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
     for reconnect in [false, true] {
@@ -252,7 +252,7 @@ async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
     }
 }
 
-/// SYNC-9-7 7.b: from R on the Inbox generation never decreases; below R see
+/// From R on the Inbox generation never decreases; below R see
 /// [`an_acquiring_recovery_session_waits_through_l1_flaps`].
 #[tokio::test]
 async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session() {
@@ -268,7 +268,7 @@ async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session()
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-/// Asserts that `dir` holds the fatal record and a restart over it refuses (RECOV-8-16).
+/// Asserts that `dir` holds the fatal record and a restart over it refuses.
 fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(Store::volatile(dir.into()).fatal_evidence().unwrap().is_some());
     let restart = App::new(
@@ -281,8 +281,7 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// SYNC-9-6a 6a.l/6a.m, RECOV-8-14/8-15 15.d, RECOV-8.2-5: ready or catching up, also after a
-/// failed read; the process keeps running.
+/// Ready or catching up, also after a failed read; the process keeps running.
 #[tokio::test(start_paused = true)]
 async fn a_larger_generation_revokes_a_following_recovery_session() {
     for pending in [false, true] {
@@ -310,7 +309,7 @@ async fn a_larger_generation_revokes_a_following_recovery_session() {
     }
 }
 
-/// RECOV-8-16 16.b
+/// A larger generation found at a session check halts and refuses restart.
 #[tokio::test]
 async fn a_larger_generation_at_a_recovery_session_check_halts() {
     for reconnect in [false, true] {
@@ -331,7 +330,7 @@ async fn a_larger_generation_at_a_recovery_session_check_halts() {
     }
 }
 
-/// RECOV-8-15 / RECOV-8-16 through the app worker; the halt hook exits the process in
+/// A revocation and a halt through the app worker; the halt hook exits the process in
 /// production.
 #[tokio::test(start_paused = true)]
 async fn the_worker_keeps_running_after_a_revocation_and_stops_on_a_session_check_halt() {

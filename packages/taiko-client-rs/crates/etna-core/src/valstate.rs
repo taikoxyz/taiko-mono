@@ -2,7 +2,7 @@
 //!
 //! The private helpers port `types/validator_set.go` one for one, including its int64 wrapping,
 //! clipping and division. The `/validators` RPC rescales once per rebuild, not per height, so it
-//! is no reference for this state. Guests never compute it (PROOF-6.2-42).
+//! is no reference for this state. Guests never compute it.
 
 use crate::{
     committee::{tag, word},
@@ -169,7 +169,7 @@ impl ValState {
         })
     }
 
-    /// The ENC-A-29a preimage. Only states with positive powers decode back.
+    /// The validator-state preimage. Only states with positive powers decode back.
     pub fn encode(&self) -> Vec<u8> {
         let set_words = |set: &ValSet| 1 + ENTRY_WORDS * set.entries.len();
         let next_offset = 32 * (HEAD_WORDS + set_words(&self.current));
@@ -193,7 +193,7 @@ impl ValState {
         out
     }
 
-    /// ENC-A-29a's `valStateHash`: the keccak256 of [`Self::encode`].
+    /// The `valStateHash`: the keccak256 of [`Self::encode`].
     pub fn hash(&self) -> B256 {
         keccak256(self.encode())
     }
@@ -253,7 +253,7 @@ fn stock_lookup(set: &ValSet, steps: u64) -> ValSet {
     vals.into_val_set(proposer)
 }
 
-/// The SYNC-9-5c 5c.b/5c.c state x at `height`.
+/// A four-member state at `height` whose priority spread exceeds the rescale window.
 #[cfg(test)]
 fn spec_5c_state(height: u64) -> ValState {
     use crate::test_utils::test_key;
@@ -980,7 +980,7 @@ mod tests {
         );
     }
 
-    /// The spec's appHash vector.
+    /// A known appHash vector.
     #[test]
     fn app_hash_is_three_words() {
         let block_hash = B256::repeat_byte(0x11);
@@ -1004,7 +1004,7 @@ mod tests {
         set.entries.iter().map(|e| e.priority).collect()
     }
 
-    /// SYNC-9-5c 5c.b/5c.c.
+    /// Stepping one height at a time rescales; a two-step stock rebuild rescales only once.
     #[test]
     fn per_height_increments_rescale_where_the_stock_rebuild_does_not() {
         let x = spec_5c_state(100);
@@ -1013,10 +1013,10 @@ mod tests {
         assert_eq!(once.next.proposer, 1); // B
         let twice = once.advance(&[]).unwrap();
         assert_eq!(twice.height, 102);
-        assert_eq!(priorities(&twice.next), [36, 35, -17, -53]); // 5c.c
+        assert_eq!(priorities(&twice.next), [36, 35, -17, -53]);
         assert_eq!(twice.next.proposer, 2); // C
         let bulk = stock_lookup(&x.next, 2);
-        assert_eq!(priorities(&bulk), [40, 37, 33, -108]); // 5c.b
+        assert_eq!(priorities(&bulk), [40, 37, 33, -108]);
         assert_eq!(bulk.proposer, 2); // C
         assert_ne!(bulk, twice.next);
     }
@@ -1042,7 +1042,7 @@ mod tests {
         }
     }
 
-    /// The state of example `ENC-A-29a.l`: two members whose keys have x = 1 and x = 2.
+    /// The encoding example's state: two members whose keys have x = 1 and x = 2.
     fn example_state() -> ValState {
         let key = |prefix: u8, x: u8| {
             let mut bytes = [0; 33];
@@ -1175,7 +1175,7 @@ mod tests {
     }
 }
 
-/// Appendix A's proposer-priority vectors 29a.n..p, from stock CometBFT v0.40.1.
+/// Proposer-priority vectors from stock CometBFT v0.40.1.
 #[cfg(test)]
 mod priority_vector_tests {
     use super::*;
@@ -1202,7 +1202,7 @@ mod priority_vector_tests {
         )
     }
 
-    /// 29a.n and 29a.o.
+    /// One increment rescales priorities toward zero and recentres them.
     #[test]
     fn one_increment_rescales_toward_zero_and_always_centres() {
         let [a, b, _] = ordered_keys();
@@ -1216,7 +1216,7 @@ mod priority_vector_tests {
         }
     }
 
-    /// 29a.p: C starts at −(17 + 17 >> 3) = −19, priced by the total before B's removal.
+    /// C starts at −(17 + 17 >> 3) = −19, priced by the total before B's removal.
     #[test]
     fn a_new_member_starts_below_the_power_before_removals() {
         let [a, b, c] = ordered_keys();

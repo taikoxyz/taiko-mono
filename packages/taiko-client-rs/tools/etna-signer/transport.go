@@ -26,8 +26,8 @@ import (
 // noiseHandshakeTimeout bounds one dial; it matches stock privval's read/write timeout.
 const noiseHandshakeTimeout = 5 * time.Second
 
-// cometDialer accepts only unix:// and mutually pinned noise:// (START-10-6); bare tcp://, whose
-// stock listener has a fresh identity at every start, is refused.
+// cometDialer accepts only unix:// and mutually pinned noise://; bare tcp://, whose stock listener
+// has a fresh identity at every start, is refused.
 func cometDialer(address, transportKey string) (privval.SocketDialer, error) {
 	switch {
 	case strings.HasPrefix(address, "unix://"):

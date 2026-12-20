@@ -64,7 +64,7 @@ pub async fn join_after_landing(
     // A separate EL, so its own writer domain.
     commands.engine_control_dir = commands.dir.path().canonicalize()?.join("engine-control");
     let result = async {
-        // prepare reads the EL state at c from this node's own EL (SYNC-9-16).
+        // prepare reads the EL state at c from this node's own EL.
         let plan = commands.prepare_command(1).await?;
         let installed = commands.install_command(&plan, "delayed-full-node").await?;
         let mut node = commands.start_recovered(&installed, "delayed-full-node").await?;

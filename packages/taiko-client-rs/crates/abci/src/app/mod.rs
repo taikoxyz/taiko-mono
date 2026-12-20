@@ -78,7 +78,7 @@ pub const APP_VERSION: u64 = 1;
 /// Interval between EL polls while waiting for an EL sync to a trusted head.
 pub const ELSYNC_POLL: Duration = Duration::from_secs(1);
 
-/// First pause of every retry schedule on missing data (SYNC-9-7); doubles per retry up to
+/// First pause of every retry schedule on missing data; doubles per retry up to
 /// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
 /// any other engine error is the EL's deterministic answer and halts.
 pub const FINALIZE_RETRY_INITIAL: Duration = Duration::from_millis(100);
@@ -104,8 +104,7 @@ pub const MIN_LIST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bounded because each round can add one; an evicted verdict only costs a cold re-validation.
 pub const MAX_VERDICTS: usize = 4;
 
-/// The height interval at which the proposer moves its anchor to a newer finalized L1 block
-/// (CONS-3.3-4).
+/// The height interval at which the proposer moves its anchor to a newer finalized L1 block.
 pub const ANCHOR_INTERVAL: u64 = 64;
 
 /// Deadlines of the app's external calls, and the proposer's anchor policy.
@@ -120,9 +119,9 @@ pub struct AppOptions {
     /// Overall deadline of one `PrepareProposal`. Must stay below CometBFT's `timeout_propose`.
     pub prepare_timeout: Duration,
     /// How long after the own L1 first shows a block as finalized the proposer waits before
-    /// anchoring to it, so lagging validators do not reject (CONS-3.3-4). Proposer policy only.
+    /// anchoring to it, so lagging validators do not reject. Proposer policy only.
     pub anchor_hold: Duration,
-    /// Proposer anchor-move interval (CONS-3.3-4); policy only. Tests and the devnet use 1.
+    /// Proposer anchor-move interval; policy only. Tests and the devnet use 1.
     /// Must be nonzero.
     pub anchor_interval: u64,
 }
@@ -171,7 +170,7 @@ pub struct Status {
     pub halt_reason: Option<String>,
     /// Whether L1 records a larger recovery generation than the running chain's.
     pub superseded: bool,
-    /// Node-local checkpoint phase; only [`trust::TrustPhase::Ready`] is trusted (SYNC-9-15).
+    /// Node-local checkpoint phase; only [`trust::TrustPhase::Ready`] is trusted.
     pub trust_phase: trust::TrustPhase,
     /// Own-finalized checkpoint pinned for this startup attempt.
     pub trust_target: Option<trust::CheckpointTarget>,
@@ -242,8 +241,7 @@ pub enum AbciError {
     /// The EL has no canonical block at a height it must serve.
     #[error("execution engine has no canonical block at height {0}")]
     ElBlockMissing(u64),
-    /// The EL lacks the committed head and the input to re-execute `missing` is unavailable
-    /// (CONS-3.1-9).
+    /// The EL lacks the committed head and the input to re-execute `missing` is unavailable.
     #[error(
         "execution engine lacks committed block {head}; the input to re-execute height {missing} \
          is unavailable: {detail}"
@@ -366,11 +364,11 @@ impl From<crate::recovery::RecoveryError> for AbciError {
     }
 }
 
-/// What a failed startup step or trust refresh does next (SYNC-9-7), from [`classify`].
+/// What a failed startup step or trust refresh does next, from [`classify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ErrorClass {
     /// Unavailable or transient input: stay untrusted and retry. An authenticated L1 header this
-    /// client cannot parse is here too: it needs an upgrade, not a halt (SYNC-9-8).
+    /// client cannot parse is here too: it needs an upgrade, not a halt.
     MissingData,
     /// An authenticated contradiction, or own-source data indistinguishable from forgery: a
     /// safety halt ([`contradiction_halt`]).
@@ -379,7 +377,7 @@ pub(super) enum ErrorClass {
     Other,
 }
 
-/// The SYNC-9-7 class of `error`.
+/// The retry class of `error`: retry, halt, or fail.
 ///
 /// Startup and trust read only the own EL, so [`EngineError::BlockHashMismatch`] is an own-EL
 /// contradiction here, not a peer's invalid payload.
@@ -442,9 +440,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Creates the app, validating `params` and loading any persisted state from `store`.
     ///
     /// The loaded state's consistency checks do not authenticate a coherently rewritten state
-    /// file. Repair is a fresh checkpoint import or clearing all three stores; before a validator
-    /// runs on a new app store, the operator checks the old one for the supervisor's latch and
-    /// signer-unsafe record (uncertain signing state, resolved through governance).
+    /// file. Repair is a fresh checkpoint import or clearing all three stores.
     pub fn new(
         l1: L,
         engine: E,
@@ -644,7 +640,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             tracing::warn!(method, height, reason, error = %rejection, "proposal refused");
         }
         if matches!(rejection, Rejection::Superseded { .. }) {
-            // RECOV-8-15: revoke but keep running; the fatal record refuses restart (RECOV-8-16).
+            // Revoke but keep running; the fatal record refuses a restart.
             self.superseded = true;
             let reason = "authenticated higher recovery generation";
             if self.trust.revoke(reason) &&
@@ -701,7 +697,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 /// The latest `ProcessProposal` ACCEPT verdicts by CometBFT block hash, oldest first.
 ///
 /// Reuse is sound because the block hash commits to every request input [`validate_block`]
-/// reads and only `Commit` (which clears the cache) changes the committed state (CONS-3.4-1).
+/// reads and only `Commit` (which clears the cache) changes the committed state.
 /// This trusts the local CometBFT to send the fields its block hash commits to.
 #[derive(Debug, Default)]
 struct Verdicts(VecDeque<(Hash, Validated)>);
@@ -885,14 +881,13 @@ fn cometbft_height(h: u64) -> Height {
     Height::try_from(h).expect("stored heights fit a CometBFT height (checked at InitChain/load)")
 }
 
-/// The `app_hash` of `state` (CONS-3.1-8, ENC-A-29b).
+/// The `app_hash` of `state`.
 fn app_hash(state: &AppState) -> AppHash {
     let report = AppHashReport::of(state);
     AppHash::try_from(report.app_hash.to_vec()).expect("any byte string is a valid AppHash")
 }
 
-/// The app hash and its preimages, logged for an operator to diagnose an AppHash mismatch
-/// (SYNC-9-5c).
+/// The app hash and its preimages, logged for an operator to diagnose an AppHash mismatch.
 ///
 /// The header's AppHash is not here: no ABCI 2.0 request carries it; CometBFT compares it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

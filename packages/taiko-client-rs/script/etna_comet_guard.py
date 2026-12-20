@@ -1,7 +1,7 @@
 """Checks a launcher makes before every start of stock CometBFT.
 
-Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from
-(CONS-3.1-1), and the pending-evidence store is deleted while Comet is stopped (CONS-3.1-10).
+Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from, and
+the pending-evidence store is deleted while Comet is stopped.
 Loaded by path from start_etna_full_node.py and etna_validator.py.
 """
 import errno

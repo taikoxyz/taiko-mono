@@ -53,9 +53,9 @@ async fn recovery_init_preserves_guarded_signer_session_on_first_and_replayed_ha
     assert_eq!(app.trust.snapshot().session_id, first.session_id);
     app.refresh_trust().await.unwrap();
     assert!(app.trust.snapshot().is_ready());
-    // SYNC-9-5 5.e/5.i: at the start c only the EL hash is compared; no Comet block exists.
+    // At the start c only the EL hash is compared; no Comet block exists.
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
-    // SYNC-9-10 10.g
+    // The eligible height is c + 1.
     assert_eq!(app.trust.snapshot().eligible_height, Some(7));
     // Stock Comet replays InitChain while app Info still reports zero at the start.
     let rearmed = app.trust.begin_session();
@@ -254,7 +254,7 @@ async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_co
     assert!(app.trust.snapshot().is_ready());
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
-    // RECOV-8-15
+    // A later generation revokes trust; the process keeps running.
     checkpoint_at(&fx, app.l1(), &w, 121, 6, retained(&w), 2);
     app.refresh_trust().await.expect("a revocation keeps the process running");
     assert!(!app.trust.snapshot().is_ready());
@@ -661,7 +661,7 @@ async fn recovery_init_waits_on_the_same_request_for_historical_evidence() {
     assert!(!trust.snapshot().is_ready());
 }
 
-/// SYNC-9-7: a self-contradicting EL leaves durable fatal evidence, not an ordinary error.
+/// A self-contradicting EL leaves durable fatal evidence, not an ordinary error.
 #[tokio::test]
 async fn recovery_init_halts_when_the_el_serves_another_block_for_the_start() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -684,8 +684,8 @@ async fn recovery_init_halts_when_the_el_serves_another_block_for_the_start() {
     assert!(app.store.load().unwrap().is_none());
 }
 
-/// SYNC-9-7: c's state lost after `prepare` is missing data, so InitChain waits rather than
-/// reporting Ready and halting on the first execution.
+/// c's state lost after `prepare` is missing data, so InitChain waits rather than reporting
+/// Ready and halting on the first execution.
 #[tokio::test]
 async fn recovery_init_waits_with_trust_closed_until_the_el_serves_start_state() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -719,7 +719,7 @@ async fn recovery_init_waits_with_trust_closed_until_the_el_serves_start_state()
     assert_eq!(app.store.load().unwrap().unwrap().last_height, 6);
 }
 
-/// RECOV-8.1-7 7.l, SYNC-9-7: InitChain points the EL at c's hash and waits until it syncs.
+/// InitChain points the EL at c's hash and waits until it syncs.
 #[tokio::test]
 async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     use alloy_consensus::Header;
@@ -775,7 +775,7 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     assert!(trust.snapshot().is_ready());
 }
 
-/// SYNC-9-7: these are contradictions, not missing data.
+/// These are contradictions, not missing data.
 #[tokio::test]
 async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
     use alloy_consensus::Header;

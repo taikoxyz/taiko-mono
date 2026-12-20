@@ -258,7 +258,7 @@ fn expected_header_for_a_non_genesis_parent() {
     assert_eq!(e.parent_beacon_block_root, a.state_root);
     assert_eq!(e.gas_limit, params.block_gas_limit);
     // 30M used against a 22.5M target adjusted to 11.25M for a 2 s block under Etna's 4 s
-    // target (ENC-A-10a): 10_000_000 + floor(10_000_000·18.75M/22.5M/8).
+    // target: 10_000_000 + floor(10_000_000·18.75M/22.5M/8).
     assert_eq!(e.base_fee, 11_041_666);
     // cast keccak $(cast abi-encode "f(bytes32,uint256)" 0x…12345678 11)
     assert_eq!(
@@ -304,7 +304,7 @@ fn etna_base_fee(chain_id: u64, base_fee: u64, gas_used: u64, interval: u64) -> 
     expected_header(&i).unwrap().base_fee
 }
 
-/// ENC-A-10a vectors 10a.a..m.
+/// The Etna base fee matches the shared test vectors.
 #[test]
 fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     const MAINNET: u64 = 167_000;
@@ -317,9 +317,9 @@ fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     assert_eq!(etna_base_fee(MAINNET, 950_000_000, 30_000_000, 4), 1_000_000_000, "10a.g");
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 7_500_000, 2), 100_000_000, "10a.k");
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 15_000_000, 2), 106_250_000, "10a.l");
-    // 10a.i: delta = 100,000,007 × 15M / 15M / 8 = 12,500,000.875 floors to 12,500,000.
+    // delta = 100,000,007 × 15M / 15M / 8 = 12,500,000.875 floors to 12,500,000.
     assert_eq!(etna_base_fee(MAINNET, 100_000_007, 30_000_000, 4), 112_500_007, "10a.i");
-    // 10a.m: Unzen's 2 s target would turn 10a.a into 88,750,000.
+    // Unzen's 2 s target would turn the first case into 88,750,000.
     assert_eq!(
         protocol::shasta::constants::calculate_next_block_eip4396_base_fee_from_parent_values(
             1_000,
@@ -334,7 +334,7 @@ fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     );
 }
 
-/// ENC-A-10a (10a.h, 10a.j): the parent's interval and gas limit, not the block's.
+/// The base fee uses the parent's interval and gas limit, not the block's.
 #[test]
 fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
     let (a, params) = (anchor(500, 0), devnet());
@@ -361,7 +361,7 @@ fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
     assert_ne!(expected_header(&i).unwrap().base_fee, 100_000_000);
 }
 
-/// ENC-A-10b vector 10b.a.
+/// The `mixHash` matches the shared test vector.
 #[test]
 fn expected_header_mix_hash_matches_vector_10b_a() {
     let (a, params) = (anchor(500, 0), devnet());
@@ -697,7 +697,7 @@ fn generation_matrix() {
     }
 }
 
-/// START-10.1-14d.
+/// A parent at or past the planned stop time ends block production.
 #[test]
 fn planned_stop_boundary() {
     let stop_time = 1_760_000_100;

@@ -21,7 +21,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-# A validator's listed-peer P2P configuration (START-10-6).
+# A validator's listed-peer P2P configuration.
 VALIDATOR_P2P = "[p2p]\npex = false\nmax_num_inbound_peers = 0\n"
 # A stock Ed25519 node key and its peer ID, as TestTransportPeerIDVector pins them.
 PEER_ID_VECTOR = ('{"priv_key":{"type":"tendermint/PrivKeyEd25519","value":"nZGcTgiuNXtFuZUZGISAcSje3hVT+bGhna2LmuPCFRKyPL6KLy400isFcvbvDSQ5ljD7QR05nMHahbB+NhZltA=="}}',
@@ -479,7 +479,7 @@ class SupervisorLifecycle(TrustPeer):
                 self.observation_hold = None
 
     def test_ready_is_phase_and_identity(self):
-        """Readiness is the app's trust phase plus this chain_id (SYNC-9-15)."""
+        """Readiness is the app's trust phase plus this chain_id."""
         spec = importlib.util.spec_from_file_location("etna_ready_phase", ROOT / "script/etna_validator.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -663,7 +663,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assert_crash_restarts(2)
 
     def test_signer_unsafe_exit_latches_without_restart(self):
-        """Exit 3 is unsafe signing state (RECOV-8.2-3): latch, never restart (SYNC-9-14)."""
+        """Exit 3 is unsafe signing state: latch, never restart."""
         (self.root / "signer_exit_on_start").write_text("3")
         os.kill(self.signers()[0]["pid"], signal.SIGKILL)
         latch = self.store / "validator-supervisor.halted"
@@ -693,7 +693,7 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_signer_crash_loop_latches_after_limit(self):
-        """Five non-unsafe exits within 600 s latch instead of restarting again (SYNC-9-14)."""
+        """Five non-unsafe exits within 600 s latch instead of restarting again."""
         (self.root / "signer_exit_on_start").write_text("1")
         os.kill(self.signers()[0]["pid"], signal.SIGKILL)
         latch = self.store / "validator-supervisor.halted"
@@ -814,7 +814,8 @@ class SupervisorLifecycle(TrustPeer):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_fresh_app_store_with_the_same_domains_log_refuses(self):
-        """RECOV-8.2-3, ACCEPTANCE §7.7; the signer side is TestServeRefusalMatrix."""
+        """The unsafe marker beside the domains log outlives a fresh app store, so the supervisor
+        latches; the signer side is TestServeRefusalMatrix."""
         (self.root / "signer_hang_on_term").touch()
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=15), 0)
@@ -1131,7 +1132,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual(Path(self.log.name).read_text().count("etna_supervisor_log_observer_disabled"), 1)
 
     def test_log_observer_prerequisites_are_checked_at_every_comet_start(self):
-        """START-10-6: the observer's prerequisites are checked again at every Comet start."""
+        """The observer's prerequisites are checked again at every Comet start."""
         self.restart_over_settings('log_format = "json"')
         self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
         self.wait(lambda: "replay" in self.channel_reply("observe"))
@@ -1145,7 +1146,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertIn("is unavailable", self.channel_reply("observe")["error"])
 
     def test_torn_wal_tail_restarts_the_pair_after_the_stock_repair(self):
-        """RECOV-8.2-2 vector 2.l."""
+        """After stock repairs a torn WAL tail the pair restarts, up to MAX_REPAIR_RESTARTS times."""
         helper = self.bin / "helper"
         calls = self.root / "helper_calls"
         helper.write_text("#!/usr/bin/env python3\nimport json,sys\n"
@@ -1301,7 +1302,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual((self.starts(), len(self.signers())), before)
 
     def assert_settings_refused(self, path, *variants, p2p=VALIDATOR_P2P):
-        """Each variant is refused, naming the pinned setting (START-10-6)."""
+        """Each variant is refused, naming the pinned setting."""
         for settings in variants:
             with self.subTest(settings=settings):
                 self.assert_refused_before_children(f"requires CometBFT {path} ", settings, p2p=p2p)
@@ -1316,7 +1317,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                                      "[CONSENSUS]\nDOUBLE_SIGN_CHECK_HEIGHT = 10")
 
     def test_refuses_non_default_block_time_tolerance(self):
-        """Only the stock 60 s tolerance (CONS-3.4-12); Comet reads a bare integer as nanoseconds."""
+        """Only the stock 60 s tolerance; Comet reads a bare integer as nanoseconds."""
         self.assert_settings_refused("consensus.block_time_tolerance",
                                      '[consensus]\nblock_time_tolerance = "2m0s"',
                                      "[consensus]\nblock_time_tolerance = 60")
@@ -1329,7 +1330,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                 self.wait(lambda: self.starts() == count and len(self.signers()) == count)
 
     def test_refuses_peer_exchange(self):
-        """Peer exchange off (START-10-6 vector 6.n); its stock default is on, so it must be set."""
+        """Peer exchange off; its stock default is on, so it must be set."""
         self.assert_settings_refused("p2p.pex", "", p2p="[p2p]\nmax_num_inbound_peers = 0\n")
         self.assert_settings_refused("p2p.pex", "", p2p="[p2p]\npex = true\nmax_num_inbound_peers = 0\n")
 
@@ -1486,7 +1487,8 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual((target / "keep").read_text(), "outside")
 
     def test_comet_executable_must_match_the_manifest(self):
-        """CONS-3.1-1 vector 1.f."""
+        """Comet starts only from the executable this platform's manifest entry pins; any other,
+        an unsupported platform, a wrong or missing manifest, or a later rebuild is refused."""
         manifest = json.loads(self.manifest.read_text())
         platform = next(iter(manifest["platforms"]))
         other = dict(manifest, platforms={platform: dict(sha256="00" * 32)})
@@ -1546,21 +1548,21 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.assertEqual(self.state.read_text(), "authoritative HRS")
 
     def test_bare_tcp_signer_transport_is_refused(self):
-        """START-10-6 vector 6.p."""
+        """A signer listener that is neither unix:// nor noise:// is refused."""
         for laddr in ("tcp://127.0.0.1:26659", "127.0.0.1:26659", ""):
             with self.subTest(laddr=laddr):
                 self.base_config = f'priv_validator_laddr = "{laddr}"\n'
                 self.assert_refused_before_children("priv_validator_laddr")
 
     def test_run_directory_open_to_others_is_refused(self):
-        """START-10-6 vector 6.p."""
+        """A run directory that others can open is refused."""
         self.stop_supervisor()
         (self.home / "run").chmod(0o750)
         self.assert_misconfigured_run_refused(f"{self.home.resolve() / 'run'} must be private to the Comet UID (mode 0700), not 0750")
 
 
 class NoiseSupervisorTests(SupervisorLifecycle, unittest.TestCase):
-    """Lifecycle gates over stock Noise with both peer IDs pinned (START-10-6)."""
+    """Lifecycle gates over stock Noise with both peer IDs pinned."""
 
     fresh_listener_per_pair = False
 
@@ -1773,7 +1775,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         stale = self.wait_socket(1)
         self.assertEqual(stale.lstat().st_uid, self.COMET_UID)
         if Path("/proc/sys/fs/protected_hardlinks").read_text().strip() == "1":
-            with self.assertRaises(PermissionError):  # the old inode pin needed CAP_FOWNER
+            with self.assertRaises(PermissionError):  # pinning the stale inode needs CAP_FOWNER
                 os.link(stale, self.root / "pin")
         self.wait(lambda: self.served("ready"))  # the loss below follows observed trust
         self.phase = "acquiring"
@@ -2008,7 +2010,7 @@ class SupervisorUnitTests(unittest.TestCase):
         return runtime, preserved
 
     def test_superseded_halt_writes_generic_latch_and_preserves_store(self):
-        """A halted app, e.g. a superseded generation (RECOV-8-16), gets only the generic latch."""
+        """A halted app, e.g. a superseded generation, gets only the generic latch."""
         with tempfile.TemporaryDirectory() as directory:
             runtime, preserved = self.supersession_with_children(directory, 0)
             runtime.events, runtime.prior_observation = runtime.store / "absent-denial.json", None

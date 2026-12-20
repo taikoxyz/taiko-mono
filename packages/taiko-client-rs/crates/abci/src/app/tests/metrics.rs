@@ -188,7 +188,7 @@ async fn refusals_count_by_reason_and_raise_halted() {
     assert_eq!(AbciMetrics::halted().get(), 0);
 }
 
-/// CONS-3.4-16: counted as a refusal by proposer and validator alike.
+/// A checkpoint conflict counts as a refusal by proposer and validator alike.
 #[tokio::test]
 async fn checkpoint_conflicts_count_as_refusals() {
     if !in_own_process(module_path!(), "checkpoint_conflicts_count_as_refusals") {

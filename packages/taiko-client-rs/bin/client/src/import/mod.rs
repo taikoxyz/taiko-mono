@@ -1,6 +1,6 @@
-//! Offline checkpoint import (DATA-5.4-5): authenticate a package against own finalized L1, build
-//! app, Comet and EL stores in a private stage, then publish them by one rename. It never touches
-//! signer files; the stores get a fresh store instance ID (DATA-5.4-7, RECOV-8.2-2).
+//! Offline checkpoint import: authenticate a package against own finalized L1, build app, Comet
+//! and EL stores in a private stage, then publish them by one rename. It never touches signer
+//! files; the stores get a fresh store instance ID.
 //!
 //! Root layout: `import.lock` (flock, inherited by helpers), `halted.json` (Safety latch),
 //! `stage/` (private), `ready/{app,comet,el}` (published).
@@ -187,7 +187,7 @@ enum Begun {
 }
 
 /// Take the root lock, refuse a halted root or overlapping `inputs`, answer a published root, and
-/// replace any interrupted stage with a fresh one (DATA-5.4-5).
+/// replace any interrupted stage with a fresh one.
 fn begin(root: &Path, inputs: &[&Path]) -> R<Begun> {
     let lock = lock_root(root)?;
     check_latch(root)?;
@@ -278,7 +278,7 @@ pub fn status(root: &Path) -> R<Value> {
     }))
 }
 
-/// Import one checkpoint package into `ROOT/ready` (DATA-5.4-5), or answer an earlier one.
+/// Import one checkpoint package into `ROOT/ready`, or answer an earlier one.
 pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(root).map_err(io)?;
     let root = &fs::canonicalize(root).map_err(io)?;
@@ -290,7 +290,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
     let (params, l1) = own.connect().await?;
     let stock = stage.join("stock");
     mkdir(&stock)?;
-    // DATA-5.4-2. Writes stock/blocks.jsonl from the verified frames; the package is not reread.
+    // Writes stock/blocks.jsonl from the verified frames; the package is not reread.
     let v = latch(root, package::verify(&inputs.package, &params, &l1, Some(&stock)).await)?;
     let ready = stage.join("ready");
     mkdir(&ready)?;
@@ -300,7 +300,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
         package::write_stock_dir(&stock, &v)?;
         helpers::comet_install(&lock, &inputs.comet_helper, &comet, &stock, &v).await?;
     } else {
-        // DATA-5.4-1: s = o starts from the original genesis through stock InitChain.
+        // s = o starts from the original genesis through stock InitChain.
         mkdir(&comet)?;
         mkdir(&comet.join("config"))?;
         mkdir(&comet.join("data"))?;
@@ -310,7 +310,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
         )?;
     }
     mkdir(&comet.join("run"))?;
-    // RECOV-8.2-2: replaces the instance ID the stock helper wrote.
+    // Replaces the instance ID the stock helper wrote.
     crate::store_instance::write_fresh(&comet.join("data")).map_err(io)?;
     write_new(&comet.join("config/config.toml"), &config)?;
     mkdir(&stage.join("scratch"))?;
@@ -323,7 +323,7 @@ pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
             .map_or(Ok(()), |before| store.save_val_state(before))
             .and_then(|()| store.install_import(v.state(), v.recovery_bootstrap()))
     } else {
-        // InitChain authenticates the start itself (DATA-5.4-1, RECOV-8.4).
+        // InitChain authenticates the start itself.
         v.recovery_bootstrap().map_or(Ok(()), |b| store.save_recovery_bootstrap(b))
     };
     stored.map_err(|e| unavailable(format!("app store: {e}")))?;
@@ -464,7 +464,7 @@ mod tests {
         }
     }
 
-    /// DATA-5.4-5.
+    /// A rerun discards an interrupted stage and never publishes it.
     #[test]
     fn rerun_discards_an_interrupted_stage_and_never_publishes_it() {
         let (dir, root) = root();
@@ -535,7 +535,7 @@ mod tests {
         assert!(!root.join("stage").exists());
     }
 
-    /// Only an authenticated contradiction is terminal (SYNC-9-7).
+    /// Only an authenticated contradiction is terminal.
     #[test]
     fn halted_latch_survives_and_blocks_every_rerun() {
         let (_dir, root) = root();

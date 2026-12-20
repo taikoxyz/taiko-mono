@@ -516,7 +516,7 @@ async fn snapshot_head_proof_that_never_verifies_is_safety_after_the_grace() {
     assert!(calls.iter().filter(|call| call["method"] == "eth_getProof").count() > 1);
 }
 
-/// LAND-6.1-5, STOR-B-9.
+/// The landing record decodes from its three words at any height.
 #[test]
 fn snapshot_decodes_a_three_word_record_at_any_height() {
     use abci::l1::layout::inbox;
@@ -702,7 +702,7 @@ async fn reference_only_fetches_and_the_pure_check_rejects_contradictions() {
     let fetched = source.reference(&snapshot, &anchors).await.unwrap();
     assert_eq!(fetched, expected);
     crate::batch::verify_reference_chain(&fetched, &anchors).unwrap();
-    // Only the pure check compares anchors (PROOF-6.2-33).
+    // Only the pure check compares anchors.
     let mut contradictory = anchors.clone();
     contradictory[1].state_root = B256::ZERO;
     let fetched = source.reference(&snapshot, &contradictory).await.unwrap();
@@ -727,7 +727,7 @@ async fn finality_lag_expired_reference_and_wrong_fork_are_distinct_errors() {
         source.validate_reference(&expired, 15, headers[&15].hash()).await,
         Err(LanderError::Stale(_))
     ));
-    // A fork is fetched as is and rejected by the pure link check (PROOF-6.2-34).
+    // A fork is fetched as is and rejected by the pure link check.
     let (wrong, _a, _b, headers) = self::source(18, true).await;
     let anchors = [anchor(&headers[&12])];
     let forked = wrong.reference(&self::snapshot(&headers), &anchors).await.unwrap();

@@ -84,8 +84,8 @@ func readFence(t *testing.T, state string) fenceRecord {
 	return record
 }
 
-// SYNC-9-13: marker file, directory, temporary state, directory, in that order. A cached retry
-// syncs again, since an earlier sync may have failed.
+// Syncs run in order: marker file, directory, temporary state, directory. A cached retry syncs
+// again, since an earlier sync may have failed.
 func TestSigningMakesTheMarkerDurableThenSyncsTheStateWithoutFence(t *testing.T) {
 	if bootID() == "" {
 		t.Fatal("no boot identity on this platform")
@@ -159,7 +159,6 @@ func TestSigningMakesTheMarkerDurableThenSyncsTheStateWithoutFence(t *testing.T)
 	}
 }
 
-// RECOV-8.2-3.
 func TestMarkerSyncFailureRefusesBeforeTheStateChanges(t *testing.T) {
 	for _, failing := range []string{"file", "directory"} {
 		t.Run(failing, func(t *testing.T) {
@@ -188,7 +187,6 @@ func TestMarkerSyncFailureRefusesBeforeTheStateChanges(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-3.
 func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 	for _, family := range signingFamilies {
 		t.Run(family, func(t *testing.T) {
@@ -271,7 +269,7 @@ func TestStateSyncFailureWritesFenceLatchesAndStops(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-3, SYNC-9-13: a same-boot marker may hide a cleared fsync failure in the page cache.
+// A same-boot marker may hide a cleared fsync failure in the page cache.
 // An empty or zero-filled marker (only the name reached disk) or another boot's is ignored.
 func TestInflightMarkerRefusesOnlyTheSameBoot(t *testing.T) {
 	for _, c := range []struct {
@@ -440,7 +438,7 @@ func serveDirectly(t *testing.T, listener net.Listener, logs *os.File, args []st
 	return child, conn
 }
 
-// RECOV-8.2-3, SYNC-9-13: the state could be replaced, but the directory fsync fails.
+// The state could be replaced, but the directory fsync fails.
 func TestFsyncFailureExitsThreeAndFenceRefusesRestart(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the directory-read permission fault")
@@ -508,7 +506,7 @@ func TestFsyncFailureExitsThreeAndFenceRefusesRestart(t *testing.T) {
 	}
 }
 
-// SYNC-9-13 through the gate, for votes and proposals.
+// HRS persistence and retries through the gate, for votes and proposals.
 func TestPersistedSignatureAndRetrySemantics(t *testing.T) {
 	var eligible atomic.Uint64
 	eligible.Store(3)

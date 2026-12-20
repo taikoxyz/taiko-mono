@@ -77,7 +77,7 @@ pub struct ExpectedHeader {
     pub gas_limit: u64,
     /// EIP-4396 base fee per gas, in wei.
     pub base_fee: u64,
-    /// `mixHash` from the parent's `difficulty` and the height (CONS-3.2-9).
+    /// `mixHash` from the parent's `difficulty` and the height.
     pub mix_hash: B256,
 }
 
@@ -172,7 +172,7 @@ pub enum RuleViolation {
         /// The block's anchor L1 block number.
         anchor: u64,
     },
-    /// The anchor L1 block precedes the current generation's L1 start block (spec 3.4 rule 3).
+    /// The anchor L1 block precedes the current generation's L1 start block.
     #[error("anchor {anchor} is below the generation's L1 start block {l1_start}")]
     AnchorBeforeActivation {
         /// The block's anchor L1 block number.
@@ -349,7 +349,7 @@ pub fn expected_header(i: &HeaderInputs<'_>) -> Result<ExpectedHeader, RuleViola
         return Err(RuleViolation::HeightMismatch { height: i.height, parent: parent.number });
     }
 
-    // ENC-A-10a: every Etna block, S + 1 included, targets 4 s blocks.
+    // Every Etna block, the first one included, targets 4 s blocks.
     let base_fee = calculate_next_etna_block_eip4396_base_fee_for_parent(
         parent.number,
         parent.gas_limit,

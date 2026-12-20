@@ -61,7 +61,7 @@ mod tests {
         }
     }
 
-    /// RECOV-8.1-6: a landing may end at any height.
+    /// A landing may end at any height.
     #[test]
     fn recovery_accepts_a_retained_landing_at_any_height() {
         let (fx, _, _, witness) = fixture(1, 7, 1);
@@ -138,7 +138,7 @@ mod tests {
         ));
     }
 
-    /// SYNC-9-7: a receding own-L1 finality answer is missing data, never an invalid start.
+    /// A receding own-L1 finality answer is missing data, never an invalid start.
     #[tokio::test]
     async fn recovery_recheck_reads_finality_once_and_receding_below_r_is_unavailable() {
         let (fx, l1, _, w) = fixture(1, 6, 1);
@@ -438,7 +438,7 @@ mod tests {
         ));
     }
 
-    /// RECOV-8.1-7/8.1-8, vectors 7.l and 7.i.
+    /// Another block at c, or none, in the own EL is reported as not held, never as invalid.
     #[tokio::test]
     async fn recovery_fetch_reports_another_or_no_block_at_c_as_not_held() {
         let (fx, l1, engine, w) = fixture(1, 6, 1);
@@ -541,7 +541,7 @@ mod tests {
         assert!(matches!(verify_recovery_witness(&w, &fx.params), Err(RecoveryError::Invalid(_))));
     }
 
-    /// STOR-B-9.
+    /// Only the landing record's three words are read; a word after them is ignored.
     #[test]
     fn recovery_reads_no_word_after_the_three_word_record() {
         use crate::test_utils::edit_l1_header;

@@ -89,7 +89,6 @@ func holdLock(t *testing.T, path string) {
 	}
 }
 
-// RECOV-8.2-3.
 func TestServeRefusalMatrix(t *testing.T) {
 	write := func(path, content string) {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
@@ -210,9 +209,8 @@ func TestServeRefusalMatrix(t *testing.T) {
 			return nil
 		}, 3, "etna-other.json"},
 		{"retained-fence", func(l stateLayout) []string { write(fencePath(l.state(chain)), "evidence"); return nil }, 3, "fence"},
-		// A signer that died while synchronizing its state on this boot (RECOV-8.2-3).
+		// A signer that died while synchronizing its state on this boot.
 		{"inflight-this-boot", func(l stateLayout) []string { write(inflightPath(l.state(chain)), bootID()+"\n"); return nil }, 3, "inflight marker"},
-		// ACCEPTANCE §7.7.
 		{"retained-signer-unsafe-marker", func(l stateLayout) []string {
 			write(unsafeMarkerPath(l.log, chain), "signer did not stop within 5s of SIGTERM and was killed\n")
 			return nil
@@ -361,7 +359,7 @@ func TestHardlinkedStateCannotSplitSigningHistory(t *testing.T) {
 	}
 }
 
-// A refusal must be answered within 3.5 s, before Comet's 5 s signer read timeout (SYNC-9-11).
+// A refusal must be answered within 3.5 s, before Comet's 5 s signer read timeout.
 func TestTrustTimeoutAbove2sIsRejected(t *testing.T) {
 	for _, c := range []struct {
 		timeout time.Duration
@@ -386,7 +384,6 @@ func TestTrustTimeoutAbove2sIsRejected(t *testing.T) {
 	}
 }
 
-// START-10-6.
 func TestServeRefusesUnsupportedTransports(t *testing.T) {
 	_, key, state := filePV(t)
 	transportKey := filepath.Join(t.TempDir(), "transport.json")
@@ -414,7 +411,6 @@ func TestServeRefusesUnsupportedTransports(t *testing.T) {
 	}
 }
 
-// SYNC-9-12.
 func TestAwaitTrustFlagIsGone(t *testing.T) {
 	_, key, state := filePV(t)
 	if code, stderr := runSigner(t, append(serveArgs(key, state, domainsLogOf(state)), "--await-trust")...); code == 0 || !strings.Contains(stderr, "await-trust") {

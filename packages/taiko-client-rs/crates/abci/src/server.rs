@@ -5,7 +5,7 @@
 //! CometBFT's handshake reconciles the EL again.
 //!
 //! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
-//! sees a misaligned app (CONS-3.1-9). A safety halt runs the [`HaltHook`] and stops the worker.
+//! sees a misaligned app. A safety halt runs the [`HaltHook`] and stops the worker.
 //! The pinned CometBFT socket client can hang if a request races with EOF, so process
 //! supervision must bound CometBFT's stop separately.
 
@@ -131,8 +131,8 @@ impl<F: Fn(&str) + Send + 'static> HaltHook for F {
 
 /// The number of ABCI connections the server accepted, shared with the [`App`].
 ///
-/// A change since the last EL reconciliation tells the app the next `Info` is a new handshake
-/// (CONS-3.1-9); RPC `/abci_info` reuses a connection and does not change it.
+/// A change since the last EL reconciliation tells the app the next `Info` is a new handshake;
+/// RPC `/abci_info` reuses a connection and does not change it.
 #[derive(Clone, Debug, Default)]
 pub struct ConnectionEpoch(Arc<AtomicU64>);
 
@@ -397,7 +397,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
     let mut retry = tokio::time::interval(std::time::Duration::from_secs(1));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        // Trust wake-ups run before the next queued request (SYNC-9-12, SYNC-9-6a).
+        // Trust wake-ups run before the next queued request.
         let job = tokio::select! {
             biased;
             _ = async { if let Some(trust) = &control { trust.notified().await; } }, if control.is_some() => {

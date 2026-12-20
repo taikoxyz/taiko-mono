@@ -82,8 +82,8 @@ fn comet_install_args(home: &Path, stock: &Path, app_hash: B256) -> Vec<std::ffi
     ]
 }
 
-/// Install the stock Comet stores for s > o into the absent `home` (DATA-5.4-3/4/5). A failed
-/// helper or a mismatched receipt is unavailable, never a latch.
+/// Install the stock Comet stores for s > o into the absent `home`. A failed helper or a
+/// mismatched receipt is unavailable, never a latch.
 pub(super) async fn comet_install(
     lock: &File,
     helper: &Path,
@@ -121,7 +121,7 @@ impl<'a> Manifest<'a> {
     /// Take q and the headers only from the verified checkpoint.
     pub(super) fn new(p: &abci::ChainParams, v: &'a VerifiedImport) -> R<Self> {
         // At a fixed recovery start q comes from the R proof; AppState's anchor is the old
-        // parent's (RECOV-8.4 input only).
+        // parent's.
         let fixed;
         let anchor = if v.first_height().is_none() &&
             let Some(recovery) = &v.state().recovery
@@ -229,8 +229,8 @@ async fn chain_identity(lock: &File, inputs: &Inputs, chain_id: u64) -> R<B256> 
     Ok(identity.genesis_hash)
 }
 
-/// Install the EL store from `--el-source` into the absent `stage/ready/el` (DATA-5.4-4). Exit 1
-/// is a candidate rejection; any other failure is unavailable.
+/// Install the EL store from `--el-source` into the absent `stage/ready/el`. Exit 1 is a
+/// candidate rejection; any other failure is unavailable.
 pub(super) async fn el_install(
     lock: &File,
     inputs: &Inputs,
@@ -307,7 +307,7 @@ mod tests {
         (report, receipt)
     }
 
-    /// DATA-5.4-4; vector ENC-A-29b.g.
+    /// The helper receives the app hash of a known EL hash and validator-state root.
     #[test]
     fn comet_install_passes_the_app_hash() {
         let el_hash = B256::repeat_byte(0x11);

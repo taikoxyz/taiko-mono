@@ -27,11 +27,11 @@ pub fn own_l1(url: url::Url) -> abci::RpcL1Source {
     ))
 }
 
-/// Authenticates `generation` on own finalized L1 and returns its plan (RECOV-8.2-4,
-/// RECOV-8.4-2/7..9, SYNC-9-16, RECOV-8-14). Read-only; InitChain repeats every check.
+/// Authenticates `generation` on own finalized L1 and returns its plan. Read-only; InitChain
+/// repeats every check.
 ///
 /// An EL without the settled block at c is [`RecoveryCommandError::StartNotHeld`], never
-/// invalid evidence (RECOV-8.1-7).
+/// invalid evidence.
 pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
     params: &ChainParams,
     generation: u64,

@@ -119,7 +119,7 @@ async fn run_family(family: &str, mut client: impl AsyncFnMut(&Value) -> Decisio
         assert!(id.starts_with(&format!("{family}.")), "{id}: not an id of {family}");
     }
 
-    // Section 6.1 bounds landing heights to uint48. Section 3.4 does not bound block heights.
+    // Landing heights are bounded to uint48; block heights are not.
     const HEIGHT_LIMIT_CASE: &str = "block_rules.hw.height-2pow48";
     if family == "block_rules" {
         assert_eq!(by_id[HEIGHT_LIMIT_CASE]["expect"], json!({"valid": false}));
@@ -551,12 +551,12 @@ impl BlockCase {
         comet_order(&self.parent_signers).expect("a valid parent signing set")
     }
 
-    /// The generation's first block and every block that moves the anchor carry a witness (3.3).
+    /// The generation's first block and every block that moves the anchor carry a witness.
     fn carries_anchor(&self) -> bool {
         self.parent_height == 0 || self.anchor.number != self.parent_anchor.number
     }
 
-    /// Every field not set by the case is derived as in 3.2.
+    /// Every field not set by the case is derived by the header rules.
     fn header(&self) -> Header {
         let parent = self.parent();
         let p = self.params();
@@ -1018,7 +1018,7 @@ async fn candidate_vectors() {
     run_family("candidate", candidate_client).await;
 }
 
-/// ENC-A-29b.g, with 29a.l's valStateHash(6).
+/// The app hash of a fixed block hash and validator-state hash matches the shared vector.
 #[test]
 fn app_hash_matches_29b_g() {
     let block_hash = B256::repeat_byte(0x11);

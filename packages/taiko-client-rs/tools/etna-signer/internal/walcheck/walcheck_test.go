@@ -132,7 +132,6 @@ func TestLiveBindingAndEligiblePreflight(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2 vectors 2.c/2.g/2.h/2.i/2.o.
 func TestPreflightRefusals(t *testing.T) {
 	setup := func(t *testing.T) (*node, Binding, []byte) {
 		n := newNode(t)
@@ -144,12 +143,11 @@ func TestPreflightRefusals(t *testing.T) {
 		name   string
 		mutate func(n *node, saved *Binding, predecessor *[]byte, height *int64)
 	}{
-		// 2.c/2.o
 		{"missing-marker", func(n *node, _ *Binding, _ *[]byte, _ *int64) {
 			os.RemoveAll(filepath.Dir(n.wal))
 			n.write(step(5, 0, "RoundStepPrevote"))
 		}},
-		// 2.i: an import at s starts a fresh WAL with #ENDHEIGHT 0.
+		// An import at s starts a fresh WAL with #ENDHEIGHT 0.
 		{"fresh-wal-after-import", func(n *node, _ *Binding, _ *[]byte, _ *int64) {
 			os.RemoveAll(filepath.Dir(n.wal))
 			n.write()
@@ -159,7 +157,6 @@ func TestPreflightRefusals(t *testing.T) {
 		}},
 		{"truncated-prefix", func(n *node, saved *Binding, _ *[]byte, _ *int64) { saved.Length += 1 }},
 		{"other-predecessor", func(n *node, _ *Binding, predecessor *[]byte, _ *int64) { *predecessor = make([]byte, 32) }},
-		// 2.h
 		{"stores-not-at-the-predecessor", func(n *node, _ *Binding, _ *[]byte, height *int64) { *height = 6 }},
 		{"decided-height", func(n *node, _ *Binding, _ *[]byte, _ *int64) { n.write(cs.EndHeightMessage{Height: 5}) }},
 	} {
@@ -174,7 +171,7 @@ func TestPreflightRefusals(t *testing.T) {
 	}
 }
 
-// Vector 2.l: a torn record after the bound prefix is repairable; one inside it is damage.
+// A torn record after the bound prefix is repairable; one inside it is damage.
 func TestTornTail(t *testing.T) {
 	n := newNode(t)
 	predecessor := n.commit(1, 4)

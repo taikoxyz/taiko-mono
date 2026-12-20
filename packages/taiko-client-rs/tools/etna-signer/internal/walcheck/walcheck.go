@@ -1,4 +1,4 @@
-// Package walcheck reads a stock CometBFT consensus WAL as stock replay does, for the RECOV-8.2-2
+// Package walcheck reads a stock CometBFT consensus WAL as stock replay does, for the signer's
 // replay binding. It only reads, and runs in the supervisor's helper, never in the signer.
 package walcheck
 

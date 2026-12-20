@@ -1,5 +1,5 @@
 // etna-signer is a remote signer for one chain_id with stock FilePV HRS rules, authorizing each
-// signature against the app trust session and the supervisor's continuity checks (RECOV-8.2-2).
+// signature against the app trust session and the supervisor's continuity checks.
 package main
 
 import (
@@ -52,8 +52,7 @@ func singleLinkState(path string) error {
 	return nil
 }
 
-// validTrustTimeout bounds each trust query, so a hung app cannot hold a round longer
-// (SYNC-9-11).
+// validTrustTimeout bounds each trust query, so a hung app cannot hold a round longer.
 func validTrustTimeout(d time.Duration) bool {
 	return d > 0 && d <= 2*time.Second
 }

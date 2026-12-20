@@ -109,7 +109,7 @@ struct Cancelled {
 
 /// Independently runnable lander.
 pub struct Runner {
-    /// I/O-free validation plus bounded collectors, behind an injectable builder interface.
+    /// Batch builder: I/O-free validation plus bounded collectors.
     batches: Arc<dyn BatchSource>,
     /// Coherent checkpoint/ref ancestry source.
     l1: Arc<dyn LandingSource>,
@@ -499,7 +499,7 @@ impl Runner {
 
 /// Whether checkpoint c (`current`) still lies on the batch's range from p (`prepared`):
 /// same generation and `p <= c < lastHeight`. An interior c must equal the cut leaf at index
-/// c - p - 1, as the Inbox checks (ENC-A-34).
+/// c - p - 1, as the Inbox checks.
 fn overlapping_frontier(
     current: &LandingSnapshot,
     batch: &crate::types::PreparedBatch,

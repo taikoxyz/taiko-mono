@@ -307,7 +307,7 @@ func TestReadyIsFreshAndFilePVPersistsDoubleSignProtection(t *testing.T) {
 	}
 }
 
-// SYNC-9-10/9-11, RECOV-8.2-4: the target comparison is app-side (SYNC-9-5).
+// The target comparison is app-side.
 func TestGateChecksOnlySessionChainAndPhase(t *testing.T) {
 	line := func(r map[string]any) string { raw, _ := json.Marshal(r); return string(raw) }
 	set := func(field string, value any) func(map[string]any) string {
@@ -497,7 +497,6 @@ func TestControlFailuresDeny(t *testing.T) {
 	}
 }
 
-// SYNC-9-10/9-11.
 func TestReadinessIsPhaseOnly(t *testing.T) {
 	const absent = "<absent>"
 	for _, phase := range []any{"ready", "acquiring", "catching_up", "halted", "READY", " ready", "ready\n", "unknown", "", nil, absent} {
@@ -545,7 +544,7 @@ func TestReadinessIsPhaseOnly(t *testing.T) {
 	}
 }
 
-// SYNC-9-11: a dead or hung trust socket never hangs or authorizes a signature.
+// A dead or hung trust socket never hangs or authorizes a signature.
 func TestMalformedAndTimeoutBounded(t *testing.T) {
 	encoded, _ := json.Marshal(snapshot(true))
 	duplicate := strings.Replace(string(encoded), `"phase":"ready"`, `"phase":"acquiring","phase":"ready"`, 1) + "\n"
@@ -690,7 +689,6 @@ func observation(t *testing.T, path string) (uint64, string) {
 	return event.Sequence, event.Session
 }
 
-// SYNC-9-12.
 func TestHeldRequestSignsOnceTheFreshSessionIsTrusted(t *testing.T) {
 	app := &appSessions{}
 	path := control(t, app.reply)
@@ -781,7 +779,6 @@ func TestHeldRequestRefusesInTimeAndFinalAnswersDoNotHold(t *testing.T) {
 	}
 }
 
-// SYNC-9-10.
 func TestOnlyTheEligibleHeightSigns(t *testing.T) {
 	var eligible atomic.Uint64
 	eligible.Store(5)
@@ -825,7 +822,6 @@ func TestOnlyTheEligibleHeightSigns(t *testing.T) {
 	}
 }
 
-// START-10-6.
 func TestDialerConnectsPromptlyWithoutTheApp(t *testing.T) {
 	app := &appSessions{}
 	path := filepath.Join(shortTemp(t), "trust.sock")
@@ -1046,7 +1042,6 @@ func TestDenialSignalIncludesTimeoutWithoutChangingHRS(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-1, RECOV-8.2-5.
 func TestGateSignsRecoveredGenerationIntoItsOwnState(t *testing.T) {
 	ready := recoveredSnapshot(1)
 	g := armed(control(t, func(map[string]any) any { return ready }))

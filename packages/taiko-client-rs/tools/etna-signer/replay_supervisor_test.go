@@ -80,9 +80,8 @@ func stoppedComet(t *testing.T, data string, height int64) []byte {
 	return block.Hash()
 }
 
-// RECOV-8.2-2 end to end with the real supervisor, signer, stock WAL and stores: live binding,
-// replay after a crash (13.e, 2.k, 12.a), fall-through to the floor (2.j) and the stop on a
-// precommit (START-10.1-14b).
+// Same-height replay end to end with the real supervisor, signer, stock WAL and stores: live
+// binding, replay after a crash, fall-through to the floor and the stop on a precommit.
 func TestSupervisedSameHeightReplay(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {

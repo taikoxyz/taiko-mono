@@ -1,4 +1,4 @@
-//! Own-finalized Unzen history and own-EL authentication of the Etna start (SYNC-9-5a).
+//! Own-finalized Unzen history and own-EL authentication of the Etna start.
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -14,7 +14,7 @@ use crate::{
 };
 
 alloy_sol_types::sol! {
-    /// The switching EtnaInbox's immutable Etna fork time (PARAM-11-12a).
+    /// The switching EtnaInbox's immutable Etna fork time.
     function etnaForkTime() external view returns (uint48);
 }
 
@@ -141,7 +141,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Checks before every trust grant that the node's fork time equals the EtnaInbox's
-    /// `etnaForkTime()` at the own finalized L1 block `l1_hash` (SYNC-9-5a, PARAM-11-12a).
+    /// `etnaForkTime()` at the own finalized L1 block `l1_hash`.
     /// No landing settles the node's own fork time, so this applies at every checkpoint.
     pub(super) async fn verify_fork_time(
         &self,
@@ -180,7 +180,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// Checks that the own EL header at S has the state root of the L1 SignalService checkpoint at
-    /// S in the own finalized L1 block `observation` (SYNC-9-5a).
+    /// S in the own finalized L1 block `observation`.
     async fn verify_start_checkpoint(
         &self,
         genesis: &GenesisRecord,
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(reads, [at_s(signal_service), at_s(fx.params.staking)]);
     }
 
-    /// SYNC-9-5a: the own header of S must carry the state root of the L1 SignalService
+    /// The own header of S must carry the state root of the L1 SignalService
     /// checkpoint at S, read through the Inbox's `signalService()` at the observation's hash.
     #[tokio::test]
     async fn switch_genesis_requires_the_l1_signal_service_checkpoint_state_root_at_s() {
@@ -495,7 +495,7 @@ mod tests {
         app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
     }
 
-    /// SYNC-9-5a 5a.j/5a.k/5a.m.
+    /// The fork time is the switching Inbox's immutable value at the finalized hash.
     #[tokio::test]
     async fn fork_time_is_the_switching_inbox_immutable_at_the_finalized_hash() {
         let fx = Fixture::genesis(1);
@@ -512,7 +512,7 @@ mod tests {
         assert!(unavailable(verify().await), "no answer yet");
         app.l1().state().etna_fork_time = Some((Address::with_last_byte(9), fork_timestamp));
         assert!(unavailable(verify().await));
-        // A malformed answer from the own L1 node is unverifiable data (SYNC-9-7).
+        // A malformed answer from the own L1 node is unverifiable data.
         app.l1().state().fail = Some(crate::l1::L1Error::MalformedResponse("shape".into()));
         assert!(matches!(verify().await, Err(AbciError::L1(_))));
         app.l1().state().fail = None;

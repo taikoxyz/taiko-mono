@@ -42,13 +42,13 @@ func supervisorEnvironment(home, store, key, state string, extra ...string) []st
 	return append(environment, extra...)
 }
 
-// validatorConfig is a supervised validator's config.toml (START-10-6).
+// validatorConfig is a supervised validator's config.toml.
 func validatorConfig(laddr string) []byte {
 	return []byte(fmt.Sprintf("priv_validator_laddr = %q\n[p2p]\npex = false\nmax_num_inbound_peers = 0\n", laddr))
 }
 
-// cometManifest pins executable for this host's platform (CONS-3.1-1); its timeout_commit floor
-// is stock Comet's 1s default.
+// cometManifest pins executable for this host's platform; its timeout_commit floor is stock
+// Comet's 1s default.
 func cometManifest(t *testing.T, dir, executable string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(executable)
@@ -239,7 +239,7 @@ func TestSupervisorLatchesUncertainSigningStateAcrossRestart(t *testing.T) {
 	}
 }
 
-// The supervisor latches an exit 3 across its own restart (RECOV-8.2-3).
+// The supervisor latches an exit 3 across its own restart.
 func TestSupervisorLatchesRefusedSigningState(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -341,8 +341,8 @@ func heightVote(typ tm.SignedMsgType, height int64, block byte) pv.Message {
 	return request
 }
 
-// A signer crash restarts the pair from the same HRS with no latch (SYNC-9-14). With no WAL to
-// replay, the new session takes the floor H + 1 (RECOV-8.2-2), so H5 is refused and H6 signs.
+// A signer crash restarts the pair from the same HRS with no latch. With no WAL to replay, the new
+// session takes the floor H + 1, so H5 is refused and H6 signs.
 func TestSupervisorRestartsCrashedSignerFromItsHRS(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {

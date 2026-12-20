@@ -87,7 +87,7 @@ pub struct AbciArgs {
     )]
     pub prepare_timeout_secs: u64,
     /// How long after its own L1 node first shows a block as finalized the proposer waits
-    /// before moving the anchor to it, in seconds (CONS-3.3-4); 0 moves to the newest at once.
+    /// before moving the anchor to it, in seconds; 0 moves to the newest at once.
     #[clap(
         long = "anchor.hold",
         env = "ABCI_ANCHOR_HOLD",
@@ -104,7 +104,7 @@ pub struct AbciArgs {
 }
 
 impl AbciArgs {
-    /// The app's call deadlines and anchor hold; the anchor interval stays 64 (CONS-3.3-4).
+    /// The app's call deadlines and anchor hold; the anchor interval stays 64 blocks.
     pub fn app_options(&self) -> AppOptions {
         AppOptions {
             l1_timeout: Duration::from_secs(self.l1_timeout_secs),

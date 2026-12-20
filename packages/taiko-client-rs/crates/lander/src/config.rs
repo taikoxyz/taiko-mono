@@ -178,7 +178,7 @@ mod tests {
         }
     }
 
-    /// LAND-6.1-5: a one-block batch limit is valid; only zero is refused.
+    /// A one-block batch limit is valid; only zero is refused.
     #[test]
     fn operator_limit_of_one_block_is_valid() {
         for max_blocks in 1..=7 {

@@ -1,6 +1,6 @@
 package checkpoint
 
-// Certified first-block repair (CONS-3.1-9). With initial_height > 1, a crash after stock CometBFT
+// Certified first-block repair. With initial_height > 1, a crash after stock CometBFT
 // saves the first block but before it saves its state leaves the block store at initial_height
 // and the state at 0, and the handshake panics. The repair applies the certified block offline
 // with stock code; it never runs consensus, never signs and never accepts another block there.
@@ -228,7 +228,7 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 	}
 
 	// Changed stores get a fresh instance ID first so the signer fences through the last height
-	// its key signed (RECOV-8.2-2).
+	// its key signed.
 	if source != "local" || report.Applied != "already_repaired" {
 		if report.StoreInstance, err = writeStoreInstance(data); err != nil {
 			return RepairReport{}, err
@@ -519,7 +519,7 @@ func initChain(ctx context.Context, consensus proxy.AppConnConsensus, genesis *t
 }
 
 // sameAsKept refuses a FinalizeBlock result that differs from the kept response before stock
-// saves anything (CONS-3.1-9).
+// saves anything.
 type sameAsKept struct {
 	proxy.AppConnConsensus
 	kept *abci.ResponseFinalizeBlock

@@ -112,7 +112,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let env = match single_envelope(&txs) {
             Ok(env) => env,
             Err(error) => {
-                // Every outcome rejects (RECOV-8-6); the own L1 only names the reason, so a
+                // Every outcome rejects; the own L1 only names the reason, so a
                 // temporary answer about a number the proposer chose never keeps this pending.
                 return Err(match self.check_header_format(&txs).await {
                     Err(reason) if !reason.retryable_dependency() => reason,
@@ -168,7 +168,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Distinguishes a canonical unsupported L1 header from a forged malformed witness.
     ///
-    /// A number above the own finalized head is [`Rejection::AnchorNotFinal`] (CONS-3.3-5).
+    /// A number above the own finalized head is [`Rejection::AnchorNotFinal`].
     pub(super) async fn check_header_format(&self, txs: &[Bytes]) -> Result<(), Rejection> {
         if let Some((number, raw)) = crate::envelope::undecodable_anchor(txs) {
             let hash = alloy_primitives::keccak256(&raw);
@@ -194,7 +194,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// ¹ Requires the anchor header of `w` to be final and canonical in the own L1 view.
     ///
-    /// Any failure to confirm rejects at once and never waits (CONS-3.3-5, RECOV-8-5); only
+    /// Any failure to confirm rejects at once and never waits; only
     /// malformed own-L1 data needs repair.
     async fn check_anchor_final(&self, w: &AnchorWitness) -> Result<(), Rejection> {
         let number = w.l1_header.number();
@@ -217,7 +217,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Applies a refused checkpoint to this node's trust (CONS-3.4-16): above the parent it
+    /// Applies a refused checkpoint to this node's trust: above the parent it
     /// waits to compare; a conflicting hash revokes trust.
     pub(super) fn checkpoint_refused(&self, anchor: &AnchorState, rejection: &Rejection) {
         match rejection {

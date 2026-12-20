@@ -1,4 +1,4 @@
-//! The block header's `extraData` (spec appendix A).
+//! The block header's `extraData`.
 //!
 //! Decoders return fields verbatim; callers compare them with what the block must carry. The
 //! 13-byte prefix is kept by every ruleset and decodes before the ruleset is known; the rest is

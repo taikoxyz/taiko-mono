@@ -71,8 +71,8 @@ async fn info_retries_transient_engine_failure_on_the_same_abci_request() {
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-/// CONS-3.1-9 9.o: only the handshake `Info` of each connection set reconciles the EL, since
-/// RPC `/abci_info` calls share the consensus worker.
+/// Only the handshake `Info` of each connection set reconciles the EL, since RPC `/abci_info`
+/// calls share the consensus worker.
 #[tokio::test(start_paused = true)]
 async fn info_reconciles_the_el_again_after_comet_reconnects() {
     let fx = Fixture::genesis(2);
@@ -341,7 +341,7 @@ fn imported_app(
     app_with(fx.l1(), engine, fx.params.clone(), dir, crate::test_utils::test_options())
 }
 
-/// DATA-5.4-4: the floor's block and state are checked once per connection set.
+/// The floor's block and state are checked once per connection set.
 #[tokio::test]
 async fn info_checks_the_execution_floor_header_and_state_once() {
     let fx = Fixture::genesis(2);
@@ -367,7 +367,7 @@ async fn info_checks_the_execution_floor_header_and_state_once() {
     assert_eq!(app.engine().calls(), [], "the floor is checked once per connection set");
 }
 
-/// SYNC-9-7: this halts even when the EL serves the committed head.
+/// This halts even when the EL serves the committed head.
 #[tokio::test]
 async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     let fx = Fixture::genesis(2);
@@ -388,7 +388,7 @@ async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(12)], "the floor comes first");
 }
 
-/// SYNC-9-7: missing data, not a contradiction.
+/// Missing data, not a contradiction.
 #[tokio::test(start_paused = true)]
 async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     let fx = Fixture::genesis(2);
@@ -853,7 +853,7 @@ fn saved_state_rejects_old_and_unknown_protocol_versions() {
     }
 }
 
-/// SYNC-9-5c: lets an operator facing a CometBFT AppHash mismatch compare the preimages.
+/// Lets an operator facing a CometBFT AppHash mismatch compare the preimages.
 #[tokio::test]
 async fn handshake_info_reports_the_app_hash_and_its_preimages() {
     let fx = Fixture::genesis(1);

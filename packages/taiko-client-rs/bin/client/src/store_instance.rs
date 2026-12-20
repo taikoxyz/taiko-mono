@@ -1,4 +1,4 @@
-//! A Comet home's store instance ID (RECOV-8.2-2): 128 random bits as 32 lowercase hex and a
+//! A Comet home's store instance ID: 128 random bits as 32 lowercase hex and a
 //! newline, mode 0600. Every new or rebuilt store gets a fresh one, never a copy; the signer binds
 //! to it, so a signer that signed on other stores fences its last signed height.
 use std::{

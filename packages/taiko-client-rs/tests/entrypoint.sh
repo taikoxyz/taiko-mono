@@ -141,7 +141,7 @@ else
     status=$?
     cat "$selection_dir/list.err" >&2
     # list deliberately lacks runner/reporter flags. Recognize only their clap error, then
-    # preserve the old all-helper preparation rather than maintain a second argv parser.
+    # prepare every helper rather than maintain a second argv parser.
     unsupported=$(sed -n "s/^error: unexpected argument '\([^']*\)' found$/\1/p" "$selection_dir/list.err")
     case "$status:$unsupported" in
         2:--retries|2:--test-threads|2:--jobs|2:-j|2:--fail-fast|2:--ff|2:--no-fail-fast|2:--nff|\

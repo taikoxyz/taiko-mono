@@ -13,9 +13,8 @@ use alethia_reth_consensus::eip4396::{
     BASE_FEE_MAX_CHANGE_DENOMINATOR, ELASTICITY_MULTIPLIER, MAINNET_MIN_BASE_FEE, MAX_BASE_FEE,
     MAX_GAS_TARGET_PERCENT, MIN_BASE_FEE, SHASTA_INITIAL_BASE_FEE, block_time_target,
 };
-/// Etna's EIP-4396 block-time target in seconds (ENC-A-10a), alethia-reth's: the base fee of
-/// every Etna block, S + 1 included, adjusts for a 4 s operating interval, while Shasta and
-/// Unzen blocks keep [`SHASTA_BLOCK_TIME_TARGET`] of 2 s.
+/// EIP-4396 block-time targets in seconds, from alethia-reth: 4 s for every Etna block, the
+/// first included, and [`SHASTA_BLOCK_TIME_TARGET`] of 2 s for Shasta and Unzen blocks.
 pub use alethia_reth_consensus::eip4396::{ETNA_BLOCK_TIME_TARGET, SHASTA_BLOCK_TIME_TARGET};
 use alloy_eips::eip4844::BYTES_PER_BLOB;
 use alloy_hardforks::ForkCondition;
@@ -132,10 +131,10 @@ pub fn calculate_next_block_eip4396_base_fee_for_parent(
     )
 }
 
-/// [`calculate_next_block_eip4396_base_fee_for_parent`] for an Etna block (ENC-A-10a): the same
-/// formula with the [`ETNA_BLOCK_TIME_TARGET`] of 4 s, applied to every Etna block including
-/// S + 1, whose parent is the last Unzen block. Block 1 of a network starting at S = 0 is still
-/// fixed at [`SHASTA_INITIAL_BASE_FEE`].
+/// [`calculate_next_block_eip4396_base_fee_for_parent`] for an Etna block, including the first
+/// one, whose parent is the last Unzen block: the same formula with the
+/// [`ETNA_BLOCK_TIME_TARGET`] of 4 s. Block 1 of a network is still fixed at
+/// [`SHASTA_INITIAL_BASE_FEE`].
 pub fn calculate_next_etna_block_eip4396_base_fee_for_parent(
     parent_number: u64,
     parent_gas_limit: u64,
@@ -364,9 +363,8 @@ mod tests {
         }
     }
 
-    /// ENC-A-10a: the Etna rule targets 4 s and the Shasta/Unzen rule keeps alethia-reth's
-    /// 2 s, so one 4 s parent interval at the gas target holds the Etna fee (10a.a) and lowers the
-    /// Unzen one; block 1 of a network starting at 0 is fixed in both.
+    /// One 4 s parent interval at the gas target holds the Etna fee and lowers the Shasta/Unzen
+    /// one; block 1 of a network is fixed under both rules.
     #[test]
     fn etna_base_fee_targets_four_seconds_and_unzen_keeps_two() {
         use super::{

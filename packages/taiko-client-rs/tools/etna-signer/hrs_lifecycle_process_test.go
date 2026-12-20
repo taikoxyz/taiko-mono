@@ -16,9 +16,9 @@ import (
 	tm "github.com/cometbft/cometbft/proto/tendermint/types"
 )
 
-// ACCEPTANCE §2.4, RECOV-8.2-1/2/3/6, SYNC-9-13: the real binary keeps HRS state through a
-// SIGKILL restart and a failover, and refuses a failover missing its state or log. The log
-// detects absence only, not a state restored from a backup, which is forbidden.
+// The real binary keeps HRS state through a SIGKILL restart and a failover, and refuses a failover
+// missing its state or log. The log detects absence only, not a state restored from a backup,
+// which is forbidden.
 func TestHRSSurvivesCrashRestartAndFailover(t *testing.T) {
 	binary := signerBinary(t)
 	var eligible atomic.Uint64

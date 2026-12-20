@@ -24,16 +24,15 @@ pub fn config_hash(l2_chain_id: u64, staking: Address, unsettled_limit: u64) -> 
     keccak256([CONFIG_TAG, word(l2_chain_id), staking.into_word(), word(unsettled_limit)].concat())
 }
 
-/// Deployment constants for an Unzen-to-Etna switch (PARAM-11-12a).
+/// Deployment constants for an Unzen-to-Etna switch.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SwitchConfig {
     /// L1 Unzen Inbox proxy whose proposal history ends at the final Unzen block.
     pub unzen_inbox: Address,
-    /// `ETNA_FORK_TIME`, in Unix seconds; must equal the EtnaInbox's `etnaForkTime()`
-    /// (SYNC-9-5a).
+    /// `ETNA_FORK_TIME`, in Unix seconds; must equal the EtnaInbox's `etnaForkTime()`.
     pub fork_timestamp: u64,
-    /// The Etna L2 SignalService implementation the proxy must hold at S (SYNC-9-5a).
+    /// The Etna L2 SignalService implementation the proxy must hold at S.
     pub signal_service_implementation: Address,
     /// The `EtnaStaking` implementation the staking proxy must hold at the start.
     pub staking_implementation: Address,

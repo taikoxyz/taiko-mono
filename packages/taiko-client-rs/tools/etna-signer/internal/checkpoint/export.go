@@ -24,8 +24,8 @@ type ExportIdentity struct {
 }
 
 // VerifyExportState checks, read-only, that a stopped stock state store's Store.Load() matches
-// identity and the preimage's sets, stored proposers included (DATA-5.4-8). LoadValidators
-// cannot stand in: it may rebuild priorities with different rescaling (SYNC-9-5c).
+// identity and the preimage's sets, stored proposers included. LoadValidators cannot stand in: it
+// may rebuild priorities with different rescaling.
 func VerifyExportState(dataDir string, preimage []byte, identity ExportIdentity) error {
 	height, current, next, err := DecodeValState(preimage)
 	if err != nil {
@@ -49,7 +49,7 @@ type SnapshotReport struct {
 }
 
 // SnapshotHeight reads the committed height of a stopped stock state store; stock cannot stop
-// at a chosen height (DATA-5.4-8).
+// at a chosen height.
 func SnapshotHeight(dataDir string) (SnapshotReport, error) {
 	stock, err := loadStockState(dataDir)
 	if err != nil {
@@ -114,7 +114,7 @@ func verifyExportState(stock sm.State, identity ExportIdentity, current, next *t
 	return nil
 }
 
-// sameExportSet compares members and stored proposer by key, power and priority (DATA-5.4-8).
+// sameExportSet compares members and stored proposer by key, power and priority.
 func sameExportSet(a, b *types.ValidatorSet) bool {
 	if a == nil || b == nil || a.Proposer == nil || b.Proposer == nil ||
 		len(a.Validators) != len(b.Validators) || !sameValidator(a.Proposer, b.Proposer) {

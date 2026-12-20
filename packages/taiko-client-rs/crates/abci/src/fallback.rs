@@ -286,7 +286,7 @@ mod tests {
         }
     }
 
-    /// The declared ABI matches the spec's shared event and view vectors.
+    /// The declared ABI matches the shared event and view test vectors.
     #[test]
     fn topic0_matches_the_event_signature() {
         use crate::test_utils::vectors;

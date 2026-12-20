@@ -2,10 +2,9 @@
 """Supervise stock Comet and its guarded signer, retaining authoritative storage.
 
 Every start runs the signer and Comet together, after re-checking the effective Comet
-configuration, the pinned executable digest and clearing pending evidence (START-10-6,
-CONS-3.1-1, CONS-3.1-10). Signer refusals restart the pair once trust is Ready (SYNC-9-12);
-unsafe signing state latches durably until operator repair (SYNC-9-14, RECOV-8.2-3). The
-supervisor also serves the signer's authenticated channel (RECOV-8.2-2).
+configuration and the pinned executable digest and clearing pending evidence. Signer refusals
+restart the pair once trust is Ready; unsafe signing state latches durably until operator repair.
+The supervisor also serves the signer's authenticated channel.
 """
 import base64
 import fcntl
@@ -46,8 +45,8 @@ SIGNER_SOCKET_SUFFIX = ".sock"
 MAX_UNIX_SOCKET_PATH = 103  # macOS sun_path holds 104 bytes with the terminating NUL
 # Trust-control version; every response carries recovery_start (null for generation zero).
 CONTROL_SCHEMA = 2
-# Signer exit for lost or uncertain signing state (RECOV-8.2-3); other exits restart the pair,
-# up to SIGNER_CRASH_LIMIT within SIGNER_CRASH_WINDOW seconds (SYNC-9-14).
+# Signer exit for lost or uncertain signing state; other exits restart the pair, up to
+# SIGNER_CRASH_LIMIT within SIGNER_CRASH_WINDOW seconds.
 SIGNER_UNSAFE_EXIT = 3
 SIGNER_CRASH_LIMIT = 5
 SIGNER_CRASH_WINDOW = 600.0
@@ -68,7 +67,7 @@ SIGNER_KILLED_LATCH = (f"signer did not stop within {SIGNER_STOP_GRACE}s of SIGT
                        "`<state>.uncertain` and the domains log")
 # Seconds before a pair whose Comet exited before the signer connected starts again.
 MISSED_CONNECTION_RETRY = 1.0
-# The official Comet executable is pinned by digest per platform (CONS-3.1-1).
+# The official Comet executable is pinned by digest per platform.
 COMET_MANIFEST_SCHEMA, COMET_RELEASE, COMET_SOURCE_COMMIT = (
     GUARD.COMET_MANIFEST_SCHEMA, GUARD.COMET_RELEASE, GUARD.COMET_SOURCE_COMMIT)
 comet_platform, sha256_file = GUARD.comet_platform, GUARD.sha256_file
@@ -76,7 +75,7 @@ SUPERVISOR_SCHEMA = 1
 SUPERVISOR_SOCKET = "signer.sock"
 MAX_SUPERVISOR_FRAME = 16384  # bytes per request line
 # 32 lowercase hex characters and a newline; rewritten fresh whenever the stores are created,
-# imported, restored or rebuilt, never copied from another home (RECOV-8.2-2).
+# imported, restored or rebuilt, never copied from another home.
 STORE_INSTANCE = "data/etna-store-instance"
 COMET_DB_BACKENDS = GUARD.COMET_DB_BACKENDS
 
@@ -159,9 +158,9 @@ def timeout_commit_floor(manifest):
     return floor, nanoseconds
 
 
-# CometBFT v0.40.1 settings every validator pins (START-10-6, CONS-3.4-12, LIMIT-12-2), by Viper
-# path: stock default, type, requirement text, check. Adaptive sync can sign already-decided
-# heights; the P2P settings restrict a validator to the peers its operator lists.
+# CometBFT v0.40.1 settings every validator pins, by Viper path: stock default, type,
+# requirement text, check. Adaptive sync can sign already-decided heights; the P2P settings
+# restrict a validator to the peers its operator lists.
 PINNED_SETTINGS = {
     "blocksync.adaptive_sync": (False, "bool", "false", require_false),
     "consensus.double_sign_check_height": (0, "int", "0", lambda value, _: type(value) is int and value == 0),
@@ -180,7 +179,7 @@ PINNED_SETTINGS = {
 # Unpinned settings the supervisor reads, with stock defaults.
 READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb", "node_key_file": "config/node_key.json",
                  "consensus.wal_file": "data/cs.wal/wal"}
-# The replay observer (RECOV-8.2-2) needs JSON logs and consensus Info and Error records.
+# The replay observer needs JSON logs and consensus Info and Error records.
 OBSERVER_SETTINGS = {"log_format": "plain", "log_level": "info"}
 OBSERVER_FORMAT = "json"
 # Consensus records (module "consensus") that open, end or cancel a replay attempt.
@@ -194,8 +193,8 @@ REPLAY_REPAIRED = "successful WAL repair"
 REPLAY_COMMIT = "finalizing commit of block"
 # Pair restarts after a stock repair of a torn WAL tail.
 MAX_REPAIR_RESTARTS = 3
-# Planned ruleset upgrade during a pause (START-10.1-14b): the request file arms a stop on the next
-# precommit; STOP_GRACE is seconds for Comet to record and send it before the pair stops.
+# Planned ruleset upgrade during a pause: the request file arms a stop on the next precommit;
+# STOP_GRACE is seconds for Comet to record and send it before the pair stops.
 STOP_REQUEST = "stop-on-precommit"
 STOP_DONE = "stop-on-precommit.done"
 STOP_GRACE = 2.0
@@ -415,7 +414,7 @@ class Supervisor:
 
     def check_effective_settings(self):
         """Refuse an effective Comet configuration that breaks a pinned setting or the
-        timeout_commit floor, sets one by argv flag, or moves the home (START-10-6)."""
+        timeout_commit floor, sets one by argv flag, or moves the home."""
         for name in ("CMTHOME", "TMHOME"):
             value = os.environ.get(name, "")
             if value and Path(value).resolve() != self.home:
@@ -445,7 +444,7 @@ class Supervisor:
         return values.pop()
 
     def observer_refusal(self):
-        """Why the log observer cannot follow this Comet's replay (START-10-6), or None."""
+        """Why the log observer cannot follow this Comet's replay, or None."""
         flagged = {argument.lstrip("-").split("=", 1)[0].lower()
                    for argument in self.comet_command[1:] if argument.startswith("-")}
         for path in OBSERVER_SETTINGS:
@@ -494,7 +493,7 @@ class Supervisor:
             return None
 
     def replay_preflight(self):
-        """The RECOV-8.2-2 startup replay check (both children stopped); its report for the
+        """The startup same-height replay check (both children stopped); its report for the
         signer channel, or None, in which case the signer fences that height."""
         self.head = None
         if self.read_setting("db_backend") == "goleveldb" and (self.db_dir / "state.db").is_dir():
@@ -555,7 +554,7 @@ class Supervisor:
         self.store = Path(os.environ["ETNA_APP_STORE"]).resolve()
         self.key = Path(os.environ["ETNA_PRIV_KEY"]).resolve()
         self.chain = os.environ["ETNA_CHAIN_ID"]
-        # One HRS per chain_id, which binds the generation (RECOV-8.2-1).
+        # One HRS per chain_id, which binds the generation.
         if not self.chain or "/" in self.chain or self.chain in (".", ".."):
             raise ValueError("ETNA_CHAIN_ID must name one signing state file")
         self.state_dir = Path(os.environ["ETNA_PRIV_STATE_DIR"]).resolve()
@@ -593,7 +592,7 @@ class Supervisor:
         # start_comet() appends only the pair's --priv_validator_laddr.
         self.comet_command = self.command_prefix("ETNA_COMET_COMMAND_JSON", [
             os.environ.get("ETNA_COMET_BIN", "cometbft"), "start", "--home", str(self.home)])
-        # unconditional_peer_ids must equal these (LIMIT-12-2).
+        # unconditional_peer_ids must equal these.
         inbound = peer_list(os.environ.get("ETNA_P2P_INBOUND_PEER_IDS", ""))
         if len(set(inbound)) != len(inbound):
             raise ValueError("ETNA_P2P_INBOUND_PEER_IDS lists a peer twice")
@@ -626,7 +625,7 @@ class Supervisor:
         self.signer_killed = False  # stop() had to SIGKILL a running signer
 
     def load_comet_config(self):
-        """Read and check the effective Comet configuration before every Comet start (START-10-6).
+        """Read and check the effective Comet configuration before every Comet start.
         A failure raises before any child runs; an unusable log observer sets observer_reason."""
         config = tomllib.loads((self.home / "config/config.toml").read_text())
         self.config_settings = self.config_values(config)
@@ -664,7 +663,7 @@ class Supervisor:
             raise ValueError("validator startup requires priv_validator_laddr unix://… or noise://<signer-peer-id>@<ip>:<port>")
 
     def noise_transport(self, address):
-        """Parse a noise:// listener (START-10-6); the signer transport key and the host:port."""
+        """Parse a noise:// listener; the signer transport key and the host:port."""
         signer_peer, separator, hostport = address.removeprefix("noise://").rpartition("@")
         host, _, port = hostport.rpartition(":")
         try:
@@ -689,11 +688,11 @@ class Supervisor:
         return ed25519_peer_id(self.rooted(self.read_setting("node_key_file")), "Comet node key")
 
     def comet_executable(self):
-        """A sealed fd copy of the manifest-pinned Comet executable (CONS-3.1-1); caller closes."""
+        """A sealed fd copy of the manifest-pinned Comet executable; caller closes."""
         return GUARD.sealed_comet_executable(self.manifest, self.comet_command[0])
 
     def remove_pending_evidence(self):
-        """Durably delete only the pending-evidence store, with Comet stopped (CONS-3.1-10)."""
+        """Durably delete only the pending-evidence store, with Comet stopped."""
         if self.comet is not None:
             raise ValueError("pending-evidence store removal requires a stopped Comet")
         GUARD.remove_pending_evidence(self.evidence_store, "etna_supervisor")
@@ -827,7 +826,7 @@ class Supervisor:
 
     def fresh_transport(self):
         """Return the next pair's signer address and Comet listener, after removing stale Unix
-        rendezvous names; requires reaped children and the owner lock (START-10-6)."""
+        rendezvous names; requires reaped children and the owner lock."""
         if self.comet is not None or self.signer is not None:
             raise ValueError("signer transport cleanup requires reaped children")
         if self.noise is not None:
@@ -852,7 +851,7 @@ class Supervisor:
         return address, address
 
     def start(self):
-        """Start a fresh signer and Comet together (START-10-6, SYNC-9-12).
+        """Start a fresh signer and Comet together.
         All checks run first, so a refused start leaves no child running."""
         if self.refuse_unsafe_start():
             return
@@ -894,7 +893,7 @@ class Supervisor:
         return int(uid), int(gid)
 
     def store_instance(self):
-        """The Comet home's store instance ID (RECOV-8.2-2); a home without one gets a fresh one."""
+        """The Comet home's store instance ID; a home without one gets a fresh one."""
         path = self.home / STORE_INSTANCE
         data = path.parent
         if not data.exists():
@@ -960,7 +959,7 @@ class Supervisor:
             raise ValueError(f"{self.run_dir} must be a directory private to the supervisor (mode 0700)")
 
     def open_channel(self):
-        """Listen on the signer channel (RECOV-8.2-2), replacing a dead supervisor's socket."""
+        """Listen on the signer channel, replacing a dead supervisor's socket."""
         self.prepare_run_dir()
         try:
             os.unlink(self.channel_path)
@@ -1091,7 +1090,7 @@ class Supervisor:
 
     @staticmethod
     def present(path):
-        """Whether any inode exists at path; only ENOENT proves absence (RECOV-8.2-3)."""
+        """Whether any inode exists at path; only ENOENT proves absence."""
         try:
             os.lstat(path)
         except FileNotFoundError:
@@ -1177,7 +1176,7 @@ class Supervisor:
         return True
 
     def signer_unsafe(self, code):
-        """Whether a signer exit forbids a restart (RECOV-8.2-3, SYNC-9-14)."""
+        """Whether a signer exit forbids a restart."""
         return (code == SIGNER_UNSAFE_EXIT or getattr(self, "signer_killed", False) or self.signer_uncertain()
                 or self.unsafe_evidence())
 
@@ -1242,7 +1241,7 @@ class Supervisor:
         print("etna_supervisor_halted: operator repair required", flush=True)
 
     def stop_refusal(self):
-        """Why the stop on a precommit must not arm now, or None (RECOV-8.2-2): a restart
+        """Why the stop on a precommit must not arm now, or None: a restart
         must be able to confirm that precommit by same-height replay, or the height is fenced."""
         comet, observer = self.comet, getattr(self, "observer", None)
         if self.observer_reason is not None:
@@ -1367,7 +1366,7 @@ class Supervisor:
             print("etna_supervisor_restarted_after_refusal: the restarted pair replays the refused step", flush=True)
 
     def ready(self, status):
-        """The app's trust phase is its only readiness signal (SYNC-9-15), bound to this chain_id."""
+        """The app's trust phase is its only readiness signal, bound to this chain_id."""
         return status.get("phase") == "ready" and status.get("chain_id") == self.chain
 
     def run(self):
@@ -1395,7 +1394,7 @@ class Supervisor:
 
 
 def request_stop_on_precommit(timeout):
-    """`stop-on-precommit`: request the running supervisor's stop for an upgrade (START-10.1-14b)
+    """`stop-on-precommit`: request the running supervisor's stop for an upgrade
     and print the outcome; exit 1 if refused or timed out."""
     run_dir = Path(os.environ.get("ETNA_SUPERVISOR_RUN_DIR", str(Path(os.environ["ETNA_APP_STORE"]) / "supervisor")))
     request, done = run_dir / STOP_REQUEST, run_dir / STOP_DONE

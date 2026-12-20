@@ -12,7 +12,7 @@ pub fn packed_hash(hashes: &[B256]) -> B256 {
     keccak256(hashes.iter().flat_map(|h| h.as_slice()).copied().collect::<Vec<_>>())
 }
 
-/// Appendix A's three-word `cutLeaf` of one height.
+/// The `cutLeaf` of one height: keccak256 of its height, EL hash and Comet hash words.
 pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256) -> B256 {
     keccak256([U256::from(height).to_be_bytes::<32>(), el_hash.0, comet_hash.0].concat())
 }
@@ -170,7 +170,7 @@ mod tests {
         }
     }
 
-    /// ENC-A-31/32: a one-block landing has no leaves and cut hash keccak256("").
+    /// A one-block landing has no leaves and cut hash keccak256("").
     #[tokio::test]
     async fn single_block_batch_has_no_leaves() {
         use crate::{
@@ -227,7 +227,7 @@ mod tests {
         batch.verify_restored().unwrap();
     }
 
-    /// ENC-A-34: a competing landing at c = p+1 is checked against leaf index 0.
+    /// A competing landing at c = p+1 is checked against leaf index 0.
     #[tokio::test]
     async fn leaf_index_after_competitor_at_p_plus_1() {
         use crate::{

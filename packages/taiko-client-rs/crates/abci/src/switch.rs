@@ -1,6 +1,6 @@
 //! The complete Unzen driver's finalized handoff of the last Unzen block, the L2 SignalService
 //! proxy whose implementation slot authenticates the switch and the L1 SignalService checkpoint
-//! that holds S's state root (SYNC-9-5a).
+//! that holds S's state root.
 
 use alloy_primitives::{Address, B256, aliases::U48, b256};
 use alloy_sol_types::SolCall;

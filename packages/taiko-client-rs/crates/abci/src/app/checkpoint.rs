@@ -15,7 +15,7 @@ use crate::{
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Checks `anchor`'s proven `lastCheckpoint` against the local chain.
     ///
-    /// ¹ A missing or unreachable EL block is a retryable dependency, never a conflict, so the
+    /// A missing or unreachable EL block is a retryable dependency, never a conflict, so the
     /// verdict is the same on every node that holds the chain.
     pub(super) async fn check_anchor_checkpoint(
         &self,

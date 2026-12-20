@@ -24,8 +24,7 @@ pub enum RecoveryCommandError {
     /// Missing material prevents preparation or installation.
     #[error("recovery prerequisite missing: {0}")]
     Missing(&'static str),
-    /// The own EL lacks the settled block at c: missing material, not invalid evidence
-    /// (RECOV-8.1-7).
+    /// The own EL lacks the settled block at c: missing material, not invalid evidence.
     #[error(
         "recovery prerequisite missing: the EL does not serve the settled block {el_hash} at c = {height}; take the settled EL state at c as docs/governance-recovery.md describes, then run prepare again"
     )]

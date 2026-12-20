@@ -197,7 +197,7 @@ fn builder(
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// A nonempty consecutive prefix within every bound, ending at any height (LAND-6.1-5).
+    /// A nonempty consecutive prefix within every bound, ending at any height.
     #[test]
     fn selected_prefix_is_a_bounded_prefix_and_publishes_an_admitted_block(
         chain in decided_chain(),

@@ -158,7 +158,7 @@ func otherProcess(instance string) cometProcess {
 	return proc
 }
 
-// RECOV-8.2-2: a new key binds durably before its first signature.
+// A new key binds durably before its first signature.
 func TestNewKeyBindsWithoutFloor(t *testing.T) {
 	_, key, state := filePV(t)
 	// filePV's own session bound it; start again from the unbound zero state.
@@ -185,7 +185,7 @@ func TestNewKeyBindsWithoutFloor(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2 vector 2.g: a rebuilt store fences every request at H, identical retries included.
+// A rebuilt store fences every request at H, identical retries included.
 func TestRebuildAfterSignatureFencesThroughH(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -237,7 +237,7 @@ func TestRebuildAfterSignatureFencesThroughH(t *testing.T) {
 	}
 }
 
-// RECOV-8.2-2: a copied instance ID or a restart without established replay is fenced.
+// A copied instance ID or a restart without established replay is fenced.
 func TestCopiedInstanceIDAndRestartDoNotRestoreContinuity(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -260,7 +260,6 @@ func TestCopiedInstanceIDAndRestartDoNotRestoreContinuity(t *testing.T) {
 	}
 }
 
-// SYNC-9-4.
 func TestReconnectToTheSameProcessKeepsContinuity(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -276,7 +275,6 @@ func TestReconnectToTheSameProcessKeepsContinuity(t *testing.T) {
 	sessionFor(t, signer, otherProcess(testInstance), &eligible).refuses(voteRequest(tm.PrecommitType, 0, false), "durable floor")
 }
 
-// RECOV-8.2-2.
 func TestFloorNeverLowersAndFailoverFencesTheOldInstance(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -346,7 +344,6 @@ func TestSessionAdmissionVerifiesTheSupervisorReport(t *testing.T) {
 	_ = key
 }
 
-// RECOV-8.2-3.
 func TestFloorPersistenceFailureIsUncertain(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -570,7 +567,7 @@ func vote(typ tm.SignedMsgType, round int32, block byte, stamp int64) pv.Message
 	return request
 }
 
-// RECOV-8.2-2 vectors 2.e/2.k, SYNC-9-12 12.a, SYNC-9-13 13.e: the saved prevote's reply was lost.
+// The saved prevote's reply was lost.
 func TestReplayConfirmsTheSavedVoteAndSignsHigherHRS(t *testing.T) {
 	r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
 	if r.floor() != 0 {
@@ -596,7 +593,6 @@ func TestReplayConfirmsTheSavedVoteAndSignsHigherHRS(t *testing.T) {
 	}
 }
 
-// Vector 2.j.
 func TestUnconfirmedReplayFencesOutsideTheAttempt(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -625,8 +621,8 @@ func TestUnconfirmedReplayFencesOutsideTheAttempt(t *testing.T) {
 	}
 }
 
-// Vectors 2.m/2.n: a fresh vote after a proposal needs confirmation this signer does not
-// implement, so H is fenced when the attempt ends.
+// A fresh vote after a proposal needs confirmation this signer does not implement, so H is fenced
+// when the attempt ends.
 func TestProposalReplayMarksProgressOnly(t *testing.T) {
 	proposal := func(block byte, pol int32) pv.Message {
 		request := at(proposalRequest(), 1, 1)
@@ -650,7 +646,7 @@ func TestProposalReplayMarksProgressOnly(t *testing.T) {
 	}
 }
 
-// Vectors 2.q/2.r: an upgraded app now prevotes a block it rejected before.
+// An upgraded app prevotes a block it rejected before the upgrade.
 func TestUpgradedAppReplayAtTheSavedPrecommit(t *testing.T) {
 	t.Run("2.q", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrecommitType, 0, 0, 100))
@@ -670,7 +666,6 @@ func TestUpgradedAppReplayAtTheSavedPrecommit(t *testing.T) {
 	})
 }
 
-// RECOV-8.2-2.
 func TestReplayAdmissionIsClearedAndMustConfirmAgain(t *testing.T) {
 	t.Run("disconnect", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
@@ -698,7 +693,7 @@ func TestReplayAdmissionIsClearedAndMustConfirmAgain(t *testing.T) {
 	})
 }
 
-// Vector 2.l, SYNC-9-12: the supervisor's guarded restart retries these, so no floor is needed.
+// The supervisor's guarded restart retries these, so no floor is needed.
 func TestRecoverableInterruptionsKeepHClosedWithoutAFloor(t *testing.T) {
 	t.Run("torn-tail", func(t *testing.T) {
 		r := newReplayRig(t, vote(tm.PrevoteType, 0, 1, 100))
@@ -779,7 +774,7 @@ func bound(proc cometProcess) staticReporter {
 	return reporter
 }
 
-// RECOV-8.2-2: a precommit without a replay binding could not be confirmed after the upgrade.
+// A precommit without a replay binding could not be confirmed after the upgrade.
 func TestStopOnPrecommitWaitsForAReplayablePrecommit(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64
@@ -806,7 +801,6 @@ func TestStopOnPrecommitWaitsForAReplayablePrecommit(t *testing.T) {
 	s.refuses(vote(tm.PrevoteType, 3, 1, 100), "stopped after its precommit")
 }
 
-// START-10.1-14b, RECOV-8.2-2 vector 2.p.
 func TestStopOnPrecommitClosesAfterIt(t *testing.T) {
 	signer, key, state := filePV(t)
 	var eligible atomic.Uint64

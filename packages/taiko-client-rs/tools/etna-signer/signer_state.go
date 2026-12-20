@@ -14,8 +14,7 @@ import (
 )
 
 // signerStateSchema is the persisted signer state version: stock FilePV's HRS plus the
-// RECOV-8.2-2 continuity binding, written atomically together. Any other schema is refused
-// without migration.
+// continuity binding, written atomically together. Any other schema is refused without migration.
 const signerStateSchema = 3
 
 // storeInstanceLen is the length of a store instance ID: 128 random bits as lowercase hex.
@@ -25,17 +24,16 @@ const storeInstanceLen = 32
 type signerState struct {
 	Schema  int32  `json:"schema"`
 	ChainID string `json:"chain_id"`
-	// The stock FilePV HRS (RECOV-8.2-1, SYNC-9-13).
+	// The stock FilePV HRS.
 	Height    int64             `json:"height"`
 	Round     int32             `json:"round"`
 	Step      int8              `json:"step"`
 	Signature []byte            `json:"signature,omitempty"`
 	SignBytes cmtbytes.HexBytes `json:"signbytes,omitempty"`
-	// StoreInstance is the bound store instance; empty until bound before the first signature
-	// (RECOV-8.2-2).
+	// StoreInstance is the bound store instance; empty until bound before the first signature.
 	StoreInstance string `json:"store_instance"`
 	// Floor is the minimum signable height; it never decreases, and everything below it, nil votes
-	// included, is refused (RECOV-8.2-2).
+	// included, is refused.
 	Floor int64 `json:"floor"`
 	// Replay binds the last signature to its predecessor and WAL prefix; null when same-height
 	// replay is unavailable.
@@ -43,7 +41,7 @@ type signerState struct {
 }
 
 // replayBinding binds the last signature at H to the WAL bytes after `#ENDHEIGHT H-1` (0 at the
-// initial height), by length and SHA-256, and to the predecessor hash (RECOV-8.2-2).
+// initial height), by length and SHA-256, and to the predecessor hash.
 type replayBinding struct {
 	Marker      int64             `json:"marker"`
 	Predecessor cmtbytes.HexBytes `json:"predecessor"`

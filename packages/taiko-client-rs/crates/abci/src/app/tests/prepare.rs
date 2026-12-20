@@ -146,7 +146,7 @@ async fn proposer_anchors_at_the_own_finalized_block() {
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 }
 
-/// CONS-3.4-16 (16.b/16.c/16.d/16.g): no fallback to the parent's anchor.
+/// No fallback to the parent's anchor.
 #[tokio::test]
 async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain() {
     use crate::app::trust::TrustPhase;
@@ -180,7 +180,7 @@ async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain
     }
 }
 
-/// CONS-3.3-4 4.a/4.g, RECOV-8-5, CONS-3.4-8: a stale parent anchor is never held.
+/// A stale parent anchor is never held.
 #[tokio::test(start_paused = true)]
 async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     let fx = Fixture::genesis(1);
@@ -212,8 +212,8 @@ async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
 }
 
-/// CONS-3.3-4 4.g: the trust worker's first sighting starts the hold; a higher finalized block
-/// does not restart it, and each block is moved to `anchor_hold` after its own sighting.
+/// The trust worker's first sighting starts the hold; a higher finalized block does not restart
+/// it, and each block is moved to `anchor_hold` after its own sighting.
 #[tokio::test(start_paused = true)]
 async fn the_anchor_hold_counts_from_the_own_l1_sighting_not_the_proposers_turn() {
     let fx = Fixture::genesis(1);
@@ -291,32 +291,32 @@ async fn interval_app(
     app
 }
 
-/// CONS-3.3-4 4.a/4.h/4.n/4.o/4.q and 4.l/4.m: heights 63, 64 and 65 tell the interval of 64
-/// from a longer one, and the interval is no validity rule.
+/// Heights 63, 64 and 65 tell the interval of 64 from a longer one, and the interval is no
+/// validity rule.
 #[tokio::test]
 async fn proposer_moves_the_anchor_once_per_64_blocks() {
     let fx = wide_fixture();
     let l1_0 = fx.genesis.l1_0;
 
-    // 4.q at height 63
+    // Height 63 is no interval multiple.
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 62, l1_0, &fx.inbox).await;
     fx.advance_l1(app.l1(), 70, &fx.inbox);
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none(), "height 63 keeps the parent's anchor");
 
-    // 4.n
+    // Height 64 keeps the anchor while finality has not advanced.
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 63, l1_0, &fx.inbox).await;
     let env = propose(&mut app).await;
     assert!(env.anchor.is_none());
-    // 4.a/4.o
+    // Height 64 moves to the newly finalized block.
     let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 
-    // 4.h/4.q at height 65
+    // Height 65 keeps an anchor that still serves the block.
     let dir = tempfile::tempdir().unwrap();
     let mut app = interval_app(&fx, dir.path(), 64, l1_0, &fx.inbox).await;
     fx.advance_l1(app.l1(), 70, &fx.inbox);
@@ -332,12 +332,12 @@ async fn proposer_moves_the_anchor_once_per_64_blocks() {
     let reads = app.l1().calls().iter().filter(|call| **call == L1Call::Header(70)).count();
     assert_eq!(reads, 1, "the finalized header is read once per finality advance");
 
-    // 4.l/4.m
+    // A validator accepts a move the interval does not call for.
     let moved = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 70)));
     assert_eq!(judge(&mut app, &moved).await.0, response::ProcessProposal::Accept);
 }
 
-/// CONS-3.3-4 4.i: anchor freshness and back-pressure each force a move.
+/// Anchor freshness and back-pressure each force a move.
 #[tokio::test]
 async fn proposer_moves_an_anchor_that_no_longer_serves_the_block() {
     let fx = wide_fixture();
@@ -360,8 +360,8 @@ async fn proposer_moves_an_anchor_that_no_longer_serves_the_block() {
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
 }
 
-/// CONS-3.3-4 4.k: the move is by L1 timestamp, though the derived timestamp keeps the anchor
-/// fresh; at exactly `maxAnchorAge` newer it is kept.
+/// The move is by L1 timestamp, though the derived timestamp keeps the anchor fresh; at exactly
+/// `maxAnchorAge` newer it is kept.
 #[tokio::test]
 async fn proposer_moves_an_anchor_its_own_finality_left_behind() {
     let fx = wide_fixture();

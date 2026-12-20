@@ -27,7 +27,7 @@ pub struct GenesisDoc {
     pub consensus_params: GenesisConsensusParams,
     /// The generation's initial set: the generation keys, in list order, each at power 1.
     pub validators: Vec<GenesisValidator>,
-    /// appHash(o) of the start o (CONS-3.1-8, ENC-A-29b.e), uppercase hex.
+    /// The app hash of the start height, as uppercase hex.
     pub app_hash: String,
     /// The genesis witness, embedded as the JSON object `{"witness": "0x<hex>"}`.
     pub app_state: AppStateJson,
@@ -105,9 +105,9 @@ pub struct AuthorityParams {
     pub authority: String,
 }
 
-/// START-10-21's evidence age limit in blocks.
+/// The evidence age limit in blocks.
 pub const EVIDENCE_MAX_AGE_NUM_BLOCKS: u64 = 16;
-/// START-10-21's evidence age limit in time: 3 min.
+/// The evidence age limit in time: 3 min.
 pub const EVIDENCE_MAX_AGE_DURATION: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// The fixed `block.max_bytes`: 1,572,864 + 4,096 × 128, as every validator set has at most 128
@@ -213,8 +213,7 @@ pub fn validator_address(pubkey: ConsensusKey) -> String {
     alloy_primitives::hex::encode_upper(pubkey.address())
 }
 
-/// A genesis document's `app_hash`, appHash(o) (CONS-3.1-8, ENC-A-29b.e), as uppercase hex.
-/// Fails exactly where CometBFT refuses the set.
+/// A genesis document's `app_hash` as uppercase hex. Fails exactly where CometBFT refuses the set.
 pub fn genesis_app_hash(
     height: u64,
     el_hash: B256,
@@ -300,7 +299,7 @@ mod tests {
         assert_eq!(doc.initial_height, "1");
         assert_eq!(serde_json::from_value::<GenesisDoc>(value).unwrap(), doc);
     }
-    /// Vector 21 of 10.md.
+    /// The consensus parameters are the fixed Etna values.
     #[test]
     fn consensus_params_are_fixed() {
         assert_eq!(BLOCK_MAX_BYTES, 2_097_152);

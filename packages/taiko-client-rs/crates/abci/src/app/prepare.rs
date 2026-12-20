@@ -35,7 +35,7 @@ struct Selection {
 
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Handles `PrepareProposal`: one envelope, or an empty placeholder when the node cannot or
-    /// must not propose (a liveness pause, RECOV-8-10).
+    /// must not propose (a liveness pause).
     ///
     /// Selection reads only the own L1, so an unknown ruleset or a planned stop never touches the
     /// EL. Everything runs within `prepare_timeout`. Only failures that need dependency repair
@@ -146,11 +146,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         encode_proposal(EtnaEnvelope { block, anchor }, req.max_tx_bytes)
     }
 
-    /// The L1 block the next block anchors at (CONS-3.3-4).
+    /// The L1 block the next block anchors at.
     ///
     /// The parent's anchor is kept unless it no longer serves the block (moved to the own
     /// finalized block) or the height is an anchor-interval multiple (moved to a finalized block
-    /// seen at least `anchor_hold` ago, RECOV-8-5).
+    /// seen at least `anchor_hold` ago).
     async fn anchor_to_propose(
         &self,
         state: &AppState,
@@ -249,7 +249,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Checks the checkpoint ancestry of a selected anchor that carries a `witness`.
     ///
     /// A refusal is an alert ([`App::checkpoint_refused`]); the node never falls back to an older
-    /// anchor (CONS-3.4-16).
+    /// anchor.
     async fn check_selected_checkpoint(
         &self,
         state: &AppState,

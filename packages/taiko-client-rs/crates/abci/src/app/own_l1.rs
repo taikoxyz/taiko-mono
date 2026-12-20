@@ -1,5 +1,5 @@
 //! The node's own L1 source, noting when each `finalized` answer was first seen for the
-//! proposer's anchor hold (CONS-3.3-4).
+//! proposer's anchor hold.
 
 use std::{
     collections::BTreeMap,
@@ -49,7 +49,7 @@ impl<L> OwnL1<L> {
     }
 
     /// The newest finalized number above the committed anchor `floor` first seen at least `hold`
-    /// ago (RECOV-8-5). Prunes sightings at or below `floor`: anchors never go lower.
+    /// ago. Prunes sightings at or below `floor`: anchors never go lower.
     pub(super) fn settled_finalized_above(&self, floor: u64, hold: Duration) -> Option<u64> {
         let mut seen = self.sightings.lock().unwrap_or_else(PoisonError::into_inner);
         match floor.checked_add(1) {

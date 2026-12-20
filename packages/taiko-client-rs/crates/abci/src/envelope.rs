@@ -21,7 +21,7 @@ use crate::{l1::header::RawL1Header, types::AccountWitness};
 /// Leading version byte of every envelope.
 pub const ENVELOPE_VERSION: u8 = 6;
 
-/// Longest anchor item (ENC-A-13) a proposal may carry, RLP list header included (ENC-A-21a).
+/// Longest anchor item a proposal may carry, RLP list header included.
 pub const MAX_ANCHOR_BYTES: usize = 262_144;
 
 /// The L2 execution block a CometBFT block carries; withdrawals are empty and there are no blobs.
@@ -47,7 +47,7 @@ pub struct AnchorWitness {
 pub struct EtnaEnvelope {
     /// The L2 execution block.
     pub block: ExecutionBlock,
-    /// Present iff the block moves the anchor or is its generation's first block (spec 3.3).
+    /// Present iff the block moves the anchor or is its generation's first block.
     pub anchor: Option<AnchorWitness>,
 }
 
@@ -69,8 +69,8 @@ pub enum EnvelopeError {
     /// The CometBFT block does not carry exactly one transaction; the value is how many it has.
     #[error("block must carry exactly one transaction, found {0}")]
     TxCount(usize),
-    /// The block item is longer than the block size bound (CONS-3.4-13), read from its RLP
-    /// header before the block is decoded.
+    /// The block item is longer than the block size bound, read from its RLP header
+    /// before the block is decoded.
     #[error("execution block needs {bytes} RLP bytes, above the {max}-byte block size bound")]
     BlockSize {
         /// RLP length of the block item, header included.
@@ -78,7 +78,7 @@ pub enum EnvelopeError {
         /// The block size bound.
         max: usize,
     },
-    /// The anchor item is longer than [`MAX_ANCHOR_BYTES`] (ENC-A-21a), read from its RLP header
+    /// The anchor item is longer than [`MAX_ANCHOR_BYTES`], read from its RLP header
     /// before the anchor witness is decoded.
     #[error("anchor item needs {bytes} RLP bytes, above the {max}-byte anchor size bound")]
     AnchorSize {
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn decode_refuses_an_anchor_item_above_the_size_bound() {
-        // The anchor item of ENC-A-13: a one-element list holding the witness.
+        // The anchor item: a one-element list holding the witness.
         let item_len = |witness: &AnchorWitness| rlp_list(&[alloy_rlp::encode(witness)]).len();
         // A 64 KiB node already has the 3-byte RLP lengths of a 256 KiB item, so growing it grows
         // the item byte for byte.

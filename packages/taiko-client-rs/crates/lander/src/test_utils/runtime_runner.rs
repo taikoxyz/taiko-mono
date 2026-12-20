@@ -654,7 +654,7 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
     }
 }
 
-/// LAND-6.1-4: a pending landing that covers the batch never stops the lander. The batch is
+/// A pending landing that covers the batch never stops the lander. The batch is
 /// kept, and counts as landed once that landing mines, or is sent again if it is dropped.
 #[tokio::test]
 async fn a_pending_competing_landing_keeps_the_batch() {

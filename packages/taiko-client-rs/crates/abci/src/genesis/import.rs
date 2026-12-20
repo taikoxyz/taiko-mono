@@ -40,7 +40,7 @@ pub struct VerifiedGenesis {
 /// The CometBFT genesis fields the bootstrap evidence and the generation keys determine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenesisExpectation {
-    /// The 48-byte chain id of the generation (appendix A).
+    /// The 48-byte chain id of the generation.
     pub chain_id: String,
     /// The first consensus height: the generation's start height (S or c) plus one.
     pub initial_height: u64,
@@ -125,8 +125,7 @@ impl VerifiedGenesis {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
-    /// The EL hash at the generation's start (CONS-3.1-8): the Etna start hash, or ELHash(c) for a
-    /// recovery.
+    /// The EL hash at the generation's start: the Etna start hash, or ELHash(c) for a recovery.
     pub fn start_hash(&self) -> B256 {
         self.recovery.as_ref().map_or(self.genesis.genesis_hash, |recovery| recovery.el_hash)
     }
@@ -136,9 +135,9 @@ impl VerifiedGenesis {
         self.fallback_keys.validator_set()
     }
 
-    /// The `AppState` the generation starts from, for `InitChain` and import alike (START-10-22,
-    /// RECOV-8.4-7..11, DATA-5.4-1). `parent` must be authenticated against
-    /// [`VerifiedGenesis::start_hash`]; `anchor` is the one the start block inherited, never R.
+    /// The `AppState` the generation starts from, for `InitChain` and import alike. `parent` must
+    /// be authenticated against [`VerifiedGenesis::start_hash`]; `anchor` is the one the start
+    /// block inherited, never R.
     pub fn start_state(
         &self,
         chain_id: String,
@@ -236,7 +235,7 @@ mod tests {
         assert!(verify_original_genesis(&doc, &fx.params).is_err());
     }
 
-    /// DATA-5.4-1, RECOV-8.4-7.
+    /// `InitChain` and import derive the same start state.
     #[tokio::test]
     async fn init_chain_and_import_build_the_same_start_state() {
         use crate::{

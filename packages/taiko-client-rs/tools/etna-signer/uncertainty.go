@@ -25,8 +25,8 @@ func inflightPath(state string) string { return state + inflightSuffix }
 
 // markInflight durably records the current boot ID before a signing step changes its state. On
 // this boot the page cache can show a state whose failed fsync was already reported and cleared;
-// a reboot drops that cache, so only this boot's marker matters (RECOV-8.2-3, SYNC-9-13). This
-// holds only where the signer shares the host kernel (runc), not in a sandboxed runtime.
+// a reboot drops that cache, so only this boot's marker matters. This holds only where the signer
+// shares the host kernel (runc), not in a sandboxed runtime.
 // errInflightWrite means nothing was fsynced and the HRS is unchanged; any other error is a
 // failed fsync.
 func markInflight(path string, syncFile func(*os.File) error, syncDir func(string) error) error {
@@ -99,7 +99,7 @@ func refuseFence(path string) error {
 	return refuseEvidence(path, "signer fence")
 }
 
-// refuseUnsafeMarker refuses the supervisor's signer-unsafe marker like a fence (RECOV-8.2-3).
+// refuseUnsafeMarker refuses the supervisor's signer-unsafe marker like a fence.
 func refuseUnsafeMarker(path string) error {
 	return refuseEvidence(path, "signer-unsafe marker")
 }
@@ -112,9 +112,9 @@ func refuseEvidence(path, what string) error {
 	return nil
 }
 
-// writeFence records a failed fsync so a restarted signer refuses the uncertain HRS
-// (RECOV-8.2-3). An existing inode is already a fence; the exit 3 still latches the supervisor
-// even when this record's own fsync fails.
+// writeFence records a failed fsync so a restarted signer refuses the uncertain HRS. An existing
+// inode is already a fence; the exit 3 still latches the supervisor even when this record's own
+// fsync fails.
 func writeFence(path string, cause error) error {
 	record, err := json.Marshal(map[string]any{"schema": 1, "operation": "FilePV signing", "state": strings.TrimSuffix(path, fenceSuffix), "error": cause.Error()})
 	if err != nil {

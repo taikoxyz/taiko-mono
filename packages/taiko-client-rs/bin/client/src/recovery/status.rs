@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// What a plan fixes, and whether a home holds its genesis. Trust is read from the running
-/// app's `/status`, never from this report (SYNC-9-15).
+/// app's `/status`, never from this report.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryStatus {

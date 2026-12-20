@@ -55,7 +55,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
         "the recipient did not receive both transfers"
     );
 
-    // Run past the transfers so the anchor moves several times. appHash: CONS-3.1-8.
+    // Run past the transfers so the anchor moves several times.
     let last_tx_block = tx_blocks.last().copied().unwrap_or_default();
     devnet.wait_for_height(0, (last_tx_block + 4).max(10), Duration::from_secs(60)).await?;
     let head = l2.get_block_number().await?;

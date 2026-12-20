@@ -26,7 +26,7 @@ pub mod genesis;
 pub mod l1;
 /// Prometheus metrics of the ABCI app.
 pub mod metrics;
-/// Canonical private process ownership shared by participating startup paths.
+/// Private single-owner locks on writer storage.
 pub mod ownership;
 /// Authenticated fixed governance-recovery starts.
 pub mod recovery;

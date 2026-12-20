@@ -191,7 +191,7 @@ mod tests {
         serde_json::from_slice(&line).unwrap()
     }
 
-    /// SYNC-9-10/9-15: readiness is the phase alone.
+    /// The snapshot reports readiness only through its phase.
     #[tokio::test]
     async fn snapshot_wire_has_only_phase_readiness() {
         let dir = tempfile::Builder::new().prefix("etna-t-").tempdir_in("/tmp").unwrap();
