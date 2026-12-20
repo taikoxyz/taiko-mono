@@ -21,8 +21,8 @@ use tokio::{sync::watch, task::JoinHandle};
 pub(super) struct PreparationCache {
     /// Key-to-seat words by parent hash and address; immutable at a fixed block hash.
     pub(super) seat_words: BTreeMap<(B256, Address), U256>,
-    /// Anchor proof; reuse requires a freshly matching header hash.
-    pub(super) anchor: Option<AnchorWitness>,
+    /// Anchor proof and the anchor it proves; reuse requires a freshly matching header hash.
+    pub(super) anchor: Option<(AnchorWitness, AnchorState)>,
     /// Number and L1 timestamp of the last own finalized header read.
     pub(super) finalized_time: Option<(u64, u64)>,
     /// Fallback key lists the height's proposals fetched, by hash; `Commit` drops them.

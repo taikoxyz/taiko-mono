@@ -9,9 +9,7 @@ use super::{
     AbciError, App, deadline,
     last_commit::extended_committed_flags,
     unix_secs,
-    validate::{
-        Candidate, Rejection, check_candidate_anchor, check_execution_size, expected_header,
-    },
+    validate::{Rejection, check_anchor, check_execution_size, expected_header},
 };
 use crate::{
     engine::Engine,
@@ -266,37 +264,33 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// A candidate anchored at L1 block `n`: its witness when needed, and the anchor
-    /// [`check_candidate_anchor`] proves or inherits.
+    /// A candidate anchored at L1 block `n`: its witness when needed, and the anchor it proves or
+    /// inherits, checked by [`check_anchor`].
     async fn anchor_candidate(
         &self,
         state: &AppState,
         height: u64,
         n: u64,
     ) -> Result<(Option<AnchorWitness>, AnchorState), Rejection> {
-        let params = &self.params;
-        let witness =
+        let (witness, anchor) =
             if n != state.anchor.number || state.start_height().checked_add(1) == Some(height) {
-                Some(self.anchor_witness(n).await?)
+                let (witness, anchor) = self.anchor_witness(n).await?;
+                (Some(witness), anchor)
             } else {
-                None
+                (None, state.anchor.clone())
             };
-        let candidate = Candidate {
-            anchor: witness.as_ref(),
-            extra_generation: state.generation,
-            extra_anchor: n,
-        };
-        let anchor = check_candidate_anchor(&state.chain_context(), params, height, &candidate)?;
+        let anchor =
+            check_anchor(&state.chain_context(), &self.params, height, state.generation, anchor)?;
         Ok((witness, anchor))
     }
 
-    /// The anchor witness at L1 block `n`.
-    async fn anchor_witness(&self, n: u64) -> Result<AnchorWitness, Rejection> {
+    /// The anchor witness at L1 block `n` and the anchor it proves.
+    async fn anchor_witness(&self, n: u64) -> Result<(AnchorWitness, AnchorState), Rejection> {
         let cached = self
             .preparation_cache()
             .anchor
             .as_ref()
-            .filter(|witness| witness.l1_header.number() == n)
+            .filter(|(witness, _)| witness.l1_header.number() == n)
             .cloned();
         let slots = inbox::anchor_slots();
         let header = self.l1_read("L1 header read", header_at(self.l1(), n));
@@ -304,7 +298,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             self.l1_read("inbox proof read", self.l1.account_witness(self.params.inbox, &slots, n));
         let witness = if let Some(cached) = cached {
             let l1_header = header.await?;
-            if l1_header.hash() == cached.l1_header.hash() {
+            if l1_header.hash() == cached.0.l1_header.hash() {
                 return Ok(cached);
             }
             AnchorWitness { l1_header, inbox: proof.await? }
@@ -312,9 +306,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             let (l1_header, inbox) = tokio::try_join!(header, proof)?;
             AnchorWitness { l1_header, inbox }
         };
-        verify_anchor_witness(&witness, self.params.inbox).map_err(Rejection::OwnWitness)?;
-        self.preparation_cache().anchor = Some(witness.clone());
-        Ok(witness)
+        let anchor =
+            verify_anchor_witness(&witness, self.params.inbox).map_err(Rejection::OwnWitness)?;
+        self.preparation_cache().anchor = Some((witness.clone(), anchor.clone()));
+        Ok((witness, anchor))
     }
 
     /// Runs one own-L1 read within the L1 deadline.

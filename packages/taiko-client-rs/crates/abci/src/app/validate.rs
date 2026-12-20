@@ -401,10 +401,22 @@ pub(crate) fn check_candidate_anchor(
     c: &Candidate<'_>,
 ) -> Result<AnchorState, Rejection> {
     let anchor = candidate_anchor(chain, params, height, c)?;
+    check_anchor(chain, params, height, c.extra_generation, anchor)
+}
+
+/// Checks the anchor's progress, the generation in `extraData` and back-pressure for the block
+/// at `height` anchored at `anchor`, already proven or inherited.
+pub(crate) fn check_anchor(
+    chain: &ChainContext<'_>,
+    params: &ChainParams,
+    height: u64,
+    extra_generation: u64,
+    anchor: AnchorState,
+) -> Result<AnchorState, Rejection> {
     rules::check_anchor_progress(chain.anchor.number, anchor.number, chain.anchor_floor())?;
 
     let inbox_generation = anchor.inbox.recovery_generation;
-    if rules::check_generation(chain.generation, c.extra_generation, inbox_generation)? ==
+    if rules::check_generation(chain.generation, extra_generation, inbox_generation)? ==
         GenerationCheck::Superseded
     {
         return Err(Rejection::Superseded { chain: chain.generation, inbox: inbox_generation });
