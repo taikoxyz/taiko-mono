@@ -11,8 +11,8 @@ RUN git init . && git remote add origin https://github.com/taikoxyz/alethia-reth
     test "$(git rev-parse HEAD)" = f022efafb2517716c692f7c052f17d7e30f7d215
 ARG CARGO_BUILD_JOBS=2
 ARG TARGETARCH
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     --mount=type=cache,id=etna-execution-bookworm-${TARGETARCH},target=/execution/target \
     CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" cargo build --release --locked -p alethia-reth-bin && \
     cp target/release/alethia-reth /alethia-reth
@@ -79,8 +79,8 @@ WORKDIR /app/packages/taiko-client-rs
 ARG CARGO_BUILD_JOBS=2
 # Native archives depend on the build image's libc/C++ ABI as well as the architecture.
 ARG TARGETARCH
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
     --mount=type=cache,id=taiko-client-rs-bookworm-${TARGETARCH},target=/app/packages/taiko-client-rs/target \
     CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" cargo build --release --locked && \
     cp /app/packages/taiko-client-rs/target/release/taiko-client /tmp/taiko-client && \
