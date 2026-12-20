@@ -48,15 +48,25 @@ impl<L> OwnL1<L> {
         }
     }
 
-    /// The newest finalized number above the committed anchor `floor` first seen at least `hold`
-    /// ago. Prunes sightings at or below `floor`: anchors never go lower.
-    pub(super) fn settled_finalized_above(&self, floor: u64, hold: Duration) -> Option<u64> {
+    /// The newest finalized number in `(floor, finalized]` first seen at least `hold` ago, where
+    /// `floor` is the committed anchor and `finalized` the current answer: a lagging L1 view must
+    /// not pick a block its own ProcessProposal rejects as not final. Prunes sightings at or
+    /// below `floor`: anchors never go lower.
+    pub(super) fn settled_finalized_above(
+        &self,
+        floor: u64,
+        finalized: u64,
+        hold: Duration,
+    ) -> Option<u64> {
         let mut seen = self.sightings.lock().unwrap_or_else(PoisonError::into_inner);
         match floor.checked_add(1) {
             Some(above) => *seen = seen.split_off(&above),
             None => seen.clear(),
         }
-        seen.iter().rev().find(|(_, first)| first.elapsed() >= hold).map(|(number, _)| *number)
+        seen.range(..=finalized)
+            .rev()
+            .find(|(_, first)| first.elapsed() >= hold)
+            .map(|(number, _)| *number)
     }
 }
 
@@ -139,23 +149,32 @@ mod tests {
     async fn finalized_sightings_keep_the_first_instant_above_the_anchor() {
         let hold = Duration::from_secs(12);
         let l1 = OwnL1::new(MockL1::new(64));
-        assert_eq!(l1.settled_finalized_above(63, Duration::ZERO), None);
+        assert_eq!(l1.settled_finalized_above(63, 96, Duration::ZERO), None);
         assert_eq!(l1.finalized_number().await, Ok(64));
         tokio::time::advance(Duration::from_secs(5)).await;
         assert_eq!(l1.finalized_number().await, Ok(64), "a repeated answer keeps its instant");
         l1.set_finalized(96);
         assert_eq!(l1.finalized_number().await, Ok(96));
-        assert_eq!(l1.settled_finalized_above(63, Duration::ZERO), Some(96), "no hold: the newest");
-        assert_eq!(l1.settled_finalized_above(63, Duration::from_secs(5)), Some(64));
-        assert_eq!(l1.settled_finalized_above(63, hold), None, "64 was first seen 5 s ago");
+        assert_eq!(
+            l1.settled_finalized_above(63, 96, Duration::ZERO),
+            Some(96),
+            "no hold: the newest"
+        );
+        assert_eq!(l1.settled_finalized_above(63, 96, Duration::from_secs(5)), Some(64));
+        assert_eq!(l1.settled_finalized_above(63, 96, hold), None, "64 was first seen 5 s ago");
         tokio::time::advance(Duration::from_secs(7)).await;
-        assert_eq!(l1.settled_finalized_above(63, hold), Some(64), "first seen 12 s ago");
-        assert_eq!(l1.settled_finalized_above(64, hold), None, "64 pruned; 96 seen 7 s ago");
-        assert_eq!(l1.settled_finalized_above(63, Duration::ZERO), Some(96), "64 stays pruned");
+        assert_eq!(l1.settled_finalized_above(63, 96, hold), Some(64), "first seen 12 s ago");
+        assert_eq!(l1.settled_finalized_above(64, 96, hold), None, "64 pruned; 96 seen 7 s ago");
+        assert_eq!(l1.settled_finalized_above(63, 96, Duration::ZERO), Some(96), "64 stays pruned");
         tokio::time::advance(Duration::from_secs(5)).await;
-        assert_eq!(l1.settled_finalized_above(63, hold), Some(96));
-        assert_eq!(l1.settled_finalized_above(96, Duration::ZERO), None);
-        assert_eq!(l1.settled_finalized_above(u64::MAX, Duration::ZERO), None);
+        assert_eq!(l1.settled_finalized_above(63, 96, hold), Some(96));
+        assert_eq!(
+            l1.settled_finalized_above(63, 95, hold),
+            None,
+            "96 is above the current answer"
+        );
+        assert_eq!(l1.settled_finalized_above(96, 96, Duration::ZERO), None);
+        assert_eq!(l1.settled_finalized_above(u64::MAX, u64::MAX, Duration::ZERO), None);
 
         for number in 100..100 + MAX_SIGHTINGS as u64 + 10 {
             l1.set_finalized(number);

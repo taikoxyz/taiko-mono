@@ -202,8 +202,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             );
             return Ok(finalized);
         }
-        Ok(self.l1.settled_finalized_above(parent.number, self.opts.anchor_hold).unwrap_or_else(
-            || {
+        Ok(self
+            .l1
+            .settled_finalized_above(parent.number, finalized, self.opts.anchor_hold)
+            .unwrap_or_else(|| {
                 tracing::debug!(
                     height,
                     parent = parent.number,
@@ -211,8 +213,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                     "holding the parent anchor"
                 );
                 parent.number
-            },
-        ))
+            }))
     }
 
     /// The L1 timestamp of the own `finalized` block `n`, read once per finality advance.

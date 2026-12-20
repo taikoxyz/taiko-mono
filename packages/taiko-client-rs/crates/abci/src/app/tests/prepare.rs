@@ -265,6 +265,23 @@ async fn the_anchor_hold_counts_from_the_own_l1_sighting_not_the_proposers_turn(
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(later), "12 s after it, to the newest");
 }
 
+/// A block seen as finalized long enough is no candidate once the own L1 reports a lower
+/// `finalized`: the node's own ProcessProposal would reject it as not final.
+#[tokio::test(start_paused = true)]
+async fn the_held_anchor_never_exceeds_the_current_finalized_block() {
+    let fx = wide_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = interval_app(&fx, dir.path(), 63, fx.genesis.l1_0, &fx.inbox).await;
+    app.opts.anchor_hold = Duration::from_secs(12);
+    fx.advance_l1(app.l1(), 80, &fx.inbox);
+    assert!(propose(&mut app).await.anchor.is_none(), "80 was first seen just now");
+    tokio::time::advance(Duration::from_secs(13)).await;
+    fx.advance_l1(app.l1(), 70, &fx.inbox);
+    let env = propose(&mut app).await;
+    assert!(decode_extra_data(&env.block.header.extra_data).unwrap().anchor <= 70);
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+}
+
 /// A fixture whose U of 151,200 keeps back-pressure from binding at the heights below.
 fn wide_fixture() -> Fixture {
     let mut spec = GenesisSpec::new(1);
