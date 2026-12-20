@@ -532,7 +532,8 @@ func (p *Processor) Start() error {
 	return nil
 }
 
-// subscribe keeps the queue subscription alive, and returns an error once it gives up on it.
+// subscribe keeps the queue subscription alive. It returns an error once backOffMaxRetries retries
+// in a row fail to establish one.
 func (p *Processor) subscribe(ctx context.Context) error {
 	bo := backoff.WithContext(
 		backoff.WithMaxRetries(
@@ -546,6 +547,11 @@ func (p *Processor) subscribe(ctx context.Context) error {
 		slog.Info("attempting backoff queue subscription")
 		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
 			slog.Error("processor queue subscription error", "err", err.Error())
+
+			if errors.Is(err, queue.ErrClosed) {
+				bo.Reset()
+			}
+
 			return err
 		}
 
