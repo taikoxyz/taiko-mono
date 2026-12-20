@@ -6,9 +6,9 @@ RUN apt-get update && apt-get install -y git libclang-dev pkg-config build-essen
     rm -rf /var/lib/apt/lists/*
 WORKDIR /execution
 RUN git init . && git remote add origin https://github.com/taikoxyz/alethia-reth.git && \
-    git fetch --depth=1 origin e254ab89022b46c9bb7eb04d2143b2ab8a0823de && \
+    git fetch --depth=1 origin f022efafb2517716c692f7c052f17d7e30f7d215 && \
     git checkout --detach FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = e254ab89022b46c9bb7eb04d2143b2ab8a0823de
+    test "$(git rev-parse HEAD)" = f022efafb2517716c692f7c052f17d7e30f7d215
 ARG CARGO_BUILD_JOBS=2
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
