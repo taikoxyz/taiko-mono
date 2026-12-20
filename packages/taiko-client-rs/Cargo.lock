@@ -3455,6 +3455,7 @@ dependencies = [
 [[package]]
 name = "event-scanner"
 version = "1.1.2"
+source = "git+https://github.com/taikoxyz/Event-Scanner?rev=e288a2b83324c87672dffaa9c405c201239e8ab2#e288a2b83324c87672dffaa9c405c201239e8ab2"
 dependencies = [
  "alloy",
  "futures",
@@ -8728,6 +8729,7 @@ dependencies = [
 [[package]]
 name = "robust-provider"
 version = "1.0.2"
+source = "git+https://github.com/taikoxyz/Robust-Provider?rev=c77f864efed7953d0760ad819e2939dd61e62ebf#c77f864efed7953d0760ad819e2939dd61e62ebf"
 dependencies = [
  "alloy",
  "backon",

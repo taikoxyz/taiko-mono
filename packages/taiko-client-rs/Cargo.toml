@@ -175,8 +175,7 @@ lto = "fat"
 codegen-units = 1
 incremental = false
 
-# Published scanner/provider releases still depend on Alloy 1; these exact-source
-# compatibility copies share the Alloy 2 types of the driver and execution client.
+# The published scanner/provider releases require Alloy 1; the taikoxyz forks are their Alloy 2 ports.
 [patch.crates-io]
-event-scanner = { path = "vendor/event-scanner" }
-robust-provider = { path = "vendor/robust-provider" }
+event-scanner = { git = "https://github.com/taikoxyz/Event-Scanner", rev = "e288a2b83324c87672dffaa9c405c201239e8ab2" }
+robust-provider = { git = "https://github.com/taikoxyz/Robust-Provider", rev = "c77f864efed7953d0760ad819e2939dd61e62ebf" }
