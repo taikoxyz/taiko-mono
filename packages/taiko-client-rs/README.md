@@ -1066,8 +1066,8 @@ The script requires the pinned protocol revision (`PINNED_REVISION` in the scrip
 pnpm dependencies before Foundry, builds the Inbox and the root-only `EtnaSignalService` with their
 test fixtures and the L2 `EtnaStaking`, its proxy and the L2 TAIKO token, verifies compiler source
 hashes, formats generated JSON, and records ABI/bytecode/compiler provenance. It also copies the
-Etna vectors shared with the contracts (`testdata/etna_vectors`, which the `abci` and `lander` unit
-tests read) from that revision and records their hashes. Run it twice and require identical
+Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`, which the client's
+unit tests read) from that revision and records its hash. Run it twice and require identical
 generated output. The export includes the `EtnaSignalService` that L1 runs. Test adapter updates and
 execution are separate from this artifact refresh.
 

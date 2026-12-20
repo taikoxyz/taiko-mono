@@ -113,18 +113,12 @@ for name, (profile, relative) in artifacts.items():
         "settings": settings,
         "sources": sources,
     }
-# The shared vectors: a byte-identical copy at the same repository path, stale files removed.
+# The shared vectors: a byte-identical copy of vectors.json at the same repository path, other
+# files removed. The client tests read only vectors.json; the generator stays with the contracts.
 vectors_dir = "testdata/etna_vectors"
 source_vectors, client_vectors = checkout / vectors_dir, client.parents[1] / vectors_dir
 client_vectors.mkdir(parents=True, exist_ok=True)
-# Include tracked generator helpers such as votegen/, not build/cache files left in the
-# checkout. Relative names keep the manifest reproducible as the vector suite grows.
-tracked_vectors = subprocess.check_output(
-    ["git", "ls-files", "-z", "--", vectors_dir], cwd=checkout
-).decode().split("\0")
-relative_vectors = sorted(
-    pathlib.Path(name).relative_to(vectors_dir) for name in tracked_vectors if name
-)
+relative_vectors = [pathlib.Path("vectors.json")]
 for stale in client_vectors.rglob("*"):
     if stale.is_file() and stale.relative_to(client_vectors) not in relative_vectors:
         stale.unlink()

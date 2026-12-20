@@ -38,7 +38,7 @@ fn generator_pin_matches_the_manifest_revision() -> Result<()> {
     Ok(())
 }
 
-/// `testdata/etna_vectors` are exactly the files copied from the pinned protocol revision.
+/// `testdata/etna_vectors/vectors.json` is the copy recorded from the pinned protocol revision.
 #[test]
 fn shared_vectors_match_the_pinned_protocol_copy() -> Result<()> {
     use crate::test_utils::vectors::DIR;
@@ -48,41 +48,11 @@ fn shared_vectors_match_the_pinned_protocol_copy() -> Result<()> {
     )?)?;
     assert_eq!(manifest["vectors"]["source"], DIR);
     let recorded = manifest["vectors"]["files"].as_object().context("vector file hashes")?;
-    let dir = manifest_dir.join("../../../..").join(DIR);
-    let mut names = Vec::new();
-    let mut pending = vec![dir.clone()];
-    while let Some(parent) = pending.pop() {
-        for entry in std::fs::read_dir(parent)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_str().context("UTF-8 vector file name")?;
-            // Desktop metadata and Python bytecode are not generated source inputs.
-            if name.starts_with('.') || name == "__pycache__" {
-                continue;
-            }
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.is_file() {
-                names.push(
-                    path.strip_prefix(&dir)?
-                        .to_str()
-                        .context("UTF-8 vector path")?
-                        .replace(std::path::MAIN_SEPARATOR, "/"),
-                );
-            }
-        }
-    }
-    names.sort();
-    assert_eq!(names, recorded.keys().cloned().collect::<Vec<_>>(), "vector files");
-    assert!(names.iter().any(|name| name == "vectors.json"));
-    for (name, digest) in recorded {
-        let bytes = std::fs::read(dir.join(name))?;
-        assert_eq!(
-            alloy_primitives::hex::encode(Sha256::digest(bytes)),
-            digest.as_str().context("vector file hash")?,
-            "{name}"
-        );
-    }
+    assert_eq!(recorded.keys().collect::<Vec<_>>(), ["vectors.json"]);
+    let bytes = std::fs::read(manifest_dir.join("../../../..").join(DIR).join("vectors.json"))?;
+    assert_eq!(
+        alloy_primitives::hex::encode(Sha256::digest(bytes)),
+        recorded["vectors.json"].as_str().context("vector file hash")?
+    );
     Ok(())
 }

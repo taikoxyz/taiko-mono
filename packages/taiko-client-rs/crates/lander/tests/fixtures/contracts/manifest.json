@@ -1440,12 +1440,7 @@
   "protocolRevision": "31e9b782f00d7b01ba1c68638e9bd63fe464c552",
   "vectors": {
     "files": {
-      "README.md": "b0e9f64d7005f442ff17029bc009c26907bb0929ff46fb7bfdfdf4b2ab3fc43e",
-      "generate.py": "8d61fa47797a293c925a15ad219daa2fbe2c2f0abb1c4b4f52028a58b4fb3ac8",
-      "vectors.json": "43b32620cb19a728754c20c1341e09746a263e00d4da8393635034d95c1427a9",
-      "votegen/go.mod": "97c4ec529963575b3b4dca276dc68181bf742b763b1e7226b98f72e69a1f85ed",
-      "votegen/go.sum": "f93d7221c7a718d44edf583e8ac76f2cab70e517ea5f085bc35fd610eae6fa2d",
-      "votegen/main.go": "e0d9dd64393553ce0f6e62d72e10e330d62ff11597530e6c539f1d05e513f163"
+      "vectors.json": "43b32620cb19a728754c20c1341e09746a263e00d4da8393635034d95c1427a9"
     },
     "source": "testdata/etna_vectors"
   }
