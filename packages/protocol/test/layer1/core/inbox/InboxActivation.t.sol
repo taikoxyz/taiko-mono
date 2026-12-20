@@ -20,7 +20,7 @@ contract InboxActivationTest is InboxTestBase {
     }
 
     function _deployNonActivatedInbox() private returns (Inbox) {
-        address impl = address(new Inbox(config));
+        address impl = address(new Inbox(config, 0));
         return Inbox(address(new ERC1967Proxy(impl, abi.encodeCall(Inbox.init, (address(this))))));
     }
 
@@ -128,7 +128,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.proofVerifier = address(0);
 
         vm.expectRevert(LibInboxSetup.ProofVerifierZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_ProposerCheckerZero() public {
@@ -136,7 +136,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.proposerChecker = address(0);
 
         vm.expectRevert(LibInboxSetup.ProposerCheckerZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_SignalServiceZero() public {
@@ -144,7 +144,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.signalService = address(0);
 
         vm.expectRevert(LibInboxSetup.SignalServiceZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_BondTokenZero() public {
@@ -152,7 +152,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.bondToken = address(0);
 
         vm.expectRevert(LibInboxSetup.BondTokenZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_ProvingWindowZero() public {
@@ -160,7 +160,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.provingWindow = 0;
 
         vm.expectRevert(LibInboxSetup.ProvingWindowZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_PermissionlessProvingDelayTooSmall() public {
@@ -168,7 +168,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.permissionlessProvingDelay = cfg.provingWindow;
 
         vm.expectRevert(LibInboxSetup.PermissionlessProvingDelayTooSmall.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_RingBufferSizeTooSmall() public {
@@ -176,7 +176,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.ringBufferSize = 1; // Must be > 1
 
         vm.expectRevert(LibInboxSetup.RingBufferSizeTooSmall.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_BasefeeSharingPctgTooLarge() public {
@@ -184,7 +184,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.basefeeSharingPctg = 101; // Must be <= 100
 
         vm.expectRevert(LibInboxSetup.BasefeeSharingPctgTooLarge.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_ForcedInclusionFeeInGweiZero() public {
@@ -192,7 +192,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.forcedInclusionFeeInGwei = 0;
 
         vm.expectRevert(LibInboxSetup.ForcedInclusionFeeInGweiZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_ForcedInclusionFeeDoubleThresholdZero() public {
@@ -200,7 +200,7 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.forcedInclusionFeeDoubleThreshold = 0;
 
         vm.expectRevert(LibInboxSetup.ForcedInclusionFeeDoubleThresholdZero.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 
     function test_validateConfig_RevertWhen_PermissionlessInclusionMultiplierTooSmall() public {
@@ -208,6 +208,6 @@ contract LibInboxSetupConfigValidationTest is InboxTestBase {
         cfg.permissionlessInclusionMultiplier = 1; // Must be > 1
 
         vm.expectRevert(LibInboxSetup.PermissionlessInclusionMultiplierTooSmall.selector);
-        new Inbox(cfg);
+        new Inbox(cfg, 0);
     }
 }

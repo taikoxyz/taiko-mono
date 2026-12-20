@@ -120,6 +120,9 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// becomes permissionless
     uint8 internal immutable _permissionlessInclusionMultiplier;
 
+    /// @inheritdoc IInbox
+    uint48 public immutable override proposeCutoff;
+
     // ---------------------------------------------------------------
     // State Variables
     // ---------------------------------------------------------------
@@ -149,8 +152,9 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     // ---------------------------------------------------------------
 
     /// @notice Initializes the Inbox contract
-    /// @param _config Configuration struct containing all constructor parameters
-    constructor(Config memory _config) {
+    /// @param _config The Inbox configuration.
+    /// @param _proposeCutoff L1 timestamp when proposals close, or zero for no switch.
+    constructor(Config memory _config, uint48 _proposeCutoff) {
         LibInboxSetup.validateConfig(_config);
 
         _proofVerifier = IProofVerifier(_config.proofVerifier);
@@ -170,6 +174,7 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
         _forcedInclusionFeeInGwei = _config.forcedInclusionFeeInGwei;
         _forcedInclusionFeeDoubleThreshold = _config.forcedInclusionFeeDoubleThreshold;
         _permissionlessInclusionMultiplier = _config.permissionlessInclusionMultiplier;
+        proposeCutoff = _proposeCutoff;
     }
 
     // ---------------------------------------------------------------
@@ -268,6 +273,8 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// NOTE: This function can only be called once per block to prevent spams that can fill the
     /// ring buffer.
     function propose(bytes calldata _lookahead, bytes calldata _data) external nonReentrant {
+        require(proposeCutoff == 0 || block.timestamp < proposeCutoff, ProposalsClosed());
+
         unchecked {
             ProposeInput memory input = LibCodec.decodeProposeInput(_data);
             _validateProposeInput(input);
@@ -827,6 +834,7 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     error LastProposalIdTooLarge();
     error NotEnoughCapacity();
     error ParentBlockHashMismatch();
+    error ProposalsClosed();
     error ProverNotWhitelisted();
     error UnprocessedForcedInclusionIsDue();
 }
