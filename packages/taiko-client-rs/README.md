@@ -83,9 +83,8 @@ asks the app's private control socket before every signature (see
 Fresh deployment starts at generation zero; it migrates no earlier state format. Explicit
 [governance recovery](docs/governance-recovery.md) authenticates a later generation and
 creates fresh app/Comet stores while preserving registered signing authority and old history. It is
-aligned with the protocol revision that `PINNED_REVISION` in `script/gen_lander_artifacts.sh` names
-(the Inbox and the other pinned contract artifacts) and with the alethia-reth commit the
-`Dockerfile` pins. Start the EL and verify its block 0 before the Inbox is initialized (spec section
+aligned with the contracts in `packages/protocol` (the Inbox and the other contract artifacts) and
+with the alethia-reth commit the `Dockerfile` pins. Start the EL and verify its block 0 before the Inbox is initialized (spec section
 10, Startup and deployment). The lander lands Raiko2 SGX proofs or the dummy `0x00`; no ZK proof or
 production proof policy exists yet, so run the client only on development chains.
 
@@ -660,8 +659,7 @@ enough of them return or governance recovery replaces them.
 `alloc` and include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage
 predeploy code at their protocol addresses. The timestamp override alone does not install
 these contracts. Build the allocation with the
-pinned Etna genesis builder, `packages/protocol/script/layer2/build_etna_genesis.py` at
-`PINNED_REVISION`, and use the same
+Etna genesis builder, `packages/protocol/script/layer2/build_etna_genesis.py`, and use the same
 resulting block-0 hash/state root when initializing the Inbox; `InitChain` checks the hash, which
 commits the state root, against the local EL. Validate both predeploy runtimes in the allocation before
 committing those values to the Inbox.
@@ -1030,7 +1028,7 @@ belong to the contract harness.
   Unsupported nextest run-only options conservatively prepare all images and helpers, after listing
   without those options. Override images with `ANVIL_IMAGE`,
   `ALETHIA_RETH_IMAGE`, `COMETBFT_IMAGE` and `LANDER_ANVIL_IMAGE`, or set
-  `PULL_POLICY=missing` to reuse local images. `just unit` also verifies the pinned contract
+  `PULL_POLICY=missing` to reuse local images. `just unit` also verifies the committed contract
   artifact hashes.
   Harness RPC ports bind to host loopback. SIGINT/SIGTERM remove resources owned by the interrupted
   test process; the entrypoint and CI use the shared `taiko-client-rs.test-run` Docker label to
@@ -1054,29 +1052,24 @@ belong to the contract harness.
   artifact reproduction, the checkpoint-import resource profiles and all Docker scenarios
   (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
-Regenerate lander ABI/deployment fixtures only when their inputs change, with
-`script/gen_lander_artifacts.sh /path/to/taiko-mono-at-pinned-protocol-revision`.
-The script requires the pinned protocol revision (`PINNED_REVISION` in the script) as HEAD, installs
-pnpm dependencies before Foundry, builds the Inbox and the root-only `EtnaSignalService` with their
-test fixtures and the L2 `EtnaStaking`, its proxy and the L2 TAIKO token, verifies compiler source
-hashes, formats generated JSON, and records ABI/bytecode/compiler provenance. It also copies the
-Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`, which the client's
-unit tests read) from that revision and records its hash. Run it twice and require identical
-generated output. The export includes the `EtnaSignalService` that L1 runs. Test adapter updates and
-execution are separate from this artifact refresh.
+Regenerate lander ABI/deployment fixtures from `packages/protocol` when their inputs change, with
+`script/gen_lander_artifacts.sh`. The script installs pnpm dependencies before Foundry, builds the
+Inbox and the root-only `EtnaSignalService` with their test fixtures and the L2 `EtnaStaking`, its
+proxy and the L2 TAIKO token, verifies compiler source hashes, formats generated JSON, and records
+ABI/bytecode/compiler provenance. Run it twice and require identical generated output. The export
+includes the `EtnaSignalService` that L1 runs. Test adapter updates and execution are separate from
+this artifact refresh. The client's unit tests also read the Etna vectors shared with the contracts
+(`testdata/etna_vectors/vectors.json`), which the protocol package generates.
 
-Regenerate the legacy Inbox and Anchor Rust bindings with
-`PROTOCOL_DIR=/path/to/pinned-protocol/packages/protocol script/gen_bindings.sh`.
-It uses the same protocol pin and the workspace's Alloy dependency.
+Regenerate the legacy Inbox and Anchor Rust bindings with `script/gen_bindings.sh`.
+It uses the workspace's Alloy dependency.
 Generated binding sources must not be edited or formatted manually.
-`just check-lander-artifacts` (the CI job "Lander artifacts") runs it on the pinned revision in a
-temporary git worktree, regenerates both the Etna artifacts and legacy bindings, and fails unless
-every generated file equals the committed one.
+`just check-lander-artifacts` (the CI job "Lander artifacts") regenerates both the Etna artifacts
+and legacy bindings and fails unless every generated file equals the committed one.
 Regenerate test-only `InboxSetter` and `FeeRoutingFixture` artifacts with
-`script/gen_test_harness_artifacts.sh`; given an alethia-reth checkout at the pinned revision and
-a taiko-mono checkout at `PINNED_REVISION`
-(`script/gen_test_harness_artifacts.sh /path/to/alethia-reth /path/to/taiko-mono`), it also
-regenerates the harness's devnet genesis: alethia-reth's devnet genesis with that revision's Etna
+`script/gen_test_harness_artifacts.sh`; given an alethia-reth checkout at the pinned revision
+(`script/gen_test_harness_artifacts.sh /path/to/alethia-reth`), it also
+regenerates the harness's devnet genesis: alethia-reth's devnet genesis with the Etna
 predeploys laid over it, including the root-only `EtnaSignalService` behind the L2 SignalService
 proxy, `EtnaStaking` and bridged TAIKO with a devnet premint. It
 verifies compiler settings and source hashes and records

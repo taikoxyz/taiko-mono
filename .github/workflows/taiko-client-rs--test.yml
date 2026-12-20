@@ -136,8 +136,8 @@ jobs:
         working-directory: packages/taiko-client-rs
         run: just clippy
 
-  # The lander contract fixtures and the shared Etna vectors must be what
-  # script/gen_lander_artifacts.sh produces from the pinned protocol revision.
+  # The lander contract fixtures and the bindings must be what the generators produce from
+  # packages/protocol.
   lander-artifacts:
     if: ${{ github.event.pull_request.draft == false  && !startsWith(github.head_ref, 'release-please') && !startsWith(github.head_ref, 'dependabot') }}
     name: Lander artifacts

@@ -1,20 +1,14 @@
 #!/bin/bash
 
-# Regenerate the Unzen Inbox, Anchor and PreconfWhitelist bindings from the Etna artifacts'
-# protocol pin.
+# Regenerate the Unzen Inbox, Anchor and PreconfWhitelist bindings from this checkout's
+# `packages/protocol`.
 # Generated crate files are replaced only after builds and code generation succeed.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PROTOCOL_DIR="$(cd "${PROTOCOL_DIR:-$SCRIPT_DIR/../../protocol}" && pwd -P)"
+PROTOCOL_DIR="$(cd "$SCRIPT_DIR/../../protocol" && pwd -P)"
 PROTOCOL_CHECKOUT="$(git -C "$PROTOCOL_DIR" rev-parse --show-toplevel)"
-PINNED_REVISION="$(sed -n 's/^PINNED_REVISION=//p' "$SCRIPT_DIR/gen_lander_artifacts.sh")"
-if [[ "$(git -C "$PROTOCOL_CHECKOUT" rev-parse HEAD)" != "$PINNED_REVISION" ]]; then
-    echo "PROTOCOL_DIR must belong to protocol revision $PINNED_REVISION" >&2
-    exit 1
-fi
-git -C "$PROTOCOL_CHECKOUT" diff --quiet HEAD -- packages/protocol/contracts packages/protocol/foundry.toml pnpm-lock.yaml
 
 INSTALL_FLAGS=(--filter @taiko/protocol --frozen-lockfile --ignore-scripts)
 if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
@@ -37,14 +31,14 @@ forge bind --root "$PROTOCOL_DIR" --out "$BUILD_DIR/artifacts" --skip-build \
     --bindings-path "$BUILD_DIR/bindings" --crate-name bindings \
     --crate-version "$CRATE_VERSION" --overwrite --alloy-version "$ALLOY_VERSION"
 
-python3 - "$BUILD_DIR" "$CLIENT_DIR" "$PINNED_REVISION" "$CRATE_VERSION" <<'PYTHON'
+python3 - "$BUILD_DIR" "$CLIENT_DIR" "$CRATE_VERSION" <<'PYTHON'
 import json
 import pathlib
 import shutil
 import sys
 
 build, client = map(pathlib.Path, sys.argv[1:3])
-revision, version = sys.argv[3:5]
+version = sys.argv[3]
 staged = build / "bindings"
 # Keep the generated crate on workspace Alloy instead of introducing a second dependency.
 (staged / "Cargo.toml").write_text(f'''[package]
@@ -74,5 +68,5 @@ destination = client / "crates/bindings"
 shutil.rmtree(destination / "src")
 shutil.copytree(staged / "src", destination / "src")
 shutil.copyfile(staged / "Cargo.toml", destination / "Cargo.toml")
-print("regenerated Inbox, Anchor and PreconfWhitelist bindings from", revision)
+print("regenerated Inbox, Anchor and PreconfWhitelist bindings")
 PYTHON

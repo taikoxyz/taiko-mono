@@ -1,5 +1,5 @@
-//! Types generated from the pinned Inbox artifact (`tests/fixtures/contracts/EtnaInbox.json`,
-//! reproduced by `script/gen_lander_artifacts.sh` at its `PINNED_REVISION`).
+//! Types generated from the Inbox artifact (`tests/fixtures/contracts/EtnaInbox.json`,
+//! reproduced from `packages/protocol` by `script/gen_lander_artifacts.sh`).
 
 use alloy::sol;
 

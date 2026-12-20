@@ -1,4 +1,4 @@
-//! The switch's start write and first landing on the pinned contracts, against a mock live Unzen
+//! The switch's start write and first landing on the contract fixtures, against a mock live Unzen
 //! Inbox. S is a real block of the fixture's EL, so the proxy proofs verify under its state root.
 mod support;
 

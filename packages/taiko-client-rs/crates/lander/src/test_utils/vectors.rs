@@ -7,9 +7,6 @@ use std::sync::OnceLock;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use serde_json::Value;
 
-/// The repository-relative directory of the shared vectors.
-pub(crate) const DIR: &str = "testdata/etna_vectors";
-
 pub(crate) fn vectors() -> &'static Value {
     static VECTORS: OnceLock<Value> = OnceLock::new();
     VECTORS.get_or_init(|| {

@@ -1,53 +1,43 @@
 #!/usr/bin/env bash
-# Reproduce the Etna contract fixtures and copy the shared Etna vectors from the protocol revision
-# `PINNED_REVISION`, the only protocol pin. `just check-lander-artifacts` checks the result against
-# the committed files.
+# Reproduce the Etna contract fixtures from this checkout's `packages/protocol`.
+# `just check-lander-artifacts` checks the result against the committed files.
 set -euo pipefail
 
-PINNED_REVISION=7dc7a213dfbd49206be975fd22f1b802fd10b2da
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PROTOCOL_CHECKOUT="$(cd "${1:?usage: gen_lander_artifacts.sh <taiko-mono-checkout>}" && pwd)"
-ACTUAL_REVISION="$(git -C "$PROTOCOL_CHECKOUT" rev-parse HEAD)"
-if [[ "$ACTUAL_REVISION" != "$PINNED_REVISION" ]]; then
-    echo "protocol checkout must be $PINNED_REVISION (found $ACTUAL_REVISION)" >&2
-    exit 1
-fi
-git -C "$PROTOCOL_CHECKOUT" diff --quiet HEAD -- packages/protocol/contracts packages/protocol/test packages/protocol/foundry.toml pnpm-lock.yaml testdata/etna_vectors
+REPO_ROOT="$(git -C "$CLIENT_DIR" rev-parse --show-toplevel)"
 # Dependencies must be installed before invoking Foundry. Offline regeneration is supported
-# with PNPM_OFFLINE=1 after the pinned lockfile's dependencies have been cached.
+# with PNPM_OFFLINE=1 after the lockfile's dependencies have been cached.
 INSTALL_FLAGS=(--filter @taiko/protocol --frozen-lockfile --ignore-scripts)
 if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
-(cd "$PROTOCOL_CHECKOUT" && pnpm install "${INSTALL_FLAGS[@]}")
-(cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
+(cd "$REPO_ROOT" && pnpm install "${INSTALL_FLAGS[@]}")
+(cd "$REPO_ROOT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
     contracts/layer1/etna/impl/EtnaInbox.sol \
     contracts/shared/signal/EtnaSignalService.sol test/layer1/etna/EtnaInboxTestBase.sol \
     test/layer1/etna/MockUnzenInbox.sol \
     --build-info)
 # The L2 staking contract, the proxy it is deployed behind and the L2 TAIKO token it stakes.
-(cd "$PROTOCOL_CHECKOUT/packages/protocol" && FOUNDRY_PROFILE=layer2 forge build \
+(cd "$REPO_ROOT/packages/protocol" && FOUNDRY_PROFILE=layer2 forge build \
     contracts/layer2/etna/EtnaStaking.sol \
     node_modules/@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol \
     contracts/layer2/mainnet/BridgedTaikoToken.sol \
     --build-info)
 
-python3 - "$PROTOCOL_CHECKOUT" "$CLIENT_DIR" "$PINNED_REVISION" <<'PYTHON'
+python3 - "$REPO_ROOT" "$CLIENT_DIR" <<'PYTHON'
 import hashlib
 import json
 import pathlib
 import subprocess
 import sys
 
-checkout, client, revision = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+checkout, client = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 protocol = checkout / "packages/protocol"
 output = client / "crates/lander/tests/fixtures/contracts"
 output.mkdir(parents=True, exist_ok=True)
 
 def write_fixture(path, data):
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    # The client may live in a worktree ignored by the protocol checkout's .gitignore.
-    subprocess.run(["pnpm", "exec", "prettier", "--ignore-path", ".prettierignore",
-                    "--write", str(path)], cwd=checkout, check=True)
+    subprocess.run(["pnpm", "exec", "prettier", "--write", str(path)], cwd=checkout, check=True)
 
 # Name -> (Foundry profile, artifact path under that profile's output).
 artifacts = {
@@ -65,7 +55,6 @@ for stale in output.glob("*.json"):
     if stale.stem not in artifacts and stale.name != "manifest.json":
         stale.unlink()
 manifest = {
-    "protocolRevision": revision,
     "generator": "script/gen_lander_artifacts.sh",
     # The commit only: build timestamps differ between platforms' binaries, and release channels
     # print different version lines for the same commit (`1.5.1-stable`, `1.5.1-v1.5.1`).
@@ -110,23 +99,6 @@ for name, (profile, relative) in artifacts.items():
         "settings": settings,
         "sources": sources,
     }
-# The shared vectors: a byte-identical copy of vectors.json at the same repository path, other
-# files removed. The client tests read only vectors.json; the generator stays with the contracts.
-vectors_dir = "testdata/etna_vectors"
-source_vectors, client_vectors = checkout / vectors_dir, client.parents[1] / vectors_dir
-client_vectors.mkdir(parents=True, exist_ok=True)
-relative_vectors = [pathlib.Path("vectors.json")]
-for stale in client_vectors.rglob("*"):
-    if stale.is_file() and stale.relative_to(client_vectors) not in relative_vectors:
-        stale.unlink()
-vector_files = {}
-for relative in relative_vectors:
-    contents = (source_vectors / relative).read_bytes()
-    destination = client_vectors / relative
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(contents)
-    vector_files[relative.as_posix()] = hashlib.sha256(contents).hexdigest()
-manifest["vectors"] = {"source": vectors_dir, "files": vector_files}
 write_fixture(output / "manifest.json", manifest)
-print(f"exported {len(artifacts)} artifacts and {len(vector_files)} vector files from {revision}")
+print(f"exported {len(artifacts)} artifacts")
 PYTHON

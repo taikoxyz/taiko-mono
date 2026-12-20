@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproduce test-only contract artifacts, independent of protocol sources, and optionally the
-# pinned EL inputs, whose devnet genesis carries the pinned protocol revision's Etna predeploys.
+# pinned EL inputs, whose devnet genesis carries this checkout's Etna predeploys.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -72,20 +72,12 @@ for name, manifest_name in [("InboxSetter", "manifest.json"), ("FeeRoutingFixtur
 PYTHON
 
 # Optional regeneration of the pinned EL inputs: `$1` is an alethia-reth checkout at the pinned
-# revision and `$2` a taiko-mono checkout at the protocol pin of gen_lander_artifacts.sh, which also
-# installs its dependencies. The devnet genesis is alethia-reth's devnet genesis with that
-# revision's Etna predeploys, built by the protocol's genesis generator and
-# script/layer2/build_etna_genesis.py.
+# revision. Run gen_lander_artifacts.sh first; it installs the protocol's dependencies. The devnet
+# genesis is alethia-reth's devnet genesis with this checkout's Etna predeploys, built by the
+# protocol's genesis generator and script/layer2/build_etna_genesis.py.
 if [[ -n "${1:-}" ]]; then
 EL_CHECKOUT="$(cd "$1" && pwd)"
-PROTOCOL_CHECKOUT="$(cd "${2:?usage: gen_test_harness_artifacts.sh [<alethia-reth-checkout> <taiko-mono-checkout>]}" && pwd)"
-PROTOCOL_REVISION="$(sed -n 's/^PINNED_REVISION=//p' "$SCRIPT_DIR/gen_lander_artifacts.sh")"
-if [[ "$(git -C "$PROTOCOL_CHECKOUT" rev-parse HEAD)" != "$PROTOCOL_REVISION" ]]; then
-    echo "protocol checkout must be $PROTOCOL_REVISION" >&2
-    exit 1
-fi
-git -C "$PROTOCOL_CHECKOUT" diff --quiet HEAD -- packages/protocol/contracts packages/protocol/script packages/protocol/test packages/protocol/foundry.toml
-PROTOCOL="$PROTOCOL_CHECKOUT/packages/protocol"
+PROTOCOL="$CLIENT_DIR/../protocol"
 GENESIS_DATA="$PROTOCOL/test/genesis/data"
 # The harness devnet: chain 167001 on an anvil L1 (chain 31337), the Inbox at the client's built-in
 # devnet address, and L1 SignalService and TAIKO addresses that only fill L2 references. EtnaStaking
@@ -130,10 +122,9 @@ python3 "$PROTOCOL/script/layer2/build_etna_genesis.py" \
     --predeploys "$GENESIS_DATA/genesis_alloc.json" --predeploy-config "$GENESIS_DATA/genesis_config.json" \
     --l1-signal-service "$L1_SIGNAL_SERVICE" --l1-inbox "$L1_INBOX" --l1-taiko-token "$L1_TAIKO_TOKEN" \
     --output "$BUILD_DIR/devnet-genesis.json"
-python3 - "$EL_CHECKOUT" "$CONTRACT_DIR" "$BUILD_DIR/devnet-genesis.json" "$PROTOCOL_REVISION" <<'PYTHON'
+python3 - "$EL_CHECKOUT" "$CONTRACT_DIR" "$BUILD_DIR/devnet-genesis.json" <<'PYTHON'
 import hashlib, json, pathlib, subprocess, sys
 checkout, output, genesis = map(pathlib.Path, sys.argv[1:4])
-protocol_revision = sys.argv[4]
 revision = "f022efafb2517716c692f7c052f17d7e30f7d215"
 if subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip() != revision:
     raise SystemExit("EL checkout must match pinned revision " + revision)
@@ -147,7 +138,7 @@ alloc = {"0x" + k.lower().removeprefix("0x"): v for k, v in alloc.items()}
 code = {address: alloc[address]["code"] for address in addresses}
 encoded = (json.dumps(code, indent=2, sort_keys=True) + "\n").encode()
 (output / "system-runtimes.json").write_bytes(encoded)
-manifest = {"revision": revision, "protocolRevision": protocol_revision, "generator": "script/gen_test_harness_artifacts.sh", "sources": {p: hashlib.sha256(v).hexdigest() for p,v in zip(paths,[base,systems])}, "artifacts": {"devnet-genesis.json": hashlib.sha256((output / "devnet-genesis.json").read_bytes()).hexdigest(), "system-runtimes.json": hashlib.sha256(encoded).hexdigest()}}
+manifest = {"revision": revision, "generator": "script/gen_test_harness_artifacts.sh", "sources": {p: hashlib.sha256(v).hexdigest() for p,v in zip(paths,[base,systems])}, "artifacts": {"devnet-genesis.json": hashlib.sha256((output / "devnet-genesis.json").read_bytes()).hexdigest(), "system-runtimes.json": hashlib.sha256(encoded).hexdigest()}}
 (output / "genesis.manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 PYTHON
 fi
