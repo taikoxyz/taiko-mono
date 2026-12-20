@@ -91,7 +91,7 @@ pub fn verify(blobs: &PreparedBlobs) -> Result<()> {
             &blobs.versioned_hashes,
             alloy_eips::eip4844::env_settings::EnvKzgSettings::Default.get(),
         )
-        .map_err(|e| LanderError::Journal(format!("sidecar fails KZG verification: {e}")))
+        .map_err(|e| LanderError::Safety(format!("sidecar fails KZG verification: {e}")))
 }
 
 /// Decode canonical chunks of Unzen's blob encoding in transaction order, bounded before

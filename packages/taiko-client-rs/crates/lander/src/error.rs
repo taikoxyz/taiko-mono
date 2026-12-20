@@ -36,9 +36,6 @@ pub enum LanderError {
     /// A transaction reverted without competing progress.
     #[error("landing transaction reverted: {0}")]
     Reverted(String),
-    /// A prepared job failed its integrity recheck.
-    #[error("lander journal failure: {0}")]
-    Journal(String),
 }
 
 impl LanderError {

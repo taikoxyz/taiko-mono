@@ -203,8 +203,8 @@ pub struct CertifiedBlock {
     pub commit: Commit,
 }
 
-/// Journal wire form, protobufs only: domain JSON can rewrite evidence and drops a Unix-epoch
-/// vote time.
+/// JSON wire form, protobufs only: domain JSON can rewrite evidence and drops a Unix-epoch vote
+/// time.
 #[derive(Clone, Serialize, Deserialize)]
 struct CertifiedBlockWire {
     /// Canonical original block protobuf.
@@ -438,7 +438,7 @@ impl PreparedBatch {
     pub(crate) fn verify_restored(&self) -> Result<()> {
         let u48 = |value: U256| {
             protocol_u48(value)
-                .map_err(|_| LanderError::Journal("job ABI integer exceeds uint48".into()))
+                .map_err(|_| LanderError::Safety("job ABI integer exceeds uint48".into()))
         };
         let parent = u48(self.input.parentHeight)?;
         let last = u48(self.input.lastHeight)?;
@@ -447,34 +447,34 @@ impl PreparedBatch {
             parent >= last ||
             self.blocks.len() as u64 != last - parent
         {
-            return Err(LanderError::Journal("job has an invalid V1 interval".into()));
+            return Err(LanderError::Safety("job has an invalid V1 interval".into()));
         }
         if self.leaves.len() as u64 != last - parent - 1 {
-            return Err(LanderError::Journal("job cut leaf count differs from its interval".into()));
+            return Err(LanderError::Safety("job cut leaf count differs from its interval".into()));
         }
         if self.commit_heights.last() != Some(&last) ||
             self.commit_heights.first().is_some_and(|first| *first <= parent) ||
             !self.commit_heights.is_sorted_by(|lower, higher| lower < higher)
         {
-            return Err(LanderError::Journal(
+            return Err(LanderError::Safety(
                 "job commit heights are not strictly ascending inside (p, h] ending at h".into(),
             ));
         }
         self.check_generation_sets()
-            .map_err(|reason| LanderError::Journal(format!("job {reason}")))?;
+            .map_err(|reason| LanderError::Safety(format!("job {reason}")))?;
         if self.blocks.last().is_none_or(|pair| {
             B256::from_slice(pair.block.header.hash().as_bytes()) != self.input.lastCometHash
         }) {
-            return Err(LanderError::Journal("job terminal Comet hash mismatch".into()));
+            return Err(LanderError::Safety("job terminal Comet hash mismatch".into()));
         }
         let raw = self
             .reference_headers
             .first()
-            .ok_or_else(|| LanderError::Journal("job has no L1 reference".into()))?;
+            .ok_or_else(|| LanderError::Safety("job has no L1 reference".into()))?;
         let reference = RawL1Header::from_raw(raw.clone())
-            .map_err(|error| LanderError::Journal(format!("job reference: {error}")))?;
+            .map_err(|error| LanderError::Safety(format!("job reference: {error}")))?;
         if self.input.l1ReferenceBlockNumber != reference.number() {
-            return Err(LanderError::Journal(
+            return Err(LanderError::Safety(
                 "job L1 reference number differs from its reference header".into(),
             ));
         }
@@ -486,12 +486,12 @@ impl PreparedBatch {
             &self.leaves,
         ) != self.statement_hash
         {
-            return Err(LanderError::Journal("job V1 statement identity mismatch".into()));
+            return Err(LanderError::Safety("job V1 statement identity mismatch".into()));
         }
         let payload = crate::blob::decode(self.blobs.sidecar.blobs(), &RESTORE_LIMITS)
-            .map_err(|e| LanderError::Journal(format!("job blobs: {e}")))?;
+            .map_err(|e| LanderError::Safety(format!("job blobs: {e}")))?;
         if payload.len() != self.blobs.payload_bytes {
-            return Err(LanderError::Journal(
+            return Err(LanderError::Safety(
                 "job blob payload length differs from its record".into(),
             ));
         }
@@ -504,17 +504,17 @@ impl PreparedBatch {
             last_state_root: self.input.lastStateRoot,
         };
         let published = crate::codec::decode_landed(&payload, &range)
-            .map_err(|e| LanderError::Journal(format!("job block codec: {e}")))?;
+            .map_err(|e| LanderError::Safety(format!("job block codec: {e}")))?;
         let expected = self
             .blocks
             .iter()
             .map(|pair| {
                 crate::codec::PublishedBlock::try_from(pair)
-                    .map_err(|e| LanderError::Journal(format!("job block pair: {e}")))
+                    .map_err(|e| LanderError::Safety(format!("job block pair: {e}")))
             })
             .collect::<Result<Vec<_>>>()?;
         if published != expected {
-            return Err(LanderError::Journal("job blocks differ from bound blob payload".into()));
+            return Err(LanderError::Safety("job blocks differ from bound blob payload".into()));
         }
         crate::blob::verify(&self.blobs)
     }
@@ -742,7 +742,7 @@ mod tests {
 
         for (expected, batch) in cases {
             let error = batch.verify_restored().unwrap_err();
-            assert!(matches!(error, LanderError::Journal(_)), "{expected}: {error}");
+            assert!(matches!(error, LanderError::Safety(_)), "{expected}: {error}");
             assert!(error.to_string().contains(expected), "{expected}: {error}");
         }
     }

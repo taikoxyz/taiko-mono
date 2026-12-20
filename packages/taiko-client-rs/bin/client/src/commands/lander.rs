@@ -222,7 +222,6 @@ mod tests {
         for error in [
             LanderError::Configuration("bad configuration".into()),
             LanderError::Safety("wrong authenticated chain".into()),
-            LanderError::Journal("corrupt state".into()),
         ] {
             let calls = AtomicUsize::new(0);
             let expected = error.to_string();

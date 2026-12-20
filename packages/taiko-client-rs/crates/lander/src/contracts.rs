@@ -9,7 +9,7 @@ sol!(
     "tests/fixtures/contracts/EtnaInbox.json"
 );
 
-/// Journal representation of the six-field `LandInput` as canonical ABI bytes.
+/// The JSON form of the six-field `LandInput`: its canonical ABI bytes.
 pub(crate) mod abi_serde {
     use alloy::sol_types::{SolType, SolValue};
     use alloy_primitives::Bytes;
@@ -32,7 +32,7 @@ pub(crate) mod abi_serde {
         let bytes = Bytes::deserialize(deserializer)?;
         let value = T::abi_decode(&bytes).map_err(serde::de::Error::custom)?;
         if value.abi_encode().as_slice() != bytes.as_ref() {
-            return Err(serde::de::Error::custom("noncanonical ABI journal value"));
+            return Err(serde::de::Error::custom("noncanonical ABI value"));
         }
         Ok(value)
     }

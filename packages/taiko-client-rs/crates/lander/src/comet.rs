@@ -672,8 +672,8 @@ mod tests {
             body(&pair);
             let restored: CertifiedBlock =
                 serde_json::from_value(serde_json::to_value(&pair).unwrap())
-                    .unwrap_or_else(|e| panic!("{name}: journal: {e}"));
-            assert_eq!(restored, pair, "{name}: journal");
+                    .unwrap_or_else(|e| panic!("{name}: wire form: {e}"));
+            assert_eq!(restored, pair, "{name}: wire form");
             body(&restored);
         }
     }

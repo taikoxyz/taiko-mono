@@ -28,55 +28,46 @@ use crate::{
     validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
 };
 
-/// The bound on a batch's JSON-encoded proof request, proof and landing calldata, which caps the
-/// private witnesses one batch retains in memory.
-pub(crate) const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
-
 /// Uncompressed published DA bytes prefix selection admits into one batch.
 pub const MAX_BATCH_LIST_BYTES: usize = codec::MAX_DECOMPRESSED_BYTES;
 
 /// Uncompressed bytes one prefix selection may deflate; the first block is always sized.
 pub const MAX_SELECTION_DEFLATE_BYTES: usize = 32 * 1024 * 1024;
 
-const _: () = assert!(MAX_BATCH_LIST_BYTES / 3 * 4 <= MAX_JOURNAL_BYTES as usize / 2);
+const _: () = assert!(MAX_BATCH_LIST_BYTES / 3 * 4 <= MAX_REQUEST_BYTES as usize / 2);
 const _: () = assert!(COMET_BLOCK_MAX_BYTES <= MAX_BATCH_LIST_BYTES / 2);
 
-/// Journal bytes reserved for the signed transaction (sidecar and calldata), the proof and the
-/// journal envelope.
-const JOURNAL_RESERVE_BYTES: u64 = 16 * 1024 * 1024;
-
-/// The most bytes a proof request may journal as; larger requests are refused before proving.
-pub(crate) const MAX_REQUEST_BYTES: u64 = MAX_JOURNAL_BYTES - JOURNAL_RESERVE_BYTES;
+/// The bound on a batch's proof request as JSON, which caps the private witnesses one batch
+/// retains in memory; larger requests are refused before proving.
+pub(crate) const MAX_REQUEST_BYTES: u64 = 240 * 1024 * 1024;
 
 /// Request bytes reserved for the parts that do not grow with the batch's heights.
 const REQUEST_FIXED_BYTES: u64 = 48 * 1024 * 1024;
 
-/// The most bytes one height adds to a journaled request besides its block and commit protobufs
+/// The most bytes one height adds to the request JSON besides its block and commit protobufs
 /// (staking reads, a 128-key fallback list, anchor, leaf, commit height, JSON framing).
 pub(crate) const MAX_HEIGHT_REQUEST_BYTES: u64 = 48 * 1024;
 
-/// The request bytes a batch's heights may journal as.
+/// The request bytes a batch's heights may take.
 const HEIGHTS_REQUEST_BYTES: u64 = MAX_REQUEST_BYTES - REQUEST_FIXED_BYTES;
 
 /// The most heights whose request fits [`HEIGHTS_REQUEST_BYTES`] even at the full private budget
 /// ([`codec::MAX_PRIVATE_BYTES`]); [`batch_cap`] refuses a larger cap.
 pub const MAX_REQUEST_HEIGHTS: u64 = (HEIGHTS_REQUEST_BYTES -
-    journaled_bytes(codec::MAX_PRIVATE_BYTES as u64)) /
+    base64_len(codec::MAX_PRIVATE_BYTES as u64)) /
     MAX_HEIGHT_REQUEST_BYTES;
 
 const _: () = assert!(MAX_REQUEST_HEIGHTS >= 1_000);
 
-/// The length of the padded base64 of `bytes` bytes, the journal encoding of a protobuf.
-const fn journaled_bytes(bytes: u64) -> u64 {
+/// The length of the padded base64 of `bytes` bytes, a protobuf's encoding in the request JSON.
+const fn base64_len(bytes: u64) -> u64 {
     bytes.div_ceil(3) * 4
 }
 
-/// The most bytes the height of `pair` adds to a journaled proof request.
+/// The most bytes the height of `pair` adds to the proof request JSON.
 fn height_request_bytes(pair: &CertifiedBlock) -> u64 {
     let commit = RawCommit::from(pair.commit.clone()).encoded_len() as u64;
-    journaled_bytes(pair.raw_block.len() as u64) +
-        journaled_bytes(commit) +
-        MAX_HEIGHT_REQUEST_BYTES
+    base64_len(pair.raw_block.len() as u64) + base64_len(commit) + MAX_HEIGHT_REQUEST_BYTES
 }
 
 /// Decided backlog and complete-prefix facts used by the runner's publication policy.
@@ -374,9 +365,9 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
     list_budget: usize,
     /// Bytes one prefix selection may deflate ([`MAX_SELECTION_DEFLATE_BYTES`]).
     deflate_budget: usize,
-    /// Bytes the selected heights may journal as ([`HEIGHTS_REQUEST_BYTES`]).
+    /// Request bytes the selected heights may take ([`HEIGHTS_REQUEST_BYTES`]).
     heights_budget: u64,
-    /// Bytes the whole proof request may journal as ([`MAX_REQUEST_BYTES`]).
+    /// Bytes the whole proof request may take as JSON ([`MAX_REQUEST_BYTES`]).
     request_budget: u64,
     /// Retain at most one authenticated starting context and serialize concurrent misses.
     checkpoint_cache: Mutex<Option<CachedCheckpoint>>,
@@ -433,7 +424,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         self
     }
 
-    /// Replaces the request journal budgets, so tests reach them with small batches.
+    /// Replaces the request budgets, so tests reach them with small batches.
     #[cfg(test)]
     pub(crate) fn with_request_budgets(mut self, heights_bytes: u64, request_bytes: u64) -> Self {
         self.heights_budget = heights_bytes;
@@ -525,7 +516,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let mut blocks = Vec::new();
         let mut payload = None;
         let mut deflated = 0usize;
-        let mut journaled = 0u64;
+        let mut request_bytes = 0u64;
         let most = self.max_batch_blocks.min(self.limits.max_blocks as u64);
         let mut stop = decided_height.min(snapshot.checkpoint_height.saturating_add(most));
         if let Some(end) = self.land_to {
@@ -540,17 +531,17 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 )));
             }
             let height_bytes = height_request_bytes(&pair);
-            if journaled + height_bytes > self.heights_budget {
+            if request_bytes + height_bytes > self.heights_budget {
                 if blocks.is_empty() {
                     return Err(LanderError::Capacity(format!(
                         "block {height} can add {height_bytes} bytes to the proof request, beyond \
-                         the {} journal bytes a batch's heights may take",
+                         the {} request bytes a batch's heights may take",
                         self.heights_budget
                     )));
                 }
                 break;
             }
-            journaled += height_bytes;
+            request_bytes += height_bytes;
             match list.push(&pair) {
                 Ok(()) => {}
                 Err(LanderError::Capacity(_)) if !blocks.is_empty() => break,
@@ -597,7 +588,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             last != end
         {
             return Err(LanderError::Capacity(format!(
-                "blocks {}..={end} do not fit one batch, whose payload, blob, journal and \
+                "blocks {}..={end} do not fit one batch, whose payload, blob, request and \
                  selection limits end it at {last}, so --land-to {end} cannot land",
                 snapshot.checkpoint_height + 1
             )));
@@ -1303,8 +1294,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             },
         };
         request.batch.check_generation_sets().map_err(LanderError::Safety)?;
-        let journaled = request_bytes(&request)?;
-        if journaled > self.request_budget {
+        let json_bytes = request_json_len(&request)?;
+        if json_bytes > self.request_budget {
             // A restart selects this prefix or a longer one again; only a lower cap selects a
             // shorter one.
             let (first, last, budget) =
@@ -1316,7 +1307,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 String::new()
             };
             return Err(LanderError::Capacity(format!(
-                "the proof request of blocks {first}..={last} would journal {journaled} bytes, \
+                "the proof request of blocks {first}..={last} would take {json_bytes} JSON bytes, \
                  beyond the {budget} a request may take{remedy}"
             )));
         }
@@ -1449,8 +1440,8 @@ fn parent_info(context: &ParentContext) -> Result<ParentInfo> {
     })
 }
 
-/// The bytes `request` journals as: the length of its JSON, counted without retaining it.
-fn request_bytes(request: &ProofRequest) -> Result<u64> {
+/// The length of `request` as JSON, counted without retaining it.
+fn request_json_len(request: &ProofRequest) -> Result<u64> {
     /// Counts the bytes written to it.
     struct Count(u64);
     impl std::io::Write for Count {
@@ -2146,7 +2137,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_cap_beyond_the_journal_is_refused() {
+    fn a_batch_cap_beyond_the_request_bound_is_refused() {
         let most = MAX_REQUEST_HEIGHTS as usize;
         assert!(most >= 300, "{most}");
         assert_eq!(batch_cap(most, u64::MAX).unwrap(), most);
@@ -2162,7 +2153,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn selection_stops_before_the_request_would_outgrow_the_journal() {
+    async fn selection_stops_before_the_request_would_outgrow_its_bound() {
         let fixture = Arc::new(Fixture::new(0, 6));
         let cost = |height: u64| height_request_bytes(&fixture.blocks[&height]);
         let three = cost(1) + cost(2) + cost(3);
@@ -2186,17 +2177,17 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let journaled = request_bytes(&request).unwrap();
-        assert_eq!(journaled, serde_json::to_vec(&request).unwrap().len() as u64);
-        for (budget, fits) in [(journaled, true), (journaled - 1, false)] {
+        let json_bytes = request_json_len(&request).unwrap();
+        assert_eq!(json_bytes, serde_json::to_vec(&request).unwrap().len() as u64);
+        for (budget, fits) in [(json_bytes, true), (json_bytes - 1, false)] {
             let b = builder(fixture.clone(), limits(6)).with_request_budgets(u64::MAX, budget);
             let prepared = b.prepare(fixture.snapshot.clone()).await;
             match prepared {
                 Ok(Some(prepared)) if fits => assert_eq!(prepared, request),
                 Err(LanderError::Capacity(reason)) if !fits => assert!(
-                    reason
-                        .contains(&format!("would journal {journaled} bytes, beyond the {budget}")) &&
-                        reason.contains("lower --max-blocks below 6"),
+                    reason.contains(&format!(
+                        "would take {json_bytes} JSON bytes, beyond the {budget}"
+                    )) && reason.contains("lower --max-blocks below 6"),
                     "{reason}"
                 ),
                 other => panic!("budget {budget}: {other:?}"),
@@ -2206,7 +2197,7 @@ mod tests {
 
     /// 300 blocks (4 s blocks, 20 min landings) with every witness at its largest fit the bounds.
     #[test]
-    fn request_of_300_blocks_stays_under_the_journal_bound() {
+    fn request_of_300_blocks_stays_under_the_request_bound() {
         use crate::test_utils::{
             consensus::{committee, fallback_keys, pair},
             consensus_mpt::seed_key,
@@ -2270,16 +2261,15 @@ mod tests {
                 .blocks
                 .iter()
                 .map(|pair| height_request_bytes(pair) - MAX_HEIGHT_REQUEST_BYTES);
-            request_bytes(request).unwrap() - protobufs.sum::<u64>()
+            request_json_len(request).unwrap() - protobufs.sum::<u64>()
         };
         let (one, many) = (worst(1), worst(300));
         let per_height = (witness_bytes(&many) - witness_bytes(&one)).div_ceil(299);
         assert!(per_height <= MAX_HEIGHT_REQUEST_BYTES, "a height adds {per_height} bytes");
         let fixed = witness_bytes(&one) - per_height;
         assert!(fixed <= REQUEST_FIXED_BYTES, "the fixed parts take {fixed} bytes");
-        let whole =
-            request_bytes(&many).unwrap() + journaled_bytes(codec::MAX_PRIVATE_BYTES as u64);
-        assert!(whole <= MAX_REQUEST_BYTES, "a 300-block request journals {whole} bytes");
+        let whole = request_json_len(&many).unwrap() + base64_len(codec::MAX_PRIVATE_BYTES as u64);
+        assert!(whole <= MAX_REQUEST_BYTES, "a 300-block request takes {whole} JSON bytes");
     }
 
     #[tokio::test]
@@ -2651,9 +2641,9 @@ mod tests {
         assert!(request.batch.anchors.iter().all(|anchor| anchor.number == 12));
         assert_eq!(reference_numbers(&request), (12..=tip).rev().collect::<Vec<_>>());
         request.batch.verify_restored().unwrap();
-        let journaled: crate::types::PreparedBatch =
+        let restored: crate::types::PreparedBatch =
             serde_json::from_slice(&serde_json::to_vec(&request.batch).unwrap()).unwrap();
-        assert_eq!(journaled, request.batch);
+        assert_eq!(restored, request.batch);
     }
 
     /// p = 21 uses anchor 11 and p + 1 inherits it, so the reference chain must reach 11.
@@ -3981,7 +3971,7 @@ mod tests {
                 assert!(reason.contains(expected), "{expected}: {reason}");
                 let error = batch.verify_restored().unwrap_err();
                 assert!(
-                    matches!(&error, LanderError::Journal(message) if message.contains(expected)),
+                    matches!(&error, LanderError::Safety(message) if message.contains(expected)),
                     "{expected}: {error}"
                 );
             };
