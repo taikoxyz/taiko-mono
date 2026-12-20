@@ -960,10 +960,6 @@ specification, `miss_bitmap` and `candidate`, which run the client's `missBitmap
 signing-set decision; the fixture README records their provenance. Staking contract vectors
 belong to the contract harness.
 
-- `just test-dev` prints and runs native tests and Docker scenarios selected from local changes.
-  It includes staged, unstaged and untracked files. Pass a Git ref to include commits since its
-  merge base with HEAD, or add `--dry-run` to preview the commands. Shared changes add `just unit`
-  and `just test-smoke`. A clean worktree runs smoke. This recipe defaults to `PULL_POLICY=missing`.
 - `just unit` runs all unit tests, the Docker-free CLI startup/shutdown and entrypoint cleanup
   process tests and abci's Etna conformance vectors, then the abci doctests. No docker needed. It
   builds only those targets, and without extra arguments runs lander's library tests in one
@@ -1017,12 +1013,6 @@ belong to the contract harness.
   to a unique identifier when supervising a direct cargo/nextest run and retaining an external
   cleanup fallback for SIGKILL.
 
-- `just test-smoke` runs exactly four representative Docker scenarios: single-validator header
-  rules, the candidate taking over from the fallback keys once L2 bonds reach `minTotalStake`,
-  the four-validator native acceptance flow, and lander CLI SIGKILL/SIGTERM restarts.
-  This fixed recipe accepts no arguments. Use `just test` for targeted subsets or output options.
-  None of the four is in the `native` lane, so `TAIKO_CLIENT_RS_TEST_LANE=native just test-smoke`
-  selects no scenario.
 - `just runtime-image-test IMAGE linux/arm64` (or `linux/amd64`) smoke-tests the actual Linux runtime composition, native
   bootstrap, Comet UID isolation and unchanged HRS without a Rust rebuild. Build the
   `runtime-tools` Docker target with repository-root context first. Multiarch final image CI

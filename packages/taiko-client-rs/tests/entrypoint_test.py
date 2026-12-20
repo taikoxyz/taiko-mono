@@ -274,7 +274,7 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
     def test_lanes_split_on_the_native_suite(self):
         # The lane term must bind to the whole tier filter, whatever operators the tier uses.
         bases = set()
-        for tier in ((), ("--smoke",), ("--full",)):
+        for tier in ((), ("--full",)):
             self.env.pop("TAIKO_CLIENT_RS_TEST_LANE", None)
             base = self.tier_filter(*tier)
             bases.add(base)
@@ -283,7 +283,7 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
                 with self.subTest(tier=tier, lane=lane):
                     self.env["TAIKO_CLIENT_RS_TEST_LANE"] = lane
                     self.assertEqual(self.tier_filter(*tier), f"({base}) & {term}")
-        self.assertEqual(len(bases), 3, "each tier selects its own filter")
+        self.assertEqual(len(bases), 2, "each tier selects its own filter")
 
     def test_unknown_lane_fails_before_listing(self):
         self.env["TAIKO_CLIENT_RS_TEST_LANE"] = "shard1"
