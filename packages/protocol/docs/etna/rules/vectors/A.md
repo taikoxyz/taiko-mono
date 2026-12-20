@@ -8,15 +8,15 @@
 
 ## ENC-A-1
 
-| Vector     | Setup                                                                                                                                | Expected                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| 1.a accept | envelope begins `0x06` followed by one RLP list; payload begins `0x06` followed by one zlib stream                                   | prefix is the stated one                           |
-| 1.b accept | every domain tag used in a hash preimage is a V1 tag (for example `ETNA_COMET_DOMAIN_V1`, `ETNA_LAND_CUTS_V1`, `TAIKO_ETNA_LAND_V1`) | consistent with "every versioned domain tag is V1" |
-| 1.c accept | the deployment exposes `APP_VERSION` 1 (CometBFT genesis, Info at height 0)                                                          | matches                                            |
-| 1.d reject | envelope begins `0x07`                                                                                                               | violates ENC-A-1                                   |
-| 1.e reject | payload begins `0x06` but the envelope begins `0x05`                                                                                 | violates ENC-A-1                                   |
-| 1.f reject | a hash preimage uses a V2 domain tag                                                                                                 | violates ENC-A-1                                   |
-| 1.g reject | the deployment reports `APP_VERSION` 2                                                                                               | violates ENC-A-1                                   |
+| Vector     | Setup                                                                                                                             | Expected                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1.a accept | envelope begins `0x06` followed by one RLP list; payload begins `0x06` followed by one zlib stream                                | prefix is the stated one                           |
+| 1.b accept | every domain tag used in a hash preimage is a V1 tag (for example `ETNA_COMET_DOMAIN_V1`, `ETNA_CONFIG_V1`, `TAIKO_ETNA_LAND_V1`) | consistent with "every versioned domain tag is V1" |
+| 1.c accept | the deployment exposes `APP_VERSION` 1 (CometBFT genesis, Info at height 0)                                                       | matches                                            |
+| 1.d reject | envelope begins `0x07`                                                                                                            | violates ENC-A-1                                   |
+| 1.e reject | payload begins `0x06` but the envelope begins `0x05`                                                                              | violates ENC-A-1                                   |
+| 1.f reject | a hash preimage uses a V2 domain tag                                                                                              | violates ENC-A-1                                   |
+| 1.g reject | the deployment reports `APP_VERSION` 2                                                                                            | violates ENC-A-1                                   |
 
 ## ENC-A-2
 
@@ -32,10 +32,10 @@ _Which four words: [ENC-A-36](#enc-a-36)._
 
 | Vector     | Setup                                                                    | Expected                         |
 | ---------- | ------------------------------------------------------------------------ | -------------------------------- |
-| 3.a accept | the slot-285 record at any height is three words                         | matches                          |
+| 3.a accept | the slot-257 record at any height is three words                         | matches                          |
 | 3.b accept | the start record at S (block 0 on a new network) is three words          | matches (no exemption is stated) |
-| 3.c reject | a slot-285 record of four words, for example with a validator-state hash | violates ENC-A-3                 |
-| 3.d reject | a slot-285 record of two words                                           | violates ENC-A-3                 |
+| 3.c reject | a slot-257 record of four words, for example with a validator-state hash | violates ENC-A-3                 |
+| 3.d reject | a slot-257 record of two words                                           | violates ENC-A-3                 |
 
 _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
@@ -43,25 +43,25 @@ _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
 | Vector      | Setup                                                                     | Expected                                       |
 | ----------- | ------------------------------------------------------------------------- | ---------------------------------------------- |
-| 4a.a accept | a new guest image is registered in the verifier and slot 293 is unchanged | the ruleset applied to each block is unchanged |
-| 4a.b accept | clients are upgraded and slot 293 is unchanged                            | the ruleset applied to each block is unchanged |
+| 4a.a accept | a new guest image is registered in the verifier and slot 260 is unchanged | the ruleset applied to each block is unchanged |
+| 4a.b accept | clients are upgraded and slot 260 is unchanged                            | the ruleset applied to each block is unchanged |
 | 4a.c reject | registering an image alone changes the rules applied to later blocks      | violates ENC-A-4a                              |
 | 4a.d reject | changing client software alone changes the rules applied to later blocks  | violates ENC-A-4a                              |
 | 4a.e accept | guest-image acceptance is the verifier's accepted set (6.2)               | conforms                                       |
 
 ## ENC-A-5
 
-| Vector     | Setup                                                                                                             | Expected                                                                    |
-| ---------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 5.a accept | `cutHash`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                          | matches                                                                     |
-| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `ETNA_LAND_CUTS_V1` plus 15 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                                 |
-| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                       | stated exceptions                                                           |
-| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                      | violates ENC-A-5                                                            |
-| 5.f reject | a domain tag is left-padded with zeros                                                                            | violates ENC-A-5 ("right-zero-padded")                                      |
-| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                 | violates ENC-A-5                                                            |
-| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                     | violates ENC-A-5                                                            |
-| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                    | violates ENC-A-5 ("never encoded as a dynamic string")                      |
-| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 33 bytes per key                                  | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
+| Vector     | Setup                                                                                                              | Expected                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| 5.a accept | `cutLeaf`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                           | matches                                                                     |
+| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `TAIKO_ETNA_LAND_V1` plus 14 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                                 |
+| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                        | stated exceptions                                                           |
+| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                       | violates ENC-A-5                                                            |
+| 5.f reject | a domain tag is left-padded with zeros                                                                             | violates ENC-A-5 ("right-zero-padded")                                      |
+| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                  | violates ENC-A-5                                                            |
+| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                      | violates ENC-A-5                                                            |
+| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                     | violates ENC-A-5 ("never encoded as a dynamic string")                      |
+| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 33 bytes per key                                   | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
 
 ## ENC-A-6
 
@@ -179,13 +179,15 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-12
 
-| Vector      | Setup                                                                   | Expected                                                               |
-| ----------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string | matches                                                                |
-| 12.b accept | a legacy transaction is included as an RLP byte string                  | stated ("legacy included")                                             |
-| 12.c reject | a transaction is encoded as an RLP list of its fields                   | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
-| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                 | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
-| 12.e reject | `block` has three items, or its second item is not a list               | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
+| Vector      | Setup                                                                                                                                    | Expected                                                               |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string                                                                  | matches                                                                |
+| 12.b accept | a legacy transaction is included as an RLP byte string                                                                                   | stated ("legacy included")                                             |
+| 12.c reject | a transaction is encoded as an RLP list of its fields                                                                                    | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
+| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                                                                                  | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
+| 12.e reject | `block` has three items, or its second item is not a list                                                                                | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
+| 12.f accept | `elHeader` is the Amsterdam header's RLP with `slotNumber` and `blockAccessListHash`, and `block` holds only it and the transaction list | matches                                                                |
+| 12.g reject | `block` adds the block access list as a third item                                                                                       | violates ENC-A-12 (never an item); proposal invalid (ENC-A-16)         |
 
 ## ENC-A-13
 
@@ -315,10 +317,10 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 | Vector       | Setup                                                                      | Expected                                                                             |
 | ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 25a.a accept | anchor witness proves slots `[268, 270, 271, 278, 279, 293]` in that order | matches                                                                              |
-| 25a.b reject | anchor slots are `[268, 271, 270, 278, 279, 293]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
-| 25a.c reject | the anchor witness omits 278, 279 or 293, or adds 269 or 281               | violates ENC-A-25a ("exactly")                                                       |
-| 25a.g reject | anchor slots are `[268, 270, 271, 279, 278, 293]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 25a.a accept | anchor witness proves slots `[251, 253, 254, 255, 256, 260]` in that order | matches                                                                              |
+| 25a.b reject | anchor slots are `[251, 254, 253, 255, 256, 260]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
+| 25a.c reject | the anchor witness omits 255, 256 or 260, or adds 252 or 259               | violates ENC-A-25a ("exactly")                                                       |
+| 25a.g reject | anchor slots are `[251, 253, 254, 256, 255, 260]`                          | violates ENC-A-25a ("exactly in order"); consequence — [Q-A-4](../review/A.md#q-a-4) |
 
 ## ENC-A-26a
 
@@ -356,7 +358,7 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 | 29a.j reject | a proposer index counts from seat order instead of the set's own order                                                                                                                                                                                                                                                                                                                                                                                                      | violates ENC-A-29a                                                                                            |
 | 29a.k accept | x = o, a generation's start height: current(o) and next(o) are the two sets CometBFT builds from that generation's genesis                                                                                                                                                                                                                                                                                                                                                  | matches                                                                                                       |
 | 29a.l accept | x = 6; current = [(2, 0x0000000000000000000000000000000000000000000000000000000000000001, 10, −5), (3, 0x0000000000000000000000000000000000000000000000000000000000000002, 10, 5)] with currentProposer 1; next = [(2, 0x0000000000000000000000000000000000000000000000000000000000000001, 10, 5), (3, 0x0000000000000000000000000000000000000000000000000000000000000002, 10, −5)] with nextProposer 0; the encoding is 768 bytes (six head words, then 9 words per array) | valStateHash = `0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b`                           |
-| 29a.m reject | a cut leaf, a slot 285 record or the statement carries `valStateHash`                                                                                                                                                                                                                                                                                                                                                                                                       | violates ENC-A-29a ("no L1 record, cut or statement holds valStateHash")                                      |
+| 29a.m reject | a cut leaf, a slot 257 record or the statement carries `valStateHash`                                                                                                                                                                                                                                                                                                                                                                                                       | violates ENC-A-29a ("no L1 record, cut or statement holds valStateHash")                                      |
 | 29a.n accept | equal power 1 for addresses A < B, priorities (−3, 2), one increment                                                                                                                                                                                                                                                                                                                                                                                                        | spread 5 exceeds 4, rescale toward zero to (−1, 1), centre to (−1, 1); B wins and final priorities are (0, 0) |
 | 29a.o accept | same members with priorities (−1, 0), no update, spread below the rescale threshold, one increment                                                                                                                                                                                                                                                                                                                                                                          | the average floors to −1, centred priorities are (0, 1), B wins and final priorities are (1, 0)               |
 | 29a.p accept | an update adds a new member and removes another; power after additions and reweights but before removals is 17                                                                                                                                                                                                                                                                                                                                                              | new priority starts at −19 before rescaling and centering                                                     |
@@ -371,7 +373,7 @@ _29a.l checks only the byte encoding of the entries as given; whether that order
 | 29b.b reject | the app returns `blockHash(x)` alone as `app_hash`                                                                                                     | violates ENC-A-29b (and CONS-3.1-8)                                            |
 | 29b.c reject | `blockHash(x)` is paired with `valStateHash(x - 1)` or `valStateHash(x + 1)`                                                                           | violates ENC-A-29b (both at height x)                                          |
 | 29b.d accept | header x + 1 carries appHash(x) as its AppHash                                                                                                         | matches                                                                        |
-| 29b.e accept | x = o, a generation's start height: InitChain returns appHash(o), from the origin's EL hash and the genesis validator state of ENC-A-29a               | matches                                                                        |
+| 29b.e accept | x = o, a generation's start height: InitChain returns appHash(o), from the start's EL hash and the genesis validator state of ENC-A-29a                | matches                                                                        |
 | 29b.f reject | the tag word is omitted, or the tag is `ETNA_APP_HASH_V2`                                                                                              | violates ENC-A-29b (and ENC-A-1)                                               |
 | 29b.g accept | x = 6; blockHash(6) = `0x1111111111111111111111111111111111111111111111111111111111111111`; valStateHash(6) is 29a.l's value; the encoding is 96 bytes | appHash = `0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451` |
 
@@ -379,14 +381,13 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-30
 
-| Vector      | Setup                                                                                                                                                             | Expected                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| 30.a accept | preimage is `bytes32("ETNA_LAND_CUTS_V1")`, `uint256(generation)`, `uint256(p)`, `uint256(h)`, then `keccak256(abi.encodePacked(cut leaves))`: five 32-byte words | matches                            |
-| 30.b reject | the tag is `ETNA_LAND_CUTS_V2`                                                                                                                                    | violates ENC-A-30                  |
-| 30.c reject | generation, `p` or `h` is omitted or reordered                                                                                                                    | violates ENC-A-30                  |
-| 30.d reject | the leaf list is hashed with `abi.encode` rather than `abi.encodePacked`                                                                                          | violates ENC-A-30                  |
-| 30.e reject | generation, `p` or `h` is encoded in fewer than 32 bytes (for example packed as uint48)                                                                           | violates ENC-A-30 (`uint256(...)`) |
-| 30.f reject | the fifth word is the packed cut-leaf list itself, not its `keccak256`                                                                                            | violates ENC-A-30                  |
+| Vector      | Setup                                                                                                  | Expected          |
+| ----------- | ------------------------------------------------------------------------------------------------------ | ----------------- |
+| 30.a accept | the preimage is `abi.encodePacked(cutLeaf(p+1), .., cutLeaf(h-1))`, 32 bytes per leaf and nothing else | matches           |
+| 30.b reject | the preimage starts with a domain tag, for example `bytes32("ETNA_LAND_CUTS_V1")`                      | violates ENC-A-30 |
+| 30.c reject | generation, `p` or `h` is added to the preimage                                                        | violates ENC-A-30 |
+| 30.d reject | the leaf list is hashed with `abi.encode` rather than `abi.encodePacked`                               | violates ENC-A-30 |
+| 30.e reject | cutHash is the `keccak256` of a word that is itself the `keccak256` of the packed list                 | violates ENC-A-30 |
 
 ## ENC-A-31
 
@@ -401,12 +402,12 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-32
 
-| Vector      | Setup                                                              | Expected          |
-| ----------- | ------------------------------------------------------------------ | ----------------- |
-| 32.a accept | `h = p + 1`: the inner list is empty and hashed as `keccak256("")` | matches           |
-| 32.b reject | `h = p + 1` and the list holds one leaf                            | violates ENC-A-32 |
-| 32.c reject | `h = p + 1` and the empty list is hashed as `keccak256(0xc0)`      | violates ENC-A-32 |
-| 32.d reject | `h = p + 1` and the empty list is hashed as a zero `bytes32`       | violates ENC-A-32 |
+| Vector      | Setup                                                         | Expected          |
+| ----------- | ------------------------------------------------------------- | ----------------- |
+| 32.a accept | `h = p + 1`: the list is empty and hashed as `keccak256("")`  | matches           |
+| 32.b reject | `h = p + 1` and the list holds one leaf                       | violates ENC-A-32 |
+| 32.c reject | `h = p + 1` and the empty list is hashed as `keccak256(0xc0)` | violates ENC-A-32 |
+| 32.d reject | `h = p + 1` and the empty list is hashed as a zero `bytes32`  | violates ENC-A-32 |
 
 ## ENC-A-33
 
@@ -422,24 +423,25 @@ _Reproduce 29a.l with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 | Vector      | Setup                                                                          | Expected                       |
 | ----------- | ------------------------------------------------------------------------------ | ------------------------------ |
-| 34.a accept | `c > p`: `leaves[c-p-1]` equals `cutLeaf(c)` computed from c's slot 285 record | matches                        |
+| 34.a accept | `c > p`: `leaves[c-p-1]` equals `cutLeaf(c)` computed from c's slot 257 record | matches                        |
 | 34.b reject | `c > p` and the leaf equals `cutLeaf(c')` for another height `c'`              | violates ENC-A-34              |
-| 34.c reject | `c > p` and the leaf is computed from a record other than c's slot 285         | violates ENC-A-34              |
+| 34.c reject | `c > p` and the leaf is computed from a record other than c's slot 257         | violates ENC-A-34              |
 | 34.d accept | `c == p`: the overlap check does not apply                                     | the text conditions on `c > p` |
 | 34.e reject | `c > p` and the indexed leaf is not the required one                           | violates ENC-A-34              |
 
 ## ENC-A-35
 
-| Vector      | Setup                                                                                               | Expected                                |
-| ----------- | --------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 35.a accept | `keccak256(abi.encode(...))` with the 17 static ABI words of the definition, 544 bytes              | matches                                 |
-| 35.b reject | the preimage has 18 or 19 words, for example with a `parentValStateHash` or `lastValStateHash` word | violates ENC-A-35 (17 words, 544 bytes) |
-| 35.g reject | the preimage carries the staking contract's address after `inbox`, 18 words                         | violates ENC-A-35 (17 words, 544 bytes) |
-| 35.h reject | `configHash` precedes `parentCometHash`                                                             | violates ENC-A-35 (field order)         |
-| 35.c reject | `TAIKO_ETNA_LAND_V1` is replaced by a V2 tag                                                        | violates ENC-A-35 (and ENC-A-1)         |
-| 35.d reject | `blobHashes` are hashed with `abi.encode` instead of `abi.encodePacked`                             | violates ENC-A-35                       |
-| 35.e reject | `l2ChainId` precedes `l1ChainId`                                                                    | violates ENC-A-35 (field order)         |
-| 35.f reject | `lastStateRoot` precedes `lastCometHash`                                                            | violates ENC-A-35 (field order)         |
+| Vector      | Setup                                                                                                              | Expected                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| 35.a accept | `keccak256(abi.encode(...))` with the 15 static ABI words of the definition, 480 bytes                             | matches                                 |
+| 35.b reject | the preimage has 16 or 17 words, for example with a `parentValStateHash` or `lastValStateHash` word                | violates ENC-A-35 (15 words, 480 bytes) |
+| 35.g reject | the preimage carries the staking contract's address after `inbox`, 16 words                                        | violates ENC-A-35 (15 words, 480 bytes) |
+| 35.h reject | `configHash` precedes `parentCometHash`                                                                            | violates ENC-A-35 (field order)         |
+| 35.c reject | `TAIKO_ETNA_LAND_V1` is replaced by a V2 tag                                                                       | violates ENC-A-35 (and ENC-A-1)         |
+| 35.d reject | `blobHashes` are hashed with `abi.encode` instead of `abi.encodePacked`                                            | violates ENC-A-35                       |
+| 35.e reject | `inbox` precedes `l1ChainId`                                                                                       | violates ENC-A-35 (field order)         |
+| 35.f reject | `lastStateRoot` precedes `lastCometHash`                                                                           | violates ENC-A-35 (field order)         |
+| 35.i reject | the preimage also carries `l2ChainId` after `l1ChainId`, or `l1ReferenceBlockNumber` before `l1ReferenceBlockHash` | violates ENC-A-35 (15 words, 480 bytes) |
 
 ## ENC-A-36
 
@@ -475,7 +477,7 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 | Vector       | Setup                                                                               | Expected                                                               |
 | ------------ | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | 36b.a accept | the fallback key set of 36a.b signs H + 2                                           | two validators, K1 and K2, each with voting power 1; total power 2     |
-| 36b.b accept | o + 1 and o + 2 of a generation whose origin record holds the hash of 36a.a         | K1 alone signs, with voting power 1 (COMM-4.3-9)                       |
+| 36b.b accept | o + 1 and o + 2 of a generation whose generation record holds the hash of 36a.a     | K1 alone signs, with voting power 1 (COMM-4.3-9)                       |
 | 36b.c reject | a fallback key signs with the power of a bond registered to the same key            | violates ENC-A-36b and COMM-4.3-8b                                     |
 | 36b.d accept | K1's validator address                                                              | `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf`, its secp256k1eth address |
 | 36b.e reject | a fallback key's validator address is computed from its 33-byte compressed encoding | violates ENC-A-36b and CONS-3.1-3                                      |
@@ -605,12 +607,13 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-52
 
-| Vector      | Setup                                                                                                                 | Expected                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 52.a accept | `invalidateRecoveryNonce` called by the Inbox owner                                                                   | conforms                                                                                  |
-| 52.b reject | `invalidateRecoveryNonce` called by the staking contract's owner or the DAO, when that address is not the Inbox owner | violates ENC-A-52 (Inbox owner only)                                                      |
-| 52.c accept | the Inbox owner calls `invalidateRecoveryNonce(n)` while the nonce is n                                               | the Inbox emits `RecoveryNonceInvalidated(n, n + 1)`, both values `uint256` (RECOV-8.3-9) |
-| 52.d reject | the staking contract emits `RecoveryNonceInvalidated`                                                                 | violates ENC-A-52 (an Inbox event)                                                        |
+| Vector      | Setup                                                                                                                 | Expected                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 52.a accept | `invalidateRecoveryNonce` called by the Inbox owner                                                                   | conforms                                                                 |
+| 52.b reject | `invalidateRecoveryNonce` called by the staking contract's owner or the DAO, when that address is not the Inbox owner | violates ENC-A-52 (Inbox owner only)                                     |
+| 52.c accept | the Inbox owner calls `invalidateRecoveryNonce(n)` while the nonce is n                                               | the Inbox emits `RecoveryNonceInvalidated(n)`, a `uint256` (RECOV-8.3-9) |
+| 52.d reject | the staking contract emits `RecoveryNonceInvalidated`                                                                 | violates ENC-A-52 (an Inbox event)                                       |
+| 52.e reject | `RecoveryNonceInvalidated` also carries the new nonce n + 1                                                           | violates ENC-A-52 (the event has the one field `oldNonce`)               |
 
 ## ENC-A-53
 
@@ -630,30 +633,36 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 | 54.e reject | `forfeit`'s `validUntil` is compared with an L1 timestamp rather than the L2 `block.timestamp`                  | violates ENC-A-54 and FORF-4.4-6 |
 | 54.f accept | `setMinStake(value)` with one `uint256` argument, called on the L2 staking contract                             | conforms                         |
 | 54.g reject | `setMinStake` takes a second argument, such as a generation, or a value narrower than `uint256`                 | violates ENC-A-54                |
+| 54.h accept | `setKeyAllowed(ckAddr, allowed)` with an `address` and a `bool`, called on the L2 staking contract              | conforms                         |
+| 54.i reject | `setKeyAllowed` takes a bond id or a public key in place of `ckAddr`                                            | violates ENC-A-54                |
 
 ## ENC-A-55
 
-| Vector      | Setup                                                                                                 | Expected                                                                                                                                                            |
-| ----------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 55.a accept | the staking contract's owner forfeits an issued `bondId` once                                         | conforms                                                                                                                                                            |
-| 55.b reject | the Inbox owner, or any address other than the staking contract's owner, calls `forfeit`              | violates ENC-A-55 (owner only) and FORF-4.4-1                                                                                                                       |
-| 55.c reject | a second `forfeit` for the same lifetime `bondId`                                                     | violates ENC-A-55 (once per issued bondId)                                                                                                                          |
-| 55.d reject | any call that attempts to revoke or reset a forfeiture via a nonce                                    | violates ENC-A-55 (no forfeiture nonce or revocation)                                                                                                               |
-| 55.h accept | key K belongs to bond 0 in seat 0; query `bondForKey(ckAddr(K))`, `bondInSeat(0)` and `seatOfBond(0)` | each returns `(true, 0)` under the specified external-view ABI                                                                                                      |
-| 55.i accept | query an unused key, an empty seat or an unissued bond id through its corresponding lookup            | returns `(false, 0)`; the read does not issue a bond                                                                                                                |
-| 55.j accept | withdraw bond 0, then query its key and `seatOfBond(0)`                                               | key lookup returns `(true, 0)`; seat lookup returns `(false, 0)`                                                                                                    |
-| 55.k accept | `bondInSeat(n_max)` or a higher seat number is queried                                                | returns `(false, 0)` (ENC-A-55, STAKE-4.1-14d)                                                                                                                      |
-| 55.l reject | `bondInSeat(n_max)` reverts, or returns a bond                                                        | violates ENC-A-55 and STAKE-4.1-14d                                                                                                                                 |
-| 55.m accept | a top-up emits `TopUpDeposited(bondId, amount)` with two `uint256` values                             | conforms                                                                                                                                                            |
-| 55.n accept | `snapshot()` is called                                                                                | returns `(uint256 height, uint256 totalStake, SeatMember[] members)`                                                                                                |
-| 55.o accept | the word at T has a bit at or above bit 48 set                                                        | `snapshot()` returns that whole word as `height`, unmasked (STOR-B-21)                                                                                              |
-| 55.p reject | `snapshot()` returns `height` as a `uint48`, or masks the word at T                                   | violates ENC-A-55 ("height is the whole word at T")                                                                                                                 |
-| 55.q accept | the staking contract's owner calls `setMinStake(2^256 − 1)`                                           | one `MinStakeUpdated` log with the single topic `0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef` and one data word `0xff…ff` (32 bytes of 0xff) |
-| 55.r accept | staking initialization with initial minStake m                                                        | the same event with m as its data word                                                                                                                              |
-| 55.s reject | `value` is indexed in `MinStakeUpdated`, so the log has a second topic and no data                    | violates ENC-A-55                                                                                                                                                   |
-| 55.t accept | `setMinStake` releases seats 3 and 9                                                                  | after the `MinStakeUpdated` log, a `SeatReleased` log for seat 3 and then one for seat 9, each with the bond id as a `uint256` and the seat as a `uint8`            |
-| 55.u reject | an address other than the staking contract's owner calls `setMinStake`                                | violates ENC-A-55 (owner only); the call reverts (STAKE-4.1-40a)                                                                                                    |
-| 55.v reject | the owner calls `setMinStake` with a value below vp_unit                                              | the call reverts (ENC-A-55, STAKE-4.1-40a)                                                                                                                          |
+| Vector      | Setup                                                                                             | Expected                                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 55.a accept | the staking contract's owner forfeits an issued `bondId` once                                     | conforms                                                                                                                                                            |
+| 55.b reject | the Inbox owner, or any address other than the staking contract's owner, calls `forfeit`          | violates ENC-A-55 (owner only) and FORF-4.4-1                                                                                                                       |
+| 55.c reject | a second `forfeit` for the same lifetime `bondId`                                                 | violates ENC-A-55 (once per issued bondId)                                                                                                                          |
+| 55.d reject | any call that attempts to revoke or reset a forfeiture via a nonce                                | violates ENC-A-55 (no forfeiture nonce or revocation)                                                                                                               |
+| 55.h accept | key K belongs to bond 0 in seat 0; query `bondForKey(ckAddr(K))`, `bondInSeat(0)` and `bondAt(0)` | the first two return `(true, 0)` and `bondAt(0)` gives `(holdsSeat, seat) == (true, 0)` under the specified external-view ABI                                       |
+| 55.i accept | query an unused key, an empty seat or an unissued bond id through its corresponding lookup        | returns `(false, 0)`; the read does not issue a bond                                                                                                                |
+| 55.j accept | withdraw bond 0, then query its key and `bondAt(0)`                                               | key lookup returns `(true, 0)`; `bondAt(0)` gives `(holdsSeat, seat) == (false, 0)`                                                                                 |
+| 55.k accept | `bondInSeat(n_max)` or a higher seat number is queried                                            | returns `(false, 0)` (ENC-A-55, STAKE-4.1-14d)                                                                                                                      |
+| 55.l reject | `bondInSeat(n_max)` reverts, or returns a bond                                                    | violates ENC-A-55 and STAKE-4.1-14d                                                                                                                                 |
+| 55.m accept | a top-up emits `TopUpDeposited(bondId, amount)` with two `uint256` values                         | conforms                                                                                                                                                            |
+| 55.n accept | `snapshot()` is called                                                                            | returns `(uint256 height, uint256 totalStake, SeatMember[] members)`                                                                                                |
+| 55.o accept | the word at T has a bit at or above bit 48 set                                                    | `snapshot()` returns that whole word as `height`, unmasked (STOR-B-21)                                                                                              |
+| 55.p reject | `snapshot()` returns `height` as a `uint48`, or masks the word at T                               | violates ENC-A-55 ("height is the whole word at T")                                                                                                                 |
+| 55.q accept | the staking contract's owner calls `setMinStake(2^256 − 1)`                                       | one `MinStakeUpdated` log with the single topic `0x47ab46f2c8d4258304a2f5551c1cbdb6981be49631365d1ba7191288a73f39ef` and one data word `0xff…ff` (32 bytes of 0xff) |
+| 55.r accept | staking initialization with initial minStake m                                                    | the same event with m as its data word                                                                                                                              |
+| 55.s reject | `value` is indexed in `MinStakeUpdated`, so the log has a second topic and no data                | violates ENC-A-55                                                                                                                                                   |
+| 55.t accept | `setMinStake` releases seats 3 and 9                                                              | after the `MinStakeUpdated` log, a `SeatReleased` log for seat 3 and then one for seat 9, each with the bond id as a `uint256` and the seat as a `uint8`            |
+| 55.u reject | an address other than the staking contract's owner calls `setMinStake`                            | violates ENC-A-55 (owner only); the call reverts (STAKE-4.1-40a)                                                                                                    |
+| 55.v reject | the owner calls `setMinStake` with a value below vp_unit                                          | the call reverts (ENC-A-55, STAKE-4.1-40a)                                                                                                                          |
+| 55.w reject | an address other than `registrar` calls `setKeyAllowed`                                           | the call reverts (ENC-A-55, STAKE-4.1-40b)                                                                                                                          |
+| 55.x accept | `registrar` calls `setKeyAllowed(A, true)`                                                        | one log with topic0 `0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671`, topic1 `A` left-padded to 32 bytes and the one data word 1                |
+| 55.y accept | `keyAllowed(A)` for an `A` whose flag was never set                                               | returns `false`                                                                                                                                                     |
+| 55.z reject | `registrar` is nonzero; `register` for a key that is not allowed, while a seat is empty           | the call reverts (ENC-A-55, STAKE-4.1-14a)                                                                                                                          |
 
 ## Not covered
 

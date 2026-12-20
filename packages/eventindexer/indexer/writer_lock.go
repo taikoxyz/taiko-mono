@@ -18,6 +18,8 @@ import (
 
 var errWriterLockLost = errors.New("balance writer lock lost")
 
+const writerLockRetryInterval = 5 * time.Second
+
 // writerLockKey includes the database because MySQL named locks are server-wide.
 // The 120-bit database digest leaves room for the largest uint64 chain ID within
 // MySQL's 64-byte lock-name limit.
@@ -103,6 +105,36 @@ func (i *Indexer) acquireWriterLock(ctx context.Context) (err error) {
 	i.nftCursorRepo = cursor
 
 	return nil
+}
+
+// reacquireWriterLock replaces a lost writer session and reloads the cursor in
+// sync mode. It retries until ctx ends because MySQL keeps a vanished client's
+// session, and its named lock, until the server notices the disconnect.
+func (i *Indexer) reacquireWriterLock(ctx context.Context) error {
+	i.releaseWriterLock()
+
+	for {
+		err := i.acquireWriterLock(ctx)
+		if err == nil {
+			break
+		}
+
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		slog.Warn("waiting for balance writer lock", "error", err, "retryIn", writerLockRetryInterval)
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(writerLockRetryInterval):
+		}
+	}
+
+	i.syncMode = Sync
+
+	return i.loadCursor(ctx)
 }
 
 func (i *Indexer) checkWriterLock(ctx context.Context) error {

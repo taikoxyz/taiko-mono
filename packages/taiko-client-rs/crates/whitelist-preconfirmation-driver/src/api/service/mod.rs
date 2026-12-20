@@ -28,7 +28,7 @@ use crate::{
             EndOfSequencingNotification, ExecutableData,
         },
     },
-    cache::SharedPreconfState,
+    cache::{SECONDS_PER_SLOT, SharedPreconfState, unix_seconds},
     codec::{WhitelistExecutionPayloadEnvelope, block_signing_hash, encode_envelope_ssz},
     error::{Result, WhitelistPreconfirmationDriverError},
     importer::validate_execution_payload_for_preconf,
@@ -51,9 +51,6 @@ const EOS_NOTIFICATION_CHANNEL_CAPACITY: usize = 128;
 /// driver lacks lookahead-aware logic and must rely on a coarser time-based
 /// heuristic. See PR #21648 for the Go counterpart.
 const HAND_OVER_WINDOW_SLOTS: u64 = 8;
-
-/// L1 slot duration in seconds (Ethereum mainnet).
-const SECONDS_PER_SLOT: u64 = 12;
 
 /// Duration during which a recently received `build_preconf_block` request
 /// blocks pod shutdown. Computed as `1.5 × HAND_OVER_WINDOW_SLOTS ×

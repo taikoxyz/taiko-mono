@@ -278,7 +278,8 @@ func (i *Shasta) InsertBlocksWithManifest(
 	return new(big.Int).SetUint64(latestSeenProposal.LastBlockID), nil
 }
 
-// InsertPreconfBlocksFromEnvelopes inserts preconfirmation blocks from the given envelopes.
+// InsertPreconfBlocksFromEnvelopes inserts preconfirmation blocks from the given envelopes, in order.
+// When an insertion fails, it returns the headers of the blocks inserted before it with the error.
 func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 	ctx context.Context,
 	envelopes []*preconf.Envelope,
@@ -297,7 +298,9 @@ func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 	for j, envelope := range envelopes {
 		header, err := i.insertPreconfBlockFromEnvelope(ctx, envelope)
 		if err != nil {
-			return nil, fmt.Errorf("failed to insert preconfirmation block %d: %w", envelope.Payload.BlockNumber, err)
+			return headers[:j], fmt.Errorf(
+				"failed to insert preconfirmation block %d: %w", envelope.Payload.BlockNumber, err,
+			)
 		}
 		log.Info(
 			"⏰ New preconfirmation L2 block inserted",

@@ -16,7 +16,7 @@ This script extracts `BridgedTokenDeployed` events from Taiko's bridge vault con
 
 ### Prerequisites
 
-- Node.js v22.23.4 (see the repository root `.nvmrc`)
+- Node.js v26.15.1 (see the repository root `.nvmrc`)
 - Install dependencies:
 
 ```bash
