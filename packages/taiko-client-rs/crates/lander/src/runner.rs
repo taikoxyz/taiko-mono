@@ -253,12 +253,8 @@ impl Runner {
         snapshot: &LandingSnapshot,
         mut job: Job,
     ) -> Result<std::result::Result<Job, StepOutcome>> {
-        let batch = &job.request.batch;
-        let last = crate::types::protocol_u48(batch.input.lastHeight)?;
-        let landed_here = snapshot.generation == batch.snapshot.generation &&
-            snapshot.checkpoint_height == last &&
-            snapshot.checkpoint_hash == batch.input.lastBlockHash &&
-            snapshot.checkpoint_comet_hash == batch.input.lastCometHash;
+        let last = crate::types::protocol_u48(job.request.batch.input.lastHeight)?;
+        let landed_here = ends_at(snapshot, &job.request.batch)?;
         // The first still-canonical of the recorded block and the snapshot's block counts, so a
         // new branch landing the same end counts from its own block.
         let previous = job.landed_at.take();
@@ -424,23 +420,18 @@ impl Runner {
                 };
                 job.proof = Some(proof.clone());
                 // Proving takes time: recheck the checkpoint and reference before paying.
-                if !self.current(&self.l1.snapshot().await?, &job.request.batch).await? {
-                    return Ok(StepOutcome::Rebuild);
+                if let Some(outcome) = self.recheck(job).await? {
+                    return Ok(outcome);
                 }
                 proof
             }
         };
-        let batch = &job.request.batch;
-        let receipt = match self.sender.land(batch, &proof).await {
+        let receipt = match self.sender.land(&job.request.batch, &proof).await {
             Ok(receipt) => receipt,
             // The checkpoint can advance between the recheck and gas estimation; only a
             // rejection of a still-current batch stops the lander.
             Err(error @ LanderError::Reverted(_)) => {
-                return if self.current(&self.l1.snapshot().await?, batch).await? {
-                    Err(error)
-                } else {
-                    Ok(StepOutcome::Rebuild)
-                };
+                return self.recheck(job).await?.ok_or(error);
             }
             Err(error) => return Err(error),
         };
@@ -448,8 +439,8 @@ impl Runner {
             // Estimation passed, so the state changed before inclusion; a deterministic failure
             // would stop at estimation next time.
             tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-                "lander landing reverted after estimation; rebuilding");
-            return Ok(StepOutcome::Rebuild);
+                "lander landing reverted after estimation");
+            return Ok(self.recheck(job).await?.unwrap_or(StepOutcome::Rebuild));
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
             "lander landing mined");
@@ -457,7 +448,22 @@ impl Runner {
             job.landed_at = Some((receipt.block_number, receipt.block_hash));
             return Ok(StepOutcome::Waiting);
         }
-        Ok(self.settle(crate::types::protocol_u48(batch.input.lastHeight)?))
+        Ok(self.settle(crate::types::protocol_u48(job.request.batch.input.lastHeight)?))
+    }
+
+    /// Recheck the job on the latest snapshot: `None` while it still lands there. A batch whose
+    /// end became the checkpoint landed, whoever sent it, and waits for [`Self::resume`] to
+    /// confirm it; any other is rebuilt.
+    async fn recheck(&self, job: &mut Job) -> Result<Option<StepOutcome>> {
+        let snapshot = self.l1.snapshot().await?;
+        if self.current(&snapshot, &job.request.batch).await? {
+            return Ok(None);
+        }
+        if ends_at(&snapshot, &job.request.batch)? {
+            job.landed_at = Some((snapshot.l1_block_number, snapshot.l1_block_hash));
+            return Ok(Some(StepOutcome::Waiting));
+        }
+        Ok(Some(StepOutcome::Rebuild))
     }
 
     /// Whether the batch still lands on `snapshot`: the checkpoint is on its range and its
@@ -495,6 +501,14 @@ impl Runner {
     fn clear_wait(&mut self) {
         self.waiting = None;
     }
+}
+
+/// Whether the snapshot's checkpoint is the batch's end, in the batch's generation.
+fn ends_at(snapshot: &LandingSnapshot, batch: &PreparedBatch) -> Result<bool> {
+    Ok(snapshot.generation == batch.snapshot.generation &&
+        snapshot.checkpoint_height == crate::types::protocol_u48(batch.input.lastHeight)? &&
+        snapshot.checkpoint_hash == batch.input.lastBlockHash &&
+        snapshot.checkpoint_comet_hash == batch.input.lastCometHash)
 }
 
 /// Whether checkpoint c (`current`) still lies on the batch's range from p (`prepared`):
