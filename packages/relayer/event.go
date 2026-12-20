@@ -159,11 +159,6 @@ type EventRepository interface {
 		syncedChainId uint64,
 		blockNumber uint64,
 	) (*Event, error)
-	LatestCheckpointSyncedEvent(
-		ctx context.Context,
-		chainId uint64,
-		syncedChainId uint64,
-	) (uint64, error)
 	DeleteOrphanedEvents(
 		ctx context.Context,
 		event string,

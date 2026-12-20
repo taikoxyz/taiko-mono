@@ -58,6 +58,13 @@ Environment variables are crucial for the configuration of the Relayer’s proce
    claims on Ethereum, and the only one where `DEST_PRIVATE_RPC_URLS` applies — start from
    `.l2processor.example.env` instead.
 
+   From the [Etna fork](../protocol/docs/etna/ANCHORLESS.md#4-bridge-verification), the L1-to-L2
+   processor uses the latest L2 header's anchor instead of waiting for a new checkpoint. An anchor
+   is a finalized L1 block that can be as old as the EtnaInbox's `maxAnchorAge`, which exceeds
+   1,152 seconds on Ethereum. The processor's `SRC_RPC_URL` must serve `eth_getProof` by canonical
+   block hash for L1 blocks that old. Verify this history before upgrading.
+   The destination RPC must preserve revert data so the processor can retry expired proofs.
+
 2. **Run the Processor**:
    Before running the processor, specify which environment file it should use by setting the `RELAYER_ENV_FILE` environment variable:
    ```sh
@@ -116,6 +123,7 @@ To fix an existing queue, either is enough:
   rabbitmqctl set_policy dlrk "^<queue>$" \
     '{"dead-letter-routing-key":"<queue>-process"}' --apply-to queues --priority 1
   ```
+
 - Drain the queue and delete it, so the next start declares it afresh. This loses anything still
   queued, so drain first.
 
@@ -234,7 +242,7 @@ rotation does a transaction go out through `DEST_RPC_URL`.
 One claim can be refused by every endpoint without any of them being unhealthy — each is charged
 once for it, so none trips, and the claim would otherwise loop until `TX_SEND_TIMEOUT` while the
 relays go on serving everything else. After three consecutive sends that every endpoint in rotation
-*answered* with a refusal, that claim is broadcast publicly and
+_answered_ with a refusal, that claim is broadcast publicly and
 `private_rpc_all_refused_ops_total` counts it.
 
 That probation is served once per claim, not once per exposure. Once a claim has been broadcast it
