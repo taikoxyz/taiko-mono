@@ -129,6 +129,8 @@ async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
     store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
     let payload = envelope_with_parent(hash, payload_parent, true);
     store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, Some(9)).await;
+    let later = envelope_with_parent(hash, B256::from([0xb7u8; 32]), false);
+    store_admitted_envelope(&mut cache, &state, later, IngressSource::Response, None).await;
 
     assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, payload_parent);
     let recent = state.get_recent(&hash).await.unwrap();

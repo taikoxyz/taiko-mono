@@ -200,11 +200,20 @@ impl SharedPreconfState {
     }
 }
 
+/// Cached envelope and its replacement policy.
+#[derive(Debug)]
+struct CachedEnvelope {
+    /// Block data for import or serving.
+    envelope: Arc<WhitelistExecutionPayloadEnvelope>,
+    /// Only a pending response can be replaced by another response.
+    is_response: bool,
+}
+
 /// Bounded in-memory envelope cache keyed by block hash with LRU-style eviction.
 #[derive(Debug)]
 pub(crate) struct EnvelopeCache {
     /// Fast lookup table keyed by payload block hash.
-    entries: LinkedHashMap<B256, Arc<WhitelistExecutionPayloadEnvelope>>,
+    entries: LinkedHashMap<B256, CachedEnvelope>,
     /// Maximum number of envelopes to retain.
     capacity: usize,
 }
@@ -220,16 +229,20 @@ impl EnvelopeCache {
     pub fn insert(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
         self.entries.remove(&hash);
-        self.entries.insert(hash, envelope);
+        self.entries.insert(hash, CachedEnvelope { envelope, is_response: false });
         self.evict_oldest();
     }
 
-    /// Insert an envelope unless its block hash is already cached.
-    pub fn insert_if_absent(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
+    /// Cache a response or correct an earlier response without refreshing its recency.
+    pub fn insert_response(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
-        if !self.entries.contains_key(&hash) {
-            self.entries.insert(hash, envelope);
-            self.evict_oldest();
+        match self.entries.get_mut(&hash) {
+            Some(entry) if entry.is_response => entry.envelope = envelope,
+            Some(_) => {}
+            None => {
+                self.entries.insert(hash, CachedEnvelope { envelope, is_response: true });
+                self.evict_oldest();
+            }
         }
     }
 
@@ -242,7 +255,7 @@ impl EnvelopeCache {
 
     /// Remove a cached envelope by block hash.
     pub fn remove(&mut self, hash: &B256) -> Option<Arc<WhitelistExecutionPayloadEnvelope>> {
-        self.entries.remove(hash)
+        self.entries.remove(hash).map(|entry| entry.envelope)
     }
 
     /// Returns all cached envelope hashes sorted by block number and hash.
@@ -250,7 +263,7 @@ impl EnvelopeCache {
         let mut hashes = self
             .entries
             .iter()
-            .map(|(hash, envelope)| (*hash, envelope.execution_payload.block_number))
+            .map(|(hash, entry)| (*hash, entry.envelope.execution_payload.block_number))
             .collect::<Vec<_>>();
         hashes.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         hashes.into_iter().map(|(hash, _)| hash).collect()
@@ -258,7 +271,7 @@ impl EnvelopeCache {
 
     /// Get a cached envelope by block hash.
     pub fn get(&self, hash: &B256) -> Option<&Arc<WhitelistExecutionPayloadEnvelope>> {
-        self.entries.get(hash)
+        self.entries.get(hash).map(|entry| &entry.envelope)
     }
 
     /// Returns true when the cache is empty.

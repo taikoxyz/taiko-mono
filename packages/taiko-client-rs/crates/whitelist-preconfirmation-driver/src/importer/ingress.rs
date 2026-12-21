@@ -48,8 +48,7 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
     confirmed_tip.is_some_and(|tip| block_number <= tip)
 }
 
-/// Store an admitted envelope. A response is signed only over its block hash, so it only fills an
-/// empty pending-cache slot.
+/// A response is signed only over its block hash, so it cannot replace a payload or mark EOS.
 pub(super) async fn store_admitted_envelope(
     cache: &mut EnvelopeCache,
     state: &SharedPreconfState,
@@ -67,7 +66,7 @@ pub(super) async fn store_admitted_envelope(
                 state.record_end_of_sequencing(epoch, hash).await;
             }
         }
-        IngressSource::Response => cache.insert_if_absent(envelope),
+        IngressSource::Response => cache.insert_response(envelope),
     }
 }
 
