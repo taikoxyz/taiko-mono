@@ -111,7 +111,7 @@ impl AbciSubCommand {
             chain_id,
             addr = %flags.addr,
             data_dir = %flags.data_dir.display(),
-            head = ?app.status().map(|s| s.head),
+            head = ?app.state().map(|s| s.last_height),
             "serving the ABCI app"
         );
         serve(app, &flags.addr).await?;
