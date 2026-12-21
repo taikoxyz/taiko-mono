@@ -48,25 +48,22 @@ test *ARGS:
 test-full *ARGS:
   ./tests/entrypoint.sh --full "$@"
 
-# Fast tests: unit tests, CLI startup/shutdown/cleanup process tests and abci's Etna conformance vectors
-# (crates/abci/tests/etna_conformance.rs), with no docker. Only those targets are built, so
-# the other Docker-only binaries stay out of this lane; ignored Docker siblings are skipped. Without
-# extra args, lander's lib tests run in one `cargo test` process instead of one process per
-# test: each process would otherwise rebuild the KZG trusted setup, which dominates their
-# time. nextest skips doctests, so abci's (e.g. its `compile_fail` checks) run in a last
-# `cargo test --doc` pass. Extra args are forwarded to nextest, which then runs lander's lib
-# tests too.
+# Keep the workspace features identical across passes so Cargo builds RocksDB once.
+# Only build Docker-free targets. nextest skips doctests, including abci's compile_fail checks.
 unit *ARGS:
   #!/usr/bin/env bash
   set -euo pipefail
   targets=(--workspace --all-features --lib --bins --test native_cli --test etna_conformance --test abci_shutdown --test one_shot_shutdown --test lander_cli --test cleanup --test devnet_unzen_override)
   if [[ $# -eq 0 ]]; then
     cargo nextest run "${targets[@]}" -E '!(package(lander) & kind(lib))'
-    cargo test -p lander --all-features --lib
+    # Run the already-built lander suite in one process to share the KZG trusted setup.
+    lander=$(cargo nextest list "${targets[@]}" --list-type binaries-only --message-format json |
+      python3 -c 'import json, sys; print(json.load(sys.stdin)["rust-binaries"]["lander"]["binary-path"])')
+    (cd crates/lander && "$lander")
   else
     cargo nextest run "${targets[@]}" "$@"
   fi
-  cargo test -p abci --doc
+  cargo test --workspace --all-features --doc
 
 # Complete merge gate.
 verify:

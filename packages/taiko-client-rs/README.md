@@ -174,6 +174,7 @@ Etna start S = 0 and an authenticated nonzero start after
 
 - Rust toolchain (1.99 or later)
 - [Just](https://github.com/casey/just) and [cargo-nextest](https://nexte.st) 0.9.145 or later
+- Python 3 (for `just unit`)
 - Docker (for the integration tests)
 
 ## Build the source
@@ -961,9 +962,9 @@ signing-set decision; the fixture README records their provenance. Staking contr
 belong to the contract harness.
 
 - `just unit` runs all unit tests, the Docker-free CLI startup/shutdown and entrypoint cleanup
-  process tests and abci's Etna conformance vectors, then the abci doctests. No docker needed. It
-  builds only those targets, and without extra arguments runs lander's library tests in one
-  `cargo test` process, which loads the KZG trusted setup once instead of once per test.
+  process tests and abci's Etna conformance vectors, then the workspace doctests. No Docker needed.
+  By default, it runs lander's library test binary in one process to load the KZG trusted setup
+  once. With extra arguments, nextest also runs lander's library tests and applies the filters.
 - `just test` runs the serial Docker integration scenarios in `crates/abci/tests`,
   `crates/lander/tests`, `crates/test-harness/tests` and `bin/client/tests`. ABCI scenarios cover single validator,
   anchor finality, restart and lost-state replay, back-pressure, generation
