@@ -224,6 +224,15 @@ impl EnvelopeCache {
         self.evict_oldest();
     }
 
+    /// Insert an envelope unless its block hash is already cached.
+    pub fn insert_if_absent(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
+        let hash = envelope.execution_payload.block_hash;
+        if !self.entries.contains_key(&hash) {
+            self.entries.insert(hash, envelope);
+            self.evict_oldest();
+        }
+    }
+
     /// Evict oldest entries until capacity is satisfied.
     fn evict_oldest(&mut self) {
         while self.entries.len() > self.capacity {

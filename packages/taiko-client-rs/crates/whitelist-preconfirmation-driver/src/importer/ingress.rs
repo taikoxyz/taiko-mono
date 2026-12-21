@@ -48,21 +48,26 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
     confirmed_tip.is_some_and(|tip| block_number <= tip)
 }
 
-/// Store an admitted envelope in the pending and recent caches, and record it as the
-/// end-of-sequencing block of `eos_epoch` when one is given.
+/// Store an admitted envelope. A response is signed only over its block hash, so it only fills an
+/// empty pending-cache slot.
 pub(super) async fn store_admitted_envelope(
     cache: &mut EnvelopeCache,
     state: &SharedPreconfState,
     envelope: Arc<WhitelistExecutionPayloadEnvelope>,
-    _source: IngressSource,
+    source: IngressSource,
     eos_epoch: Option<u64>,
 ) {
-    cache.insert(envelope.clone());
-    state.insert_recent(envelope.clone()).await;
-    if let Some(epoch) = eos_epoch {
-        let hash = envelope.execution_payload.block_hash;
-        debug!(epoch, %hash, "recording end-of-sequencing envelope for epoch");
-        state.record_end_of_sequencing(epoch, hash).await;
+    match source {
+        IngressSource::Payload => {
+            cache.insert(envelope.clone());
+            state.insert_recent(envelope.clone()).await;
+            if let Some(epoch) = eos_epoch {
+                let hash = envelope.execution_payload.block_hash;
+                debug!(epoch, %hash, "recording end-of-sequencing envelope for epoch");
+                state.record_end_of_sequencing(epoch, hash).await;
+            }
+        }
+        IngressSource::Response => cache.insert_if_absent(envelope),
     }
 }
 
