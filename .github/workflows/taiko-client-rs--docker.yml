@@ -89,7 +89,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-5335e52
+            type=raw,value=sha-5335e52-warm
           labels: |
             org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
 
@@ -163,7 +163,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-5335e52
+            type=raw,value=sha-5335e52-warm
           labels: |
             org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
 
