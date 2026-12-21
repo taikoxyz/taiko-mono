@@ -1,8 +1,8 @@
 # Pass recipe arguments through as real positional args ($@) instead of a
 # space-joined string, so forwarded values keep their quoting (e.g.
-# `-E 'test(a) | test(b)'` reaches nextest as two intact args). Note that nextest
-# ORs an extra `-E` with a recipe's own `-E` filterset, while a bare test-name
-# filter (`just test restart`) is ANDed with it.
+# `-E 'test(a) | test(b)'` reaches nextest as two intact args). Nextest combines
+# multiple `-E` filters with OR. A bare test name (`just test restart`) must
+# also match the recipe's `-E` filter.
 set positional-arguments := true
 
 fmt_toolchain := "nightly-2025-09-27"
