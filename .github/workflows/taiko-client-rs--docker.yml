@@ -34,6 +34,8 @@ jobs:
             platform: linux/arm64
 
     runs-on: ${{ matrix.runner }}
+    env:
+      ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
 
     steps:
       - name: Prepare Environment
@@ -71,6 +73,18 @@ jobs:
           version: v0.29.1
           cache-binary: false
 
+      - name: Verify alethia-reth image matches Cargo.toml
+        shell: bash
+        run: |
+          rev=$(python3 -c '
+          import sys, tomllib
+          print(tomllib.load(sys.stdin.buffer)["workspace"]["dependencies"]["alethia-reth-chainspec"]["rev"])
+          ' < packages/taiko-client-rs/Cargo.toml)
+          docker buildx imagetools inspect "$ALETHIA_RETH_IMAGE" --format '{{json .Image}}' |
+            jq -e --arg platform "${{ matrix.platform }}" --arg rev "$rev" '
+              .[$platform].config.Labels["org.opencontainers.image.revision"] |
+              . == $rev or error("alethia-reth for \($platform) has revision \(.), expected \($rev)")'
+
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -89,6 +103,9 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
+          build-args: ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+          cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
+          cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true
           tags: ${{ env.REGISTRY_IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
