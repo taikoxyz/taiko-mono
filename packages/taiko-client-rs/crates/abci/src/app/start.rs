@@ -53,9 +53,8 @@ pub enum Start {
         /// The newest landed checkpoint, at least [`SNAPSHOT_TRUST_DEPTH`] above s.
         trust: TrustRoot,
     },
-    /// The store is empty and the EL head is the generation's start, or a recovery start c
-    /// under the superseded generation's blocks: CometBFT starts from genesis and `InitChain`
-    /// verifies it.
+    /// The store is empty and the EL head is the generation's start, or a superseded chain's
+    /// block above it: CometBFT starts from genesis and `InitChain` verifies it.
     Genesis(GenesisDoc),
 }
 
@@ -258,7 +257,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Err(refuse(format!(
                 "the app store holds generation {}, which generation {current} superseded on own \
                  finalized L1: move the app data directory and CometBFT's data directory aside, \
-                 restore or roll the EL back to the recovery start, then start again",
+                 then start again",
                 state.generation
             )));
         }
@@ -282,8 +281,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// An empty store's start, from the EL head: the generation's start (for a recovery, also
-    /// with the superseded generation's blocks above it), or a landed checkpoint above it.
+    /// An empty store's start, from the EL head: the generation's start (also under a superseded
+    /// chain's blocks), or a landed checkpoint above it.
     async fn fresh_start(&self, frontier: &AnchorState) -> Result<Start, Blocked> {
         let generation = frontier.inbox.recovery_generation;
         let start_slot = inbox::generation_slots(generation)[0];
@@ -304,11 +303,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "generation {generation}'s start moved from {start} while it was read"
             )));
         }
-        // A node that ran the superseded generation keeps c under that generation's blocks:
-        // InitChain builds on c and the first commit replaces them.
-        let superseded = decode_extra_data_prefix(&head.extra_data)
-            .is_ok_and(|prefix| prefix.generation < generation);
-        if head.number > start && !superseded {
+        // Above the start, a head of an older generation, or without Etna `extraData` (an Unzen
+        // preconf block the switch dropped), is on a superseded chain: InitChain builds on the
+        // start and the first commit replaces it.
+        let current = decode_extra_data_prefix(&head.extra_data)
+            .is_ok_and(|prefix| prefix.generation >= generation);
+        if head.number > start && current {
             return self.state_sync_start(genesis, start, frontier, head).await;
         }
         let block = if head.number == start {

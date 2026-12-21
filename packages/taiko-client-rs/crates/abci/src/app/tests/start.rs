@@ -71,6 +71,26 @@ async fn a_fresh_node_at_the_etna_start_starts_from_genesis() {
     assert_eq!(decided(&app).await, Start::Resume(doc.clone()));
 }
 
+/// Unzen preconf blocks the switch dropped stay on the EL above the Etna start: the node starts
+/// from genesis below them.
+#[tokio::test]
+async fn a_fresh_node_with_dropped_unzen_blocks_starts_from_genesis() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = at_genesis(&fx, dir.path());
+    let start = decided(&app).await;
+    let dropped = alloy_consensus::Header {
+        number: 1,
+        parent_hash: fx.el_chain.last().unwrap().hash_slow(),
+        // The Unzen layout: the base-fee share and the uint48 proposal ID.
+        extra_data: vec![75, 0, 0, 0, 0, 0, 9].into(),
+        ..Default::default()
+    };
+    app.engine().state().chain.insert(1, dropped);
+    assert_eq!(decided(&app).await, start);
+    init_chain(&mut app, init_chain_request(start.genesis())).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_fresh_node_away_from_the_etna_start_is_refused() {
     let fx = short_limit();

@@ -457,13 +457,14 @@ safety halt or `fatal-evidence.txt`. Nothing is deleted or moved.
   of the generation (its published `comet/genesis.json`). Otherwise the start builds the document
   from own L1 and the EL's blocks c − 1 and c, and refuses an EL that lacks them. An EL installed
   more than 255 blocks above c and past U holds neither, so its state-sync start needs the copy.
-  An EL whose head is above c on the superseded generation's chain (its head's `extraData` names
-  an older generation) starts from genesis at c, and `InitChain` makes c canonical again; any
-  other EL above c must be a landed checkpoint of the new generation.
+- **Superseded blocks above the start.** The EL may keep blocks that the start replaced: an older
+  generation's above c, or Unzen preconf blocks above S that no proposal included. A head whose
+  `extraData` names an older generation or is not Etna's starts from genesis, and the first commit
+  makes the start's chain canonical. Any other EL above the start must be at a landed checkpoint.
 - **Refused.** A store of a superseded generation names the recovery steps: move the app data
-  directory and CometBFT's data directory aside, restore or roll the EL back to c, and start
-  again. An EL below the start, at another block than the start, off the settled chain, without
-  the blocks above the floor or without its head's state is refused with the block it lacks.
+  directory and CometBFT's data directory aside, and start again. An EL below the start, at
+  another block than the start, off the settled chain, without the blocks above the floor or
+  without its head's state is refused with the block it lacks.
 
 The publication is the directory `<data-dir>/comet/`, replaced by rename and never changed in
 place: `genesis.json`, the stock genesis document exactly as `InitChain` and state sync verify it,
