@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/morkid/paginate"
 	"github.com/pkg/errors"
 	"gorm.io/datatypes"
@@ -165,19 +166,16 @@ func (r *EventRepository) FirstByEventAndMsgHash(
 	return e, nil
 }
 
-// FindAllByEventAndMsgHash returns every stored row of the given event for a message, oldest
-// first. A message can have more than one: the processor records its own claim before the
-// indexer sees the log, and a reader that wants the fully indexed row has to be able to see
-// past the first one.
+// FindAllByEventAndMsgHash returns matching rows in ID order, including multiple claims for one message.
 func (r *EventRepository) FindAllByEventAndMsgHash(
 	ctx context.Context,
 	event string,
-	msgHash string,
+	msgHashes ...string,
 ) ([]*relayer.Event, error) {
 	events := []*relayer.Event{}
 
 	if err := r.db.GormDB().WithContext(ctx).
-		Where("msg_hash = ?", msgHash).
+		Where("msg_hash IN ?", msgHashes).
 		Where("event = ?", event).
 		Order("id ASC").
 		Find(&events).Error; err != nil {
@@ -185,6 +183,12 @@ func (r *EventRepository) FindAllByEventAndMsgHash(
 	}
 
 	return events, nil
+}
+
+func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error {
+	return r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).
+		Where("id = ? AND event = ? AND msg_hash = ?", id, relayer.EventNameMessageProcessed, "0x").
+		Update("msg_hash", msgHash).Error
 }
 
 func (r *EventRepository) FindAllByAddress(
@@ -262,36 +266,45 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	return e, nil
 }
 
-func (r *EventRepository) LatestCheckpointSyncedEvent(
+func (r *EventRepository) DeleteOrphanedEvents(
 	ctx context.Context,
-	chainId uint64,
-	syncedChainId uint64,
-) (uint64, error) {
-	blockID := 0
-
-	if err := r.db.GormDB().WithContext(ctx).Table("events").
-		Where("name = ?", relayer.EventNameCheckpointSaved).
-		Where("chain_id = ?", chainId).
-		Where("synced_chain_id = ?", syncedChainId).
-		Select("COALESCE(MAX(block_id), 0)").
-		Scan(&blockID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return 0, nil
-		}
-
-		return 0, errors.Wrap(err, "r.db.First")
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	canonicalHash common.Hash,
+) error {
+	if event != relayer.EventNameMessageSent && event != relayer.EventNameMessageProcessed {
+		return errors.Errorf("unexpected message event %q", event)
 	}
 
-	return uint64(blockID), nil
-}
+	// Read candidates first so an ordinary restart takes no write locks.
+	var rows []struct {
+		ID        int
+		BlockHash string
+	}
 
-// DeleteAllAfterBlockID is used when a reorg is detected
-func (r *EventRepository) DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error {
-	query := `
-DELETE FROM events
-WHERE block_id >= ? AND chain_id = ? AND dest_chain_id = ?`
+	db := r.db.GormDB().WithContext(ctx)
+	if err := db.Table("events").
+		Select("id, data->>'$.Raw.blockHash' AS block_hash").
+		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
+		Where("emitted_block_id = ?", emittedBlockID).
+		Scan(&rows).Error; err != nil {
+		return err
+	}
 
-	return r.db.GormDB().Table("events").Exec(query, blockID, srcChainID, destChainID).Error
+	var ids []int
+
+	for _, row := range rows {
+		var hash common.Hash
+		if hash.UnmarshalText([]byte(row.BlockHash)) == nil && hash != relayer.ZeroHash && hash != canonicalHash {
+			ids = append(ids, row.ID)
+		}
+	}
+
+	if len(ids) == 0 {
+		return nil
+	}
+
+	return db.Delete(&relayer.Event{}, ids).Error
 }
 
 // FindLatestBlockID get latest block id

@@ -19,7 +19,7 @@ The Shasta fork introduces refined terminology to better reflect the system's ar
 | Unzen                | `UNZEN_FORK_TIME`  | Osaka execution rules with the Cancun and Prague header fields; zk gas, recorded in `difficulty`; a larger per-source block limit                         |
 | Etna (not scheduled) | `ETNA_FORK_TIME`   | No anchor transaction; L1 anchor state root in `parentBeaconBlockRoot` and number in `extraData` (see [Etna](#etna-blocks-without-an-anchor-transaction)) |
 
-In the proposal-based Shasta/Unzen flow, each L2 block follows the fork active at its own timestamp, so one proposal can contain both Shasta and Unzen blocks. Only the per-source block limit picks its fork by the proposal's L1 timestamp. The Unzen Inbox accepts no proposal from shortly before `ETNA_FORK_TIME` ([the Etna switch](./etna/SWITCH.md)), so no proposal contains Etna blocks.
+In the proposal-based Shasta/Unzen flow, each L2 block follows the fork active at its own timestamp, so one proposal can contain both Shasta and Unzen blocks. Only the per-source block limit picks its fork by the proposal's L1 timestamp. The Unzen Inbox accepts no proposal at or after `ETNA_FORK_TIME` ([the Etna switch](./etna/SWITCH.md)), so no proposal contains Etna blocks.
 
 ## Metadata Architecture
 
@@ -341,16 +341,16 @@ Note: Fields like `stateRoot`, `transactionsRoot`, `receiptsRoot`, `logsBloom`, 
 
 #### Fork-Dependent Header Fields
 
-| Header Field                   | Before Unzen | Unzen                    | Etna                                                            |
-| ------------------------------ | ------------ | ------------------------ | --------------------------------------------------------------- |
-| `parentBeaconBlockRoot`        | Absent       | `0x0`                    | `metadata.anchorStateRoot`, never zero for non-genesis blocks   |
-| `blobGasUsed`, `excessBlobGas` | Absent       | `0`                      | `0`                                                             |
-| `requestsHash`                 | Absent       | `sha256("")`             | `sha256("")`                                                    |
-| `difficulty` (after execution) | `0`          | zk gas used by the block | zk gas used by the block (`0` for a block without transactions) |
+| Header Field                   | Before Unzen | Unzen                    | Etna                                                          |
+| ------------------------------ | ------------ | ------------------------ | ------------------------------------------------------------- |
+| `parentBeaconBlockRoot`        | Absent       | `0x0`                    | `metadata.anchorStateRoot`, never zero for non-genesis blocks |
+| `blobGasUsed`, `excessBlobGas` | Absent       | `0`                      | `0`                                                           |
+| `requestsHash`                 | Absent       | `sha256("")`             | `sha256("")`                                                  |
+| `difficulty` (after execution) | `0`          | zk gas used by the block | `0`                                                           |
 
 ### zk Gas
 
-From Unzen on, execution meters zk gas as specified in [the zk gas spec](./zk_gas_spec.md), and the header's `difficulty` records the zk gas used. A transaction that would exceed `BLOCK_ZK_GAS_LIMIT` is not included in the block. Before Etna, derivation aborts it and skips every later transaction of the list, and the anchor transaction is metered but never aborted. From Etna on, nothing is prepended to a block's transactions, so the first transaction is metered like any other; the proposer leaves a transaction that would exceed the limit out of the block it builds, and a block that lists one is invalid (the Etna PoS + ZK spec, [3.1](./etna/SPEC.md#31-consensus-engine) and [3.4](./etna/SPEC.md#34-block-validity)).
+In Unzen, execution meters zk gas as specified in [the zk gas spec](./zk_gas_spec.md), and the header's `difficulty` records the zk gas used. A transaction that would exceed `BLOCK_ZK_GAS_LIMIT` is not included in the block: derivation aborts it and skips every later transaction of the list, and the anchor transaction is metered but never aborted. Etna does not meter zk gas: the EL executes every listed transaction under the EVM gas limit, and `difficulty` is zero in every Etna block (the Etna PoS + ZK spec, [3.1](./etna/SPEC.md#31-consensus-engine) and [3.2](./etna/SPEC.md#32-block-header)).
 
 ### Anchor Transaction
 
@@ -386,6 +386,7 @@ The anchor transaction executes a carefully orchestrated sequence of operations:
 
 Etna replaces the anchor transaction with header commitments to the L1 anchor block's number and execution state root. EIP-4788 records the root. Etna block production and metadata validation follow [SPEC.md section 3](./etna/SPEC.md#3-consensus-and-blocks); the proposal-based validation flow above is not an Etna rule. The contract changes and the activation order are in [the Etna anchorless design](./etna/ANCHORLESS.md). The remaining proposal-based descriptions below await the separate rewrite noted at the start of this document.
 
+- From the first Etna block, the Amsterdam header sets `slotNumber` to the absolute L2 block number and commits to the EIP-7928 block access list in `blockAccessListHash`. Derive the list by execution, including the block-start system calls at index 0. The parent at the fork keeps its original header.
 - A block's transactions come from `metadata.transactions` as before, but nothing is prepended and no position is reserved, so the first transaction is treated like every other one. A default source manifest yields a block without transactions.
 - Transactions from the golden touch address are ordinary transactions, with ordinary balance, fee and refund handling.
 - In non-genesis blocks, `parentBeaconBlockRoot` is the nonzero `metadata.anchorStateRoot` of the L1 block at the final `anchorBlockNumber`; bytes 7..12 of `extraData` encode that number. The execution engine checks the nonzero root and 29-byte layout.

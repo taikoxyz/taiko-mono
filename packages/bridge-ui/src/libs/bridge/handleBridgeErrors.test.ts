@@ -19,7 +19,15 @@ vi.mock('$components/NotificationToast', () => ({
   infoToast: vi.fn(),
 }));
 
-import { BridgePausedError, InvalidMessageError, PermitBridgeError, TransactionTimeoutError } from '$libs/error';
+import {
+  BatchUnconfirmedError,
+  BatchUnmatchedError,
+  BatchUnsupportedError,
+  BridgePausedError,
+  InvalidMessageError,
+  PermitBridgeError,
+  TransactionTimeoutError,
+} from '$libs/error';
 
 import { handleBridgeError } from './handleBridgeErrors';
 
@@ -55,6 +63,36 @@ describe('handleBridgeError', () => {
       title: 'bridge.errors.permit_failed.title',
       message: 'bridge.errors.permit_failed.message',
     });
+  });
+
+  it('warns about an uncertain batch outcome instead of reporting a failed transfer', () => {
+    handleBridgeError(new BatchUnconfirmedError());
+
+    expect(warningToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unconfirmed.title',
+      message: 'bridge.errors.batch_unconfirmed.message',
+    });
+    expect(errorToast).not.toHaveBeenCalled();
+  });
+
+  it('does not say a transfer the wallet report lacks may still confirm', () => {
+    handleBridgeError(new BatchUnmatchedError());
+
+    expect(warningToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unmatched.title',
+      message: 'bridge.errors.batch_unmatched.message',
+    });
+    expect(warningToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the user to approve when the wallet refused to batch', () => {
+    handleBridgeError(new BatchUnsupportedError());
+
+    expect(errorToast).toHaveBeenCalledWith({
+      title: 'bridge.errors.batch_unsupported.title',
+      message: 'bridge.errors.batch_unsupported.message',
+    });
+    expect(warningToast).not.toHaveBeenCalled();
   });
 
   it('still classifies a timeout as a warning', () => {

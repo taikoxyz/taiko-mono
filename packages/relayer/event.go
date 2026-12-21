@@ -149,8 +149,9 @@ type EventRepository interface {
 	FindAllByEventAndMsgHash(
 		ctx context.Context,
 		event string,
-		msgHash string,
+		msgHashes ...string,
 	) ([]*Event, error)
+	UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error
 	Delete(ctx context.Context, id int) error
 	CheckpointSyncedEventByBlockNumberOrGreater(
 		ctx context.Context,
@@ -158,12 +159,12 @@ type EventRepository interface {
 		syncedChainId uint64,
 		blockNumber uint64,
 	) (*Event, error)
-	LatestCheckpointSyncedEvent(
+	DeleteOrphanedEvents(
 		ctx context.Context,
-		chainId uint64,
-		syncedChainId uint64,
-	) (uint64, error)
-	DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error
+		event string,
+		srcChainID, destChainID, emittedBlockID uint64,
+		canonicalHash common.Hash,
+	) error
 	FindLatestBlockID(
 		ctx context.Context,
 		event string,

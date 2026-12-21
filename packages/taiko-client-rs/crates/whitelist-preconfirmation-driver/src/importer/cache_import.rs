@@ -54,7 +54,7 @@ impl WhitelistPreconfirmationImporter {
             // stale-high snapshot can over-drop a cached block, which is the safe
             // direction and self-heals via re-gossip or a parent request. Either way
             // the driver's preconf ingress re-reads the boundary per submitted payload
-            // (WLP-INV-003 stays enforced at the ingress path). An unwritten origin
+            // (`block_number <= head_l1_origin` stays rejected at ingress). An unwritten origin
             // means no confirmed boundary yet (genesis cold start).
             let head_l1_origin_block_id = self.head_l1_origin_block_id().await?.unwrap_or(0);
             let hashes = self.cache.sorted_hashes_by_block_number();
@@ -144,6 +144,7 @@ impl WhitelistPreconfirmationImporter {
                 block_hash = %block_hash,
                 "dropping already-inserted whitelist preconfirmation payload"
             );
+            self.state.retire_reached_gossip(&block_hash).await;
             return Ok(true);
         }
 
@@ -222,10 +223,12 @@ impl WhitelistPreconfirmationImporter {
                     self.state.remove_recent(&block_hash).await;
                 }
                 self.state.record_inserted_block(block_number);
+                self.state.retire_reached_gossip(&inserted_block_hash).await;
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
                 block_hash: materialized_block_hash,
             } => {
+                self.state.retire_reached_gossip(&materialized_block_hash).await;
                 if materialized_block_hash == block_hash {
                     debug!(
                         block_number,

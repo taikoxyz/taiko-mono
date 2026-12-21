@@ -101,7 +101,8 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 }
 
 type stubPreconfBlockChainSyncer struct {
-	err error
+	headers []*types.Header
+	err     error
 }
 
 func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
@@ -109,7 +110,7 @@ func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
 	[]*preconf.Envelope,
 	bool,
 ) ([]*types.Header, error) {
-	return nil, s.err
+	return s.headers, s.err
 }
 
 func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {
@@ -144,7 +145,7 @@ func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) 
 }
 
 // recordingChainSyncer inserts envelopes in order, and fails with a block hash mismatch on the
-// first envelope whose hash is in mismatched.
+// first envelope whose hash is in mismatched, returning the headers inserted before it.
 type recordingChainSyncer struct {
 	mismatched map[common.Hash]bool
 	inserted   []*preconf.Envelope
@@ -155,9 +156,10 @@ func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
 	envelopes []*preconf.Envelope,
 	_ bool,
 ) ([]*types.Header, error) {
+	var headers []*types.Header
 	for _, envelope := range envelopes {
 		if r.mismatched[envelope.Payload.BlockHash] {
-			return nil, fmt.Errorf(
+			return headers, fmt.Errorf(
 				"failed to insert preconfirmation block %d: %w",
 				envelope.Payload.BlockNumber,
 				&preconf.BlockHashMismatchError{
@@ -168,8 +170,9 @@ func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
 			)
 		}
 		r.inserted = append(r.inserted, envelope)
+		headers = append(headers, &types.Header{Number: new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber))})
 	}
-	return make([]*types.Header, len(envelopes)), nil
+	return headers, nil
 }
 
 func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {

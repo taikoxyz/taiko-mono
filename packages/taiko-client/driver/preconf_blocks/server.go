@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -64,8 +65,20 @@ const shutdownImminenceMarginSlots = uint64(8)
 // preconfirmation payload received from the P2P network, the same limit taiko-client-rs uses.
 const maxP2PDecompressedTxListBytes = 8 * 1024 * 1024
 
+const (
+	l1SlotSeconds  = 12
+	l1EpochSeconds = 32 * l1SlotSeconds
+)
+
+type pendingGossip struct {
+	blockID   uint64
+	expiresAt uint64
+}
+
 // preconfBlockChainSyncer is an interface for preconfirmation block chain syncer.
 type preconfBlockChainSyncer interface {
+	// InsertPreconfBlocksFromEnvelopes inserts the envelopes in order. When an insertion fails, it returns
+	// the headers of the blocks inserted before it with the error.
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
 }
 
@@ -90,6 +103,7 @@ type PreconfBlockAPIServer struct {
 	chainSyncer                   preconfBlockChainSyncer
 	anchorValidator               *validator.AnchorTxValidator
 	highestUnsafeL2PayloadBlockID uint64
+	pendingGossip                 map[common.Hash]pendingGossip
 	// P2P network for preconfirmation block propagation
 	p2pNode             *p2p.NodeP2P
 	p2pSigner           p2p.Signer
@@ -97,8 +111,8 @@ type PreconfBlockAPIServer struct {
 	// WebSocket server for preconfirmation block notifications
 	ws *webSocketSever
 	// Lookahead information for the current and next operator
-	lookahead      *Lookahead
-	lookaheadMutex sync.Mutex
+	lookahead   *Lookahead
+	statusMutex sync.Mutex
 	// Cache
 	envelopesCache               *envelopeQueue
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
@@ -162,6 +176,7 @@ func New(
 		ws:                            &webSocketSever{rpc: cli, clients: make(map[*websocket.Conn]struct{})},
 		rpc:                           cli,
 		envelopesCache:                newEnvelopeQueue(),
+		pendingGossip:                 make(map[common.Hash]pendingGossip),
 		preconfOperatorAddress:        preconfOperatorAddress,
 		lookahead:                     &Lookahead{},
 		mutex:                         sync.Mutex{},
@@ -336,6 +351,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
+	s.trackPendingGossip(msg.ExecutionPayload, from)
 
 	// Check if we are ready to insert preconfirmation blocks.
 	if !s.syncReady {
@@ -362,7 +378,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	}
 
 	// Ensure the preconfirmation block number is greater than the current head L1 origin block ID.
-	headL1Origin, err := checkMessageBlockNumber(ctx, s.rpc, msg)
+	headL1Origin, err := s.checkMessageBlockNumber(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("failed to check message block number: %w", err)
 	}
@@ -483,7 +499,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	)
 
 	// Ensure the preconfirmation block number is greater than the current head L1 origin block ID.
-	headL1Origin, err := checkMessageBlockNumber(ctx, s.rpc, msg)
+	headL1Origin, err := s.checkMessageBlockNumber(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("failed to check message block number: %w", err)
 	}
@@ -1096,8 +1112,8 @@ func (s *PreconfBlockAPIServer) P2PSequencerAddress() common.Address {
 
 // P2PSequencerAddresses implements the p2p.PreconfGossipRuntimeConfig interface.
 func (s *PreconfBlockAPIServer) P2PSequencerAddresses() []common.Address {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	log.Debug(
 		"Operator addresses as P2P sequencer",
@@ -1113,16 +1129,16 @@ func (s *PreconfBlockAPIServer) P2PSequencerAddresses() []common.Address {
 
 // UpdateLookahead updates the lookahead information.
 func (s *PreconfBlockAPIServer) UpdateLookahead(lookahead *Lookahead) {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	s.lookahead = lookahead
 }
 
 // GetLookahead updates the lookahead information.
 func (s *PreconfBlockAPIServer) GetLookahead() *Lookahead {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	return s.lookahead
 }
@@ -1130,8 +1146,8 @@ func (s *PreconfBlockAPIServer) GetLookahead() *Lookahead {
 // CheckLookaheadHandover returns nil if globalSlot (absolute L1 slot) falls inside
 // this operator's current or next scheduled sequencing window.
 func (s *PreconfBlockAPIServer) CheckLookaheadHandover(globalSlot uint64) error {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 
 	if s.lookahead == nil || s.rpc.L1Beacon == nil {
 		log.Warn("Lookahead information not initialized, allowing by default")
@@ -1165,13 +1181,13 @@ func (s *PreconfBlockAPIServer) CheckLookaheadHandover(globalSlot uint64) error 
 // for the live slot. Returns true when lookahead state is uninitialized
 // (the driver hasn't loaded sequencing duties yet, so there's nothing to drop).
 func (s *PreconfBlockAPIServer) CanShutdown(globalSlot uint64) bool {
-	s.lookaheadMutex.Lock()
-	defer s.lookaheadMutex.Unlock()
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
 	return s.canShutdownLocked(globalSlot)
 }
 
 // canShutdownLocked is the lock-held variant of CanShutdown for callers that
-// already hold s.lookaheadMutex.
+// already hold s.statusMutex.
 //
 // A range blocks shutdown from shutdownImminenceMarginSlots before its start
 // until its end: a SIGTERM landing just before a sequencing window would
@@ -1337,7 +1353,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 
 	// If the latest seen proposal is reorged, reset the highest unsafe L2 payload block ID.
 	if s.latestSeenProposal.PreconfChainReorged {
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.setUnsafeHead(proposal.LastBlockID)
 		log.Info(
 			"Latest block ID seen in event is reorged, reset the highest unsafe L2 payload block ID",
 			"proposalId", proposal.Shasta().GetEventData().Id,
@@ -1353,7 +1369,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 			"previousHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 			"newHighestUnsafeL2PayloadBlockID", proposal.LastBlockID,
 		)
-		s.highestUnsafeL2PayloadBlockID = proposal.LastBlockID
+		s.setUnsafeHead(proposal.LastBlockID)
 	}
 }
 
@@ -1495,6 +1511,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"hash", msg.ExecutionPayload.BlockHash.Hex(),
 				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 			)
+			s.reachBlock(msg.ExecutionPayload.BlockHash, uint64(msg.ExecutionPayload.BlockNumber))
 			return true, nil
 		} else {
 			log.Info(
@@ -1516,12 +1533,6 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 		false,
 	); err != nil {
 		return false, fmt.Errorf("failed to insert preconfirmation block from P2P network: %w", err)
-	}
-
-	// If the block number is greater than the highest unsafe L2 payload block ID,
-	// update the highest unsafe L2 payload block ID.
-	if uint64(msg.ExecutionPayload.BlockNumber) > s.highestUnsafeL2PayloadBlockID {
-		s.updateHighestUnsafeL2Payload(uint64(msg.ExecutionPayload.BlockNumber))
 	}
 
 	// If the block number is less than or equal to the highest unsafe L2 payload block ID,
@@ -1571,8 +1582,76 @@ func (s *PreconfBlockAPIServer) updateHighestUnsafeL2Payload(blockID uint64) {
 			"currentHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 		)
 	}
-	s.highestUnsafeL2PayloadBlockID = blockID
+	s.setUnsafeHead(blockID)
 	metrics.DriverHighestPreconfUnsafePayloadGauge.Set(float64(blockID))
+}
+
+func (s *PreconfBlockAPIServer) setUnsafeHead(blockID uint64) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	s.highestUnsafeL2PayloadBlockID = blockID
+}
+
+// retirePendingGossip drops pending gossip at or below a block that this node built as the
+// sequencer.
+func (s *PreconfBlockAPIServer) retirePendingGossip(blockID uint64) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
+		return pending.blockID <= blockID
+	})
+}
+
+// reachBlock records a block on this node's chain. It raises the unsafe head to the block first, so
+// /status never drops below the chain, then retires the block's pending gossip. A broadcast at the
+// same height on another fork stays, since that fork may still replace this node's chain.
+func (s *PreconfBlockAPIServer) reachBlock(hash common.Hash, blockID uint64) {
+	if blockID > s.highestUnsafeL2PayloadBlockID {
+		s.updateHighestUnsafeL2Payload(blockID)
+	}
+
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	delete(s.pendingGossip, hash)
+}
+
+// retireConfirmedGossip drops pending gossip at or below the head L1 origin whose block is
+// canonical. A record at a height that holds another block may come from an L1 chain that this
+// node has not derived yet, so it stays.
+func (s *PreconfBlockAPIServer) retireConfirmedGossip(ctx context.Context, headL1Origin uint64) {
+	s.statusMutex.Lock()
+	covered := make(map[common.Hash]uint64)
+	for hash, pending := range s.pendingGossip {
+		if pending.blockID <= headL1Origin {
+			covered[hash] = pending.blockID
+		}
+	}
+	s.statusMutex.Unlock()
+
+	for hash, blockID := range covered {
+		header, err := s.rpc.L2.HeaderByNumber(ctx, new(big.Int).SetUint64(blockID))
+		if err == nil && header.Hash() == hash {
+			s.reachBlock(hash, blockID)
+		}
+	}
+}
+
+func (s *PreconfBlockAPIServer) trackPendingGossip(payload *eth.ExecutionPayload, from peer.ID) {
+	s.statusMutex.Lock()
+	defer s.statusMutex.Unlock()
+
+	now := uint64(time.Now().Unix())
+	blockID, timestamp := uint64(payload.BlockNumber), uint64(payload.Timestamp)
+	if from == "" || timestamp > now+l1SlotSeconds || timestamp+l1EpochSeconds <= now {
+		return
+	}
+	maps.DeleteFunc(s.pendingGossip, func(_ common.Hash, pending pendingGossip) bool {
+		return pending.expiresAt <= now
+	})
+	s.pendingGossip[payload.BlockHash] = pendingGossip{blockID: blockID, expiresAt: timestamp + l1EpochSeconds}
 }
 
 // tryPutEnvelopeIntoCache tries to put the given payload into the cache, if it is not already cached.
@@ -1610,6 +1689,9 @@ func (s *PreconfBlockAPIServer) insertPreconfBlocksFromEnvelopes(
 	}
 
 	headers, err := s.chainSyncer.InsertPreconfBlocksFromEnvelopes(ctx, envelopes, fromCache)
+	for _, header := range headers {
+		s.reachBlock(header.Hash(), header.Number.Uint64())
+	}
 
 	// Drop a cached envelope whose payload does not build its block hash, so later imports from
 	// the cache do not pick it again.

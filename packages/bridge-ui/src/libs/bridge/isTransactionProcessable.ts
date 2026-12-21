@@ -1,11 +1,5 @@
-import { getPublicClient, readContract } from '@wagmi/core';
-
-import { signalServiceAbi } from '$abi';
-import { routingContractsMap } from '$bridgeConfig';
-import { isL2Chain } from '$libs/chain';
-import { anchorGetBlockStateAbi, MAX_CHECKPOINT_SEARCH_BLOCKS } from '$libs/proof/constants';
+import { getProofTarget } from '$libs/proof/proofTarget';
 import { getLogger } from '$libs/util/logger';
-import { config } from '$libs/wagmi';
 
 import { type BridgeTransaction, MessageStatus } from './types';
 
@@ -39,14 +33,10 @@ export async function isTransactionProcessable(bridgeTx: BridgeTransaction): Pro
   if (srcBlockNumber === null) return false;
 
   try {
-    const src = Number(srcChainId);
-    const dest = Number(destChainId);
-    const latestSyncedBlock = await getLatestSyncedBlock(src, dest);
+    const target = await getProofTarget(Number(srcChainId), Number(destChainId));
 
-    if (latestSyncedBlock === null) return null;
-
-    const synced = latestSyncedBlock >= srcBlockNumber;
-    log('isTransactionProcessable', { srcChainId, destChainId, srcBlockNumber, latestSyncedBlock, synced });
+    const synced = target.blockNumber >= srcBlockNumber;
+    log('isTransactionProcessable', { srcChainId, destChainId, srcBlockNumber, target, synced });
     return synced;
   } catch (error) {
     log('Could not determine whether the transaction is processable', error);
@@ -78,46 +68,4 @@ function sourceBlockNumber({ blockNumber }: BridgeTransaction): bigint | null {
     log('Unreadable source block number', blockNumber);
     return null;
   }
-}
-
-/**
- * @dev Reads how far the destination chain has synced the source chain.
- *
- * @param srcChainId The chain the message was sent from
- * @param destChainId The chain the message is claimed on
- * @return blockNumber_ The latest synced source block, or null if it could not be established
- */
-async function getLatestSyncedBlock(srcChainId: number, destChainId: number): Promise<bigint | null> {
-  if (isL2Chain(destChainId)) {
-    // L1->L2: query Anchor on L2
-    const anchorAddress = routingContractsMap[destChainId][srcChainId].anchorForkRouter;
-    if (!anchorAddress) return null;
-
-    const blockState = await readContract(config, {
-      address: anchorAddress,
-      abi: anchorGetBlockStateAbi,
-      functionName: 'getBlockState',
-      chainId: destChainId,
-    });
-    return BigInt(blockState.anchorBlockNumber);
-  }
-
-  // L2->L1: query CheckpointSaved events on L1
-  const destSignalService = routingContractsMap[destChainId][srcChainId].signalServiceAddress;
-  const client = getPublicClient(config, { chainId: destChainId });
-  if (!client) return null;
-
-  const currentBlock = await client.getBlockNumber();
-  const fromBlock = currentBlock > MAX_CHECKPOINT_SEARCH_BLOCKS ? currentBlock - MAX_CHECKPOINT_SEARCH_BLOCKS : 0n;
-  const logs = await client.getContractEvents({
-    address: destSignalService,
-    abi: signalServiceAbi,
-    eventName: 'CheckpointSaved',
-    fromBlock,
-    toBlock: currentBlock,
-  });
-
-  // The window is finite, so an empty result says the search found nothing, not that nothing exists
-  if (logs.length === 0) return null;
-  return BigInt(logs[logs.length - 1].args.blockNumber!);
 }

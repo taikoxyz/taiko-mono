@@ -134,6 +134,19 @@ export type ERC20BridgeTransferOp = BaseBridgeTransferOp & {
   amount: bigint;
 };
 
+/** An atomic batch the wallet accepted, and what identifies the vault transfer inside it */
+export type SubmittedBatch = {
+  wallet: WalletClient;
+  chainId: number;
+  /** The wallet's opaque batch ID */
+  id: string;
+  vault: Address;
+  from: Address;
+  to: Address;
+  /** When the wallet was asked to send it, for the history entry of a batch recorded later */
+  submittedAt: number;
+};
+
 export interface NFTBridgeTransferOp {
   destChainId: bigint;
   destOwner: Address;
@@ -182,6 +195,8 @@ export type ETHBridgeArgs = BridgeArgs & {
 };
 
 export type ERC20BridgeArgs = BridgeArgs & {
+  /** Whether the confirmation screen offered an atomic approval and send. */
+  atomicReviewed?: boolean;
   amount: bigint;
   token: Address;
   tokenVaultAddress: Address;

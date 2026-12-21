@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"context"
 	"math/big"
 
 	"github.com/pkg/errors"
@@ -32,6 +33,28 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 		}
 
 		if latest != 0 {
+			// Sync replays the last indexed block. Check its hash even if the
+			// replacement block no longer emits any messages.
+			ctx, cancel := context.WithTimeout(i.ctx, i.ethClientTimeout)
+			defer cancel()
+
+			number := new(big.Int).SetUint64(latest)
+
+			header, err := i.srcEthClient.HeaderByNumber(ctx, number)
+			if err != nil {
+				return errors.Wrap(err, "srcEthClient.HeaderByNumber")
+			}
+
+			if header == nil || header.Number == nil || header.Number.Cmp(number) != 0 {
+				return errors.Errorf("missing or unexpected header for indexed block %d", latest)
+			}
+
+			if err := i.eventRepo.DeleteOrphanedEvents(
+				i.ctx, i.eventName, chainID.Uint64(), i.destChainId.Uint64(), latest, header.Hash(),
+			); err != nil {
+				return errors.Wrap(err, "eventRepo.DeleteOrphanedEvents")
+			}
+
 			startingBlock = latest - 1
 		}
 	case Resync:

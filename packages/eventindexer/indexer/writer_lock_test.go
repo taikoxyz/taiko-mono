@@ -3,15 +3,18 @@ package indexer
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -321,6 +324,99 @@ func TestIntegration_WriterLock(t *testing.T) {
 		require.NoError(t, replacement.acquireWriterLock(ctx))
 		replacement.releaseWriterLock()
 	})
+
+	killWriterAndHoldLock := func(t *testing.T, chainID uint64) *sql.Conn {
+		lockName := writerLockKey(chainID, "indexer")
+
+		var lost sql.NullInt64
+
+		require.NoError(t, d.GormDB().Raw("SELECT IS_USED_LOCK(?)", lockName).Scan(&lost).Error)
+		require.True(t, lost.Valid)
+
+		stale, err := pool.Conn(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, stale.Close()) })
+
+		_, err = stale.ExecContext(ctx, fmt.Sprintf("KILL %d", lost.Int64))
+		require.NoError(t, err)
+
+		var acquired sql.NullInt64
+
+		require.NoError(t, stale.QueryRowContext(ctx, "SELECT GET_LOCK(?, 5)", lockName).Scan(&acquired))
+		require.EqualValues(t, 1, acquired.Int64)
+
+		return stale
+	}
+	startWithRPC := func(t *testing.T, chainID uint64) (*Indexer, *lockLossRPC, context.CancelFunc) {
+		fixture := &lockLossRPC{}
+		fixture.head.Store(2)
+
+		server := rpc.NewServer()
+		require.NoError(t, server.RegisterName("eth", fixture))
+		t.Cleanup(server.Stop)
+
+		client := ethclient.NewClient(rpc.DialInProc(server))
+		t.Cleanup(client.Close)
+
+		runCtx, stop := context.WithCancel(ctx)
+		running := makeIndexer(d, chainID)
+		running.ctx, running.ethClient, running.blockBatchSize = runCtx, client, 10
+		require.NoError(t, running.Start())
+		t.Cleanup(func() { stop(); running.wg.Wait() })
+
+		return running, fixture, stop
+	}
+
+	t.Run("lost writer session waits for the lock and resumes from the checkpoint", func(t *testing.T) {
+		const chainID = 70
+
+		running, fixture, _ := startWithRPC(t, chainID)
+		cursor, err := repo.NewNFTCursorRepository(d)
+		require.NoError(t, err)
+
+		checkpoint := func() uint64 {
+			height, _, err := cursor.FindCheckpoint(ctx, chainID)
+			require.NoError(t, err)
+
+			return height
+		}
+
+		require.Eventually(t, func() bool { return checkpoint() == 2 }, 15*time.Second, 100*time.Millisecond)
+
+		stale := killWriterAndHoldLock(t, chainID)
+
+		fixture.head.Store(4)
+
+		require.Never(t, func() bool { return len(running.FatalErrors()) > 0 }, 12*time.Second, 100*time.Millisecond)
+		require.EqualValues(t, 2, checkpoint(), "no batch may be written while another session holds the lock")
+
+		_, err = stale.ExecContext(ctx, "DO RELEASE_LOCK(?)", writerLockKey(chainID, "indexer"))
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return checkpoint() == 4 }, 20*time.Second, 100*time.Millisecond)
+		require.Equal(t, "0x3", fixture.lastFilterFromBlock())
+		require.Empty(t, running.FatalErrors())
+	})
+	t.Run("shutdown while waiting for a lost writer lock", func(t *testing.T) {
+		const chainID = 71
+
+		running, _, stop := startWithRPC(t, chainID)
+		killWriterAndHoldLock(t, chainID)
+		require.Never(t, func() bool { return len(running.FatalErrors()) > 0 }, 12*time.Second, 100*time.Millisecond)
+
+		stop()
+
+		stopped := make(chan struct{})
+		go func() { running.wg.Wait(); close(stopped) }()
+		require.Eventually(t, func() bool {
+			select {
+			case <-stopped:
+				return true
+			default:
+				return false
+			}
+		}, 2*time.Second, 10*time.Millisecond)
+		require.Empty(t, running.FatalErrors())
+	})
 	// Kill the physical session, then exercise the actual balance repository.
 	lost := makeIndexer(d, 1)
 	require.NoError(t, lost.acquireWriterLock(ctx))
@@ -579,25 +675,6 @@ func TestIntegration_WriterLock(t *testing.T) {
 	require.EqualValues(t, 1, nftBalance.Amount)
 	require.NoError(t, b.acquireWriterLock(ctx))
 	b.releaseWriterLock()
-	// Fatal ownership loss exits the loop, notifies the CLI, and cleans up
-	// before the wait group completes. Use the real loop's existing10-second tick.
-	lost.fatalErrors = make(chan error, 1)
-	loopCtx, stopLoop := context.WithCancel(ctx)
-
-	defer stopLoop()
-
-	lost.wg.Add(1)
-
-	go lost.eventLoop(loopCtx)
-
-	select {
-	case fatal := <-lost.FatalErrors():
-		require.ErrorIs(t, fatal, errWriterLockLost)
-	case <-time.After(15 * time.Second):
-		t.Fatal("event loop did not report writer lock loss")
-	}
-	lost.wg.Wait()
-	require.Nil(t, lost.writerConn)
 	// Reserving the only connection would strand bootstrap/cursor work.
 	pool.SetMaxOpenConns(1)
 	require.ErrorContains(t, makeIndexer(d, 3).acquireWriterLock(ctx), "MaxOpenConns")
@@ -634,4 +711,35 @@ func (r *failingNFTBalance) IncreaseAndDecreaseBalancesInTx(
 	}
 
 	return r.NFTBalanceRepository.IncreaseAndDecreaseBalancesInTx(ctx, ref, increase, decrease)
+}
+
+type lockLossRPC struct {
+	head             atomic.Uint64
+	mu               sync.Mutex
+	filterFromBlocks []string
+}
+
+func (f *lockLossRPC) BlockNumber(context.Context) (hexutil.Uint64, error) {
+	return hexutil.Uint64(f.head.Load()), nil
+}
+
+func (f *lockLossRPC) GetLogs(_ context.Context, q map[string]interface{}) ([]types.Log, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	from, _ := q["fromBlock"].(string)
+	f.filterFromBlocks = append(f.filterFromBlocks, from)
+
+	return []types.Log{}, nil
+}
+
+func (f *lockLossRPC) lastFilterFromBlock() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if len(f.filterFromBlocks) == 0 {
+		return ""
+	}
+
+	return f.filterFromBlocks[len(f.filterFromBlocks)-1]
 }

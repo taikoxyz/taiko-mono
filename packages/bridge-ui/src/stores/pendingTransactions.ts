@@ -88,8 +88,15 @@ export const pendingTransactions = {
           } else if (receipt.status === 'success') {
             log('Transaction successful');
             deferred.resolve(receipt);
-          } else {
+          } else if (receipt.status === 'reverted') {
             deferred.reject(new FailedTransactionError(`transaction with hash "${hash}" failed`, { cause: receipt }));
+          } else {
+            // No transaction-level status: an EIP-8141 frame transaction carries only per-frame
+            // ones, and viem formats a missing or unknown status as null. It mined, but this
+            // cannot tell whether it did what was asked, so it is unknown rather than failed
+            deferred.reject(
+              new ReceiptUnavailableError(`receipt for transaction "${hash}" carries no status`, { cause: receipt }),
+            );
           }
         })
         .catch((err) => {

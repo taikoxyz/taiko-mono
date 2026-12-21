@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/morkid/paginate"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"gorm.io/datatypes"
@@ -22,11 +23,6 @@ type EventRepository struct {
 		syncedChainId uint64,
 		blockNumber uint64,
 	) (*relayer.Event, error)
-	LatestCheckpointSyncedEventFunc func(
-		ctx context.Context,
-		chainId uint64,
-		syncedChainId uint64,
-	) (uint64, error)
 }
 
 func NewEventRepository() *EventRepository {
@@ -64,10 +60,6 @@ func (r *EventRepository) Save(ctx context.Context, opts *relayer.SaveEventOpts)
 		MsgHash:      opts.MsgHash,
 		EventType:    opts.EventType,
 
-		// The checkpoint fields have to be carried, not dropped. wait_header_synced gates every
-		// claim on the block numbers these hold, so a handler that wrote the wrong one would leave
-		// a test asserting only a row count perfectly green while every claim waited on a header
-		// that never syncs, or was released against one that had not.
 		SyncedChainID:   opts.SyncedChainID,
 		BlockID:         opts.BlockID,
 		EmittedBlockID:  opts.EmittedBlockID,
@@ -217,17 +209,27 @@ func (r *EventRepository) FirstByEventAndMsgHash(
 func (r *EventRepository) FindAllByEventAndMsgHash(
 	ctx context.Context,
 	event string,
-	msgHash string,
+	msgHashes ...string,
 ) ([]*relayer.Event, error) {
 	events := []*relayer.Event{}
 
 	for _, e := range r.events {
-		if e.MsgHash == msgHash && e.Event == event {
+		if e.Event == event && slices.Contains(msgHashes, e.MsgHash) {
 			events = append(events, e)
 		}
 	}
 
 	return events, nil
+}
+
+func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int, msgHash string) error {
+	for _, e := range r.events {
+		if e.ID == id && e.Event == relayer.EventNameMessageProcessed && e.MsgHash == "0x" {
+			e.MsgHash = msgHash
+		}
+	}
+
+	return nil
 }
 
 func (r *EventRepository) Delete(
@@ -259,20 +261,12 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	}, nil
 }
 
-func (r *EventRepository) LatestCheckpointSyncedEvent(
+func (r *EventRepository) DeleteOrphanedEvents(
 	ctx context.Context,
-	chainId uint64,
-	syncedChainId uint64,
-) (uint64, error) {
-	if r.LatestCheckpointSyncedEventFunc != nil {
-		return r.LatestCheckpointSyncedEventFunc(ctx, chainId, syncedChainId)
-	}
-
-	return 5, nil
-}
-
-// DeleteAllAfterBlockID is used when a reorg is detected
-func (r *EventRepository) DeleteAllAfterBlockID(blockID uint64, srcChainID uint64, destChainID uint64) error {
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	canonicalHash common.Hash,
+) error {
 	return nil
 }
 

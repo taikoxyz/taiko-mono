@@ -7,7 +7,7 @@ import { LibBlobs } from "../libs/LibBlobs.sol";
 /// @notice Interface for the Shasta inbox contracts
 /// @custom:security-contact security@taiko.xyz
 interface IInbox {
-    /// @notice Configuration struct for Inbox constructor parameters
+    /// @notice Inbox configuration excluding the Etna switch cutoff.
     struct Config {
         /// @notice The proof verifier contract
         address proofVerifier;
@@ -205,6 +205,7 @@ interface IInbox {
     // ---------------------------------------------------------------
 
     /// @notice Proposes new L2 blocks and forced inclusions to the rollup using blobs for DA.
+    /// @dev Reverts at or after a nonzero `proposeCutoff`.
     /// @param _lookahead Encoded data forwarded to the proposer checker (i.e. lookahead payloads).
     /// @param _data The encoded ProposeInput struct.
     function propose(bytes calldata _lookahead, bytes calldata _data) external;
@@ -218,8 +219,13 @@ interface IInbox {
     // External View Functions
     // ---------------------------------------------------------------
 
-    /// @notice Returns the configuration parameters of the Inbox contract
-    /// @return config_ The configuration struct containing all immutable parameters
+    /// @notice Returns the L1 timestamp from which `propose` reverts.
+    /// @dev Zero means no cutoff is installed.
+    /// @return The proposal cutoff in Unix seconds.
+    function proposeCutoff() external view returns (uint48);
+
+    /// @notice Returns the configuration parameters of the Inbox contract.
+    /// @return config_ The configuration excluding the Etna switch cutoff.
     function getConfig() external view returns (Config memory config_);
 
     /// @notice Returns the current core state.

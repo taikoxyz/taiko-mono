@@ -75,7 +75,7 @@
 #### bridge
 
 - proxy: `0x1670000000000000000000000000000000000001`
-- impl: `0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`
+- impl: `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64`
 - owner: `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -90,6 +90,7 @@
   - changed owner to delegate controller @tx`0x75ae517cf2b1e901b26180622ca9f44c7502ad007391c33f08630042df34a86e`
   - upgraded to `0xa200c2268d77737a8Fd2CA1698dA6eeab2a85CEb` on Oct 8, 2026 @commit`cd847999b` @tx`0xc61c925bbc9b815715c6bc009cfcb50c16e93904dc07e799c913953a2b6be095` (Proposal0024)
   - upgraded to `0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3` on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - upgraded to `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` on Dec 21, 2026 @commit`bd48a19f2` @tx`0x536e63878f5a4884a9260f008198252822932b88d8075eb9d2e1713b577544a8` (Proposal0027)
 
 #### erc20_vault
 

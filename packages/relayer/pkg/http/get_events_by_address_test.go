@@ -278,8 +278,7 @@ func Test_GetEventsByAddress_claimedByTheRelayer(t *testing.T) {
 	// A DONE that a later row superseded is not the current claim. The chain cannot go from
 	// DONE to anything else, so a newer non-DONE row means the DONE was orphaned by a reorg
 	// of the block it was mined in, and the message was then retried, or recalled. Reorg
-	// cleanup does not remove either writer's status rows (it keys on block_id, which they
-	// never set), so the orphaned row stays, and the newest row has to be the one that counts.
+	// cleanup preserves both writers' status rows, so the newest canonical row counts.
 	t.Run("reports nothing for a claim a later retry superseded", func(t *testing.T) {
 		srv := newServer()
 		saveIndexed(srv, relayer.EventStatusDone, claimTxHash, destChainID, 16)

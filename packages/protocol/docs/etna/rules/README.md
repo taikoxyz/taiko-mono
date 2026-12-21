@@ -1,6 +1,6 @@
 # Rule references: conventions
 
-> **AI agents working in this directory: read [`../CLAUDE.md`](../CLAUDE.md) first, and run `python3 rules/tools/check.py --base <rev>` before committing.** `AGENTS.md` is a symlink to the same file. This README is the convention; `CLAUDE.md` is the operator checklist; where they disagree, this file governs.
+> **AI agents working in this directory: read [`../CLAUDE.md`](../CLAUDE.md) first, and run `python3 rules/tools/check.py` before committing.** `AGENTS.md` is a symlink to the same file. This README is the convention; `CLAUDE.md` is the operator checklist; where they disagree, this file governs.
 
 This directory adds **stable rule references** to [SPEC.md](../SPEC.md) so that review, discussion and verification can cite a rule instead of a paragraph. It changes no rule. Where this directory and SPEC.md disagree, **SPEC.md governs**.
 
@@ -106,7 +106,7 @@ Why not restructure the blocks into tables now: that is a change to the specific
 `rules/tools/check.py` is the executable form of this convention. Run it before every commit:
 
 ```bash
-python3 rules/tools/check.py --base <revision-before-IDs>
+python3 rules/tools/check.py
 ```
 
 Five checks, and what each one actually proves:
@@ -121,7 +121,7 @@ Five checks, and what each one actually proves:
 
 Exit code is non-zero if any check fails, one line per problem. **Omitting `--base` skips `purity` and runs the other four** — the normal mode after the ID migration and after any intentional rule amendment.
 
-**A `purity` failure is not automatically a defect.** It means the stripped text differs from the revision you named. If you changed a rule on purpose, name the revision you edited from, or omit `--base`; if you changed nothing but markers, the markers moved — fix that before committing.
+For an ID migration, add `--base <revision-before-IDs>` to compare the stripped specification with the unmarked revision. If `purity` fails, check the base revision and look for unintended changes to the rule text.
 
 ## Responsibility matrix
 
@@ -171,4 +171,4 @@ rule in SPEC.md
 3. Add a row per ID to `INDEX.md`, with its `Type`.
 4. Write `vectors/<section>.md`, asserting only what the text states; list gaps in "Not covered" and point each at its review question.
 5. Write `review/<section>.md` for everything you could not determine, and for any sentence you could not classify as normative; attribute every question.
-6. Run `python3 rules/tools/check.py --base <rev>`; it must print `ALL CHECKS PASSED`.
+6. Run `python3 rules/tools/check.py`; it must print `ALL CHECKS PASSED`.

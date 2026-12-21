@@ -470,18 +470,8 @@ func (i *Indexer) indexMessageSentEvents(ctx context.Context,
 	group, _ := errgroup.WithContext(ctx)
 	group.SetLimit(i.numGoroutines)
 
-	first := true
-
 	for events.Next() {
 		event := events.Event
-
-		if i.watchMode != CrawlPastBlocks && first {
-			first = false
-
-			if err := i.checkReorg(ctx, event.Raw.BlockNumber); err != nil {
-				return err
-			}
-		}
 
 		group.Go(func() error {
 			err := i.handleMessageSentEvent(ctx, i.srcChainId, event, true)
@@ -505,21 +495,6 @@ func (i *Indexer) indexMessageSentEvents(ctx context.Context,
 	return nil
 }
 
-func (i *Indexer) checkReorg(ctx context.Context, emittedInBlockNumber uint64) error {
-	n, err := i.eventRepo.FindLatestBlockID(ctx, i.eventName, i.srcChainId.Uint64(), i.destChainId.Uint64())
-	if err != nil {
-		return err
-	}
-
-	if n >= emittedInBlockNumber {
-		slog.Info("reorg detected", "event emitted in", emittedInBlockNumber, "latest emitted block id from db", n)
-		// reorg detected, we have seen a higher block number than this already.
-		return i.eventRepo.DeleteAllAfterBlockID(emittedInBlockNumber, i.srcChainId.Uint64(), i.destChainId.Uint64())
-	}
-
-	return nil
-}
-
 // indexMessageProcessedEvents fetches `MessageProcessed` events from the bridge
 // and handles them for database indexing. It does not publish messages to the queue.
 func (i *Indexer) indexMessageProcessedEvents(ctx context.Context,
@@ -534,18 +509,8 @@ func (i *Indexer) indexMessageProcessedEvents(ctx context.Context,
 	group, _ := errgroup.WithContext(ctx)
 	group.SetLimit(i.numGoroutines)
 
-	first := true
-
 	for events.Next() {
 		event := events.Event
-
-		if i.watchMode != CrawlPastBlocks && first {
-			first = false
-
-			if err := i.checkReorg(ctx, event.Raw.BlockNumber); err != nil {
-				return err
-			}
-		}
 
 		group.Go(func() error {
 			err := i.handleMessageProcessedEvent(ctx, i.srcChainId, event, true)
