@@ -53,6 +53,7 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     // Reap Comet explicitly: its socket client may hang after EOF.
     devnet.node_stop(0).await?;
     assert_eq!(l2.get_block_number().await?, old_head, "the EL moved without its app");
+    let saved = std::fs::read(devnet.app_data_dir(0).join(abci::store::STATE_FILE))?;
 
     devnet.app_start(0).await?;
     devnet.cmt_restart(0).await?;
@@ -88,7 +89,7 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     assert_eq!(devnet.app_halt(0), None);
     eprintln!("CometBFT height {height}, app head {} after {:?}", status.head, started.elapsed());
 
-    // 3. Replay reconstructs lost app state, its signing set included.
+    // 3. Replay rebuilds app state rolled back to the step 2 stop, its signing set included.
     let finalized = devnet
         .l2_provider(0)
         .get_block_by_number(BlockNumberOrTag::Finalized)
@@ -96,13 +97,13 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
         .context("missing EL finalized block")?;
     assert!(finalized.header.number > 0, "the EL checkpoint must have advanced");
 
-    let (before, restored) = devnet.replay_after_state_loss(0).await?;
+    let (before, restored) = devnet.replay_after_rollback(0, &saved).await?;
     assert!(restored.last_height >= before.last_height);
     assert_eq!(restored.genesis, before.genesis);
     assert_eq!(restored.val_state.current.members(), before.val_state.current.members());
     assert_eq!(restored.generation, before.generation);
     assert_eq!(devnet.app_halt(0), None);
-    eprintln!("state-loss replay done after {:?}", started.elapsed());
+    eprintln!("rollback replay done after {:?}", started.elapsed());
 
     devnet.stop().await?;
     Ok(())

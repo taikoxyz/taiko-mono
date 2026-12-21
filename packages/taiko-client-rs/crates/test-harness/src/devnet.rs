@@ -343,9 +343,15 @@ impl Devnet {
         self.apps[i].launch().await
     }
 
-    /// Crash-replays validator `i` after its app state is lost; returns the persisted and the
-    /// rebuilt state. The lander stays paused so `lastCheckpoint` is frozen during the replay.
-    pub async fn replay_after_state_loss(&mut self, i: usize) -> Result<(AppState, AppState)> {
+    /// Crash-replays validator `i` after its app state is rolled back to the earlier `saved`
+    /// state file; returns the persisted and the rebuilt state. A store without state is not
+    /// replayed: with the EL ahead, the start decision waits for a state-sync trust root. The
+    /// lander stays paused so `lastCheckpoint` is frozen during the replay.
+    pub async fn replay_after_rollback(
+        &mut self,
+        i: usize,
+        saved: &[u8],
+    ) -> Result<(AppState, AppState)> {
         self.lander_pause().await;
         self.app_stop(i).await;
         self.node_stop(i).await?;
@@ -353,8 +359,9 @@ impl Devnet {
         let before: AppState = serde_json::from_slice(&fs::read(&file)?)?;
         let old_head = before.last_height;
         let old_hashes = self.l2_block_hashes(i, old_head).await?;
-        fs::rename(&file, self.app_data_dir(i).join("abci-state.saved.json"))?;
-        ensure!(!file.exists(), "app {i} would start with a state file");
+        let rolled_back: AppState = serde_json::from_slice(saved)?;
+        ensure!(rolled_back.last_height < old_head, "app {i} would replay nothing");
+        fs::write(&file, saved)?;
 
         self.app_start(i).await?;
         self.cmt_restart(i).await?;

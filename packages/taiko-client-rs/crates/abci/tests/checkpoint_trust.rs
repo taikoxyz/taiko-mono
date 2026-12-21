@@ -62,11 +62,12 @@ async fn checkpoint_trust_first_start_comet_reconnect_and_app_crash_fail_closed(
     devnet.wait_for_height(0, height + 4, WAIT).await?;
 
     // Signing stays closed while own-L1 proofs fail, even with Comet ready; idle retries recover.
+    // The app decides its start on own L1 before it listens, so L1 stops after that.
     devnet.node_stop(0).await?;
     let before_l1 = devnet.signer_state(0)?;
     let calls = devnet.signer_authorizations(0)?;
-    devnet.l1_rpc_pause().await?;
     devnet.app_start(0).await?;
+    devnet.l1_rpc_pause().await?;
     devnet.cmt_restart(0).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let unavailable = trust(&devnet, 0).await?;
@@ -116,7 +117,11 @@ async fn checkpoint_trust_ahead_keeps_short_local_tip_nonsigning() -> Result<()>
 async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_commits_target()
 -> Result<()> {
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
-    devnet.wait_for_height(0, 8, WAIT).await?;
+    devnet.wait_for_height(0, 2, WAIT).await?;
+    let file = devnet.app_data_dir(0).join(abci::store::STATE_FILE);
+    let saved = fs::read(&file)?;
+    let target = serde_json::from_slice::<abci::AppState>(&saved)?.last_height + 2;
+    devnet.wait_for_height(0, target + 4, WAIT).await?;
     devnet.lander_pause().await;
     devnet.node_stop(0).await?;
     let before = devnet.signer_state(0)?;
@@ -124,15 +129,16 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     devnet
         .planter()
         .plant_inbox(&InboxValues {
-            last_checkpoint: Some((4, B256::repeat_byte(0x92))),
+            last_checkpoint: Some((target, B256::repeat_byte(0x92))),
             checkpoint_comet_hash: Some(B256::repeat_byte(0x94)),
             ..Default::default()
         })
         .await?;
     tokio::time::sleep(Duration::from_secs(4)).await;
-    // Only the app's state is moved aside; Comet's data and the signing state stay intact.
-    let file = devnet.app_data_dir(0).join(abci::store::STATE_FILE);
-    fs::rename(&file, file.with_extension("saved.json"))?;
+    // Only the app's state is rolled back below the target; Comet's data and the signing state
+    // stay intact. A store without state would not replay: the start decision would wait for a
+    // state-sync trust root.
+    fs::write(&file, saved)?;
     devnet.app_start(0).await?;
     devnet.cmt_restart_begin(0).await?;
     wait_until("checkpoint mismatch halt", WAIT, POLL, || async {
@@ -145,7 +151,7 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     assert_eq!(before, devnet.signer_state(0)?);
     assert_eq!(delegated, devnet.signer_authorizations(0)?);
     let state: abci::AppState = serde_json::from_slice(&fs::read(file)?)?;
-    assert!(state.last_height < 4, "mismatching target must never be durable");
+    assert!(state.last_height < target, "mismatching target must never be durable");
     devnet.stop().await
 }
 

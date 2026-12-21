@@ -64,11 +64,6 @@ pub enum CliError {
     #[error("invalid socket address: {0}")]
     AddrParse(#[from] std::net::AddrParseError),
 
-    /// The ABCI app failed to start (e.g. an inconsistent persisted state); boxed, as the app
-    /// error is large.
-    #[error(transparent)]
-    Abci(Box<abci::AbciError>),
-
     /// The chain parameters are not built in for the L2 chain id, or the `--chain-config`
     /// override is malformed or invalid.
     #[error("chain parameters: {0}")]
@@ -96,7 +91,8 @@ pub enum CliError {
     #[error("execution engine: {0}")]
     Engine(#[from] abci::EngineError),
 
-    /// The start decision refused the local store or EL, or its publication failed.
+    /// The app could not be built over its store (e.g. an inconsistent persisted state), the start
+    /// decision refused the local store or EL, or its publication failed.
     #[error(transparent)]
     Start(#[from] abci::StartError),
 
@@ -117,13 +113,6 @@ pub enum CliError {
         /// The write error.
         source: std::io::Error,
     },
-}
-
-impl From<abci::AbciError> for CliError {
-    /// Wraps the app error in [`CliError::Abci`].
-    fn from(e: abci::AbciError) -> Self {
-        Self::Abci(Box::new(e))
-    }
 }
 
 /// Result alias for CLI operations.

@@ -1,5 +1,5 @@
 //! The start decision: before the ABCI socket opens, the own finalized L1, the local EL and the
-//! store decide where this node starts. `taiko-client abci` then publishes the CometBFT genesis
+//! store decide where this node starts. [`App::open`] then publishes the CometBFT genesis
 //! document, and for a state-sync start the light-client trust root, for its Comet launcher.
 //!
 //! A local install that cannot start the current generation is refused with what the operator
@@ -9,11 +9,14 @@
 use alloy_consensus::Header;
 use alloy_primitives::{B256, hex};
 use serde::Serialize;
+use tracing::info;
 
 use super::{
-    AbciError, App, ErrorClass, classify, finalize::Backoff, snapshot::verified_genesis, within,
+    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff,
+    snapshot::verified_genesis, within,
 };
 use crate::{
+    config::ChainParams,
     engine::Engine,
     genesis::{GenesisDoc, GenesisError, build_genesis, verify_original_genesis},
     l1::{
@@ -23,6 +26,7 @@ use crate::{
     recovery::{RecoveryError, build_recovery_genesis},
     rules::decode_extra_data_prefix,
     store::{AppState, SNAPSHOT_TRUST_DEPTH, Store, StoreError},
+    switch::SwitchGenesis,
     types::AnchorState,
 };
 
@@ -76,6 +80,10 @@ pub enum StartError {
     /// The start could not be published.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The app could not be built over its store (e.g. an inconsistent persisted state); boxed,
+    /// as the app error is large.
+    #[error(transparent)]
+    App(#[from] Box<AbciError>),
 }
 
 impl Start {
@@ -177,6 +185,32 @@ fn upper_hex<S: serde::Serializer>(hash: &B256, serializer: S) -> Result<S::Ok, 
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
+    /// Builds the app over `store` and publishes where it starts, before anything serves it. The
+    /// start an earlier process published is withdrawn first, so a launcher waits for this
+    /// decision instead of installing that one.
+    pub async fn open(
+        l1: L,
+        engine: E,
+        params: ChainParams,
+        store: Store,
+        opts: AppOptions,
+        switch_genesis: Option<SwitchGenesis>,
+    ) -> Result<Self, StartError> {
+        store.withdraw_start()?;
+        let publication = store.clone();
+        let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
+        app.switch_genesis = switch_genesis;
+        let start = app.decide_start().await?;
+        start.publish(&publication)?;
+        info!(
+            dir = %publication.start_dir().display(),
+            chain_id = %start.genesis().chain_id,
+            trust_root = ?start.trust_root(),
+            "published the CometBFT start"
+        );
+        Ok(app)
+    }
+
     /// Decides where this node starts, waiting while own-L1 input is missing. A refusal names
     /// what the operator must change; the node records nothing.
     pub async fn decide_start(&self) -> Result<Start, StartError> {

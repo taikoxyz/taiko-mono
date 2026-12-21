@@ -106,21 +106,7 @@ impl AbciSubCommand {
             http_timeout_for(opts.list_read_timeout()),
         ));
         let store = Store::new(flags.data_dir.clone());
-        // A launcher must never install an earlier process's start.
-        store.withdraw_start().map_err(abci::StartError::from)?;
-        let mut app = App::new(l1, engine, params, store, opts)?;
-        if let Some(switch_genesis) = switch_genesis {
-            app = app.with_switch_genesis(switch_genesis);
-        }
-        let start = app.decide_start().await?;
-        let publication = Store::new(flags.data_dir.clone());
-        start.publish(&publication).map_err(abci::StartError::from)?;
-        info!(
-            dir = %publication.start_dir().display(),
-            chain_id = %start.genesis().chain_id,
-            trust_root = ?start.trust_root(),
-            "published the CometBFT start"
-        );
+        let app = App::open(l1, engine, params, store, opts, switch_genesis).await?;
         info!(
             chain_id,
             addr = %flags.addr,

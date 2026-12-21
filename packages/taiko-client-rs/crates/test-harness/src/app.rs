@@ -187,7 +187,8 @@ impl Drop for AppThread {
     }
 }
 
-/// The app thread: serves the app until `stop` fires or the server stops.
+/// The app thread: opens and serves the app until `stop` fires or the server stops. A stop also
+/// ends a start decision that is still waiting for its inputs.
 fn run(
     config: AppConfig,
     halt: Arc<Mutex<Option<String>>>,
@@ -207,7 +208,7 @@ fn run(
             return;
         }
     };
-    runtime.block_on(async move {
+    let serve = async move {
         let app = match build_app(&config).await {
             Ok(app) => app,
             Err(e) => {
@@ -223,12 +224,13 @@ fn run(
             }
         };
         let addr = format!("tcp://0.0.0.0:{}", config.port);
+        if let Err(e) = serve_with(app, &addr, hook).await {
+            eprintln!("app {i} server stopped: {e}");
+        }
+    };
+    runtime.block_on(async move {
         tokio::select! {
-            result = serve_with(app, &addr, hook) => {
-                if let Err(e) = result {
-                    eprintln!("app {i} server stopped: {e}");
-                }
-            }
+            () = serve => {}
             _ = stop => {}
         }
     });
@@ -242,7 +244,8 @@ fn test_options() -> AppOptions {
     AppOptions { anchor_interval: 1, ..AppOptions::default() }
 }
 
-/// Waits for the EL's Engine API and builds the app over its store and execution engine.
+/// Waits for the EL's Engine API and opens the app over its store and execution engine as
+/// `taiko-client abci` does, publishing its start for the Comet launcher.
 async fn build_app(c: &AppConfig) -> Result<App<RpcL1Source, RpcEngine>> {
     let opts = test_options();
     let engine =
@@ -264,7 +267,7 @@ async fn build_app(c: &AppConfig) -> Result<App<RpcL1Source, RpcEngine>> {
         http_timeout_for(opts.l1_timeout),
     ));
     let store = Store::new(c.store_dir.clone());
-    Ok(App::new(l1, engine, c.params.clone(), store, opts)?)
+    Ok(App::open(l1, engine, c.params.clone(), store, opts, None).await?)
 }
 
 /// A free host port (bound on all interfaces, then released).
