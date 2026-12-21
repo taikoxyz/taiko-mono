@@ -77,7 +77,7 @@ fn envelope_with_parent(
 }
 
 #[tokio::test]
-async fn response_only_fills_empty_pending_slots() {
+async fn response_preserves_cached_payload_and_stays_pending_only() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
     let cached_hash = B256::from([0xa1u8; 32]);
@@ -99,6 +99,23 @@ async fn response_only_fills_empty_pending_slots() {
 
     assert!(cache.get(&new_hash).is_some());
     assert!(state.get_recent(&new_hash).await.is_none());
+}
+
+#[tokio::test]
+async fn later_response_replaces_pending_response_with_wrong_parent() {
+    let mut cache = EnvelopeCache::with_capacity(4);
+    let state = SharedPreconfState::new(0);
+    let hash = B256::from([0xa4u8; 32]);
+    let parent = B256::from([0xb5u8; 32]);
+
+    let first = envelope_with_parent(hash, B256::from([0xb6u8; 32]), false);
+    store_admitted_envelope(&mut cache, &state, first, IngressSource::Response, None).await;
+    let corrected = envelope_with_parent(hash, parent, true);
+    store_admitted_envelope(&mut cache, &state, corrected, IngressSource::Response, Some(9)).await;
+
+    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, parent);
+    assert!(state.get_recent(&hash).await.is_none());
+    assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
 }
 
 #[tokio::test]
