@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 5335e524c71d37435d083ac75c13794b431b6a9e
+          ref: 03deef1835ec7d092dce0d1d4abbf6c3a5db9e7d
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
@@ -89,9 +89,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-5335e52-warm
+            type=raw,value=sha-03deef1
           labels: |
-            org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
+            org.opencontainers.image.revision=03deef1835ec7d092dce0d1d4abbf6c3a5db9e7d
 
       - name: Build and push by digest
         id: build
@@ -100,7 +100,9 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
-          build-args: ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+          build-args: |
+            ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+            CARGO_BUILD_JOBS=4
           cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
           cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true
@@ -163,9 +165,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-5335e52-warm
+            type=raw,value=sha-03deef1
           labels: |
-            org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
+            org.opencontainers.image.revision=03deef1835ec7d092dce0d1d4abbf6c3a5db9e7d
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
