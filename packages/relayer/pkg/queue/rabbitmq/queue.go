@@ -62,7 +62,7 @@ func (r *RabbitMQ) connect() error {
 			r.opts.Host,
 			r.opts.Port,
 		), amqp.Config{
-			Heartbeat: 1 * time.Second,
+			Heartbeat: 10 * time.Second,
 		})
 	if err != nil {
 		relayer.QueueConnectionInstantiatedErrors.Inc()
@@ -327,6 +327,17 @@ func (r *RabbitMQ) reopenChannel() error {
 	return nil
 }
 
+// reopen replaces a closed channel, and dials a new connection only when the old one is closed too.
+// RabbitMQ can close a channel and keep the connection, and connect would replace r.conn without
+// closing it, which leaves the old socket and its heartbeat running.
+func (r *RabbitMQ) reopen() error {
+	if r.conn != nil && !r.conn.IsClosed() {
+		return r.reopenChannel()
+	}
+
+	return r.connect()
+}
+
 // describeRedeclareFailure turns the broker's refusal to redeclare a queue into something an
 // operator can act on.
 //
@@ -406,7 +417,7 @@ func (r *RabbitMQ) Publish(
 		if err == amqp.ErrClosed {
 			slog.Error("amqp channel closed", "err", err.Error())
 
-			err := r.connect()
+			err := r.reopen()
 			if err != nil {
 				return err
 			}
@@ -543,7 +554,7 @@ func (r *RabbitMQ) Subscribe(ctx context.Context, msgChan chan<- queue.Message, 
 		if err == amqp.ErrClosed {
 			slog.Info("can't subscribe to rabbitmq, channel closed. attempting reconnection")
 
-			if err := r.connect(); err != nil {
+			if err := r.reopen(); err != nil {
 				slog.Error("error reconnecting to channel during subscribe", "err", err.Error())
 				return err
 			}
