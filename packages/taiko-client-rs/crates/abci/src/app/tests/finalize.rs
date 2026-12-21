@@ -1101,10 +1101,20 @@ pub(super) async fn multi_height_run(
     fx: &Fixture,
     dir: &Path,
 ) -> (App<MockL1, MockEngine>, Vec<(request::FinalizeBlock, response::FinalizeBlock)>) {
+    multi_height_run_of(fx, dir, RUN_HEIGHTS).await
+}
+
+/// [`multi_height_run`] of `heights` heights: each anchor after `H_0` lands the height below its
+/// block.
+pub(super) async fn multi_height_run_of(
+    fx: &Fixture,
+    dir: &Path,
+    heights: u64,
+) -> (App<MockL1, MockEngine>, Vec<(request::FinalizeBlock, response::FinalizeBlock)>) {
     let mut app = initialized(fx, dir).await;
     let (h0, l1_0) = (fx.genesis.genesis_height + 1, fx.genesis.l1_0);
     let mut decided = vec![];
-    for k in 0..RUN_HEIGHTS {
+    for k in 0..heights {
         if k > 0 {
             let state = app.state().unwrap();
             let mut inbox = fx.inbox_with(state.last_height);

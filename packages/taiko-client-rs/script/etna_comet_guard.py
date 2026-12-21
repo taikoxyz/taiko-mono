@@ -3,7 +3,8 @@
 Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from, and
 the pending-evidence store is deleted while Comet is stopped. Comet starts from the start the app
 authenticated and published: its genesis document and, for a state-sync join, its trust root.
-Loaded by path from start_etna_full_node.py and etna_validator.py.
+Stores that state sync left without the block above its height get stock's offline state-sync
+height first. Loaded by path from start_etna_full_node.py and etna_validator.py.
 """
 import errno
 import fcntl
@@ -14,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -32,6 +34,8 @@ PUBLISHED_TRUST_ROOT = "state-sync.json"
 PUBLICATION_POLL = 1.0  # seconds between looks for a publication
 # Stock stores whose presence means Comet has run on its genesis document.
 COMET_CHAIN_STORES = ("blockstore.db", "state.db")
+# Packaged beside etna-signer; marks stores that state sync left without the block above its height.
+COMET_IMPORT = "etna-comet-import"
 # The settings that carry the trust root, set only from the app's publication, and every
 # CMT_* (or CMT*) spelling of them.
 STATE_SYNC_SETTINGS = ("statesync.enable", "statesync.trust_height", "statesync.trust_hash")
@@ -264,6 +268,47 @@ def await_published_start(store, label, running=lambda: True):
     return None
 
 
+def chain_stores(home, settings):
+    """The stock chain stores Comet's db_dir holds; none before Comet first ran on a genesis."""
+    db_dir = rooted(home, read_setting(settings, "db_dir"))
+    return db_dir, [name for name in COMET_CHAIN_STORES if os.path.lexists(db_dir / name)]
+
+
+def require_state_sync_keys(home, settings, state_sync):
+    """Refuse a state-sync join whose config.toml lacks a key the published trust root overrides:
+    stock Comet's Viper applies a CMT_* override only to a key config.toml has, so the join would
+    silently skip state sync or fail to start. config.toml is the operator's and is never edited."""
+    missing = [path for path in STATE_SYNC_SETTINGS if path not in settings]
+    if state_sync.get("CMT_STATESYNC_ENABLE") == "true" and missing and not chain_stores(home, settings)[1]:
+        raise ValueError(f"the app published a state-sync trust root, but {Path(home) / 'config/config.toml'} has no "
+                         f"{', '.join(missing)}: stock CometBFT applies the launcher's CMT_STATESYNC_* overrides "
+                         "only to keys config.toml has; add them under [statesync] with any value, as `cometbft init` "
+                         "writes them")
+
+
+def mark_state_sync_height(home, settings, label, options):
+    """With Comet stopped, run `etna-comet-import mark-state-sync-height` on goleveldb stores: if
+    state sync bootstrapped them but no block above its height was saved, it sets stock's offline
+    state-sync height, so stock resumes block sync above it instead of panicking, and otherwise
+    changes nothing. A failure is logged and Comet starts as stock would. `options` are the
+    subprocess options that run it as the Comet identity."""
+    db_dir = rooted(home, read_setting(settings, "db_dir"))
+    if read_setting(settings, "db_backend") != "goleveldb" or not (db_dir / "state.db").is_dir():
+        return
+    signer = os.environ.get("ETNA_SIGNER_BIN") or str(Path(__file__).resolve().parents[1] / "etna-signer")
+    command = [str(Path(signer).with_name(COMET_IMPORT)), "mark-state-sync-height", "--db-dir", str(db_dir)]
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=120, **options)
+        if done.returncode != 0:
+            raise ValueError(done.stderr.decode(errors="replace").strip())
+        report = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"{label}_state_sync_height_unchecked: {error}", flush=True)
+        return
+    if isinstance(report, dict) and report.get("marked") is True:
+        print(f"{label}_state_sync_height_marked: {report.get('state_height')}", flush=True)
+
+
 def install_genesis(home, settings, genesis, label):
     """Make the published genesis document Comet's genesis_file: install it if absent, keep an
     identical one, replace a different one only while Comet's db_dir holds no chain stores (as
@@ -276,8 +321,7 @@ def install_genesis(home, settings, genesis, label):
     if current == genesis:
         return
     if current is not None:
-        db_dir = rooted(home, read_setting(settings, "db_dir"))
-        held = [name for name in COMET_CHAIN_STORES if os.path.lexists(db_dir / name)]
+        db_dir, held = chain_stores(home, settings)
         if held:
             raise ValueError(f"{path} differs from the genesis document the app published, and {db_dir} holds "
                              f"{', '.join(held)} of the chain it started: move CometBFT's data directory aside "

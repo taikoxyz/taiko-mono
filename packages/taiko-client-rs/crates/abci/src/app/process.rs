@@ -6,7 +6,7 @@ use alloy_primitives::Bytes;
 
 use super::{
     AbciError, App, deadline,
-    last_commit::{addresses, committed_flags},
+    last_commit::last_commit_signers,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
@@ -91,7 +91,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::ProcessProposal,
     ) -> Result<Validated, Rejection> {
         let votes = req.proposed_last_commit.as_ref().map_or(&[][..], |commit| &commit.votes);
-        let committed = committed_flags(&state.parent_signers, votes)?;
+        let (signers, committed) = last_commit_signers(state, votes)?;
         if self.superseded {
             return Err(Rejection::ChainSuperseded);
         }
@@ -123,7 +123,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             other => other?,
         };
-        let signers = addresses(&state.parent_signers);
         let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
         validate_selected_block(
             &chain,

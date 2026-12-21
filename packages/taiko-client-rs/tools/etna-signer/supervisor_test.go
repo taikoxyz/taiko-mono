@@ -42,6 +42,21 @@ func supervisorEnvironment(home, store, key, state string, extra ...string) []st
 	return append(environment, extra...)
 }
 
+// writeGenesis writes the chain's genesis document as Comet's genesis_file and as the start the
+// app publishes under store, which the supervisor waits for before it starts Comet.
+func writeGenesis(t *testing.T, home, store string) {
+	t.Helper()
+	genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
+	for _, dir := range []string{filepath.Join(home, "config"), filepath.Join(store, "comet")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "genesis.json"), genesis, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // validatorConfig is a supervised validator's config.toml.
 func validatorConfig(laddr string) []byte {
 	return []byte(fmt.Sprintf("priv_validator_laddr = %q\n[p2p]\npex = false\nmax_num_inbound_peers = 0\n", laddr))
@@ -139,10 +154,7 @@ func TestSupervisorLatchesUncertainSigningStateAcrossRestart(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, "config", "config.toml"), validatorConfig(laddr), 0600); err != nil {
 				t.Fatal(err)
 			}
-			genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
-			if err := os.WriteFile(filepath.Join(home, "config", "genesis.json"), genesis, 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeGenesis(t, home, store)
 			starts := filepath.Join(root, "comet-starts")
 			cometCommand, _ := json.Marshal([]string{python, "-c", "import os,time; open(os.environ['COMET_STARTS'],'a').write('start\\n'); time.sleep(300)"})
 			environment := supervisorEnvironment(home, store, key, state,
@@ -268,10 +280,7 @@ func TestSupervisorLatchesRefusedSigningState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config", "config.toml"), validatorConfig("unix://run/signer.sock"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
-	if err := os.WriteFile(filepath.Join(home, "config", "genesis.json"), genesis, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeGenesis(t, home, store)
 	starts := filepath.Join(root, "comet-starts")
 	cometCommand, _ := json.Marshal([]string{"/bin/sh", "-c", "echo start >> \"$COMET_STARTS\"; exec sleep 300"})
 	environment := supervisorEnvironment(home, store, key, state,
@@ -372,10 +381,7 @@ func TestSupervisorRestartsCrashedSignerFromItsHRS(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, "config", "config.toml"), validatorConfig(laddr), 0600); err != nil {
 				t.Fatal(err)
 			}
-			genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
-			if err := os.WriteFile(filepath.Join(home, "config", "genesis.json"), genesis, 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeGenesis(t, home, store)
 			starts, pids := filepath.Join(root, "comet-starts"), filepath.Join(root, "signer-pids")
 			cometCommand, _ := json.Marshal([]string{python, "-c", "import os,time; open(os.environ['COMET_STARTS'],'a').write('start\\n'); time.sleep(300)"})
 			signerCommand, _ := json.Marshal([]string{"/bin/sh", "-c", `echo $$ >> "$SIGNER_PIDS"; exec "$0" "$@"`, binary})

@@ -162,6 +162,9 @@ pub struct Status {
     pub generation: u64,
     /// `lastCheckpoint.height` proven by the head's anchor.
     pub last_checkpoint_height: u64,
+    /// The heights this node lists as state-sync snapshots, newest first
+    /// ([`AppState::served_snapshots`]); a published EL snapshot is taken at one of them.
+    pub served_snapshots: Vec<u64>,
     /// L1 block number of the head's anchor.
     pub anchor: u64,
     /// Where the sets that sign `head + 1` and `head + 2` come from ([`AppState::signers`]).
@@ -562,6 +565,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
+            served_snapshots: state
+                .served_snapshots()
+                .map(|checkpoint| checkpoint.height)
+                .collect(),
             anchor: state.anchor.number,
             signers: state.signers,
             halt_reason: self.halt.clone(),

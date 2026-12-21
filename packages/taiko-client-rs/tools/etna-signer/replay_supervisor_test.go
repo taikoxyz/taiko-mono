@@ -108,10 +108,7 @@ func TestSupervisedSameHeightReplay(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config", "config.toml"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
-	if err := os.WriteFile(filepath.Join(home, "config", "genesis.json"), genesis, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeGenesis(t, home, store)
 	// Comet start n writes the lines of <root>/log.<n> to its stdout as they appear.
 	starts := filepath.Join(root, "comet-starts")
 	stand := `import os,time

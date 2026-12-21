@@ -23,6 +23,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 # A validator's listed-peer P2P configuration.
 VALIDATOR_P2P = "[p2p]\npex = false\nmax_num_inbound_peers = 0\n"
+# The [statesync] keys `cometbft init` writes, which a published trust root overrides.
+STATE_SYNC_KEYS = '[statesync]\nenable = false\ntrust_height = 0\ntrust_hash = ""\n'
 # A stock Ed25519 node key and its peer ID, as TestTransportPeerIDVector pins them.
 PEER_ID_VECTOR = ('{"priv_key":{"type":"tendermint/PrivKeyEd25519","value":"nZGcTgiuNXtFuZUZGISAcSje3hVT+bGhna2LmuPCFRKyPL6KLy400isFcvbvDSQ5ljD7QR05nMHahbB+NhZltA=="}}',
                   "12D3KooWMp8TizWt75VicSKSACXjXQ8pByDngq47VN51SMPF5mfh")
@@ -215,6 +217,19 @@ class SupervisorLifecycle(TrustPeer):
                        '  reply=query()\n'
                        '  if json.loads(reply).get("comet", True) is not None: (root/"signer_reply").write_bytes(reply)\n'
                        ' time.sleep(.05)'),
+            # Records its argv, the Comet starts so far and whether the last Comet is still alive;
+            # prints mark_report, or fails while mark_fail exists.
+            "etna-comet-import": ('import json,os,sys\nfrom pathlib import Path\n'
+                                  'pid=Path(os.environ["COMET_PID"]);root=pid.parent;starts=Path(os.environ["STARTS"])\n'
+                                  'def alive(p):\n'
+                                  ' try: os.kill(p,0); return True\n'
+                                  ' except ProcessLookupError: return False\n'
+                                  'record=dict(argv=sys.argv[1:],starts=len(starts.read_text().splitlines()) if starts.exists() else 0,\n'
+                                  ' comet_alive=pid.exists() and alive(int(pid.read_text())))\n'
+                                  '(root/"marks").open("a").write(json.dumps(record)+"\\n")\n'
+                                  'if (root/"mark_fail").exists(): sys.stderr.write((root/"mark_fail").read_text()); sys.exit(1)\n'
+                                  'report=root/"mark_report"\n'
+                                  'print(report.read_text() if report.exists() else json.dumps(dict(state_height=0,marked=False)))'),
         }.items():
             path = self.bin / name
             path.write_text("#!/usr/bin/env python3\n" + body + "\n")
@@ -313,6 +328,7 @@ class SupervisorLifecycle(TrustPeer):
         genesis = (self.home / "config/genesis.json").read_bytes()
         self.assertEqual(self.comets()[0]["statesync"], dict(CMT_STATESYNC_ENABLE="false"))
         publish_start(self.store, genesis, trust=dict(trust_height=917, trust_hash="8F" * 32))
+        (self.home / "config/config.toml").write_text(self.base_config + STATE_SYNC_KEYS + VALIDATOR_P2P)
         self.restart_with(CMT_STATESYNC_TRUST_HEIGHT="5")
         self.assertEqual(self.comets()[-1]["statesync"], dict(CMT_STATESYNC_ENABLE="true", CMT_STATESYNC_TRUST_HEIGHT="917",
                                                              CMT_STATESYNC_TRUST_HASH="8F" * 32))
@@ -1439,8 +1455,7 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
 
     def test_comet_argv_flags_for_pinned_settings_are_refused(self):
         for flag in ("--p2p.pex", "--p2p.pex=true", "--p2p.seeds=aa@127.0.0.1:1", "--rpc.unsafe",
-                     "--consensus.double_sign_check_height=1", "--db_dir=elsewhere", "--priv_validator_laddr=tcp://127.0.0.1:1",
-                     "--statesync.enable", "--statesync.trust_height=9", "--statesync.trust_hash=AB"):
+                     "--consensus.double_sign_check_height=1", "--db_dir=elsewhere", "--priv_validator_laddr=tcp://127.0.0.1:1"):
             with self.subTest(flag=flag):
                 self.assert_refused_before_children(f"refuses a --{flag.lstrip('-').split('=')[0]} flag",
                                                     env={"ETNA_COMET_COMMAND_JSON": json.dumps([str(self.bin / "cometbft"), "start", flag])})
@@ -1514,6 +1529,42 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
                 self.assert_refused_before_children("pins no valid CometBFT consensus.timeout_commit floor")
         self.manifest.write_text(json.dumps(earlier))
         self.assert_refused_before_children("pins no valid CometBFT consensus.timeout_commit floor")
+
+    def test_a_state_sync_join_needs_the_state_sync_keys_in_config_toml(self):
+        """Stock Comet applies a CMT_* override only to a key config.toml has, so a published trust
+        root for an empty data directory needs every statesync key there; otherwise the supervisor
+        refuses before any child, naming the missing keys, and never edits config.toml."""
+        publish_start(self.store, (self.home / "config/genesis.json").read_bytes(),
+                      trust=dict(trust_height=917, trust_hash="8F" * 32))
+        config = self.home / "config/config.toml"
+        self.assert_refused_before_children(f"{config} has no statesync.enable, statesync.trust_height, "
+                                            "statesync.trust_hash: stock CometBFT applies")
+        self.assert_refused_before_children(f"{config} has no statesync.trust_hash",
+                                            "[statesync]\nenable = false\ntrust_height = 0")
+        self.assertEqual(config.read_text(), self.base_config + "[statesync]\nenable = false\ntrust_height = 0\n" + VALIDATOR_P2P)
+        self.restart_over_settings(STATE_SYNC_KEYS)
+        self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
+        self.assertEqual(self.comets()[-1]["statesync"], dict(CMT_STATESYNC_ENABLE="true", CMT_STATESYNC_TRUST_HEIGHT="917",
+                                                             CMT_STATESYNC_TRUST_HASH="8F" * 32))
+
+    def test_stores_are_marked_before_every_comet_start(self):
+        """Before every Comet start, with the last Comet reaped, the supervisor runs `etna-comet-import
+        mark-state-sync-height` beside the signer on goleveldb stores and logs a height it marked; a
+        failure is logged and the pair still starts."""
+        self.assertFalse((self.root / "marks").exists())
+        (self.home / "data/state.db").mkdir()
+        (self.root / "mark_report").write_text(json.dumps(dict(state_height=917, marked=True)))
+        self.restart_over_settings("")
+        self.wait(lambda: self.starts() == 2)
+        (self.root / "mark_fail").write_text("open the state store (is CometBFT stopped?)")
+        self.publish(1, self.session)
+        self.wait(lambda: self.starts() == 3)
+        log = Path(self.log.name).read_text(errors="replace")
+        self.assertIn("etna_supervisor_state_sync_height_marked: 917", log)
+        self.assertIn("etna_supervisor_state_sync_height_unchecked: open the state store (is CometBFT stopped?)", log)
+        marks = [json.loads(line) for line in (self.root / "marks").read_text().splitlines()]
+        argv = ["mark-state-sync-height", "--db-dir", str(self.home.resolve() / "data")]
+        self.assertEqual(marks, [dict(argv=argv, starts=starts, comet_alive=False) for starts in (1, 2)])
 
     def test_pending_evidence_store_is_deleted_before_every_comet_start(self):
         data = self.home / "data"

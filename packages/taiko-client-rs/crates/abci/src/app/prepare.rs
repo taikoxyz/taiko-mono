@@ -3,11 +3,11 @@
 use std::future::Future;
 
 use crate::wire::{request, response};
-use alloy_primitives::Bytes;
+use alloy_primitives::{Address, Bytes};
 
 use super::{
     AbciError, App, deadline,
-    last_commit::{addresses, extended_committed_flags},
+    last_commit::last_commit_signers,
     unix_secs,
     validate::{Rejection, check_anchor, check_execution_size, expected_header},
 };
@@ -23,7 +23,9 @@ use crate::{
 
 /// What [`App::select_proposal`] settles before anything reads the EL.
 struct Selection {
-    /// Which of the parent's signers the request's `local_last_commit` counts as committed.
+    /// The addresses of the set that signs the parent, in CometBFT order.
+    signers: Vec<Address>,
+    /// Which of them the request's `local_last_commit` counts as committed.
     committed: Vec<bool>,
     /// The anchor witness, when the anchor moves or at `H0`.
     anchor: Option<AnchorWitness>,
@@ -91,7 +93,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::PrepareProposal,
     ) -> Result<Selection, Rejection> {
         let votes = req.local_last_commit.as_ref().map_or(&[][..], |commit| &commit.votes);
-        let committed = extended_committed_flags(&state.parent_signers, votes)?;
+        let (signers, committed) = last_commit_signers(state, votes)?;
         if self.superseded {
             return Err(Rejection::ChainSuperseded);
         }
@@ -101,7 +103,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
         let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
-        Ok(Selection { committed, anchor, anchor_state })
+        Ok(Selection { signers, committed, anchor, anchor_state })
     }
 
     /// Builds the encoded envelope for `selection` once the committed parent is on the EL.
@@ -111,12 +113,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::PrepareProposal,
         selection: Selection,
     ) -> Result<Bytes, Rejection> {
-        let Selection { committed, anchor, anchor_state } = selection;
+        let Selection { signers, committed, anchor, anchor_state } = selection;
         self.check_selected_checkpoint(state, anchor.as_ref(), &anchor_state).await?;
         let params = &self.params;
         let height = req.height.value();
         self.prefetch_fallback_keys(state, &anchor_state).await?;
-        let signers = addresses(&state.parent_signers);
         let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
         let expected = expected_header(
             &state.chain_context(),

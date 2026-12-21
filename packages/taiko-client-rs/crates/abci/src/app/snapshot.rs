@@ -87,13 +87,12 @@ struct Candidate {
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Handles `ListSnapshots`: one snapshot of each retained landed checkpoint whose chunk this
-    /// node can rebuild (DATA-5.4-8).
+    /// Handles `ListSnapshots`: one snapshot of each served checkpoint
+    /// ([`AppState::served_snapshots`]) whose chunk this node can rebuild (DATA-5.4-8).
     pub(super) fn list_snapshots(&self) -> response::ListSnapshots {
         let Some(state) = &self.state else { return Default::default() };
         let snapshots = state
-            .snapshot_checkpoints
-            .iter()
+            .served_snapshots()
             .filter_map(|checkpoint| {
                 let chunk = self.chunk(checkpoint)?;
                 Some(Snapshot {
@@ -118,7 +117,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .state
             .as_ref()
             .filter(|_| req.format == SNAPSHOT_FORMAT && req.chunk == 0)
-            .and_then(|state| state.snapshot_checkpoints.iter().find(|c| c.height == req.height))
+            .and_then(|state| state.served_snapshots().find(|c| c.height == req.height))
             .and_then(|checkpoint| self.chunk(checkpoint));
         response::LoadSnapshotChunk { chunk: chunk.unwrap_or_default().into() }
     }
@@ -294,42 +293,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 extra.generation
             )));
         }
-        let limit = self.opts.l1_timeout;
-        match &c.witness {
-            BootstrapWitness::Initial(_) => {
-                for header in &c.fixed.l1_headers {
-                    let (number, hash) = (header.number(), header.hash());
-                    let finality = own_finality(self.l1(), number, hash);
-                    match within("genesis header finality", limit, finality).await? {
-                        OwnFinality::Canonical => {}
-                        OwnFinality::NotFinal { .. } => {
-                            return Err(AbciError::GenesisNotFinal { number, hash });
-                        }
-                        OwnFinality::OffChain { .. } => {
-                            return Ok(Err(format!(
-                                "genesis L1 block {number} is not on the own L1"
-                            )));
-                        }
-                    }
-                }
-            }
-            BootstrapWitness::Recovery(w) => {
-                let check = check_recovery_canonicality(self.l1(), &self.params, w);
-                match within("recovery evidence check", limit, async {
-                    Ok::<_, AbciError>(check.await)
-                })
-                .await?
-                {
-                    Ok(()) => {}
-                    Err(RecoveryError::Invalid(reason)) => {
-                        return Ok(Err(format!(
-                            "the recovery evidence fails on the own L1: {reason}"
-                        )));
-                    }
-                    Err(error) => return Err(error.into()),
-                }
-            }
+        if let Err(reason) = self.check_genesis_on_own_l1(&c.fixed, &c.witness).await? {
+            return Ok(Err(reason));
         }
+        let limit = self.opts.l1_timeout;
         let anchor = self.own_anchor(extra.anchor).await?;
         if header.parent_beacon_block_root != Some(anchor.state_root) ||
             anchor.inbox.recovery_generation != generation
@@ -388,6 +355,54 @@ impl<L: L1Source, E: Engine> App<L, E> {
         state.signers = Signers { next, after };
         check_stored_state(&state, &self.params)?;
         Ok(Ok((state, bootstrap)))
+    }
+
+    /// Checks the L1 evidence of a verified genesis document against the own finalized L1: its
+    /// L1 headers final and canonical there and, for a recovery, its generation record and c's
+    /// landing still current. `Ok(Err(reason))` when the own L1 contradicts it; an L1 block that
+    /// is not final yet is missing data.
+    pub(super) async fn check_genesis_on_own_l1(
+        &self,
+        fixed: &VerifiedGenesis,
+        witness: &BootstrapWitness,
+    ) -> Result<Result<(), String>, AbciError> {
+        let limit = self.opts.l1_timeout;
+        match witness {
+            BootstrapWitness::Initial(_) => {
+                for header in &fixed.l1_headers {
+                    let (number, hash) = (header.number(), header.hash());
+                    let finality = own_finality(self.l1(), number, hash);
+                    match within("genesis header finality", limit, finality).await? {
+                        OwnFinality::Canonical => {}
+                        OwnFinality::NotFinal { .. } => {
+                            return Err(AbciError::GenesisNotFinal { number, hash });
+                        }
+                        OwnFinality::OffChain { .. } => {
+                            return Ok(Err(format!(
+                                "genesis L1 block {number} is not on the own L1"
+                            )));
+                        }
+                    }
+                }
+            }
+            BootstrapWitness::Recovery(w) => {
+                let check = check_recovery_canonicality(self.l1(), &self.params, w);
+                match within("recovery evidence check", limit, async {
+                    Ok::<_, AbciError>(check.await)
+                })
+                .await?
+                {
+                    Ok(()) => {}
+                    Err(RecoveryError::Invalid(reason)) => {
+                        return Ok(Err(format!(
+                            "the recovery evidence fails on the own L1: {reason}"
+                        )));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// Where the set that signs s + 1, `state`'s current set, comes from, from the anchor of
@@ -525,13 +540,11 @@ fn decode_candidate(
     if valstate::app_hash(chunk.el_hash, val_state.hash()) != offer.app_hash {
         return Err("ELHash(s) and the validator state do not give the trusted app hash".into());
     }
-    let fixed = crate::genesis::verify_original_genesis(&chunk.genesis, params)
+    let (fixed, witness) = verified_genesis(&chunk.genesis, params)
         .map_err(|error| format!("the genesis document fails: {error}"))?;
     if offer.height <= fixed.start_height() {
         return Err("the snapshot is not above the generation's start".into());
     }
-    let app_state = serde_json::to_vec(&chunk.genesis.app_state).expect("the app state serializes");
-    let witness = decode_bootstrap_state(&app_state).expect("a verified genesis document decodes");
     Ok(Candidate {
         height: offer.height,
         el_hash: chunk.el_hash,
@@ -540,4 +553,16 @@ fn decode_candidate(
         fixed,
         witness,
     })
+}
+
+/// What the original genesis document `doc` verifies to without I/O, and the bootstrap witness it
+/// embeds.
+pub(super) fn verified_genesis(
+    doc: &GenesisDoc,
+    params: &ChainParams,
+) -> Result<(VerifiedGenesis, BootstrapWitness), crate::GenesisError> {
+    let fixed = crate::genesis::verify_original_genesis(doc, params)?;
+    let app_state = serde_json::to_vec(&doc.app_state).expect("the app state serializes");
+    let witness = decode_bootstrap_state(&app_state).expect("a verified genesis document decodes");
+    Ok((fixed, witness))
 }

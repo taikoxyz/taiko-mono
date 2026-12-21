@@ -10,7 +10,9 @@ use alloy_consensus::Header;
 use alloy_primitives::{B256, hex};
 use serde::Serialize;
 
-use super::{AbciError, App, ErrorClass, classify, finalize::Backoff, within};
+use super::{
+    AbciError, App, ErrorClass, classify, finalize::Backoff, snapshot::verified_genesis, within,
+};
 use crate::{
     engine::Engine,
     genesis::{GenesisDoc, GenesisError, build_genesis, verify_original_genesis},
@@ -261,18 +263,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 head.number
             )));
         }
-        // A recovery genesis document embeds the EL headers at c and c − 1.
-        if generation > 0 {
-            for number in start.saturating_sub(1)..=start {
-                self.required_header(
-                    number,
-                    start.saturating_sub(1),
-                    "the recovery genesis document",
-                )
-                .await?;
-            }
-        }
-        let genesis = self.generation_genesis(generation).await?;
+        let genesis = self.fresh_genesis(generation, start).await?;
         let fixed = verify_original_genesis(&genesis, &self.params).map_err(genesis_blocked)?;
         if fixed.start_height() != start {
             return Err(Blocked::Wait(format!(
@@ -301,6 +292,49 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         self.check_state(&block).await?;
         Ok(Start::Genesis(genesis))
+    }
+
+    /// The current generation's original genesis document for a store without state of its own:
+    /// the copy in the store when there is one, written by a state sync that CometBFT did not
+    /// complete or placed by the operator, checked against own finalized L1 as
+    /// `ApplySnapshotChunk` checks a chunk's; otherwise built from own L1 and, for a recovery,
+    /// the EL's blocks c − 1 and c, which a recovery genesis document embeds.
+    async fn fresh_genesis(&self, generation: u64, start: u64) -> Result<GenesisDoc, Blocked> {
+        let path = self.store.original_genesis_path();
+        if let Some(genesis) =
+            self.store.load_original_genesis().map_err(|e| refuse(e.to_string()))?
+        {
+            let stored = format!("the genesis document {}", path.display());
+            let (fixed, witness) = verified_genesis(&genesis, &self.params)
+                .map_err(|error| refuse(format!("{stored} fails: {error}")))?;
+            let of = fixed.recovery.as_ref().map_or(0, |recovery| recovery.generation);
+            if of != generation {
+                return Err(refuse(format!(
+                    "{stored} is generation {of}'s, not the current generation {generation}'s: \
+                     move it aside"
+                )));
+            }
+            if let Err(reason) = self.check_genesis_on_own_l1(&fixed, &witness).await? {
+                return Err(refuse(format!("{stored} fails on own finalized L1: {reason}")));
+            }
+            return Ok(genesis);
+        }
+        if generation > 0 {
+            let parent = start.saturating_sub(1);
+            for number in parent..=start {
+                self.required_header(number, parent, "the recovery genesis document")
+                    .await
+                    .map_err(|blocked| match blocked {
+                        Blocked::Refuse(reason) => refuse(format!(
+                            "{reason}, or copy this generation's genesis.json from a node that \
+                             runs it to {}",
+                            path.display()
+                        )),
+                        wait => wait,
+                    })?;
+            }
+        }
+        self.generation_genesis(generation).await
     }
 
     /// The current generation's original genesis document, built from the own L1 (and, for a

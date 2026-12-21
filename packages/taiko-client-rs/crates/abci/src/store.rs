@@ -287,6 +287,10 @@ pub struct Checkpoint {
 /// it as its state-sync trust root: stock CometBFT's evidence `MaxAgeNumBlocks` plus one.
 pub const SNAPSHOT_TRUST_DEPTH: u64 = crate::genesis::EVIDENCE_MAX_AGE_NUM_BLOCKS + 1;
 
+/// How many snapshots stock CometBFT's state-sync reactor offers peers: the most recent ones the
+/// app lists (its `recentSnapshots`), so every listed snapshot must be usable.
+pub const SNAPSHOTS_ADVERTISED: usize = 10;
+
 impl AppState {
     /// The fixed global L2 boundary preceding this generation's first block.
     pub fn start_height(&self) -> u64 {
@@ -317,9 +321,8 @@ impl AppState {
     /// Adds the checkpoint the committed anchor proves to [`AppState::snapshot_checkpoints`] when
     /// it lies above the generation's start and every recorded one (DATA-5.4-8).
     ///
-    /// Keeps the newest recorded checkpoint that has another at least [`SNAPSHOT_TRUST_DEPTH`]
-    /// above it, which a joining node can take with that one as its trust root, and every newer
-    /// one.
+    /// Keeps the [`SNAPSHOTS_ADVERTISED`] newest usable checkpoints
+    /// ([`AppState::served_snapshots`]) and every newer one, which becomes usable later.
     pub fn record_snapshot_checkpoint(&mut self) {
         let facts = &self.anchor.inbox;
         let checkpoint =
@@ -330,12 +333,24 @@ impl AppState {
             return;
         }
         self.snapshot_checkpoints.push(checkpoint);
-        let usable = self.snapshot_checkpoints.iter().rposition(|recorded| {
-            recorded.height.saturating_add(SNAPSHOT_TRUST_DEPTH) <= checkpoint.height
-        });
-        if let Some(usable) = usable {
-            self.snapshot_checkpoints.drain(..usable);
-        }
+        let unserved = self.usable_snapshots().saturating_sub(SNAPSHOTS_ADVERTISED);
+        self.snapshot_checkpoints.drain(..unserved);
+    }
+
+    /// The snapshots this node lists, newest first: the [`SNAPSHOTS_ADVERTISED`] newest recorded
+    /// checkpoints with a recorded landing at least [`SNAPSHOT_TRUST_DEPTH`] above them, which a
+    /// joining node can take with that landing as its trust root.
+    pub fn served_snapshots(&self) -> impl Iterator<Item = &Checkpoint> {
+        self.snapshot_checkpoints[..self.usable_snapshots()].iter().rev().take(SNAPSHOTS_ADVERTISED)
+    }
+
+    /// How many of the oldest [`AppState::snapshot_checkpoints`] are usable: the newest recorded
+    /// landing stands at least [`SNAPSHOT_TRUST_DEPTH`] above them.
+    fn usable_snapshots(&self) -> usize {
+        let Some(newest) = self.snapshot_checkpoints.last() else { return 0 };
+        self.snapshot_checkpoints.partition_point(|recorded| {
+            recorded.height.saturating_add(SNAPSHOT_TRUST_DEPTH) <= newest.height
+        })
     }
 }
 
@@ -725,6 +740,12 @@ impl Store {
         self.save_immutable_json(bootstrap, RECOVERY_BOOTSTRAP_FILE)
     }
 
+    /// The file of the generation's original genesis document, which `InitChain` and state sync
+    /// write and an operator may place in an empty store ([`crate::app::start`]).
+    pub fn original_genesis_path(&self) -> PathBuf {
+        self.dir.join(ORIGINAL_GENESIS_FILE)
+    }
+
     /// Loads the generation's original genesis document, which state-sync snapshots carry.
     pub(crate) fn load_original_genesis(&self) -> Result<Option<GenesisDoc>, StoreError> {
         self.load_json(ORIGINAL_GENESIS_FILE)
@@ -1038,10 +1059,10 @@ mod tests {
         assert_eq!(Store::new(dir.path().into()).load_original_genesis().unwrap(), Some(doc));
     }
 
-    /// The newest checkpoint with another at least 17 heights above it stays, with every newer
-    /// one; a checkpoint at the start or not above the newest recorded one is not added.
+    /// A checkpoint at the start or not above the newest recorded one is not added; the 10 newest
+    /// usable ones (a recorded landing at least 17 above) stay, with every newer one.
     #[test]
-    fn snapshot_checkpoints_keep_the_newest_usable_one_and_every_newer_one() {
+    fn snapshot_checkpoints_keep_the_newest_usable_ones_and_every_newer_one() {
         let mut s = state();
         s.snapshot_checkpoints.clear();
         let land = |s: &mut AppState, height: u64| {
@@ -1053,13 +1074,39 @@ mod tests {
         assert_eq!(land(&mut s, 0), Vec::<u64>::new(), "the start");
         assert_eq!(land(&mut s, 10), [10]);
         assert_eq!(land(&mut s, 20), [10, 20]);
-        assert_eq!(land(&mut s, 26), [10, 20, 26]);
-        assert_eq!(land(&mut s, 26), [10, 20, 26], "not above the newest");
-        assert_eq!(land(&mut s, 27), [10, 20, 26, 27], "10 becomes usable");
-        assert_eq!(land(&mut s, 37), [20, 26, 27, 37], "20 is the newest usable");
-        assert_eq!(land(&mut s, 100), [37, 100]);
-        assert_eq!(land(&mut s, 90), [37, 100], "below the newest");
-        assert_eq!(s.snapshot_checkpoints[1].hash, B256::with_last_byte(100));
+        assert_eq!(land(&mut s, 20), [10, 20], "not above the newest");
+        assert_eq!(land(&mut s, 15), [10, 20], "below the newest");
+        assert_eq!(s.snapshot_checkpoints[1].hash, B256::with_last_byte(20));
+        for height in 21..=40 {
+            land(&mut s, height);
+        }
+        // A landing at 41 makes 10 and 20..=24 usable: six, so every one stays.
+        assert_eq!(land(&mut s, 41)[..7], [10, 20, 21, 22, 23, 24, 25]);
+        for height in 42..=45 {
+            land(&mut s, height);
+        }
+        // At 46, 10 and 20..=29 are usable: the oldest of these eleven goes.
+        assert_eq!(land(&mut s, 46), (20..=46).collect::<Vec<_>>());
+        let kept: Vec<u64> = (37..=46).chain([100]).collect();
+        assert_eq!(land(&mut s, 100), kept, "the newest 10 usable ones and the newest");
+    }
+
+    /// Only usable checkpoints are listed, newest first, at most 10.
+    #[test]
+    fn served_snapshots_are_the_newest_usable_checkpoints() {
+        let mut s = state();
+        let served = |s: &AppState| s.served_snapshots().map(|c| c.height).collect::<Vec<_>>();
+        let checkpoint = |height| Checkpoint { height, hash: B256::with_last_byte(height as u8) };
+        s.snapshot_checkpoints = (1..=26).map(checkpoint).collect();
+        assert_eq!(served(&s), [9, 8, 7, 6, 5, 4, 3, 2, 1]);
+        s.snapshot_checkpoints = (1..=27).map(checkpoint).collect();
+        assert_eq!(served(&s), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1], "a landing at 27 serves 10");
+        s.snapshot_checkpoints = (1..=40).map(checkpoint).collect();
+        assert_eq!(served(&s), (14..=23).rev().collect::<Vec<_>>(), "the newest 10");
+        s.snapshot_checkpoints = (1..=16).map(checkpoint).collect();
+        assert!(served(&s).is_empty(), "no landing 17 above any");
+        s.snapshot_checkpoints.clear();
+        assert!(served(&s).is_empty());
     }
 
     #[test]

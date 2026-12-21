@@ -50,8 +50,7 @@ func TestSupervisorSIGKILLBeforeHaltRetainsSignerFence(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config", "config.toml"), validatorConfig("unix://run/signer.sock"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	genesis, _ := json.Marshal(map[string]any{"chain_id": chain})
-	os.WriteFile(filepath.Join(home, "config", "genesis.json"), genesis, 0600)
+	writeGenesis(t, home, store)
 	config, _ := json.Marshal(fixture)
 	configPath := filepath.Join(root, "fixture.json")
 	os.WriteFile(configPath, config, 0600)

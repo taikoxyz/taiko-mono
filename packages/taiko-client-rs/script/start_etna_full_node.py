@@ -5,8 +5,9 @@ Every start is one run of this launcher: holding the writer lease, and so with n
 on the home, it reads and checks the Comet config, waits for the start the app published under
 ETNA_APP_STORE, installs its genesis document, copies the executable into a sealed memfd whose
 digest must be the one the deployment manifest pins, deletes the pending-evidence store and
-nothing else, and execs exactly that memfd with the published trust root, as the validator
-supervisor does (etna_comet_guard.py).
+nothing else, marks stores that state sync left without the block above its height, and execs
+exactly that memfd with the published trust root, as the validator supervisor does
+(etna_comet_guard.py).
 """
 import fcntl
 import importlib.util
@@ -74,10 +75,13 @@ def main():
     settings = guard.config_values(config)
     evidence = guard.evidence_store(home, settings)
     genesis, state_sync = guard.await_published_start(store, "etna_full_node")
+    guard.require_state_sync_keys(home, settings, state_sync)
     guard.install_genesis(home, settings, genesis, "etna_full_node")
     binary = os.environ.get("ETNA_COMET_BIN", "cometbft")
     executable = guard.sealed_comet_executable(manifest, binary)
     guard.remove_pending_evidence(evidence, "etna_full_node")
+    as_comet = {} if identity == (os.geteuid(), os.getegid()) else dict(user=identity[0], group=identity[1], extra_groups=[])
+    guard.mark_state_sync_height(home, settings, "etna_full_node", as_comet)
     assume_comet_identity(*identity)
     os.chdir(home)
     # Comet inherits the sealed copy it runs from, as an interpreter would need for a script.

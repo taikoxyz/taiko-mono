@@ -605,6 +605,7 @@ async fn status_query_reports_the_committed_head() {
             head: fx.genesis.genesis_height,
             generation: 0,
             last_checkpoint_height: fx.genesis.genesis_height,
+            served_snapshots: vec![],
             anchor: fx.genesis.l1_0,
             signers: Signers::start(&fx.fallback_keys),
             halt_reason: None,

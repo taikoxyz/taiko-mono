@@ -1,5 +1,5 @@
 // etna-comet-import exports and repairs a generation's first block after the stock handshake
-// stopped on it.
+// stopped on it, and marks stores that state sync left without their first block.
 package main
 
 import (
@@ -20,7 +20,28 @@ func run(args []string) error {
 	if len(args) != 0 && args[0] == "repair-first-block" {
 		return repairFirstBlock(args[1:])
 	}
-	return errors.New("expected export-first-block or repair-first-block")
+	if len(args) != 0 && args[0] == "mark-state-sync-height" {
+		return markStateSyncHeight(args[1:])
+	}
+	return errors.New("expected export-first-block, repair-first-block or mark-state-sync-height")
+}
+
+// markStateSyncHeight sets stock's offline state-sync height on stopped stores that state sync
+// left without the block above its height, printing one JSON report line.
+func markStateSyncHeight(args []string) error {
+	flags := flag.NewFlagSet("mark-state-sync-height", flag.ContinueOnError)
+	dbDir := flags.String("db-dir", "", "the stopped node's effective db_dir holding goleveldb state.db and blockstore.db")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *dbDir == "" {
+		return errors.New("mark-state-sync-height requires only --db-dir")
+	}
+	mark, err := checkpoint.MarkStateSyncHeight(*dbDir)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(mark)
 }
 
 // exportFirstBlock prints a stopped node's certified first generation block as a blocks.jsonl line.

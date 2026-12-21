@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use super::{
     AbciError, App, FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, app_hash,
     deadline,
-    last_commit::decided_signers,
+    last_commit::last_commit_signers,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
@@ -136,7 +136,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::FinalizeBlock,
         height: u64,
     ) -> Result<Validated, AbciError> {
-        let (signers, committed) = decided_signers(state, &req.decided_last_commit.votes)
+        let (signers, committed) = last_commit_signers(state, &req.decided_last_commit.votes)
             .map_err(|error| safety_halt(height, "last_commit", Rejection::LastCommit(error)))?;
         let bft_secs = unix_secs(req.time);
         let txs: Vec<Bytes> = req.txs.iter().cloned().map(Bytes::from).collect();

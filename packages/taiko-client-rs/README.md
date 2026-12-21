@@ -448,11 +448,16 @@ safety halt or `fatal-evidence.txt`. Nothing is deleted or moved.
   at every start. A store that holds only the snapshot at s, with the EL still at s, is a state
   sync interrupted before CometBFT stored its state: it is checked and gets a trust root as an
   empty store would.
-- **Recovery generations.** The generation's genesis document embeds the EL blocks c − 1 and c, so
-  the EL needs them in every fresh start, a state-sync start included. An EL whose head is above
-  c on the superseded generation's chain (its head's `extraData` names an older generation)
-  starts from genesis at c, and `InitChain` makes c canonical again; any other EL above c must be
-  a landed checkpoint of the new generation.
+- **Recovery generations.** The generation's genesis document embeds the EL blocks c − 1 and c.
+  A fresh start takes the document from `original-genesis.json` in the data directory when that
+  file exists, after checking it against own finalized L1 as state sync checks a chunk's: a state
+  sync that CometBFT did not finish leaves it there, and an operator may copy it from any node
+  of the generation (its published `comet/genesis.json`). Otherwise the start builds the document
+  from own L1 and the EL's blocks c − 1 and c, and refuses an EL that lacks them. An EL installed
+  more than 255 blocks above c and past U holds neither, so its state-sync start needs the copy.
+  An EL whose head is above c on the superseded generation's chain (its head's `extraData` names
+  an older generation) starts from genesis at c, and `InitChain` makes c canonical again; any
+  other EL above c must be a landed checkpoint of the new generation.
 - **Refused.** A store of a superseded generation names the recovery steps: move the app data
   directory and CometBFT's data directory aside, restore or roll the EL back to c, and start
   again. An EL below the start, at another block than the start, off the settled chain, without
@@ -473,6 +478,10 @@ settings in the launcher's environment; without one, Comet gets `CMT_STATESYNC_E
 no operator-configured trust root is used. Stock Comet skips state sync once its own state is past
 height 0. `[statesync]` `rpc_servers` (at least two of this chain's) and `trust_period` (longer
 than the age of L's block; the default 168h covers a fresh trust root) stay in `config.toml`.
+Stock CometBFT applies a `CMT_*` override only to a key `config.toml` already has, so a launcher
+refuses a state-sync join (a published trust root and a `db_dir` without `blockstore.db` or
+`state.db`) unless `config.toml` has `[statesync]` `enable`, `trust_height` and `trust_hash`, with
+any values, as `cometbft init` writes them. It never edits `config.toml`.
 
 #### Join at a landed checkpoint
 
@@ -481,10 +490,13 @@ than the age of L's block; the default 168h covers a fresh trust root) stay in `
    the published header manifest, `--trusted-el-hash` and `--trusted-state-root` the published
    values of s, and `--trusted-genesis-hash` what `etna-el-import chain-identity` derives from the
    operator's own `--chain`. These flags check the copy's integrity only; the start decision
-   authenticates s. The manifest's headers must start at or below the header floor above, and at
-   or below c − 1 in a recovery generation; it holds at most 262,145 headers.
-2. Start `abci` with an empty `--data-dir` and the EL at s. It publishes the trust root once a
-   landing at least 17 above s is final on own L1.
+   authenticates s. The manifest's headers must start at or below the header floor above; it
+   holds at most 262,145 headers. The publisher takes s from `served_snapshots` in a serving
+   app node's `/status` (ABCI query), so that CometBFT finds peers that serve a snapshot at s.
+2. Start `abci` with an empty `--data-dir` and the EL at s. In a recovery generation whose EL
+   lacks c − 1 or c, first copy the generation's `genesis.json` into that directory as
+   `original-genesis.json`. It publishes the trust root once a landing at least 17 above s is
+   final on own L1.
 3. Start CometBFT through its launcher on an empty data directory.
 
 The app accepts a snapshot (format 1, one chunk) only at its EL's head s with the state at s, so
@@ -497,10 +509,14 @@ accepts the same s again. The join grants no signing readiness: a validator resu
 registered or fallback key and the same chain_id's HRS after matching its own finalized target.
 
 Every app node serves snapshots, without `[statesync]` settings, of the landed checkpoints its
-anchors prove: the newest one that has another landing at least 17 blocks above it and every newer
-one. It rebuilds each chunk on request from the validator-state segment logs and the
-`original-genesis.json` it writes at `InitChain` and at state sync; CometBFT offers peers only the
-10 newest.
+anchors prove that a joining node can use: those with another landing at least 17 blocks above
+them, newest first and at most 10, because stock CometBFT offers peers only the 10 newest
+snapshots an app lists. It keeps those 10 and every newer landing, which becomes usable once a
+landing stands 17 above it. It rebuilds each chunk on request from the validator-state segment
+logs and the `original-genesis.json` it writes at `InitChain` and at state sync. `/status` lists
+the served heights as `served_snapshots`: publish EL snapshots only at one of them, and replace a
+published one before its height leaves that list, which happens after 10 newer heights become
+usable. A landing the anchors never proved has no app snapshot.
 
 ### `abci-genesis`
 
@@ -908,6 +924,12 @@ well.
 - The normal handshake cannot resume one case: a crash inside the first block of a generation
   whose `initial_height` is above 1. Repair it offline with `etna-comet-import repair-first-block`,
   as [First-block repair](docs/first-block-repair.md) describes.
+- A crash after stock state sync saved its state at s but before it saved block s + 1 leaves an
+  empty block store, on which stock CometBFT panics at its next start (`state (s) and store (0)
+height mismatch`). Before every CometBFT start on goleveldb stores, the launchers run
+  `etna-comet-import mark-state-sync-height`, which sets stock's offline state-sync height to s in
+  exactly that shape, so that stock resumes block sync from s + 1. It changes nothing otherwise,
+  and a failure is logged without blocking the start.
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,

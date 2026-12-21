@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,5 +28,26 @@ func TestFirstBlockCommandsRequireTheirFlags(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(work, "backup")); !os.IsNotExist(err) {
 		t.Fatalf("a refused repair wrote its backup: %v", err)
+	}
+}
+
+func TestMarkStateSyncHeightPrintsOneReportLine(t *testing.T) {
+	for _, args := range [][]string{{"mark-state-sync-height"}, {"mark-state-sync-height", "--db-dir", t.TempDir(), "extra"}} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "mark-state-sync-height requires only --db-dir") {
+			t.Fatalf("accepted %q: %v", args, err)
+		}
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = write
+	err = run([]string{"mark-state-sync-height", "--db-dir", t.TempDir()})
+	os.Stdout = stdout
+	write.Close()
+	out, _ := io.ReadAll(read)
+	if err != nil || string(out) != "{\"state_height\":0,\"marked\":false}\n" {
+		t.Fatalf("report %q: %v", out, err)
 	}
 }

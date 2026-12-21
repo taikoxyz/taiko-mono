@@ -424,9 +424,6 @@ class Supervisor:
         for path in [*PINNED_SETTINGS, TIMEOUT_COMMIT, *READ_SETTINGS, "priv_validator_laddr"]:
             if path in flagged:
                 raise ValueError(f"validator startup refuses a --{path} flag in the Comet argv; set it in config.toml (START-10-6)")
-        for path in GUARD.STATE_SYNC_SETTINGS:
-            if path in flagged:
-                raise ValueError(f"validator startup refuses a --{path} flag in the Comet argv; the trust root comes only from the app's published start")
         for path, (default, kind, requirement, check) in PINNED_SETTINGS.items():
             for source, value in self.effective_values(path, default, kind):
                 if not check(value, self.inbound_peers):
@@ -865,6 +862,7 @@ class Supervisor:
         executable = self.comet_executable()
         try:
             self.remove_pending_evidence()
+            GUARD.mark_state_sync_height(self.home, self.config_settings, "etna_supervisor", self.comet_identity_options())
             instance = self.store_instance()
             self.preflight = self.replay_preflight()
             previous = self.read_observation(self.events)
@@ -893,6 +891,7 @@ class Supervisor:
         document = json.loads(genesis)
         if not isinstance(document, dict) or document.get("chain_id") != self.chain:
             raise ValueError("signer chain ID differs from Comet genesis")
+        GUARD.require_state_sync_keys(self.home, self.config_settings, self.state_sync)
         GUARD.install_genesis(self.home, self.config_settings, genesis, "etna_supervisor")
         self.initial_height = int(document.get("initial_height") or 1)
         return True

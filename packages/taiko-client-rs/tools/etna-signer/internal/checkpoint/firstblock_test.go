@@ -212,7 +212,13 @@ func (f *firstBlockFixture) makeBlock(t *testing.T, envelope string, signers int
 		t.Fatal(err)
 	}
 	id := types.BlockID{Hash: block.Hash(), PartSetHeader: parts.Header()}
-	commit := &types.Commit{Height: firstHeight, Round: 0, BlockID: id}
+	return block, parts, id, f.sign(t, firstHeight, id, block.Time.Add(time.Second), signers)
+}
+
+// sign returns the commit of block id at height by the first signers genesis validators.
+func (f *firstBlockFixture) sign(t *testing.T, height int64, id types.BlockID, at time.Time, signers int) *types.Commit {
+	t.Helper()
+	commit := &types.Commit{Height: height, Round: 0, BlockID: id}
 	byAddress := map[string]secp256k1eth.PrivKey{}
 	for _, k := range f.keys {
 		byAddress[string(k.PubKey().Address())] = k
@@ -223,13 +229,14 @@ func (f *firstBlockFixture) makeBlock(t *testing.T, envelope string, signers int
 			continue
 		}
 		key := byAddress[string(val.Address)]
-		vote := &types.Vote{Type: pb.PrecommitType, Height: firstHeight, Round: 0, BlockID: id, Timestamp: block.Time.Add(time.Second), ValidatorAddress: val.Address, ValidatorIndex: int32(index)}
+		vote := &types.Vote{Type: pb.PrecommitType, Height: height, Round: 0, BlockID: id, Timestamp: at, ValidatorAddress: val.Address, ValidatorIndex: int32(index)}
+		var err error
 		if vote.Signature, err = key.Sign(types.VoteSignBytes(f.genesis.ChainID, vote.ToProto())); err != nil {
 			t.Fatal(err)
 		}
 		commit.Signatures = append(commit.Signatures, vote.CommitSig())
 	}
-	return block, parts, id, commit
+	return commit
 }
 
 // home writes a stopped home as stock leaves it after a crash between saving the first block

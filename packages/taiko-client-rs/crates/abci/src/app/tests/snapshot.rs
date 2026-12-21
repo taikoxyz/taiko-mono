@@ -7,26 +7,33 @@ use tendermint::abci::{response::ApplySnapshotChunkResult, types::Snapshot};
 use tendermint_proto::v0_38::abci as pb;
 
 use super::{
-    finalize::{multi_height_run, short_limit},
-    proposal::{commit, finalize, finalize_req, judge, propose},
+    finalize::{multi_height_run_of, short_limit},
+    proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
     recovery_init::document,
     *,
 };
 use crate::{
     app::SNAPSHOT_FORMAT,
     l1::L1Error,
+    recovery::RecoveryWitness,
+    store::SNAPSHOT_TRUST_DEPTH,
     test_utils::{
-        TestState, filler_accounts, inbox_account, init_chain_request, l1_header, recovery_fixture,
-        test_options,
+        TestState, extended_commit_info, filler_accounts, inbox_account, init_chain_request,
+        l1_header, recovery_fixture, test_options,
     },
     valstate::{self, ValState},
 };
+use alloy_rlp::Decodable;
 
-/// The checkpoint the joining node syncs at; [`multi_height_run`] lands every height below its
-/// last.
+/// The checkpoint the joining node syncs at.
 pub(super) const S: u64 = 10;
 
-/// A node after [`multi_height_run`], its decided blocks, and the snapshot it serves at [`S`].
+/// The heights the producer decides: its anchors land every height through S + 17, so [`S`] is the
+/// newest checkpoint it serves.
+const PRODUCER_HEIGHTS: u64 = S + SNAPSHOT_TRUST_DEPTH + 1;
+
+/// A node after [`PRODUCER_HEIGHTS`] heights, its decided blocks, and the snapshot it serves at
+/// [`S`].
 pub(super) struct Producer {
     pub(super) app: App<MockL1, MockEngine>,
     decided: Vec<(request::FinalizeBlock, response::FinalizeBlock)>,
@@ -38,7 +45,7 @@ pub(super) struct Producer {
 impl Producer {
     pub(super) async fn run(fx: &Fixture) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (mut app, decided) = multi_height_run(fx, dir.path()).await;
+        let (mut app, decided) = multi_height_run_of(fx, dir.path(), PRODUCER_HEIGHTS).await;
         let snapshot = list(&mut app)
             .await
             .into_iter()
@@ -165,6 +172,11 @@ fn app_hash_of(el_hash: B256, val_state: &ValState) -> Bytes {
     valstate::app_hash(el_hash, val_state.hash()).to_vec().into()
 }
 
+/// The heights `app` lists as snapshots, in its order.
+async fn served(app: &mut App<MockL1, MockEngine>) -> Vec<u64> {
+    list(app).await.iter().map(|snapshot| snapshot.height.value()).collect()
+}
+
 /// A served snapshot restores the state a node that executed every block holds: the same app
 /// hash after s, the same responses from s + 1 on, where the set that signs s comes from the
 /// decided LastCommit, and the same state at the head.
@@ -172,17 +184,19 @@ fn app_hash_of(el_hash: B256, val_state: &ValState) -> Bytes {
 async fn a_served_snapshot_restores_the_executed_state() {
     let fx = short_limit();
     let mut p = Producer::run(&fx).await;
-    let served: Vec<u64> = list(&mut p.app).await.iter().map(|s| s.height.value()).collect();
-    assert_eq!(served, (1..=14).collect::<Vec<_>>(), "every landed checkpoint above the start");
+    // Landings at every height through 27: only checkpoints with one at least 17 above them are
+    // listed, newest first, at most the 10 stock CometBFT offers.
+    assert_eq!(served(&mut p.app).await, (1..=S).rev().collect::<Vec<_>>());
+    assert_eq!(p.app.status().unwrap().served_snapshots, (1..=S).rev().collect::<Vec<_>>());
     assert_eq!((p.snapshot.format, p.snapshot.chunks), (1, 1));
     assert_eq!(p.snapshot.hash, keccak256(&p.chunk).to_vec());
     assert!(load(&mut p.app, S, 2, 0).await.is_empty());
     assert!(load(&mut p.app, S, SNAPSHOT_FORMAT, 1).await.is_empty());
-    assert!(load(&mut p.app, 15, SNAPSHOT_FORMAT, 0).await.is_empty(), "the head is unlanded");
+    assert!(load(&mut p.app, S + 1, SNAPSHOT_FORMAT, 0).await.is_empty(), "landed, not usable");
 
     let dir = tempfile::tempdir().unwrap();
     let mut app = p.joiner(&fx, dir.path(), S);
-    assert!(list(&mut app).await.is_empty());
+    assert!(served(&mut app).await.is_empty());
     let trusted = p.app_hash(S);
     assert_eq!(
         offer(&mut app, &p.snapshot, &trusted).await.unwrap(),
@@ -195,19 +209,85 @@ async fn a_served_snapshot_restores_the_executed_state() {
     let state = app.state().unwrap();
     assert!(state.parent_signers.is_empty(), "the snapshot carries no set that signs s");
     assert_eq!(state.last_comet_hash, B256::ZERO);
-    assert_eq!(list(&mut app).await.iter().map(|s| s.height.value()).collect::<Vec<_>>(), [S]);
-    assert_eq!(load(&mut app, S, SNAPSHOT_FORMAT, 0).await, p.chunk, "it serves s on");
+    assert!(served(&mut app).await.is_empty(), "no landing it knows stands 17 above s");
 
     for (req, resp) in &p.decided[usize::try_from(S).unwrap()..] {
         let height = req.height.value();
         assert_eq!(&finalize(&mut app, req.clone()).await.expect("finalizes"), resp, "{height}");
         commit(&mut app).await.expect("commits");
     }
+    assert_eq!(served(&mut app).await, [S]);
+    assert_eq!(load(&mut app, S, SNAPSHOT_FORMAT, 0).await, p.chunk, "it serves s on");
     let (synced, executed) = (app.state().unwrap(), p.app.state().unwrap());
     let mut expected = executed.clone();
     expected.execution_floor = synced.execution_floor;
     expected.snapshot_checkpoints.retain(|checkpoint| checkpoint.height >= S);
     assert_eq!(synced, &expected);
+}
+
+/// A joiner state-synced at [`S`] from `p`, its own L1 as the producer saw it when it proposed
+/// s + 1, and the producer's decided block s + 1.
+async fn synced_at_s(
+    fx: &Fixture,
+    p: &Producer,
+    dir: &std::path::Path,
+) -> (App<MockL1, MockEngine>, request::FinalizeBlock) {
+    let (decided, _) = p.decided[usize::try_from(S).unwrap()].clone();
+    assert_eq!(decided.height.value(), S + 1);
+    assert!(!decided.decided_last_commit.votes.is_empty(), "the LastCommit names the set");
+    let mut app = p.joiner(fx, dir, S);
+    offer(&mut app, &p.snapshot, &p.app_hash(S)).await.unwrap();
+    apply(&mut app, &p.chunk).await.unwrap();
+    app.l1().set_finalized(fx.genesis.l1_0 + S);
+    (app, decided)
+}
+
+/// A validator that enters consensus right after state sync proposes block s + 1 as the producer
+/// did: `PrepareProposal` takes the set that signs s from the LastCommit, as `FinalizeBlock` does.
+#[tokio::test]
+async fn the_first_proposal_after_state_sync_names_the_signers_of_s_from_the_last_commit() {
+    let fx = short_limit();
+    let p = Producer::run(&fx).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, decided) = synced_at_s(&fx, &p, dir.path()).await;
+    let req = request::PrepareProposal {
+        max_tx_bytes: MAX_TX_BYTES,
+        txs: vec![],
+        local_last_commit: Some(extended_commit_info(&decided.decided_last_commit)),
+        misbehavior: vec![],
+        height: decided.height,
+        time: decided.time,
+        next_validators_hash: decided.next_validators_hash,
+        proposer_address: decided.proposer_address,
+    };
+    match app.handle(Request::PrepareProposal(req)).await {
+        Ok(Response::PrepareProposal(r)) => assert_eq!(r.txs, decided.txs),
+        other => panic!("PrepareProposal answered {other:?}"),
+    }
+}
+
+/// A node that enters consensus right after state sync accepts the producer's block s + 1:
+/// `ProcessProposal` takes the set that signs s from the LastCommit, as `FinalizeBlock` does.
+#[tokio::test]
+async fn the_first_block_after_state_sync_is_accepted_with_the_signers_of_s_from_the_last_commit() {
+    let fx = short_limit();
+    let p = Producer::run(&fx).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, decided) = synced_at_s(&fx, &p, dir.path()).await;
+    let req = request::ProcessProposal {
+        txs: decided.txs.clone(),
+        proposed_last_commit: Some(decided.decided_last_commit.clone()),
+        misbehavior: vec![],
+        hash: decided.hash,
+        height: decided.height,
+        time: decided.time,
+        next_validators_hash: decided.next_validators_hash,
+        proposer_address: decided.proposer_address,
+    };
+    match app.handle(Request::ProcessProposal(req)).await {
+        Ok(Response::ProcessProposal(r)) => assert_eq!(r, response::ProcessProposal::Accept),
+        other => panic!("ProcessProposal answered {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -387,61 +467,155 @@ async fn a_rerun_accepts_the_same_snapshot_again() {
     assert!(matches!(other, Err(AbciError::SafetyHalt(_))), "{other:?}");
 }
 
+/// A generation-1 producer that recovered at c = 6, its decided blocks from c + 1 on, and its
+/// store.
+struct RecoveryProducer {
+    fx: Fixture,
+    w: RecoveryWitness,
+    app: App<MockL1, MockEngine>,
+    decided: Vec<(request::FinalizeBlock, response::FinalizeBlock)>,
+    _dir: tempfile::TempDir,
+}
+
+impl RecoveryProducer {
+    /// Decides heights c + 1 through `last`, each anchor landing the height below its block.
+    async fn run(last: u64) -> Self {
+        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+        init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
+        let mut decided = vec![];
+        for l1_block in 111.. {
+            let state = app.state().unwrap();
+            if state.last_height == last {
+                break;
+            }
+            let checkpoint = (state.last_height, state.parent.hash);
+            plant_recovery_l1(&fx, &w, app.l1(), l1_block, checkpoint, &[]);
+            let env = propose(&mut app).await;
+            let (resp, req) = judge(&mut app, &env).await;
+            assert_eq!(resp, response::ProcessProposal::Accept, "{:?}", app.halt);
+            let req = finalize_req(&req);
+            let out = finalize(&mut app, req.clone()).await.expect("finalizes");
+            commit(&mut app).await.expect("commits");
+            decided.push((req, out));
+        }
+        Self { fx, w, app, decided, _dir: dir }
+    }
+
+    /// The snapshot it serves at `s`, its chunk and the app hash after `s`.
+    async fn snapshot(&mut self, s: u64) -> (pb::Snapshot, Vec<u8>, Bytes) {
+        assert!(served(&mut self.app).await.contains(&s), "a snapshot at {s}");
+        let chunk = load(&mut self.app, s, SNAPSHOT_FORMAT, 0).await;
+        let snapshot = pb::Snapshot { height: s, ..snapshot_of(&chunk) };
+        let (req, resp) = &self.decided[usize::try_from(s - 7).unwrap()];
+        assert_eq!(req.height.value(), s);
+        (snapshot, chunk, resp.app_hash.as_bytes().to_vec().into())
+    }
+
+    /// A fresh node whose own L1 is the producer's and whose EL holds the producer's blocks `from`
+    /// through `s`, with the state at s.
+    fn joiner(&self, dir: &std::path::Path, from: u64, s: u64) -> App<MockL1, MockEngine> {
+        let (_, l1, _, _) = recovery_fixture(1, 6, 1);
+        {
+            let from = self.app.l1().state();
+            let mut to = l1.state();
+            to.headers.extend(from.headers.clone());
+            to.states.extend(from.states.clone());
+            to.finalized = from.finalized;
+        }
+        let chain: Vec<Header> =
+            self.app.engine().state().chain.range(from..=s).map(|(_, h)| h.clone()).collect();
+        let engine = MockEngine::with_chain(chain);
+        let hash = engine.state().chain[&s].hash_slow();
+        engine.state().historical_state.insert(hash);
+        app_with(l1, engine, self.fx.params.clone(), dir, test_options())
+    }
+
+    /// Finalizes and commits the producer's blocks above `s` on `app`, expecting its responses,
+    /// and checks that `app` then holds the producer's state.
+    async fn replay_above(&self, app: &mut App<MockL1, MockEngine>, s: u64) {
+        for (req, resp) in &self.decided[usize::try_from(s - 6).unwrap()..] {
+            assert_eq!(&finalize(app, req.clone()).await.expect("finalizes"), resp);
+            commit(app).await.expect("commits");
+        }
+        let (synced, executed) = (app.state().unwrap(), self.app.state().unwrap());
+        let mut expected = executed.clone();
+        expected.execution_floor = synced.execution_floor;
+        expected.snapshot_checkpoints.retain(|checkpoint| checkpoint.height >= s);
+        assert_eq!(synced, &expected);
+    }
+}
+
+/// The Comet hash of every landing [`plant_recovery_l1`] writes.
+const RECOVERY_COMET_HASH: B256 = B256::repeat_byte(0xc7);
+
+/// Finalizes own-L1 block `number` of generation 1 whose Inbox keeps the generation record and
+/// c's landing beside the latest checkpoint `(height, hash)`, with the extra slot 257 records
+/// `landings` of `(height, parent, el_hash)`.
+fn plant_recovery_l1(
+    fx: &Fixture,
+    w: &RecoveryWitness,
+    l1: &MockL1,
+    number: u64,
+    (height, hash): (u64, B256),
+    landings: &[(u64, u64, B256)],
+) {
+    use crate::l1::layout::inbox;
+    use alloy_primitives::U256;
+    let mut inbox = fx.inbox_at_checkpoint(height, hash);
+    inbox.recovery_generation = 1;
+    inbox.last_checkpoint_comet_hash = RECOVERY_COMET_HASH;
+    let (address, nonce, balance, code_hash, slots) = inbox_account(fx.params.inbox, &inbox);
+    let mut words: std::collections::BTreeMap<B256, U256> =
+        w.finalized_inbox.storage.iter().map(|p| (p.slot, p.value)).collect();
+    words.extend(slots);
+    for &(height, parent, el_hash) in landings {
+        let packed = U256::from(parent) | (U256::from(1) << 48);
+        let record = [packed, el_hash.into(), RECOVERY_COMET_HASH.into()];
+        words.extend(inbox::landing_record_slots(height).into_iter().zip(record));
+    }
+    let mut accounts = filler_accounts();
+    accounts.push((address, nonce, balance, code_hash, words.into_iter().collect()));
+    l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), TestState::new(accounts));
+    l1.set_finalized(number);
+}
+
 /// A recovery generation restores the same way, its fixed start c and genesis document checked
 /// against its recovery witness: a joiner at s = c + 1 finalizes the later blocks as the producer
-/// did.
+/// did. A chunk whose genesis document carries another block c or c − 1 is rejected.
 #[tokio::test]
 async fn a_recovery_generation_snapshot_restores_the_executed_state() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut producer = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    init_chain(&mut producer, init_chain_request(&document(&fx, &w))).await.unwrap();
-    // Each later L1 block keeps the generation record and c's landing beside the new checkpoint.
-    let advance = |l1: &MockL1, number: u64, state: &crate::store::AppState| {
-        let mut inbox = fx.inbox_at_checkpoint(state.last_height, state.parent.hash);
-        inbox.recovery_generation = 1;
-        let (address, nonce, balance, code_hash, slots) = inbox_account(fx.params.inbox, &inbox);
-        let mut words: Vec<_> =
-            w.finalized_inbox.storage.iter().map(|p| (p.slot, p.value)).collect();
-        words.extend(slots);
-        let mut accounts = filler_accounts();
-        accounts.push((address, nonce, balance, code_hash, words));
-        l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), TestState::new(accounts));
-        l1.set_finalized(number);
-    };
-    let mut decided = vec![];
-    for l1_block in 111..=113 {
-        advance(producer.l1(), l1_block, producer.state().unwrap());
-        let env = propose(&mut producer).await;
-        let (resp, req) = judge(&mut producer, &env).await;
-        assert_eq!(resp, response::ProcessProposal::Accept, "{:?}", producer.halt);
-        let req = finalize_req(&req);
-        let out = finalize(&mut producer, req.clone()).await.expect("finalizes");
-        commit(&mut producer).await.expect("commits");
-        decided.push((req, out));
-    }
+    // The landing of 24 makes s = 7 usable.
+    let mut p = RecoveryProducer::run(25).await;
     let s = 7;
-    let served = list(&mut producer).await;
-    assert_eq!(served.iter().map(|s| s.height.value()).collect::<Vec<_>>(), [7, 8]);
-    let chunk = load(&mut producer, s, SNAPSHOT_FORMAT, 0).await;
-    let snapshot = pb::Snapshot { height: s, ..snapshot_of(&chunk) };
-    let trusted: Bytes = decided[0].1.app_hash.as_bytes().to_vec().into();
+    assert_eq!(served(&mut p.app).await, [s]);
+    let (snapshot, chunk, trusted) = p.snapshot(s).await;
 
-    let (_, l1, _, _) = recovery_fixture(1, 6, 1);
-    {
-        let from = producer.l1().state();
-        let mut to = l1.state();
-        to.headers.extend(from.headers.clone());
-        to.states.extend(from.states.clone());
-        to.finalized = from.finalized;
+    let forged = |edit: fn(&mut RecoveryWitness)| {
+        edited(&chunk, |json| {
+            let witness: Bytes =
+                serde_json::from_value(json["genesis"]["app_state"]["witness"].clone()).unwrap();
+            let mut w = RecoveryWitness::decode(&mut &witness[1..]).unwrap();
+            edit(&mut w);
+            let forged = Bytes::from([&[1u8][..], &alloy_rlp::encode(&w)].concat());
+            json["genesis"]["app_state"]["witness"] = serde_json::to_value(forged).unwrap();
+        })
+    };
+    let forged_c = forged(|w| w.el_header.gas_used += 1);
+    let forged_parent = forged(|w| w.parent_headers[0].timestamp += 1);
+    for (index, chunk) in [forged_c, forged_parent].iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut joiner = p.joiner(dir.path(), 0, s);
+        let snapshot = pb::Snapshot { height: s, ..snapshot_of(chunk) };
+        offer(&mut joiner, &snapshot, &trusted).await.unwrap();
+        let rejected = applied(ApplySnapshotChunkResult::RejectSnapshot);
+        assert_eq!(apply(&mut joiner, chunk).await.unwrap(), rejected, "case {index}");
+        assert!(joiner.state().is_none(), "case {index}");
     }
-    let chain: Vec<Header> =
-        producer.engine().state().chain.range(..=s).map(|(_, h)| h.clone()).collect();
-    let engine = MockEngine::with_chain(chain);
-    let hash = engine.state().chain[&s].hash_slow();
-    engine.state().historical_state.insert(hash);
+
     let dir = tempfile::tempdir().unwrap();
-    let mut joiner = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let mut joiner = p.joiner(dir.path(), 0, s);
     assert_eq!(
         offer(&mut joiner, &snapshot, &trusted).await.unwrap(),
         response::OfferSnapshot::Accept
@@ -451,12 +625,75 @@ async fn a_recovery_generation_snapshot_restores_the_executed_state() {
         applied(ApplySnapshotChunkResult::Accept)
     );
     assert_eq!(info(&mut joiner).await.unwrap().last_block_app_hash.as_bytes(), &trusted[..]);
-    for (req, resp) in &decided[1..] {
-        assert_eq!(&finalize(&mut joiner, req.clone()).await.expect("finalizes"), resp);
-        commit(&mut joiner).await.expect("commits");
+    p.replay_above(&mut joiner, s).await;
+}
+
+/// More than 255 blocks above c, past the unsettled limit, the EL a joiner installs holds neither
+/// c − 1 nor c. Its start takes the generation's genesis document, which embeds both, from a copy
+/// the operator placed in the store, checked against own finalized L1; state sync then restores
+/// as for any snapshot.
+#[tokio::test]
+async fn a_recovery_generation_joins_by_state_sync_without_the_el_blocks_at_c() {
+    let s = 262;
+    let latest = s + SNAPSHOT_TRUST_DEPTH;
+    let mut p = RecoveryProducer::run(latest + 1).await;
+    let (snapshot, chunk, trusted) = p.snapshot(s).await;
+    let floor = crate::app::start::header_floor(6, s, p.fx.params.unsettled_limit);
+    assert_eq!(floor, 7, "the header floor is above c");
+    let chain = p.app.engine().state().chain.clone();
+    let landed = |height: u64, parent: u64| (height, parent, chain[&height].hash_slow());
+    let joiner = |dir: &std::path::Path| {
+        let app = p.joiner(dir, floor, s);
+        let number = app.l1().state().finalized + 1;
+        let landings = [landed(latest, s), landed(s, s - 1)];
+        plant_recovery_l1(
+            &p.fx,
+            &p.w,
+            app.l1(),
+            number,
+            (latest, chain[&latest].hash_slow()),
+            &landings,
+        );
+        app
+    };
+    let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = joiner(dir.path());
+    let reason = match app.try_start().await {
+        Err(crate::app::start::Blocked::Refuse(reason)) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(reason.contains("lacks block 5"), "{reason}");
+    assert!(reason.contains(&app.store.original_genesis_path().display().to_string()), "{reason}");
+
+    let mut forged = genesis.clone();
+    let mut w = p.w.clone();
+    w.el_header.gas_used += 1;
+    w.finalized_header = w.recovery_header.clone();
+    w.finalized_inbox = w.recovery_inbox.clone();
+    forged.app_state = crate::genesis::AppStateJson::from(&w);
+    app.store.save_original_genesis(&forged).unwrap();
+    let reason = match app.try_start().await {
+        Err(crate::app::start::Blocked::Refuse(reason)) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    assert!(reason.contains("fails"), "{reason}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = joiner(dir.path());
+    app.store.save_original_genesis(&genesis).unwrap();
+    let trust = crate::app::start::TrustRoot { height: latest, hash: RECOVERY_COMET_HASH };
+    match app.try_start().await {
+        Ok(start) => {
+            assert_eq!(start, crate::app::start::Start::StateSync { genesis, height: s, trust })
+        }
+        Err(blocked) => panic!("the start is blocked: {blocked:?}"),
     }
-    let (synced, executed) = (joiner.state().unwrap(), producer.state().unwrap());
-    let mut expected = executed.clone();
-    expected.execution_floor = synced.execution_floor;
-    assert_eq!(synced, &expected);
+    assert_eq!(
+        offer(&mut app, &snapshot, &trusted).await.unwrap(),
+        response::OfferSnapshot::Accept
+    );
+    assert_eq!(apply(&mut app, &chunk).await.unwrap(), applied(ApplySnapshotChunkResult::Accept));
+    p.replay_above(&mut app, s).await;
 }
