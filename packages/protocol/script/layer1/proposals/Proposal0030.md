@@ -330,33 +330,32 @@ them back and creates the Optimistic Token Voting proposal, which stores them ag
 transaction; after the veto period, the plugin's `execute` reads them and has the DAO call the DAO
 controller.
 
-The table below was measured for the earlier draft of this proposal, which upgraded the proxies
-to the implementations directly, with payloads of 10,500, 9,540 and 14,596 bytes. Each part's three
-transactions were replayed on an anvil fork of Ethereum at block 26,539,982 (`--hardfork osaka`),
-with the Security Council's real accounts and the real plugins:
+Each part was replayed with its current payload on an anvil fork of Ethereum at block 26,677,358
+(`--hardfork osaka`), through the real Standard Multisig and plugin. The agent of the Taiko Labs
+seat created each proposal and approved it, two other seats approved it, and the plugin executed
+it after the veto period. `DeployProposal0030ForwardersL1` deployed the Ethereum forwarders on the
+fork. Every transaction was sent with a gas limit of 16,777,216, and all succeeded:
 
-| Part |  Payload | `createProposal` | `Multisig.execute` | Plugin `execute` | Largest / cap |
-| ---- | -------: | ---------------: | -----------------: | ---------------: | ------------: |
-| A    | 10,500 B |        6,260,384 |          6,942,936 |        1,950,855 |           41% |
-| B    |  9,540 B |        5,276,870 |          5,904,741 |        1,303,728 |           35% |
-| C    | 14,596 B |        8,000,067 |          8,944,963 |        1,876,343 |           53% |
+| Part |  Payload | `createProposal` | `Multisig.execute` | Last approval, `_tryExecution` | Plugin `execute` | Largest / cap |
+| ---- | -------: | ---------------: | -----------------: | -----------------------------: | ---------------: | ------------: |
+| A    | 11,172 B |        6,749,003 |          7,475,082 |                      7,525,060 |        2,049,398 |           45% |
+| B    |  9,988 B |        5,609,910 |          6,264,279 |                      6,314,256 |        1,354,302 |           38% |
+| C    | 14,820 B |        8,219,578 |          9,171,737 |                      9,221,716 |        1,901,831 |           55% |
 
-The forwarder checks add 672 bytes to part A's payload and 224 bytes to part B's and part C's
-(11,172, 9,988 and 14,820 bytes). At the measured rate that is about 400,000 more gas for part
-A's `Multisig.execute` and 135,000 for the others, which leaves part C, the largest, at about
-9,100,000 gas, 54% of the cap. **These three transactions have not been replayed with the new
-payloads yet; replay them before submission.**
+An approval that does not execute costs 85,238 gas. A council member whose approval reaches the
+threshold with `_tryExecution = true` pays for `Multisig.execute` in the same transaction, which
+makes it the largest of each part. After the plugin's `execute`, part A's Ethereum proxies pointed
+at the forwarders, and every part had sent its L2 message.
 
 What the DAO controller itself uses for part A, the only part with Ethereum actions, is measured
 with the forwarders by `Proposal0030Fork.t.sol`: 916,219 gas at Ethereum block 26,677,107 for
 its two forwarder checks, 22 upgrades and the `sendMessage`.
 
-`Multisig.execute` is the largest at about 600 gas per byte of payload. A single proposal
-carrying all 135 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why Proposal0030
-is split. A council member who approves with `_tryExecution = true` pays the `Multisig.execute`
-cost in the approving transaction; it still fits.
+`Multisig.execute` costs about 620 gas per byte of part C's payload, the largest. A single
+proposal carrying all 135 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why
+Proposal0030 is split.
 
-`Proposal0030.t.sol` pins each part's payload size and caps it at 15,000 bytes (about 9,200,000
+`Proposal0030.t.sol` pins each part's payload size and caps it at 15,000 bytes (about 9,300,000
 gas at the measured rate). A change to the token lists that moves a payload fails that test, and
 the Aragon flow must be measured again.
 

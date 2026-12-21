@@ -39,9 +39,9 @@ contract Proposal0030Test is Test {
     uint256 private constant _TX_GAS_CAP = 16_777_216;
 
     // The largest payload a part's single Aragon action may carry. `Multisig.execute` stores the
-    // payload a second time in one transaction; measured on a mainnet fork at about 610 gas per
-    // byte for these payloads (Proposal0030.md), so 15,000 bytes is about 9,200,000 gas, 55% of
-    // the cap.
+    // payload a second time in one transaction; measured on a mainnet fork at about 620 gas per
+    // byte for the largest of these payloads (Proposal0030.md), so 15,000 bytes is about 9,300,000
+    // gas, 55% of the cap.
     uint256 private constant _MAX_DAO_ACTION_BYTES = 15_000;
 
     // Taiko tokens the vault did not deploy, which no part may touch.
