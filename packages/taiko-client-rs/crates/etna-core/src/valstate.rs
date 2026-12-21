@@ -152,21 +152,33 @@ impl ValState {
 
     /// The state after `height + 1`, whose FinalizeBlock returned `updates` (`updateState`).
     pub fn advance(&self, updates: &[(ConsensusKey, u64)]) -> Result<Self, ValStateError> {
+        self.clone().advance_all([updates])
+    }
+
+    /// [`Self::advance`] once per item of `updates`. Derives each member's address once instead of
+    /// at every height, because each derivation decompresses a key.
+    pub fn advance_all<'a>(
+        mut self,
+        updates: impl IntoIterator<Item = &'a [(ConsensusKey, u64)]>,
+    ) -> Result<Self, ValStateError> {
         let mut next = ValidatorSet::from_val_set(&self.next);
-        if !updates.is_empty() {
-            next.update_with_change_set(updates, true)?;
+        for updates in updates {
+            if !updates.is_empty() {
+                next.update_with_change_set(updates, true)?;
+            }
+            // IncrementProposerPriority panics on an empty set; CometBFT never holds one.
+            if next.validators.is_empty() {
+                return Err(ValStateError::EmptySet);
+            }
+            let proposer = next.increment_proposer_priority();
+            self = Self {
+                height: self.height + 1,
+                // Copy() keeps the stored proposer.
+                current: self.next,
+                next: next.clone().into_val_set(proposer),
+            };
         }
-        // IncrementProposerPriority panics on an empty set; CometBFT never holds one.
-        if next.validators.is_empty() {
-            return Err(ValStateError::EmptySet);
-        }
-        let proposer = next.increment_proposer_priority();
-        Ok(Self {
-            height: self.height + 1,
-            // Copy() keeps the stored proposer.
-            current: self.next.clone(),
-            next: next.into_val_set(proposer),
-        })
+        Ok(self)
     }
 
     /// The validator-state preimage. Only states with positive powers decode back.

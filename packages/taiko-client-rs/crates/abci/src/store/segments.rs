@@ -19,6 +19,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
+    ops::RangeInclusive,
     path::PathBuf,
 };
 
@@ -165,26 +166,58 @@ impl SegmentLog {
     /// The body recorded for `height`. Corrupt when every record of it fails its hash or the
     /// segment is damaged before one; missing only in an undamaged segment.
     pub(crate) fn read(&self, height: u64) -> Result<Record<Vec<u8>>, StoreError> {
-        let first = first_height(height);
+        Ok(self.read_range(height..=height)?.pop().expect("one height"))
+    }
+
+    /// [`Self::read`] of each of `heights`, scanning each segment once.
+    pub(crate) fn read_range(
+        &self,
+        heights: RangeInclusive<u64>,
+    ) -> Result<Vec<Record<Vec<u8>>>, StoreError> {
+        let mut records = vec![];
+        for first in
+            (first_height(*heights.start())..=*heights.end()).step_by(SEGMENT_HEIGHTS as usize)
+        {
+            let from = first.max(*heights.start());
+            let to = (first + (SEGMENT_HEIGHTS - 1)).min(*heights.end());
+            records.extend(self.read_segment(first, from..=to)?);
+        }
+        Ok(records)
+    }
+
+    /// [`Self::read_range`] of `heights` in the one segment starting at `first`.
+    fn read_segment(
+        &self,
+        first: u64,
+        heights: RangeInclusive<u64>,
+    ) -> Result<Vec<Record<Vec<u8>>>, StoreError> {
         let path = self.path(first);
+        let count = heights.clone().count();
         let mut file = match File::open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Record::Missing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(vec![Record::Missing; count]);
+            }
             Err(source) => return Err(io_err("open", &path, source)),
         };
         let scan = scan(&file, first).map_err(|source| io_err("read", &path, source))?;
-        let mut corrupt = false;
-        for entry in scan.entries.iter().filter(|entry| entry.height == height) {
-            match read_body(&mut file, entry).map_err(|source| io_err("read", &path, source))? {
-                Some(body) => return Ok(Record::Valid(body)),
-                None => corrupt = true,
+        let absent = scan.damaged.map_or(Record::Missing, |offset| {
+            Record::Corrupt(format!("its segment is damaged from byte {offset}"))
+        });
+        let mut records = vec![absent; count];
+        for entry in scan.entries.iter().filter(|entry| heights.contains(&entry.height)) {
+            let record = &mut records[(entry.height - heights.start()) as usize];
+            if matches!(record, Record::Valid(_)) {
+                continue;
             }
+            let body =
+                read_body(&mut file, entry).map_err(|source| io_err("read", &path, source))?;
+            *record = body.map_or_else(
+                || Record::Corrupt("the body does not match its hash".into()),
+                Record::Valid,
+            );
         }
-        Ok(match scan.damaged {
-            _ if corrupt => Record::Corrupt("the body does not match its hash".into()),
-            Some(offset) => Record::Corrupt(format!("its segment is damaged from byte {offset}")),
-            None => Record::Missing,
-        })
+        Ok(records)
     }
 
     /// Deletes every segment wholly below `floor` and returns how many it removed. No directory

@@ -444,6 +444,11 @@ impl Record<Vec<u8>> {
     }
 }
 
+/// Decodes the body [`Store::save_val_updates`] wrote.
+fn decode_val_updates(record: Record<Vec<u8>>) -> Record<Vec<(ConsensusKey, u64)>> {
+    record.decode(|body| serde_json::from_slice(body))
+}
+
 /// Decode one exact durable image of the single [`AppState`] schema, with no migration.
 pub(crate) fn decode_journal(bytes: &[u8], path: &Path) -> Result<AppState, StoreError> {
     serde_json::from_slice(bytes)
@@ -612,7 +617,7 @@ impl Store {
                 Record::Missing => {}
             }
         }
-        let Some(mut state) = base else {
+        let Some(state) = base else {
             if let Some(reason) = corrupt {
                 return Ok(Record::Corrupt(reason));
             }
@@ -623,30 +628,26 @@ impl Store {
                 None => Record::Missing,
             });
         };
-        while state.height < height {
-            let next = state.height + 1;
-            let updates = match self.load_val_updates(next)? {
-                Record::Valid(updates) => updates,
-                Record::Missing => {
-                    let reason = format!("the validator-update record of height {next} is missing");
-                    return Ok(Record::Corrupt(reason));
+        let first = state.height + 1;
+        let mut updates = vec![];
+        for (next, record) in (first..).zip(self.val_updates().read_range(first..=height)?) {
+            let reason = match decode_val_updates(record) {
+                Record::Valid(recorded) => {
+                    updates.push(recorded);
+                    continue;
                 }
-                Record::Corrupt(reason) => {
-                    let reason = format!(
-                        "the validator-update record of height {next} is corrupt: {reason}"
-                    );
-                    return Ok(Record::Corrupt(reason));
-                }
+                Record::Missing => "missing".to_owned(),
+                Record::Corrupt(reason) => format!("corrupt: {reason}"),
             };
-            state = match state.advance(&updates) {
-                Ok(state) => state,
-                Err(error) => {
-                    let reason = format!("cannot advance the validator state to {next}: {error}");
-                    return Ok(Record::Corrupt(reason));
-                }
-            };
+            let reason = format!("the validator-update record of height {next} is {reason}");
+            return Ok(Record::Corrupt(reason));
         }
-        Ok(Record::Valid(state))
+        Ok(state.advance_all(updates.iter().map(Vec::as_slice)).map_or_else(
+            |error| {
+                Record::Corrupt(format!("cannot advance the validator state to {height}: {error}"))
+            },
+            Record::Valid,
+        ))
     }
 
     /// The validator-state snapshot recorded at exactly `height`, required to hold `height`.
@@ -668,17 +669,18 @@ impl Store {
         self.val_states().append(state.height, &state.encode())
     }
 
-    /// Reads the validator updates `FinalizeBlock` returned at `height`, a JSON array of
-    /// `[key, power]` pairs.
-    pub fn load_val_updates(
+    /// Reads the validator updates `FinalizeBlock` returned at `height`.
+    #[cfg(test)]
+    pub(crate) fn load_val_updates(
         &self,
         height: u64,
     ) -> Result<Record<Vec<(ConsensusKey, u64)>>, StoreError> {
-        Ok(self.val_updates().read(height)?.decode(|body| serde_json::from_slice(body)))
+        Ok(decode_val_updates(self.val_updates().read(height)?))
     }
 
-    /// Durably records the validator updates of `height` before its AppState is published. Every
-    /// height has one, so a lost record is missing data, never "no change".
+    /// Durably records the validator updates of `height`, as a JSON array of `[key, power]` pairs,
+    /// before its AppState is published. Every height has one, so a lost record is missing data,
+    /// never "no change".
     pub fn save_val_updates(
         &self,
         height: u64,
