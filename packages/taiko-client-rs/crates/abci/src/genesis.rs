@@ -325,7 +325,7 @@ mod tests {
     }
 }
 
-/// Pure bootstrap verification shared by `InitChain` and offline import.
+/// Pure bootstrap verification shared by `InitChain` and state sync.
 mod import;
-pub(crate) use import::named_fallback_keys;
 pub use import::{GenesisExpectation, VerifiedGenesis, verify_bootstrap, verify_original_genesis};
+pub(crate) use import::{named_fallback_keys, original_genesis_doc};

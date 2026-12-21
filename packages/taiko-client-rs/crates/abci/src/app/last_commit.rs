@@ -2,8 +2,9 @@
 //! gives.
 //!
 //! The LastCommit must name the replica's parent signers entry by entry before flags are paired
-//! by position; a disagreement is a safety halt. Seat words are read at the committed parent's
-//! hash, never the judged block's, and a failed read is never a zero word.
+//! by position; a disagreement is a safety halt. A state-synced replica holds no set that signs
+//! its height s, so at s + 1 the decided LastCommit names it. Seat words are read at the
+//! committed parent's hash, never the judged block's, and a failed read is never a zero word.
 
 use std::collections::BTreeMap;
 
@@ -69,6 +70,32 @@ pub(crate) fn extended_committed_flags(
     flags(parent_signers, votes.iter().map(|vote| (&vote.validator, vote.sig_info)))
 }
 
+/// The addresses of the set that signs `state`'s height, in CometBFT order, and whether each
+/// voted `BLOCK_ID_FLAG_COMMIT` in the decided LastCommit `votes`.
+///
+/// Right after state sync at s the state holds no such set, so the votes give its addresses: stock
+/// CometBFT builds them from the set its light client verified for s (DATA-5.4-3a).
+pub(crate) fn decided_signers(
+    state: &AppState,
+    votes: &[VoteInfo],
+) -> Result<(Vec<Address>, Vec<bool>), LastCommitError> {
+    if !state.at_snapshot() {
+        let committed = committed_flags(&state.parent_signers, votes)?;
+        return Ok((addresses(&state.parent_signers), committed));
+    }
+    let committed = votes
+        .iter()
+        .enumerate()
+        .map(|(index, vote)| commit_flag(index, vote.sig_info))
+        .collect::<Result<_, _>>()?;
+    Ok((votes.iter().map(|vote| Address::from(vote.validator.address)).collect(), committed))
+}
+
+/// The addresses of `entries`, in order.
+pub(crate) fn addresses(entries: &[ValEntry]) -> Vec<Address> {
+    entries.iter().map(|entry| entry.key.address()).collect()
+}
+
 /// [`committed_flags`] of `votes`, each entry's validator with its signature information.
 fn flags<'a>(
     parent_signers: &[ValEntry],
@@ -88,27 +115,31 @@ fn flags<'a>(
             if u64::try_from(entry.power) != Ok(validator.power.value()) {
                 return Err(LastCommitError::Power { index });
             }
-            match sig_info {
-                BlockSignatureInfo::Flag(flag) => Ok(flag == BlockIdFlag::Commit),
-                BlockSignatureInfo::LegacySigned => Err(LastCommitError::Flag { index }),
-            }
+            commit_flag(index, sig_info)
         })
         .collect()
 }
 
+/// Whether the entry at `index` voted `BLOCK_ID_FLAG_COMMIT`; a bare signed bit is refused.
+fn commit_flag(index: usize, sig_info: BlockSignatureInfo) -> Result<bool, LastCommitError> {
+    match sig_info {
+        BlockSignatureInfo::Flag(flag) => Ok(flag == BlockIdFlag::Commit),
+        BlockSignatureInfo::LegacySigned => Err(LastCommitError::Flag { index }),
+    }
+}
+
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// The `missBitmap` for the `committed` flags, from the missing validators' seat words in
-    /// the committed parent's post-state (cached per parent hash).
+    /// The `missBitmap` for the `committed` flags of `signers`, from the missing validators' seat
+    /// words in the committed parent's post-state (cached per parent hash).
     ///
     /// A retryable read failure or timeout is [`Rejection::ElState`].
     pub(super) async fn miss_bitmap(
         &self,
         state: &AppState,
+        signers: &[Address],
         committed: &[bool],
     ) -> Result<u128, Rejection> {
-        let signers = &state.parent_signers;
-        let addresses: Vec<Address> = signers.iter().map(|entry| entry.key.address()).collect();
-        let missing = etna_core::miss::missing_addresses(&addresses, committed)
+        let missing = etna_core::miss::missing_addresses(signers, committed)
             .ok_or(LastCommitError::Length { expected: signers.len(), got: committed.len() })?;
         let parent = state.parent.hash;
         let (mut words, unread) = {
@@ -195,6 +226,26 @@ mod tests {
             extended_committed_flags(&signers, &legacy.votes),
             Err(LastCommitError::Flag { index: 0 })
         );
+    }
+
+    /// Right after state sync at s the decided LastCommit names the set that signs s; above s the
+    /// replica's own set must match it.
+    #[test]
+    fn at_a_snapshot_the_decided_votes_name_the_signers() {
+        let (mut state, _) = crate::test_utils::Fixture::genesis(1).synced_state(12, 12);
+        state.parent_signers.clear();
+        let signers = signers();
+        let commit =
+            commit_info(&signers, &[BlockIdFlag::Commit, BlockIdFlag::Absent, BlockIdFlag::Nil]);
+        let named = addresses(&signers);
+        assert_eq!(decided_signers(&state, &commit.votes), Ok((named, vec![true, false, false])));
+        let mut legacy = commit.clone();
+        legacy.votes[1].sig_info = BlockSignatureInfo::LegacySigned;
+        assert_eq!(decided_signers(&state, &legacy.votes), Err(LastCommitError::Flag { index: 1 }));
+
+        state.execution_floor.as_mut().unwrap().number = 11;
+        let error = decided_signers(&state, &commit.votes);
+        assert_eq!(error, Err(LastCommitError::Length { expected: 0, got: 3 }));
     }
 
     /// The length is checked before any entry.

@@ -6,7 +6,7 @@ use alloy_primitives::Bytes;
 
 use super::{
     AbciError, App, deadline,
-    last_commit::committed_flags,
+    last_commit::{addresses, committed_flags},
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
@@ -123,7 +123,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             other => other?,
         };
-        let miss_bitmap = self.miss_bitmap(state, &committed).await?;
+        let signers = addresses(&state.parent_signers);
+        let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
         validate_selected_block(
             &chain,
             &self.params,

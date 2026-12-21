@@ -13,8 +13,8 @@ use crate::{
     engine::Engine,
     fallback::FallbackKeys,
     genesis::{
-        BootstrapWitness, GenesisConsensusParams, GenesisError, GenesisExpectation,
-        decode_bootstrap_state, named_fallback_keys, verify_bootstrap,
+        BootstrapWitness, GenesisConsensusParams, GenesisDoc, GenesisError, GenesisExpectation,
+        decode_bootstrap_state, named_fallback_keys, original_genesis_doc, verify_bootstrap,
     },
     key::ConsensusKey,
     l1::{L1Source, OwnFinality, ReadBounded, own_finality},
@@ -43,9 +43,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let epoch = self.connections.current();
         let start = req.initial_height.value().saturating_sub(1);
         let mut backoff = Backoff::startup("InitChain", start);
-        let state = loop {
+        let (state, doc) = loop {
             match self.verify_genesis(&req).await {
-                Ok(state) => break state,
+                Ok(verified) => break verified,
                 Err(error) => {
                     self.await_startup_input(&mut backoff, "genesis verification", error).await?
                 }
@@ -56,8 +56,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if restart && self.state.as_ref() != Some(&state) {
             return Err(AbciError::AlreadyInitialized);
         }
-        // Recorded on every InitChain: later records are recomputed from it.
+        // Recorded on every InitChain: later records are recomputed from it, and the document
+        // goes into every state-sync snapshot this node serves.
         self.store.save_val_state(&state.val_state)?;
+        self.store.save_original_genesis(&doc)?;
         if restart {
             tracing::info!(chain_id = %state.chain_id, "InitChain re-sent at genesis; re-verified");
         } else {
@@ -79,12 +81,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(response::InitChain { consensus_params: None, validators: vec![], app_hash: answer })
     }
 
-    /// Verifies an `InitChain` request and returns the state it starts.
+    /// Verifies an `InitChain` request and returns the state it starts and the original genesis
+    /// document.
     ///
     /// The request must match exactly what the bootstrap evidence determines, then the inputs
     /// left to the own L1 and EL are acquired. A recovery's bootstrap sidecar is durable before
     /// the state is published.
-    async fn verify_genesis(&self, req: &request::InitChain) -> Result<AppState, AbciError> {
+    async fn verify_genesis(
+        &self,
+        req: &request::InitChain,
+    ) -> Result<(AppState, GenesisDoc), AbciError> {
         let witness = decode_bootstrap_state(&req.app_state_bytes)?;
         let keys =
             named_fallback_keys(req.validators.iter().map(|v| v.pub_key)).ok_or_else(|| {
@@ -105,6 +111,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 error => error.into(),
             })?;
         check_request(req, &expected, &self.params)?;
+        let doc = original_genesis_doc(&witness, &verified, &expected)?;
         let chain_id = req.chain_id.clone();
         let BootstrapWitness::Recovery(w) = &witness else {
             for header in &verified.l1_headers {
@@ -128,9 +135,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             }
             let parent = self.genesis_parent(&verified.genesis).await?;
-            return verified
+            let state = verified
                 .start_state(chain_id, parent, verified.anchor.clone())
-                .map_err(not_a_validator_set);
+                .map_err(not_a_validator_set)?;
+            return Ok((state, doc));
         };
         let mut backoff = Backoff::startup("recovery InitChain", verified.start_height());
         let (bootstrap, history) = loop {
@@ -148,7 +156,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .start_state(chain_id, recovery_parent(w), history.anchor)
             .map_err(not_a_validator_set)?;
         self.store.save_recovery_bootstrap(&bootstrap)?;
-        Ok(state)
+        Ok((state, doc))
     }
 
     /// Handles a failed startup attempt by its [`classify`] class: missing data closes
@@ -185,7 +193,38 @@ impl<L: L1Source, E: Engine> App<L, E> {
             crate::recovery::check_recovery_canonicality(self.l1(), &self.params, w),
         )
         .await?;
-        let (bootstrap, history) = match self.store.load_recovery_bootstrap()? {
+        let (bootstrap, history) = self.recovery_history(w).await?;
+        // The EL takes the settled block at c in place of its own.
+        let (number, hash) = (w.el_header.number, w.el_header.hash_slow());
+        self.sync_el_to("EL sync to the recovery start", number, hash).await?;
+        if let Some(parent) = w.parent_headers.first() &&
+            self.el_header(parent.number).await? != *parent
+        {
+            return Err(crate::RecoveryError::Unavailable(format!(
+                "execution engine does not serve the authenticated parent of recovery start \
+                 {number}"
+            ))
+            .into());
+        }
+        // The first recovered block executes on c's state: wait for it rather than halt on that
+        // first execution.
+        let state = self.engine.historical_state_available(hash);
+        if !within("EL recovery start state read", self.opts.engine_timeout, state).await? {
+            return Err(crate::RecoveryError::Unavailable(format!(
+                "execution engine lacks the state of recovery start {number}"
+            ))
+            .into());
+        }
+        Ok((bootstrap, history))
+    }
+
+    /// The recovery sidecar of `w` and what it authenticates: the stored one, its historical
+    /// anchor still final, or else one built from the own L1.
+    pub(super) async fn recovery_history(
+        &self,
+        w: &RecoveryWitness,
+    ) -> Result<(RecoveryBootstrap, VerifiedBootstrap), AbciError> {
+        Ok(match self.store.load_recovery_bootstrap()? {
             Some(bootstrap) => {
                 let history = bootstrap.verify(&self.params)?;
                 if history.witness != *w {
@@ -228,29 +267,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 let keys = crate::recovery::generation_keys(&l1, &self.params, w).await?;
                 crate::recovery::bootstrap_from(&self.params, w, anchor, keys)?
             }
-        };
-        // The EL takes the settled block at c in place of its own.
-        let (number, hash) = (w.el_header.number, w.el_header.hash_slow());
-        self.sync_el_to("EL sync to the recovery start", number, hash).await?;
-        if let Some(parent) = w.parent_headers.first() &&
-            self.el_header(parent.number).await? != *parent
-        {
-            return Err(crate::RecoveryError::Unavailable(format!(
-                "execution engine does not serve the authenticated parent of recovery start \
-                 {number}"
-            ))
-            .into());
-        }
-        // The first recovered block executes on c's state: wait for it rather than halt on that
-        // first execution.
-        let state = self.engine.historical_state_available(hash);
-        if !within("EL recovery start state read", self.opts.engine_timeout, state).await? {
-            return Err(crate::RecoveryError::Unavailable(format!(
-                "execution engine lacks the state of recovery start {number}"
-            ))
-            .into());
-        }
-        Ok((bootstrap, history))
+        })
     }
 
     /// Makes sure the EL serves the authenticated Etna start block and summarizes it as the
@@ -291,7 +308,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// The EL's canonical header at `number`; a missing block is [`AbciError::ElBlockMissing`].
-    async fn el_header(&self, number: u64) -> Result<Header, AbciError> {
+    pub(super) async fn el_header(&self, number: u64) -> Result<Header, AbciError> {
         within("EL header read", self.opts.engine_timeout, self.engine.header_by_number(number))
             .await?
             .ok_or(AbciError::ElBlockMissing(number))

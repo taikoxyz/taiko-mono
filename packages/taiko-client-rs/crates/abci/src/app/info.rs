@@ -150,9 +150,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Makes sure the own EL serves the import's execution floor and still holds its state.
-    /// Another block there is a safety halt; a missing one is missing data.
-    async fn check_execution_floor(&self, floor: ExecutionFloor) -> Result<(), AbciError> {
+    /// Makes sure the own EL serves a state-synced store's execution floor and still holds its
+    /// state. Another block there is a safety halt; a missing one is missing data.
+    pub(super) async fn check_execution_floor(
+        &self,
+        floor: ExecutionFloor,
+    ) -> Result<(), AbciError> {
         let ExecutionFloor { number, hash } = floor;
         let timeout = self.opts.engine_timeout;
         match within("EL execution floor read", timeout, self.engine.header_by_number(number))
@@ -161,7 +164,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Some(header) if header.hash_slow() == hash => {}
             Some(header) => {
                 return Err(AbciError::SafetyHalt(format!(
-                    "execution engine serves {} at execution floor {number}, the landed import \
+                    "execution engine serves {} at execution floor {number}, the state-synced store \
                      has {hash}",
                     header.hash_slow()
                 )));

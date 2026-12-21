@@ -327,8 +327,8 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
     }
 }
 
-/// An app over the imported `state`, its EL serving `chain` with the state of `states`.
-fn imported_app(
+/// An app over the state-synced `state`, its EL serving `chain` with the state of `states`.
+fn synced_app(
     fx: &Fixture,
     dir: &std::path::Path,
     state: &crate::store::AppState,
@@ -346,9 +346,9 @@ fn imported_app(
 async fn info_checks_the_execution_floor_header_and_state_once() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, chain) = fx.imported_state(12, 12);
+    let (state, chain) = fx.synced_state(12, 12);
     let h12 = state.execution_floor.unwrap().hash;
-    let mut app = imported_app(&fx, dir.path(), &state, chain, &[h12]);
+    let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12]);
 
     let resp = info(&mut app).await.expect("the EL serves the floor and the head");
     assert_eq!(resp.last_block_height.value(), 12);
@@ -372,14 +372,14 @@ async fn info_checks_the_execution_floor_header_and_state_once() {
 async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.imported_state(12, 13);
+    let (state, mut chain) = fx.synced_state(12, 13);
     let h12 = state.execution_floor.unwrap().hash;
     let other = chain.iter_mut().find(|header| header.number == 12).unwrap();
     other.gas_used += 1;
     let other = other.hash_slow();
-    let mut app = imported_app(&fx, dir.path(), &state, chain, &[h12, other]);
+    let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12, other]);
 
-    let error = info(&mut app).await.expect_err("the EL contradicts the import");
+    let error = info(&mut app).await.expect_err("the EL contradicts the state-synced floor");
     let AbciError::SafetyHalt(message) = &error else { panic!("{error:?}") };
     assert!(message.contains("execution floor"), "{message}");
     assert!(message.contains(&other.to_string()) && message.contains(&h12.to_string()));
@@ -393,10 +393,10 @@ async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
 async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.imported_state(12, 12);
+    let (state, mut chain) = fx.synced_state(12, 12);
     let h12 = state.execution_floor.unwrap().hash;
     let floor = chain.pop().unwrap();
-    let mut app = imported_app(&fx, dir.path(), &state, chain, &[]);
+    let mut app = synced_app(&fx, dir.path(), &state, chain, &[]);
 
     assert!(tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err());
     assert!(!app.trust.snapshot().is_ready());
@@ -423,7 +423,7 @@ fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
-    let (state, _) = fx.imported_state(12, 12);
+    let (state, _) = fx.synced_state(12, 12);
     for number in [13, state.start_height()] {
         let mut bad = state.clone();
         bad.execution_floor = Some(ExecutionFloor { number, ..state.execution_floor.unwrap() });
@@ -537,19 +537,17 @@ fn prior_state_schema_is_refused() {
         )
     };
     let mut old = fx.expected_state();
-    old.schema_version = 25;
+    old.schema_version = 26;
     store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 25 is refused");
+    let err = open(&store).expect_err("schema 26 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 25 (expected 26)"),
+            if msg == "unsupported app state schema 26 (expected 27)"),
         "{err:?}"
     );
 
     let mut json = serde_json::to_value(&old).unwrap();
-    let object = json.as_object_mut().unwrap();
-    let age = object.remove("max_anchor_age").unwrap();
-    object.insert("timing".into(), serde_json::json!({"max_anchor_age": age}));
+    json.as_object_mut().unwrap().remove("snapshot_checkpoints").unwrap();
     std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
         .unwrap();
     let err = open(&store).expect_err("the old state shape does not decode");

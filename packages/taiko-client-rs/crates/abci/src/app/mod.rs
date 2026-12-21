@@ -48,6 +48,8 @@ mod preparation_cache;
 mod prepare;
 /// The `ProcessProposal` handler.
 mod process;
+/// State sync: the four snapshot methods.
+mod snapshot;
 /// Switching-network genesis authentication before first-landing trust.
 mod switch;
 /// Node-local startup checkpoint authentication and signing readiness.
@@ -64,6 +66,7 @@ pub(crate) use switch::etnaForkTimeCall;
 pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use last_commit::LastCommitError;
 pub use own_l1::OwnL1;
+pub use snapshot::{MAX_CHUNK_BYTES, SNAPSHOT_FORMAT};
 pub use validate::{
     ChainContext, Rejection, Validated, check_execution_size, select_block_rules, validate_block,
     validate_selected_block,
@@ -147,7 +150,8 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The checkpoint import height ([`AppState::execution_floor`]); absent after `InitChain`.
+    /// The height s that state sync installed the store at ([`AppState::execution_floor`]);
+    /// absent after `InitChain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
@@ -236,6 +240,9 @@ pub enum AbciError {
     /// The EL has no canonical block at a height it must serve.
     #[error("execution engine has no canonical block at height {0}")]
     ElBlockMissing(u64),
+    /// A state-sync input is not yet final in the own L1 view.
+    #[error("state sync waits: {0}")]
+    StateSyncPending(String),
     /// The EL lacks the committed head and the input to re-execute `missing` is unavailable.
     #[error(
         "execution engine lacks committed block {head}; the input to re-execute height {missing} \
@@ -319,6 +326,8 @@ pub struct App<L: L1Source, E: Engine> {
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
     /// and by `Commit`.
     halt: Option<String>,
+    /// The state-sync snapshot `OfferSnapshot` accepted, until its chunk is applied.
+    snapshot_offer: Option<snapshot::Offer>,
     /// Whether L1 records a larger recovery generation than the running chain's.
     superseded: bool,
     /// The [`App::connections`] count read when the last successful EL reconcile started
@@ -383,6 +392,7 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
         AbciError::Recovery(RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. }) |
         AbciError::Timeout { .. } |
         AbciError::ElBlockMissing(_) |
+        AbciError::StateSyncPending(_) |
         AbciError::ExecutionInputMissing { .. } |
         AbciError::GenesisNotFinal { .. } |
         AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
@@ -489,6 +499,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             preparation_cache: Mutex::default(),
             execution_repair: Mutex::default(),
             halt: None,
+            snapshot_offer: None,
             superseded: false,
             el_reconciled_epoch: None,
             connections: ConnectionEpoch::default(),
@@ -562,8 +573,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Answers one ABCI request.
     ///
-    /// Vote extensions and state sync are disabled. A safety halt or store failure revokes trust
-    /// and is recorded as fatal evidence.
+    /// Vote extensions are disabled. A safety halt or store failure revokes trust and is recorded
+    /// as fatal evidence.
     pub async fn handle(&mut self, req: Request) -> Result<Response, AbciError> {
         let result = self.dispatch(req).await;
         if let Err(error) = &result &&
@@ -602,10 +613,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Request::CheckTx(r) => Response::CheckTx(self.check_tx(r)),
             Request::InitChain(r) => Response::InitChain(self.init_chain(r).await?),
             Request::Commit => Response::Commit(self.commit()?),
-            Request::ListSnapshots => Response::ListSnapshots(Default::default()),
-            Request::OfferSnapshot(_) => Response::OfferSnapshot(Default::default()),
-            Request::LoadSnapshotChunk(_) => Response::LoadSnapshotChunk(Default::default()),
-            Request::ApplySnapshotChunk(_) => Response::ApplySnapshotChunk(Default::default()),
+            Request::ListSnapshots => Response::ListSnapshots(self.list_snapshots()),
+            Request::OfferSnapshot(r) => {
+                Response::OfferSnapshot(self.offer_snapshot(r).await.map_err(snapshot::halt)?)
+            }
+            Request::LoadSnapshotChunk(r) => {
+                Response::LoadSnapshotChunk(self.load_snapshot_chunk(r))
+            }
+            Request::ApplySnapshotChunk(r) => Response::ApplySnapshotChunk(
+                self.apply_snapshot_chunk(r).await.map_err(snapshot::halt)?,
+            ),
             Request::ExtendVote(_) => {
                 Response::ExtendVote(response::ExtendVote { vote_extension: Default::default() })
             }
@@ -989,6 +1006,7 @@ mod classify_tests {
             (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
             (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
+            (AbciError::StateSyncPending("anchor".into()), MissingData),
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
@@ -1065,7 +1083,7 @@ mod classify_tests {
             (AbciError::GenesisValidatorsMismatch("x".into()), Other),
             (ConfigError::NotConfigured { chain_id: 1 }.into(), Other),
             (AbciError::StoredState("x".into()), Other),
-            (StoreError::Import("x").into(), Other),
+            (StoreError::Snapshot("x").into(), Other),
             (
                 StoreError::Io {
                     op: "read",
@@ -1103,8 +1121,7 @@ mod classify_tests {
         let halt = contradiction_halt(StoreError::BootstrapConflict.into());
         assert_eq!(
             halt.to_string(),
-            "safety halt: checkpoint source integrity failure: conflicting immutable recovery \
-             bootstrap"
+            "safety halt: checkpoint source integrity failure: conflicting immutable bootstrap record"
         );
     }
 }

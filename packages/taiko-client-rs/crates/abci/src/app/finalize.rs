@@ -8,7 +8,7 @@
 use crate::wire::{request, response};
 use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
 
-use alloy_primitives::{B256, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes, U256};
 use etna_core::staking::StakingWords;
 use tendermint::{
     abci::{Code, types::ExecTxResult},
@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use super::{
     AbciError, App, FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, app_hash,
     deadline,
-    last_commit::committed_flags,
+    last_commit::decided_signers,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
@@ -43,7 +43,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Only after execution do its post-state and anchor decide the set signing `height + 2`.
     /// State stays pending until `Commit`. Invalid decisions halt; EL and L1 failures retry.
     ///
-    /// An imported store reconciles first, so no block executes over an unchecked floor.
+    /// A state-synced store reconciles first, so no block executes over an unchecked floor.
     pub(super) async fn finalize_block(
         &mut self,
         req: request::FinalizeBlock,
@@ -136,7 +136,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::FinalizeBlock,
         height: u64,
     ) -> Result<Validated, AbciError> {
-        let committed = committed_flags(&state.parent_signers, &req.decided_last_commit.votes)
+        let (signers, committed) = decided_signers(state, &req.decided_last_commit.votes)
             .map_err(|error| safety_halt(height, "last_commit", Rejection::LastCommit(error)))?;
         let bft_secs = unix_secs(req.time);
         let txs: Vec<Bytes> = req.txs.iter().cloned().map(Bytes::from).collect();
@@ -172,7 +172,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(error) => return Err(invalid_block(height, &error)),
             }
         };
-        let miss_bitmap = self.decided_miss_bitmap(state, height, &committed).await?;
+        let miss_bitmap = self.decided_miss_bitmap(state, height, &signers, &committed).await?;
         validate_selected_block(
             &chain,
             &self.params,
@@ -196,11 +196,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &self,
         state: &AppState,
         height: u64,
+        signers: &[Address],
         committed: &[bool],
     ) -> Result<u128, AbciError> {
         let mut backoff = Backoff::new(DECIDED_BLOCK, height);
         loop {
-            match self.miss_bitmap(state, committed).await {
+            match self.miss_bitmap(state, signers, committed).await {
                 Ok(bitmap) => return Ok(bitmap),
                 Err(wait) if wait.retryable_dependency() && !wait.requires_dependency_repair() => {
                     backoff.wait(SEAT_WORD_READ, &wait.to_string()).await;
@@ -221,7 +222,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ///
     /// The candidate snapshot is read from the block's post-state; when unusable, the fallback
     /// keys sign at power 1, taken from state, a prefetch, or the own L1.
-    async fn decide_signers(
+    pub(super) async fn decide_signers(
         &self,
         next: &AppState,
         height: u64,
@@ -377,7 +378,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
             if let Err(error) = self.store.prune_comet_hashes(floor) {
                 tracing::warn!(%error, floor, "could not prune committed Comet history");
             }
-            if let Err(error) = self.store.prune_val_records(floor) {
+            // A served snapshot's validator state stays recomputable (DATA-5.4-8).
+            let served = pending.snapshot_checkpoints.first().map_or(floor, |c| c.height);
+            if let Err(error) = self.store.prune_val_records(floor.min(served)) {
                 tracing::warn!(%error, floor, "could not prune committed validator records");
             }
             if let Err(error) = self.store.prune_execution_blocks(floor) {
@@ -749,7 +752,8 @@ impl Backoff {
     }
 }
 
-/// The state after committing `v` at `height`, before the signer decision.
+/// The state after committing `v` at `height`, before the signer decision, with the checkpoint
+/// its anchor proves recorded for state sync.
 fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
     let header = &v.block.header;
     let mut next = state.clone();
@@ -767,12 +771,13 @@ fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
         grandparent_timestamp: state.parent.timestamp,
     };
     next.anchor = v.anchor.clone();
+    next.record_snapshot_checkpoint();
     next
 }
 
 /// The fallback key lists `next` keeps: the anchor-proven list and the recovery start's, which
 /// a restart requires. Node-local caches, outside the app hash.
-fn kept_fallback_keys(
+pub(super) fn kept_fallback_keys(
     next: &AppState,
     anchored: Option<FallbackKeys>,
 ) -> BTreeMap<B256, FallbackKeys> {

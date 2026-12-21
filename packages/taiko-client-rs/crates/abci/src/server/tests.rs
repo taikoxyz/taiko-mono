@@ -228,41 +228,53 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
 }
 
 #[tokio::test]
-async fn snapshot_stubs_ignore_unrepresentable_fields_and_keep_the_socket_open() {
+async fn snapshot_requests_with_unrepresentable_fields_are_refused_and_keep_the_socket_open() {
     let dir = tempfile::tempdir().unwrap();
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(fixture_app(dir.path()), hook).await;
     let mut buf = Vec::new();
-    let requests = [
-        pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot::default()),
-        pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot {
-            snapshot: Some(pb::Snapshot { height: u64::MAX, ..Default::default() }),
-            ..Default::default()
-        }),
-        pb::request::Value::LoadSnapshotChunk(pb::RequestLoadSnapshotChunk {
-            height: u64::MAX,
-            format: u32::MAX,
-            chunk: u32::MAX,
-        }),
-        pb::request::Value::ApplySnapshotChunk(pb::RequestApplySnapshotChunk {
-            index: u32::MAX,
-            chunk: vec![255].into(),
-            sender: "peer".into(),
-        }),
+    let offer = |result: pb::response_offer_snapshot::Result| {
+        pb::response::Value::OfferSnapshot(pb::ResponseOfferSnapshot { result: result as i32 })
+    };
+    let cases = [
+        (
+            pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot::default()),
+            offer(pb::response_offer_snapshot::Result::Reject),
+        ),
+        (
+            pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot {
+                snapshot: Some(pb::Snapshot {
+                    height: u64::MAX,
+                    format: 1,
+                    chunks: 1,
+                    hash: vec![0; 32].into(),
+                    ..Default::default()
+                }),
+                app_hash: vec![0; 32].into(),
+            }),
+            offer(pb::response_offer_snapshot::Result::Reject),
+        ),
+        (
+            pb::request::Value::LoadSnapshotChunk(pb::RequestLoadSnapshotChunk {
+                height: u64::MAX,
+                format: u32::MAX,
+                chunk: u32::MAX,
+            }),
+            pb::response::Value::LoadSnapshotChunk(Default::default()),
+        ),
+        (
+            pb::request::Value::ApplySnapshotChunk(pb::RequestApplySnapshotChunk {
+                index: u32::MAX,
+                chunk: vec![255].into(),
+                sender: "peer".into(),
+            }),
+            pb::response::Value::ApplySnapshotChunk(pb::ResponseApplySnapshotChunk {
+                result: pb::response_apply_snapshot_chunk::Result::RejectSnapshot as i32,
+                ..Default::default()
+            }),
+        ),
     ];
-    for request in requests {
-        let expected = match &request {
-            pb::request::Value::OfferSnapshot(_) => {
-                pb::response::Value::OfferSnapshot(Default::default())
-            }
-            pb::request::Value::LoadSnapshotChunk(_) => {
-                pb::response::Value::LoadSnapshotChunk(Default::default())
-            }
-            pb::request::Value::ApplySnapshotChunk(_) => {
-                pb::response::Value::ApplySnapshotChunk(Default::default())
-            }
-            _ => unreachable!(),
-        };
+    for (request, expected) in cases {
         send(&mut stream, &[pb::Request { value: Some(request) }, pb_echo("alive"), pb_flush()])
             .await;
         assert_eq!(recv_value(&mut stream, &mut buf).await, expected);

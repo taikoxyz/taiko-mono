@@ -7,7 +7,7 @@ use alloy_primitives::Bytes;
 
 use super::{
     AbciError, App, deadline,
-    last_commit::extended_committed_flags,
+    last_commit::{addresses, extended_committed_flags},
     unix_secs,
     validate::{Rejection, check_anchor, check_execution_size, expected_header},
 };
@@ -116,7 +116,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let params = &self.params;
         let height = req.height.value();
         self.prefetch_fallback_keys(state, &anchor_state).await?;
-        let miss_bitmap = self.miss_bitmap(state, &committed).await?;
+        let signers = addresses(&state.parent_signers);
+        let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
         let expected = expected_header(
             &state.chain_context(),
             params,

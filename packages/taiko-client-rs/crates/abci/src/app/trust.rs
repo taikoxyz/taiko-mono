@@ -670,7 +670,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             }
         }
-        // The handshake reconciliation checks an import's execution floor, not this worker.
+        // The handshake reconciliation checks a state-synced store's execution floor, not this
+        // worker.
         if state.execution_floor.is_some() && !self.el_reconciled() {
             snapshot.reason = Some("waiting for the startup execution floor check".into());
             return Ok(Outcome::Publish);

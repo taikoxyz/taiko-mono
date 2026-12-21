@@ -314,12 +314,13 @@ impl Fixture {
             signers: crate::store::Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
+            snapshot_checkpoints: Vec::new(),
         }
     }
 
-    /// The state of a store imported at `floor` and committed up to `head`, and its EL chain of
-    /// [`committed_block`]s above S. The validator state advances without updates.
-    pub(crate) fn imported_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
+    /// The state of a store state-synced at `floor` and committed up to `head`, and its EL chain
+    /// of [`committed_block`]s above S. The validator state advances without updates.
+    pub(crate) fn synced_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
         let mut chain = self.el_chain.clone();
         chain.extend((self.genesis.genesis_height + 1..=head).map(committed_block));
         let block = |number: u64| {
@@ -334,8 +335,9 @@ impl Fixture {
             state.parent_signers = state.val_state.current.entries.clone();
             state.val_state = state.val_state.advance(&[]).expect("a nonempty set advances");
         }
-        state.execution_floor =
-            Some(crate::store::ExecutionFloor { number: floor, hash: block(floor).hash_slow() });
+        let hash = block(floor).hash_slow();
+        state.execution_floor = Some(crate::store::ExecutionFloor { number: floor, hash });
+        state.snapshot_checkpoints = vec![crate::store::Checkpoint { height: floor, hash }];
         (state, chain)
     }
 }

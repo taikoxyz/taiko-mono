@@ -111,8 +111,9 @@ damaged segment stops the node. Repair it by bootstrapping a fresh node at a lan
 ([`abci-import`](#abci-import)); do not delete, truncate or edit these files by hand: without them
 trust stays closed. `abci-state.json` also holds
 the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
-set that signed the head (`parent_signers`) and where the sets of the next two heights come from
-(`signers`). `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
+set that signed the head (`parent_signers`; empty right after state sync, which takes it from block
+s + 1's LastCommit) and where the sets of the next two heights come from (`signers`).
+`fatal-evidence.txt` survives restarts and records the first safety failure, such as an
 unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
 shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
 safety halt: upgrade the client.
@@ -260,7 +261,7 @@ the new generation.
 `/status` (field `signers`) and the ABCI query `/signers` report where the sets that sign the
 next two heights come from, as `next` and `after`: the source (`candidate` or `fallback`), the
 reason the fallback keys sign (`generation_start` for a generation's first two blocks,
-`min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `imported`
+`min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `state_synced`
 for an s + 1 set whose cause a state-synced node cannot know), the candidate's stored total stake
 (none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the
 `minTotalStake` the deciding anchor proves, the candidate's snapshot height or the fallback list's
@@ -443,6 +444,24 @@ published root checks its receipt and prints a fresh trust root. An authenticate
 exits 2. The bootstrap grants no signing readiness: a validator resumes with its registered or
 fallback key and the same chain_id's HRS after matching its own finalized target. The
 [client rule inventory](docs/etna-conformance.md) describes the reproducible checks.
+
+Then start the app with an empty app directory and the EL at s, and CometBFT with a `config.toml`
+whose `[statesync]` sets `enable = true`, the printed `trust_height` and `trust_hash`, at least two
+`rpc_servers` of this chain and a `trust_period` longer than the age of L's block (the default
+168h covers a fresh trust root); the launcher passes the operator's `config.toml` unchanged. The
+app accepts a snapshot (format 1, one chunk) only at its EL's head s with the state at s, so
+CometBFT tries another. It checks the chunk against header(s + 1)'s app_hash and the genesis
+document in it against the generation record, and derives the anchor, the generation and the set
+for s + 2 from its own finalized L1 and EL. A chunk with the wrong hash is fetched again from
+another peer, an invalid candidate is rejected, missing L1 or EL material makes it wait, and an
+authenticated contradiction halts it with `fatal-evidence.txt`. A rerun after an interruption
+accepts the same s again.
+
+Every app node serves snapshots, without `[statesync]` settings, of the landed checkpoints its
+anchors prove: the newest one that has another landing at least 17 blocks above it and every newer
+one. It rebuilds each chunk on request from the validator-state segment logs and the
+`original-genesis.json` it writes at `InitChain` and at state sync; CometBFT offers peers only the
+10 newest.
 
 ### `abci-recover`
 

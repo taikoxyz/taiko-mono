@@ -13,11 +13,12 @@ use std::{
 };
 
 use alloy_primitives::{Address, B256, U256};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     committee::{SignerSource, Unusable},
     fallback::FallbackKeys,
+    genesis::GenesisDoc,
     key::ConsensusKey,
     recovery::RecoveryStart,
     types::{AnchorState, GenesisRecord, ParentInfo},
@@ -38,8 +39,14 @@ pub const STATE_FILE: &str = "abci-state.json";
 /// interrupted save and is discarded by [`Store::load`].
 pub const TMP_FILE: &str = "abci-state.json.tmp";
 
+/// File name of a recovery generation's immutable bootstrap evidence.
+const RECOVERY_BOOTSTRAP_FILE: &str = "recovery-bootstrap.json";
+
+/// File name of the generation's immutable original genesis document.
+const ORIGINAL_GENESIS_FILE: &str = "original-genesis.json";
+
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 26;
+pub const STATE_SCHEMA_VERSION: u32 = 27;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,10 +64,13 @@ pub struct AppState {
     /// `deserialize_with` stops serde from reading a missing key as `None`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub recovery: Option<RecoveryStart>,
-    /// The checkpoint a checkpoint import installed this store at; `None` for a store started
-    /// by `InitChain`. Required, like `recovery`.
+    /// The snapshot height s that state sync installed this store at; `None` for a store
+    /// started by `InitChain`. Required, like `recovery`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub execution_floor: Option<ExecutionFloor>,
+    /// The landed checkpoints this node serves state-sync snapshots of, oldest first
+    /// ([`AppState::record_snapshot_checkpoint`]). Node-local, outside the app hash.
+    pub snapshot_checkpoints: Vec<Checkpoint>,
     /// Inbox account authenticated at genesis, so a restart cannot switch contracts.
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
@@ -123,7 +133,7 @@ pub struct SignerStatus {
     #[serde(deserialize_with = "Option::deserialize")]
     pub snapshot_height: Option<u64>,
     /// The candidate's stored `snapshotTotalStake`, read whether or not it signs; `None` when no
-    /// snapshot was read (start, `MinTotalStakeMax`, s + 1 after an import).
+    /// snapshot was read (start, `MinTotalStakeMax`, s + 1 after state sync).
     #[serde(deserialize_with = "Option::deserialize")]
     pub total_stake: Option<U256>,
     /// The `minTotalStake` the deciding block's anchor proves; `None` at a generation's start.
@@ -209,9 +219,9 @@ pub enum FallbackReason {
     BelowMinTotalStake,
     /// The candidate's records form no valid set ([`Unusable::InvalidSet`]).
     InvalidSet,
-    /// The set signs s + 1 after a checkpoint import at s, which holds no post-state of s − 1 to
-    /// tell why. A candidate equal to the list is reported as the list too.
-    Imported,
+    /// The set signs s + 1 after state sync at s, which holds no post-state of s − 1 to tell why.
+    /// A candidate equal to the list is reported as the list too.
+    StateSynced,
 }
 
 impl FallbackReason {
@@ -222,7 +232,7 @@ impl FallbackReason {
         Self::StaleSnapshot,
         Self::BelowMinTotalStake,
         Self::InvalidSet,
-        Self::Imported,
+        Self::StateSynced,
     ];
 
     /// The reason's name, as JSON writes it and metrics label it.
@@ -233,7 +243,7 @@ impl FallbackReason {
             Self::StaleSnapshot => "stale_snapshot",
             Self::BelowMinTotalStake => "below_min_total_stake",
             Self::InvalidSet => "invalid_set",
-            Self::Imported => "imported",
+            Self::StateSynced => "state_synced",
         }
     }
 }
@@ -249,15 +259,29 @@ impl From<Unusable> for FallbackReason {
     }
 }
 
-/// The oldest EL block a store installed at a checkpoint holds with its state.
+/// The oldest EL block a state-synced store holds with its state: the snapshot's block s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFloor {
-    /// The checkpoint height s.
+    /// The snapshot height s.
     pub number: u64,
     /// The EL block hash at height s.
     pub hash: B256,
 }
+
+/// A landed checkpoint, as an anchor proves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    /// The checkpoint's height.
+    pub height: u64,
+    /// The EL block hash at that height.
+    pub hash: B256,
+}
+
+/// How far a landed checkpoint must stand above a snapshot's height s for a joining node to take
+/// it as its state-sync trust root: stock CometBFT's evidence `MaxAgeNumBlocks` plus one.
+pub const SNAPSHOT_TRUST_DEPTH: u64 = crate::genesis::EVIDENCE_MAX_AGE_NUM_BLOCKS + 1;
 
 impl AppState {
     /// The fixed global L2 boundary preceding this generation's first block.
@@ -280,14 +304,43 @@ impl AppState {
     pub fn anchor_floor(&self) -> u64 {
         self.recovery.as_ref().map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
     }
+
+    /// Whether this is the state that state sync installed, before any block above it.
+    pub fn at_snapshot(&self) -> bool {
+        self.execution_floor.is_some_and(|floor| floor.number == self.last_height)
+    }
+
+    /// Adds the checkpoint the committed anchor proves to [`AppState::snapshot_checkpoints`] when
+    /// it lies above the generation's start and every recorded one (DATA-5.4-8).
+    ///
+    /// Keeps the newest recorded checkpoint that has another at least [`SNAPSHOT_TRUST_DEPTH`]
+    /// above it, which a joining node can take with that one as its trust root, and every newer
+    /// one.
+    pub fn record_snapshot_checkpoint(&mut self) {
+        let facts = &self.anchor.inbox;
+        let checkpoint =
+            Checkpoint { height: facts.last_checkpoint_height, hash: facts.last_checkpoint_hash };
+        if checkpoint.height <= self.start_height() ||
+            self.snapshot_checkpoints.last().is_some_and(|last| last.height >= checkpoint.height)
+        {
+            return;
+        }
+        self.snapshot_checkpoints.push(checkpoint);
+        let usable = self.snapshot_checkpoints.iter().rposition(|recorded| {
+            recorded.height.saturating_add(SNAPSHOT_TRUST_DEPTH) <= checkpoint.height
+        });
+        if let Some(usable) = usable {
+            self.snapshot_checkpoints.drain(..usable);
+        }
+    }
 }
 
 /// Why the state could not be loaded or saved.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// A checkpoint import was refused.
-    #[error("checkpoint import refused: {0}")]
-    Import(&'static str),
+    /// A state-sync install was refused.
+    #[error("state-sync install refused: {0}")]
+    Snapshot(&'static str),
     /// A filesystem operation failed.
     #[error("cannot {op} {}: {source}", path.display())]
     Io {
@@ -337,8 +390,9 @@ pub enum StoreError {
     /// Replaying a committed height produced different validator updates.
     #[error("conflicting durable validator updates at height {0}")]
     ValUpdatesConflict(u64),
-    /// An immutable recovery bootstrap already exists with different evidence.
-    #[error("conflicting immutable recovery bootstrap")]
+    /// An immutable bootstrap record (the recovery bootstrap or the original genesis document)
+    /// already exists with different contents.
+    #[error("conflicting immutable bootstrap record")]
     BootstrapConflict,
     /// The state could not be serialized to JSON.
     #[error("cannot serialize the app state: {0}")]
@@ -608,7 +662,30 @@ impl Store {
     pub(crate) fn load_recovery_bootstrap(
         &self,
     ) -> Result<Option<crate::recovery::RecoveryBootstrap>, StoreError> {
-        let path = self.dir.join("recovery-bootstrap.json");
+        self.load_json(RECOVERY_BOOTSTRAP_FILE)
+    }
+
+    /// Saves authenticated bootstrap evidence before AppState, refusing conflicting retries.
+    pub fn save_recovery_bootstrap(
+        &self,
+        bootstrap: &crate::recovery::RecoveryBootstrap,
+    ) -> Result<(), StoreError> {
+        self.save_immutable_json(bootstrap, RECOVERY_BOOTSTRAP_FILE)
+    }
+
+    /// Loads the generation's original genesis document, which state-sync snapshots carry.
+    pub(crate) fn load_original_genesis(&self) -> Result<Option<GenesisDoc>, StoreError> {
+        self.load_json(ORIGINAL_GENESIS_FILE)
+    }
+
+    /// Saves the verified original genesis document before AppState, refusing another one.
+    pub(crate) fn save_original_genesis(&self, doc: &GenesisDoc) -> Result<(), StoreError> {
+        self.save_immutable_json(doc, ORIGINAL_GENESIS_FILE)
+    }
+
+    /// Reads the JSON file `name`; a missing file is `None`.
+    fn load_json<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, StoreError> {
+        let path = self.dir.join(name);
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
@@ -618,25 +695,26 @@ impl Store {
         }
     }
 
-    /// Saves authenticated bootstrap evidence before AppState, refusing conflicting retries.
-    pub fn save_recovery_bootstrap(
+    /// Writes `value` as the JSON file `name` once: an equal file succeeds, another conflicts.
+    fn save_immutable_json<T: Serialize + DeserializeOwned + PartialEq>(
         &self,
-        bootstrap: &crate::recovery::RecoveryBootstrap,
+        value: &T,
+        name: &str,
     ) -> Result<(), StoreError> {
-        if let Some(existing) = self.load_recovery_bootstrap()? {
-            return if existing == *bootstrap { Ok(()) } else { Err(StoreError::BootstrapConflict) };
+        if let Some(existing) = self.load_json::<T>(name)? {
+            return if existing == *value { Ok(()) } else { Err(StoreError::BootstrapConflict) };
         }
-        let bytes = serde_json::to_vec(bootstrap).map_err(StoreError::Encode)?;
-        self.save_bytes(&bytes, "recovery-bootstrap.json", "recovery-bootstrap.json.tmp")
+        let bytes = serde_json::to_vec(value).map_err(StoreError::Encode)?;
+        self.save_bytes(&bytes, name, &format!("{name}.tmp"))
     }
 
-    /// Installs a verified state at `s = state.last_height` as `Commit` would leave it, without
-    /// the Comet block ID of s: bootstrap, validator state, then the AppState last.
+    /// Installs the state that state sync derived at `s = state.last_height` as `Commit` would
+    /// leave it, without the Comet block ID of s: bootstrap, validator state, then the AppState
+    /// last.
     ///
     /// Each write is durable before the next, so a crash leaves no state and a rerun completes
-    /// it. The caller syncs the directory itself. The floor must be s; a different installed
-    /// state is never replaced.
-    pub fn install_import(
+    /// it. The floor must be s; a different installed state is never replaced.
+    pub fn install_snapshot(
         &self,
         state: &AppState,
         bootstrap: Option<&crate::recovery::RecoveryBootstrap>,
@@ -645,10 +723,10 @@ impl Store {
             .execution_floor
             .is_none_or(|f| f.number != state.last_height || f.hash != state.parent.hash)
         {
-            return Err(StoreError::Import("the state has no execution floor at its own height"));
+            return Err(StoreError::Snapshot("the state has no execution floor at its own height"));
         }
         if self.load()?.is_some_and(|installed| installed != *state) {
-            return Err(StoreError::Import("a different app state is already installed"));
+            return Err(StoreError::Snapshot("a different app state is already installed"));
         }
         if let Some(bootstrap) = bootstrap {
             self.save_recovery_bootstrap(bootstrap)?;
@@ -767,6 +845,7 @@ mod tests {
                 .map(|keys| (keys.hash(), keys))
                 .collect(),
             execution_floor: None,
+            snapshot_checkpoints: vec![Checkpoint { height: 101, hash: B256::repeat_byte(0x33) }],
         }
     }
 
@@ -813,9 +892,9 @@ mod tests {
     }
 
     #[test]
-    fn install_import_writes_an_ordinary_store_that_app_new_loads() {
+    fn install_snapshot_writes_an_ordinary_store_that_app_new_loads() {
         let fx = crate::test_utils::Fixture::genesis(1);
-        let (state, _) = fx.imported_state(12, 12);
+        let (state, _) = fx.synced_state(12, 12);
         let preimage = state.val_state.encode();
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
@@ -825,7 +904,7 @@ mod tests {
         fs::write(dir.path().join(TMP_FILE), b"{\"half-written").unwrap();
         assert_eq!(installed(dir.path()), None);
 
-        store.install_import(&state, None).unwrap();
+        store.install_snapshot(&state, None).unwrap();
         let reopened = Store::new(dir.path().into());
         assert_eq!(reopened.load().unwrap(), Some(state.clone()));
         assert_eq!(reopened.load_comet_hash(12).unwrap(), None);
@@ -839,7 +918,7 @@ mod tests {
             reopened,
             crate::AppOptions::default(),
         )
-        .expect("an installed import is an ordinary store");
+        .expect("an installed snapshot is an ordinary store");
         assert_eq!(app.state(), Some(&state));
         assert_eq!(app.status().unwrap().execution_floor, Some(12));
 
@@ -848,16 +927,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         store.save_val_state(&other).unwrap();
-        let error = store.install_import(&state, None).expect_err("a conflicting record");
+        let error = store.install_snapshot(&state, None).expect_err("a conflicting record");
         assert!(matches!(error, StoreError::ValStateConflict(12)), "{error:?}");
         assert_eq!(installed(dir.path()), None);
     }
 
     /// Refusals write nothing.
     #[test]
-    fn install_import_refuses_a_start_state_and_a_different_installed_state() {
+    fn install_snapshot_refuses_a_start_state_and_a_different_installed_state() {
         let fx = crate::test_utils::Fixture::genesis(1);
-        let (state, _) = fx.imported_state(12, 12);
+        let (state, _) = fx.synced_state(12, 12);
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         let floor = |number, hash| {
@@ -868,17 +947,58 @@ mod tests {
         let mut start = state.clone();
         start.execution_floor = None;
         for refused in [start, floor(11, state.parent.hash), floor(12, B256::repeat_byte(1))] {
-            let error = store.install_import(&refused, None).expect_err("not a landed import");
-            assert!(matches!(error, StoreError::Import(_)), "{error:?}");
+            let error = store.install_snapshot(&refused, None).expect_err("not a synced state");
+            assert!(matches!(error, StoreError::Snapshot(_)), "{error:?}");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
         }
-        store.install_import(&state, None).unwrap();
-        store.install_import(&state, None).expect("a rerun of the same install");
+        store.install_snapshot(&state, None).unwrap();
+        store.install_snapshot(&state, None).expect("a rerun of the same install");
         let mut other = state.clone();
         other.max_anchor_age += 1;
-        let error = store.install_import(&other, None).expect_err("a different installed state");
-        assert!(matches!(error, StoreError::Import(_)), "{error:?}");
+        let error = store.install_snapshot(&other, None).expect_err("a different installed state");
+        assert!(matches!(error, StoreError::Snapshot(_)), "{error:?}");
         assert_eq!(store.load().unwrap(), Some(state));
+    }
+
+    #[test]
+    fn the_original_genesis_document_is_written_once() {
+        let fx = crate::test_utils::Fixture::genesis(1);
+        let validators = fx.fallback_keys.validator_set();
+        let doc =
+            GenesisDoc::assemble(&fx.witness, fx.request.chain_id.clone(), &validators).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().into());
+        assert_eq!(store.load_original_genesis().unwrap(), None);
+        store.save_original_genesis(&doc).unwrap();
+        store.save_original_genesis(&doc).expect("an equal document");
+        let mut other = doc.clone();
+        other.genesis_time = "2000-01-01T00:00:00Z".into();
+        assert!(matches!(store.save_original_genesis(&other), Err(StoreError::BootstrapConflict)));
+        assert_eq!(Store::new(dir.path().into()).load_original_genesis().unwrap(), Some(doc));
+    }
+
+    /// The newest checkpoint with another at least 17 heights above it stays, with every newer
+    /// one; a checkpoint at the start or not above the newest recorded one is not added.
+    #[test]
+    fn snapshot_checkpoints_keep_the_newest_usable_one_and_every_newer_one() {
+        let mut s = state();
+        s.snapshot_checkpoints.clear();
+        let land = |s: &mut AppState, height: u64| {
+            s.anchor.inbox.last_checkpoint_height = height;
+            s.anchor.inbox.last_checkpoint_hash = B256::with_last_byte(height as u8);
+            s.record_snapshot_checkpoint();
+            s.snapshot_checkpoints.iter().map(|c| c.height).collect::<Vec<_>>()
+        };
+        assert_eq!(land(&mut s, 0), Vec::<u64>::new(), "the start");
+        assert_eq!(land(&mut s, 10), [10]);
+        assert_eq!(land(&mut s, 20), [10, 20]);
+        assert_eq!(land(&mut s, 26), [10, 20, 26]);
+        assert_eq!(land(&mut s, 26), [10, 20, 26], "not above the newest");
+        assert_eq!(land(&mut s, 27), [10, 20, 26, 27], "10 becomes usable");
+        assert_eq!(land(&mut s, 37), [20, 26, 27, 37], "20 is the newest usable");
+        assert_eq!(land(&mut s, 100), [37, 100]);
+        assert_eq!(land(&mut s, 90), [37, 100], "below the newest");
+        assert_eq!(s.snapshot_checkpoints[1].hash, B256::with_last_byte(100));
     }
 
     #[test]
@@ -968,6 +1088,7 @@ mod tests {
             ("", "schema_version"),
             ("", "recovery"),
             ("", "execution_floor"),
+            ("", "snapshot_checkpoints"),
             ("", "inbox"),
             ("", "last_comet_hash"),
             ("/val_state/current/entries/0", "key"),
@@ -1403,19 +1524,17 @@ mod record_tests {
         assert!(reason.contains(&format!("snapshot of height {k} is corrupt")), "{reason}");
     }
 
-    /// While the checkpoint is s, retention keeps s − 1's preimage, whether or not s − 1 and s
-    /// share a segment.
+    /// While s is the oldest snapshot it serves, a state-synced store keeps s's preimage, whether
+    /// or not s starts a segment.
     #[test]
-    fn prune_keeps_the_import_preimage_base() {
+    fn prune_keeps_the_snapshot_preimage() {
         let k = SEGMENT_HEIGHTS;
         let fx = crate::test_utils::Fixture::genesis(1);
         for s in [2 * k + 2, 2 * k] {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::volatile(dir.path().into());
-            let (before, _) = fx.imported_state(s - 1, s - 1);
-            let (state, _) = fx.imported_state(s, s);
-            store.save_val_state(&before.val_state).unwrap();
-            store.install_import(&state, None).unwrap();
+            let (state, _) = fx.synced_state(s, s);
+            store.install_snapshot(&state, None).unwrap();
             let mut head = state.val_state.clone();
             let next = 3 * k;
             for height in s + 1..=next + 10 {
@@ -1426,7 +1545,6 @@ mod record_tests {
                 }
             }
             assert_eq!(store.prune_val_records(s).unwrap(), 0, "s = {s}");
-            assert_eq!(store.load_val_state(s - 1).unwrap(), Record::Valid(before.val_state));
             assert_eq!(store.load_val_state(s).unwrap(), Record::Valid(state.val_state.clone()));
             let mut expected = state.val_state.clone();
             for _ in s..s + 40 {
@@ -1436,7 +1554,7 @@ mod record_tests {
 
             assert!(store.prune_val_records(next + 1).unwrap() > 0, "s = {s}");
             assert_eq!(store.val_states().heights().unwrap(), [next]);
-            assert_eq!(store.load_val_state(s - 1).unwrap(), Record::Missing);
+            assert_eq!(store.load_val_state(s).unwrap(), Record::Missing);
             assert_eq!(store.load_val_state(next + 10).unwrap(), Record::Valid(head));
         }
     }

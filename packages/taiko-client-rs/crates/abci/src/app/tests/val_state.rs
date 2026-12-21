@@ -213,18 +213,21 @@ fn kept(height: u64, floor: u64) -> bool {
 
 impl Written {
     /// Asserts `app` keeps exactly what retention leaves: snapshots from the newest one below the
-    /// checkpoint s, updates above it, Comet IDs and blocks from s on; s − 1 onward recomputes.
+    /// oldest served checkpoint, updates above it, Comet IDs and blocks from the checkpoint s on;
+    /// s − 1 onward recomputes.
     fn assert_retained(&self, app: &App<MockL1, MockEngine>) {
         let state = app.state().unwrap();
         let (last, checkpoint, start) =
             (state.last_height, state.comet_history_floor(), state.start_height());
+        let served = state.snapshot_checkpoints.first().map_or(checkpoint, |c| c.height);
         let snapshots = self
             .states
             .keys()
             .copied()
             .filter(|&height| height == start || height % SEGMENT_HEIGHTS == 0)
             .collect::<Vec<_>>();
-        let base = snapshots.iter().copied().filter(|&height| height < checkpoint).max();
+        let base =
+            snapshots.iter().copied().filter(|&height| height < served.min(checkpoint)).max();
         let at = format!("head {last}, checkpoint {checkpoint}, base {base:?}");
         let expected = snapshots.iter().copied().filter(|&h| base.is_none_or(|b| kept(h, b)));
         assert_eq!(app.store.val_states().heights().unwrap(), expected.collect::<Vec<_>>(), "{at}");
@@ -254,7 +257,7 @@ impl Written {
 /// Over a run crossing a segment boundary, retention keeps after every commit exactly the
 /// records [`Written::assert_retained`] names, on a replaying node and on the proposer.
 #[tokio::test]
-async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
+async fn records_are_kept_from_the_newest_snapshot_below_the_oldest_served_checkpoint() {
     let start = SEGMENT_HEIGHTS - 8;
     let fx = short_limit_at(start);
     let source_dir = tempfile::tempdir().unwrap();
@@ -282,7 +285,9 @@ async fn records_are_kept_from_the_newest_snapshot_below_the_checkpoint() {
     }
     let state = app.state().unwrap();
     assert!(state.comet_history_floor() > SEGMENT_HEIGHTS, "the checkpoint passes a snapshot");
-    assert_eq!(app.store.val_states().heights().unwrap(), [SEGMENT_HEIGHTS], "the start's goes");
+    assert!(state.snapshot_checkpoints[0].height < SEGMENT_HEIGHTS, "an older one is served");
+    let kept = app.store.val_states().heights().unwrap();
+    assert_eq!(kept, [start, SEGMENT_HEIGHTS], "the start's backs the served snapshot");
     written.assert_retained(&source);
 }
 
@@ -333,14 +338,14 @@ async fn replayed_commit_rewrites_identical_update_records() {
     }
 }
 
-/// After an import the snapshot at s is the installed preimage and the recompute base.
+/// After state sync the record at s is the installed preimage and the recompute base.
 #[test]
-fn an_installed_import_record_is_the_recompute_base() {
+fn an_installed_snapshot_record_is_the_recompute_base() {
     let fx = Fixture::genesis(1);
-    let (state, _) = fx.imported_state(12, 12);
+    let (state, _) = fx.synced_state(12, 12);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
-    store.install_import(&state, None).unwrap();
+    store.install_snapshot(&state, None).unwrap();
     for height in 13..=18 {
         store.save_val_updates(height, &[]).unwrap();
     }

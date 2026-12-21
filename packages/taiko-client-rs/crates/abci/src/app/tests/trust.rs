@@ -1426,8 +1426,8 @@ async fn pinned_target_changing_only_the_comet_hash_is_rejected() {
     }
 }
 
-/// Restarts `app` as if a checkpoint import installed its store: the EL is not reconciled.
-fn restart_as_imported(app: &mut App<MockL1, MockEngine>) -> crate::store::ExecutionFloor {
+/// Restarts `app` as if state sync installed its store: the EL is not reconciled.
+fn restart_as_state_synced(app: &mut App<MockL1, MockEngine>) -> crate::store::ExecutionFloor {
     let state = app.state.as_mut().expect("initialized");
     let floor = crate::store::ExecutionFloor { number: state.last_height, hash: state.parent.hash };
     state.execution_floor = Some(floor);
@@ -1435,14 +1435,14 @@ fn restart_as_imported(app: &mut App<MockL1, MockEngine>) -> crate::store::Execu
     floor
 }
 
-/// An imported node stays untrusted until the handshake checks its execution floor.
+/// A state-synced node stays untrusted until the handshake checks its execution floor.
 #[tokio::test]
 async fn trust_stays_closed_until_the_execution_floor_is_checked() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
     commit_to(&mut app, &fx, LANDED).await;
-    let floor = restart_as_imported(&mut app);
+    let floor = restart_as_state_synced(&mut app);
     target(&app, &fx, LANDED, floor.hash);
     app.engine().state().historical_state.insert(floor.hash);
 
@@ -1454,11 +1454,11 @@ async fn trust_stays_closed_until_the_execution_floor_is_checked() {
     info(&mut app).await.expect("the EL serves the floor and its state");
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, LANDED);
-    // Right after an import at s the only eligible height is s + 1.
+    // Right after state sync at s the only eligible height is s + 1.
     assert_eq!(app.trust.snapshot().eligible_height, Some(LANDED + 1));
 }
 
-/// `FinalizeBlock` before any `Info` still checks the import's execution floor.
+/// `FinalizeBlock` before any `Info` still checks the state-synced execution floor.
 #[tokio::test]
 async fn finalize_block_first_checks_the_execution_floor() {
     for matching in [false, true] {
@@ -1468,7 +1468,7 @@ async fn finalize_block_first_checks_the_execution_floor() {
         commit_to(&mut app, &fx, LANDED).await;
         let env = next_envelope(&app, &fx);
         let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-        let floor = restart_as_imported(&mut app);
+        let floor = restart_as_state_synced(&mut app);
         app.engine().state().historical_state.insert(floor.hash);
         if !matching {
             let mut engine = app.engine().state();
@@ -1488,7 +1488,7 @@ async fn finalize_block_first_checks_the_execution_floor() {
             assert!(app.pending.is_some());
             assert!(app.el_reconciled());
         } else {
-            let error = result.expect_err("the EL contradicts the import");
+            let error = result.expect_err("the EL contradicts the state-synced floor");
             assert!(matches!(error, AbciError::SafetyHalt(ref m) if m.contains("execution floor")));
             assert!(app.pending.is_none());
             assert_eq!(app.engine().calls().len(), 1);

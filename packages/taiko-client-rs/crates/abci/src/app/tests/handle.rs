@@ -51,37 +51,3 @@ async fn vote_extensions_are_empty_and_accepted() {
         Response::VerifyVoteExtension(response::VerifyVoteExtension::Accept)
     );
 }
-
-#[tokio::test]
-async fn snapshot_methods_answer_empty_defaults() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app(dir.path());
-    assert_eq!(
-        app.handle(Request::ListSnapshots).await.unwrap(),
-        Response::ListSnapshots(Default::default())
-    );
-    let snapshot = tendermint_proto::v0_38::abci::Snapshot {
-        height: 9,
-        format: 1,
-        chunks: 1,
-        hash: vec![7].into(),
-        metadata: Default::default(),
-    };
-    let offer = request::OfferSnapshot { snapshot: Some(snapshot), app_hash: Default::default() };
-    assert_eq!(
-        app.handle(Request::OfferSnapshot(offer)).await.unwrap(),
-        Response::OfferSnapshot(Default::default())
-    );
-    let load = request::LoadSnapshotChunk { height: 9, format: 1, chunk: 0 };
-    assert_eq!(
-        app.handle(Request::LoadSnapshotChunk(load)).await.unwrap(),
-        Response::LoadSnapshotChunk(Default::default())
-    );
-    let apply =
-        request::ApplySnapshotChunk { index: 0, chunk: vec![1].into(), sender: "peer".into() };
-    assert_eq!(
-        app.handle(Request::ApplySnapshotChunk(apply)).await.unwrap(),
-        Response::ApplySnapshotChunk(Default::default())
-    );
-    assert!(app.engine().calls().is_empty() && app.l1().calls().is_empty());
-}

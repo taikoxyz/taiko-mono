@@ -1,4 +1,4 @@
-//! Pure bootstrap verification shared by `InitChain` and offline checkpoint import.
+//! Pure bootstrap verification shared by `InitChain` and state sync.
 
 use alloy_primitives::{Address, B256};
 use tendermint::Time;
@@ -135,9 +135,9 @@ impl VerifiedGenesis {
         self.fallback_keys.validator_set()
     }
 
-    /// The `AppState` the generation starts from, for `InitChain` and import alike. `parent` must
-    /// be authenticated against [`VerifiedGenesis::start_hash`]; `anchor` is the one the start
-    /// block inherited, never R.
+    /// The `AppState` the generation starts from, for `InitChain` and state sync alike. `parent`
+    /// must be authenticated against [`VerifiedGenesis::start_hash`]; `anchor` is the one the
+    /// start block inherited, never R.
     pub fn start_state(
         &self,
         chain_id: String,
@@ -163,6 +163,7 @@ impl VerifiedGenesis {
             signers: Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
+            snapshot_checkpoints: Vec::new(),
         })
     }
 }
@@ -191,9 +192,23 @@ pub fn verify_original_genesis(
             )
         })?;
     let (verified, expected) = verify_bootstrap(&witness, params, keys)?;
-    let expected = GenesisDoc {
+    if *doc != original_genesis_doc(&witness, &verified, &expected)? {
+        return Err(GenesisError::UnsupportedRecovery(
+            "genesis document differs from authenticated original identity".into(),
+        ));
+    }
+    Ok(verified)
+}
+
+/// The original genesis document of `witness`, from what [`verify_bootstrap`] returns for it.
+pub(crate) fn original_genesis_doc(
+    witness: &BootstrapWitness,
+    verified: &VerifiedGenesis,
+    expected: &GenesisExpectation,
+) -> Result<GenesisDoc, GenesisError> {
+    Ok(GenesisDoc {
         genesis_time: expected.genesis_time.to_rfc3339(),
-        chain_id: expected.chain_id,
+        chain_id: expected.chain_id.clone(),
         initial_height: expected.initial_height.to_string(),
         consensus_params: GenesisConsensusParams::etna(),
         validators: expected
@@ -206,17 +221,11 @@ pub fn verify_original_genesis(
             verified.start_hash(),
             &expected.validators,
         )?,
-        app_state: match &witness {
+        app_state: match witness {
             BootstrapWitness::Initial(w) => AppStateJson::from(w),
             BootstrapWitness::Recovery(w) => AppStateJson::from(w),
         },
-    };
-    if *doc != expected {
-        return Err(GenesisError::UnsupportedRecovery(
-            "genesis document differs from authenticated original identity".into(),
-        ));
-    }
-    Ok(verified)
+    })
 }
 
 #[cfg(test)]
@@ -235,9 +244,9 @@ mod tests {
         assert!(verify_original_genesis(&doc, &fx.params).is_err());
     }
 
-    /// `InitChain` and import derive the same start state.
+    /// `InitChain` and state sync derive the same start state.
     #[tokio::test]
-    async fn init_chain_and_import_build_the_same_start_state() {
+    async fn init_chain_and_state_sync_build_the_same_start_state() {
         use crate::{
             app::{App, AppOptions},
             recovery::recovery_parent,
