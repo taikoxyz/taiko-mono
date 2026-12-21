@@ -3,7 +3,7 @@
 ## Executive Summary
 
 Proposal0030 points every bridged-token proxy the Taiko vaults deployed before Proposal0029, 22 on
-Ethereum and 112 on Taiko, at a `BridgedTokenForwarder`: a small contract that runs the token on
+Ethereum and 113 on Taiko, at a `BridgedTokenForwarder`: a small contract that runs the token on
 whatever bridged-token implementation the token's vault names. From then on these tokens follow
 their vault exactly as the beacon proxies the vaults deploy since Proposal0029 do. **One
 `upgradeTo` on a vault proxy switches every bridged token of that vault, deployed before or
@@ -12,7 +12,7 @@ token runs the implementation Proposal0029 deployed for its chain and standard (
 `BridgedERC721`, `BridgedERC1155`). Native USDC and bridged TAIKO on Taiko are excluded.
 
 It is submitted as **three DAO proposals**, Proposal0030A, Proposal0030B and Proposal0030C. All
-134 upgrades in one Aragon proposal would need about 20,000,000 gas in a single transaction,
+135 upgrades in one Aragon proposal would need about 20,000,000 gas in a single transaction,
 over EIP-7825's 16,777,216 per-transaction cap (see [Gas](#gas)). The three parts upgrade
 disjoint sets of proxies, carry unordered L2 messages (execution id 0), and can be created,
 executed and relayed in any order. **Each of them must execute after Proposal0029**, which makes
@@ -33,7 +33,7 @@ before its L2 leg executes (see [Ordering with Part D](#ordering-with-part-d)). 
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
 | A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       11,172 B |
-| B    | —                                                      | 32 BridgedERC20 (15 through `init2()`) |        9,764 B |
+| B    | —                                                      | 33 BridgedERC20 (15 through `init2()`) |        9,988 B |
 | C    | —                                                      | 61 BridgedERC721                       |       14,820 B |
 
 The six forwarders, one per vault, are not deployed yet (see [Before Submission](#before-submission)):
@@ -68,10 +68,12 @@ calldata; they are generated once the forwarders are deployed.
 `Proposal0030Tokens.sol` lists the proxies. They were enumerated from every `BridgedTokenDeployed`
 event the six vaults have emitted, cross-checked against every contract the vaults have created
 (internal `create` transactions; the only extra entry, an L1 ERC20Vault create in tx
-`0x2ff33689…cdcaa`, reverted), at Ethereum block 26,539,570 and Taiko block 14,767,909. Every one
-is owned by the DAO controller (Ethereum) or the DelegateController (Taiko), with no pending
-ownership transfer. `Proposal0030Fork.t.sol` repeats the cross-check at the latest block: it walks
-each vault's creation nonces and fails if a vault has created a legacy proxy that is not listed.
+`0x2ff33689…cdcaa`, reverted), at Ethereum block 26,539,570 and Taiko block 14,767,909, and
+rescanned through the blocks in which Proposal0029 took effect, Ethereum 26,677,009 and Taiko
+15,595,306 (see [Before Submission](#before-submission)). Every one is owned by the DAO controller
+(Ethereum) or the DelegateController (Taiko), with no pending ownership transfer.
+`Proposal0030Fork.t.sol` repeats the cross-check at the latest block: it walks each vault's creation
+nonces and fails if a vault has created a legacy proxy that is not listed.
 
 | Chain    | Standard | Proxies | Running today                                                                                                  |
 | -------- | -------- | ------: | -------------------------------------------------------------------------------------------------------------- |
@@ -79,7 +81,7 @@ each vault's creation nonces and fails if a vault has created a legacy proxy tha
 | Ethereum | ERC20    |       9 | `BridgedERC20V2` `0x65666141…A2e1` (7) and `0x9ccB9eBa…7c3b` (2), version 2                                    |
 | Ethereum | ERC721   |       9 | `BridgedERC721` `0xC3310905…1Bf7` (8) and `0xD9c9dB75…bc4D` (1)                                                |
 | Taiko    | ERC20    |      15 | `BridgedERC20` genesis predeploy `0x0167000000000000000000000000000000010096`, version 1                       |
-| Taiko    | ERC20    |      17 | `BridgedERC20V2` `0x98161D67…47A8` (15) and `0xD6601cde…1431` (2), version 2                                   |
+| Taiko    | ERC20    |      18 | `BridgedERC20V2` `0x98161D67…47A8` (15) and `0xD6601cde…1431` (3), version 2                                   |
 | Taiko    | ERC721   |      61 | `BridgedERC721` genesis predeploy `0x0167000000000000000000000000000000010097`                                 |
 | Taiko    | ERC1155  |      19 | `BridgedERC1155` genesis predeploy `0x0167000000000000000000000000000000010098` (18) and `0x7dF8bfBf…830F` (1) |
 
@@ -93,7 +95,6 @@ Out of scope:
   the six forwarders are deployed and reviewed together.
 - **Tokens the vaults deploy after Proposal0029.** They are beacon proxies of their vault and
   already follow it.
-- **Tokens deployed between the snapshot and Proposal0029.** See [Before Submission](#before-submission).
 
 ## How the Forwarder Works
 
@@ -120,7 +121,7 @@ Before Proposal0030 (Proposal0029 changes nothing for the old tokens):
 old token A  ERC1967Proxy [impl = 0x0167…0096] ══▶ BridgedERC20    (2024 build)
 old token B  ERC1967Proxy [impl = 0x9816…47A8] ══▶ BridgedERC20V2  (older build)
 old token C  ERC1967Proxy [impl = 0xD660…1431] ══▶ BridgedERC20V2  (older build)
-             └ each proxy stores its own implementation: one upgrade per token, 134 today
+             └ each proxy stores its own implementation: one upgrade per token, 135 today
 
 new token N  BeaconProxy  [beacon = vault] ··▶ vault.implementation() ─┐
              (deployed by the vault after Proposal0029)                └══▶ BridgedERC20V2
@@ -182,7 +183,7 @@ vault        ERC1967Proxy [impl = vault implementation] ══▶ ERC20Vault imp
 What integrators and operators will notice:
 
 - **Gas.** Every call to one of these tokens makes one more delegatecall and one call to the
-  vault. `Proposal0030Fork.t.sol` measures a transfer of a live Taiko ERC20 at block 15,205,460:
+  vault. `Proposal0030Fork.t.sol` measures a transfer of a live Taiko ERC20 at block 15,595,807:
   33,879 gas behind the forwarder against 22,588 for the same implementation without it when
   every account is cold, and 5,779 against 3,988 when they are warm, so 11,291 and 1,791 gas
   more. A token the vault deploys as a beacon proxy pays most of that as well, 30,670 and 5,070
@@ -221,7 +222,7 @@ Three rules for every later vault and bridged-token implementation, which the fo
   the token state stays at the slots the legacy implementations use. Rather than relying on the
   layout files, this was checked on live state:
   - `Proposal0030Fork.t.sol` executes all three parts on forks of both chains and, for each of
-    the 134 proxies, compares owner, pause flag, canonical token, name, symbol, and for ERC20
+    the 135 proxies, compares owner, pause flag, canonical token, name, symbol, and for ERC20
     decimals, total supply and migration state, before and after. It records every storage write
     of each batch and fails on any write to a proxy other than its implementation slot and, for
     the version-1 ERC20s, what `init2()` sets. It checks the EIP-712 domain of every ERC20, that
@@ -301,9 +302,11 @@ the batch if the ERC20Vault names an implementation without `init2()`.
 
 `Proposal0030Fork.t.sol` rehearses these outcomes: the batches fail before Proposal0029, fail
 with two forwarders swapped, and succeed after Proposal0029 with the forwarders in place.
-At the blocks of the last rehearsal, Ethereum 26,612,227 and Taiko 15,205,460, Proposal0029 had
-not executed: no vault answered `implementation()`, so the rehearsal first executes Proposal0029's
-own batch on the fork, through the real controllers.
+At the blocks of the last rehearsal, Ethereum 26,677,107 and Taiko 15,595,807, Proposal0029 had
+executed on both chains, so the rehearsal ran the parts against the live vaults, and the two tests
+of the batches before Proposal0029 skipped. They last ran at Ethereum 26,612,227 and Taiko
+15,205,460, where the rehearsal first executes Proposal0029's own batch on the fork, through the
+real controllers.
 
 ### Ordering with Part D
 
@@ -339,17 +342,17 @@ with the Security Council's real accounts and the real plugins:
 | C    | 14,596 B |        8,000,067 |          8,944,963 |        1,876,343 |           53% |
 
 The forwarder checks add 672 bytes to part A's payload and 224 bytes to part B's and part C's
-(11,172, 9,764 and 14,820 bytes). At the measured rate that is about 400,000 more gas for part
+(11,172, 9,988 and 14,820 bytes). At the measured rate that is about 400,000 more gas for part
 A's `Multisig.execute` and 135,000 for the others, which leaves part C, the largest, at about
 9,100,000 gas, 54% of the cap. **These three transactions have not been replayed with the new
 payloads yet; replay them before submission.**
 
 What the DAO controller itself uses for part A, the only part with Ethereum actions, is measured
-with the forwarders by `Proposal0030Fork.t.sol`: 916,219 gas at Ethereum block 26,612,227 for
+with the forwarders by `Proposal0030Fork.t.sol`: 916,219 gas at Ethereum block 26,677,107 for
 its two forwarder checks, 22 upgrades and the `sendMessage`.
 
 `Multisig.execute` is the largest at about 600 gas per byte of payload. A single proposal
-carrying all 134 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why Proposal0030
+carrying all 135 upgrades would be about 33 KB, roughly 20,000,000 gas, which is why Proposal0030
 is split. A council member who approves with `_tryExecution = true` pays the `Multisig.execute`
 cost in the approving transaction; it still fits.
 
@@ -367,12 +370,12 @@ correspondingly high transaction gas limit. Measure again if that fork is schedu
 
 Each message's invocation receives its gas limit minus `Bridge.getMessageMinGasLimit(data
 length)`. `Proposal0030Fork.t.sol` measures each batch as the DelegateController executes it,
-forwarder check included, with every proxy cold at Taiko block 15,205,460:
+forwarder check included, with every proxy cold at Taiko block 15,595,807:
 
 | Part | L2 actions | Message data |      Used | Budget (limit)         | Headroom |
 | ---- | ---------: | -----------: | --------: | ---------------------- | -------: |
 | A    |         20 |      4,644 B |   413,060 | 5,118,592 (6,000,000)  |    12.4× |
-| B    |         33 |      8,996 B | 1,622,161 | 9,048,960 (10,000,000) |     5.6× |
+| B    |         34 |      9,220 B | 1,642,007 | 9,045,376 (10,000,000) |     5.5× |
 | C    |         62 |     14,052 B | 1,244,287 | 4,968,064 (6,000,000)  |     4.0× |
 
 `Proposal0030.t.sol` fails if a budget stops covering twice the measured gas of its batch.
@@ -416,18 +419,19 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    `https://codediff.taiko.xyz/?addr=<running>&newimpl=<the vault's implementation>&chainid=<1|167000>`,
    where the new implementation is `cast call <vault> "implementation()(address)"`.
 4. **Re-enumerate.** A bridged token deployed after the snapshot and before Proposal0029 is a
-   legacy proxy that the current inventory does not cover. The L1 endpoint must serve logs back
+   legacy proxy that the snapshot inventory does not cover. The L1 endpoint must serve logs back
    to the snapshot block.
-
-   - [ ] Rescan the vaults on each chain through the block in which Proposal0029 took effect
-         there, inclusive. Add any missing legacy ERC-1967 proxies to the inventory before
-         generating and submitting Proposal0030. Tokens deployed after that block are beacon
-         proxies and need nothing.
+   - [x] Rescanned the vaults on each chain through the block in which Proposal0029 took effect
+         there, inclusive: Ethereum 26,677,009 and Taiko 15,595,306. One proxy was missing and
+         is now listed: TBCD `0x573DE408BF57511dF1c15A53e29C81d6e9232BE5`, which the Taiko
+         ERC20Vault deployed at block 15,543,246 on `BridgedERC20V2` `0xD6601cde…1431` at
+         initializer version 2, so part B moves it with `upgradeTo`. Tokens deployed after those
+         blocks are beacon proxies and need nothing.
 
    ```bash
    L1_RPC="<l1 rpc>"
-   L1_ACTIVATION_BLOCK="<Ethereum block of Proposal0029's execution>"
-   L2_ACTIVATION_BLOCK="<Taiko block of Proposal0029's L2 message>"
+   L1_ACTIVATION_BLOCK=26677009 # Proposal0029's execution
+   L2_ACTIVATION_BLOCK=15595306 # Proposal0029's L2 message
    ERC20_DEPLOYED=0xb6b427556e8cb0ebf9175da4bc48c64c4f56e44cfaf8c3ab5ebf8e2ea1309079
    NFT_DEPLOYED=0x44977f2d30fe1e3aee2c1476f2f95aaacaf34e44b9359c403da01fcc93fd751b
    cast logs --from-block 26539571 --to-block "$L1_ACTIVATION_BLOCK" --address 0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab $ERC20_DEPLOYED --rpc-url "$L1_RPC"
@@ -452,7 +456,7 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    P=0030A pnpm proposal:dryrun:l1   # and l2; B and C have an L2 leg only
    ```
 
-   `test_actionFilesMatchTheBuiltCalldata` stops skipping once the constants are set, and fails
+   `test_actionFiles_MatchTheBuiltCalldata` stops skipping once the constants are set, and fails
    if an action file is stale.
 
    The fork tests read about 2,300 storage slots from Taiko, and the public endpoint limits
@@ -643,7 +647,7 @@ changes and inherits its Before Execution steps (relayers on `v0.14.0`, empty-pr
    P=0030D pnpm proposal:dryrun:l1 && P=0030D pnpm proposal:dryrun:l2
    ```
 
-   `test_codediffLinks_NameTheNewImplementations` and `test_actionFileMatchesTheBuiltCalldata`
+   `test_codediffLinks_NameTheNewImplementations` and `test_actionFile_MatchesTheBuiltCalldata`
    stop skipping once the constants are set. The fork rehearsal runs at the latest blocks; where
    Proposal0027 has not executed, it executes Proposal0027 first.
 

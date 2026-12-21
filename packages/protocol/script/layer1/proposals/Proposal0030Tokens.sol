@@ -5,13 +5,15 @@ pragma solidity ^0.8.24;
 /// @notice Every bridged-token proxy Proposal0030 upgrades, grouped by chain, token standard and,
 /// for ERC20, by the initializer version the proxy is at.
 /// @dev Enumerated from every `BridgedTokenDeployed` event the six vaults have emitted, and checked
-/// against every contract the vaults have created (internal `create` transactions). Snapshot at
-/// Ethereum block 26,539,570 and Taiko block 14,767,909. Out of scope, and absent from every list:
+/// against every contract the vaults have created (internal `create` transactions), through the
+/// blocks in which Proposal0029 took effect: Ethereum block 26,677,009 and Taiko block 15,595,306.
+/// From those blocks on, every token a vault deploys is a beacon proxy and needs no upgrade. Out of
+/// scope, and absent from every list:
 /// - Taiko native USDC `0x07d83526730c7438048D55A4fc0b850e2aaB6f0b` (Circle `FiatTokenProxy`);
 /// - Taiko bridged TAIKO `0xA9d23408b9bA935c230493c40C73824Df71A0975` (`BridgedTaikoToken`, whose
 ///   storage layout is not `BridgedERC20V2`'s).
 /// Both were linked through `ERC20Vault.changeBridgedToken`; the vaults deployed neither. Ethereum
-/// has no bridged ERC1155. A token deployed after the snapshot is not covered; see Proposal0030.md.
+/// has no bridged ERC1155.
 /// The comments carry each canonical token's symbol and name as the vault event emitted them,
 /// except for three the repository's typo check rejects.
 /// @custom:security-contact security@taiko.xyz
@@ -85,7 +87,7 @@ library Proposal0030Tokens {
     /// @dev Taiko BridgedERC20V2 proxies already at initializer version 2.
     /// @return tokens_ The bridged-token proxies, in deployment order.
     function l2Erc20V2() internal pure returns (address[] memory tokens_) {
-        tokens_ = new address[](17);
+        tokens_ = new address[](18);
         tokens_[0] = 0x09413312b263fD252C16e592A45f4689F26cb79d; // CRV: Curve DAO Token
         tokens_[1] = 0xDd639497E324F326b2F97AF7F446c6d1989dCa3c; // MAGA: MAGA
         tokens_[2] = 0x4930B391698DB2E7627e4Ebb0fCA3f5F02032438; // sxETH: sxETH
@@ -103,6 +105,7 @@ library Proposal0030Tokens {
         tokens_[14] = 0xC284A781072442cC1882a8Db4573990B7B49DaC4; // ZKC: ZK Coin
         tokens_[15] = 0xC9cc4f088947082DeEe3bd42b40C1bB2B4392cE7; // XOR: Sora Token
         tokens_[16] = 0x69170474A3AC9d1f3526Db62Ea79cD4Cf2fFd290; // PORT3: Port3 Network
+        tokens_[17] = 0x573DE408BF57511dF1c15A53e29C81d6e9232BE5; // TBCD: SORA TBC Dollar
     }
 
     /// @dev Taiko BridgedERC721 proxies.

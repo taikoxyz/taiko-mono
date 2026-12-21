@@ -20,7 +20,7 @@ import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.so
 /// Proposal0030 is three DAO proposals rather than one because of EIP-7825's 16,777,216 gas
 /// cap per transaction. The Standard Multisig stores a proposal's actions, and
 /// `Multisig.execute` reads them back and stores them again in the Optimistic Token Voting
-/// plugin, all in one transaction: measured at about 600 gas per byte of payload. All 134
+/// plugin, all in one transaction: measured at about 600 gas per byte of payload. All 135
 /// upgrades in one proposal would be about 33 KB, roughly 20,000,000 gas for that transaction.
 /// Proposal0030.md has the measured numbers for each part. The parts are independent: each
 /// upgrades a disjoint set of proxies, every L2 message carries execution id 0, and the parts can

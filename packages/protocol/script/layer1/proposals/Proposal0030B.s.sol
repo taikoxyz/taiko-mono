@@ -10,7 +10,7 @@ import { Controller } from "src/shared/governance/Controller.sol";
 // To dryrun the proposal on L1: `P=0030B pnpm proposal:dryrun:l1`
 // To dryrun the proposal on L2: `P=0030B pnpm proposal:dryrun:l2`
 /// @title Proposal0030B
-/// @notice Part B of Proposal0030: points all 32 BridgedERC20 proxies on Taiko at the ERC20Vault's
+/// @notice Part B of Proposal0030: points all 33 BridgedERC20 proxies on Taiko at the ERC20Vault's
 /// forwarder. Native USDC and bridged TAIKO are excluded (see `Proposal0030Tokens`). This part has
 /// no L1 actions; its only L1 action is the `sendMessage` `BuildProposal` appends.
 /// @custom:security-contact security@taiko.xyz

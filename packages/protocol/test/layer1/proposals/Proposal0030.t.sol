@@ -49,8 +49,8 @@ contract Proposal0030Test is Test {
     address private constant _L2_BRIDGED_TAIKO = 0xA9d23408b9bA935c230493c40C73824Df71A0975;
 
     // Cold-state gas of each part's L2 actions, `checkBeacon` guard included, measured by
-    // `test_l2_gas_part*` in `Proposal0030Fork.t.sol` at Taiko block 15,205,460 (413,060,
-    // 1,622,161 and 1,244,287) and rounded up to the next 50,000.
+    // `test_l2_gas_part*` in `Proposal0030Fork.t.sol` at Taiko block 15,595,807 (413,060,
+    // 1,642,007 and 1,244,287) and rounded up to the next 50,000.
     uint256 private constant _L2_GAS_A = 450_000;
     uint256 private constant _L2_GAS_B = 1_650_000;
     uint256 private constant _L2_GAS_C = 1_250_000;
@@ -78,14 +78,14 @@ contract Proposal0030Test is Test {
         assertEq(Tokens.l1Erc20V2().length, 9);
         assertEq(Tokens.l1Erc721().length, 9);
         assertEq(Tokens.l2Erc20V1().length, 15);
-        assertEq(Tokens.l2Erc20V2().length, 17);
+        assertEq(Tokens.l2Erc20V2().length, 18);
         assertEq(Tokens.l2Erc721().length, 61);
         assertEq(Tokens.l2Erc1155().length, 19);
     }
 
     function test_tokenLists_areDisjointAndExcludeNonVaultTokens() external pure {
         address[] memory all = _allListed();
-        assertEq(all.length, 134);
+        assertEq(all.length, 135);
         for (uint256 i; i < all.length; ++i) {
             assertTrue(all[i] != address(0), "zero address listed");
             assertTrue(all[i] != _L2_NATIVE_USDC, "native USDC listed");
@@ -127,14 +127,14 @@ contract Proposal0030Test is Test {
         _assertForwarderCheck(l2B[0], l2.erc20, L2.ERC20_VAULT);
         _assertUpgradeCalls(l2B, 1, Tokens.l2Erc20V1(), l2.erc20, true);
         _assertUpgradeCalls(l2B, 16, Tokens.l2Erc20V2(), l2.erc20, false);
-        assertEq(l2B.length, 33);
+        assertEq(l2B.length, 34);
 
         (,, Controller.Action[] memory l2C) = c.exposedBuildL2Actions(l2);
         _assertForwarderCheck(l2C[0], l2.erc721, L2.ERC721_VAULT);
         _assertUpgradeCalls(l2C, 1, Tokens.l2Erc721(), l2.erc721, false);
         assertEq(l2C.length, 62);
 
-        // The five forwarder checks are not upgrades: the parts still upgrade exactly the 134
+        // The five forwarder checks are not upgrades: the parts still upgrade exactly the 135
         // listed proxies.
         uint256 forwarderChecks = 2 + 1 + 1 + 1;
         assertEq(
@@ -231,7 +231,7 @@ contract Proposal0030Test is Test {
             }
         }
 
-        assertEq(total, 134, "upgrades across the parts");
+        assertEq(total, 135, "upgrades across the parts");
         for (uint256 i; i < all.length; ++i) {
             assertEq(upgrades[i], 1, string.concat(vm.toString(all[i]), ": not upgraded once"));
         }
@@ -409,7 +409,7 @@ contract Proposal0030Test is Test {
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
 
         assertEq(a.exposedDaoActionData(l1, l2).length, 11_172, "part A payload moved");
-        assertEq(b.exposedDaoActionData(l1, l2).length, 9764, "part B payload moved");
+        assertEq(b.exposedDaoActionData(l1, l2).length, 9988, "part B payload moved");
         assertEq(c.exposedDaoActionData(l1, l2).length, 14_820, "part C payload moved");
 
         assertLe(a.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
@@ -422,7 +422,7 @@ contract Proposal0030Test is Test {
     /// under the cap.
     function test_l2GasLimits_coverTheMeasuredBatchesTwiceAndStayRelayable() external view {
         _assertL2Budget(a, 4644, _L2_GAS_A);
-        _assertL2Budget(b, 8996, _L2_GAS_B);
+        _assertL2Budget(b, 9220, _L2_GAS_B);
         _assertL2Budget(c, 14_052, _L2_GAS_C);
     }
 
@@ -435,7 +435,7 @@ contract Proposal0030Test is Test {
     /// builds now. Skipped while the forwarders are placeholders: no action file can exist
     /// before them, and `test_productionBuilders_RevertWhen_ForwardersArePlaceholders` pins that
     /// phase.
-    function test_actionFilesMatchTheBuiltCalldata() external {
+    function test_actionFiles_MatchTheBuiltCalldata() external {
         if (_placeholdersPending()) {
             vm.skip(true, "Proposal0030 forwarders are not deployed yet");
             return;

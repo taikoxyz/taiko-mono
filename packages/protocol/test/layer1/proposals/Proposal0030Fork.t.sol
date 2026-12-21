@@ -183,10 +183,10 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseL2Part(0, 19);
     }
 
-    /// @notice Part B on Taiko points the 32 BridgedERC20 proxies at their forwarder, brings the 15
+    /// @notice Part B on Taiko points the 33 BridgedERC20 proxies at their forwarder, brings the 15
     /// version-1 ones to initializer version 2, and writes nothing else.
     function test_l2_partB_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
-        _rehearseL2Part(1, 32);
+        _rehearseL2Part(1, 33);
     }
 
     /// @notice Part C on Taiko points the 61 BridgedERC721 proxies at their forwarder and writes
@@ -395,7 +395,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     }
 
     /// @notice The Taiko counterpart of `test_l1_upgradeToAndCall_RevertWhen_DataIsEmpty`, on
-    /// every one of the 112 Taiko proxies.
+    /// every one of the 113 Taiko proxies.
     function test_l2_upgradeToAndCall_RevertWhen_DataIsEmpty() external {
         (bool forked, Network memory c, address[3] memory forwarders) = _prepare(false);
         if (!forked) return;
@@ -417,7 +417,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertRunTheVaultsImplementation(c, _l1Proxies(), forwarders);
     }
 
-    /// @notice The Taiko counterpart, after parts A, B and C, on all 112 tokens.
+    /// @notice The Taiko counterpart, after parts A, B and C, on all 113 tokens.
     function test_l2_forwardedTokens_runTheImplementationTheirVaultNames() external {
         (bool forked, Network memory c, address[3] memory forwarders) = _prepare(false);
         if (!forked) return;
@@ -441,7 +441,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseLeaveAndReturn(0);
     }
 
-    /// @notice The same for the 32 ERC20 tokens part B moves on Taiko.
+    /// @notice The same for the 33 ERC20 tokens part B moves on Taiko.
     function test_l2_partB_everyProxyCanLeaveItsForwarderAndReturn() external {
         _rehearseLeaveAndReturn(1);
     }
@@ -561,7 +561,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// `test_l1_inventory_listsExactlyTheLegacyProxiesOfTheVaults`.
     function test_l2_inventory_listsExactlyTheLegacyProxiesOfTheVaults() external {
         if (!_selectL2()) return;
-        _assertInventory(_l2(), [uint256(32), 61, 19]);
+        _assertInventory(_l2(), [uint256(33), 61, 19]);
     }
 
     // ---------------------------------------------------------------

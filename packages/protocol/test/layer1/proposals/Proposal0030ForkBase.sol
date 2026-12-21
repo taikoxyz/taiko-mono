@@ -336,7 +336,7 @@ abstract contract Proposal0030ForkBase is Test {
     }
 
     /// @dev The proxies one part's Taiko batch moves: part 0 (A) the 19 ERC1155, part 1 (B) the
-    /// 32 ERC20, part 2 (C) the 61 ERC721.
+    /// 33 ERC20, part 2 (C) the 61 ERC721.
     function _l2Proxies(uint256 _part) internal pure returns (Proxy[] memory proxies_) {
         if (_part == 0) {
             return _append(proxies_, Tokens.l2Erc1155(), Kind.ERC1155, false);
@@ -1840,7 +1840,7 @@ abstract contract Proposal0030ForkBase is Test {
     /// Without a named block, the tests of one forge run that start within `_FORK_REUSE_MS` of
     /// each other fork the same block: the first one takes the latest block and leaves its number
     /// in the environment of the forge process, and the ones after it fork that block. They then
-    /// share one copy of the chain's state instead of each fetching the state of 134 proxies
+    /// share one copy of the chain's state instead of each fetching the state of 135 proxies
     /// again, and the numbers one run logs are measured on one block. That block is never older
     /// than `_FORK_REUSE_MS`, so an endpoint that serves recent state only is enough.
     function _select(

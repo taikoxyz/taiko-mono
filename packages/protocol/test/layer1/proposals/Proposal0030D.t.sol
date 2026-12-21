@@ -159,7 +159,7 @@ contract Proposal0030DTest is Test {
     /// `P=0030D pnpm proposal`. This compares the committed calldata against what `BuildProposal`
     /// builds right now. Skipped while the constants are placeholders: the file cannot exist
     /// before the implementations do.
-    function test_actionFileMatchesTheBuiltCalldata() external {
+    function test_actionFile_MatchesTheBuiltCalldata() external {
         if (proposal.placeholdersPending()) {
             vm.skip(true, "Proposal0030D implementations are not deployed yet");
             return;
