@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.20@sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d
+
 ARG ALETHIA_RETH_IMAGE=execution-source
 ARG TARGETARCH
 
@@ -63,29 +65,37 @@ COPY packages/taiko-client-rs/tools/etna-signer/internal ./internal
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-signer . && \
     CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-comet-import ./cmd/etna-comet-import
 
-FROM rust:1.99.0-bookworm AS build
-
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.99.0-bookworm@sha256:2ee6e8edf0b91b5a7295071299596601710bccb243bd9735e0b9abf6e114582b AS planner
 WORKDIR /app
+COPY packages/taiko-client-rs/Cargo.toml packages/taiko-client-rs/Cargo.lock packages/taiko-client-rs/rust-toolchain.toml ./
+COPY --parents packages/taiko-client-rs/./bin/client/Cargo.toml packages/taiko-client-rs/./bin/client/src \
+    packages/taiko-client-rs/./crates/*/Cargo.toml packages/taiko-client-rs/./crates/*/src \
+    packages/taiko-client-rs/./crates/lander/tests/fixtures/contracts/EtnaInbox.json ./
+RUN cargo chef prepare --recipe-path /recipe.json
 
-RUN apt-get update && \
-  apt-get -y upgrade && \
-  apt-get install -y git libclang-dev pkg-config curl build-essential && \
-  rm -rf /var/lib/apt/lists/*
+FROM rust:1.99.0-bookworm AS rust-base
+WORKDIR /app
+RUN apt-get update && apt-get install -y git libclang-dev pkg-config curl build-essential && \
+    rm -rf /var/lib/apt/lists/*
 
-COPY packages/taiko-client-rs packages/taiko-client-rs
-
-WORKDIR /app/packages/taiko-client-rs
-
-ARG CARGO_BUILD_JOBS=2
-# Native archives depend on the build image's libc/C++ ABI as well as the architecture.
+FROM rust-base AS el-import-build
+COPY packages/taiko-client-rs/tools/etna-el-import/Cargo.toml packages/taiko-client-rs/tools/etna-el-import/Cargo.lock ./
+COPY packages/taiko-client-rs/tools/etna-el-import/src ./src
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
-    --mount=type=cache,id=taiko-client-rs-bookworm-${TARGETARCH},target=/app/packages/taiko-client-rs/target \
-    CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" cargo build --release --locked && \
-    cp /app/packages/taiko-client-rs/target/release/taiko-client /tmp/taiko-client && \
-    CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" cargo build --release --locked --manifest-path tools/etna-el-import/Cargo.toml --target-dir /app/packages/taiko-client-rs/target --bin etna-el-import && \
-    cp /app/packages/taiko-client-rs/target/release/etna-el-import /tmp/etna-el-import
+    --mount=type=cache,id=etna-el-import-bookworm-${TARGETARCH},target=/app/target \
+    cargo build --release --locked -j 2 --bin etna-el-import && \
+    cp target/release/etna-el-import /tmp/etna-el-import
+
+FROM rust-base AS build
+COPY --from=planner /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/
+COPY --from=planner /recipe.json ./
+ARG CARGO_BUILD_JOBS=2
+# Keep target in the layer so the registry cache can restore dependencies on a fresh runner.
+RUN cargo chef cook --release --locked -p taiko-client --bin taiko-client
+COPY --from=planner /app/ ./
+RUN cargo build --release --locked -p taiko-client --bin taiko-client
 
 FROM ubuntu:24.04 AS runtime-tools
 
@@ -100,7 +110,7 @@ WORKDIR /app
 COPY --from=signer-build /etna-signer ./etna-signer
 COPY --from=signer-build /etna-comet-import ./etna-comet-import
 COPY --from=execution-runtime /app/alethia-reth ./alethia-reth
-COPY --from=build /tmp/etna-el-import ./etna-el-import
+COPY --from=el-import-build /tmp/etna-el-import ./etna-el-import
 
 COPY --from=comet /usr/bin/cometbft /usr/bin/cometbft
 COPY packages/taiko-client-rs/comet-manifest.json /app/comet-manifest.json
@@ -111,5 +121,5 @@ COPY packages/taiko-client-rs/script/etna_comet_guard.py /app/script/etna_comet_
 ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_EL_IMPORT_BIN=/app/etna-el-import ETNA_EL_BIN=/app/alethia-reth ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
 
 FROM runtime-tools
-COPY --from=build /tmp/taiko-client ./taiko-client
+COPY --from=build /app/target/release/taiko-client ./taiko-client
 ENTRYPOINT ["./taiko-client"]

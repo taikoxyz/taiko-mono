@@ -91,7 +91,9 @@ production proof policy exists yet, so run the client only on development chains
 The client Dockerfile builds that exact EL source by default, and `just test` builds its
 `execution-runtime` target as the local default test image. `ALETHIA_RETH_IMAGE` remains an
 explicit override (a Docker build argument or test environment variable); use a binary built
-from the same pinned revision. The client and isolated import helper require Rust 1.99.
+from the same pinned revision. When updating the EL revision, also update the multi-platform
+image digest in `.github/workflows/taiko-client-rs--docker.yml`. The workflow checks each
+platform's revision against `Cargo.toml`. The client and isolated import helper require Rust 1.99.
 
 Validators sign with stock CometBFT v0.40.1 `secp256k1eth` consensus keys; node P2P keys stay
 separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deployment domain that

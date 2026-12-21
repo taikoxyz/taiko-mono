@@ -103,7 +103,9 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
-          build-args: ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+          build-args: |
+            ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+            CARGO_BUILD_JOBS=4
           cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
           cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true

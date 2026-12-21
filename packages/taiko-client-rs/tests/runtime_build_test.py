@@ -128,7 +128,8 @@ class ElRuntime(FakeHost, unittest.TestCase):
             return set(found)
 
         dockerfile = (ROOT / "Dockerfile").read_text()
-        self.assertTrue(dockerfile.startswith("ARG ALETHIA_RETH_IMAGE=execution-source\n"))
+        first = next(line for line in dockerfile.splitlines() if line and not line.startswith("#"))
+        self.assertEqual(first, "ARG ALETHIA_RETH_IMAGE=execution-source")
         source_build = " ".join(dict(dockerfile_stages(ROOT / "Dockerfile"))["execution-build"])
         self.assertEqual(set(re.findall(r"\b[0-9a-f]{40}\b", source_build)), {REVISION})
         self.assertEqual(pin("tests/entrypoint.sh", r"^default_el_image=(\S+)$"), PINNED)
