@@ -925,7 +925,8 @@ async fn missing_staking_proof_keeps_trust_closed() {
         staking_implementation,
     });
     let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path()).with_switch_genesis(SwitchGenesis {
+    let mut app = fx.app(dir.path());
+    app.switch_genesis = Some(SwitchGenesis {
         l1_number: fx.witness.l1_header.number(),
         l1_hash: fx.witness.l1_header.hash(),
         height: S,

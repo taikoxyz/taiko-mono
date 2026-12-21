@@ -345,10 +345,10 @@ fn recovery_bootstrap_codec_is_disjoint_and_strict_without_changing_genesis_byte
 #[tokio::test]
 async fn recovery_genesis_is_identical_when_latest_admission_target_advances() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let first = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+    let first = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
     assert_eq!(first, document(&fx, &w));
     checkpoint(&fx, &l1, &w, 18, [B256::repeat_byte(0x18), B256::repeat_byte(0x19)], 1);
-    let next = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+    let next = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
     assert_eq!(first.to_json_pretty(), next.to_json_pretty());
     let dir = tempfile::tempdir().unwrap();
     let mut app =

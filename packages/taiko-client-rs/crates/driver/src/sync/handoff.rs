@@ -246,7 +246,7 @@ pub(crate) async fn try_unzen_end(
         return Ok(None);
     }
     // L1 headers are never re-encoded: a fork may append fields this client does not know. The
-    // own L1 node is trusted here as for every Inbox read, and etna-handoff compares the result
+    // own L1 node is trusted here as for every Inbox read, and the ABCI app compares the result
     // with the Etna start finalized on L1.
     let finalized_hash = finalized.header.hash;
     let core = rpc

@@ -13,8 +13,8 @@ pub use fetch::{
     authenticate_recovery, authenticate_recovery_with_headers, check_recovery_canonicality,
 };
 pub use genesis::{
-    RECOVERY_BOOTSTRAP_VERSION, RecoveryBootstrap, RecoveryGenesis, VerifiedBootstrap,
-    build_recovery_genesis, recovery_parent,
+    RECOVERY_BOOTSTRAP_VERSION, RecoveryBootstrap, VerifiedBootstrap, build_recovery_genesis,
+    recovery_parent,
 };
 pub(crate) use genesis::{bootstrap_from, generation_keys, historical_anchor, recovery_anchor};
 pub use types::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryStart, RecoveryWitness};
@@ -494,7 +494,7 @@ mod tests {
         ));
         let fetched = authenticate_recovery(&l1, &engine, &fx.params, 1).await.unwrap();
         assert_eq!(verify_recovery_witness(&fetched, &fx.params).unwrap(), recovery);
-        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
         let request = crate::test_utils::init_chain_request(&doc);
         let dir = tempfile::tempdir().unwrap();
         let mut app = crate::App::new(

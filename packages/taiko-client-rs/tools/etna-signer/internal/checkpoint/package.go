@@ -18,7 +18,7 @@ import (
 // maxValidators must equal etna_core::params::MAX_SET_MEMBERS.
 const maxValidators = 128
 
-// Block is one blocks.jsonl line, the Rust WindowBlock shape.
+// Block is one blocks.jsonl line, as encodeFirstBlock writes it.
 type Block struct {
 	Block      string      `json:"block"`
 	Commit     string      `json:"commit"`
@@ -43,7 +43,7 @@ type PartSet struct {
 	Hash  string `json:"hash"`
 }
 
-// blockRecord is one decoded window height.
+// blockRecord is one decoded Block.
 type blockRecord struct {
 	block  *types.Block
 	commit *types.Commit
@@ -122,7 +122,7 @@ func decodeBlock(g *types.GenesisDoc, item Block) (*blockRecord, error) {
 		return nil, e
 	}
 	if len(b.Evidence.Evidence) != 0 {
-		return nil, fmt.Errorf("window block %d carries evidence (CONS-3.1-10)", b.Height)
+		return nil, fmt.Errorf("block %d carries evidence (CONS-3.1-10)", b.Height)
 	}
 	c, e := types.CommitFromProto(&cp)
 	if e != nil {

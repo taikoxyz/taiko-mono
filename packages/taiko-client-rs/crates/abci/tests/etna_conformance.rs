@@ -707,10 +707,7 @@ impl Engine for FixtureEngine {
         })?;
         Ok(slots.iter().map(|slot| words.get(slot).copied().unwrap_or_default()).collect())
     }
-}
 
-#[async_trait::async_trait]
-impl abci::engine::ExecutionHistory for FixtureEngine {
     async fn historical_state_available(&self, _: B256) -> Result<bool, EngineError> {
         Err(EngineError::Setup("fixture has no historical state".into()))
     }

@@ -76,8 +76,8 @@ the README's lander section).
 ## Starting the staged runtime
 
 Pass the existing common RPC/JWT/observability options, driver blob/sync options and ABCI
-options to `taiko-client etna-handoff`. Required additions are `--shasta.inbox`,
-`--genesis-out` (Comet's fixed genesis file), and the switching `--chain-config`.
+options to `taiko-client etna-handoff`. Required additions are `--shasta.inbox` and the
+switching `--chain-config`.
 
 ```sh
 taiko-client etna-handoff \
@@ -90,8 +90,7 @@ taiko-client etna-handoff \
   --shasta.inbox 0x0000000000000000000000000000000000000001 \
   --chain-config /srv/node/etna.toml \
   --fee-recipient 0x0000000000000000000000000000000000000003 \
-  --data-dir /srv/node/app \
-  --genesis-out /srv/node/comet/config/genesis.json
+  --data-dir /srv/node/app
 ```
 
 Stop the old proposer/preconfirmation service before the proposal cutoff. No other old driver
@@ -100,13 +99,16 @@ this EL must share `--engine-control-dir` (or ENGINE_CONTROL_DIR), including the
 directory across containers. The directory contains the writer lease and the durable Unzen completion receipt. Different paths do not
 coordinate, and external EL controllers must be stopped separately.
 
-The command derives all accepted proposals, checks the final proposal's table-backed confirmed
-boundary against own finalized L1 and the own canonical EL, and waits for the finalized
-`setEtnaGenesis` transaction ([below](#writing-the-etna-start)). It writes initial_height=S+1 and the original R0-based genesis once;
-an identical installed file is accepted, a different file is refused. Initialize Comet home
-beforehand, but do not leave an unrelated generated genesis at `--genesis-out`.
+The command derives all accepted proposals and checks the final proposal's table-backed confirmed
+boundary against own finalized L1 and the own canonical EL. It then runs the app's
+[start decision](../README.md#start-decision), which waits for the finalized `setEtnaGenesis`
+transaction ([below](#writing-the-etna-start)) and publishes the genesis document, with
+initial_height=S+1 and the original R0-based state, as `<data-dir>/comet/genesis.json`. Unzen
+preconf blocks that no proposal included may stay on the EL above S; the first Etna commit
+replaces them.
 
-Start the existing guarded signer/Comet configuration with that fixed genesis after it is ready.
+Initialize the Comet home beforehand and start the guarded signer/Comet launcher with
+`ETNA_APP_STORE` set to `--data-dir`: it waits for that document and installs it.
 The ABCI server is exposed only after the driver has drained. The command holds the Engine
 lease throughout both stages. Unzen tail proving may continue independently using retained
 history and blobs. No signing state is reset by this command.
@@ -165,12 +167,12 @@ cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
 cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,bytes32,bytes32))' "$S"
 ```
 
-| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                |
-| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                                                                      |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                  |
-| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
+| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                          |
+| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                                                                                |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                            |
+| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start because its EL holds another block at that height, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
 Unzen checkpoint forwarder reverts at every height (`ForwardingClosed`). Neither a landing nor
@@ -214,7 +216,7 @@ EL tip has entered Etna and the final Unzen proof is still pending. A batch mapp
 not establish completion: EL updates it during intermediate block builds. Without a valid
 receipt, the driver replays the closing proposal, unless the finalized Unzen Inbox already
 authenticates its terminal hash. Keep the receipt with the shared Engine control directory.
-The command accepts the same fixed genesis and resumes the app store. Missing history or
+The command resumes the app store. Missing history or
 metadata keeps the handoff pending; authenticated start contradictions stop the process.
 After a first landing, ordinary authenticated checkpoint startup can use the standalone app.
 

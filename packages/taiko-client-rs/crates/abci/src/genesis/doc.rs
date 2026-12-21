@@ -115,19 +115,6 @@ pub const EVIDENCE_MAX_AGE_DURATION: std::time::Duration = std::time::Duration::
 pub const BLOCK_MAX_BYTES: i64 = 2_097_152;
 
 impl GenesisConsensusParams {
-    /// Stock v0.40 `ConsensusParams.Hash` of the fixed Etna parameters.
-    pub fn etna_hash() -> alloy_primitives::B256 {
-        use prost::Message;
-        use sha2::{Digest, Sha256};
-        let block = Self::abci().block.expect("fixed block parameters");
-        let bytes = tendermint_proto::v0_38::types::HashedParams {
-            block_max_bytes: block.max_bytes,
-            block_max_gas: block.max_gas,
-        }
-        .encode_to_vec();
-        alloy_primitives::B256::from_slice(&Sha256::digest(bytes))
-    }
-
     /// The fixed parameters as the ABCI type, which lacks the update authority (never compared,
     /// as the app never changes consensus params).
     pub(crate) fn abci() -> tendermint_proto::v0_38::types::ConsensusParams {

@@ -6,7 +6,7 @@ use abci::{
 };
 pub use alloy::signers::k256::ecdsa::SigningKey;
 use alloy_consensus::Header;
-use alloy_primitives::B256;
+use alloy_primitives::{B256, b256};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use tendermint::{
@@ -22,6 +22,10 @@ use crate::{
     types::CertifiedBlock,
     validate::{block_parts, commit_hash},
 };
+
+/// CometBFT's `ConsensusParams.Hash` of the fixed Etna consensus parameters.
+const CONSENSUS_HASH: B256 =
+    b256!("0x5a5e769362014cf54a23352cd4537ed64b191852bf6fbb2f9a374a6891455fc7");
 
 /// Locally chosen proposer beneficiary, independent of consensus signing identity.
 pub const BATCH_RECIPIENT: alloy_primitives::Address = alloy_primitives::Address::repeat_byte(0x77);
@@ -205,7 +209,7 @@ pub fn timed_pair(
         )),
         validators_hash: committee.validators.hash(),
         next_validators_hash: committee.validators.hash(),
-        consensus_hash: Hash::Sha256(abci::genesis::GenesisConsensusParams::etna_hash().0),
+        consensus_hash: Hash::Sha256(CONSENSUS_HASH.0),
         // Zero validator-state placeholder; fixtures that need the real one replace it.
         app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
         last_results_hash,

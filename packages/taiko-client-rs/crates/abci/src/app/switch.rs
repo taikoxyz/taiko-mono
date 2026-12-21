@@ -292,15 +292,15 @@ mod tests {
             hash: genesis.genesis_hash,
         };
         let dir = tempfile::tempdir().unwrap();
-        let app = App::new(
+        let mut app = App::new(
             l1,
             MockEngine::with_chain([start]),
             params,
             Store::volatile(dir.path().to_owned()),
             Default::default(),
         )
-        .unwrap()
-        .with_switch_genesis(switch_genesis);
+        .unwrap();
+        app.switch_genesis = Some(switch_genesis);
         (app, genesis, dir)
     }
 

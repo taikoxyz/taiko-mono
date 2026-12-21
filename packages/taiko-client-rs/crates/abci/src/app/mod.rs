@@ -517,15 +517,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(app)
     }
 
-    /// Installs the complete driver's independently authenticated last Unzen block.
-    ///
-    /// It must come from complete derivation over finalized L1, never from a peer, an operator
-    /// checkpoint or the EL's latest head.
-    pub fn with_switch_genesis(mut self, genesis: crate::switch::SwitchGenesis) -> Self {
-        self.switch_genesis = Some(genesis);
-        self
-    }
-
     /// The committed state; `None` before `InitChain`.
     pub fn state(&self) -> Option<&AppState> {
         self.state.as_ref()

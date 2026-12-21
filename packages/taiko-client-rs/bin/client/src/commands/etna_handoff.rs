@@ -1,13 +1,9 @@
 //! Stage the complete Unzen driver before serving Etna ABCI on the same execution chain.
 
-use std::{fs::File, io::Write, path::PathBuf, time::Duration};
-
-use abci::{AbciMetrics, L1Source, RpcL1Source, SwitchGenesis, build_genesis, l1::layout::inbox};
-use alloy_primitives::U256;
+use abci::{AbciMetrics, SwitchGenesis};
 use clap::Parser;
 use driver::{Driver, metrics::DriverMetrics};
-use rpc::client::{DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout};
-use tracing::{info, warn};
+use tracing::info;
 
 use super::{
     abci::{AbciSubCommand, chain_params},
@@ -21,7 +17,7 @@ use crate::{
 
 /// Synchronize to the final Unzen block and start Etna without releasing Engine ownership.
 #[derive(Parser, Clone, Debug)]
-#[command(about = "Derives the finalized Unzen end, writes fixed Etna genesis, then serves ABCI")]
+#[command(about = "Derives the finalized Unzen end, then serves Etna ABCI")]
 pub struct EtnaHandoffSubCommand {
     /// Own L1/EL endpoints and the shared Engine control directory.
     #[command(flatten)]
@@ -35,13 +31,10 @@ pub struct EtnaHandoffSubCommand {
     /// Etna state, listening address, beneficiary and deployment configuration.
     #[command(flatten)]
     pub abci_flags: AbciArgs,
-    /// Fixed CometBFT genesis destination; an existing differing genesis is never replaced.
-    #[clap(long = "genesis-out", env = "ETNA_GENESIS_OUT", required = true)]
-    pub genesis_out: PathBuf,
 }
 
 impl EtnaHandoffSubCommand {
-    /// Hold the Engine lease across both stages, retaining signer state and fixed genesis.
+    /// Hold the Engine lease across both stages.
     pub async fn run(&self) -> Result<()> {
         let common = &self.common_flags;
         init_logs(&common.observability)?;
@@ -79,88 +72,13 @@ impl EtnaHandoffSubCommand {
         };
         // run_until_etna returns only between completed batches, with no detached Engine writers.
         drop(driver);
-        info!(height = switch_genesis.height, hash = %switch_genesis.hash, "Unzen derivation drained; waiting for the finalized Etna start write");
-        let l1 = RpcL1Source::new(connect_http_with_timeout(
-            common.l1_http_endpoint.clone(),
-            DEFAULT_HTTP_TIMEOUT,
-        ));
-        let genesis = loop {
-            let attempt: std::result::Result<Option<abci::GenesisDoc>, abci::GenesisError> =
-                async {
-                    let finalized = l1.finalized_number().await?;
-                    // The start is written exactly when generation 0's record names an L1 block.
-                    let l1_0 = l1
-                        .storage_at(params.inbox, inbox::generation_slots(0)[1], finalized)
-                        .await?;
-                    if l1_0 == U256::ZERO {
-                        return Ok(None);
-                    }
-                    build_genesis(&l1, &params).await.map(Some)
-                }
-                .await;
-            match attempt {
-                Ok(Some(genesis)) => break genesis,
-                Ok(None) => {}
-                Err(error) if retryable_genesis(&error) => {
-                    warn!(%error, "Etna start inputs unavailable; retaining Engine ownership and retrying");
-                }
-                Err(error) => return Err(error.into()),
-            }
-            tokio::time::sleep(Duration::from_secs(4)).await;
-        };
-        // The start hash is committed in app_hash, so read it from the verified document.
-        if genesis.initial_height != (switch_genesis.height + 1).to_string() ||
-            abci::genesis::verify_original_genesis(&genesis, &params)?.start_hash() !=
-                switch_genesis.hash
-        {
-            return Err(CliError::Handoff(
-                "finalized Etna start differs from the driver-derived Unzen end".into(),
-            ));
-        }
-        self.install_genesis(&genesis.to_json_pretty())?;
-        info!(height = switch_genesis.height + 1, path = %self.genesis_out.display(), "fixed Etna genesis ready; serving ABCI");
+        info!(
+            height = switch_genesis.height,
+            hash = %switch_genesis.hash,
+            "Unzen derivation drained; starting Etna once its start is final"
+        );
         AbciSubCommand { common_flags: common.clone(), abci_flags: self.abci_flags.clone() }
             .serve_app(Some(switch_genesis))
             .await
-    }
-
-    /// Publish the fixed genesis atomically, or accept an identical already-installed document.
-    fn install_genesis(&self, json: &str) -> Result<()> {
-        let expected: serde_json::Value = serde_json::from_str(json)
-            .map_err(|_| CliError::Handoff("generated genesis is not valid JSON".into()))?;
-        if self.genesis_out.exists() {
-            let current = std::fs::read(&self.genesis_out)?;
-            let actual: serde_json::Value = serde_json::from_slice(&current)
-                .map_err(|_| CliError::Handoff("existing genesis is not valid JSON".into()))?;
-            if actual != expected {
-                return Err(CliError::Handoff(
-                    "existing genesis differs; fixed genesis is never overwritten".into(),
-                ));
-            }
-            return Ok(());
-        }
-        let parent = self
-            .genesis_out
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(parent)?;
-        let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-        stage.write_all(json.as_bytes())?;
-        stage.write_all(b"\n")?;
-        stage.as_file().sync_all()?;
-        stage.persist_noclobber(&self.genesis_out).map_err(|e| CliError::Runtime(e.error))?;
-        File::open(parent)?.sync_all()?;
-        Ok(())
-    }
-}
-
-/// Missing own-L1 inputs remain pending; authenticated contradictions stop the handoff.
-fn retryable_genesis(error: &abci::GenesisError) -> bool {
-    match error {
-        abci::GenesisError::L1(error) => !error.is_integrity_failure(),
-        abci::GenesisError::InitializationNotFinal { .. } |
-        abci::GenesisError::FallbackKeysUnavailable { .. } => true,
-        _ => false,
     }
 }

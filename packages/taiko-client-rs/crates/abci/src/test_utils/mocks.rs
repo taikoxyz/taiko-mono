@@ -19,7 +19,7 @@ use etna_core::staking::StakingWords;
 
 use super::TestState;
 use crate::{
-    engine::{Engine, EngineError, ExecutionHistory, PayloadVerdict},
+    engine::{Engine, EngineError, PayloadVerdict},
     envelope::ExecutionBlock,
     l1::{
         header::RawL1Header,
@@ -720,10 +720,7 @@ impl Engine for MockEngine {
             })
             .collect())
     }
-}
 
-#[async_trait]
-impl ExecutionHistory for MockEngine {
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
         self.pause().await;
         let mut state = self.state();

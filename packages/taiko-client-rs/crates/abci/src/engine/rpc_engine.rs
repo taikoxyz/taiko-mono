@@ -27,9 +27,7 @@ use rpc::{
 use tower::{Service, ServiceExt};
 use url::Url;
 
-use super::{
-    Engine, EngineError, ExecutionHistory, PayloadVerdict, block_from_payload, rebuild_attributes,
-};
+use super::{Engine, EngineError, PayloadVerdict, block_from_payload, rebuild_attributes};
 use crate::envelope::ExecutionBlock;
 
 /// Pinned Reth's explicit body-history pruning error; unrelated RPC failures are not pruning.
@@ -55,42 +53,20 @@ fn recovery_read_error(error: TransportError) -> EngineError {
     }
 }
 
-/// Public alethia-reth RPC for checked header and state reads.
-#[derive(Clone, Debug)]
-pub struct RpcHistory {
-    /// Public L2 JSON-RPC provider.
-    l2: RootProvider,
-    /// Flag label safe to include in errors.
-    l2_endpoint: String,
-}
-
 /// [`Engine`] over alethia-reth's JSON-RPC endpoints.
 #[derive(Clone, Debug)]
 pub struct RpcEngine {
-    /// Reads over the unauthenticated endpoint.
-    history: RpcHistory,
+    /// Public L2 JSON-RPC provider.
+    l2: RootProvider,
+    /// The public endpoint's flag label, safe to include in errors and Debug output.
+    l2_endpoint: String,
     /// Engine API client over the JWT-authenticated endpoint.
     auth: EngineClient,
     /// The authenticated endpoint's flag label, safe to include in errors and Debug output.
     auth_endpoint: String,
 }
 
-impl RpcHistory {
-    /// Connects to the node's public L2 HTTP endpoint.
-    pub fn new(url: Url) -> Self {
-        Self {
-            l2: connect_http_with_timeout(url, rpc::client::DEFAULT_HTTP_TIMEOUT),
-            l2_endpoint: "l2.http".into(),
-        }
-    }
-
-    /// Reads the hash-checked finalized EL header without changing forkchoice.
-    pub async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        tokio::time::timeout(Duration::from_secs(10), self.header(BlockNumberOrTag::Finalized))
-            .await
-            .map_err(|_| EngineError::Transport("finalized EL header read deadline".into()))?
-    }
-
+impl RpcEngine {
     /// Checks the reported hash and requested height, falling back to the raw header if pruned.
     async fn header(&self, at: BlockNumberOrTag) -> Result<Option<Header>, EngineError> {
         let requested = at.as_number();
@@ -176,9 +152,7 @@ impl RpcHistory {
         }
         Ok(Some(header))
     }
-}
 
-impl RpcEngine {
     /// Connects to the public endpoint `l2_http` and the Engine API endpoint `l2_auth` (JWT from
     /// `jwt_secret`). `l2_auth` must be plain `http`: the JWT client speaks no TLS. Each HTTP
     /// request times out after [`http_timeout_for`]`(call_timeout)`, never short of the call.
@@ -227,11 +201,7 @@ impl RpcEngine {
         auth: RootProvider,
         auth_endpoint: String,
     ) -> Self {
-        Self {
-            history: RpcHistory { l2, l2_endpoint },
-            auth: EngineClient::new(auth),
-            auth_endpoint,
-        }
+        Self { l2, l2_endpoint, auth: EngineClient::new(auth), auth_endpoint }
     }
 
     /// The failed Engine API call `method` as an [`EngineError`] ([`client_error`]).
@@ -435,7 +405,17 @@ impl Engine for RpcEngine {
     }
 
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        self.history.finalized_header().await
+        tokio::time::timeout(Duration::from_secs(10), self.header(BlockNumberOrTag::Finalized))
+            .await
+            .map_err(|_| EngineError::Transport("finalized EL header read deadline".into()))?
+    }
+
+    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
+        self.header(number.into()).await
+    }
+
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
+        self.header(BlockNumberOrTag::Latest).await
     }
 
     /// Fetches the hash-pinned EIP-1967 slot and verifies its account and storage MPT proofs.
@@ -447,7 +427,6 @@ impl Engine for RpcEngine {
     ) -> Result<Option<Address>, EngineError> {
         let slot = crate::switch::IMPLEMENTATION_SLOT;
         let response = self
-            .history
             .l2
             .get_proof(proxy, vec![slot])
             .block_id(BlockId::hash_canonical(hash))
@@ -498,8 +477,8 @@ impl Engine for RpcEngine {
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let call = format!("eth_getStorageAt at {}", self.history.l2_endpoint);
-        let client = self.history.l2.client();
+        let call = format!("eth_getStorageAt at {}", self.l2_endpoint);
+        let client = self.l2.client();
         let at = BlockId::hash_canonical(hash);
         let requests = slots
             .iter()
@@ -558,32 +537,6 @@ impl Engine for RpcEngine {
                 None => Err(EngineError::BadReply(format!("{call}: no reply for slot {slot}"))),
             })
             .collect()
-    }
-}
-
-#[async_trait]
-impl ExecutionHistory for RpcEngine {
-    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
-        self.history.header_by_number(number).await
-    }
-
-    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
-        self.history.latest_header().await
-    }
-
-    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
-        self.history.historical_state_available(hash).await
-    }
-}
-
-#[async_trait]
-impl ExecutionHistory for RpcHistory {
-    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
-        self.header(number.into()).await
-    }
-
-    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
-        self.header(BlockNumberOrTag::Latest).await
     }
 
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {

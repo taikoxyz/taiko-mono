@@ -1,11 +1,11 @@
 //! Unique recovery genesis, independent of a node's moving admission checkpoint.
 use super::{
-    RecoveryError, RecoveryStart, RecoveryWitness, VerifiedRecovery, authenticate_recovery,
-    verify::invalid, verify_recovery,
+    RecoveryError, RecoveryWitness, VerifiedRecovery, authenticate_recovery, verify::invalid,
+    verify_recovery,
 };
 use crate::{
     ChainParams, GenesisDoc, L1Source,
-    engine::ExecutionHistory,
+    engine::Engine,
     fallback::{FallbackKeys, fetch_fallback_keys},
     genesis::{AppStateJson, GenesisConsensusParams, GenesisValidator, genesis_time},
     l1::{OwnFinality, layout::inbox, own_finality},
@@ -26,28 +26,18 @@ impl RecoveryWitness {
     }
 }
 
-/// Fixed recovery genesis and the own-L1 evidence used to build it.
-pub struct RecoveryGenesis {
-    /// Comet genesis with the observation pinned to R.
-    pub doc: GenesisDoc,
-    /// Original finalized observation for the operator's plan.
-    pub witness: RecoveryWitness,
-    /// Authenticated generation boundary.
-    pub recovery: RecoveryStart,
-}
-
-/// Authenticates the requested generation and builds its fixed genesis.
-pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: ExecutionHistory + ?Sized>(
+/// Authenticates the requested generation and builds its fixed genesis, with the observation
+/// pinned to R.
+pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
     l1: &L,
     engine: &E,
     params: &ChainParams,
     generation: u64,
-) -> Result<RecoveryGenesis, RecoveryError> {
-    let witness = authenticate_recovery(l1, engine, params, generation).await?;
-    let fixed = witness.at_recovery();
+) -> Result<GenesisDoc, RecoveryError> {
+    let fixed = authenticate_recovery(l1, engine, params, generation).await?.at_recovery();
     let (_, VerifiedBootstrap { recovery, fallback_keys, .. }) =
         recovery_bootstrap(l1, params, &fixed).await?;
-    let doc = GenesisDoc {
+    Ok(GenesisDoc {
         genesis_time: genesis_time(recovery.l1_timestamp).map_err(invalid)?.to_rfc3339(),
         chain_id: chain_id_for(params, generation).map_err(invalid)?,
         initial_height: (recovery.height + 1).to_string(),
@@ -60,8 +50,7 @@ pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: ExecutionHistory + 
         )
         .map_err(invalid)?,
         app_state: AppStateJson::from(&fixed),
-    };
-    Ok(RecoveryGenesis { doc, witness, recovery })
+    })
 }
 
 /// Immutable local evidence retained before publishing recovery state; never a trust grant.
@@ -361,7 +350,7 @@ mod tests {
                 if *address == fx.params.inbox && *hash == r)
         });
         assert!(read_at_r, "the list is read at R");
-        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
         let validators: Vec<_> =
             doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
         assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());

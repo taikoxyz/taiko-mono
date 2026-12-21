@@ -39,7 +39,6 @@ whitelist-preconfirmation-driver = { path = "../../crates/whitelist-preconfirmat
 # types
 libc = "0.2"
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 url = { workspace = true }
@@ -53,6 +52,7 @@ alloy-rlp = { workspace = true }
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 tendermint = { workspace = true }
 tendermint-proto = { workspace = true }
 test-harness = { path = "../../crates/test-harness" }

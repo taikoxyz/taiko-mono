@@ -285,7 +285,7 @@ mod tests {
 
         for c in [0, 6] {
             let (fx, l1, engine, _) = recovery_fixture(1, c, 1);
-            let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+            let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
             let dir = tempfile::tempdir().unwrap();
             let store = Store::volatile(dir.path().to_path_buf());
             let mut app =
@@ -357,7 +357,7 @@ mod tests {
             let (fx, l1, engine, witness) = recovery_fixture_over(spec, 1, 6, 1, 100);
             let recovery = crate::recovery::verify_recovery_witness(&witness, &fx.params).unwrap();
             assert_eq!(recovery.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
-            let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
+            let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
             let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
             assert_eq!(fixed.max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
             let dir = tempfile::tempdir().unwrap();
