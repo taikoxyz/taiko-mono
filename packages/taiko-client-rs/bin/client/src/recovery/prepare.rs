@@ -4,12 +4,10 @@ use super::{
     plan::{Deployment, RECOVERY_PLAN_SCHEMA, RecoveryPlan},
 };
 use abci::{
-    ChainParams, Engine, L1Source,
+    ChainParams, L1Source,
+    engine::ExecutionHistory,
     l1::ReadBounded,
-    recovery::{
-        authenticate_recovery, build_recovery_genesis, check_recovery_canonicality,
-        verify_recovery_witness,
-    },
+    recovery::{RecoveryGenesis, build_recovery_genesis, check_recovery_canonicality},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -32,19 +30,15 @@ pub fn own_l1(url: url::Url) -> abci::RpcL1Source {
 ///
 /// An EL without the settled block at c is [`RecoveryCommandError::StartNotHeld`], never
 /// invalid evidence.
-pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
+pub async fn prepare<L: L1Source, E: ExecutionHistory + ?Sized>(
     params: &ChainParams,
     generation: u64,
     l1: Arc<L>,
     engine: &E,
 ) -> Result<RecoveryPlan, RecoveryCommandError> {
-    if generation == 0 || generation >= 1 << 48 {
-        return Err(RecoveryCommandError::Parse("nonzero uint48 generation"));
-    }
     let l1 = ReadBounded { l1, limit: L1_READ_DEADLINE };
-    let witness = authenticate_recovery(&l1, engine, params, generation).await?;
-    let genesis = build_recovery_genesis(&l1, engine, params, generation).await?;
-    let recovery = verify_recovery_witness(&witness, params)?;
+    let RecoveryGenesis { doc, witness, recovery } =
+        build_recovery_genesis(&l1, engine, params, generation).await?;
     match tokio::time::timeout(READ_DEADLINE, engine.historical_state_available(recovery.el_hash))
         .await
     {
@@ -58,7 +52,7 @@ pub async fn prepare<L: L1Source, E: Engine + ?Sized>(
         deployment: Deployment::from(params),
         witness: alloy_rlp::encode(&witness).into(),
         recovery,
-        genesis: genesis.to_json_pretty().into_bytes().into(),
+        genesis: doc.to_json_pretty().into_bytes().into(),
     };
     plan.validate()?;
     Ok(plan)

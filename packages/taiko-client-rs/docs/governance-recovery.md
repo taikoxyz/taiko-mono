@@ -174,11 +174,11 @@ must not count for the new generation.
 
 ## 2. Prepare the plan
 
-Run `prepare` with the node's own endpoints, spelled as for `abci`, and the same chain config
-the app uses. The plan file must not exist yet.
+Run `prepare` with the node's own L1 and L2 HTTP endpoints and the app's chain config.
+The plan file must not exist yet.
 
 ```sh
-taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http://127.0.0.1:8546 --l2.auth http://127.0.0.1:8551 --jwt.secret /var/lib/taiko/private/jwt.hex --chain-config /etc/taiko/chain.toml --generation 1 --out /var/lib/taiko/recovery/plan-g1.json --json
+taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http://127.0.0.1:8546 --chain-config /etc/taiko/chain.toml --generation 1 --out /var/lib/taiko/recovery/plan-g1.json --json
 ```
 
 `prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R, the

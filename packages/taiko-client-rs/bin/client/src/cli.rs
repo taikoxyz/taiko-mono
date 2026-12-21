@@ -190,10 +190,6 @@ mod tests {
                 "http://127.0.0.1:8545",
                 "--l2.http",
                 "http://127.0.0.1:8546",
-                "--l2.auth",
-                "http://127.0.0.1:8551",
-                "--jwt.secret",
-                "jwt.hex",
                 "--chain-config",
                 "chain.toml",
                 "--out",
@@ -203,6 +199,8 @@ mod tests {
             Cli::try_parse_from(argv)
         };
         assert!(prepare(&["--generation", "1"]).is_ok());
+        assert!(prepare(&["--generation", &abci::UINT48_MAX.to_string()]).is_ok());
+        assert!(prepare(&["--generation", &(abci::UINT48_MAX + 1).to_string()]).is_err());
         assert!(prepare(&[]).is_err());
     }
 

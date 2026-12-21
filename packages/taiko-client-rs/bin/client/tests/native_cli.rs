@@ -197,19 +197,21 @@ async fn recovery_prepare_requires_explicit_target() {
         "http://127.0.0.1:1/",
         "--l2.http",
         "http://127.0.0.1:1/",
-        "--l2.auth",
-        "http://127.0.0.1:1/",
-        "--jwt.secret",
-        "/missing-jwt",
         "--out",
         "/not-created/plan.json",
     ])
     .await;
     assert!(!output.status.success());
     assert!(stderr(&output).contains("--generation"), "{}", stderr(&output));
-    for action in ["install", "status"] {
+    for action in ["prepare", "install", "status"] {
         let output = run(&["abci-recover", action, "--help"]).await;
         assert!(output.status.success(), "{action}: {}", stderr(&output));
+        let help = String::from_utf8(output.stdout).unwrap();
+        for flag in
+            ["--l2.auth", "--jwt.secret", "--engine-control-dir", "--metrics", "--verbosity"]
+        {
+            assert!(!help.contains(flag), "{action} exposes {flag}");
+        }
     }
 }
 
@@ -228,10 +230,6 @@ async fn recovery_rejects_zero_before_network_and_redacts_private_input() {
             l1,
             "--l2.http",
             &l2.url,
-            "--l2.auth",
-            "http://127.0.0.1:1/",
-            "--jwt.secret",
-            "/missing-jwt",
             "--generation",
             generation,
             "--out",
@@ -243,7 +241,7 @@ async fn recovery_rejects_zero_before_network_and_redacts_private_input() {
     };
     let zero = prepare("http://127.0.0.1:1/", "0").await;
     assert!(!zero.status.success());
-    assert!(stderr(&zero).contains("nonzero"), "{}", stderr(&zero));
+    assert!(stderr(&zero).contains("--generation"), "{}", stderr(&zero));
     assert!(l2.methods.lock().unwrap().is_empty(), "the generation is checked before any RPC");
     let result = prepare("http://alice:password@127.0.0.1:1/secret-token", "1").await;
     assert!(!result.status.success());

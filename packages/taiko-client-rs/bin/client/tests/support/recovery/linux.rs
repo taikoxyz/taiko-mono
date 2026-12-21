@@ -105,13 +105,6 @@ impl LinuxRuntime {
         ])?;
         Ok(alloy_primitives::hex::decode(encoded.trim())?)
     }
-    fn endpoints(&self) -> Vec<String> {
-        let mut args = self.public_endpoints();
-        args.extend(
-            ["--l2.auth", &self.l2_auth, "--jwt.secret", "/fixture/jwt.hex"].map(String::from),
-        );
-        args
-    }
     fn public_endpoints(&self) -> Vec<String> {
         ["--l1.http", &self.l1, "--l2.http", &self.l2, "--chain-config", "/fixture/chain.toml"]
             .map(String::from)
@@ -132,7 +125,7 @@ impl LinuxRuntime {
     /// `prepare` and `install`, then hand the home to the Comet UID as the runbook does.
     pub async fn prepare_and_install(&self, commands: &Commands) -> Result<()> {
         let mut args = vec!["abci-recover".to_string(), "prepare".into()];
-        args.extend(self.endpoints());
+        args.extend(self.public_endpoints());
         args.extend(["--generation", "1", "--out", PLAN].map(String::from));
         self.recover(commands, args, "linux-prepare").await?;
         let args = [
@@ -198,8 +191,12 @@ impl LinuxRuntime {
             toml::from_str(&String::from_utf8(self.read(&format!("{HOME}/config/config.toml"))?)?)?;
         let proxy = config["proxy_app"].as_str().context("installed proxy_app")?.to_owned();
         let mut args = vec!["abci".to_string(), "--data-dir".into(), APP.into()];
-        args.extend(self.endpoints());
+        args.extend(self.public_endpoints());
         args.extend([
+            "--l2.auth".into(),
+            self.l2_auth.clone(),
+            "--jwt.secret".into(),
+            "/fixture/jwt.hex".into(),
             "--abci.addr".into(),
             proxy.clone(),
             "--fee-recipient".into(),

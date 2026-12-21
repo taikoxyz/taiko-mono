@@ -203,29 +203,18 @@ impl Commands {
     }
     fn lander_args(&self, comet: &str, http: &Url, max_blocks: u64) -> Vec<String> {
         let mut args = Self::lander_prefix(&self.key, max_blocks);
-        args.extend([
-            "--l1.http".into(),
-            self.l1_http.to_string(),
-            "--l2.http".into(),
-            http.to_string(),
-            "--comet.http".into(),
-            comet.into(),
-            "--chain-config".into(),
-            self.chain.display().to_string(),
-        ]);
+        args.extend(self.public_endpoints(http));
+        args.extend(["--comet.http", comet].map(String::from));
         args
     }
-    /// This node's own endpoint flags, spelled as for `abci`.
-    fn endpoints(&self) -> Vec<String> {
-        vec![
+    fn public_endpoints(&self, l2: &Url) -> [String; 6] {
+        [
             "--l1.http".into(),
             self.l1_http.to_string(),
             "--l2.http".into(),
-            self.l2_http.to_string(),
-            "--l2.auth".into(),
-            self.l2_auth.to_string(),
-            "--jwt.secret".into(),
-            self.jwt.display().to_string(),
+            l2.to_string(),
+            "--chain-config".into(),
+            self.chain.display().to_string(),
         ]
     }
     async fn cli(&self, args: Vec<String>, log: &str) -> Result<String> {
@@ -248,14 +237,13 @@ impl Commands {
     pub async fn prepare_command(&self, generation: u64) -> Result<PathBuf> {
         let plan = self.dir.path().join(format!("plan-g{generation}.json"));
         let mut args = vec!["abci-recover".into(), "prepare".into()];
-        args.extend(self.endpoints());
-        for (flag, value) in [
-            ("--chain-config", self.chain.display().to_string()),
-            ("--generation", generation.to_string()),
-            ("--out", plan.display().to_string()),
-        ] {
-            args.extend([flag.into(), value]);
-        }
+        args.extend(self.public_endpoints(&self.l2_http));
+        args.extend([
+            "--generation".into(),
+            generation.to_string(),
+            "--out".into(),
+            plan.display().to_string(),
+        ]);
         self.cli(args, &format!("prepare-{generation}")).await?;
         let report = self.status(&plan, None, &format!("status-{generation}")).await?;
         ensure!(
@@ -297,9 +285,10 @@ impl Commands {
         let proxy = config["proxy_app"].as_str().context("installed proxy_app")?.to_owned();
         let mut args =
             vec!["abci".into(), "--data-dir".into(), installed.app.display().to_string()];
-        args.extend(self.endpoints());
+        args.extend(self.public_endpoints(&self.l2_http));
         for (flag, value) in [
-            ("--chain-config", self.chain.display().to_string()),
+            ("--l2.auth", self.l2_auth.to_string()),
+            ("--jwt.secret", self.jwt.display().to_string()),
             ("--engine-control-dir", self.engine_control_dir.display().to_string()),
             ("--abci.addr", proxy.clone()),
             ("--fee-recipient", self.params.fee_recipient.to_string()),

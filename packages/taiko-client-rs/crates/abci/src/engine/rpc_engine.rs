@@ -27,7 +27,9 @@ use rpc::{
 use tower::{Service, ServiceExt};
 use url::Url;
 
-use super::{Engine, EngineError, PayloadVerdict, block_from_payload, rebuild_attributes};
+use super::{
+    Engine, EngineError, ExecutionHistory, PayloadVerdict, block_from_payload, rebuild_attributes,
+};
 use crate::envelope::ExecutionBlock;
 
 /// Pinned Reth's explicit body-history pruning error; unrelated RPC failures are not pruning.
@@ -35,9 +37,14 @@ const PRUNED_BODY_CODE: i64 = 4444;
 /// Local capacity bound above the pinned EL's header encoding, checked before RLP decoding.
 const MAX_RAW_HEADER_BYTES: usize = 1 << 20;
 
-/// Whether an ordinary body-dependent eth_getBlock call explicitly reported pruned history.
-fn pruned_body(error: &TransportError) -> bool {
-    matches!(error, RpcError::ErrorResp(payload) if payload.code == PRUNED_BODY_CODE)
+/// Only an absent or explicitly pruned body permits a raw-header lookup.
+fn body_or_pruned<T>(
+    reply: Result<Option<T>, TransportError>,
+) -> Result<Option<T>, TransportError> {
+    match reply {
+        Err(RpcError::ErrorResp(payload)) if payload.code == PRUNED_BODY_CODE => Ok(None),
+        other => other,
+    }
 }
 
 /// Sanitizes public recovery reads while preserving malformed-response integrity failures.
@@ -48,20 +55,72 @@ fn recovery_read_error(error: TransportError) -> EngineError {
     }
 }
 
+/// Public alethia-reth RPC for checked header and state reads.
+#[derive(Clone, Debug)]
+pub struct RpcHistory {
+    /// Public L2 JSON-RPC provider.
+    l2: RootProvider,
+    /// Flag label safe to include in errors.
+    l2_endpoint: String,
+}
+
 /// [`Engine`] over alethia-reth's JSON-RPC endpoints.
 #[derive(Clone, Debug)]
 pub struct RpcEngine {
-    /// Public L2 JSON-RPC provider (`eth_getBlockByNumber`).
-    l2: RootProvider,
-    /// The public endpoint's flag label, safe to include in errors and Debug output.
-    l2_endpoint: String,
+    /// Reads over the unauthenticated endpoint.
+    history: RpcHistory,
     /// Engine API client over the JWT-authenticated endpoint.
     auth: EngineClient,
     /// The authenticated endpoint's flag label, safe to include in errors and Debug output.
     auth_endpoint: String,
 }
 
-impl RpcEngine {
+impl RpcHistory {
+    /// Connects to the node's public L2 HTTP endpoint.
+    pub fn new(url: Url) -> Self {
+        Self {
+            l2: connect_http_with_timeout(url, rpc::client::DEFAULT_HTTP_TIMEOUT),
+            l2_endpoint: "l2.http".into(),
+        }
+    }
+
+    /// Reads the hash-checked finalized EL header without changing forkchoice.
+    pub async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
+        tokio::time::timeout(Duration::from_secs(10), self.header(BlockNumberOrTag::Finalized))
+            .await
+            .map_err(|_| EngineError::Transport("finalized EL header read deadline".into()))?
+    }
+
+    /// Checks the reported hash and requested height, falling back to the raw header if pruned.
+    async fn header(&self, at: BlockNumberOrTag) -> Result<Option<Header>, EngineError> {
+        let requested = at.as_number();
+        let block =
+            body_or_pruned(self.l2.get_block_by_number(at).await).map_err(
+                |error| match requested {
+                    Some(number) => transport_error(
+                        format!("eth_getBlockByNumber({number}) at {}", self.l2_endpoint),
+                        error,
+                    ),
+                    None => recovery_read_error(error),
+                },
+            )?;
+        let Some(block) = block else {
+            return self.raw_header(serde_json::json!(at), requested, None).await;
+        };
+        let (header, reported) = (block.header.inner, block.header.hash);
+        let computed = header.hash_slow();
+        if computed != reported {
+            let number = requested.unwrap_or(header.number);
+            return Err(EngineError::HeaderHashMismatch { number, reported, computed });
+        }
+        if let Some(requested) = requested &&
+            header.number != requested
+        {
+            return Err(EngineError::HeaderNumberMismatch { requested, got: header.number });
+        }
+        Ok(Some(header))
+    }
+
     /// Reads the EL's header-only index when a body-dependent lookup is unavailable (pruned
     /// imported ancestors); needs `debug_getRawHeader`.
     async fn raw_header(
@@ -117,7 +176,9 @@ impl RpcEngine {
         }
         Ok(Some(header))
     }
+}
 
+impl RpcEngine {
     /// Connects to the public endpoint `l2_http` and the Engine API endpoint `l2_auth` (JWT from
     /// `jwt_secret`). `l2_auth` must be plain `http`: the JWT client speaks no TLS. Each HTTP
     /// request times out after [`http_timeout_for`]`(call_timeout)`, never short of the call.
@@ -166,7 +227,11 @@ impl RpcEngine {
         auth: RootProvider,
         auth_endpoint: String,
     ) -> Self {
-        Self { l2, l2_endpoint, auth: EngineClient::new(auth), auth_endpoint }
+        Self {
+            history: RpcHistory { l2, l2_endpoint },
+            auth: EngineClient::new(auth),
+            auth_endpoint,
+        }
     }
 
     /// The failed Engine API call `method` as an [`EngineError`] ([`client_error`]).
@@ -369,63 +434,8 @@ impl Engine for RpcEngine {
         }
     }
 
-    /// Reads the finalized boundary without sending any Engine API mutation.
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let block = match self.l2.get_block_by_number(BlockNumberOrTag::Finalized).await {
-                Ok(Some(block)) => block,
-                Ok(None) => {
-                    return self.raw_header(serde_json::json!("finalized"), None, None).await
-                }
-                Err(error) if pruned_body(&error) => {
-                    return self.raw_header(serde_json::json!("finalized"), None, None).await
-                }
-                Err(error) => return Err(recovery_read_error(error)),
-            };
-            let (header, reported) = (block.header.inner, block.header.hash);
-            let computed = header.hash_slow();
-            if computed != reported {
-                return Err(EngineError::HeaderHashMismatch {
-                    number: header.number,
-                    reported,
-                    computed,
-                });
-            }
-            Ok(Some(header))
-        })
-        .await
-        .map_err(|_| EngineError::Transport("finalized EL header read deadline".into()))?
-    }
-
-    /// Checks hash-pinned historical state without building or changing forkchoice.
-    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let header = match self.l2.get_block_by_hash(hash).await {
-                Ok(Some(block)) => {
-                    let computed = block.header.inner.hash_slow();
-                    if computed != hash || block.header.hash != hash {
-                        return Err(EngineError::BlockHashMismatch { expected: hash, computed });
-                    }
-                    Some(block.header.inner)
-                }
-                Ok(None) => self.raw_header(serde_json::json!(hash), None, Some(hash)).await?,
-                Err(error) if pruned_body(&error) => {
-                    self.raw_header(serde_json::json!(hash), None, Some(hash)).await?
-                }
-                Err(error) => return Err(recovery_read_error(error)),
-            };
-            if header.is_none() {
-                return Ok(false);
-            }
-            self.l2
-                .get_balance(Address::ZERO)
-                .block_id(BlockId::hash_canonical(hash))
-                .await
-                .map_err(recovery_read_error)?;
-            Ok(true)
-        })
-        .await
-        .map_err(|_| EngineError::Transport("historical EL state read deadline".into()))?
+        self.history.finalized_header().await
     }
 
     /// Fetches the hash-pinned EIP-1967 slot and verifies its account and storage MPT proofs.
@@ -437,6 +447,7 @@ impl Engine for RpcEngine {
     ) -> Result<Option<Address>, EngineError> {
         let slot = crate::switch::IMPLEMENTATION_SLOT;
         let response = self
+            .history
             .l2
             .get_proof(proxy, vec![slot])
             .block_id(BlockId::hash_canonical(hash))
@@ -487,8 +498,8 @@ impl Engine for RpcEngine {
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let call = format!("eth_getStorageAt at {}", self.l2_endpoint);
-        let client = self.l2.client();
+        let call = format!("eth_getStorageAt at {}", self.history.l2_endpoint);
+        let client = self.history.l2.client();
         let at = BlockId::hash_canonical(hash);
         let requests = slots
             .iter()
@@ -548,45 +559,46 @@ impl Engine for RpcEngine {
             })
             .collect()
     }
+}
 
-    /// `eth_getBlockByNumber(number)` on the public endpoint, checked for hash and number.
+#[async_trait]
+impl ExecutionHistory for RpcEngine {
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
-        let block = match self.l2.get_block_by_number(number.into()).await {
-            Ok(Some(block)) => block,
-            Ok(None) => {
-                return self
-                    .raw_header(
-                        serde_json::json!(BlockNumberOrTag::Number(number)),
-                        Some(number),
-                        None,
-                    )
-                    .await
+        self.history.header_by_number(number).await
+    }
+
+    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
+        self.history.historical_state_available(hash).await
+    }
+}
+
+#[async_trait]
+impl ExecutionHistory for RpcHistory {
+    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
+        self.header(number.into()).await
+    }
+
+    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let block = body_or_pruned(self.l2.get_block_by_hash(hash).await)
+                .map_err(recovery_read_error)?;
+            if let Some(block) = block {
+                let computed = block.header.inner.hash_slow();
+                if computed != hash || block.header.hash != hash {
+                    return Err(EngineError::BlockHashMismatch { expected: hash, computed });
+                }
+            } else if self.raw_header(serde_json::json!(hash), None, Some(hash)).await?.is_none() {
+                return Ok(false);
             }
-            Err(error) if pruned_body(&error) => {
-                return self
-                    .raw_header(
-                        serde_json::json!(BlockNumberOrTag::Number(number)),
-                        Some(number),
-                        None,
-                    )
-                    .await
-            }
-            Err(error) => {
-                return Err(transport_error(
-                    format!("eth_getBlockByNumber({number}) at {}", self.l2_endpoint),
-                    error,
-                ))
-            }
-        };
-        let (header, reported) = (block.header.inner, block.header.hash);
-        let computed = header.hash_slow();
-        if computed != reported {
-            return Err(EngineError::HeaderHashMismatch { number, reported, computed });
-        }
-        if header.number != number {
-            return Err(EngineError::HeaderNumberMismatch { requested: number, got: header.number });
-        }
-        Ok(Some(header))
+            self.l2
+                .get_balance(Address::ZERO)
+                .block_id(BlockId::hash_canonical(hash))
+                .await
+                .map_err(recovery_read_error)?;
+            Ok(true)
+        })
+        .await
+        .map_err(|_| EngineError::Transport("historical EL state read deadline".into()))?
     }
 }
 

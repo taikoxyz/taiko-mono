@@ -107,13 +107,10 @@ impl RecoveryPlan {
         }
         let doc: abci::GenesisDoc = serde_json::from_slice(&self.genesis)
             .map_err(|_| RecoveryCommandError::PlanMismatch)?;
-        let mut fixed = witness.clone();
-        fixed.finalized_header = fixed.recovery_header.clone();
-        fixed.finalized_inbox = fixed.recovery_inbox.clone();
         let verified = abci::genesis::verify_original_genesis(&doc, &params)
             .map_err(|_| RecoveryCommandError::PlanMismatch)?;
         if verified.recovery.as_ref() != Some(&self.recovery) ||
-            doc.app_state != abci::genesis::AppStateJson::from(&fixed)
+            doc.app_state != abci::genesis::AppStateJson::from(&witness.at_recovery())
         {
             return Err(RecoveryCommandError::PlanMismatch);
         }

@@ -16,7 +16,7 @@ pub mod rpc_engine;
 pub mod staking;
 
 pub use convert::{block_from_payload, rebuild_attributes};
-pub use rpc_engine::RpcEngine;
+pub use rpc_engine::{RpcEngine, RpcHistory};
 
 /// The execution engine's verdict on a payload or forkchoice update.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,9 +40,19 @@ impl std::fmt::Display for PayloadVerdict {
     }
 }
 
+/// Public EL reads needed to prepare a recovery without Engine API credentials.
+#[async_trait]
+pub trait ExecutionHistory: Send + Sync + 'static {
+    /// The engine's canonical header at `number`, hash-checked; `None` if it has none.
+    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError>;
+
+    /// Probes whether the EL still holds the state at `hash`; a hint, not a build guarantee.
+    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError>;
+}
+
 /// The Engine API operations the ABCI app needs from its execution engine.
 #[async_trait]
-pub trait Engine: Send + Sync + 'static {
+pub trait Engine: ExecutionHistory {
     /// Fails unless the engine serves every Engine API method this client calls.
     async fn check_capabilities(&self) -> Result<(), EngineError>;
 
@@ -64,9 +74,6 @@ pub trait Engine: Send + Sync + 'static {
         safe: B256,
         finalized: B256,
     ) -> Result<PayloadVerdict, EngineError>;
-
-    /// The engine's canonical header at `number`, hash-checked; `None` if it has none.
-    async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError>;
 
     /// The hash-checked finalized EL header; never changes forkchoice.
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError>;
@@ -92,9 +99,6 @@ pub trait Engine: Send + Sync + 'static {
         slots: &[B256],
         hash: B256,
     ) -> Result<Vec<U256>, EngineError>;
-
-    /// Probes whether the EL still holds the state at `hash`; a hint, not a build guarantee.
-    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError>;
 }
 
 /// Why an Engine API exchange or a payload conversion failed.

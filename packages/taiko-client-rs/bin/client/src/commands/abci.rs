@@ -1,12 +1,15 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{AbciMetrics, App, Engine, RpcEngine, RpcL1Source, Store, SwitchGenesis, serve};
+use abci::{
+    AbciMetrics, App, ChainParams, Engine, RpcEngine, RpcL1Source, Store, SwitchGenesis, serve,
+};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
     RpcClientError,
     client::{connect_http_with_timeout, http_timeout_for},
 };
+use std::path::Path;
 use tracing::info;
 use url::Url;
 
@@ -37,12 +40,19 @@ impl AbciSubCommand {
 }
 
 /// `eth_chainId` of the L2 execution engine's public endpoint `url`.
-pub(super) async fn l2_chain_id(url: &Url) -> Result<u64> {
+async fn l2_chain_id(url: &Url) -> Result<u64> {
     super::rpc_chain_id(url, "l2.http").await?.try_into().map_err(|_| {
         CliError::from(RpcClientError::RpcMessage(
             "l2.http chain id exceeds the supported uint64 EVM chain range".into(),
         ))
     })
+}
+
+/// Loads the deployment selected by the EL and checks the configured L1 identity.
+pub(super) async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<ChainParams> {
+    let (mut params, expected_l1) = load_chain_params(l2_chain_id(l2).await?, config)?;
+    super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await?)?;
+    Ok(params)
 }
 
 #[async_trait]
@@ -74,13 +84,13 @@ impl AbciSubCommand {
         let common = &self.common_flags;
         let flags = &self.abci_flags;
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
-        let chain_id = l2_chain_id(&common.l2_http_endpoint).await?;
-        let (mut params, expected_l1) = load_chain_params(chain_id, flags.chain_config.as_deref())?;
-        super::bind_l1_chain_id(
-            &mut params,
-            expected_l1,
-            super::rpc_chain_id(&common.l1_http_endpoint, "l1.http").await?,
-        )?;
+        let mut params = chain_params(
+            &common.l1_http_endpoint,
+            &common.l2_http_endpoint,
+            flags.chain_config.as_deref(),
+        )
+        .await?;
+        let chain_id = params.l2_chain_id;
         params.fee_recipient = flags.fee_recipient;
         let opts = flags.app_options();
         let engine = RpcEngine::new(

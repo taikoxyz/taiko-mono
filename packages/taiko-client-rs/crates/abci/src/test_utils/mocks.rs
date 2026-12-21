@@ -19,7 +19,7 @@ use etna_core::staking::StakingWords;
 
 use super::TestState;
 use crate::{
-    engine::{Engine, EngineError, PayloadVerdict},
+    engine::{Engine, EngineError, ExecutionHistory, PayloadVerdict},
     envelope::ExecutionBlock,
     l1::{
         header::RawL1Header,
@@ -693,16 +693,6 @@ impl Engine for MockEngine {
         state.calls.push(EngineCall::FinalizedHeader);
         Ok(state.finalized.clone())
     }
-    /// Checks explicit state availability, never inferring it merely from a header.
-    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
-        self.pause().await;
-        let mut state = self.state();
-        state.calls.push(EngineCall::HistoricalState(hash));
-        if let Some(error) = &state.historical_state_fail {
-            return Err(error.clone());
-        }
-        Ok(state.historical_state.contains(&hash))
-    }
 
     /// Pops `storage_script`; else only a block in `storage` or canonical answers, like a real
     /// EL's hash-pinned canonical read.
@@ -728,6 +718,19 @@ impl Engine for MockEngine {
                 words.and_then(|words| words.get(&(address, *slot))).copied().unwrap_or_default()
             })
             .collect())
+    }
+}
+
+#[async_trait]
+impl ExecutionHistory for MockEngine {
+    async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
+        self.pause().await;
+        let mut state = self.state();
+        state.calls.push(EngineCall::HistoricalState(hash));
+        if let Some(error) = &state.historical_state_fail {
+            return Err(error.clone());
+        }
+        Ok(state.historical_state.contains(&hash))
     }
 
     /// Pops `header_script`, falling back to the canonical `chain`.

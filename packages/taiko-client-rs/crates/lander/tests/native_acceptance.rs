@@ -70,7 +70,7 @@ async fn recover_landed_execution(
     archived: &[alloy_eips::eip4844::Blob],
     checkpoint: &lander::codec::LandedRange,
 ) -> Result<()> {
-    use abci::{Engine, PayloadVerdict};
+    use abci::{Engine, PayloadVerdict, engine::ExecutionHistory};
     let recovered = test_harness::StandaloneReth::start().await?;
     assert_eq!(recovered.genesis.hash, fixture.genesis.genesis_hash);
     assert!(recovered.provider.get_block_by_number(1.into()).await?.is_none());

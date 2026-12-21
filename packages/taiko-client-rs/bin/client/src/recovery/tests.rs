@@ -6,15 +6,14 @@ use super::{
     *,
 };
 use abci::{
-    AccountWitness, ChainParams, Engine, EngineError, ExecutionBlock, L1Error, L1Source,
-    RawL1Header, engine::PayloadVerdict, recovery::RecoveryWitness,
+    AccountWitness, ChainParams, EngineError, L1Error, L1Source, RawL1Header,
+    engine::{ExecutionHistory, RpcHistory},
+    recovery::RecoveryWitness,
 };
-use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::Header;
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use serde::Deserialize;
 use std::{
-    collections::VecDeque,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -54,7 +53,7 @@ struct Account {
 }
 struct Source {
     fixture: Fixture,
-    finalized: Mutex<VecDeque<u64>>,
+    finalized: Mutex<u64>,
     /// `getFallbackKeys()` fails, as without archive state at R; the list comes from logs.
     pruned: bool,
     log_delay: Duration,
@@ -67,7 +66,7 @@ impl Source {
     fn serving() -> Self {
         Self {
             fixture: serde_json::from_str(include_str!("testdata/recovery.json")).unwrap(),
-            finalized: Mutex::new(VecDeque::new()),
+            finalized: Mutex::new(FINALIZED),
             pruned: false,
             log_delay: Duration::ZERO,
             log_ranges: Mutex::new(vec![]),
@@ -102,7 +101,7 @@ impl Source {
 #[async_trait::async_trait]
 impl L1Source for Source {
     async fn finalized_number(&self) -> Result<u64, L1Error> {
-        Ok(self.finalized.lock().unwrap().pop_front().unwrap_or(FINALIZED))
+        Ok(*self.finalized.lock().unwrap())
     }
     async fn canonical_hash(&self, n: u64) -> Result<B256, L1Error> {
         Ok(self.header(n).await?.hash())
@@ -173,6 +172,7 @@ struct ReadEngine {
     headers: Vec<Header>,
     available: bool,
     calls: Mutex<Vec<String>>,
+    supersede_on_probe: Option<Arc<Source>>,
 }
 impl ReadEngine {
     fn new(source: &Source) -> Self {
@@ -181,37 +181,19 @@ impl ReadEngine {
             headers: vec![w.parent_headers[0].clone(), w.el_header],
             available: true,
             calls: Mutex::new(vec![]),
+            supersede_on_probe: None,
         }
     }
 }
 #[async_trait::async_trait]
-impl Engine for ReadEngine {
-    async fn check_capabilities(&self) -> Result<(), EngineError> {
-        panic!("no authenticated Engine calls during prepare")
-    }
-    async fn build_block(
-        &self,
-        _: B256,
-        _: TaikoPayloadAttributes,
-    ) -> Result<ExecutionBlock, EngineError> {
-        panic!("no build during prepare")
-    }
-    async fn new_payload(&self, _: &ExecutionBlock) -> Result<PayloadVerdict, EngineError> {
-        panic!("no payload during prepare")
-    }
-    async fn forkchoice(&self, _: B256, _: B256, _: B256) -> Result<PayloadVerdict, EngineError> {
-        panic!("no forkchoice during prepare")
-    }
-    async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        panic!("prepare reads only the exact start state, never the EL's finalized tag")
-    }
+impl ExecutionHistory for ReadEngine {
     async fn historical_state_available(&self, h: B256) -> Result<bool, EngineError> {
         assert!(self.headers.iter().any(|p| p.hash_slow() == h));
         self.calls.lock().unwrap().push(format!("state:{h}"));
+        if let Some(source) = &self.supersede_on_probe {
+            *source.finalized.lock().unwrap() = R + 30;
+        }
         Ok(self.available)
-    }
-    async fn storage_at(&self, _: Address, _: &[B256], _: B256) -> Result<Vec<U256>, EngineError> {
-        panic!("prepare reads no contract storage")
     }
     async fn header_by_number(&self, n: u64) -> Result<Option<Header>, EngineError> {
         self.calls.lock().unwrap().push(format!("header:{n}"));
@@ -308,9 +290,9 @@ async fn prepare_authenticates_fixed_start_and_genesis() {
     let validators: Vec<_> =
         doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
     assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
-    assert!(
-        engine.calls.lock().unwrap().contains(&format!("state:{}", plan.recovery.el_hash)),
-        "prepare requires usable EL state at c"
+    assert_eq!(
+        *engine.calls.lock().unwrap(),
+        ["header:6", "header:5", &format!("state:{}", plan.recovery.el_hash)]
     );
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("plan.json");
@@ -337,20 +319,13 @@ async fn prepare_authenticates_fixed_start_and_genesis() {
 
 #[tokio::test]
 async fn prepare_superseded_at_final_check_returns_no_plan() {
-    // A newer generation on own finalized L1, at a second read or the final recheck.
-    for first_reads in [1, 5] {
-        let source = Source::new();
-        let engine = ReadEngine::new(&source);
-        source
-            .finalized
-            .lock()
-            .unwrap()
-            .extend(std::iter::repeat_n(FINALIZED, first_reads).chain([R + 30]));
-        assert!(matches!(
-            prepare(&source.params(), 1, source.clone(), &engine).await,
-            Err(RecoveryCommandError::Superseded { requested: 1, current: 2 })
-        ));
-    }
+    let source = Source::new();
+    let mut engine = ReadEngine::new(&source);
+    engine.supersede_on_probe = Some(source.clone());
+    assert!(matches!(
+        prepare(&source.params(), 1, source.clone(), &engine).await,
+        Err(RecoveryCommandError::Superseded { requested: 1, current: 2 })
+    ));
 }
 
 #[tokio::test]
@@ -358,7 +333,7 @@ async fn prepare_later_checkpoint_keeps_fixed_genesis() {
     let source = Source::new();
     let engine = ReadEngine::new(&source);
     let first = prepare(&source.params(), 1, source.clone(), &engine).await.unwrap();
-    source.finalized.lock().unwrap().extend(std::iter::repeat_n(R + 20, 20));
+    *source.finalized.lock().unwrap() = R + 20;
     let later = prepare(&source.params(), 1, source.clone(), &engine).await.unwrap();
     assert_eq!(first.genesis, later.genesis);
     assert_eq!(first.recovery, later.recovery);
@@ -374,12 +349,6 @@ async fn prepare_requires_el_state_at_start() {
         prepare(&source.params(), 1, source.clone(), &engine).await,
         Err(RecoveryCommandError::Missing(_))
     ));
-    for generation in [0, 1 << 48] {
-        assert!(matches!(
-            prepare(&source.params(), generation, source.clone(), &ReadEngine::new(&source)).await,
-            Err(RecoveryCommandError::Parse(_))
-        ));
-    }
 }
 
 #[tokio::test]
@@ -774,16 +743,7 @@ async fn recovery_engine_reads_use_finalized_tag_and_exact_historical_hash() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let dir = tempfile::tempdir().unwrap();
-    let jwt = dir.path().join("jwt");
-    std::fs::write(&jwt, "11".repeat(32)).unwrap();
-    let engine = abci::RpcEngine::new(
-        url.parse().unwrap(),
-        "http://127.0.0.1:9/".parse().unwrap(),
-        &jwt,
-        std::time::Duration::from_secs(20),
-    )
-    .unwrap();
+    let engine = RpcHistory::new(url.parse().unwrap());
     assert_eq!(engine.finalized_header().await.unwrap().unwrap().hash_slow(), hash);
     assert!(engine.historical_state_available(hash).await.unwrap());
     let requests = requests.lock().unwrap();
@@ -808,16 +768,7 @@ async fn recovery_engine_read_deadlines_bound_a_stalled_public_endpoint() {
         let (_socket, _) = listener.accept().await.unwrap();
         std::future::pending::<()>().await;
     });
-    let dir = tempfile::tempdir().unwrap();
-    let jwt = dir.path().join("jwt");
-    std::fs::write(&jwt, "11".repeat(32)).unwrap();
-    let engine = abci::RpcEngine::new(
-        url.parse().unwrap(),
-        "http://127.0.0.1:9/".parse().unwrap(),
-        &jwt,
-        std::time::Duration::from_secs(60),
-    )
-    .unwrap();
+    let engine = RpcHistory::new(url.parse().unwrap());
     let start = tokio::time::Instant::now();
     assert!(engine.finalized_header().await.is_err());
     assert!(start.elapsed() <= std::time::Duration::from_secs(10));

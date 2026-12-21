@@ -6,7 +6,8 @@ use super::{
     verify_recovery_witness,
 };
 use crate::{
-    ChainParams, Engine, GenesisWitness, L1Source,
+    ChainParams, GenesisWitness, L1Source,
+    engine::ExecutionHistory,
     l1::{
         OwnFinality, header_at,
         layout::{inbox, word_u48},
@@ -17,7 +18,7 @@ use alloy_consensus::Header;
 use alloy_primitives::U256;
 
 /// Reads an EL header without building, executing payloads or changing forkchoice.
-async fn el_header<E: Engine + ?Sized>(
+async fn el_header<E: ExecutionHistory + ?Sized>(
     engine: &E,
     height: u64,
 ) -> Result<Option<Header>, RecoveryError> {
@@ -32,7 +33,7 @@ async fn el_header<E: Engine + ?Sized>(
 ///
 /// Discovery reads never authorize: exact proofs bind every fact, and all L1 headers are checked
 /// final and canonical. EL operations read headers only.
-pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
+pub async fn authenticate_recovery<L: L1Source + ?Sized, E: ExecutionHistory + ?Sized>(
     l1: &L,
     engine: &E,
     params: &ChainParams,

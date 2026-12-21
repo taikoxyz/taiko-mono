@@ -1,8 +1,8 @@
 //! Governance recovery commands `prepare`, `install` and `status`; none manages services.
 use crate::{
-    commands::{bind_l1_chain_id, load_chain_params, rpc_chain_id},
+    commands::abci::chain_params,
     error::Result,
-    flags::common::CommonArgs,
+    flags::common::http_url,
     recovery::{
         RecoveryCommandError,
         install::install,
@@ -14,6 +14,7 @@ use crate::{
 use abci::key::ConsensusKey;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use url::Url;
 
 /// Recovery actions.
 #[derive(Parser, Clone, Debug)]
@@ -27,14 +28,17 @@ pub struct AbciRecoverSubCommand {
 pub enum RecoveryAction {
     /// Authenticate a requested generation on own finalized L1 and write its plan file.
     Prepare {
-        /// The node's own L1 and EL endpoints, spelled as for `abci`.
-        #[command(flatten)]
-        endpoints: Box<CommonArgs>,
+        /// HTTP(S) RPC endpoint of the operator's own L1 node.
+        #[arg(long = "l1.http", env = "L1_HTTP", value_parser = http_url)]
+        l1_http: Url,
+        /// HTTP(S) RPC endpoint of the operator's own alethia-reth.
+        #[arg(long = "l2.http", env = "L2_HTTP", value_parser = http_url)]
+        l2_http: Url,
         /// Path to a TOML file overriding the built-in chain parameters, as for `abci`.
         #[arg(long = "chain-config")]
         chain_config: Option<PathBuf>,
         /// Explicit nonzero generation; never inferred from the latest node state.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=abci::UINT48_MAX))]
         generation: u64,
         /// New plan file; an existing path is never overwritten.
         #[arg(long)]
@@ -91,28 +95,13 @@ impl AbciRecoverSubCommand {
     /// Runs the selected one-shot action.
     pub async fn run(&self) -> Result<()> {
         match &self.action {
-            RecoveryAction::Prepare { endpoints, chain_config, generation, out, json } => {
-                if *generation == 0 || *generation >= 1 << 48 {
-                    return Err(RecoveryCommandError::Parse("nonzero uint48 generation").into());
-                }
+            RecoveryAction::Prepare { l1_http, l2_http, chain_config, generation, out, json } => {
                 if std::fs::symlink_metadata(out).is_ok() {
                     return Err(RecoveryCommandError::Parse("--out: an existing plan file").into());
                 }
-                let l2_id = super::abci::l2_chain_id(&endpoints.l2_http_endpoint).await?;
-                let (mut params, expected_l1) = load_chain_params(l2_id, chain_config.as_deref())?;
-                bind_l1_chain_id(
-                    &mut params,
-                    expected_l1,
-                    rpc_chain_id(&endpoints.l1_http_endpoint, "l1.http").await?,
-                )?;
-                let l1 = std::sync::Arc::new(own_l1(endpoints.l1_http_endpoint.clone()));
-                let engine = abci::RpcEngine::new(
-                    endpoints.l2_http_endpoint.clone(),
-                    endpoints.l2_auth_endpoint.clone(),
-                    &endpoints.l2_auth_jwt_secret,
-                    rpc::client::DEFAULT_HTTP_TIMEOUT,
-                )
-                .map_err(|_| RecoveryCommandError::Missing("EL JWT configuration"))?;
+                let params = chain_params(l1_http, l2_http, chain_config.as_deref()).await?;
+                let l1 = std::sync::Arc::new(own_l1(l1_http.clone()));
+                let engine = abci::engine::RpcHistory::new(l2_http.clone());
                 let plan = prepare(&params, *generation, l1, &engine).await?;
                 plan.write_new(out)?;
                 print(&status(&plan, None, None)?, *json)

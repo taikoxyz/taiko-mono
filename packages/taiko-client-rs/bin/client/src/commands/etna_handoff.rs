@@ -10,10 +10,9 @@ use rpc::client::{DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout};
 use tracing::{info, warn};
 
 use super::{
-    abci::{AbciSubCommand, l2_chain_id},
-    bind_l1_chain_id,
+    abci::{AbciSubCommand, chain_params},
     driver::{UnzenArgs, build_config},
-    engine_lease, init_logs, init_metrics, load_chain_params, rpc_chain_id,
+    engine_lease, init_logs, init_metrics,
 };
 use crate::{
     error::{CliError, Result},
@@ -50,14 +49,12 @@ impl EtnaHandoffSubCommand {
         AbciMetrics::init();
         init_metrics(&common.observability)?;
         let _engine = engine_lease(common)?;
-        let chain_id = l2_chain_id(&common.l2_http_endpoint).await?;
-        let (mut params, expected_l1) =
-            load_chain_params(chain_id, self.abci_flags.chain_config.as_deref())?;
-        bind_l1_chain_id(
-            &mut params,
-            expected_l1,
-            rpc_chain_id(&common.l1_http_endpoint, "l1.http").await?,
-        )?;
+        let params = chain_params(
+            &common.l1_http_endpoint,
+            &common.l2_http_endpoint,
+            self.abci_flags.chain_config.as_deref(),
+        )
+        .await?;
         let switch = params.switch.as_ref().ok_or_else(|| {
             CliError::Handoff(
                 "etna-handoff requires the chain's switching deployment configuration".into(),

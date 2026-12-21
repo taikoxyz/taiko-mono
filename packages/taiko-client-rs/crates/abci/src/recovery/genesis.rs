@@ -1,9 +1,11 @@
 //! Unique recovery genesis, independent of a node's moving admission checkpoint.
 use super::{
-    RecoveryError, VerifiedRecovery, authenticate_recovery, verify::invalid, verify_recovery,
+    RecoveryError, RecoveryStart, RecoveryWitness, VerifiedRecovery, authenticate_recovery,
+    verify::invalid, verify_recovery,
 };
 use crate::{
-    ChainParams, Engine, GenesisDoc, L1Source,
+    ChainParams, GenesisDoc, L1Source,
+    engine::ExecutionHistory,
     fallback::{FallbackKeys, fetch_fallback_keys},
     genesis::{AppStateJson, GenesisConsensusParams, GenesisValidator, genesis_time},
     l1::{OwnFinality, layout::inbox, own_finality},
@@ -13,20 +15,39 @@ use crate::{
 /// The one [`RecoveryBootstrap`] sidecar schema; any other is refused.
 pub const RECOVERY_BOOTSTRAP_VERSION: u32 = 3;
 
-/// Builds the fixed generation genesis after authenticating its start against own finalized L1.
-/// The embedded observation is always R; the validators are the generation keys at power 1.
-pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
+impl RecoveryWitness {
+    /// Pin the genesis observation to R so later finalized checkpoints cannot change it.
+    pub fn at_recovery(&self) -> Self {
+        Self {
+            finalized_header: self.recovery_header.clone(),
+            finalized_inbox: self.recovery_inbox.clone(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Fixed recovery genesis and the own-L1 evidence used to build it.
+pub struct RecoveryGenesis {
+    /// Comet genesis with the observation pinned to R.
+    pub doc: GenesisDoc,
+    /// Original finalized observation for the operator's plan.
+    pub witness: RecoveryWitness,
+    /// Authenticated generation boundary.
+    pub recovery: RecoveryStart,
+}
+
+/// Authenticates the requested generation and builds its fixed genesis.
+pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: ExecutionHistory + ?Sized>(
     l1: &L,
     engine: &E,
     params: &ChainParams,
     generation: u64,
-) -> Result<GenesisDoc, RecoveryError> {
-    let mut witness = authenticate_recovery(l1, engine, params, generation).await?;
-    witness.finalized_header = witness.recovery_header.clone();
-    witness.finalized_inbox = witness.recovery_inbox.clone();
+) -> Result<RecoveryGenesis, RecoveryError> {
+    let witness = authenticate_recovery(l1, engine, params, generation).await?;
+    let fixed = witness.at_recovery();
     let (_, VerifiedBootstrap { recovery, fallback_keys, .. }) =
-        recovery_bootstrap(l1, params, &witness).await?;
-    Ok(GenesisDoc {
+        recovery_bootstrap(l1, params, &fixed).await?;
+    let doc = GenesisDoc {
         genesis_time: genesis_time(recovery.l1_timestamp).map_err(invalid)?.to_rfc3339(),
         chain_id: chain_id_for(params, generation).map_err(invalid)?,
         initial_height: (recovery.height + 1).to_string(),
@@ -38,8 +59,9 @@ pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
             &fallback_keys.validator_set(),
         )
         .map_err(invalid)?,
-        app_state: AppStateJson::from(&witness),
-    })
+        app_state: AppStateJson::from(&fixed),
+    };
+    Ok(RecoveryGenesis { doc, witness, recovery })
 }
 
 /// Immutable local evidence retained before publishing recovery state; never a trust grant.
@@ -274,18 +296,11 @@ mod tests {
         },
     };
 
-    fn at_r(mut w: super::super::RecoveryWitness) -> super::super::RecoveryWitness {
-        w.finalized_header = w.recovery_header.clone();
-        w.finalized_inbox = w.recovery_inbox.clone();
-        w
-    }
-
     #[tokio::test]
     async fn bootstrap_verify_returns_start_and_genesis() {
         for c in [0, 6] {
-            let (fx, l1, _, mut w) = recovery_fixture(1, c, 1);
-            w.finalized_header = w.recovery_header.clone();
-            w.finalized_inbox = w.recovery_inbox.clone();
+            let (fx, l1, _, w) = recovery_fixture(1, c, 1);
+            let w = w.at_recovery();
             let (sidecar, fetched) = recovery_bootstrap(&l1, &fx.params, &w).await.unwrap();
             let verified = sidecar.verify(&fx.params).unwrap();
             assert_eq!(verified, fetched, "c = {c}");
@@ -316,7 +331,8 @@ mod tests {
                     el.extra_data = extra.into();
                 });
             assert_eq!(w.el_header.extra_data.len(), len);
-            let (sidecar, fetched) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
+            let (sidecar, fetched) =
+                recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await.unwrap();
             assert_eq!(sidecar.verify(&fx.params).unwrap(), fetched, "{len} bytes");
             assert_eq!(fetched.anchor, fx.anchor_state(&l1, fx.genesis.l1_0), "{len} bytes");
             crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
@@ -325,7 +341,7 @@ mod tests {
             el.extra_data = el.extra_data.slice(..12);
         });
         assert!(matches!(
-            recovery_bootstrap(&l1, &fx.params, &at_r(w)).await,
+            recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await,
             Err(RecoveryError::Invalid(_))
         ));
     }
@@ -335,7 +351,7 @@ mod tests {
         let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
         let keys = recovery_fallback_keys();
         let (sidecar, verified) =
-            recovery_bootstrap(&l1, &fx.params, &at_r(w.clone())).await.unwrap();
+            recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await.unwrap();
         assert_eq!(sidecar.version, RECOVERY_BOOTSTRAP_VERSION);
         assert_eq!(sidecar.fallback_keys, keys);
         assert_eq!(verified.fallback_keys, keys);
@@ -345,7 +361,7 @@ mod tests {
                 if *address == fx.params.inbox && *hash == r)
         });
         assert!(read_at_r, "the list is read at R");
-        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
+        let doc = build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap().doc;
         let validators: Vec<_> =
             doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
         assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
@@ -368,7 +384,7 @@ mod tests {
             [FALLBACK_KEYS_UPDATED, keys.hash()],
             keys.abi_encode().into(),
         );
-        let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
+        let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await.unwrap();
         assert_eq!(sidecar.fallback_keys, keys);
     }
 
@@ -377,12 +393,12 @@ mod tests {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
         l1.state().call_fail = Some(L1Error::Rpc("pruned".into()));
         assert!(matches!(
-            recovery_bootstrap(&l1, &fx.params, &at_r(w.clone())).await,
+            recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await,
             Err(RecoveryError::Unavailable(_))
         ));
         l1.state().log_fail = Some(L1Error::Rpc("log range".into()));
         assert!(matches!(
-            recovery_bootstrap(&l1, &fx.params, &at_r(w)).await,
+            recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await,
             Err(RecoveryError::Unavailable(_))
         ));
     }
@@ -390,7 +406,7 @@ mod tests {
     #[tokio::test]
     async fn bootstrap_refuses_another_version_or_list() {
         let (fx, l1, _, w) = recovery_fixture(1, 6, 1);
-        let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &at_r(w)).await.unwrap();
+        let (sidecar, _) = recovery_bootstrap(&l1, &fx.params, &w.at_recovery()).await.unwrap();
         assert_eq!(RECOVERY_BOOTSTRAP_VERSION, 3);
         for version in [1, 2, RECOVERY_BOOTSTRAP_VERSION + 1] {
             let old = RecoveryBootstrap { version, ..sidecar.clone() };

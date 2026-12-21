@@ -692,9 +692,7 @@ impl Engine for FixtureEngine {
     async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
         Err(EngineError::Setup("fixture has no finalized boundary".into()))
     }
-    async fn historical_state_available(&self, _: B256) -> Result<bool, EngineError> {
-        Err(EngineError::Setup("fixture has no historical state".into()))
-    }
+
     async fn storage_at(
         &self,
         address: Address,
@@ -709,6 +707,14 @@ impl Engine for FixtureEngine {
         })?;
         Ok(slots.iter().map(|slot| words.get(slot).copied().unwrap_or_default()).collect())
     }
+}
+
+#[async_trait::async_trait]
+impl abci::engine::ExecutionHistory for FixtureEngine {
+    async fn historical_state_available(&self, _: B256) -> Result<bool, EngineError> {
+        Err(EngineError::Setup("fixture has no historical state".into()))
+    }
+
     async fn header_by_number(&self, _: u64) -> Result<Option<Header>, EngineError> {
         Err(EngineError::BadReply("unexpected header_by_number".into()))
     }
