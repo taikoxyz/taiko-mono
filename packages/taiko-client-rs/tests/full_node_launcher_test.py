@@ -294,7 +294,8 @@ class FullNodeLauncherTests(unittest.TestCase):
         proc = self.launch()
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("saved its state at 917", proc.stderr)
-        self.assertIn("keep the signer state, move state.db and blockstore.db aside", proc.stderr)
+        self.assertIn("keep the signer state, move state.db and blockstore.db aside, and on a validator also "
+                      f"{self.home / 'data/etna-store-instance'}", proc.stderr)
         self.assertEqual(len(self.started()), 5, "Comet does not start on stores without the commit")
 
     def test_a_running_comet_keeps_its_evidence_store(self):

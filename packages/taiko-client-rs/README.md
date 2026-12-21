@@ -930,8 +930,9 @@ height mismatch`). Before every CometBFT start on goleveldb stores, the launcher
   exactly that shape, so that stock resumes block sync from s + 1. It changes nothing otherwise,
   and a failure is logged without blocking the start. A crash before stock also saved the commit
   for s leaves nothing to resume from: the launchers refuse to start CometBFT on those stores and
-  say to keep the signer state, move `state.db` and `blockstore.db` aside, and start again, which
-  joins by state sync.
+  say to keep the signer state, move `state.db` and `blockstore.db` aside (on a validator also
+  `data/etna-store-instance`, so that the rebuilt stores get a fresh instance ID), and start
+  again, which joins by state sync.
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,

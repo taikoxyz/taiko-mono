@@ -311,8 +311,9 @@ def mark_state_sync_height(home, settings, label, options):
     if report.get("missing_commit") is True:
         raise ValueError(f"state sync stopped after CometBFT saved its state at {report.get('state_height')} in "
                          f"{db_dir} and before it saved the commit for it, so stock CometBFT cannot start there: "
-                         "keep the signer state, move state.db and blockstore.db aside, and start again to join "
-                         "by state sync")
+                         "keep the signer state, move state.db and blockstore.db aside, and on a validator also "
+                         f"{Path(home) / 'data/etna-store-instance'} so that the rebuilt stores get a fresh instance "
+                         "ID, and start again to join by state sync")
     if report.get("marked") is True:
         print(f"{label}_state_sync_height_marked: {report.get('state_height')}", flush=True)
 

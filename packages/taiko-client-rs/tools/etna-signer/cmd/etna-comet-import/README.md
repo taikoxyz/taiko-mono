@@ -133,4 +133,5 @@ start on goleveldb stores whose `db_dir` has `state.db`, from beside `ETNA_SIGNE
 `<launcher>_state_sync_height_marked`, and a failure as `<launcher>_state_sync_height_unchecked`,
 after which CometBFT starts as stock would. They refuse to start CometBFT on stores reported as
 `"missing_commit": true` and name the way out: keep the signer state, move `state.db` and
-`blockstore.db` aside, and start again, so the node joins by state sync on fresh chain stores.
+`blockstore.db` aside (on a validator also `data/etna-store-instance`, so that the rebuilt stores
+get a fresh instance ID), and start again, so the node joins by state sync on fresh chain stores.

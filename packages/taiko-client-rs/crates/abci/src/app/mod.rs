@@ -706,14 +706,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Publishes the committed state's gauges (no-op before `InitChain`).
     fn publish_state_metrics(&self) {
-        let Some(status) = self.status() else { return };
-        set_u64(AbciMetrics::head(), status.head);
-        set_u64(AbciMetrics::generation(), status.generation);
+        let Some(state) = self.state.as_ref() else { return };
+        set_u64(AbciMetrics::head(), state.last_height);
+        set_u64(AbciMetrics::generation(), state.generation);
         set_u64(
             AbciMetrics::unsettled_depth(),
-            status.head.saturating_sub(status.last_checkpoint_height),
+            state.last_height.saturating_sub(state.anchor.inbox.last_checkpoint_height),
         );
-        publish_signers(&status.signers);
+        publish_signers(&state.signers);
     }
 }
 
