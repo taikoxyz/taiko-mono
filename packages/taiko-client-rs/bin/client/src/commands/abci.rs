@@ -105,8 +105,7 @@ impl AbciSubCommand {
             common.l1_http_endpoint.clone(),
             http_timeout_for(opts.list_read_timeout()),
         ));
-        let store = Store::new(flags.data_dir.clone())
-            .with_val_archive(flags.checkpoint_archive_dir.clone());
+        let store = Store::new(flags.data_dir.clone());
         let mut app = App::new(l1, engine, params, store, opts)?;
         if let Some(switch_genesis) = switch_genesis {
             app = app.with_switch_genesis(switch_genesis);

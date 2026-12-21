@@ -1,9 +1,7 @@
-//! The CometBFT validator-state replica: genesis, advance, persistence, records, retention,
-//! recompute and the `/val_state/<height>` query.
+//! The CometBFT validator-state replica: genesis, advance, persistence, records, retention and
+//! recompute.
 
 use std::collections::BTreeMap;
-
-use tendermint::abci::Code;
 
 use super::{
     finalize::{
@@ -16,7 +14,6 @@ use super::{
     *,
 };
 use crate::{
-    app::CODE_REJECTED,
     key::ConsensusKey,
     store::{Record, SEGMENT_HEIGHTS, StoreError},
     test_utils::{GenesisSpec, test_key},
@@ -336,73 +333,6 @@ async fn replayed_commit_rewrites_identical_update_records() {
     }
 }
 
-/// `/val_state/<height>` serves every height from s − 1 (or the start) to the head, and
-/// refuses lower, higher and malformed heights even when the store could answer.
-#[tokio::test]
-async fn val_state_query_serves_any_retained_height() {
-    let fx = short_limit();
-    let source_dir = tempfile::tempdir().unwrap();
-    let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = replica(&fx, &source, dir.path()).await;
-
-    const HEAD: u64 = 9;
-    let mut states = BTreeMap::from([(0, app.state().unwrap().val_state.clone())]);
-    for (req, _) in decided.iter().take_while(|(req, _)| req.height.value() <= HEAD) {
-        finalize(&mut app, req.clone()).await.unwrap();
-        commit(&mut app).await.unwrap();
-        let state = app.state().unwrap().clone();
-        states.insert(state.last_height, state.val_state.clone());
-        if state.last_height == 1 {
-            assert_eq!(state.comet_history_floor(), 0);
-            let answer = query(&mut app, "/val_state/0").await;
-            assert_eq!(answer.code, Code::Ok, "{}", answer.log);
-            assert_eq!(answer.value.as_ref(), states[&0].encode());
-        }
-        let answer = query(&mut app, &format!("/val_state/{}", state.last_height)).await;
-        assert_eq!(answer.code, Code::Ok, "{}", answer.log);
-        assert_eq!(answer.value.as_ref(), state.val_state.encode(), "the head answers itself");
-    }
-    let state = app.state().unwrap().clone();
-    assert_eq!(state.last_height, HEAD);
-    let checkpoint = state.comet_history_floor();
-    assert!((2..HEAD).contains(&checkpoint), "checkpoint {checkpoint}");
-    let retained = checkpoint - 1..=HEAD;
-    for height in retained.clone() {
-        let answer = query(&mut app, &format!("/val_state/{height}")).await;
-        assert_eq!(answer.code, Code::Ok, "height {height}: {}", answer.log);
-        let decoded = ValState::decode(&answer.value).unwrap();
-        assert_eq!(decoded, states[&height], "height {height}");
-        assert_eq!(app.val_state_preimage(height), Ok(answer.value.to_vec()));
-    }
-
-    let below = checkpoint - 2;
-    assert_eq!(app.store.load_val_state(below).unwrap(), Record::Valid(states[&below].clone()));
-    let future = states[&HEAD].advance(&[]).unwrap();
-    app.store.save_val_state(&future).unwrap();
-    for height in [below, 0, HEAD + 1] {
-        assert!(app.val_state_preimage(height).is_err(), "height {height}");
-    }
-    let rejected = [
-        format!("/val_state/{below}"),      // below s − 1, still recomputable
-        "/val_state/0".to_string(),         // the start, below s − 1
-        format!("/val_state/{}", HEAD + 1), // above the head, a valid snapshot planted
-        "/val_state/".to_string(),
-        "/val_state/x".to_string(),
-        format!("/val_state/+{HEAD}"),
-        format!("/val_state/0{HEAD}"),
-        format!("/val_state/-{HEAD}"),
-        format!("/val_state/{HEAD}/"),
-        "/val_state/18446744073709551616".to_string(),
-    ];
-    for path in &rejected {
-        let answer = query(&mut app, path).await;
-        assert_eq!(answer.code, Code::from(CODE_REJECTED), "{path}");
-        assert!(answer.value.is_empty(), "{path}");
-        assert!(!answer.log.is_empty(), "{path}");
-    }
-}
-
 /// After an import the snapshot at s is the installed preimage and the recompute base.
 #[test]
 fn an_installed_import_record_is_the_recompute_base() {
@@ -483,54 +413,4 @@ fn recompute_needs_a_record_at_every_height() {
     store.save_val_updates(12, &[]).unwrap();
     let expected = (11..=14).try_fold(start, |state, _| state.advance(&[])).unwrap();
     assert_eq!(store.load_val_state(14).unwrap(), Record::Valid(expected));
-}
-
-/// A height between snapshots recomputes from the base; a missing input refuses, records nothing.
-#[tokio::test]
-async fn val_state_query_recomputes_between_snapshots_and_waits_without_their_inputs() {
-    let fx = short_limit();
-    let source_dir = tempfile::tempdir().unwrap();
-    let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = replica(&fx, &source, dir.path()).await;
-    let (lost, head) = (11, 12);
-    for (req, _) in decided.iter().take_while(|(req, _)| req.height.value() <= head) {
-        finalize(&mut app, req.clone()).await.unwrap();
-        commit(&mut app).await.unwrap();
-    }
-    let state = app.state().unwrap();
-    assert_eq!(state.last_height, head);
-    assert!(state.comet_history_floor() - 1 < lost, "the height is retained");
-    assert_eq!(app.store.val_states().heights().unwrap(), [0], "the start is the only snapshot");
-    let Record::Valid(at_lost) = app.store.load_val_state(lost).unwrap() else {
-        panic!("the height recomputes")
-    };
-
-    let path = format!("/val_state/{lost}");
-    let answers = async |app: &mut App<MockL1, MockEngine>| {
-        let answer = query(app, &path).await;
-        assert_eq!(answer.code, Code::Ok, "{}", answer.log);
-        assert_eq!(answer.value.as_ref(), at_lost.encode());
-    };
-    answers(&mut app).await;
-    let refused = async |app: &mut App<MockL1, MockEngine>, cause: &str| {
-        let error = app.val_state_preimage(lost).expect_err("an input is missing");
-        assert!(error.contains(cause), "{error}");
-        let answer = query(app, &path).await;
-        assert_eq!(answer.code, Code::from(CODE_REJECTED));
-        assert!(answer.value.is_empty() && !answer.log.is_empty());
-    };
-
-    let updates = app.store.val_updates().remove(lost).expect("recorded");
-    refused(&mut app, &format!("record of height {lost} is missing")).await;
-    assert_eq!(app.store.load_val_updates(lost).unwrap(), Record::Missing, "nothing is recorded");
-    app.store.val_updates().append(lost, &updates).unwrap();
-    answers(&mut app).await;
-
-    app.store.val_states().corrupt(0);
-    refused(&mut app, "snapshot of height 0 is corrupt").await;
-    app.store
-        .save_val_state(&ValState::genesis(0, &fx.fallback_keys.validator_set()).unwrap())
-        .unwrap();
-    answers(&mut app).await;
 }

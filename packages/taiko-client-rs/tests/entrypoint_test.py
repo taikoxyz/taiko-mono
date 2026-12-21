@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 
-from selected_dependencies import LONG_FENCE, NATIVE_EL, RECOVERY_IMAGE
+from selected_dependencies import RECOVERY_IMAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "bin/client/tests"
@@ -45,8 +45,7 @@ class Entrypoint(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}",
                         CALLS=str(self.log), TAIKO_CLIENT_RS_TEST_RUN="fixture-run",
                         SELECTION=json.dumps({"rust-build-meta": build_meta(CLIENT_BIN), "rust-suites": {}}))
-        for key in ("ETNA_RECOVERY_IMAGE", "ETNA_EL_BIN", "ETNA_EL_IMPORT_BIN", "NEXTEST_PROFILE",
-                    "ALETHIA_RETH_IMAGE", "ANVIL_IMAGE", "LANDER_ANVIL_IMAGE", "COMETBFT_IMAGE",
+        for key in ("ETNA_RECOVERY_IMAGE", "NEXTEST_PROFILE", "ALETHIA_RETH_IMAGE", "ANVIL_IMAGE", "LANDER_ANVIL_IMAGE", "COMETBFT_IMAGE",
                     "PULL_POLICY", "TAIKO_CLIENT_RS_TEST_LANE"):
             self.env.pop(key, None)
         self.executable("bin/cargo", '''#!/usr/bin/env python3
@@ -81,7 +80,7 @@ if sys.argv[1:3] == ['image', 'inspect'] and sys.argv[3].startswith('alethia-ret
 if sys.argv[1] == 'ps': print('owned-container')
 if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
 ''')
-        for name in ("etna_signer", "stock_comet", "etna_el_import", "etna_el_runtime", "recovery_runtime"):
+        for name in ("etna_signer", "stock_comet", "recovery_runtime"):
             self.executable(f"script/build_{name}.sh", f'''#!/bin/bash
 python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); open(os.environ["CALLS"], "a").write(json.dumps(["build"] + sys.argv[1:] + ([{{"target": target, "image": os.environ.get("ETNA_RECOVERY_IMAGE")}}] if target else [])) + "\\n")' {name} "$@"
 ''')
@@ -187,16 +186,6 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.assertEqual(self.builds(), [])
         self.assertIn(["docker", "pull", "--quiet", "reviewed:external"], self.calls())
 
-    def test_native_checkpoint_prepares_el_and_comet_without_recovery_image(self):
-        self.select("governance_recovery", "support::checkpoint_import::checkpoint_import_older_validator_signs_proposes_and_lands")
-        result = self.run_entrypoint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "etna_el_import", "etna_el_runtime"})
-        self.assertEqual(self.pulls(), {LANDER_ANVIL})
-        calls = self.calls()
-        self.assertLess(calls.index(["docker", "image", "inspect", DEFAULT_EL_IMAGE]), calls.index(["build", "etna_el_runtime"]))
-        self.assertNotIn(["docker", "pull", "--quiet", DEFAULT_EL_IMAGE], calls)
-
     def test_recovery_image_consumer_and_override(self):
         name = "governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registered_key"
         for override in (False, True):
@@ -223,6 +212,7 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.env["SELECTION"] = json.dumps(data)
         self.assertEqual(self.run_entrypoint().returncode, 0)
         self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet"})
+        self.assertEqual(self.pulls(), {LANDER_ANVIL})
 
     def test_empty_selection_preserves_nextest_exit_without_docker(self):
         self.env["SELECTION"] = json.dumps({"rust-suites": {}})
@@ -240,7 +230,7 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
     def test_run_only_option_falls_back_without_losing_argv(self):
         result = self.run_entrypoint("--retries", "1", "restart")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "etna_el_import", "etna_el_runtime", "recovery_runtime"})
+        self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "recovery_runtime"})
         self.assertEqual(self.pulls(), {ANVIL, LANDER_ANVIL, COMET})
         self.assert_lists_once_without_caller_arguments("--retries", "1", "restart")
 
@@ -248,7 +238,7 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.select("single_validator", "single_validator_produces_blocks_by_the_header_rules")
         result = self.run_entrypoint("--message-format=human")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "etna_el_import", "etna_el_runtime", "recovery_runtime"})
+        self.assertEqual(set(self.builds()), {"etna_signer", "stock_comet", "recovery_runtime"})
         self.assert_lists_once_without_caller_arguments("--message-format=human")
 
     def tier_filter(self, *args):
@@ -290,14 +280,6 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         result = self.run_entrypoint()
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(self.calls(), [])
-
-    def test_native_fence_only_prepares_el(self):
-        self.select("governance_recovery", "support::checkpoint_import::long_fence::native_long_fence_restarts_and_executes_with_body_pruned_parents")
-        result = self.run_entrypoint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.builds()), {"etna_el_import", "etna_el_runtime"})
-        self.assertEqual(self.pulls(), set())
-        self.assertNotIn(["docker", "image", "inspect", DEFAULT_EL_IMAGE], self.calls())
 
     def test_sigterm_during_discovery_does_not_prepare_or_touch_docker(self):
         ready = self.root / "listing"
@@ -355,12 +337,9 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.assertIn(["docker", "network", "rm", "owned-network"], self.calls())
 
 
-# Callers passing `with_import = true` reach checkpoint_import::recovered; NATIVE_EL lists them.
-CONDITIONAL_EL_HELPERS = {"checkpoint_roundtrip"}
 # Lander's `ContractConsensus::start` uses docker Comet; only native starts need the binary.
 NATIVE_MARKERS = {
     "recovery": re.compile(r"\bLinuxRuntime::start\b"),
-    "el": re.compile(r'"ETNA_EL_BIN"|"ETNA_EL_IMPORT_BIN"'),
     "comet_or_signer": re.compile(r'"ETNA_COMET_BIN"|\bContractConsensus::start_(?:native|registered)\b'),
 }
 FN = re.compile(r"^(?:pub(?:\(\w+\))? )?(?:async )?fn (\w+)", re.M)
@@ -466,7 +445,7 @@ def scan_native_consumers(sources):
     callees = []
     for item in items:
         calls = CALL.findall(item.code)
-        called = {("fn", name) for _, name in calls if name not in CONDITIONAL_EL_HELPERS}
+        called = {("fn", name) for _, name in calls}
         called |= {("impl", owner) for owner, _ in calls if owner}
         callees.append([other for other, callee in enumerate(items) if (callee.kind, callee.name) in called])
     changed = True
@@ -488,41 +467,39 @@ class SelectionDrift(unittest.TestCase):
         return f'#[tokio::test(flavor = "multi_thread")]\n#[ignore = "docker"]\nasync fn {name}() -> Result<()> {{\n    {body}\n}}\n'
 
     def test_scanner_flags_renamed_and_unlisted_consumers(self):
-        helper = 'fn h() -> Option<std::ffi::OsString> {\n    std::env::var_os("ETNA_EL_BIN")\n}\n'
+        helper = 'fn h() -> Option<std::ffi::OsString> {\n    std::env::var_os("ETNA_COMET_BIN")\n}\n'
         scanned = scan_native_consumers({"governance_recovery.rs": self.docker_test("a", "h();"), "support/x.rs": helper})
-        self.assertEqual(scanned["el"], {"a"})
+        self.assertEqual(scanned["comet_or_signer"], {"a"})
         self.assertEqual(scanned["recovery"], set())
         scanned = scan_native_consumers({"governance_recovery.rs": self.docker_test("b", "LinuxRuntime::start(&f, &c, &commands)?;")})
         self.assertEqual(scanned["recovery"], {"b"})
-        self.assertEqual(scanned["el"], set())
+        self.assertEqual(scanned["comet_or_signer"], set())
 
     def test_scanner_module_paths_edges_and_unscannable_markers(self):
         commands = ('pub struct Commands;\nimpl Commands {\n    pub fn new() -> Self {\n'
                     '        let _ = std::env::var_os("ETNA_COMET_BIN");\n        Self\n    }\n}\n')
         scanned = scan_native_consumers({
-            "governance_recovery.rs": self.docker_test("method_only", "x.h();") + self.docker_test("conditional", "checkpoint_roundtrip(true);")
+            "governance_recovery.rs": self.docker_test("method_only", "x.h();")
             + self.docker_test("docker_comet", "ContractConsensus::start(url).await?;")
-            + self.docker_test("native_comet", "ContractConsensus::start_native(url).await?;")
-            + "async fn checkpoint_roundtrip(with_import: bool) {\n    support::checkpoint_import::recovered();\n}\n",
-            "support/checkpoint_import.rs": 'pub fn recovered() {\n    let _ = "ETNA_EL_IMPORT_BIN";\n}\n'
-            + self.docker_test("direct", "recovered();"),
-            "support/checkpoint_import/nested.rs": self.docker_test("nested", "super::recovered();"),
+            + self.docker_test("native_comet", "ContractConsensus::start_native(url).await?;"),
+            "support/runtime.rs": 'pub fn started() {\n    LinuxRuntime::start(&f, &c, &commands)?;\n}\n'
+            + self.docker_test("direct", "started();"),
+            "support/runtime/nested.rs": self.docker_test("nested", "super::started();"),
             "support/recovery/mod.rs": commands + self.docker_test("uses_commands", "support::recovery::Commands::new();"),
-            "support/x.rs": 'fn h() {\n    let _ = "ETNA_EL_BIN";\n}\n',
+            "support/x.rs": 'fn h() {\n    LinuxRuntime::start(&f, &c, &commands)?;\n}\n',
         })
-        self.assertEqual(scanned["el"], {"support::checkpoint_import::direct", "support::checkpoint_import::nested::nested"})
+        self.assertEqual(scanned["recovery"], {"support::runtime::direct", "support::runtime::nested::nested"})
         self.assertEqual(scanned["comet_or_signer"], {"native_comet", "support::recovery::uses_commands"})
-        self.assertEqual(scanned["recovery"], set())
         with self.assertRaisesRegex(AssertionError, r"support/x\.rs:2: .*move it into a free fn or extend the guard"):
-            scan_native_consumers({"support/x.rs": '/// "ETNA_EL_BIN" in a comment is ignored.\nconst BIN: &str = "ETNA_EL_BIN";\n'})
+            scan_native_consumers({"support/x.rs": '/// "ETNA_COMET_BIN" in a comment is ignored.\nconst BIN: &str = "ETNA_COMET_BIN";\n'})
 
     def test_markers_outside_declared_governance_recovery_modules_are_stray(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             files = {
-                "bin/client/tests/governance_recovery.rs": "mod support {\n    pub mod checkpoint_import;\n    pub mod recovery;\n}\n",
-                "bin/client/tests/support/checkpoint_import.rs": 'fn el() {\n    let _ = "ETNA_EL_BIN";\n}\n',
-                "bin/client/tests/support/checkpoint_import/long_fence.rs": 'fn el() {\n    let _ = "ETNA_EL_IMPORT_BIN";\n}\n',
+                "bin/client/tests/governance_recovery.rs": "mod support {\n    pub mod runtime;\n    pub mod recovery;\n}\n",
+                "bin/client/tests/support/runtime.rs": 'fn start() {\n    LinuxRuntime::start(&f, &c, &commands)?;\n}\n',
+                "bin/client/tests/support/runtime/nested.rs": 'fn start() {\n    LinuxRuntime::start(&f, &c, &commands)?;\n}\n',
                 "bin/client/tests/support/recovery/mod.rs": 'fn comet() {\n    let _ = "ETNA_COMET_BIN";\n}\n',
                 "bin/client/tests/lander_cli.rs": "mod support {\n    pub mod lander;\n}\n",
                 "bin/client/tests/support/lander.rs": 'pub fn start() {\n    let _ = "ETNA_COMET_BIN";\n}\n',
@@ -532,18 +509,15 @@ class SelectionDrift(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
             native = native_sources(root)
-            self.assertEqual(set(native), {"governance_recovery.rs", "support/checkpoint_import.rs",
-                                           "support/checkpoint_import/long_fence.rs", "support/recovery/mod.rs"})
+            self.assertEqual(set(native), {"governance_recovery.rs", "support/runtime.rs",
+                                           "support/runtime/nested.rs", "support/recovery/mod.rs"})
             self.assertEqual(stray_native_markers(root, native), ["bin/client/tests/support/lander.rs:2: comet_or_signer"])
 
     def test_listed_native_consumers_exist_and_cover_every_marker(self):
         sources = native_sources(ROOT)
-        listed = RECOVERY_IMAGE | NATIVE_EL | {LONG_FENCE}
-        self.assertEqual(listed - docker_tests(sources), set(), "listed consumers must be docker tests at that module path")
+        self.assertEqual(RECOVERY_IMAGE - docker_tests(sources), set(), "listed consumers must be docker tests at that module path")
         scanned = scan_native_consumers(sources)
         self.assertEqual(scanned["recovery"], RECOVERY_IMAGE)
-        self.assertEqual(scanned["el"] - (NATIVE_EL | {LONG_FENCE}), set(), "unlisted EL consumers")
-        self.assertNotIn(LONG_FENCE, scanned["comet_or_signer"])
         self.assertEqual(stray_native_markers(ROOT, sources), [], "native markers outside the governance_recovery binary")
 
     def test_entrypoint_filter_names_exist(self):
@@ -558,7 +532,7 @@ class SelectionDrift(unittest.TestCase):
         spec.loader.exec_module(mapping)
         suites = set(re.findall(r"binary_id\(([^)]+)\)", (ROOT / "tests/entrypoint.sh").read_text()))
         self.assertEqual(suites, {"::".join(mapping.NATIVE_SUITE)},
-                         "the native lane must select exactly the suite mapped to comet, el and recovery")
+                         "the native lane must select exactly the suite mapped to comet and recovery")
 
 
 if __name__ == "__main__":

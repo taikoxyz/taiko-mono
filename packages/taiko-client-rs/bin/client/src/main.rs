@@ -6,7 +6,7 @@ pub mod cli;
 pub mod commands;
 pub mod error;
 pub mod flags;
-/// Offline landed checkpoint import.
+/// The EL bootstrap at a landed checkpoint before state sync.
 pub mod import;
 pub mod metrics;
 pub mod recovery;
@@ -27,9 +27,7 @@ fn main() {
         std::process::exit(
             if matches!(
                 err,
-                error::CliError::CheckpointImport(lander::checkpoint_import::ImportError::Safety(
-                    _
-                ))
+                error::CliError::CheckpointImport(lander::el_bootstrap::ImportError::Safety(_))
             ) {
                 2
             } else {

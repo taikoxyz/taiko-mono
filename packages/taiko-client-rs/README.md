@@ -73,7 +73,7 @@ asks the app's private control socket before every signature (see
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
 | `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
 | `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                                     |
-| `docs/`                | Etna handoff, checkpoint import, recovery and conformance                                                                         |
+| `docs/`                | Etna handoff, first-block repair, recovery and conformance                                                                        |
 | `tools/`               | `etna-signer` (the guarded signer, supervisor helpers and `etna-comet-import`, in Go) and `etna-el-import` (the EL import helper) |
 | `script/`              | Maintenance scripts (artifact generation, signer builds)                                                                          |
 | `tests/`               | The integration test entrypoint and the test JWT secret                                                                           |
@@ -107,10 +107,9 @@ leave only a cut or zero-filled last record, which the next append truncates. Th
 filesystem that writes an append's data before it updates the file size, the ordered-data guarantee
 of ext4's default `data=ordered` mode; verify that the filesystem under the app store gives it.
 Without it, as with ext4's `data=writeback`, a crash can leave a last header that reads as damage. A
-damaged segment stops the node. Repair it by importing a checkpoint into a fresh app directory
-([checkpoint import](docs/checkpoint-import.md)); do not delete, truncate or edit these files by
-hand: without them trust stays closed and the node cannot serve the state at a height to
-`abci-import export`, whose package at s carries the state after s − 1. `abci-state.json` also holds
+damaged segment stops the node. Repair it by bootstrapping a fresh node at a landed checkpoint
+([`abci-import`](#abci-import)); do not delete, truncate or edit these files by hand: without them
+trust stays closed. `abci-state.json` also holds
 the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
 set that signed the head (`parent_signers`) and where the sets of the next two heights come from
 (`signers`). `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
@@ -125,21 +124,17 @@ Recovery authenticates the chain backward from the committed EL hash and replays
 bounded memory; it never makes an uncommitted proposal canonical. Keep `execution-block-*.log`
 alongside the app data. Bodies are retained from the segment of the checkpoint the committed
 anchor proves: an EL that lost blocks below it needs them from peers or a snapshot, since the
-local bodies are gone. A fresh recovery or checkpoint import establishes a new boundary in a
-fresh app directory; keep older directories under the existing recovery retention policy.
-Missing or corrupt auxiliary bodies keep the request pending; missing state at the generation
-start or import floor must be restored separately.
+local bodies are gone. A fresh recovery or state sync establishes a new boundary in a fresh app
+directory; keep older directories under the existing recovery retention policy. Missing or corrupt
+auxiliary bodies keep the request pending; missing state at the generation start or at a
+state-synced checkpoint must be restored separately.
 
 The `app_hash` is spec CONS-3.1-8 and ENC-A-29b; a block whose app_hash commits another validator
 state stops this node's consensus without a process exit (spec SYNC-9-5c). CometBFT's refusal names
 the header's AppHash beside the app's (`wrong Block.Header.AppHash. Expected <app's>, got
 <header's>`, or `... does not match AppHash after replay` in the handshake); the app's `block
 committed` log line for the height below that header, and the handshake `Info`'s for the head, give
-its app hash, local EL hash and validator-state hash. The ABCI query `/val_state/<height>`, with a
-decimal height, returns the raw state encoding at any height from one below the checkpoint the
-committed anchor proves (never below the generation's start height) through the head. Do not
-substitute CometBFT's `/validators` RPC: away from the heights where CometBFT stores a set in full,
-it rebuilds the proposer priorities in one bulk step, which can differ from the live state.
+its app hash, local EL hash and validator-state hash.
 
 The client implements ruleset 0 and authenticates the rules schedule in Inbox slot 260 at
 each block's carried or inherited anchor. It selects rules by the block timestamp, refuses
@@ -167,7 +162,7 @@ on replay. The signer's side is in
    ([same-height replay](tools/etna-signer/README.md#same-height-replay)). If it cannot, H stays
    fenced and the validator signs again above H once its node has committed H.
 
-The ABCI app, the standalone lander and [checkpoint import](docs/checkpoint-import.md) support
+The ABCI app, the standalone lander and [`abci-import`](#abci-import) support
 Etna start S = 0 and an authenticated nonzero start after
 [the Unzen driver handoff](docs/unzen-etna-handoff.md); its
 [First landing](docs/unzen-etna-handoff.md#first-landing) section covers the lander's switch checks.
@@ -266,7 +261,7 @@ the new generation.
 next two heights come from, as `next` and `after`: the source (`candidate` or `fallback`), the
 reason the fallback keys sign (`generation_start` for a generation's first two blocks,
 `min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `imported`
-for an s + 1 set whose cause a checkpoint import cannot know), the candidate's stored total stake
+for an s + 1 set whose cause a state-synced node cannot know), the candidate's stored total stake
 (none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the
 `minTotalStake` the deciding anchor proves, the candidate's snapshot height or the fallback list's
 hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0 candidate, 1
@@ -330,9 +325,7 @@ and whenever, before the run included; a later landing keeps it on that chain, w
 a rollback left off it does not count. It waits while the decided tip is below HEIGHT and ignores
 `--min-blocks` and `--max-batch-wait`. It exits nonzero when the checkpoint is at or above HEIGHT
 with no landing ending there on that chain, when HEIGHT − p exceeds the batch cap, when the blocks
-do not fit one batch, or on a signal. It has no environment variable. A checkpoint import
-producer uses it to land the height after its stock snapshot
-([procedure](docs/checkpoint-import.md#stock-snapshot-for-the-producer-check)).
+do not fit one batch, or on a signal. It has no environment variable.
 
 On every network the lander reads `eth_getProof` of the `EtnaStaking` proxy from `--l2.http`,
 pinned to the exact L2 block hash, at p and at every height in (p, h). Those heights lie up to
@@ -420,25 +413,36 @@ finality waits.
 Use one active lander per signing account. Keep unpruned
 Comet blocks, commits and validator sets: the lander reads the archived `/validators` of p and
 p + 1, and the blocks from the one carrying p's anchor witness up to p, at most as many blocks
-below p as `maxAnchorAge` has seconds (the app never asks CometBFT to prune, and an imported
-node's window covers them). Keep EL ancestry/execution state, the `EtnaStaking` proofs above, and
+below p as `maxAnchorAge` has seconds (the app never asks CometBFT to prune). Keep EL ancestry/execution state, the `EtnaStaking` proofs above, and
 L1 headers, proofs and the fallback key lists the anchors prove (`getFallbackKeys()` at the
 anchor's hash or the list's `FallbackKeysUpdated` log; see L1 node requirements). Governance recovery and old-generation nonce reconciliation are covered in the
 [recovery runbook](docs/governance-recovery.md#5-start-the-new-services).
 
 ### `abci-import`
 
-`export` collects a landed Etna checkpoint package from an archive node. `import` authenticates it
-against own finalized L1 and installs fresh app, stock Comet and execution stores, published
-together as `ROOT/ready/{app,comet,el}`, which plain `abci`, the EL and stock Comet then run. An
-import grants no signing readiness: a validator resumes with its registered or fallback key and
-the same chain_id's HRS after matching its own finalized target. `export` and `import` bound each
-own-L1 read at 30 s. Import pins the EL install and its receipt to the original block-zero hash
-that `etna-el-import chain-identity` derives from `--el-chain`, independently of the Inbox's Etna
-start hash H\* at S. The [checkpoint import runbook](docs/checkpoint-import.md) covers the package
-and what `export` reads, the stopped EL source, the validator-state preimage archive, signer state
-and startup. The [client rule inventory](docs/etna-conformance.md) and
-[local resource limits](docs/checkpoint-import-resources.md) describe the reproducible checks.
+`abci-import` prepares a fresh node for stock CometBFT state sync at a landed checkpoint s
+(`--height`), which must lie above the generation's start height. It authenticates s's landing
+on own finalized L1 (`--l1.http`, every read bounded at 30 s) against the generation's original
+`--comet-genesis`. It reads the EL headers from s down to the header floor from the untrusted
+`--l2.http` (`debug_getRawHeader`) and checks them by parent-hash links from the landed EL hash
+of s. It then installs the EL at s from the stopped `--el-source` with `--el-helper`
+(`etna-el-import install`) in a private stage under `--root` and publishes it as `ROOT/ready/el`
+with the helper's receipt beside it. The install and its receipt are pinned to the original
+block-zero hash that `etna-el-import chain-identity` derives from `--el-chain`, independently of
+the Inbox's Etna start hash H\* at S. On success it prints one JSON line:
+
+```json
+{ "height": 900, "el_hash": "0x…", "trust_height": 917, "trust_hash": "8F3A…" }
+```
+
+`trust_height` and `trust_hash` are the latest landing's checkpoint L and its slot-257 Comet
+block hash, for Comet's `[statesync]` `trust_height` and `trust_hash`. L must be at least s + 17
+(the evidence age plus one): until such a landing exists the command fails as unavailable and
+exits 1, so rerun it later. A rerun after an interruption discards the stage; a rerun on a
+published root checks its receipt and prints a fresh trust root. An authenticated contradiction
+exits 2. The bootstrap grants no signing readiness: a validator resumes with its registered or
+fallback key and the same chain_id's HRS after matching its own finalized target. The
+[client rule inventory](docs/etna-conformance.md) describes the reproducible checks.
 
 ### `abci-recover`
 
@@ -465,12 +469,12 @@ record's `fallbackKeysHash`. Genesis verification also checks the configuration 
 from the Inbox implementation's immutable. It must be at least 1152 seconds. An Inbox upgrade that
 changes it takes effect at the next recovery.
 
-| Flag             | Description                                                                    |
-| ---------------- | ------------------------------------------------------------------------------ |
+| Flag             | Description                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------- |
 | `--l1.http`      | L1 node serving the initialization block's state, or the generation key list's log |
-| `--l2.chain-id`  | L2 chain id selecting the built-in chain parameters (no L2 node is contacted)  |
-| `--chain-config` | Optional TOML overriding the built-in chain parameters (devnet only)           |
-| `--out`          | Path of the `genesis.json` to write (default: standard output)                 |
+| `--l2.chain-id`  | L2 chain id selecting the built-in chain parameters (no L2 node is contacted)      |
+| `--chain-config` | Optional TOML overriding the built-in chain parameters (devnet only)               |
+| `--out`          | Path of the `genesis.json` to write (default: standard output)                     |
 
 ### Launch acceptance
 
@@ -797,8 +801,8 @@ committing those values to the Inbox.
 - **Every node's** L1 node must serve `eth_getProof` (EIP-1186) of the Inbox at its own
   `finalized` block: the checkpoint trust check proves the latest checkpoint and its landing
   record there, and a validator's proposal proves the Inbox when its anchor moves.
-- **Fallback key lists.** Every node, the lander, `abci-genesis`, `abci-recover prepare` and
-  checkpoint import obtain each fallback key list that an anchor or a generation record proves by
+- **Fallback key lists.** Every node, the lander, `abci-genesis` and `abci-recover prepare`
+  obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
   hash, which needs that block's state, and failing that the Inbox's `FallbackKeysUpdated` log
   indexed by that hash, scanned backward from the anchor block in `eth_getLogs` queries of at
@@ -858,9 +862,9 @@ well.
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,
   starting at the last state alethia-reth holds, and compares alethia-reth's canonical hash at
-  the committed head with its own (and, for an imported store, the block and state at
+  the committed head with its own (and, for a state-synced store, the block and state at
   `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
-  or import floor, is unavailable, the app points alethia-reth at the head so that it can sync
+  or that floor, is unavailable, the app points alethia-reth at the head so that it can sync
   the blocks from its peers, names the height that lacks material in its log and as the trust
   reason on the private control socket, and retries without opening the socket. A
   contradiction (alethia-reth serving or accepting another block at a committed height) is a
@@ -984,8 +988,8 @@ belong to the contract harness.
   scenario lowers it. The staking scenarios do: they register bonds on the L2 `EtnaStaking`
   predeploy from the harness genesis's premint and cover the candidate taking over, the
   missed-signature penalties and the seat release with the owner's top-up that takes the seat
-  again, exits, the maximum `minTotalStake`, both DAO recovery sequences, and landing and
-  checkpoint import across a switch.
+  again, exits, the maximum `minTotalStake`, both DAO recovery sequences, and landing across a
+  switch.
   Each scenario boots its own devnet through the docker CLI (anvil as L1, alethia-reth,
   CometBFT), with phases that need the same history sharing one, so they run one at a time.
   CI runs two serial lanes: `native` (the `governance_recovery` binary: stock Comet, native EL
@@ -1023,8 +1027,7 @@ belong to the contract harness.
   Comet, signer and, in a release image, client ELF architecture before child startup.
 - `just verify` is the complete merge gate: the Go signer tests, the supervisor and test-script
   regressions, formatting, strict clippy, fast tests, the EL import helper's checks, committed
-  artifact reproduction, the checkpoint-import resource profiles and all Docker scenarios
-  (`just test-full`). Smoke is an iteration aid and never replaces this gate.
+  artifact reproduction and all Docker scenarios (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
 Regenerate lander ABI/deployment fixtures from `packages/protocol` when their inputs change, with
 `script/gen_lander_artifacts.sh`. The script installs pnpm dependencies before Foundry, builds the

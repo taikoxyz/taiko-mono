@@ -169,8 +169,6 @@ pub struct Fixture {
     pub reference_bound: u64,
     /// Validator state after each height, replayed independently of the lander ([`decide_at`]).
     pub val_states: BTreeMap<u64, ValState>,
-    /// Overrides of the replica's answers; `None` is a rejected query.
-    pub val_state_answers: BTreeMap<u64, Option<Vec<u8>>>,
     /// Fallback key lists the L1 serves, by hash.
     pub fallback_lists: BTreeMap<B256, abci::fallback::FallbackKeys>,
     pub fallback_reads: AtomicUsize,
@@ -634,19 +632,6 @@ impl Fixture {
         )
     }
 
-    /// As [`Fixture::new`], with `count` generation keys.
-    pub fn with_generation_keys(checkpoint: u64, tip: u64, count: u8) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            PlantedTiming::default(),
-            SigningPlan { generation_keys: count, ..SigningPlan::default() },
-        )
-    }
-
     pub fn with_staking_script(checkpoint: u64, tip: u64, script: StakingScript) -> Self {
         Self::with_plan(
             checkpoint,
@@ -991,7 +976,6 @@ impl Fixture {
             starting_proof_mutation: None,
             reference_bound: crate::l1::MAX_REFERENCE_HEADERS,
             val_states,
-            val_state_answers: BTreeMap::new(),
             fallback_reads: AtomicUsize::new(0),
             states,
             l2_states,
@@ -1020,15 +1004,6 @@ impl CometSource for Fixture {
             .get(&height)
             .cloned()
             .ok_or_else(|| LanderError::Unavailable(format!("height {height} pruned")))
-    }
-    async fn val_state(&self, height: u64) -> Result<Vec<u8>> {
-        let answer = match self.val_state_answers.get(&height) {
-            Some(answer) => answer.clone(),
-            None => self.val_states.get(&height).map(ValState::encode),
-        };
-        answer.ok_or_else(|| {
-            LanderError::Temporary(format!("the app rejects the validator state query at {height}"))
-        })
     }
     /// The set that signs `height`, in CometBFT order, unless overridden.
     async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
@@ -1550,13 +1525,8 @@ fn authenticates_301_unit_power_members_through_comet_certificate() {
 #[path = "recovery.rs"]
 pub(crate) mod recovery;
 
-/// An import package at `height` built from the fixture's genesis witnesses and landed state.
-pub(crate) async fn import_package(
-    fx: &Fixture,
-    height: u64,
-) -> crate::checkpoint_import::ImportPackage {
-    use crate::checkpoint_import::ImportPackage;
-    use abci::GenesisDoc;
+/// The generation-zero stock genesis built from the fixture's genesis witness.
+pub(crate) fn genesis_doc(fx: &Fixture) -> abci::GenesisDoc {
     let witness = abci::GenesisWitness {
         l1_header: fx.l1_headers[&fx.snapshot.genesis.l1_0].clone(),
         inbox: fx.import_witness(
@@ -1566,7 +1536,7 @@ pub(crate) async fn import_package(
         ),
     };
     let validators = fx.generation_keys.validator_set();
-    let genesis = GenesisDoc {
+    abci::GenesisDoc {
         genesis_time: tendermint::Time::from_unix_timestamp(
             witness.l1_header.timestamp() as i64,
             0,
@@ -1583,40 +1553,5 @@ pub(crate) async fn import_package(
         app_hash: abci::genesis::genesis_app_hash(0, fx.snapshot.genesis.genesis_hash, &validators)
             .unwrap(),
         app_state: abci::genesis::AppStateJson::from(&witness),
-    };
-    ImportPackage {
-        schema: crate::checkpoint_import::IMPORT_SCHEMA,
-        genesis,
-        checkpoint_height: height,
-        start_header: Some(fx.headers[&0].clone()),
-        recovery_bootstrap: None,
-        boundary_header: None,
-        // The preimage for s - 1 that header(s)'s app_hash commits.
-        validator_state: if height == 0 {
-            Bytes::new()
-        } else {
-            fx.val_states[&(height - 1)].encode().into()
-        },
-        execution_headers: vec![],
-        staking_witness: (height > 0).then(|| fx.package_staking_witness(height)).flatten(),
-        fallback_keys: (height > 0).then(|| fx.package_fallback_keys(height)).flatten(),
     }
 }
-
-impl Fixture {
-    /// The staking proof of the snapshot words after `height`, if built.
-    pub fn package_staking_witness(&self, height: u64) -> Option<AccountWitness> {
-        let slots = crate::l1::staking_slots(&[]);
-        self.l2_states.get(&height).map(|state| state.witness(self.params.staking, &slots))
-    }
-
-    /// The fallback key list `height`'s anchor proves, if built.
-    pub fn package_fallback_keys(&self, height: u64) -> Option<FallbackKeys> {
-        let anchor = self.anchors.get(&height)?;
-        self.fallback_lists.get(&anchor.inbox.fallback_keys_hash).cloned()
-    }
-}
-
-#[cfg(test)]
-#[path = "import_resources.rs"]
-mod import_resources;

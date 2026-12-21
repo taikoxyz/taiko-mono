@@ -111,13 +111,6 @@ impl Process {
         ensure!(status.success(), "CLI failed: {}", self.output());
         Ok(self.output())
     }
-    pub async fn kill(&mut self) -> Result<()> {
-        ensure!(self.remote.is_none(), "remote processes are stopped, never killed");
-        self.child.start_kill()?;
-        let status = tokio::time::timeout(Duration::from_secs(20), self.child.wait()).await??;
-        ensure!(!status.success(), "SIGKILL must be an abrupt exit");
-        Ok(())
-    }
 }
 impl Drop for Process {
     fn drop(&mut self) {

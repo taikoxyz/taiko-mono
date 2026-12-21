@@ -804,9 +804,16 @@ async fn bad_queries_answer_code_one() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    for path in
-        ["/committee/0", "/committee/1", "/committee/x", "/committee", "/signers/0", "/nope", ""]
-    {
+    for path in [
+        "/committee/0",
+        "/committee/1",
+        "/committee/x",
+        "/committee",
+        "/signers/0",
+        "/val_state/0",
+        "/nope",
+        "",
+    ] {
         let resp = query(&mut app, path).await;
         assert_eq!(resp.code, Code::from(1), "{path:?}");
         assert!(!resp.log.is_empty(), "{path:?}");

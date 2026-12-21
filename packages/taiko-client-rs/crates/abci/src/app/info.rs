@@ -13,7 +13,7 @@ use super::{
 use crate::{
     engine::Engine,
     l1::L1Source,
-    store::{AppState, ExecutionFloor, Record},
+    store::{AppState, ExecutionFloor},
 };
 
 /// Response code of a rejected `CheckTx` and of a failed `Query`.
@@ -176,8 +176,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Handles `Query`: `/trust`, `/status`, `/signers` (JSON) and `/val_state/<height>` (raw
-    /// preimage). Callers authenticate the answers themselves.
+    /// Handles `Query`: `/trust`, `/status` and `/signers` (JSON). Callers authenticate the
+    /// answers themselves.
     pub(super) fn query(&self, req: crate::wire::request::Query) -> response::Query {
         let height =
             self.state.as_ref().map_or(Height::from(0u32), |s| cometbft_height(s.last_height));
@@ -207,44 +207,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if path == "/signers" {
             return serde_json::to_vec(&state.signers).map_err(|e| e.to_string());
         }
-        let Some(height) = path.strip_prefix("/val_state/") else {
-            return Err(format!("unknown query path {path:?}"));
-        };
-        let parsed = height.parse::<u64>().ok().filter(|h| h.to_string() == height);
-        let height = parsed.ok_or_else(|| format!("invalid height {height:?}"))?;
-        self.val_state_preimage(height)
-    }
-
-    /// The validator-state preimage after the committed `height`, recomputed from the store's
-    /// records, never from CometBFT's.
-    ///
-    /// Retained from s − 1 (s the committed checkpoint, never below the start) through the
-    /// head; s − 1's is the preimage an import package at s carries.
-    pub fn val_state_preimage(&self, height: u64) -> Result<Vec<u8>, String> {
-        let state = self.state.as_ref().ok_or("the app is not initialized")?;
-        let floor = state.comet_history_floor().saturating_sub(1).max(state.start_height());
-        let last = state.last_height;
-        if !(floor..=last).contains(&height) {
-            return Err(format!(
-                "the validator state at height {height} is not retained (retained: {floor}..={last})"
-            ));
-        }
-        if height == last {
-            return Ok(state.val_state.encode());
-        }
-        let reason = match self.store.load_val_state(height) {
-            Ok(Record::Valid(recomputed)) => return Ok(recomputed.encode()),
-            Ok(Record::Missing) => format!("no validator-state snapshot at or below {height}"),
-            Ok(Record::Corrupt(reason)) => reason,
-            Err(error) => format!("cannot read the validator records: {error}"),
-        };
-        tracing::warn!(
-            height,
-            %reason,
-            "validator state at {height} is missing data; recomputing needs a snapshot at or \
-             below it and the update records since"
-        );
-        Err(format!("the validator state at height {height} cannot be recomputed: {reason}"))
+        Err(format!("unknown query path {path:?}"))
     }
 
     /// Handles `CheckTx`: rejects every transaction.

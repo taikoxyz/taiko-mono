@@ -374,12 +374,8 @@ Take the settled state at c in one of these ways:
   hash (`--trusted-state-root`), the original block-zero hash (`--trusted-genesis-hash`, from
   `etna-el-import chain-identity`), the L2 chain id, the EL runtime genesis JSON and a
   `--manifest` of authenticated headers through c with the EL finality fence. No `abci-recover`
-  command writes that manifest. `abci-import import` at height c does: it authenticates, on your
-  own L1, a package that a node of the new generation exported at the generation's start with
-  its recovery bootstrap, and runs `etna-el-import` with those roots
-  ([checkpoint import](checkpoint-import.md)). It also installs the start's Comet genesis and
-  recovery bootstrap, so the node starts from `ROOT/ready` instead of from
-  `abci-recover install`.
+  command writes that manifest, and [`abci-import`](../README.md#abci-import) writes one only for
+  a landed checkpoint above a generation's start.
 
 ## Full nodes
 

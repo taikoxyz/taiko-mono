@@ -3,7 +3,6 @@
 use axum::{Json, Router, routing::post};
 use serde_json::{Value, json};
 use std::{
-    os::unix::fs::PermissionsExt,
     process::Output,
     sync::{Arc, Mutex},
 };
@@ -340,77 +339,4 @@ async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
     assert!(!released.status.success());
     assert!(stderr(&released).contains("4295134297"), "{}", stderr(&released));
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
-}
-
-/// `status` only reads.
-#[tokio::test]
-async fn import_status_reports_absent_and_interrupted_roots_without_touching_neighbours() {
-    let dir = tempfile::tempdir().unwrap();
-    let parent = dir.path().canonicalize().unwrap();
-    let hrs = parent.join("priv_validator_state.json");
-    let wal = parent.join("wal");
-    std::fs::write(&hrs, b"existing signing state").unwrap();
-    std::fs::write(&wal, b"existing consensus wal").unwrap();
-    let root = parent.join("import");
-    let args = ["abci-import", "status", "--root", root.to_str().unwrap()];
-    let status = || run(&args);
-    let out = status().await;
-    assert!(out.status.success(), "{}", stderr(&out));
-    let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(view, json!({"phase":"absent","generation":null,"execution_floor":null}));
-    assert!(!root.exists());
-    std::fs::create_dir_all(root.join("stage/ready/app")).unwrap();
-    std::fs::write(root.join("stage/ready/app/abci-state.json"), b"{\"half").unwrap();
-    let out = status().await;
-    assert!(out.status.success(), "{}", stderr(&out));
-    let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(view, json!({"phase":"interrupted","generation":null,"execution_floor":null}));
-    assert!(!root.join("import.lock").exists());
-    assert!(!root.join("ready").exists());
-    assert_eq!(std::fs::read(&hrs).unwrap(), b"existing signing state");
-    assert_eq!(std::fs::read(&wal).unwrap(), b"existing consensus wal");
-}
-
-/// `import` refuses before reading any input or contacting L1.
-#[tokio::test]
-async fn halted_import_stays_terminal_even_if_sources_are_offline() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::write(
-        root.join("halted.json"),
-        br#"{"class":"safety","detail":"conflicting authenticated roots"}"#,
-    )
-    .unwrap();
-    let out = run(&[
-        "abci-import",
-        "import",
-        "--l1.http",
-        "http://127.0.0.1:1",
-        "--l2.chain-id",
-        "167001",
-        "--package",
-        "/nonexistent/package",
-        "--root",
-        root.to_str().unwrap(),
-        "--el-source",
-        "/nonexistent/el",
-        "--el-chain",
-        "/nonexistent/chain.json",
-        "--el-helper",
-        "/nonexistent/etna-el-import",
-        "--comet-helper",
-        "/nonexistent/etna-comet-import",
-        "--comet-config",
-        "/nonexistent/config.toml",
-    ])
-    .await;
-    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-    assert!(stderr(&out).contains("conflicting authenticated roots"), "{}", stderr(&out));
-    assert!(out.stdout.is_empty());
-    assert!(!root.join("stage").exists());
-    let status = run(&["abci-import", "status", "--root", root.to_str().unwrap()]).await;
-    assert!(status.status.success());
-    let view: Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(view["phase"], "halted");
 }

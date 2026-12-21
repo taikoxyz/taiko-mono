@@ -33,7 +33,7 @@ pub enum Commands {
     WhitelistPreconfirmationDriver(Box<WhitelistPreconfirmationDriverSubCommand>),
     /// Synchronize Unzen to its finalized end, then serve Etna ABCI on the same EL.
     EtnaHandoff(Box<EtnaHandoffSubCommand>),
-    /// Export, authenticate and install an offline landed checkpoint.
+    /// Install the EL at a landed checkpoint and print the state-sync trust root.
     AbciImport(Box<crate::commands::abci_import::Command>),
     /// Prepare a governance recovery plan, install its fresh stores, or summarize it.
     AbciRecover(Box<AbciRecoverSubCommand>),

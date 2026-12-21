@@ -1,4 +1,4 @@
-//! The encoded-size bound of the execution headers a batch start or a checkpoint import retains.
+//! The encoded-size bound of the execution headers a batch start retains.
 
 use crate::error::{LanderError, Result};
 use alloy_consensus::Header;

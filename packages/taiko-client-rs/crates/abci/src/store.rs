@@ -249,7 +249,7 @@ impl From<Unusable> for FallbackReason {
     }
 }
 
-/// The oldest EL block a checkpoint-imported store holds with its state.
+/// The oldest EL block a store installed at a checkpoint holds with its state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFloor {
@@ -384,27 +384,18 @@ pub struct Store {
     dir: PathBuf,
     /// Whether saves fsync the file and its directory. Only [`Store::volatile`] clears it.
     durable: bool,
-    /// Optional archive of every committed height's validator-state preimage.
-    archive: Option<PathBuf>,
 }
 
 impl Store {
     /// A store over `dir`. Touches nothing on disk.
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, durable: true, archive: None }
-    }
-
-    /// Archive every committed height's validator-state preimage in an operator-managed
-    /// directory that is never pruned or overwritten.
-    pub fn with_val_archive(mut self, archive: Option<PathBuf>) -> Self {
-        self.archive = archive;
-        self
+        Self { dir, durable: true }
     }
 
     /// A store that saves without fsyncing, for unit tests that do not test durability.
     #[cfg(test)]
     pub(crate) fn volatile(dir: PathBuf) -> Self {
-        Self { dir, durable: false, archive: None }
+        Self { dir, durable: false }
     }
 
     /// Directory for node-local sidecars and private checkpoint control.
@@ -639,8 +630,8 @@ impl Store {
         self.save_bytes(&bytes, "recovery-bootstrap.json", "recovery-bootstrap.json.tmp")
     }
 
-    /// Installs a checkpoint import landed at `s = state.last_height` as `Commit` would leave it:
-    /// bootstrap, Comet block ID, validator state, then the AppState last.
+    /// Installs a verified state at `s = state.last_height` as `Commit` would leave it, without
+    /// the Comet block ID of s: bootstrap, validator state, then the AppState last.
     ///
     /// Each write is durable before the next, so a crash leaves no state and a rerun completes
     /// it. The caller syncs the directory itself. The floor must be s; a different installed
@@ -662,16 +653,12 @@ impl Store {
         if let Some(bootstrap) = bootstrap {
             self.save_recovery_bootstrap(bootstrap)?;
         }
-        self.save_comet_hash(state.last_height, state.last_comet_hash)?;
         self.save_val_state(&state.val_state)?;
         self.save(state)
     }
 
     /// Persists `s` atomically, replacing any previous state.
     pub fn save(&self, s: &AppState) -> Result<(), StoreError> {
-        if let Some(archive) = &self.archive {
-            archive_preimage(archive, s)?;
-        }
         let json = serde_json::to_vec_pretty(s).map_err(StoreError::Encode)?;
         self.save_bytes(&json, STATE_FILE, TMP_FILE)
     }
@@ -692,33 +679,6 @@ impl Store {
         fs::rename(&tmp, &path).map_err(|source| io_err("rename", &tmp, source))?;
         if self.durable { sync_dir(&self.dir) } else { Ok(()) }
     }
-}
-
-/// Archives the validator-state preimage of `s` before its live commit. Equal retries are safe;
-/// a conflicting copy is never replaced.
-fn archive_preimage(archive: &Path, s: &AppState) -> Result<(), StoreError> {
-    let domain = alloy_primitives::keccak256(s.chain_id.as_bytes());
-    let path = archive.join(format!("{domain}-{}.bin", s.last_height));
-    let bytes = s.val_state.encode();
-    let mut tmp = tempfile::NamedTempFile::new_in(archive)
-        .map_err(|e| io_err("create archive", archive, e))?;
-    tmp.write_all(&bytes)
-        .and_then(|()| tmp.as_file().sync_all())
-        .map_err(|e| io_err("sync archive", archive, e))?;
-    match tmp.persist_noclobber(&path) {
-        Ok(_) => {}
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-            let m = path.symlink_metadata().map_err(|e| io_err("archive metadata", &path, e))?;
-            if !m.is_file() ||
-                m.len() != bytes.len() as u64 ||
-                fs::read(&path).map_err(|e| io_err("read archive", &path, e))? != bytes
-            {
-                return Err(StoreError::ValStateConflict(s.last_height))
-            }
-        }
-        Err(e) => return Err(io_err("publish archive", &path, e.error)),
-    }
-    sync_dir(archive)
 }
 
 /// Builds a [`StoreError::Io`].
@@ -810,46 +770,6 @@ mod tests {
         }
     }
 
-    /// A checkpoint package at s needs the validator-state preimage of s − 1, after pruning too.
-    #[test]
-    fn archived_preimage_survives_pruning() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let dir = root.join("app");
-        let archive = root.join("archive");
-        fs::create_dir(&archive).unwrap();
-        let store = Store::new(dir.clone()).with_val_archive(Some(archive.clone()));
-        let archived = |height: u64| {
-            let domain = alloy_primitives::keccak256(state().chain_id.as_bytes());
-            archive.join(format!("{domain}-{height}.bin"))
-        };
-        let at = |height: u64| {
-            let mut s = state();
-            s.last_height = height;
-            s.parent.number = height;
-            s.val_state.height = height;
-            s
-        };
-        let start = at(0);
-        assert_eq!(start.start_height(), 0);
-        store.save(&start).unwrap();
-        assert_eq!(fs::read(archived(0)).unwrap(), start.val_state.encode());
-        let s = at(SEGMENT_HEIGHTS + 76);
-        store.save_val_state(&s.val_state).unwrap();
-        store.save(&s).unwrap();
-        assert_eq!(store.load().unwrap(), Some(s.clone()));
-        // The snapshot of s is the base below the floor until the next segment's replaces it.
-        let floor = 2 * SEGMENT_HEIGHTS + 1;
-        assert_eq!(store.prune_val_records(floor).unwrap(), 0);
-        store.save_val_state(&at(2 * SEGMENT_HEIGHTS).val_state).unwrap();
-        assert_eq!(store.prune_val_records(floor).unwrap(), 1);
-        assert_eq!(store.load_val_state(s.last_height).unwrap(), Record::Missing);
-        assert_eq!(fs::read(archived(s.last_height)).unwrap(), s.val_state.encode());
-        store.save(&s).unwrap();
-        fs::write(archived(s.last_height), b"conflict").unwrap();
-        assert!(store.save(&s).is_err());
-    }
-
     /// The body hash is the record's `valStateHash`; only a valid record of another state
     /// conflicts.
     #[test]
@@ -901,8 +821,6 @@ mod tests {
         let store = Store::new(dir.path().into());
         let installed = |dir: &Path| Store::new(dir.into()).load().unwrap();
 
-        store.save_comet_hash(12, state.last_comet_hash).unwrap();
-        assert_eq!(installed(dir.path()), None);
         store.save_val_state(&state.val_state).unwrap();
         fs::write(dir.path().join(TMP_FILE), b"{\"half-written").unwrap();
         assert_eq!(installed(dir.path()), None);
@@ -910,8 +828,8 @@ mod tests {
         store.install_import(&state, None).unwrap();
         let reopened = Store::new(dir.path().into());
         assert_eq!(reopened.load().unwrap(), Some(state.clone()));
-        assert_eq!(reopened.load_comet_hash(12).unwrap(), Some(state.last_comet_hash));
-        assert_eq!(reopened.val_states().read(12).unwrap(), Record::Valid(preimage.clone()));
+        assert_eq!(reopened.load_comet_hash(12).unwrap(), None);
+        assert_eq!(reopened.val_states().read(12).unwrap(), Record::Valid(preimage));
         assert_eq!(reopened.val_states().heights().unwrap(), [12]);
         assert_eq!(reopened.load_val_state(12).unwrap(), Record::Valid(state.val_state.clone()));
         let app = crate::App::new(
@@ -924,25 +842,15 @@ mod tests {
         .expect("an installed import is an ordinary store");
         assert_eq!(app.state(), Some(&state));
         assert_eq!(app.status().unwrap().execution_floor, Some(12));
-        assert_eq!(app.val_state_preimage(12), Ok(preimage));
 
         let mut other = state.val_state.clone();
         other.current.entries[0].priority += 1;
-        for comet in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
-            let store = Store::new(dir.path().into());
-            if comet {
-                store.save_comet_hash(12, B256::repeat_byte(0xee)).unwrap();
-            } else {
-                store.save_val_state(&other).unwrap();
-            }
-            let error = store.install_import(&state, None).expect_err("a conflicting record");
-            assert!(
-                matches!(error, StoreError::CometConflict(12) | StoreError::ValStateConflict(12)),
-                "{error:?}"
-            );
-            assert_eq!(installed(dir.path()), None);
-        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().into());
+        store.save_val_state(&other).unwrap();
+        let error = store.install_import(&state, None).expect_err("a conflicting record");
+        assert!(matches!(error, StoreError::ValStateConflict(12)), "{error:?}");
+        assert_eq!(installed(dir.path()), None);
     }
 
     /// Refusals write nothing.

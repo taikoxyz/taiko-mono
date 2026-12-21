@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-# The only (package, binary) whose cases need stock Comet, the native EL or the recovery image.
+# The only (package, binary) whose cases need stock Comet or the recovery image.
 # The entrypoint's `native` lane selects exactly this binary; widen both together.
 NATIVE_SUITE = ("taiko-client", "governance_recovery")
 DEVNET_IMAGES = {"anvil-image", "reth-image", "comet-image"}
@@ -21,18 +21,9 @@ SUITE_IMAGES = {
     ("lander", "collector"): DEVNET_IMAGES,
 }
 ALL_IMAGES = DEVNET_IMAGES | CONTRACT_IMAGES
-ALL_DEPENDENCIES = ALL_IMAGES | {"docker", "signer", "comet", "el", "recovery"}
+ALL_DEPENDENCIES = ALL_IMAGES | {"docker", "signer", "comet", "recovery"}
 RECOVERY_IMAGE = {
     "governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registered_key",
-}
-LONG_FENCE = "support::checkpoint_import::long_fence::native_long_fence_restarts_and_executes_with_body_pruned_parents"
-NATIVE_EL = {
-    "support::checkpoint_import::checkpoint_import_latest_full_node_restarts_and_retries",
-    "support::checkpoint_import::checkpoint_import_older_validator_signs_proposes_and_lands",
-    "support::checkpoint_import::checkpoint_import_across_a_candidate_and_fallback_switch",
-    "support::checkpoint_import::checkpoint_import_fixed_start_runs_original_stock_init_chain",
-    "checkpoint_import_recovered_fixed_and_landed_points_continue_stock",
-    LONG_FENCE,
 }
 
 
@@ -47,10 +38,6 @@ def dependencies(data):
             if case["filter-match"]["status"] != "matches":
                 continue
             needed.add("docker")
-            if binary == NATIVE_SUITE and name == LONG_FENCE:
-                # This case only starts the native EL. Its helper can reuse a cached image on Linux.
-                needed.add("el")
-                continue
             # Unknown test binaries get every image. ABCI scenarios share the standard devnet.
             needed.update(SUITE_IMAGES.get(binary, DEVNET_IMAGES if binary[0] == "abci" else ALL_IMAGES))
             if binary not in {
@@ -60,8 +47,6 @@ def dependencies(data):
                 needed.add("signer")
             if binary == NATIVE_SUITE:
                 needed.add("comet")
-                if name in NATIVE_EL:
-                    needed.add("el")
                 if name in RECOVERY_IMAGE:
                     needed.add("recovery")
     return " ".join(sorted(needed))

@@ -223,8 +223,8 @@ jobs:
       fail-fast: false
       matrix:
         # `native` is the governance_recovery binary, the only suite that needs
-        # stock Comet, the native EL and the recovery test image; `devnet` is
-        # every other scenario, so only the native runner builds those helpers.
+        # stock Comet and the recovery test image; `devnet` is every other
+        # scenario, so only the native runner builds those helpers.
         lane: [devnet, native]
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
@@ -260,30 +260,6 @@ jobs:
           set -euo pipefail
           docker ps -aq --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN" | xargs -r docker rm -f -v
           docker network ls -q --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN" | xargs -r docker network rm
-
-  resources:
-    if: ${{ github.event_name != 'pull_request' && github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Checkpoint Resources
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Free space for native resource builds
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
-          df -h /
-      - uses: ./.github/actions/setup-taiko-client-rs
-        with:
-          cache-key: taiko-client-rs-resources
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-          go: "true"
-      - name: Verify complete checkpoint windows and resource limits
-        working-directory: packages/taiko-client-rs
-        run: just checkpoint-import-resources
 
   # The fixtures and bindings build from packages/protocol, which the paths above leave out, so a
   # contract change that skips regenerating them fails the next client run.
@@ -339,21 +315,14 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [docker, el-import, resources, artifacts]
+    needs: [docker, el-import, artifacts]
     steps:
       - name: Require integration and helper checks
         env:
           DOCKER_RESULT: ${{ needs.docker.result }}
           HELPER_RESULT: ${{ needs.el-import.result }}
-          RESOURCE_RESULT: ${{ needs.resources.result }}
           ARTIFACTS_RESULT: ${{ needs.artifacts.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           test "$DOCKER_RESULT" = success
           test "$HELPER_RESULT" = success
           test "$ARTIFACTS_RESULT" = success
-          if [ "$EVENT_NAME" = pull_request ]; then
-            test "$RESOURCE_RESULT" = skipped
-          else
-            test "$RESOURCE_RESULT" = success
-          fi

@@ -1,6 +1,6 @@
-"""Exercise script/build_etna_el_runtime.sh and script/build_recovery_runtime.sh with disposable
-uname/Docker/Cargo/git executables, keep the alethia-reth pins in agreement, and keep the test
-recovery image equal to the production runtime stages."""
+"""Exercise script/build_recovery_runtime.sh with disposable uname/Docker executables, keep the
+alethia-reth pins in agreement, and keep the test recovery image equal to the production runtime
+stages."""
 import json
 import os
 from pathlib import Path
@@ -12,9 +12,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = re.search(r"^TASK_PINNED_REVISION=([0-9a-f]{40})$",
-                     (ROOT / "script/build_etna_el_runtime.sh").read_text(), re.M).group(1)
 # Built locally by tests/entrypoint.sh from the Dockerfile's execution-runtime target.
+REVISION = re.search(r"^default_el_image=alethia-reth:etna-([0-9a-f]{40})$",
+                     (ROOT / "tests/entrypoint.sh").read_text(), re.M).group(1)
 PINNED = f"alethia-reth:etna-{REVISION}"
 LOG = "with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')\n"
 
@@ -31,22 +31,13 @@ class FakeHost:
         self.env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", CALLS=str(self.log),
                         UNAME_S="Linux", UNAME_M="x86_64", DOCKER_ARCH="x86_64",
                         TAIKO_CLIENT_RS_TEST_RUN="fixture-run")
-        for key in ("ETNA_EL_BIN", "ALETHIA_RETH_IMAGE", "CARGO_TARGET_DIR", "ETNA_RECOVERY_IMAGE",
+        for key in ("ALETHIA_RETH_IMAGE", "CARGO_TARGET_DIR", "ETNA_RECOVERY_IMAGE",
                     "ETNA_HOST_OS_RELEASE", "ETNA_BUILD_TARGET", "CARGO_BUILD_JOBS"):
             self.env.pop(key, None)
         self.executable("bin/uname", "#!/usr/bin/env python3\nimport json, os, sys\n" + LOG.format(name="uname") +
                         "print(os.environ[{'-s': 'UNAME_S', '-m': 'UNAME_M'}[sys.argv[1]]])\n")
-        self.executable("bin/docker", "#!/usr/bin/env python3\nimport json, os, pathlib, shutil, sys\n" + LOG.format(name="docker") + '''
+        self.executable("bin/docker", "#!/usr/bin/env python3\nimport json, os, shutil, sys\n" + LOG.format(name="docker") + '''
 if sys.argv[1] == 'info': print(os.environ['DOCKER_ARCH'])
-if sys.argv[1:3] == ['image', 'inspect'] and os.environ.get('MISSING_IMAGE'): sys.exit(1)
-if sys.argv[1] == 'create': print('cid1')
-if sys.argv[1] == 'cp':
-    destination = pathlib.Path(sys.argv[3])
-    if os.environ.get('CP_FAIL'):
-        destination.write_text('#!/bin/sh\\n')  # an interrupted transfer
-        sys.exit(1)
-    destination.write_text('#!/bin/sh\\n' + ('exit 1\\n' if os.environ.get('SMOKE_FAIL') else 'echo alethia-reth fixture\\n'))
-    destination.chmod(0o755)
 if sys.argv[1] == 'build':  # keep the context, which the script removes on exit
     shutil.copytree(sys.argv[-1], os.environ['CONTEXT_COPY'], symlinks=True)
 ''')
@@ -61,61 +52,7 @@ if sys.argv[1] == 'build':  # keep the context, which the script removes on exit
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
-class ElRuntime(FakeHost, unittest.TestCase):
-    def setUp(self):
-        self.fake_host()
-        (self.root / "script").mkdir()
-        shutil.copy(ROOT / "script/build_etna_el_runtime.sh", self.root / "script")
-        self.output = self.root / "target/etna-signer/alethia-reth"
-        for name in ("cargo", "git"):
-            self.executable(f"bin/{name}", "#!/usr/bin/env python3\nimport json, os, sys\n" + LOG.format(name=name) + "sys.exit(1)\n")
-
-    def run_script(self, **env):
-        self.log.unlink(missing_ok=True)
-        shutil.rmtree(self.root / "target", ignore_errors=True)
-        return subprocess.run(["bash", str(self.root / "script/build_etna_el_runtime.sh")],
-                              env={**self.env, **env}, text=True, capture_output=True, timeout=15)
-
-    def test_linux_copies_the_default_image_without_cargo(self):
-        for machine, platform, image in (("x86_64", "linux/amd64", None), ("x86_64", "linux/amd64", PINNED),
-                                         ("aarch64", "linux/arm64", None)):
-            with self.subTest(machine=machine, image=image):
-                env = {"UNAME_M": machine, "DOCKER_ARCH": machine} | ({"ALETHIA_RETH_IMAGE": image} if image else {})
-                result = self.run_script(**env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                calls = self.calls()
-                create = calls.index(["docker", "create", "--platform", platform, "--label",
-                                      "taiko-client-rs.test-run=fixture-run", PINNED])
-                copy = next(index for index, row in enumerate(calls) if row[:3] == ["docker", "cp", "cid1:/app/alethia-reth"])
-                self.assertTrue(calls[copy][3].endswith("target/etna-signer/alethia-reth.tmp"), calls[copy])
-                self.assertLess(create, copy)
-                self.assertLess(copy, calls.index(["docker", "rm", "-f", "cid1"]))
-                self.assertNotIn("cargo", [row[0] for row in calls])
-                self.assertTrue(os.access(self.output, os.X_OK))
-                self.assertFalse(self.output.with_name("alethia-reth.tmp").exists())
-
-    def test_copy_failure_removes_the_container_and_leaves_no_binary(self):
-        for failure in ("CP_FAIL", "SMOKE_FAIL"):
-            with self.subTest(failure=failure):
-                result = self.run_script(**{failure: "1"})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(["docker", "rm", "-f", "cid1"], self.calls())
-                self.assertFalse(self.output.exists())
-                self.assertFalse(self.output.with_name("alethia-reth.tmp").exists())
-
-    def test_macos_overridden_and_missing_images_build_from_source(self):
-        info = ["docker", "info", "--format", "{{.Architecture}}"]
-        for env, before in (({"UNAME_S": "Darwin"}, []), ({"ALETHIA_RETH_IMAGE": "other:tag"}, []),
-                            ({"DOCKER_ARCH": "aarch64"}, [info]),
-                            ({"MISSING_IMAGE": "1"}, [info, ["docker", "image", "inspect", PINNED]])):
-            with self.subTest(**env):
-                self.run_script(**env)
-                calls = [row for row in self.calls() if row[0] != "uname"]
-                self.assertEqual(calls[:len(before)], before)
-                self.assertEqual(calls[len(before)][:2], ["cargo", "metadata"])
-                self.assertNotIn(["docker", "create"], [row[:2] for row in calls])
-                self.assertNotIn(["docker", "pull"], [row[:2] for row in calls])
-
+class AlethiaPins(unittest.TestCase):
     def test_alethia_pins_agree(self):
         def pin(path, pattern):
             match = re.search(pattern, (ROOT / path).read_text(), re.M)
@@ -132,7 +69,6 @@ class ElRuntime(FakeHost, unittest.TestCase):
         self.assertEqual(first, "ARG ALETHIA_RETH_IMAGE=execution-source")
         source_build = " ".join(dict(dockerfile_stages(ROOT / "Dockerfile"))["execution-build"])
         self.assertEqual(set(re.findall(r"\b[0-9a-f]{40}\b", source_build)), {REVISION})
-        self.assertEqual(pin("tests/entrypoint.sh", r"^default_el_image=(\S+)$"), PINNED)
         self.assertEqual(pin("crates/test-harness/src/boot.rs", r'^pub\(crate\) const RETH_IMAGE: &str = "([^"]+)";$'), PINNED)
         dependency = r'^alethia-reth-(?:chainspec|consensus|primitives) = \{.*\brev = "([0-9a-f]{40})"'
         self.assertEqual(pins("Cargo.toml", dependency, 3), {REVISION})

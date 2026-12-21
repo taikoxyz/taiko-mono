@@ -329,10 +329,10 @@ denial file; it never opens a fixed temporary name.
 
 Every Comet home carries a store instance ID in `data/etna-store-instance`: 32
 lowercase hex characters (128 random bits) and a newline, mode 0600. Every path that creates,
-imports, restores or rebuilds the stores writes a fresh one: the supervisor before the first
-start of a home without one (an empty home, or stores whose ID is gone, which count as rebuilt),
-`etna-comet-import install` and `abci-import` for an imported home, and `abci-recover install`
-for a recovered generation's. Never copy the ID from another home or restore it with an older
+restores or rebuilds the stores writes a fresh one: the supervisor before the first start of a
+home without one (an empty home, or stores whose ID is gone, which count as rebuilt),
+`etna-comet-import repair-first-block` before it changes a generation's first-block stores, and
+`abci-recover install` for a recovered generation's. Never copy the ID from another home or restore it with an older
 database: an ID copied that way cannot establish continuity (below).
 
 The signer learns which Comet it serves over the supervisor's private channel: a Unix socket,

@@ -1,163 +1,16 @@
-//! Runs the stock Comet and EL install helpers under the root lock and checks their receipts
-//! before publication.
+//! Runs the EL install helper under the root lock and checks its receipt before publication.
 use super::*;
 use alloy_consensus::Header;
+use alloy_provider::Provider;
 use serde::Deserialize;
 use std::process::Output;
+
+/// The helper's receipt beside the published datadir.
+const RECEIPT: &str = "el.json";
 
 /// Run a helper to completion and keep its output.
 async fn run(mut command: tokio::process::Command, name: &str) -> R<Output> {
     command.output().await.map_err(|e| unavailable(format!("cannot run {name}: {:?}", e.kind())))
-}
-
-/// The stock helper's receipt (`etna-comet-import install`).
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CometReport {
-    /// First installed height, w + 1.
-    first_height: u64,
-    /// Last installed height, s.
-    last_height: u64,
-    /// The full stock BlockID of s.
-    block_id: BlockId,
-}
-
-/// A stock BlockID.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BlockId {
-    /// Header hash.
-    hash: B256,
-    /// Part-set header.
-    parts: Parts,
-}
-
-/// A stock part-set header.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Parts {
-    /// Number of parts.
-    total: u32,
-    /// Merkle root of the parts.
-    hash: B256,
-}
-
-/// The stock install report the authenticated window requires.
-fn expected_comet(v: &VerifiedImport) -> R<CometReport> {
-    let id = v.block_id().ok_or_else(|| bad("a fixed-start import has no stock window"))?;
-    let hash = |h: tendermint::Hash| B256::try_from(h.as_bytes()).map_err(bad);
-    Ok(CometReport {
-        first_height: v.first_height().ok_or_else(|| bad("missing first window height"))?,
-        last_height: v.landing().height,
-        block_id: BlockId {
-            hash: hash(id.hash)?,
-            parts: Parts { total: id.part_set_header.total, hash: hash(id.part_set_header.hash)? },
-        },
-    })
-}
-
-/// Accept the stock receipt only if it names the authenticated window and landed Comet hash.
-fn check_comet(stdout: &[u8], expected: &CometReport, comet_hash: B256) -> R<()> {
-    let report: CometReport = serde_json::from_slice(stdout)
-        .map_err(|_| unavailable("invalid etna-comet-import receipt"))?;
-    if report != *expected || report.block_id.hash != comet_hash {
-        return Err(unavailable(format!(
-            "etna-comet-import installed {report:?}, not the authenticated window {expected:?}"
-        )));
-    }
-    Ok(())
-}
-
-/// The `etna-comet-import install` arguments for s > o. Consensus params are fixed for every
-/// deployment, so no flag selects them.
-fn comet_install_args(home: &Path, stock: &Path, app_hash: B256) -> Vec<std::ffi::OsString> {
-    vec![
-        "install".into(),
-        "--home".into(),
-        home.into(),
-        "--stock-dir".into(),
-        stock.into(),
-        "--app-hash".into(),
-        app_hash.to_string().into(),
-    ]
-}
-
-/// Install the stock Comet stores for s > o into the absent `home`. A failed helper or a
-/// mismatched receipt is unavailable, never a latch.
-pub(super) async fn comet_install(
-    lock: &File,
-    helper: &Path,
-    home: &Path,
-    stock: &Path,
-    v: &VerifiedImport,
-) -> R<()> {
-    let expected = expected_comet(v)?;
-    let mut command = helper_command(lock, helper);
-    command.args(comet_install_args(home, stock, v.app_hash()));
-    let output = run(command, "etna-comet-import").await?;
-    if !output.status.success() {
-        return Err(unavailable(format!(
-            "etna-comet-import install failed ({}); see its stderr",
-            output.status
-        )));
-    }
-    check_comet(&output.stdout, &expected, v.landing().comet_hash)
-}
-
-/// The EL helper's header manifest (`etna-el-import install --manifest`).
-#[derive(Debug)]
-pub(super) struct Manifest<'a> {
-    /// Runtime EL chain id.
-    chain_id: u64,
-    /// The inherited post-s checkpoint q.
-    finalized_height: u64,
-    /// The authenticated hash at q, for the post-install forkchoice.
-    finalized_hash: B256,
-    /// The authenticated headers from the header floor through s.
-    headers: &'a [Header],
-}
-
-impl<'a> Manifest<'a> {
-    /// Take q and the headers only from the verified checkpoint.
-    pub(super) fn new(p: &abci::ChainParams, v: &'a VerifiedImport) -> R<Self> {
-        // At a fixed recovery start q comes from the R proof; AppState's anchor is the old
-        // parent's.
-        let fixed;
-        let anchor = if v.first_height().is_none() &&
-            let Some(recovery) = &v.state().recovery
-        {
-            fixed = abci::genesis::verify_original_genesis(v.genesis(), p).map_err(bad)?;
-            if fixed.anchor.inbox.recovery_generation != recovery.generation ||
-                fixed.anchor.inbox.last_checkpoint_height != recovery.height ||
-                fixed.anchor.inbox.last_checkpoint_hash != recovery.el_hash
-            {
-                return Err(ImportError::Safety(
-                    "authenticated recovery R checkpoint contradicts fixed start".into(),
-                ));
-            }
-            &fixed.anchor
-        } else {
-            &v.state().anchor
-        };
-        Ok(Self {
-            chain_id: p.l2_chain_id,
-            finalized_height: anchor.inbox.last_checkpoint_height,
-            finalized_hash: anchor.inbox.last_checkpoint_hash,
-            headers: v.execution_headers(),
-        })
-    }
-
-    /// Write the manifest to the new file `path`.
-    fn write(&self, path: &Path) -> R<()> {
-        lander::checkpoint_import::write_el_manifest(
-            create(path)?,
-            self.chain_id,
-            self.finalized_height,
-            self.finalized_hash,
-            self.headers,
-        )
-        .map_err(io)
-    }
 }
 
 /// The identity fields of the EL helper's receipt; others are informational.
@@ -183,10 +36,14 @@ struct ElIdentity {
     last_header: u64,
 }
 
+/// Parse the EL receipt; any unreadable receipt is unavailable.
+fn receipt(bytes: &[u8]) -> R<ElIdentity> {
+    serde_json::from_slice(bytes).map_err(|_| unavailable("invalid etna-el-import receipt"))
+}
+
 /// Accept the EL receipt only if it names the authenticated state, q and header range.
 fn check_el(stdout: &[u8], expected: &ElIdentity) -> R<()> {
-    let receipt: ElIdentity = serde_json::from_slice(stdout)
-        .map_err(|_| unavailable("invalid etna-el-import receipt"))?;
+    let receipt = receipt(stdout)?;
     if receipt != *expected {
         return Err(unavailable(format!(
             "etna-el-import installed {receipt:?}, not the authenticated checkpoint {expected:?}"
@@ -195,7 +52,21 @@ fn check_el(stdout: &[u8], expected: &ElIdentity) -> R<()> {
     Ok(())
 }
 
-/// Original EL identity from the operator-selected chainspec, never from a package.
+/// Answer a published root only if its receipt names the authenticated checkpoint.
+pub(super) fn check_installed(ready: &Path, checkpoint: &Checkpoint) -> R<()> {
+    let installed = receipt(&read(&ready.join(RECEIPT), 1 << 20)?)?;
+    if (installed.height, installed.block_hash) !=
+        (checkpoint.landing.height, checkpoint.landing.el_hash)
+    {
+        return Err(bad(format!(
+            "ROOT/ready holds the EL at {} ({}), not the selected checkpoint",
+            installed.height, installed.block_hash
+        )));
+    }
+    Ok(())
+}
+
+/// Original EL identity from the operator-selected chainspec.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChainIdentity {
@@ -229,35 +100,67 @@ async fn chain_identity(lock: &File, inputs: &Inputs, chain_id: u64) -> R<B256> 
     Ok(identity.genesis_hash)
 }
 
-/// Install the EL store from `--el-source` into the absent `stage/ready/el`. Exit 1 is a
-/// candidate rejection; any other failure is unavailable.
+/// The canonical EL header at `number` from `--l2.http`; never trusted until hash-linked.
+async fn header(provider: &alloy_provider::RootProvider, number: u64) -> R<Header> {
+    let raw: alloy_primitives::Bytes = provider
+        .raw_request("debug_getRawHeader".into(), (format!("0x{number:x}"),))
+        .await
+        .map_err(|_| unavailable(format!("the EL source has no header {number}")))?;
+    let header: Header =
+        alloy_rlp::decode_exact(&raw).map_err(|_| bad("invalid execution header RLP"))?;
+    if alloy_rlp::encode(&header).as_slice() != raw.as_ref() {
+        return Err(bad("noncanonical execution header RLP"));
+    }
+    Ok(header)
+}
+
+/// Read and authenticate s's EL header context, then install the EL from `--el-source` into the
+/// absent `stage/ready/el`, keeping the checked receipt beside it. Exit 1 is a candidate
+/// rejection; any other failure is unavailable.
 pub(super) async fn el_install(
     lock: &File,
     inputs: &Inputs,
     stage: &Path,
-    manifest: &Manifest<'_>,
     params: &abci::ChainParams,
-    v: &VerifiedImport,
+    l1: &OwnL1,
+    checkpoint: &Checkpoint,
 ) -> R<()> {
     let ready = stage.join("ready");
     let datadir = ready.join("el");
     if !fs::metadata(&ready).map_err(io)?.is_dir() || exists(&datadir)? {
         return Err(unavailable("the EL install needs stage/ready and no stage/ready/el"));
     }
-    let terminal = manifest.headers.last().ok_or_else(|| bad("missing terminal header"))?;
+    let provider = rpc::client::connect_http_with_limits(
+        inputs.l2_http.clone(),
+        std::time::Duration::from_secs(30),
+        8 << 20,
+    );
+    let context = lander::el_bootstrap::el_context(checkpoint, params, l1, async |n| {
+        header(&provider, n).await
+    })
+    .await?;
+    let landing = &checkpoint.landing;
+    let terminal = context.headers.last().expect("the context ends at s");
     let expected = ElIdentity {
         chain_id: params.l2_chain_id,
         genesis_hash: chain_identity(lock, inputs, params.l2_chain_id).await?,
-        height: v.landing().height,
-        block_hash: v.landing().el_hash,
+        height: landing.height,
+        block_hash: landing.el_hash,
         state_root: terminal.state_root,
-        finalized_height: manifest.finalized_height,
-        finalized_hash: manifest.finalized_hash,
-        first_header: manifest.headers.first().ok_or_else(|| bad("missing first header"))?.number,
-        last_header: v.landing().height,
+        finalized_height: context.finalized_height,
+        finalized_hash: context.finalized_hash,
+        first_header: context.headers[0].number,
+        last_header: landing.height,
     };
     let path = stage.join("headers.jsonl");
-    manifest.write(&path)?;
+    lander::el_bootstrap::write_el_manifest(
+        create(&path)?,
+        params.l2_chain_id,
+        context.finalized_height,
+        context.finalized_hash,
+        &context.headers,
+    )
+    .map_err(io)?;
     let mut command = helper_command(lock, &inputs.el_helper);
     command
         .arg("install")
@@ -274,101 +177,41 @@ pub(super) async fn el_install(
         .arg("--chain-id")
         .arg(params.l2_chain_id.to_string())
         .arg("--trusted-el-hash")
-        .arg(v.landing().el_hash.to_string())
+        .arg(landing.el_hash.to_string())
         .arg("--trusted-state-root")
         .arg(terminal.state_root.to_string())
         .arg("--trusted-genesis-hash")
         .arg(expected.genesis_hash.to_string());
     let output = run(command, "etna-el-import").await?;
     match output.status.code() {
-        Some(0) => check_el(&output.stdout, &expected),
-        Some(1) => Err(bad("etna-el-import rejected the EL dataset or manifest; see its stderr")),
-        _ => Err(unavailable(format!(
-            "etna-el-import install failed ({}); see its stderr",
-            output.status
-        ))),
+        Some(0) => check_el(&output.stdout, &expected)?,
+        Some(1) => {
+            return Err(bad("etna-el-import rejected the EL dataset or manifest; see its stderr"));
+        }
+        _ => {
+            return Err(unavailable(format!(
+                "etna-el-import install failed ({}); see its stderr",
+                output.status
+            )));
+        }
     }
+    use std::io::Write;
+    create(&ready.join(RECEIPT))?.write_all(&output.stdout).map_err(io)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn comet() -> (CometReport, Value) {
-        let report = CometReport {
-            first_height: 3,
-            last_height: 6,
-            block_id: BlockId {
-                hash: B256::repeat_byte(1),
-                parts: Parts { total: 2, hash: B256::repeat_byte(2) },
-            },
-        };
-        let receipt = json!({"first_height":3,"last_height":6,"block_id":{"hash":B256::repeat_byte(1),"parts":{"total":2,"hash":B256::repeat_byte(2)}}});
-        (report, receipt)
-    }
-
-    /// The helper receives the app hash of a known EL hash and validator-state root.
-    #[test]
-    fn comet_install_passes_the_app_hash() {
-        let el_hash = B256::repeat_byte(0x11);
-        let app_hash = abci::valstate::app_hash(
-            el_hash,
-            alloy_primitives::b256!(
-                "368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b"
-            ),
-        );
-        let args = comet_install_args(Path::new("/c/home"), Path::new("/c/stock"), app_hash);
-        assert_eq!(
-            args,
-            [
-                "install",
-                "--home",
-                "/c/home",
-                "--stock-dir",
-                "/c/stock",
-                "--app-hash",
-                "0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451",
-            ]
-        );
-        assert!(!args.contains(&el_hash.to_string().into()));
-    }
-
-    #[test]
-    fn comet_receipt_must_name_the_authenticated_window() {
-        let (expected, receipt) = comet();
-        let landed = B256::repeat_byte(1);
-        check_comet(&serde_json::to_vec(&receipt).unwrap(), &expected, landed).unwrap();
-        // Go's encoder ends the line with a newline.
-        check_comet(format!("{receipt}\n").as_bytes(), &expected, landed).unwrap();
-        for (pointer, value) in [
-            ("/first_height", json!(2)),
-            ("/last_height", json!(7)),
-            ("/block_id/hash", json!(B256::repeat_byte(9))),
-            ("/block_id/parts/total", json!(1)),
-            ("/block_id/parts/hash", json!(B256::repeat_byte(9))),
-        ] {
-            let mut changed = receipt.clone();
-            *changed.pointer_mut(pointer).unwrap() = value;
-            assert!(
-                matches!(
-                    check_comet(&serde_json::to_vec(&changed).unwrap(), &expected, landed),
-                    Err(ImportError::Unavailable(_))
-                ),
-                "{pointer}"
-            );
-        }
-        let mut extra = receipt.clone();
-        extra["installed"] = json!(true);
-        for bytes in [serde_json::to_vec(&extra).unwrap(), b"".to_vec()] {
-            assert!(matches!(
-                check_comet(&bytes, &expected, landed),
-                Err(ImportError::Unavailable(_))
-            ));
-        }
-        assert!(matches!(
-            check_comet(&serde_json::to_vec(&receipt).unwrap(), &expected, B256::repeat_byte(3)),
-            Err(ImportError::Unavailable(_))
-        ));
+    fn receipt_json() -> Value {
+        json!({
+            "schema": 1, "helper_version": "0.1.0", "alethia_revision": "a", "reth_revision": "r",
+            "chain_id": 167001, "genesis_hash": B256::repeat_byte(1), "height": 900,
+            "block_hash": B256::repeat_byte(2), "state_root": B256::repeat_byte(3),
+            "finalized_height": 606, "finalized_hash": B256::repeat_byte(4), "first_header": 600,
+            "last_header": 900, "header_count": 301,
+            "state": {"accounts": 1, "storage_slots": 0, "bytecodes": 0, "storage_v2": true}
+        })
     }
 
     #[test]
@@ -384,14 +227,7 @@ mod tests {
             first_header: 600,
             last_header: 900,
         };
-        let receipt = json!({
-            "schema": 1, "helper_version": "0.1.0", "alethia_revision": "a", "reth_revision": "r",
-            "chain_id": 167001, "genesis_hash": B256::repeat_byte(1), "height": 900,
-            "block_hash": B256::repeat_byte(2), "state_root": B256::repeat_byte(3),
-            "finalized_height": 606, "finalized_hash": B256::repeat_byte(4), "first_header": 600,
-            "last_header": 900, "header_count": 301,
-            "state": {"accounts": 1, "storage_slots": 0, "bytecodes": 0, "storage_v2": true}
-        });
+        let receipt = receipt_json();
         check_el(&serde_json::to_vec(&receipt).unwrap(), &expected).unwrap();
         for (key, value) in [
             ("chain_id", json!(1)),
@@ -416,5 +252,34 @@ mod tests {
             changed.as_object_mut().unwrap().remove(key);
             assert!(check_el(&serde_json::to_vec(&changed).unwrap(), &expected).is_err(), "{key}");
         }
+    }
+
+    /// A rerun answers from the published receipt only for the same s and EL hash.
+    #[test]
+    fn a_published_root_answers_only_its_own_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(RECEIPT), receipt_json().to_string()).unwrap();
+        let checkpoint = |height, el_hash| Checkpoint {
+            landing: lander::el_bootstrap::Landing {
+                height,
+                parent_height: 600,
+                generation: 0,
+                el_hash,
+                comet_hash: B256::repeat_byte(5),
+            },
+            start: 0,
+            trust_height: 917,
+            trust_hash: B256::repeat_byte(6),
+        };
+        check_installed(dir.path(), &checkpoint(900, B256::repeat_byte(2))).unwrap();
+        for other in [checkpoint(906, B256::repeat_byte(2)), checkpoint(900, B256::repeat_byte(9))]
+        {
+            assert!(matches!(check_installed(dir.path(), &other), Err(ImportError::Candidate(_))));
+        }
+        fs::remove_file(dir.path().join(RECEIPT)).unwrap();
+        assert!(matches!(
+            check_installed(dir.path(), &checkpoint(900, B256::repeat_byte(2))),
+            Err(ImportError::Unavailable(_))
+        ));
     }
 }

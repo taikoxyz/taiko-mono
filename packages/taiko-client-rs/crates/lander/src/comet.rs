@@ -5,7 +5,6 @@ use std::time::Duration;
 use crate::native::{Commit, RawBlock};
 use abci::{config::MAX_SET_MEMBERS, key::ConsensusKey};
 use async_trait::async_trait;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::StreamExt;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -34,9 +33,6 @@ pub trait CometSource: Send + Sync {
     async fn status(&self) -> Result<CometStatus>;
     /// Reads a complete block and its decision certificate at exactly `height`.
     async fn block(&self, height: u64) -> Result<CertifiedBlock>;
-    /// Reads the unauthenticated validator-state preimage after `height`. Every failure is
-    /// [`LanderError::Temporary`].
-    async fn val_state(&self, height: u64) -> Result<Vec<u8>>;
     /// Reads the unauthenticated keys and powers stored for `height` (`/validators`), in the
     /// node's order; the caller checks them against a header. More than [`MAX_SET_MEMBERS`]
     /// members or a malformed page is [`LanderError::Encoding`].
@@ -141,30 +137,6 @@ struct CommitResponse {
     signed_header: SignedHeader,
 }
 
-/// Result from `abci_query`.
-#[derive(Deserialize)]
-struct QueryResponse {
-    /// The app's answer.
-    response: QueryResult,
-}
-
-/// Fields used from `ResponseQuery`; CometBFT omits a zero code and an empty value.
-#[derive(Deserialize)]
-struct QueryResult {
-    /// The app's result code; 0 answers the query.
-    #[serde(default)]
-    code: u32,
-    /// The answer's bytes in standard base64.
-    #[serde(default)]
-    value: Option<String>,
-    /// The app's reason for a nonzero code.
-    #[serde(default)]
-    log: Option<String>,
-}
-
-/// The most characters of a remote app's refusal log an error carries ([`HttpCometSource::echo`]).
-const MAX_ECHOED_LOG_CHARS: usize = 256;
-
 /// The most validators stock CometBFT's `/validators` returns per page.
 const VALIDATORS_PER_PAGE: usize = 100;
 
@@ -254,7 +226,7 @@ impl HttpCometSource {
         if let Some(error) = response.error {
             // Providers may echo the authenticated URL in error messages or data.
             let detail = format!("Comet {method}: JSON-RPC code {}", error.code);
-            return Err(if matches!(method, "block" | "commit" | "abci_query") {
+            return Err(if matches!(method, "block" | "commit") {
                 LanderError::Unavailable(detail)
             } else {
                 LanderError::Temporary(detail)
@@ -263,25 +235,6 @@ impl HttpCometSource {
         response
             .result
             .ok_or_else(|| LanderError::Encoding(format!("Comet {method} response has no result")))
-    }
-
-    /// `log` truncated to printable ASCII for an error, or withheld whole when it names a part
-    /// of the endpoint that may hold a credential.
-    fn echo(&self, log: &str) -> String {
-        let url = &self.url;
-        let parts = [
-            url.username(),
-            url.password().unwrap_or(""),
-            url.path().trim_matches('/'),
-            url.query().unwrap_or(""),
-        ];
-        if parts.iter().any(|part| !part.is_empty() && log.contains(part)) {
-            return "<log withheld: it names the endpoint>".into();
-        }
-        log.chars()
-            .take(MAX_ECHOED_LOG_CHARS)
-            .map(|c| if c == ' ' || c.is_ascii_graphic() { c } else { '?' })
-            .collect()
     }
 }
 
@@ -324,31 +277,6 @@ impl CometSource for HttpCometSource {
             )));
         }
         Ok(pair)
-    }
-
-    async fn val_state(&self, height: u64) -> Result<Vec<u8>> {
-        let params =
-            json!({"path":format!("/val_state/{height}"),"data":"","height":"0","prove":false});
-        // A lagging or unreadable answer is waited out, never a reason to stop.
-        let temporary = |error: LanderError| match error {
-            LanderError::Unavailable(detail) | LanderError::Encoding(detail) => {
-                LanderError::Temporary(detail)
-            }
-            other => other,
-        };
-        let query: QueryResponse = self.rpc("abci_query", params).await.map_err(temporary)?;
-        if query.response.code != 0 {
-            return Err(LanderError::Temporary(format!(
-                "the app rejects the validator state query at height {height} with code {}: {}",
-                query.response.code,
-                self.echo(query.response.log.as_deref().unwrap_or_default())
-            )));
-        }
-        STANDARD.decode(query.response.value.unwrap_or_default()).map_err(|_| {
-            LanderError::Temporary(format!(
-                "the validator state at height {height} is not standard base64"
-            ))
-        })
     }
 
     /// Reads keys and powers only: the RPC rebuilds priorities and the proposer, which must
@@ -410,23 +338,6 @@ fn annotate_history(error: LanderError, height: u64) -> LanderError {
             LanderError::Unavailable(format!("height {height}: {message}"))
         }
         other => other,
-    }
-}
-
-impl HttpCometSource {
-    /// Reads the header at `height` (`/header`) and nothing else.
-    pub async fn archive_header(&self, height: u64) -> Result<Header> {
-        #[derive(Deserialize)]
-        struct Response {
-            /// Header.
-            #[serde(deserialize_with = "deserialize_header")]
-            header: Header,
-        }
-        let res: Response = self.rpc("header", json!({"height":height.to_string()})).await?;
-        if res.header.height.value() != height {
-            return Err(LanderError::Encoding("archive header height mismatch".into()))
-        }
-        Ok(res.header)
     }
 }
 
@@ -741,41 +652,6 @@ mod tests {
         assert!(error.to_string().contains("height 7"));
     }
 
-    #[tokio::test]
-    async fn reads_the_validator_state_and_waits_on_any_refusal() {
-        let preimage = vec![7u8; 70];
-        for response in [
-            json!({"response":{"value":STANDARD.encode(&preimage),"height":"12"}}),
-            json!({"response":{"code":0,"value":STANDARD.encode(&preimage),"log":""}}),
-        ] {
-            let rpc = source(vec![success(response)], 8192, Duration::from_secs(2)).await;
-            assert_eq!(rpc.val_state(12).await.unwrap(), preimage);
-        }
-        let rpc = source(vec![success(json!({"response":{}}))], 8192, Duration::from_secs(2)).await;
-        assert_eq!(rpc.val_state(12).await.unwrap(), Vec::<u8>::new());
-        for response in [
-            success(json!({"response":{"code":1,"log":"not retained"}})),
-            success(json!({"response":{"code":0,"value":"not base64!"}})),
-            success(json!({"response":{"code":"zero"}})),
-            (json!({"jsonrpc":"2.0","id":1,"error":{"code":-32603}}), Duration::ZERO),
-            (json!({"__body":"<html>"}), Duration::ZERO),
-            (json!({"result":{}}), Duration::from_millis(200)),
-        ] {
-            let rpc = source(vec![response.clone()], 8192, Duration::from_millis(100)).await;
-            let error = rpc.val_state(12).await.unwrap_err();
-            assert!(matches!(error, LanderError::Temporary(_)), "{response:?}: {error}");
-        }
-        let refusal = success(
-            json!({"response":{"code":1,"log":"sidecar of retained height 12 is missing"}}),
-        );
-        let rpc = source(vec![refusal], 8192, Duration::from_secs(2)).await;
-        let error = rpc.val_state(12).await.unwrap_err().to_string();
-        assert!(
-            error.ends_with("with code 1: sidecar of retained height 12 is missing"),
-            "{error}"
-        );
-    }
-
     fn validator_pages(height: u64, total: usize, members: &[(ConsensusKey, u64)]) -> Vec<Value> {
         members
             .chunks(VALIDATORS_PER_PAGE)
@@ -822,27 +698,6 @@ mod tests {
             let error = rpc.archive_validators(12).await.unwrap_err();
             assert!(matches!(error, LanderError::Encoding(_)), "{error}");
         }
-    }
-
-    #[test]
-    fn refusal_logs_are_bounded_and_never_echo_the_endpoint() {
-        let url = "https://user-secret:pass-secret@provider/path-secret?key=query-secret";
-        let rpc =
-            HttpCometSource::new(Url::parse(url).unwrap(), Duration::from_secs(1), 1024).unwrap();
-        assert_eq!(rpc.echo("not retained (retained: 6..=12)"), "not retained (retained: 6..=12)");
-        assert_eq!(rpc.echo("line\nbreak\u{1b}[31m\u{e9}"), "line?break?[31m?");
-        assert_eq!(rpc.echo(&"x".repeat(1000)).len(), MAX_ECHOED_LOG_CHARS);
-        for secret in ["user-secret", "pass-secret", "path-secret", "key=query-secret", url] {
-            let echoed = rpc.echo(&format!("refused for {secret}"));
-            assert!(!echoed.contains(secret) && echoed.contains("withheld"), "{secret}: {echoed}");
-        }
-        let bare = HttpCometSource::new(
-            Url::parse("http://127.0.0.1:26657").unwrap(),
-            Duration::from_secs(1),
-            1024,
-        )
-        .unwrap();
-        assert_eq!(bare.echo("height 12 is not retained"), "height 12 is not retained");
     }
 
     #[tokio::test]

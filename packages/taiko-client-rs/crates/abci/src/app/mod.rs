@@ -435,7 +435,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Creates the app, validating `params` and loading any persisted state from `store`.
     ///
     /// The loaded state's consistency checks do not authenticate a coherently rewritten state
-    /// file. Repair is a fresh checkpoint import or clearing all three stores.
+    /// file. Repair is a fresh state sync or clearing all three stores.
     pub fn new(
         l1: L,
         engine: E,

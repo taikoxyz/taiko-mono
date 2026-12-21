@@ -14,7 +14,6 @@ use abci::{
         },
     },
     staking::{self, StakingWords},
-    switch::StartCheckpointError,
 };
 use alloy::sol_types::SolCall;
 use alloy_consensus::Header;
@@ -555,41 +554,6 @@ impl LandingSource for RpcLandingSource {
         }
         Ok(())
     }
-}
-
-/// On a switching network, checks that the L1 SignalService checkpoint at S holds
-/// `start_state_root`, the state root of the EL header whose hash is the start's. Only checkpoint
-/// import at s = S needs it; the hash field is always zero. A failed read is retryable; a mismatch
-/// is `Safety`.
-pub(crate) async fn verify_start_checkpoint<L: AnchorSource + ?Sized>(
-    l1: &L,
-    params: &ChainParams,
-    snapshot: &LandingSnapshot,
-    start_state_root: B256,
-) -> Result<()> {
-    if params.switch.is_none() {
-        return Ok(());
-    }
-    let start = snapshot.genesis.genesis_height;
-    let checkpoint =
-        abci::switch::start_checkpoint(l1, snapshot.inbox, start, snapshot.l1_block_hash)
-            .await
-            .map_err(|error| match error {
-                StartCheckpointError::L1(error) => anchor_error(error),
-                StartCheckpointError::InvalidSignalService => {
-                    LanderError::Configuration(error.to_string())
-                }
-                StartCheckpointError::InvalidCheckpoint => LanderError::Safety(error.to_string()),
-            })?;
-    if checkpoint.blockNumber.to::<u64>() != start ||
-        checkpoint.stateRoot.is_zero() ||
-        checkpoint.stateRoot != start_state_root
-    {
-        return Err(LanderError::Safety(
-            "SignalService checkpoint contradicts the start's height or state root".into(),
-        ));
-    }
-    Ok(())
 }
 
 /// Prove the deployment, generation 0's record and checkpoint. Read maxAnchorAge from that record.

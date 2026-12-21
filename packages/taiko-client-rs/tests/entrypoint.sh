@@ -14,9 +14,8 @@
 #   PULL_POLICY=missing  reuse images already present on the daemon instead of
 #                        pulling them on every run.
 #   TAIKO_CLIENT_RS_TEST_LANE=native|devnet  run one of CI's two lanes within the selected
-#                        tier: `native` is the governance_recovery binary (stock Comet, native
-#                        EL and the recovery test image), `devnet` every other scenario. Unset
-#                        runs both.
+#                        tier: `native` is the governance_recovery binary (stock Comet and the
+#                        recovery test image), `devnet` every other scenario. Unset runs both.
 
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,8 +35,8 @@ if [[ "${1:-}" == "--full" ]]; then
     filter='kind(test)'
 fi
 # The lane term joins the listing too, so helper preparation follows the lane. Only the
-# governance_recovery binary (NATIVE_SUITE in selected_dependencies.py) needs stock Comet, the
-# native EL or the recovery image; splitting on it keeps those builds out of the devnet lane.
+# governance_recovery binary (NATIVE_SUITE in selected_dependencies.py) needs stock Comet or the
+# recovery image; splitting on it keeps those builds out of the devnet lane.
 # Parenthesize the tier filter so the lane term binds to all of it, even across a top-level `|`.
 case "${TAIKO_CLIENT_RS_TEST_LANE:-}" in
     '') ;;
@@ -195,7 +194,6 @@ if [[ " $dependencies " == *' lander-anvil-image '* ]]; then
 fi
 default_el_image=alethia-reth:etna-f022efafb2517716c692f7c052f17d7e30f7d215
 if [[ " $dependencies " == *' reth-image '* ]]; then
-    # The Linux EL helper can extract the pinned binary from this image after it is prepared.
     if [[ -z "${ALETHIA_RETH_IMAGE:-}" ]]; then
         export ALETHIA_RETH_IMAGE="$default_el_image"
         if ! docker image inspect "$ALETHIA_RETH_IMAGE" > /dev/null 2>&1; then
@@ -221,12 +219,6 @@ fi
 if [[ " $dependencies " == *' comet '* ]]; then
     run_child bash ./script/build_stock_comet.sh
     export ETNA_COMET_BIN="$PWD/target/etna-signer/cometbft"
-fi
-if [[ " $dependencies " == *' el '* ]]; then
-    run_child bash ./script/build_etna_el_import.sh
-    export ETNA_EL_IMPORT_BIN="${ETNA_EL_IMPORT_BIN:-$PWD/target/etna-signer/etna-el-import}"
-    run_child bash ./script/build_etna_el_runtime.sh
-    export ETNA_EL_BIN="${ETNA_EL_BIN:-$PWD/target/etna-signer/alethia-reth}"
 fi
 
 # Only these selected consumers need the complete Linux runtime. Never remove an explicit

@@ -1,28 +1,24 @@
-//! Offline checkpoint import: authenticate a package against own finalized L1, build app, Comet
-//! and EL stores in a private stage, then publish them by one rename. It never touches signer
-//! files; the stores get a fresh store instance ID.
+//! The EL bootstrap before stock state sync: authenticate a retained landed checkpoint s against
+//! own finalized L1, install the EL at s in a private stage, publish it by one rename, and print
+//! the state-sync trust root. It never touches signer files.
 //!
-//! Root layout: `import.lock` (flock, inherited by helpers), `halted.json` (Safety latch),
-//! `stage/` (private), `ready/{app,comet,el}` (published).
-use alloy_primitives::B256;
-use lander::checkpoint_import::{ImportError, VerifiedImport};
+//! Root layout: `import.lock` (flock, inherited by helpers), `stage/` (private),
+//! `ready/{el,el.json}` (published: the EL datadir and the helper's receipt).
+use alloy_primitives::{B256, hex};
+use lander::el_bootstrap::{Checkpoint, ImportError};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 use url::Url;
 
-/// Collection of publishable app packages from read-only archive RPC.
-pub mod export;
-/// The stock Comet and EL install helpers.
+/// The EL install helper.
 mod helpers;
-/// Bounded package input and the stock dir.
-mod package;
 
-/// Candidate and unavailable failures never create a terminal latch.
+/// Every import step reports one of the three failure classes.
 type R<T> = Result<T, ImportError>;
 /// Reject untrusted or inconsistent inputs.
 fn bad(m: impl ToString) -> ImportError {
@@ -37,10 +33,7 @@ fn io(e: std::io::Error) -> ImportError {
     unavailable(format!("storage: {:?}", e.kind()))
 }
 
-/// The Safety latch beside the stage.
-const HALTED: &str = "halted.json";
-
-/// The deployment and own L1 the import and export authenticate against. The L1 endpoint must be
+/// The deployment and own L1 the import authenticates against. The L1 endpoint must be
 /// the operator's own node: it supplies every finality and proof read.
 #[derive(clap::Args, Clone, Debug)]
 pub struct Own {
@@ -70,7 +63,7 @@ impl Own {
     }
 }
 
-/// The own L1 of `import` and `export`, every read bounded by its own deadline.
+/// The own L1 of `import`, every read bounded by its own deadline.
 type OwnL1 = abci::l1::ReadBounded<abci::RpcL1Source>;
 
 /// The own L1 at `url`, each read bounded by `L1_READ_DEADLINE` but the reads as a whole
@@ -88,13 +81,16 @@ fn own_l1(url: Url) -> OwnL1 {
     }
 }
 
-/// The local inputs of one import. None of them may lie inside ROOT.
+/// The local inputs of one import. None of the paths may lie inside ROOT.
 #[derive(clap::Args, Clone, Debug)]
 pub struct Inputs {
-    /// Package directory holding `package.json`, `execution_headers.jsonl` and `blocks.jsonl`
-    /// (from `export`).
+    /// The generation's original stock `genesis.json`.
     #[arg(long)]
-    pub package: PathBuf,
+    pub comet_genesis: PathBuf,
+    /// Canonical EL RPC serving `debug_getRawHeader`. Untrusted: every header is checked by hash
+    /// links down from the landed EL hash of s.
+    #[arg(long = "l2.http", value_parser = crate::flags::common::http_url)]
+    pub l2_http: Url,
     /// A stopped EL datadir holding the state at the checkpoint. No alethia-reth may run on it
     /// for the duration of the import; it is copied and never written.
     #[arg(long)]
@@ -106,26 +102,12 @@ pub struct Inputs {
     /// The `etna-el-import` helper.
     #[arg(long)]
     pub el_helper: PathBuf,
-    /// The `etna-comet-import` helper.
-    #[arg(long)]
-    pub comet_helper: PathBuf,
-    /// Stock Comet `config.toml`, copied verbatim to `ready/comet/config/config.toml`. Its
-    /// `db_backend` must be absent or `goleveldb`, and its `db_dir` absent or `data`.
-    #[arg(long)]
-    pub comet_config: PathBuf,
 }
 
 impl Inputs {
     /// Every input path, for the ROOT overlap check.
-    fn paths(&self) -> [&Path; 6] {
-        [
-            &self.package,
-            &self.el_source,
-            &self.el_chain,
-            &self.el_helper,
-            &self.comet_helper,
-            &self.comet_config,
-        ]
+    fn paths(&self) -> [&Path; 4] {
+        [&self.comet_genesis, &self.el_source, &self.el_chain, &self.el_helper]
     }
 }
 
@@ -186,11 +168,10 @@ enum Begun {
     AlreadyReady,
 }
 
-/// Take the root lock, refuse a halted root or overlapping `inputs`, answer a published root, and
-/// replace any interrupted stage with a fresh one.
+/// Take the root lock, refuse overlapping `inputs`, answer a published root, and replace any
+/// interrupted stage with a fresh one.
 fn begin(root: &Path, inputs: &[&Path]) -> R<Begun> {
     let lock = lock_root(root)?;
-    check_latch(root)?;
     let stage = root.join("stage");
     if exists(&root.join("ready"))? {
         // A crash between the publishing rename and the stage removal leaves the rest behind.
@@ -209,7 +190,7 @@ fn begin(root: &Path, inputs: &[&Path]) -> R<Begun> {
     Ok(Begun::Stage(lock, stage))
 }
 
-/// The mode of published ROOT and `ready`, so stock Comet under its own UID reaches `ready/comet`.
+/// The mode of published ROOT and `ready`, so an EL under its own UID reaches `ready/el`.
 const TRAVERSE_ONLY: u32 = 0o711;
 
 /// Make `stage/ready` durable, publish it as `ROOT/ready` by one rename, then drop the stage.
@@ -227,128 +208,39 @@ fn publish(root: &Path) -> R<()> {
     sync(root)
 }
 
-/// Persist an authenticated contradiction as the root's first cause; other failures pass through.
-fn latch<T>(root: &Path, r: R<T>) -> R<T> {
-    if let Err(e @ ImportError::Safety(detail)) = &r {
-        let bytes = serde_json::to_vec(e).expect("plain error");
-        if let Err(storage) = write_first(&root.join(HALTED), &bytes) {
-            return Err(ImportError::Safety(format!(
-                "{detail}; failed to persist {HALTED}: {storage}"
-            )));
-        }
-    }
-    r
-}
-
-/// Refuse every run of a root that holds authenticated contradiction evidence.
-fn check_latch(root: &Path) -> R<()> {
-    let path = root.join(HALTED);
-    if !exists(&path)? {
-        return Ok(());
-    }
-    match serde_json::from_slice(&read(&path, 1 << 20)?) {
-        Ok(e @ ImportError::Safety(_)) => Err(e),
-        _ => Err(bad(format!("invalid safety latch {}", path.display()))),
-    }
-}
-
-/// The root's phase and a published app store's generation and execution floor, as JSON.
-/// Read-only. A fixed-start import has no AppState until InitChain, so both are null.
-pub fn status(root: &Path) -> R<Value> {
-    let ready = root.join("ready");
-    let phase = match check_latch(root) {
-        Err(ImportError::Safety(_)) => "halted",
-        Err(e) => return Err(e),
-        Ok(()) if exists(&ready)? => "ready",
-        Ok(()) if exists(&root.join("stage"))? => "interrupted",
-        Ok(()) => "absent",
-    };
-    // A plain read: `Store::load` would remove a running app's in-flight temporary file.
-    let path = ready.join("app").join(abci::store::STATE_FILE);
-    let state: Option<abci::store::AppState> = if phase == "ready" && exists(&path)? {
-        let bytes = read(&path, 64 << 20)?;
-        Some(serde_json::from_slice(&bytes).map_err(|e| bad(format!("installed app state: {e}")))?)
-    } else {
-        None
-    };
-    Ok(json!({
-        "phase": phase,
-        "generation": state.as_ref().map(|s| s.generation),
-        "execution_floor": state.and_then(|s| s.execution_floor).map(|f| f.number),
-    }))
-}
-
-/// Import one checkpoint package into `ROOT/ready`, or answer an earlier one.
-pub async fn import(own: &Own, inputs: &Inputs, root: &Path) -> R<Value> {
+/// Install the EL at the landed checkpoint `height` into `ROOT/ready`, or answer an earlier install
+/// of the same checkpoint, then report s and the state-sync trust root.
+pub async fn import(own: &Own, inputs: &Inputs, height: u64, root: &Path) -> R<Value> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(root).map_err(io)?;
     let root = &fs::canonicalize(root).map_err(io)?;
-    let (lock, stage) = match begin(root, &inputs.paths())? {
-        Begun::Stage(lock, stage) => (lock, stage),
-        Begun::AlreadyReady => return status(root),
-    };
-    let config = comet_config(&inputs.comet_config)?;
+    let begun = begin(root, &inputs.paths())?;
+    let genesis: abci::GenesisDoc = serde_json::from_slice(&read(&inputs.comet_genesis, 16 << 20)?)
+        .map_err(|_| bad("invalid --comet-genesis"))?;
     let (params, l1) = own.connect().await?;
-    let stock = stage.join("stock");
-    mkdir(&stock)?;
-    // Writes stock/blocks.jsonl from the verified frames; the package is not reread.
-    let v = latch(root, package::verify(&inputs.package, &params, &l1, Some(&stock)).await)?;
-    let ready = stage.join("ready");
-    mkdir(&ready)?;
-    mkdir(&ready.join("app"))?;
-    let comet = ready.join("comet");
-    if v.first_height().is_some() {
-        package::write_stock_dir(&stock, &v)?;
-        helpers::comet_install(&lock, &inputs.comet_helper, &comet, &stock, &v).await?;
-    } else {
-        // s = o starts from the original genesis through stock InitChain.
-        mkdir(&comet)?;
-        mkdir(&comet.join("config"))?;
-        mkdir(&comet.join("data"))?;
-        write_new(
-            &comet.join("config/genesis.json"),
-            &serde_json::to_vec(v.genesis()).map_err(bad)?,
-        )?;
+    let checkpoint =
+        lander::el_bootstrap::authenticate_checkpoint(&genesis, height, &params, &l1).await?;
+    match begun {
+        Begun::Stage(lock, stage) => {
+            let ready = stage.join("ready");
+            mkdir(&ready)?;
+            mkdir(&stage.join("scratch"))?;
+            helpers::el_install(&lock, inputs, &stage, &params, &l1, &checkpoint).await?;
+            publish(root)?;
+            drop(lock);
+        }
+        Begun::AlreadyReady => helpers::check_installed(&root.join("ready"), &checkpoint)?,
     }
-    mkdir(&comet.join("run"))?;
-    // Replaces the instance ID the stock helper wrote.
-    crate::store_instance::write_fresh(&comet.join("data")).map_err(io)?;
-    write_new(&comet.join("config/config.toml"), &config)?;
-    mkdir(&stage.join("scratch"))?;
-    let manifest = latch(root, helpers::Manifest::new(&params, &v))?;
-    helpers::el_install(&lock, inputs, &stage, &manifest, &params, &v).await?;
-    let store = abci::Store::new(ready.join("app"));
-    let stored = if v.first_height().is_some() {
-        // Keep the authenticated s - 1 preimage: retention uses it as the `/val_state` base.
-        v.val_state_before()
-            .map_or(Ok(()), |before| store.save_val_state(before))
-            .and_then(|()| store.install_import(v.state(), v.recovery_bootstrap()))
-    } else {
-        // InitChain authenticates the start itself.
-        v.recovery_bootstrap().map_or(Ok(()), |b| store.save_recovery_bootstrap(b))
-    };
-    stored.map_err(|e| unavailable(format!("app store: {e}")))?;
-    publish(root)?;
-    drop(lock);
-    status(root)
+    Ok(report(&checkpoint))
 }
 
-/// Read the Comet config to install; it must keep GoLevelDB stores in `data`. CometBFT reads keys
-/// case-insensitively, so every spelling is checked.
-fn comet_config(path: &Path) -> R<Vec<u8>> {
-    let bytes = read(path, 1 << 20)?;
-    let table: toml::Table = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .ok_or_else(|| bad("invalid Comet config TOML"))?;
-    for (key, value) in &table {
-        if key.eq_ignore_ascii_case("db_backend") && value.as_str() != Some("goleveldb") {
-            return Err(bad("checkpoint import requires db_backend = \"goleveldb\""));
-        }
-        if key.eq_ignore_ascii_case("db_dir") && value.as_str() != Some("data") {
-            return Err(bad("checkpoint import requires db_dir = \"data\", the stock default"));
-        }
-    }
-    Ok(bytes)
+/// The one JSON line `import` prints. `trust_hash` is bare hex, as Comet's `trust_hash` takes it.
+fn report(checkpoint: &Checkpoint) -> Value {
+    json!({
+        "height": checkpoint.landing.height,
+        "el_hash": checkpoint.landing.el_hash,
+        "trust_height": checkpoint.trust_height,
+        "trust_hash": hex::encode_upper(checkpoint.trust_hash),
+    })
 }
 
 /// Read at most `limit` bytes of a local file.
@@ -387,35 +279,6 @@ fn chmod(path: &Path, mode: u32) -> R<()> {
 /// Create a new private file. Durability comes from [`sync_tree`] before publication.
 fn create(path: &Path) -> R<File> {
     OpenOptions::new().create_new(true).write(true).mode(0o600).open(path).map_err(io)
-}
-
-/// Create a new private file holding `bytes`.
-fn write_new(path: &Path, bytes: &[u8]) -> R<()> {
-    create(path)?.write_all(bytes).map_err(io)
-}
-
-/// Append each of `values` to `out` as one JSON line.
-fn write_lines<T: serde::Serialize>(
-    out: &mut impl Write,
-    values: impl IntoIterator<Item = T>,
-) -> R<()> {
-    for value in values {
-        serde_json::to_writer(&mut *out, &value).map_err(|e| bad(format!("JSON line: {e}")))?;
-        out.write_all(b"\n").map_err(io)?;
-    }
-    Ok(())
-}
-
-/// Durably create `path` holding `bytes`; an existing `path` is kept (the first write wins).
-fn write_first(path: &Path, bytes: &[u8]) -> R<()> {
-    let dir = path.parent().expect("a file in a directory");
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
-    file.write_all(bytes).and_then(|()| file.as_file().sync_all()).map_err(io)?;
-    match file.persist_noclobber(path) {
-        Err(e) if e.error.kind() != std::io::ErrorKind::AlreadyExists => return Err(io(e.error)),
-        _ => {}
-    }
-    sync(dir)
 }
 
 /// Remove a directory tree, if present. Links are removed, never followed.
@@ -471,17 +334,10 @@ mod tests {
         let outside = dir.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("sentinel"), b"operator data").unwrap();
-        assert_eq!(status(&root).unwrap()["phase"], "absent");
-        for component in ["app", "comet", "el"] {
-            let path = root.join("stage/ready").join(component);
-            fs::create_dir_all(&path).unwrap();
-            fs::write(path.join("junk"), b"interrupted").unwrap();
-        }
-        std::os::unix::fs::symlink(&outside, root.join("stage/ready/el/link")).unwrap();
-        assert_eq!(
-            status(&root).unwrap(),
-            json!({"phase":"interrupted","generation":null,"execution_floor":null})
-        );
+        let el = root.join("stage/ready/el");
+        fs::create_dir_all(&el).unwrap();
+        fs::write(el.join("junk"), b"interrupted").unwrap();
+        std::os::unix::fs::symlink(&outside, el.join("link")).unwrap();
         let (_lock, stage) = staged(begin(&root, &[]).unwrap());
         assert_eq!(stage, root.join("stage"));
         assert_eq!(fs::read_dir(&stage).unwrap().count(), 0);
@@ -494,22 +350,17 @@ mod tests {
     fn publish_renames_the_complete_stage_and_reruns_report_ready() {
         let (_dir, root) = root();
         let (lock, stage) = staged(begin(&root, &[]).unwrap());
-        fs::create_dir_all(stage.join("ready/app")).unwrap();
-        fs::write(stage.join("ready/app/x"), b"x").unwrap();
-        fs::create_dir(stage.join("stock")).unwrap();
+        fs::create_dir_all(stage.join("ready/el")).unwrap();
+        fs::write(stage.join("ready/el/x"), b"x").unwrap();
+        fs::create_dir(stage.join("scratch")).unwrap();
         publish(&root).unwrap();
         drop(lock);
-        assert_eq!(fs::read(root.join("ready/app/x")).unwrap(), b"x");
+        assert_eq!(fs::read(root.join("ready/el/x")).unwrap(), b"x");
         assert!(!root.join("stage").exists());
-        assert_eq!(
-            status(&root).unwrap(),
-            json!({"phase":"ready","generation":null,"execution_floor":null})
-        );
-        fs::create_dir_all(root.join("stage/stock")).unwrap();
+        fs::create_dir_all(root.join("stage/scratch")).unwrap();
         assert!(matches!(begin(&root, &[]).unwrap(), Begun::AlreadyReady));
         assert!(!root.join("stage").exists());
-        assert_eq!(fs::read(root.join("ready/app/x")).unwrap(), b"x");
-        assert_eq!(status(&root).unwrap()["phase"], "ready");
+        assert_eq!(fs::read(root.join("ready/el/x")).unwrap(), b"x");
     }
 
     #[test]
@@ -521,43 +372,14 @@ mod tests {
         assert_eq!(mode(&stage), 0o700);
         let ready = stage.join("ready");
         mkdir(&ready).unwrap();
-        for store in ["app", "comet", "el"] {
-            mkdir(&ready.join(store)).unwrap();
-        }
+        mkdir(&ready.join("el")).unwrap();
         publish(&root).unwrap();
         drop(lock);
         let ready = root.join("ready");
         assert_eq!((mode(&root), mode(&ready)), (0o711, 0o711));
-        for store in ["app", "el"] {
-            assert_eq!(mode(&ready.join(store)), 0o700, "{store}");
-        }
+        assert_eq!(mode(&ready.join("el")), 0o700);
         assert_eq!(mode(&root.join("import.lock")) & 0o077, 0);
         assert!(!root.join("stage").exists());
-    }
-
-    /// Only an authenticated contradiction is terminal.
-    #[test]
-    fn halted_latch_survives_and_blocks_every_rerun() {
-        let (_dir, root) = root();
-        for error in [bad("publisher"), ImportError::Unavailable("missing state".into())] {
-            assert_eq!(latch::<()>(&root, Err(error.clone())), Err(error));
-            assert!(!root.join("halted.json").exists());
-        }
-        assert!(matches!(begin(&root, &[]), Ok(Begun::Stage(..))));
-        let fatal = ImportError::Safety("own finalized contradiction".into());
-        assert_eq!(latch::<()>(&root, Err(fatal.clone())), Err(fatal.clone()));
-        let later = ImportError::Safety("a later contradiction".into());
-        assert_eq!(latch::<()>(&root, Err(later.clone())), Err(later));
-        let latched = root.join("halted.json").metadata().unwrap();
-        assert_eq!(latched.permissions().mode() & 0o077, 0, "the latch is owner-only");
-        for _ in 0..2 {
-            assert_eq!(begin(&root, &[]).err(), Some(fatal.clone()));
-        }
-        // The halted run's stage is evidence.
-        assert!(root.join("stage").exists());
-        assert_eq!(status(&root).unwrap()["phase"], "halted");
-        fs::write(root.join("halted.json"), br#"{"class":"candidate","detail":"x"}"#).unwrap();
-        assert!(matches!(begin(&root, &[]), Err(ImportError::Candidate(_))));
     }
 
     #[tokio::test]
@@ -572,31 +394,6 @@ mod tests {
         assert!(matches!(begin(&root, &[]), Err(ImportError::Unavailable(_))));
         assert!(child.wait().await.unwrap().success());
         drop(lock_root(&root).unwrap());
-    }
-
-    #[test]
-    fn comet_config_requires_goleveldb_stores() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        for (body, accepted) in [
-            ("", true),
-            ("moniker = \"a\"\n[p2p]\nladdr = \"tcp://0.0.0.0:26656\"\n", true),
-            ("db_backend = \"goleveldb\"\n", true),
-            ("db_backend = \"memdb\"\n", false),
-            ("DB_Backend = \"memdb\"\n", false),
-            ("db_backend = = \"goleveldb\"\n", false),
-            ("db_dir = \"data\"\n", true),
-            ("db_dir = \"elsewhere\"\n", false),
-            ("DB_DIR = \"/srv/comet/data\"\n", false),
-            ("db_dir = 7\n", false),
-        ] {
-            fs::write(&path, body).unwrap();
-            match comet_config(&path) {
-                Ok(bytes) if accepted => assert_eq!(bytes, body.as_bytes()),
-                Err(ImportError::Candidate(_)) if !accepted => {}
-                other => panic!("{body:?}: {other:?}"),
-            }
-        }
     }
 
     /// A 20 s answer exceeds the 12 s default HTTP timeout but not the 30 s read deadline. The

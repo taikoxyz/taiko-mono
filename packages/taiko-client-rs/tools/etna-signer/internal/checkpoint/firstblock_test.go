@@ -34,6 +34,28 @@ import (
 // firstHeight is the fixtures' initial_height; the failure needs one above 1.
 const firstHeight = 71
 
+// etnaParams returns the fixed consensus params of every Etna genesis.
+func etnaParams() *types.ConsensusParams {
+	params := types.DefaultConsensusParams()
+	params.Block.MaxBytes = 2097152 // abci::genesis::BLOCK_MAX_BYTES
+	params.Evidence.MaxAgeNumBlocks = 16
+	params.Evidence.MaxAgeDuration = 3 * time.Minute
+	params.Evidence.MaxBytes = 0
+	params.Validator.PubKeyTypes = []string{"secp256k1eth"}
+	params.Version.App = 1
+	return params
+}
+
+// sameCommit compares a stored commit with the input one byte for byte.
+func sameCommit(stored, input *types.Commit) bool {
+	if stored == nil {
+		return false
+	}
+	a, e1 := stored.ToProto().Marshal()
+	b, e2 := input.ToProto().Marshal()
+	return e1 == nil && e2 == nil && bytes.Equal(a, b)
+}
+
 // firstBlockApp is a deterministic ABCI app with the Etna app's height rules.
 type firstBlockApp struct {
 	abci.BaseApplication
@@ -629,49 +651,20 @@ func TestRepairRefusesAKeptResponseItCannotLoad(t *testing.T) {
 	}
 }
 
-// Every validator set the checkpoint tools read has at most 128 members.
+// Every validator set the first-block tools read has at most 128 members.
 func TestSet129IsRefused(t *testing.T) {
 	keys := make([]Validator, 129)
-	members := make([]*types.Validator, 129)
 	for i := range keys {
 		key := secp256k1eth.PrivKey(bytes.Repeat([]byte{byte(7 + i)}, 32)).PubKey()
 		keys[i] = Validator{Key: hexBytes(key.Bytes()), Power: 1}
-		members[i] = types.NewValidator(key, 1)
 	}
 
-	t.Run("window frame and peer export validators", func(t *testing.T) {
+	t.Run("peer export validators", func(t *testing.T) {
 		if set, err := validatorSet(keys[:128]); err != nil || set.Size() != 128 {
 			t.Fatalf("refused 128 validators: %v", err)
 		}
 		if _, err := validatorSet(keys); err == nil || !strings.Contains(err.Error(), "invalid validator count") {
 			t.Fatalf("accepted 129 validators: %v", err)
-		}
-	})
-
-	t.Run("validator-state preimage", func(t *testing.T) {
-		full := types.NewValidatorSet(members[:128])
-		one := types.NewValidatorSet(members[:1])
-		over := types.NewValidatorSet(members)
-		if MaxValidatorStateBytes != 33024 {
-			t.Fatalf("MaxValidatorStateBytes %d", MaxValidatorStateBytes)
-		}
-		raw := makePreimage(100, full, full, 0, 0)
-		if len(raw) != MaxValidatorStateBytes {
-			t.Fatalf("two 128-member sets take %d bytes", len(raw))
-		}
-		if _, current, next, err := DecodeValState(raw); err != nil || current.Size() != 128 || next.Size() != 128 {
-			t.Fatalf("refused two 128-member sets: %v", err)
-		}
-		for name, raw := range map[string][]byte{
-			"129 members signing s + 1": makePreimage(100, over, one, 0, 0),
-			"129 members signing s + 2": makePreimage(100, one, over, 0, 0),
-		} {
-			if len(raw) > MaxValidatorStateBytes {
-				t.Fatalf("%s: %d bytes exceed the byte bound, which would refuse it first", name, len(raw))
-			}
-			if _, _, _, err := DecodeValState(raw); err == nil {
-				t.Fatalf("%s: accepted", name)
-			}
 		}
 	})
 

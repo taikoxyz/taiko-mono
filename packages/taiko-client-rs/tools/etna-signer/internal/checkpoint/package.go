@@ -1,18 +1,12 @@
-// Package checkpoint installs a checkpoint window, already authenticated by the Rust caller, into
-// fresh offline stock CometBFT stores.
+// Package checkpoint repairs a generation's first block in offline stock CometBFT stores.
 package checkpoint
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 	pb "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -22,9 +16,6 @@ import (
 
 // maxValidators must equal etna_core::params::MAX_SET_MEMBERS.
 const maxValidators = 128
-
-// MaxValidatorStateBytes bounds a validator-state preimage: the head and two full sets, 33,024.
-const MaxValidatorStateBytes = 192 + 2*(32+128*maxValidators)
 
 // Block is one blocks.jsonl line, the Rust WindowBlock shape.
 type Block struct {
@@ -51,13 +42,6 @@ type PartSet struct {
 	Hash  string `json:"hash"`
 }
 
-// Report names the installed window; the caller compares it with what it authenticated.
-type Report struct {
-	FirstHeight int64   `json:"first_height"`
-	LastHeight  int64   `json:"last_height"`
-	BlockID     BlockID `json:"block_id"`
-}
-
 // blockRecord is one decoded window height.
 type blockRecord struct {
 	block  *types.Block
@@ -75,14 +59,6 @@ func decodeHex(s string, max int) ([]byte, error) {
 	return hex.DecodeString(s[2:])
 }
 
-// BlockMaxBytes must equal abci::genesis::BLOCK_MAX_BYTES (1,572,864 + 4,096 × 128).
-const BlockMaxBytes = 2097152
-
-// fixedParams accepts only the fixed Etna consensus params; the evidence age limits must equal
-// abci::genesis::EVIDENCE_MAX_AGE_*.
-func fixedParams(p types.ConsensusParams) bool {
-	return p.Block.MaxBytes == BlockMaxBytes && p.Block.MaxGas == -1 && p.Evidence.MaxAgeNumBlocks == 16 && p.Evidence.MaxAgeDuration == 3*time.Minute && p.Evidence.MaxBytes == 0 && len(p.Validator.PubKeyTypes) == 1 && p.Validator.PubKeyTypes[0] == "secp256k1eth" && p.Version.App == 1 && p.ABCI.VoteExtensionsEnableHeight == 0
-}
 func validatorSet(input []Validator) (*types.ValidatorSet, error) {
 	if len(input) == 0 || len(input) > maxValidators {
 		return nil, errors.New("invalid validator count")
@@ -113,160 +89,8 @@ func validatorSet(input []Validator) (*types.ValidatorSet, error) {
 	return types.NewValidatorSet(vals), nil
 }
 
-// DecodeValState strictly decodes a validator-state preimage, retaining signed priorities and
-// stored proposers.
-func DecodeValState(raw []byte) (int64, *types.ValidatorSet, *types.ValidatorSet, error) {
-	bad := func() (int64, *types.ValidatorSet, *types.ValidatorSet, error) {
-		return 0, nil, nil, errors.New("noncanonical validator-state preimage")
-	}
-	if len(raw) < 256 || len(raw)%32 != 0 || len(raw) > MaxValidatorStateBytes {
-		return bad()
-	}
-	tag := make([]byte, 32)
-	copy(tag, "ETNA_VAL_STATE_V1")
-	if !bytes.Equal(raw[:32], tag) {
-		return bad()
-	}
-	word := func(at int) (uint64, bool) {
-		b := raw[at : at+32]
-		return binary.BigEndian.Uint64(b[24:]), bytes.Equal(b[:24], make([]byte, 24))
-	}
-	h, ok := word(32)
-	if !ok || h > math.MaxInt64-2 {
-		return bad()
-	}
-	off, ok := word(64)
-	if !ok || off != 192 {
-		return bad()
-	}
-	pa, ok := word(96)
-	if !ok {
-		return bad()
-	}
-	off2, ok := word(128)
-	if !ok {
-		return bad()
-	}
-	pbIndex, ok := word(160)
-	if !ok {
-		return bad()
-	}
-	pos := 192
-	sets := make([]*types.ValidatorSet, 0, 2)
-	for idx, proposer := range []uint64{pa, pbIndex} {
-		if pos+32 > len(raw) || (idx == 1 && uint64(pos) != off2) {
-			return bad()
-		}
-		count, ok := word(pos)
-		pos += 32
-		if !ok || count == 0 || count > maxValidators || count > uint64((len(raw)-pos)/128) || proposer >= count {
-			return bad()
-		}
-		input := make([]Validator, int(count))
-		priorities := make([]int64, int(count))
-		for i := range input {
-			prefix, ok := word(pos)
-			if !ok || (prefix != 2 && prefix != 3) {
-				return bad()
-			}
-			key := append([]byte{byte(prefix)}, raw[pos+32:pos+64]...)
-			power, ok := word(pos + 64)
-			if !ok || power > math.MaxInt64 {
-				return bad()
-			}
-			input[i] = Validator{Key: hexBytes(key), Power: int64(power)}
-			priority := int64(binary.BigEndian.Uint64(raw[pos+120 : pos+128]))
-			fill := byte(0)
-			if priority < 0 {
-				fill = 255
-			}
-			if !bytes.Equal(raw[pos+96:pos+120], bytes.Repeat([]byte{fill}, 24)) {
-				return bad()
-			}
-			priorities[i] = priority
-			pos += 128
-		}
-		set, e := validatorSet(input)
-		if e != nil {
-			return bad()
-		}
-		for i, v := range set.Validators {
-			if hexBytes(v.PubKey.Bytes()) != input[i].Key {
-				return bad()
-			}
-			v.ProposerPriority = priorities[i]
-		}
-		set.Proposer = set.Validators[int(proposer)].Copy()
-		sets = append(sets, set)
-	}
-	if pos != len(raw) {
-		return bad()
-	}
-	return int64(h), sets[0], sets[1], nil
-}
-
-// decodeGenesis reads the original GenesisDoc. Stock parsing turns InitialHeight 0 into 1, so the
-// original value is checked first.
-func decodeGenesis(raw []byte) (*types.GenesisDoc, error) {
-	var identity struct {
-		InitialHeight string `json:"initial_height"`
-	}
-	if e := json.Unmarshal(raw, &identity); e != nil {
-		return nil, e
-	}
-	originalHeight, e := strconv.ParseInt(identity.InitialHeight, 10, 64)
-	if e != nil || originalHeight < 1 {
-		return nil, errors.New("missing or nonpositive original InitialHeight")
-	}
-	g, e := types.GenesisDocFromJSON(raw)
-	if e != nil {
-		return nil, e
-	}
-	if g.InitialHeight != originalHeight || g.InitialHeight > math.MaxInt64-2 || g.ConsensusParams == nil || !fixedParams(*g.ConsensusParams) {
-		return nil, errors.New("unsupported genesis parameters")
-	}
-	return g, nil
-}
-
-// checkFullSet holds a stored set to what stock requires of it, including a byte-exact protobuf
-// round trip.
-func checkFullSet(set *types.ValidatorSet) error {
-	if err := set.ValidateBasic(); err != nil {
-		return fmt.Errorf("validator set fails stock ValidateBasic: %w", err)
-	}
-	_, member := set.GetByAddress(set.Proposer.Address)
-	if member == nil || !member.PubKey.Equals(set.Proposer.PubKey) || member.VotingPower != set.Proposer.VotingPower || member.ProposerPriority != set.Proposer.ProposerPriority {
-		return errors.New("stored proposer is not a member of its validator set")
-	}
-	pv, err := set.ToProto()
-	if err != nil {
-		return err
-	}
-	raw, err := pv.Marshal()
-	if err != nil {
-		return err
-	}
-	var decoded pb.ValidatorSet
-	if err = decoded.Unmarshal(raw); err != nil {
-		return err
-	}
-	back, err := types.ValidatorSetFromProto(&decoded)
-	if err != nil {
-		return fmt.Errorf("validator set fails its stock round trip: %w", err)
-	}
-	again, err := back.ToProto()
-	if err != nil {
-		return err
-	}
-	rawAgain, err := again.Marshal()
-	if err != nil || !bytes.Equal(raw, rawAgain) {
-		return errors.New("validator set changes in its stock serialization round trip")
-	}
-	return nil
-}
-
-// decodeBlock decodes one line's canonical protobufs. Commits and links were checked by
-// authenticate_import; evidence is refused.
+// decodeBlock decodes one line's canonical protobufs. The caller verifies the commit;
+// evidence is refused.
 func decodeBlock(g *types.GenesisDoc, item Block) (*blockRecord, error) {
 	bb, e := decodeHex(item.Block, int(g.ConsensusParams.Block.MaxBytes))
 	if e != nil {

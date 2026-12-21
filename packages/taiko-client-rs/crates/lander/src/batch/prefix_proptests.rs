@@ -45,10 +45,6 @@ impl CometSource for Decided {
             .ok_or_else(|| LanderError::Unavailable(format!("no decided block at height {height}")))
     }
 
-    async fn val_state(&self, _: u64) -> Result<Vec<u8>> {
-        Err(unread("the validator state"))
-    }
-
     async fn archive_validators(&self, _: u64) -> Result<Vec<(ConsensusKey, u64)>> {
         Err(unread("a validator set"))
     }

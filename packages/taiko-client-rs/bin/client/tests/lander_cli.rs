@@ -26,7 +26,6 @@ fn rpc_data(chain: &FixtureChain) -> RpcData {
         chain_id: chain.chain_id.clone(),
         blocks: chain.blocks.clone(),
         headers: chain.headers.clone(),
-        val_states: chain.val_states.iter().map(abci::valstate::ValState::encode).collect(),
         validators: chain.validators.validators().iter().map(|v| (v.pub_key, v.power())).collect(),
     }
 }

@@ -115,10 +115,8 @@ chain proceeds only through another governance recovery (spec section 8).
 A single affected node may instead move its stores aside and catch up with signing disabled
 while the other validators keep committing: install a fresh home and app directory for
 the same generation and genesis, as for a new full node, and let it block-sync from that genesis
-through the first block and beyond, or import an authenticated 5.4 checkpoint on the decided
-chain ([checkpoint import](checkpoint-import.md)). A checkpoint at the first block itself
-installs the validator state after it, the updates its FinalizeBlock returned included. Either
-is a rebuilt store: the signer
+through the first block and beyond, or state-sync from a landed checkpoint on the decided chain
+([`abci-import`](../README.md#abci-import)). Either is a rebuilt store: the signer
 stays fenced through the last height its key signed until the node has committed it
 (RECOV-8.2-2).
 

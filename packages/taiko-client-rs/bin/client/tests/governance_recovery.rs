@@ -2,7 +2,6 @@
 #[path = "../../../crates/lander/tests/support/mod.rs"]
 mod contracts_support;
 mod support {
-    pub mod checkpoint_import;
     pub mod recovery;
 }
 use abci::fallback::FallbackKeys;
@@ -25,18 +24,6 @@ use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mini
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn governance_recovery_command_produces_and_lands() -> Result<()> {
-    checkpoint_roundtrip(false).await
-}
-
-/// Imports at the fixed start (s = 6, InitChain builds app state) and at a later landing.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn checkpoint_import_recovered_fixed_and_landed_points_continue_stock() -> Result<()> {
-    checkpoint_roundtrip(true).await
-}
-
-/// Land c = 6, recover, land again and optionally import the recovered checkpoints.
-async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(1, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
@@ -47,12 +34,7 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
         vec![f.signer_storage.path().join("0")],
     )
     .await?;
-    let mut commands = Commands::new(&f, &c)?;
-    if with_import {
-        support::checkpoint_import::enable_recovery_archive(&mut commands)?;
-        // The import lands exactly via `--land-to`; no lander may land past it first.
-        commands.lander = false;
-    }
+    let commands = Commands::new(&f, &c)?;
     let result: Result<()> =
         async {
             c.wait_for_height(6).await?;
@@ -132,21 +114,7 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
                 f.l2.provider.get_block_by_number(7.into()).await?.unwrap().header.hash,
                 recovered_committed_hash
             );
-            let stock = commands.dir.path().join("stock-state");
-            let import_at = if with_import {
-                // docs/checkpoint-import.md: snapshot, then land the height after it.
-                wait_committed(&c.cmt, 11, &mut node).await?;
-                node.stop().await?;
-                support::checkpoint_import::copy_stock_state(&installed.home, &stock)?;
-                let s = support::checkpoint_import::snapshot_height(&stock).await? + 1;
-                node = commands.start_recovered(&installed, "after-stock-snapshot").await?;
-                wait_committed(&c.cmt, s, &mut node).await?;
-                commands.land_to(&c.cmt, s).await?;
-                Some(s)
-            } else {
-                wait_checkpoint(&f, &mut node, 12).await?;
-                None
-            };
+            wait_checkpoint(&f, &mut node, 12).await?;
             mine_l1_blocks(&f.anvil.provider, 3).await?;
             let source = lander::l1::RpcLandingSource::new(
                 f.anvil.provider.clone(),
@@ -189,23 +157,6 @@ async fn checkpoint_roundtrip(with_import: bool) -> Result<()> {
                         "every newly consumed root stays at or above R"
                     );
                 }
-            }
-            if let Some(s) = import_at {
-                support::checkpoint_import::recovered(
-                    &f,
-                    &c,
-                    &commands,
-                    &installed,
-                    &old_blocks,
-                    &stock,
-                    s,
-                )
-                .await?;
-                node.stop().await?;
-                assert_eq!(fs::read(old_hrs_path)?, old_hrs);
-                assert_eq!(fs::read(old_key_path)?, old_key);
-                assert_eq!(fs::read(old_wal_path)?, old_wal);
-                return Ok(());
             }
             support::recovery::full_node::join_after_landing(&f, &c, &old_blocks).await?;
             node.stop().await?;

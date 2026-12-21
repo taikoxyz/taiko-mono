@@ -124,8 +124,6 @@ pub struct Commands {
     /// The registered key/HRS directory; `None` for a full node.
     pub signer: Option<PathBuf>,
     pub lander: bool,
-    /// The recovered app's `--checkpoint-archive-dir`.
-    pub archive: Option<PathBuf>,
 }
 impl Drop for Commands {
     fn drop(&mut self) {
@@ -169,7 +167,6 @@ impl Commands {
             old_home: c.comet_home(index).canonicalize()?,
             signer: Some(f.signer_storage.path().join(index.to_string()).canonicalize()?),
             lander: true,
-            archive: None,
         })
     }
     fn lander_prefix(key: &Path, max_blocks: u64) -> Vec<String> {
@@ -294,9 +291,6 @@ impl Commands {
             ("--fee-recipient", self.params.fee_recipient.to_string()),
         ] {
             args.extend([flag.into(), value]);
-        }
-        if let Some(archive) = &self.archive {
-            args.extend(["--checkpoint-archive-dir".into(), archive.display().to_string()]);
         }
         let log = |role: &str| self.dir.path().join(format!("{name}-{role}.log"));
         let mut app = Process::spawn(Path::new(CLIENT), &args, log("app"))?;

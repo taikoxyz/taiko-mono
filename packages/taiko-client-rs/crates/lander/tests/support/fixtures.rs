@@ -66,7 +66,7 @@ pub struct FixtureChain {
     pub headers: Vec<Header>,
     pub anchors: Vec<AnchorState>,
     pub validators: Validators,
-    /// The validator state after each height from o on, as `/val_state/<height>` serves it.
+    /// The validator state after each height from o on.
     pub val_states: Vec<ValState>,
 }
 
@@ -431,18 +431,6 @@ impl lander::comet::CometSource for FixtureChain {
             .and_then(|index| self.blocks.get(usize::try_from(index).ok()?))
             .cloned()
             .ok_or_else(|| lander::error::LanderError::Unavailable("fixture block".into()))
-    }
-    async fn val_state(&self, height: u64) -> lander::error::Result<Vec<u8>> {
-        height
-            .checked_sub(self.start)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| self.val_states.get(index))
-            .map(ValState::encode)
-            .ok_or_else(|| {
-                lander::error::LanderError::Temporary(format!(
-                    "fixture app rejects the validator state query at {height}"
-                ))
-            })
     }
     async fn archive_validators(
         &self,

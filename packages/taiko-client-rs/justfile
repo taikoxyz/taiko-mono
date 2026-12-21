@@ -67,7 +67,7 @@ unit *ARGS:
 
 # Complete merge gate.
 verify:
-  just signer-test && just supervisor-test && just fmt-check && just clippy && just unit && just el-import-verify && just check-lander-artifacts && just checkpoint-import-resources && just test-full
+  just signer-test && just supervisor-test && just fmt-check && just clippy && just unit && just el-import-verify && just check-lander-artifacts && just test-full
 
 # The local database helper is intentionally an isolated Cargo workspace.
 el-import-verify:
@@ -99,7 +99,6 @@ supervisor-test:
   python3 tests/supervisor_test.py
   PYTHONDONTWRITEBYTECODE=1 python3 tests/full_node_launcher_test.py
   PYTHONDONTWRITEBYTECODE=1 python3 tests/entrypoint_test.py
-  PYTHONDONTWRITEBYTECODE=1 python3 tests/checkpoint_import_resource_test.py
   PYTHONDONTWRITEBYTECODE=1 python3 tests/runtime_build_test.py
 
 # Linux root holding only the documented supervisor capabilities (SETUID, SETGID, KILL,
@@ -110,12 +109,3 @@ supervisor-caps-test:
 # Build runtime-tools (repository-root context) or use the final client image before this smoke.
 runtime-image-test image platform:
   docker run --rm --platform {{platform}} -e ETNA_EXPECTED_PLATFORM={{platform}} --network none --entrypoint python3 -v "$PWD/tests:/app/tests:ro" {{image}} /app/tests/runtime_image_test.py
-
-# Complete import windows, bound by the latest anchor (U frames), at U = 151,200 and 262,144, two
-# block periods and two prefix lengths.
-checkpoint-import-resources:
-  PYTHONDONTWRITEBYTECODE=1 python3 tests/checkpoint_import_resource_test.py
-  bash ./script/build_etna_signer.sh
-  bash ./script/build_etna_el_runtime.sh
-  bash ./script/build_etna_el_import.sh
-  python3 ./script/checkpoint_import_resources.py

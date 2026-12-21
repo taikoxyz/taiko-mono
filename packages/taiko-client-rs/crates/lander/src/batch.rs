@@ -1528,7 +1528,6 @@ mod tests {
         parent_reads: AtomicUsize,
         status_reads: AtomicUsize,
         block_reads: AtomicUsize,
-        val_state_reads: AtomicUsize,
         anchor_reorg: AtomicBool,
         canonical_unavailable: AtomicBool,
         canonical_failure: AtomicBool,
@@ -1549,7 +1548,6 @@ mod tests {
                 parent_reads: AtomicUsize::new(0),
                 status_reads: AtomicUsize::new(0),
                 block_reads: AtomicUsize::new(0),
-                val_state_reads: AtomicUsize::new(0),
                 anchor_reorg: AtomicBool::new(false),
                 canonical_unavailable: AtomicBool::new(false),
                 canonical_failure: AtomicBool::new(false),
@@ -1588,11 +1586,6 @@ mod tests {
         async fn block(&self, height: u64) -> Result<CertifiedBlock> {
             self.block_reads.fetch_add(1, Ordering::Relaxed);
             self.fixture().block(height).await
-        }
-
-        async fn val_state(&self, height: u64) -> Result<Vec<u8>> {
-            self.val_state_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().val_state(height).await
         }
 
         async fn archive_validators(
@@ -3005,26 +2998,6 @@ mod tests {
                 .map(|pair| codec::PublishedBlock::try_from(pair).unwrap())
                 .collect::<Vec<_>>()
         );
-    }
-
-    /// Landing never sends a `/val_state` query.
-    #[tokio::test]
-    async fn landing_never_queries_the_app_validator_state() {
-        for (checkpoint, tip) in [(0, 12), (7, 13)] {
-            let mut refusing = Fixture::new(checkpoint, tip);
-            for height in 0..=tip {
-                refusing.val_state_answers.insert(height, None);
-            }
-            let source = TrackingSource::new(refusing);
-            let b = source.builder(12);
-            let snapshot = source.fixture().snapshot.clone();
-            b.validate_checkpoint(&snapshot).await.unwrap();
-            b.observe(&snapshot).await.unwrap();
-            let batch = b.prepare(snapshot).await.unwrap().unwrap().batch;
-            assert_eq!(batch.input.lastHeight, U256::from(tip));
-            batch.verify_restored().unwrap();
-            assert_eq!(source.val_state_reads.load(Ordering::Relaxed), 0);
-        }
     }
 
     #[tokio::test]

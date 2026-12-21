@@ -165,11 +165,11 @@ cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
 cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,bytes32,bytes32))' "$S"
 ```
 
-| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                 |
+| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                |
 | Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                                                                      |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                   |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                  |
 | Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start as different from the derived Unzen end, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
@@ -201,9 +201,8 @@ latter at the staking address the configuration hash commits, read as
 only for development deployments; a real backend must verify this witness as well as the
 remaining private inputs.
 
-Nonzero-S
-[checkpoint import/export](checkpoint-import.md) preserves the fixed Comet genesis and uses the
-original EL block-zero chainspec independently of the Etna start hash at S.
+At nonzero S, [`abci-import`](../README.md#abci-import) authenticates against the fixed Comet
+genesis and uses the original EL block-zero chainspec independently of the Etna start hash at S.
 
 ## Restart behavior
 

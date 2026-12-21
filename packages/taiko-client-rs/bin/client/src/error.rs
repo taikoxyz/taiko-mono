@@ -23,9 +23,9 @@ pub enum CliError {
     /// The selected switch deployment or fixed start contradicts the local runtime inputs.
     #[error("Etna handoff: {0}")]
     Handoff(String),
-    /// Classified offline checkpoint failure. Only authenticated safety evidence exits two.
+    /// Classified EL bootstrap failure. Only authenticated safety evidence exits two.
     #[error("checkpoint import: {0}")]
-    CheckpointImport(#[from] lander::checkpoint_import::ImportError),
+    CheckpointImport(#[from] lander::el_bootstrap::ImportError),
     /// Canonical writer ownership is held or cannot be established safely.
     #[error(transparent)]
     Ownership(#[from] abci::ownership::OwnershipError),

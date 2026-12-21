@@ -11,7 +11,6 @@ use std::{
 use alloy_consensus::Header;
 use anyhow::{Context, Result, bail, ensure};
 use axum::{Json, Router, extract::State, routing::post};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lander::CertifiedBlock;
 use serde_json::{Value, json};
 use tokio::{
@@ -28,8 +27,6 @@ pub struct RpcData {
     pub chain_id: String,
     pub blocks: Vec<CertifiedBlock>,
     pub headers: Vec<Header>,
-    /// The validator-state preimage after each height, indexed by height.
-    pub val_states: Vec<Vec<u8>>,
     /// The one set that signs every height.
     pub validators: Vec<(abci::key::ConsensusKey, u64)>,
 }
@@ -120,17 +117,6 @@ async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Valu
                     })
                     .collect();
                 json!({"block_height": height.to_string(), "total": validators.len().to_string(), "validators": validators})
-            })
-        }
-        "abci_query" => {
-            let path = params["path"].as_str().unwrap_or_default();
-            let answer = path
-                .strip_prefix("/val_state/")
-                .and_then(|height| height.parse::<usize>().ok())
-                .and_then(|height| data.val_states.get(height).cloned());
-            Some(match answer {
-                Some(bytes) => json!({"response":{"code":0,"value":STANDARD.encode(bytes)}}),
-                None => json!({"response":{"code":1,"log":"fixture app rejects the query"}}),
             })
         }
         _ => None,
