@@ -84,6 +84,10 @@ class AlethiaPins(unittest.TestCase):
         self.assertEqual(pin("script/gen_test_harness_artifacts.sh", r'^revision = "([0-9a-f]{40})"$'), REVISION)
         manifest = json.loads((ROOT / "crates/test-harness/contracts/genesis.manifest.json").read_text())
         self.assertEqual(manifest["revision"], REVISION)
+        # The tests run the image that ships; each workflow checks its revision label.
+        image = r"^ +ALETHIA_RETH_IMAGE: (\S+@sha256:[0-9a-f]{64})$"
+        workflows = "../../.github/workflows/taiko-client-rs--"
+        self.assertEqual(pin(f"{workflows}test.yml", image), pin(f"{workflows}docker.yml", image))
 
 
 def dockerfile_stages(path):

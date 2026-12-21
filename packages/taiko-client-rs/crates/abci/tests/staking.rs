@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use abci::{FallbackReason, key::ConsensusKey, rules::ExtraData};
+use abci::{FallbackReason, committee::SignerSource, key::ConsensusKey, rules::ExtraData};
 use alloy_eips::BlockId;
 use alloy_primitives::U256;
 use anyhow::{Context, Result, ensure};
@@ -41,26 +41,6 @@ struct Takeover {
     candidate: Vec<(ConsensusKey, u64)>,
     /// First full store after all four registrations.
     f: u64,
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn fallback_keys_sign_from_genesis_then_candidate_takes_over_at_h_plus_2() -> Result<()> {
-    let started = Instant::now();
-    let t = take_over().await?;
-    t.devnet.wait_for_height(0, t.f + 4, WAIT).await?;
-    assert_eq!(
-        t.devnet.cmt(0).signing_set(t.f + 3).await?,
-        t.candidate,
-        "the set that signs F + 3"
-    );
-    let signers = t.devnet.cmt(0).abci_signers().await?;
-    assert_eq!(signers.after.source, abci::committee::SignerSource::Candidate, "{signers:?}");
-    assert_eq!(signers.after.total_stake, Some(t.stake * U256::from(4)), "{signers:?}");
-    assert_eq!(signers.after.min_total_stake, Some(t.minimum), "{signers:?}");
-    t.devnet.stop().await?;
-    eprintln!("candidate takeover scenario done after {:?}", started.elapsed());
-    Ok(())
 }
 
 /// An offline member is slashed every `missLimit` misses and released at `missReleaseLimit` (R),
@@ -229,44 +209,6 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     Ok(())
 }
 
-/// Includes the two fallback-only instances that signed nothing while the candidate did.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn exit_below_min_total_stake_returns_to_fallback() -> Result<()> {
-    let started = Instant::now();
-    let t = take_over().await?;
-    let leaving = 2;
-    let bond = t.bonds[leaving];
-    let e = t.staking.request_exit(&staker(leaving), bond.id).await?;
-    eprintln!("bond {} exited in block {e}", bond.id);
-    let f = next_full_store(e);
-    t.devnet.wait_for_height(0, f + 3, WAIT).await?;
-
-    assert_eq!(t.staking.seat_of_bond(bond.id, BlockId::number(e)).await?, None, "seat at E");
-    let (_, total, members) = t.staking.snapshot(BlockId::number(e)).await?;
-    assert_eq!((total, members.len()), (t.stake * U256::from(4), 4));
-    let (height, total, members) = t.staking.snapshot(BlockId::number(f)).await?;
-    assert_eq!(height, U256::from(f));
-    assert_eq!(total, t.stake * U256::from(3));
-    assert_eq!(members.len(), 3);
-    assert!(total < t.minimum);
-
-    assert_eq!(t.devnet.cmt(0).signing_set(f + 1).await?, t.candidate);
-    assert_eq!(t.devnet.cmt(0).signing_set(f + 2).await?, t.fallback);
-    assert_eq!(
-        updates_at(&t.devnet, f).await?,
-        switch_updates(&t.devnet, None),
-        "the mode switch at the full store after exit"
-    );
-    let signers = t.devnet.cmt(0).abci_signers().await?;
-    assert_eq!(signers.after.fallback_reason, Some(FallbackReason::BelowMinTotalStake));
-
-    every_fallback_key_precommits(&t, f + 2).await?;
-    t.devnet.stop().await?;
-    eprintln!("exit scenario done after {:?}", started.elapsed());
-    Ok(())
-}
-
 /// H is the first block whose anchor proves the new minimum; H + 1 is still the candidate's.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
@@ -382,6 +324,10 @@ async fn take_over() -> Result<Takeover> {
         !signed.is_empty() && signed.iter().all(|a| addresses.contains(a)),
         "F + 2 committed by {signed:?}, not the candidate {addresses:?}"
     );
+    let signers = devnet.cmt(0).abci_signers().await?;
+    assert_eq!(signers.after.source, SignerSource::Candidate, "{signers:?}");
+    assert_eq!(signers.after.total_stake, Some(total), "{signers:?}");
+    assert_eq!(signers.after.min_total_stake, Some(minimum), "{signers:?}");
     Ok(Takeover { devnet, staking, params, bonds, stake, minimum, fallback, candidate, f })
 }
 

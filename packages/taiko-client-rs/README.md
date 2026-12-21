@@ -92,8 +92,10 @@ The client Dockerfile builds that exact EL source by default, and `just test` bu
 `execution-runtime` target as the local default test image. `ALETHIA_RETH_IMAGE` remains an
 explicit override (a Docker build argument or test environment variable); use a binary built
 from the same pinned revision. When updating the EL revision, also update the multi-platform
-image digest in `.github/workflows/taiko-client-rs--docker.yml`. The workflow checks each
-platform's revision against `Cargo.toml`. The client and isolated import helper require Rust 1.99.
+image digest in `.github/workflows/taiko-client-rs--docker.yml` and
+`.github/workflows/taiko-client-rs--test.yml`, whose Docker lanes run that published image. Both
+workflows check the image's revision against `Cargo.toml`. The client and isolated import helper
+require Rust 1.99.
 
 Validators sign with stock CometBFT v0.40.1 `secp256k1eth` consensus keys; node P2P keys stay
 separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deployment domain that
@@ -1067,8 +1069,8 @@ belong to the contract harness.
   switch.
   Each scenario boots its own devnet through the docker CLI (anvil as L1, alethia-reth,
   CometBFT), with phases that need the same history sharing one, so they run one at a time.
-  CI runs two serial lanes: `native` (the `governance_recovery` binary: stock Comet, native EL
-  and the recovery test image) and `devnet` (all other scenarios); set
+  CI runs two serial lanes: `native` (the `governance_recovery` binary: stock Comet and
+  the recovery test image) and `devnet` (all other scenarios); set
   `TAIKO_CLIENT_RS_TEST_LANE` to run one locally. Extra arguments go to `cargo nextest run`,
   e.g. `just test restart` runs one scenario. Pull requests
   skip the L1 finality stall;
@@ -1081,9 +1083,8 @@ belong to the contract harness.
   signer and Comet helpers; other hosts build the production `Dockerfile`, which compiles the
   release binaries. Without `ALETHIA_RETH_IMAGE`, the entrypoint builds the pinned EL source once
   into the local `alethia-reth:etna-<revision>` image (the production `execution-runtime` target)
-  and reuses it while present; it never pulls that image. When the native EL is needed, a Linux
-  host whose Docker daemon has the same architecture copies it out of that image; another host,
-  an overridden `ALETHIA_RETH_IMAGE` or a missing image builds it from the pinned source.
+  and reuses it while present; it never pulls that image. CI sets `ALETHIA_RETH_IMAGE` to the
+  published image of that revision instead.
   Unsupported nextest run-only options conservatively prepare all images and helpers, after listing
   without those options. Override images with `ANVIL_IMAGE`,
   `ALETHIA_RETH_IMAGE`, `COMETBFT_IMAGE` and `LANDER_ANVIL_IMAGE`, or set

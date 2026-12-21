@@ -91,7 +91,7 @@ set --
 if [[ -n "$target" ]]; then
   set -- --target "$target"
 fi
-# The Dockerfile's release builds default to 2 jobs; CI runners pass their own count.
+# The Dockerfile's release builds default to 2 jobs.
 if [[ -n "${CARGO_BUILD_JOBS:-}" ]]; then
   set -- "$@" --build-arg "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"
 fi

@@ -136,7 +136,7 @@ impl ContractConsensus {
                 &HomeConfig {
                     moniker: &names[i],
                     proxy_app: &proxy,
-                    timeout_commit_ms: 1000,
+                    timeout_commit_ms: 250,
                     persistent_peers: &persistent_peers,
                     genesis_json: &genesis_json,
                     signer_addr: &signer_address,
