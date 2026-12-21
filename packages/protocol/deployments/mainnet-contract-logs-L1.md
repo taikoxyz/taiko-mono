@@ -46,7 +46,7 @@
 
 - ens: `bridge.based.taiko.eth`
 - proxy: `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC`
-- impl: `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6`
+- impl: `0x56438dC221456De95fBFAe0161AADF0384690882`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -67,6 +67,7 @@
   - upgraded to `0x1c94D798CFA08F396E5BA9F81697289c53273381` on Jun 29, 2026 @commit`b73608696` @tx`0xae7122add731c935d54d726ebe542e7d4f9f7321e3bdf4ec794309f813d981f7` (Proposal0017)
   - upgraded to `0xA15dca0A72da684f20e0FC708DECFb230a715462` on Oct 8, 2026 @commit`cd847999b` @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
   - upgraded to `0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0x56438dC221456De95fBFAe0161AADF0384690882` on Dec 21, 2026 @commit`bd48a19f2` @tx`0x9a60eb941f3d6cea983cdf1d4e740f07a0f1ba0932e77cf6c5636c7e8c777624` (Proposal0027)
 
 #### quota_manager
 

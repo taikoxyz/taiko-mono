@@ -512,23 +512,7 @@ func (p *Processor) Start() error {
 	}
 
 	go func() {
-		bo := backoff.WithContext(
-			backoff.WithMaxRetries(
-				backoff.NewConstantBackOff(p.backOffRetryInterval),
-				p.backOffMaxRetries,
-			),
-			ctx,
-		)
-
-		if err := backoff.Retry(func() error {
-			slog.Info("attempting backoff queue subscription")
-			if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
-				slog.Error("processor queue subscription error", "err", err.Error())
-				return err
-			}
-
-			return nil
-		}, bo); err != nil {
+		if err := p.subscribe(ctx); err != nil {
 			slog.Error("rabbitmq subscribe backoff retry error, exiting so container restarts", "err", err.Error())
 			os.Exit(1)
 		}
@@ -546,6 +530,34 @@ func (p *Processor) Start() error {
 	}()
 
 	return nil
+}
+
+// subscribe keeps the queue subscription alive. It returns an error once backOffMaxRetries retries
+// in a row fail to establish one.
+func (p *Processor) subscribe(ctx context.Context) error {
+	bo := backoff.WithContext(
+		backoff.WithMaxRetries(
+			backoff.NewConstantBackOff(p.backOffRetryInterval),
+			p.backOffMaxRetries,
+		),
+		ctx,
+	)
+
+	return backoff.Retry(func() error {
+		slog.Info("attempting backoff queue subscription")
+
+		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
+			slog.Error("processor queue subscription error", "err", err.Error())
+
+			if errors.Is(err, queue.ErrClosed) {
+				bo.Reset()
+			}
+
+			return err
+		}
+
+		return nil
+	}, bo)
 }
 
 func (p *Processor) queueName() string {
