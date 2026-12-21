@@ -10,7 +10,7 @@
 
 - ens: `token.taiko.eth`
 - proxy: `0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800`
-- impl: `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106`
+- impl: `0xb67664A773389E84B86686357F3556E2EBe2Af6F`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on April 25, 2024 @commit`2f6d3c62e`
@@ -22,6 +22,7 @@
   - upgrade impl to `0x87C752b0F70cAa237Edd7571B0845470A37DE040` @commit`619af45e72b76bdbd9a71f99d32b08dec373d72a` @tx`0xdb7d5de46738ad3f676db47b61772db531f9858b7a01e8c3b5aee49fa74cac95`
   - upgrade impl to `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106` @PR[19457](https://github.com/taikoxyz/taiko-mono/pull/19461) @tx`0x986fc2c7ae945cdd358b2f2ae54364b350026f965f5861ed470f78e145f12626`
   - change owner to `controller.taiko.eth` @tx`https://etherscan.io/tx/0xa4dfb66625f58d2056a180be420cd7c33f103547848c4eae848089c8808288da`
+  - upgraded to `0xb67664A773389E84B86686357F3556E2EBe2Af6F` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### signal_service
 
@@ -87,7 +88,7 @@
 
 - ens: `v20.based.taiko.eth`
 - proxy: `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab`
-- impl: `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92`
+- impl: `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -101,12 +102,13 @@
   - upgraded to `0x024253C6FDC27d3161aFd43fb0241411A28dDc3c` on Jun 29, 2026 @commit`b73608696` @tx`0xae7122add731c935d54d726ebe542e7d4f9f7321e3bdf4ec794309f813d981f7` (Proposal0017)
   - upgraded to `0x32E47c04E8c329E8c10062731448e7658aDEEB8e` on Oct 8, 2026 @commit`fda424de5` @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
   - upgraded to `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### erc721_vault
 
 - ens: `v721.based.taiko.eth`
 - proxy: `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa`
-- impl: `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802`
+- impl: `0xF166BEEc87503e997c88b090605F25f31F65A628`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -117,12 +119,13 @@
   - upgraded from `0xD961e3Ef2D7DF58cDc67BFd9055255430E5e3fEc` to `0xA4C5c20aB33C96B1c281Dca37D03E23609274C49` @commit`9345f14` @tx`0x13ea4d044a313cf667d16514465e6b96227ef7198bda7b19c70eefee44e9bccd`
   - change owner to controller.taiko.eth @tx`0xc67a1ab94e6c4ccc5a357269c54a15b99f64ac9ed0c089b853d634772dbe40e0`
   - upgraded to `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0xF166BEEc87503e997c88b090605F25f31F65A628` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### erc1155_vault
 
 - ens: `v1155.based.taiko.eth`
 - proxy: `0xaf145913EA4a56BE22E120ED9C24589659881702`
-- impl: `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E`
+- impl: `0xd1164BF04da699FAc42188D8a5d0561611850Ee8`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -133,28 +136,32 @@
   - upgraded from `0x89C68Bc7028f8b1e69A91382b0a4b1825085617b` to `0x838ed469db456b67EB3b0B74D759Be4DA999b9c8` @commit`9345f14` @tx`0x13ea4d044a313cf667d16514465e6b96227ef7198bda7b19c70eefee44e9bccd`
   - change owner to controller.taiko.eth @tx`0xc67a1ab94e6c4ccc5a357269c54a15b99f64ac9ed0c089b853d634772dbe40e0`
   - upgraded to `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0xd1164BF04da699FAc42188D8a5d0561611850Ee8` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc20
 
-- impl: `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`
+- impl: `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - deployed on Jul 25, 2024 @commit`ba6bf94`
   - `BridgedERC20V2` `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` registered as `bridged_erc20` on shared_resolver on Oct 8, 2026 @commit`fda424de5` @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
+  - `BridgedERC20V2` `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` became the token logic of erc20_vault and `bridged_erc20` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc721
 
-- impl: `0xD9c9dB7519011437C54BCD32495c0347A410bc4D`
+- impl: `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - `BridgedERC721` `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` registered as `bridged_erc721` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - `BridgedERC721` `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A` became the token logic of erc721_vault and `bridged_erc721` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc1155
 
-- impl: `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e`
+- impl: `0x10050d29cD19a7B18D0A34106965FAf318694ABF`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - `BridgedERC1155` `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` registered as `bridged_erc1155` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - `BridgedERC1155` `0x10050d29cD19a7B18D0A34106965FAf318694ABF` became the token logic of erc1155_vault and `bridged_erc1155` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### shared_resolver
 
@@ -174,15 +181,15 @@
   - erc721_vault@167000: `0x1670000000000000000000000000000000000003`
   - erc1155_vault: `0xaf145913EA4a56BE22E120ED9C24589659881702`
   - erc1155_vault@167000: `0x1670000000000000000000000000000000000004`
-  - bridged_erc20: `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`
-  - bridged_erc721: `0xD9c9dB7519011437C54BCD32495c0347A410bc4D`
-  - bridged_erc1155: `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e`
 - logs:
   - deployed on May 15, 2025 @commit`cf55838b2` @tx `0x0a48a276897935e7406b4cc8f17a9b1480c56cb866d6504fd28184ac8e79e8a0`
   - remove `bridge_watchdog` on May 16, 2025 @tx`0x48961d6d5c2a3301f6d6b5e0a78f1ddee396bf55b3b654a5067d0768d61f978b`
   - register `bridged_erc20` to `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` on Oct 8, 2026 @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
   - register `bridged_erc721` to `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` on Oct 12, 2026 @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
   - register `bridged_erc1155` to `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` on Oct 12, 2026 @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - remove `bridged_erc20` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
+  - remove `bridged_erc721` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
+  - remove `bridged_erc1155` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### shared_address_manager (sam)
 
