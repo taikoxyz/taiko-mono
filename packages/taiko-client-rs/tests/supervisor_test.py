@@ -1550,7 +1550,8 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
     def test_stores_are_marked_before_every_comet_start(self):
         """Before every Comet start, with the last Comet reaped, the supervisor runs `etna-comet-import
         mark-state-sync-height` beside the signer on goleveldb stores and logs a height it marked; a
-        failure is logged and the pair still starts."""
+        failure is logged and the pair still starts. Stores reported without the commit of their
+        height are refused before any child."""
         self.assertFalse((self.root / "marks").exists())
         (self.home / "data/state.db").mkdir()
         (self.root / "mark_report").write_text(json.dumps(dict(state_height=917, marked=True)))
@@ -1565,6 +1566,9 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         marks = [json.loads(line) for line in (self.root / "marks").read_text().splitlines()]
         argv = ["mark-state-sync-height", "--db-dir", str(self.home.resolve() / "data")]
         self.assertEqual(marks, [dict(argv=argv, starts=starts, comet_alive=False) for starts in (1, 2)])
+        (self.root / "mark_fail").unlink()
+        (self.root / "mark_report").write_text(json.dumps(dict(state_height=917, marked=False, missing_commit=True)))
+        self.assert_refused_before_children("CometBFT saved its state at 917")
 
     def test_pending_evidence_store_is_deleted_before_every_comet_start(self):
         data = self.home / "data"

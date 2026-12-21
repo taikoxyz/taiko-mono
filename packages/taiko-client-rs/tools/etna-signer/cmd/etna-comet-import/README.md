@@ -118,8 +118,11 @@ etna-comet-import mark-state-sync-height --db-dir /stopped/comet/home/data
 
 `mark-state-sync-height` sets that height to H only when the goleveldb stores in `--db-dir` hold a
 state at H > 0, an empty block store, the seen commit of H and no marker (absent, or the 0 stock
-leaves at every start), and prints `{"state_height": H, "marked": true}`. In every other shape,
-absent stores included, it changes nothing and prints `"marked": false`. It decides on read-only
+leaves at every start), and prints `{"state_height": H, "marked": true, "missing_commit": false}`.
+In every other shape, absent stores included, it changes nothing and prints `"marked": false`.
+When state sync stopped after it saved the state at H and before it saved the seen commit of H, the
+stores hold a state at H > 0, an empty block store and no seen commit: stock cannot start on them,
+and nothing can mark them, so it prints `"missing_commit": true`. It decides on read-only
 stores first, so the files of every other shape stay as they were, and it fails, changing nothing,
 while CometBFT holds the stores. It writes no store instance ID: the stores keep their content, and
 stock writes the same key at every start.
@@ -128,4 +131,6 @@ The validator supervisor and the full-node launcher run it as the Comet UID befo
 start on goleveldb stores whose `db_dir` has `state.db`, from beside `ETNA_SIGNER_BIN`
 (`/app/etna-comet-import` in the runtime image). They log a height it marked as
 `<launcher>_state_sync_height_marked`, and a failure as `<launcher>_state_sync_height_unchecked`,
-after which CometBFT starts as stock would.
+after which CometBFT starts as stock would. They refuse to start CometBFT on stores reported as
+`"missing_commit": true` and name the way out: keep the signer state, move `state.db` and
+`blockstore.db` aside, and start again, so the node joins by state sync on fresh chain stores.

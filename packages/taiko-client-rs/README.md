@@ -479,9 +479,8 @@ no operator-configured trust root is used. Stock Comet skips state sync once its
 height 0. `[statesync]` `rpc_servers` (at least two of this chain's) and `trust_period` (longer
 than the age of L's block; the default 168h covers a fresh trust root) stay in `config.toml`.
 Stock CometBFT applies a `CMT_*` override only to a key `config.toml` already has, so a launcher
-refuses a state-sync join (a published trust root and a `db_dir` without `blockstore.db` or
-`state.db`) unless `config.toml` has `[statesync]` `enable`, `trust_height` and `trust_hash`, with
-any values, as `cometbft init` writes them. It never edits `config.toml`.
+refuses a published trust root unless `config.toml` has `[statesync]` `enable`, `trust_height`
+and `trust_hash`, with any values, as `cometbft init` writes them. It never edits `config.toml`.
 
 #### Join at a landed checkpoint
 
@@ -929,7 +928,10 @@ well.
 height mismatch`). Before every CometBFT start on goleveldb stores, the launchers run
   `etna-comet-import mark-state-sync-height`, which sets stock's offline state-sync height to s in
   exactly that shape, so that stock resumes block sync from s + 1. It changes nothing otherwise,
-  and a failure is logged without blocking the start.
+  and a failure is logged without blocking the start. A crash before stock also saved the commit
+  for s leaves nothing to resume from: the launchers refuse to start CometBFT on those stores and
+  say to keep the signer state, move `state.db` and `blockstore.db` aside, and start again, which
+  joins by state sync.
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,

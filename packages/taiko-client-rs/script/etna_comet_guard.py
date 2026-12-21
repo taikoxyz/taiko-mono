@@ -275,11 +275,11 @@ def chain_stores(home, settings):
 
 
 def require_state_sync_keys(home, settings, state_sync):
-    """Refuse a state-sync join whose config.toml lacks a key the published trust root overrides:
-    stock Comet's Viper applies a CMT_* override only to a key config.toml has, so the join would
-    silently skip state sync or fail to start. config.toml is the operator's and is never edited."""
+    """Refuse a published trust root while config.toml lacks a key it overrides: stock Comet's
+    Viper applies a CMT_* override only to a key config.toml has, so the join would silently skip
+    state sync or fail to start. config.toml is the operator's and is never edited."""
     missing = [path for path in STATE_SYNC_SETTINGS if path not in settings]
-    if state_sync.get("CMT_STATESYNC_ENABLE") == "true" and missing and not chain_stores(home, settings)[1]:
+    if state_sync.get("CMT_STATESYNC_ENABLE") == "true" and missing:
         raise ValueError(f"the app published a state-sync trust root, but {Path(home) / 'config/config.toml'} has no "
                          f"{', '.join(missing)}: stock CometBFT applies the launcher's CMT_STATESYNC_* overrides "
                          "only to keys config.toml has; add them under [statesync] with any value, as `cometbft init` "
@@ -290,7 +290,8 @@ def mark_state_sync_height(home, settings, label, options):
     """With Comet stopped, run `etna-comet-import mark-state-sync-height` on goleveldb stores: if
     state sync bootstrapped them but no block above its height was saved, it sets stock's offline
     state-sync height, so stock resumes block sync above it instead of panicking, and otherwise
-    changes nothing. A failure is logged and Comet starts as stock would. `options` are the
+    changes nothing. A failure is logged and Comet starts as stock would. Stores it reports without
+    the commit of their height, on which stock cannot start, are refused. `options` are the
     subprocess options that run it as the Comet identity."""
     db_dir = rooted(home, read_setting(settings, "db_dir"))
     if read_setting(settings, "db_backend") != "goleveldb" or not (db_dir / "state.db").is_dir():
@@ -305,7 +306,14 @@ def mark_state_sync_height(home, settings, label, options):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"{label}_state_sync_height_unchecked: {error}", flush=True)
         return
-    if isinstance(report, dict) and report.get("marked") is True:
+    if not isinstance(report, dict):
+        return
+    if report.get("missing_commit") is True:
+        raise ValueError(f"state sync stopped after CometBFT saved its state at {report.get('state_height')} in "
+                         f"{db_dir} and before it saved the commit for it, so stock CometBFT cannot start there: "
+                         "keep the signer state, move state.db and blockstore.db aside, and start again to join "
+                         "by state sync")
+    if report.get("marked") is True:
         print(f"{label}_state_sync_height_marked: {report.get('state_height')}", flush=True)
 
 

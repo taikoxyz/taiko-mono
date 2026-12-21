@@ -47,7 +47,7 @@ func TestMarkStateSyncHeightPrintsOneReportLine(t *testing.T) {
 	os.Stdout = stdout
 	write.Close()
 	out, _ := io.ReadAll(read)
-	if err != nil || string(out) != "{\"state_height\":0,\"marked\":false}\n" {
+	if err != nil || string(out) != "{\"state_height\":0,\"marked\":false,\"missing_commit\":false}\n" {
 		t.Fatalf("report %q: %v", out, err)
 	}
 }

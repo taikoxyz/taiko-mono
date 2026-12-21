@@ -225,6 +225,18 @@ async fn a_served_snapshot_restores_the_executed_state() {
     assert_eq!(synced, &expected);
 }
 
+/// `/status` reports only the snapshots `ListSnapshots` lists: none while the node cannot
+/// rebuild their chunks, as without its original genesis document.
+#[tokio::test]
+async fn status_reports_only_the_snapshots_the_node_can_serve() {
+    let fx = short_limit();
+    let mut p = Producer::run(&fx).await;
+    let path = p.app.store.original_genesis_path();
+    std::fs::rename(&path, path.with_extension("aside")).unwrap();
+    assert!(served(&mut p.app).await.is_empty());
+    assert!(p.app.status().unwrap().served_snapshots.is_empty());
+}
+
 /// A joiner state-synced at [`S`] from `p`, its own L1 as the producer saw it when it proposed
 /// s + 1, and the producer's decided block s + 1.
 async fn synced_at_s(

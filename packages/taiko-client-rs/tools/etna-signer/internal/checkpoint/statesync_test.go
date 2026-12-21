@@ -154,23 +154,37 @@ func TestStockStartAfterAnInterruptedStateSyncResumesFromTheMarkedHeight(t *test
 	}
 }
 
+// Without the seen commit the helper reports the stores instead of marking them, and stock cannot
+// start on them.
+func TestStockCannotStartAfterStateSyncWithoutTheSeenCommit(t *testing.T) {
+	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
+	home, state := f.stateSynced(t, false)
+	if mark, err := MarkStateSyncHeight(filepath.Join(home, "data")); err != nil || mark != (StateSyncMark{StateHeight: syncedHeight, MissingCommit: true}) {
+		t.Fatalf("mark %+v: %v", mark, err)
+	}
+	if err := f.stockStart(t, home, &syncedApp{height: syncedHeight, appHash: state.AppHash}); err == nil || !strings.Contains(err.Error(), "state (200) and store (0) height mismatch") {
+		t.Fatalf("stock startup of stores without the seen commit: %v", err)
+	}
+}
+
 func TestMarkStateSyncHeightChangesNothingInAnyOtherShape(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	shapes := map[string]struct {
-		home   func(t *testing.T) string
-		height int64
+		home    func(t *testing.T) string
+		height  int64
+		missing bool
 	}{
-		"no data directory": {func(t *testing.T) string { return t.TempDir() }, 0},
+		"no data directory": {func(t *testing.T) string { return t.TempDir() }, 0, false},
 		"state.db without blockstore.db": {func(t *testing.T) string {
 			home := filepath.Join(t.TempDir(), "comet")
 			if err := os.MkdirAll(filepath.Join(home, "data", "state.db"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			return home
-		}, 0},
-		"genesis state":                    {func(t *testing.T) string { return f.home(t, false) }, 0},
-		"first block saved, state at 0":    {func(t *testing.T) string { return f.home(t, true) }, 0},
-		"state sync without a seen commit": {func(t *testing.T) string { home, _ := f.stateSynced(t, false); return home }, syncedHeight},
+		}, 0, false},
+		"genesis state":                    {func(t *testing.T) string { return f.home(t, false) }, 0, false},
+		"first block saved, state at 0":    {func(t *testing.T) string { return f.home(t, true) }, 0, false},
+		"state sync without a seen commit": {func(t *testing.T) string { home, _ := f.stateSynced(t, false); return home }, syncedHeight, true},
 		"block above the synced height saved": {func(t *testing.T) string {
 			home, state := f.stateSynced(t, true)
 			block, err := state.MakeBlock(syncedHeight+1, nil, f.sign(t, syncedHeight, state.LastBlockID, state.LastBlockTime, len(f.keys)), nil, f.vals.GetProposer().Address)
@@ -186,7 +200,7 @@ func TestMarkStateSyncHeightChangesNothingInAnyOtherShape(t *testing.T) {
 				blocks.SaveBlock(block, parts, f.sign(t, syncedHeight+1, id, block.Time, len(f.keys)))
 			})
 			return home
-		}, syncedHeight},
+		}, syncedHeight, false},
 		"marker at another height": {func(t *testing.T) string {
 			home, _ := f.stateSynced(t, true)
 			f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
@@ -195,7 +209,7 @@ func TestMarkStateSyncHeightChangesNothingInAnyOtherShape(t *testing.T) {
 				}
 			})
 			return home
-		}, syncedHeight},
+		}, syncedHeight, false},
 	}
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
@@ -203,7 +217,7 @@ func TestMarkStateSyncHeightChangesNothingInAnyOtherShape(t *testing.T) {
 			_, statErr := os.Lstat(data)
 			before := tree(t, filepath.Dir(data))
 			mark, err := MarkStateSyncHeight(data)
-			if err != nil || mark != (StateSyncMark{StateHeight: shape.height}) {
+			if err != nil || mark != (StateSyncMark{StateHeight: shape.height, MissingCommit: shape.missing}) {
 				t.Fatalf("mark %+v: %v", mark, err)
 			}
 			if !reflect.DeepEqual(tree(t, filepath.Dir(data)), before) {

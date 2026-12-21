@@ -1109,6 +1109,23 @@ mod tests {
         assert!(served(&s).is_empty());
     }
 
+    /// A landing no committed anchor proves is never served: with landings at 10 and 27 and the
+    /// first anchor above the start proving 27, nothing is served until an anchor proves 44.
+    #[test]
+    fn a_landing_between_two_anchored_checkpoints_is_not_served() {
+        let mut s = state();
+        s.snapshot_checkpoints.clear();
+        let anchor = |s: &mut AppState, height: u64| {
+            s.anchor.inbox.last_checkpoint_height = height;
+            s.anchor.inbox.last_checkpoint_hash = B256::with_last_byte(height as u8);
+            s.record_snapshot_checkpoint();
+            s.served_snapshots().map(|c| c.height).collect::<Vec<_>>()
+        };
+        assert!(anchor(&mut s, 27).is_empty());
+        assert!(anchor(&mut s, 43).is_empty());
+        assert_eq!(anchor(&mut s, 44), [27]);
+    }
+
     #[test]
     fn save_then_load_round_trips() {
         let dir = tempfile::tempdir().expect("tempdir");

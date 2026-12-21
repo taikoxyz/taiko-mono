@@ -262,7 +262,8 @@ class FullNodeLauncherTests(unittest.TestCase):
         """With goleveldb stores in db_dir, every start runs `etna-comet-import
         mark-state-sync-height` (beside ETNA_SIGNER_BIN) on them before Comet starts, and logs a
         height it marked; a failure is logged and Comet starts as stock would. Without state.db,
-        or with pebbledb stores, it does not run."""
+        or with pebbledb stores, it does not run. Stores reported without the commit of their
+        height are refused before Comet starts."""
         proc = self.launch()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.mark_calls(), [])
@@ -287,6 +288,14 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(self.mark_calls()), 3)
         self.assertEqual(len(self.started()), 5)
+        self.config('db_dir = "elsewhere"\n')
+        (self.base / "mark-fail").unlink()
+        (self.base / "mark-report").write_text('{"state_height": 917, "marked": false, "missing_commit": true}\n')
+        proc = self.launch()
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("saved its state at 917", proc.stderr)
+        self.assertIn("keep the signer state, move state.db and blockstore.db aside", proc.stderr)
+        self.assertEqual(len(self.started()), 5, "Comet does not start on stores without the commit")
 
     def test_a_running_comet_keeps_its_evidence_store(self):
         """The store is deleted only under the writer lease: while another launcher's Comet holds
@@ -370,8 +379,8 @@ class FullNodeLauncherTests(unittest.TestCase):
     def test_a_state_sync_join_needs_the_state_sync_keys_in_config_toml(self):
         """Stock Comet applies a CMT_* override only to a key config.toml has, so a published trust
         root for an empty data directory is refused before Comet starts, naming every missing
-        statesync key, and config.toml stays as the operator wrote it; any values will do, and a
-        data directory holding chain stores (stock skips state sync) or no trust root needs none."""
+        statesync key, and config.toml stays as the operator wrote it; any values will do, and no
+        trust root needs none. Chain stores already in the data directory change nothing."""
         publish_start(self.store, trust=dict(trust_height=917, trust_hash=TRUST_HASH))
         config = self.home / "config/config.toml"
         for keys, missing in (("", "statesync.enable, statesync.trust_height, statesync.trust_hash"),
@@ -394,12 +403,13 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.config("")
         (self.home / "data/state.db").mkdir(parents=True)
         proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(f"{config} has no statesync.enable", proc.stderr)
         (self.home / "data/state.db").rmdir()
         publish_start(self.store)
         proc = self.launch()
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(len(self.started()), 3)
+        self.assertEqual(len(self.started()), 2)
 
     def test_comet_waits_for_the_app_to_publish_its_start(self):
         """Until the app publishes its start (after authenticating it), the launcher holds the lease
