@@ -389,8 +389,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         let (q, q_hash) = (anchor.inbox.last_checkpoint_height, anchor.inbox.last_checkpoint_hash);
-        let floor = header_floor(start, s, self.params.unsettled_limit).min(q);
-        let mut found = q == s && q_hash == record.el_hash;
+        // q may sit one below the installed range (q = s - U): its child's parentHash proves it.
+        let floor = header_floor(start, s, self.params.unsettled_limit).min(q + 1).min(s);
+        let mut found =
+            (q == s && q_hash == record.el_hash) || (q + 1 == s && head.parent_hash == q_hash);
         let mut child = head.clone();
         for number in (floor..s).rev() {
             let header = self.required_header(number, floor, "a state-sync start").await?;
@@ -401,7 +403,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                     number + 1
                 )));
             }
-            found |= number == q && header.hash_slow() == q_hash;
+            found |= (number == q && header.hash_slow() == q_hash) ||
+                (number == q + 1 && header.parent_hash == q_hash);
             child = header;
         }
         if !found {
