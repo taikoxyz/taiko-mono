@@ -31,6 +31,8 @@ jobs:
             platform: linux/arm64
 
     runs-on: ${{ matrix.runner }}
+    env:
+      ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
 
     steps:
       - name: Prepare Environment
@@ -42,7 +44,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: c8f089b1d0061e1147b8c99930d9443dc18d50ed
+          ref: 5335e524c71d37435d083ac75c13794b431b6a9e
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
@@ -69,15 +71,27 @@ jobs:
           version: v0.29.1
           cache-binary: false
 
+      - name: Verify alethia-reth image matches Cargo.toml
+        shell: bash
+        run: |
+          rev=$(python3 -c '
+          import sys, tomllib
+          print(tomllib.load(sys.stdin.buffer)["workspace"]["dependencies"]["alethia-reth-chainspec"]["rev"])
+          ' < packages/taiko-client-rs/Cargo.toml)
+          docker buildx imagetools inspect "$ALETHIA_RETH_IMAGE" --format '{{json .Image}}' |
+            jq -e --arg platform "${{ matrix.platform }}" --arg rev "$rev" '
+              .[$platform].config.Labels["org.opencontainers.image.revision"] |
+              . == $rev or error("alethia-reth for \($platform) has revision \(.), expected \($rev)")'
+
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-c8f089b
+            type=raw,value=sha-5335e52
           labels: |
-            org.opencontainers.image.revision=c8f089b1d0061e1147b8c99930d9443dc18d50ed
+            org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
 
       - name: Build and push by digest
         id: build
@@ -86,6 +100,9 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
+          build-args: ALETHIA_RETH_IMAGE=${{ env.ALETHIA_RETH_IMAGE }}
+          cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
+          cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true
           tags: ${{ env.REGISTRY_IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -146,9 +163,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
-            type=raw,value=sha-c8f089b
+            type=raw,value=sha-5335e52
           labels: |
-            org.opencontainers.image.revision=c8f089b1d0061e1147b8c99930d9443dc18d50ed
+            org.opencontainers.image.revision=5335e524c71d37435d083ac75c13794b431b6a9e
 
       - name: Authenticate to Google Cloud (Workload Identity)
         id: auth
