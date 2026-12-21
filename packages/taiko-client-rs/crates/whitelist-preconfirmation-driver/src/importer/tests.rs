@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use alethia_reth_consensus::validation::ANCHOR_V4_SELECTOR;
 use alloy_consensus::{
@@ -12,13 +12,14 @@ use alloy_signer_local::PrivateKeySigner;
 use protocol::{FixedKSigner, codec::ZlibTxListCodec};
 
 use crate::{
+    cache::{EnvelopeCache, SharedPreconfState},
     codec::{MAX_COMPRESSED_TX_LIST_BYTES, WhitelistExecutionPayloadEnvelope},
     error::WhitelistPreconfirmationDriverError,
 };
 
 use super::{
     cache_import::{CachedImportDisposition, classify_cached_import_error},
-    ingress::is_stale_at_confirmed_tip,
+    ingress::{IngressSource, is_stale_at_confirmed_tip, store_admitted_envelope},
     should_enable_preconf_imports,
     validation::{normalize_unsafe_payload_envelope, validate_execution_payload_for_preconf},
 };
@@ -61,6 +62,61 @@ fn sample_execution_payload_with_transactions(
         },
         signature: Some([0x22u8; 65]),
     }
+}
+
+fn envelope_with_parent(
+    block_hash: B256,
+    parent_hash: B256,
+    end_of_sequencing: bool,
+) -> Arc<WhitelistExecutionPayloadEnvelope> {
+    let mut envelope = sample_execution_payload_with_transactions(vec![Bytes::from_static(&[1])]);
+    envelope.execution_payload.block_hash = block_hash;
+    envelope.execution_payload.parent_hash = parent_hash;
+    envelope.end_of_sequencing = Some(end_of_sequencing);
+    Arc::new(envelope)
+}
+
+#[tokio::test]
+async fn response_only_fills_empty_pending_slots() {
+    let mut cache = EnvelopeCache::with_capacity(4);
+    let state = SharedPreconfState::new(0);
+    let cached_hash = B256::from([0xa1u8; 32]);
+    let payload_parent = B256::from([0xb1u8; 32]);
+
+    let payload = envelope_with_parent(cached_hash, payload_parent, false);
+    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, None).await;
+    let response = envelope_with_parent(cached_hash, B256::from([0xb2u8; 32]), true);
+    store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, Some(9)).await;
+
+    assert_eq!(cache.get(&cached_hash).unwrap().execution_payload.parent_hash, payload_parent);
+    let recent = state.get_recent(&cached_hash).await.unwrap();
+    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
+
+    let new_hash = B256::from([0xa2u8; 32]);
+    let response = envelope_with_parent(new_hash, payload_parent, false);
+    store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
+
+    assert!(cache.get(&new_hash).is_some());
+    assert!(state.get_recent(&new_hash).await.is_none());
+}
+
+#[tokio::test]
+async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
+    let mut cache = EnvelopeCache::with_capacity(4);
+    let state = SharedPreconfState::new(0);
+    let hash = B256::from([0xa3u8; 32]);
+    let payload_parent = B256::from([0xb3u8; 32]);
+
+    let response = envelope_with_parent(hash, B256::from([0xb4u8; 32]), false);
+    store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
+    let payload = envelope_with_parent(hash, payload_parent, true);
+    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, Some(9)).await;
+
+    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, payload_parent);
+    let recent = state.get_recent(&hash).await.unwrap();
+    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(state.end_of_sequencing_for_epoch(9).await, Some(hash));
 }
 
 fn sample_unsigned_execution_payload_with_transactions(

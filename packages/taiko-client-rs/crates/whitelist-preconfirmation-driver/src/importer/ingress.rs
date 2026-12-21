@@ -16,7 +16,7 @@ use protocol::codec::ZlibTxListCodec;
 use tracing::{debug, warn};
 
 use crate::{
-    cache::unix_seconds,
+    cache::{EnvelopeCache, SharedPreconfState, unix_seconds},
     codec::{
         DecodedUnsafePayload, MAX_COMPRESSED_TX_LIST_BYTES, MAX_DECOMPRESSED_TX_LIST_BYTES,
         WhitelistExecutionPayloadEnvelope,
@@ -36,7 +36,7 @@ use super::{
 
 /// Gossip topic an envelope arrived on.
 #[derive(Clone, Copy)]
-enum IngressSource {
+pub(super) enum IngressSource {
     /// preconfBlocks gossip.
     Payload,
     /// responsePreconfBlocks reply.
@@ -46,6 +46,24 @@ enum IngressSource {
 /// Return whether an envelope is at or below a written event-confirmed tip.
 pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option<u64>) -> bool {
     confirmed_tip.is_some_and(|tip| block_number <= tip)
+}
+
+/// Store an admitted envelope in the pending and recent caches, and record it as the
+/// end-of-sequencing block of `eos_epoch` when one is given.
+pub(super) async fn store_admitted_envelope(
+    cache: &mut EnvelopeCache,
+    state: &SharedPreconfState,
+    envelope: Arc<WhitelistExecutionPayloadEnvelope>,
+    _source: IngressSource,
+    eos_epoch: Option<u64>,
+) {
+    cache.insert(envelope.clone());
+    state.insert_recent(envelope.clone()).await;
+    if let Some(epoch) = eos_epoch {
+        let hash = envelope.execution_payload.block_hash;
+        debug!(epoch, %hash, "recording end-of-sequencing envelope for epoch");
+        state.record_end_of_sequencing(epoch, hash).await;
+    }
 }
 
 impl WhitelistPreconfirmationImporter {
@@ -93,39 +111,33 @@ impl WhitelistPreconfirmationImporter {
             return;
         }
 
-        self.cache.insert(envelope.clone());
+        let eos_epoch = self.end_of_sequencing_epoch(&envelope, ingress_source);
+        store_admitted_envelope(&mut self.cache, &self.state, envelope, source, eos_epoch).await;
         self.update_pending_cache_gauge();
-        self.state.insert_recent(envelope.clone()).await;
-        self.record_eos_epoch_if_marked(&envelope, ingress_source).await;
     }
 
-    /// Record the envelope block hash for its beacon epoch when `end_of_sequencing` is set.
-    async fn record_eos_epoch_if_marked(
+    /// Return the beacon epoch of the envelope timestamp when `end_of_sequencing` is set.
+    fn end_of_sequencing_epoch(
         &self,
         envelope: &WhitelistExecutionPayloadEnvelope,
         ingress_source: &'static str,
-    ) {
+    ) -> Option<u64> {
         if !envelope.end_of_sequencing.unwrap_or(false) {
-            return;
+            return None;
         }
 
         let timestamp = envelope.execution_payload.timestamp;
-        if let Ok(epoch) = self.beacon_client.timestamp_to_epoch(timestamp).inspect_err(|err| {
-            tracing::warn!(
-                timestamp,
-                ingress_source,
-                error = %err,
-                "failed to derive epoch from envelope timestamp for EOS recording"
-            );
-        }) {
-            debug!(
-                epoch,
-                hash = %envelope.execution_payload.block_hash,
-                ingress_source,
-                "recording end-of-sequencing envelope for epoch"
-            );
-            self.state.record_end_of_sequencing(epoch, envelope.execution_payload.block_hash).await;
-        }
+        self.beacon_client
+            .timestamp_to_epoch(timestamp)
+            .inspect_err(|err| {
+                warn!(
+                    timestamp,
+                    ingress_source,
+                    error = %err,
+                    "failed to derive epoch from envelope timestamp for EOS recording"
+                );
+            })
+            .ok()
     }
 
     /// Handle an incoming unsafe payload from the `preconfBlocks` topic.
