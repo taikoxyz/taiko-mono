@@ -113,10 +113,11 @@ chain proceeds only through another governance recovery (spec section 8).
 ## A single affected node
 
 A single affected node may instead move its stores aside and catch up with signing disabled
-while the other validators keep committing: install a fresh home and app directory for
-the same generation and genesis, as for a new full node, and let it block-sync from that genesis
-through the first block and beyond, or state-sync from a landed checkpoint on the decided chain
-([`abci-import`](../README.md#abci-import)). Either is a rebuilt store: the signer
+while the other validators keep committing: start the app on a fresh app directory and Comet on
+an empty data directory, as for a new full node. With its EL at the generation's start it
+block-syncs from that genesis through the first block and beyond; with its EL at a landed
+checkpoint on the decided chain it state-syncs
+([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). Either is a rebuilt store: the signer
 stays fenced through the last height its key signed until the node has committed it
 (RECOV-8.2-2).
 

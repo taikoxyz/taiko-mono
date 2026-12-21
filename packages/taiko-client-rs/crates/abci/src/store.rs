@@ -45,6 +45,10 @@ const RECOVERY_BOOTSTRAP_FILE: &str = "recovery-bootstrap.json";
 /// File name of the generation's immutable original genesis document.
 const ORIGINAL_GENESIS_FILE: &str = "original-genesis.json";
 
+/// The directory under the store where `taiko-client abci` publishes its CometBFT start
+/// ([`crate::app::start`]) for the Comet launcher.
+pub const START_DIR: &str = "comet";
+
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
 pub const STATE_SCHEMA_VERSION: u32 = 27;
 
@@ -457,6 +461,54 @@ impl Store {
         &self.dir
     }
 
+    /// Where the CometBFT start is published: [`START_DIR`] under the store.
+    pub fn start_dir(&self) -> PathBuf {
+        self.dir.join(START_DIR)
+    }
+
+    /// Removes the published start, so a launcher waits for this process's decision. Like a
+    /// replacement, it renames the directory away before deleting it: a published directory is
+    /// never changed in place.
+    pub fn withdraw_start(&self) -> Result<(), StoreError> {
+        let (path, old) = (self.start_dir(), self.dir.join(format!("{START_DIR}.old")));
+        remove_dir(&old)?;
+        match fs::rename(&path, &old) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => return Err(io_err("rename", &path, source)),
+        }
+        if self.durable {
+            sync_dir(&self.dir)?;
+        }
+        remove_dir(&old)
+    }
+
+    /// Replaces the published start with exactly `files` (name, bytes) in one rename, so a reader
+    /// that opens the directory, reads it and finds it still published read one start's files.
+    pub(crate) fn publish_start(&self, files: &[(&str, Vec<u8>)]) -> Result<(), StoreError> {
+        let (path, staged) = (self.start_dir(), self.dir.join(format!("{START_DIR}.new")));
+        fs::create_dir_all(&self.dir).map_err(|source| io_err("create", &self.dir, source))?;
+        remove_dir(&staged)?;
+        fs::create_dir(&staged).map_err(|source| io_err("create", &staged, source))?;
+        for (name, bytes) in files {
+            let file = staged.join(name);
+            let mut out = File::create(&file).map_err(|source| io_err("create", &file, source))?;
+            out.write_all(bytes).map_err(|source| io_err("write", &file, source))?;
+            if self.durable {
+                out.sync_all().map_err(|source| io_err("fsync", &file, source))?;
+            }
+        }
+        if self.durable {
+            sync_dir(&staged)?;
+        }
+        self.withdraw_start()?;
+        fs::rename(&staged, &path).map_err(|source| io_err("rename", &staged, source))?;
+        if self.durable {
+            sync_dir(&self.dir)?;
+        }
+        Ok(())
+    }
+
     /// Loads the persisted state, or `Ok(None)` when none was ever saved. A leftover
     /// [`TMP_FILE`] is removed first.
     pub fn load(&self) -> Result<Option<AppState>, StoreError> {
@@ -762,6 +814,15 @@ impl Store {
 /// Builds a [`StoreError::Io`].
 fn io_err(op: &'static str, path: &Path, source: io::Error) -> StoreError {
     StoreError::Io { op, path: path.to_path_buf(), source }
+}
+
+/// Removes the directory tree at `path`; a missing one is fine.
+fn remove_dir(path: &Path) -> Result<(), StoreError> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_err("remove", path, source)),
+    }
 }
 
 /// Fsyncs `dir` so a rename inside it survives a crash.

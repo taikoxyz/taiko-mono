@@ -2,14 +2,12 @@
 use super::{Commands, RecoveredNode, package, process::Process};
 use crate::contracts_support::ContractFixture;
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 use std::{path::Path, process::Command};
 use test_harness::ContractConsensus;
 
 /// The new generation's stores inside the runtime.
 const HOME: &str = "/comet-homes/g1";
 const APP: &str = "/fixture/app-g1";
-const PLAN: &str = "/fixture/plan-g1.json";
 /// The transplanted validator directory: `key.json`, `hrs/<chain_id>.json`, `domains/domains.log`.
 const SIGNER: &str = "/fixture/signer";
 /// The supervisor's test deployment manifest.
@@ -110,53 +108,32 @@ impl LinuxRuntime {
             .map(String::from)
             .to_vec()
     }
-    /// One-shot `abci-recover` inside the runtime.
-    async fn recover(&self, commands: &Commands, args: Vec<String>, log: &str) -> Result<String> {
-        Process::in_container(
-            &self.name,
-            "/app/taiko-client",
-            &args,
-            &[],
-            commands.dir.path().join(format!("{log}.log")),
-        )?
-        .completed()
-        .await
-    }
-    /// `prepare` and `install`, then hand the home to the Comet UID as the runbook does.
-    pub async fn prepare_and_install(&self, commands: &Commands) -> Result<()> {
-        let mut args = vec!["abci-recover".to_string(), "prepare".into()];
-        args.extend(self.public_endpoints());
-        args.extend(["--generation", "1", "--out", PLAN].map(String::from));
-        self.recover(commands, args, "linux-prepare").await?;
-        let args = [
-            "abci-recover",
-            "install",
-            "--plan",
-            PLAN,
-            "--comet-config",
-            "/fixture/original-comet/config/config.toml",
-            "--node-key",
-            "/fixture/original-comet/config/node_key.json",
-            "--home",
+    /// The runbook's fresh stores: a new home with only the stopped node's config and node key,
+    /// handed to the Comet UID; the app creates its new directory.
+    pub fn fresh_stores(&self) -> Result<()> {
+        self.exec(&[
+            "python3",
+            "-c",
+            r#"import os,shutil,sys
+home=sys.argv[1]
+for d in (home, home+'/config', home+'/data', home+'/run'): os.mkdir(d, 0o700)
+shutil.copyfile('/fixture/original-comet/config/config.toml', home+'/config/config.toml')
+shutil.copyfile('/fixture/original-comet/config/node_key.json', home+'/config/node_key.json')
+os.chmod(home+'/config/node_key.json', 0o600)
+"#,
             HOME,
-            "--app-dir",
-            APP,
-        ];
-        self.recover(commands, args.map(String::from).to_vec(), "linux-install").await?;
-        let args = ["abci-recover", "status", "--plan", PLAN, "--home", HOME, "--json"];
-        let output =
-            self.recover(commands, args.map(String::from).to_vec(), "linux-status").await?;
-        let report: Value = output
-            .lines()
-            .rev()
-            .find_map(|line| serde_json::from_str(line).ok())
-            .context("Linux status report")?;
-        ensure!(
-            report["installed"] == true && report["start_height"] == commands.start_height,
-            "{report}"
-        );
-        // The runbook's signer step.
-        let chain = self.chain_id()?;
+        ])?;
+        self.exec(&["chown", "-R", "10001:10001", HOME])?;
+        Ok(())
+    }
+    /// The runbook's signer step for the published chain_id, after checking that the app starts
+    /// at the actual start.
+    fn init_signer_state(&self, commands: &Commands) -> Result<String> {
+        let genesis: abci::GenesisDoc = serde_json::from_slice(
+            &self.read(&format!("{APP}/{}", super::published_genesis().display()))?,
+        )?;
+        ensure!(genesis.initial_height == (commands.start_height + 1).to_string(), "{genesis:?}");
+        let chain = genesis.chain_id;
         let hrs = format!("{SIGNER}/hrs/{chain}.json");
         let log = format!("{SIGNER}/domains/domains.log");
         let key = format!("{SIGNER}/key.json");
@@ -172,15 +149,10 @@ impl LinuxRuntime {
             "--domains-log",
             &log,
         ])?;
-        self.exec(&["chown", "-R", "10001:10001", HOME])?;
-        Ok(())
+        Ok(chain)
     }
-    fn chain_id(&self) -> Result<String> {
-        let genesis: abci::GenesisDoc =
-            serde_json::from_slice(&self.read(&format!("{HOME}/config/genesis.json"))?)?;
-        Ok(genesis.chain_id)
-    }
-    /// The operator's restart inside the runtime: app, supervisor, lander.
+    /// The operator's start inside the runtime: the app publishes its start, the signer step,
+    /// then the supervisor (which installs the published genesis) and the lander.
     pub async fn start_recovered(
         &self,
         f: &ContractFixture,
@@ -218,12 +190,13 @@ impl LinuxRuntime {
         })
         .await
         .context("recovered app never listened")??;
-        // The installed home is in the container, so its inbound peers are added here.
+        let chain = self.init_signer_state(commands)?;
+        // The home is in the container, so its inbound peers are added here.
         let mut env: Vec<(String, String)> = test_harness::supervisor_command(
             Path::new(HOME),
             Path::new(APP),
             Path::new(SIGNER),
-            &self.chain_id()?,
+            &chain,
         )?
         .get_envs()
         .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value?.to_str()?.to_owned())))

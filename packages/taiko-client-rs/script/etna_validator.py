@@ -178,7 +178,7 @@ PINNED_SETTINGS = {
 }
 # Unpinned settings the supervisor reads, with stock defaults.
 READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb", "node_key_file": "config/node_key.json",
-                 "consensus.wal_file": "data/cs.wal/wal"}
+                 "consensus.wal_file": "data/cs.wal/wal", "genesis_file": "config/genesis.json"}
 # The replay observer needs JSON logs and consensus Info and Error records.
 OBSERVER_SETTINGS = {"log_format": "plain", "log_level": "info"}
 OBSERVER_FORMAT = "json"
@@ -424,6 +424,9 @@ class Supervisor:
         for path in [*PINNED_SETTINGS, TIMEOUT_COMMIT, *READ_SETTINGS, "priv_validator_laddr"]:
             if path in flagged:
                 raise ValueError(f"validator startup refuses a --{path} flag in the Comet argv; set it in config.toml (START-10-6)")
+        for path in GUARD.STATE_SYNC_SETTINGS:
+            if path in flagged:
+                raise ValueError(f"validator startup refuses a --{path} flag in the Comet argv; the trust root comes only from the app's published start")
         for path, (default, kind, requirement, check) in PINNED_SETTINGS.items():
             for source, value in self.effective_values(path, default, kind):
                 if not check(value, self.inbound_peers):
@@ -636,10 +639,6 @@ class Supervisor:
         self.evidence_store = self.db_dir / "evidence.db"
         self.wal_file = self.rooted(self.read_setting("consensus.wal_file"))
         self.observer_reason = self.observer_refusal()
-        genesis = json.loads((self.home / "config/genesis.json").read_text())
-        if genesis["chain_id"] != self.chain:
-            raise ValueError("signer chain ID differs from Comet genesis")
-        self.initial_height = int(genesis.get("initial_height") or 1)
         identity = self.comet_identity()
         address = config.get("priv_validator_laddr", "")
         if not isinstance(address, str):
@@ -856,6 +855,8 @@ class Supervisor:
         if self.refuse_unsafe_start():
             return
         self.load_comet_config()
+        if not self.install_published_start():
+            return
         if self.observer_reason is not None:
             print(f"etna_supervisor_log_observer_disabled: {self.observer_reason}; same-height replay "
                   "stays closed and this start fences the last signed height (START-10-6, RECOV-8.2-2)", flush=True)
@@ -881,6 +882,20 @@ class Supervisor:
         finally:
             os.close(executable)
         print("etna_supervisor_started", flush=True)
+
+    def install_published_start(self):
+        """Wait for the start the app published, install its genesis document as Comet's and keep
+        its trust root for Comet; False if the supervisor stops first."""
+        published = GUARD.await_published_start(self.store, "etna_supervisor", lambda: self.running)
+        if published is None:
+            return False
+        genesis, self.state_sync = published
+        document = json.loads(genesis)
+        if not isinstance(document, dict) or document.get("chain_id") != self.chain:
+            raise ValueError("signer chain ID differs from Comet genesis")
+        GUARD.install_genesis(self.home, self.config_settings, genesis, "etna_supervisor")
+        self.initial_height = int(document.get("initial_height") or 1)
+        return True
 
     @staticmethod
     def comet_identity():
@@ -1061,6 +1076,7 @@ class Supervisor:
         command = self.comet_command + ["--priv_validator_laddr", self.comet_listener]
         options = self.child_options()
         options["pass_fds"] += (executable,)
+        options["env"] = GUARD.comet_environment(options["env"], self.state_sync)
         streams, write_end = {}, None
         if self.observer_reason is None:
             read_end, write_end = os.pipe()

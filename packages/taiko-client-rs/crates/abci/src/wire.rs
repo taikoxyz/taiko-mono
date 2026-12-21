@@ -28,7 +28,8 @@ pub mod request {
         pub validators: Vec<super::ValidatorUpdate>,
         /// App genesis state.
         pub app_state_bytes: prost::bytes::Bytes,
-        /// First Comet height of the generation, distinct from the EL bootstrap boundary.
+        /// First Comet height of the generation, distinct from a state-synced node's snapshot
+        /// height.
         pub initial_height: tendermint::block::Height,
     }
 }

@@ -14,10 +14,8 @@ rust-version.workspace = true
 tokio = { workspace = true }
 
 # ethereum
-alloy-consensus = { workspace = true }
 alloy-primitives = { workspace = true }
 alloy-provider = { workspace = true }
-alloy-rlp = { workspace = true }
 
 # cli
 clap = { workspace = true }
@@ -40,10 +38,8 @@ whitelist-preconfirmation-driver = { path = "../../crates/whitelist-preconfirmat
 
 # types
 libc = "0.2"
-serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tendermint = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 url = { workspace = true }
@@ -51,11 +47,13 @@ url = { workspace = true }
 [dev-dependencies]
 alethia-reth-primitives = { workspace = true }
 alloy = { workspace = true, features = ["std", "sol-types", "contract", "providers", "rpc-types", "json-abi"] }
+alloy-consensus = { workspace = true }
 alloy-eips = { workspace = true }
+alloy-rlp = { workspace = true }
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
-prost = { workspace = true }
 sha2 = { workspace = true }
+tendermint = { workspace = true }
 tendermint-proto = { workspace = true }
 test-harness = { path = "../../crates/test-harness" }
 tokio = { workspace = true, features = ["test-util"] }

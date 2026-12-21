@@ -71,19 +71,10 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             let old_key = fs::read(&old_key_path)?;
             let old_wal = fs::read(&old_wal_path)?;
             recover_and_finalize(&f, 6).await?;
-            let plan = commands.prepare_command(1).await?;
-            assert_eq!(
-                f.l2.provider
-                    .get_block_by_number(BlockNumberOrTag::Latest)
-                    .await?
-                    .unwrap()
-                    .header
-                    .hash,
-                old_head.hash,
-                "prepare leaves old canonical suffix intact"
-            );
             build_unpromoted_generation_candidate(&f, old_head.hash).await?;
-            let installed = commands.install_command(&plan, "first").await?;
+            let installed = commands.fresh_stores("first")?;
+            // The EL keeps the old canonical suffix above c: the start decision takes it as c.
+            let mut node = commands.start_recovered(&installed, "first").await?;
             // A new HRS domain; the old chain's HRS keeps its bytes.
             let new_chain = installed.chain_id()?;
             assert_ne!(new_chain, old_chain);
@@ -94,7 +85,6 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
                 format!("etna-signer-domains-v1\n{old_chain}\n{new_chain}\n")
             );
             assert_eq!(fs::read(&old_hrs_path)?, old_hrs);
-            let mut node = commands.start_recovered(&installed, "first").await?;
             wait_committed(&c.cmt, 7, &mut node).await?;
             node.running()?;
             let private_trust = commands.private_trust(&installed).await?;
@@ -303,8 +293,7 @@ async fn recovery_generation_starts_on_generation_keys() -> Result<()> {
         recover_and_finalize(&f, start).await?;
         commands.start_height = start;
         commands.lander = false;
-        let plan = commands.prepare_command(1).await?;
-        let installed = commands.install_command(&plan, "candidate-start").await?;
+        let installed = commands.fresh_stores("candidate-start")?;
         let mut node = commands.start_recovered(&installed, "candidate-start").await?;
         wait_committed(&c.cmt, start + 4, &mut node).await?;
         assert_eq!(c.cmt.abci_status().await?.generation, 1);
@@ -379,8 +368,7 @@ async fn recovery_with_maximum_min_total_stake_stays_on_generation_keys() -> Res
         mine_l1_blocks(p, 3).await?;
         commands.start_height = start;
         commands.lander = false;
-        let plan = commands.prepare_command(1).await?;
-        let installed = commands.install_command(&plan, "maximum").await?;
+        let installed = commands.fresh_stores("maximum")?;
         let mut node = commands.start_recovered(&installed, "maximum").await?;
         wait_committed(&c.cmt, start + 5, &mut node).await?;
         assert_eq!(c.cmt.abci_status().await?.generation, 1);
@@ -438,8 +426,7 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         recover_and_finalize(&f, start).await?;
         commands.start_height = start;
         commands.lander = false;
-        let plan = commands.prepare_command(1).await?;
-        let installed = commands.install_command(&plan, "replaced").await?;
+        let installed = commands.fresh_stores("replaced")?;
         let mut node = commands.start_recovered(&installed, "replaced").await?;
         let rpc = &c.peers[1];
         wait_committed(rpc, start + 5, &mut node).await?;
@@ -488,8 +475,7 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     let result: Result<()> = async {
         recover_and_finalize(&f, 0).await?;
         commands.lander = false;
-        let first_plan = commands.prepare_command(1).await?;
-        let first_installed = commands.install_command(&first_plan, "g1").await?;
+        let first_installed = commands.fresh_stores("g1")?;
         let mut first = commands.start_recovered(&first_installed, "generation-one-zero").await?;
         wait_committed(&c.cmt, 1, &mut first).await?;
         first.stop().await?;
@@ -500,11 +486,10 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         assert!(first_stores.iter().any(|(path, _)| path.ends_with("data/cs.wal/wal")));
         recover_and_finalize(&f, 0).await?;
         commands.lander = true;
-        let second_plan = commands.prepare_command(2).await?;
-        assert_ne!(fs::read(&first_plan)?, fs::read(&second_plan)?);
         // Generation two gets new stores; generation one's are never reused.
-        let second_installed = commands.install_command(&second_plan, "g2").await?;
+        let second_installed = commands.fresh_stores("g2")?;
         let mut second = commands.start_recovered(&second_installed, "generation-two-zero").await?;
+        assert_ne!(first_installed.genesis()?, second_installed.genesis()?);
         wait_committed(&c.cmt, 1, &mut second).await?;
         let block: tendermint::Block = serde_json::from_value(
             c.cmt.call("block", &[("height", "1".into())]).await?["block"].clone(),
@@ -601,7 +586,7 @@ async fn governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registere
     }
     let result: Result<()> = async {
         recover_and_finalize(&f, 0).await?;
-        runtime.prepare_and_install(&commands).await?;
+        runtime.fresh_stores()?;
         let mut node = runtime.start_recovered(&f, &commands).await?;
         wait_committed(&c.cmt, 1, &mut node).await?;
         runtime.assert_uid_boundary()?;

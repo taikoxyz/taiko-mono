@@ -26,8 +26,6 @@ use crate::{
 mod fixture;
 /// In-memory L1 and execution-engine mocks.
 mod mocks;
-/// Manual regeneration of CLI recovery proofs from their complete, unchanged fixture states.
-mod recovery_fixtures;
 /// The Etna vectors shared with the contracts (`testdata/etna_vectors`).
 pub(crate) mod vectors;
 
@@ -106,22 +104,6 @@ impl TestState {
     /// The state root over every account.
     pub(crate) fn state_root(&self) -> B256 {
         self.state_root
-    }
-
-    /// This state with `edits` applied to the storage of `address`; zero clears a slot.
-    pub(crate) fn with_storage(&self, address: Address, edits: &[(B256, U256)]) -> Self {
-        let mut accounts = self.accounts.clone();
-        let account = accounts.get_mut(&address).expect("address is part of the test state");
-        for (slot, value) in edits {
-            if value.is_zero() {
-                account.storage.remove(slot);
-            } else {
-                account.storage.insert(*slot, *value);
-            }
-        }
-        account.storage_root = build_trie(&account.storage_leaves(), vec![]).0;
-        let state_root = build_trie(&account_leaves(&accounts), vec![]).0;
-        Self { accounts, state_root }
     }
 
     /// Whether `address` is part of the state.

@@ -9,8 +9,7 @@ use std::{future::Future, time::Duration};
 
 use crate::{
     commands::{
-        abci::AbciSubCommand, abci_genesis::AbciGenesisSubCommand,
-        abci_recover::AbciRecoverSubCommand, driver::DriverSubCommand,
+        abci::AbciSubCommand, abci_genesis::AbciGenesisSubCommand, driver::DriverSubCommand,
         etna_handoff::EtnaHandoffSubCommand, lander::LanderSubCommand,
         whitelist_preconfirmation_driver::WhitelistPreconfirmationDriverSubCommand,
     },
@@ -33,10 +32,6 @@ pub enum Commands {
     WhitelistPreconfirmationDriver(Box<WhitelistPreconfirmationDriverSubCommand>),
     /// Synchronize Unzen to its finalized end, then serve Etna ABCI on the same EL.
     EtnaHandoff(Box<EtnaHandoffSubCommand>),
-    /// Install the EL at a landed checkpoint and print the state-sync trust root.
-    AbciImport(Box<crate::commands::abci_import::Command>),
-    /// Prepare a governance recovery plan, install its fresh stores, or summarize it.
-    AbciRecover(Box<AbciRecoverSubCommand>),
     /// Run the ABCI++ application of the Etna PoS chain for CometBFT.
     Abci(Box<AbciSubCommand>),
     /// Run the permissionless Etna lander with the dummy proof provider.
@@ -61,8 +56,6 @@ impl Cli {
             Commands::Driver(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::WhitelistPreconfirmationDriver(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::EtnaHandoff(cmd) => Self::run_until_shutdown(cmd.run()),
-            Commands::AbciImport(cmd) => Self::run_one_shot(cmd.run()),
-            Commands::AbciRecover(cmd) => Self::run_one_shot(cmd.run()),
             Commands::Abci(cmd) => Self::run_until_shutdown(cmd.run()),
             // Exit 0 under --land-to means the landing is confirmed, so a signal before that is a
             // failure, as for any one-shot command.
@@ -178,31 +171,6 @@ mod tests {
     };
 
     use super::*;
-
-    #[test]
-    fn recovery_prepare_requires_explicit_target() {
-        let prepare = |generation: &[&str]| {
-            let mut argv = vec![
-                "taiko-client",
-                "abci-recover",
-                "prepare",
-                "--l1.http",
-                "http://127.0.0.1:8545",
-                "--l2.http",
-                "http://127.0.0.1:8546",
-                "--chain-config",
-                "chain.toml",
-                "--out",
-                "plan.json",
-            ];
-            argv.extend_from_slice(generation);
-            Cli::try_parse_from(argv)
-        };
-        assert!(prepare(&["--generation", "1"]).is_ok());
-        assert!(prepare(&["--generation", &abci::UINT48_MAX.to_string()]).is_ok());
-        assert!(prepare(&["--generation", &(abci::UINT48_MAX + 1).to_string()]).is_err());
-        assert!(prepare(&[]).is_err());
-    }
 
     /// Sets its flag when dropped.
     struct SetOnDrop(Arc<AtomicBool>);

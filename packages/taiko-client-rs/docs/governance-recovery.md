@@ -1,10 +1,11 @@
 # Governance recovery operations
 
-`taiko-client abci-recover` has three one-shot commands. `prepare` authenticates an explicitly
-requested, L1-finalized Etna generation and writes a plan file. `install` writes a fresh Comet
-home and an empty app directory from that plan. `status` summarizes a plan offline. None of them
-starts, stops or signals a service: the operator stops the old services and starts the new ones.
-The commands do not execute the governance transaction.
+A recovery has no command of its own. Once `recover` is final on own L1, the operator stops the
+old services, sets the old app directory and Comet data aside, and starts `taiko-client abci` on a
+fresh app directory. Its [start decision](../README.md#start-decision) authenticates the new
+generation on own finalized L1 and the local EL, then publishes the generation's genesis document,
+which the Comet launchers install. Nothing in the client starts, stops or signals another service,
+or executes the governance transaction.
 
 Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
 disposable `MockVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
@@ -38,8 +39,8 @@ Every anchor and L1 root the new
 generation uses is at or after R (RECOV-8.4-12/13). Validator updates the old generation
 returned that had not taken effect are discarded. Votes in different
 generations use different signing domains and are not double signs; the new generation keeps
-its own HRS state from c+1 (RECOV-8.2-5/6). The app's InitChain repeats every check `prepare`
-makes, against its own L1 and EL.
+its own HRS state from c+1 (RECOV-8.2-5/6). The app's InitChain repeats every check the start
+decision makes, against its own L1 and EL.
 
 The Etna start is written once and never corrected (START-10-5c): a recovery at c = S starts
 from S's landing record, which holds the start's hash, and every generation's witness must show
@@ -134,25 +135,23 @@ hold when `recover` executes are online: more than 2/3 of them each have a valid
 their own, in sync with the chain and with its signer running, and no party holds 1/3 or more of
 them.
 
-`status` shows what the plan fixes ([step 3](#3-install-the-new-stores)): the
-`fallback_keys_hash` and `generation_keys` that sign c+1 and c+2, the generation record's
-`max_anchor_age`, the `min_total_stake` that the
-proof at R holds (`2^256 - 1` after the first sequence), and, with `--public-key`, whether this
-node's key is a generation key. The holder of a generation key runs its validator on the new
-generation, which needs more than 2/3 of the generation keys to sign c+1 and c+2. A validator whose
-key is not a generation key installs and starts the same way; it signs once its key is in a later
-block's signing set.
+The genesis document the app publishes ([step 3](#3-start-the-app)) fixes the generation keys
+that sign c+1 and c+2: its `validators`, each at power 1. The holder of a generation key runs its
+validator on the new generation, which needs more than 2/3 of the generation keys to sign c+1 and
+c+2. A validator whose key is not a generation key starts the same way; it signs once its key is
+in a later block's signing set.
 
 ## Before you start
 
 - Keep usable canonical EL state at c, the block of the retained landing, and the old EL
   ancestry. Keep own-L1 headers back to `L1_0` and the historical `eth_getProof` and
-  `debug_getRawHeader` the checks need (SYNC-9-16). `prepare` checks that the state at c is
-  readable; it never builds a block. The recovered app's InitChain checks it again and waits,
-  with trust closed, while it is missing. Keep `--engine.allow-unwind-canonical-header`
-  disabled. The old EL head may stay above c until the recovered app commits its first block
-  through normal Engine calls. An EL that holds another block at c, or none, first takes the
-  settled one ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
+  `debug_getRawHeader` the checks need (SYNC-9-16). The start decision checks that the EL holds
+  the settled blocks c − 1 and c and the state at c; it never builds a block. The recovered app's
+  InitChain checks them again and waits, with trust closed, while they are missing. Keep
+  `--engine.allow-unwind-canonical-header` disabled. The old EL head may stay above c, on the
+  superseded generation's blocks, until the recovered app commits its first block through normal
+  Engine calls. An EL that holds another block at c, or none, first takes the settled one
+  ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
 - Never copy, restore or reset signing state (RECOV-8.2-1..3); only a failover moves the latest
   state, with the old host stopped (signer README, Failover). The signer keeps one HRS state per
   full `chain_id` and never lowers it. A backup can omit signatures already released, so an older
@@ -161,125 +160,75 @@ block's signing set.
   the latest state is lost or uncertain, stop signing and resolve the identity through governance.
   Restoring app, EL or Comet data never authorizes rolling back signer state.
 - Keep the registered key, the HRS state directory and the domains log outside every Comet home
-  and app store, with the log on another volume than the states. `install` never reads them.
+  and app store, with the log on another volume than the states. The app never reads them.
 
 ## 1. Stop the old services
 
 Stop the old app, the supervisor (signer and Comet), the lander and every restart controller
 that could start them again (systemd, Kubernetes, containers). Fencing and failover are
-operational practice (RECOV-8.2-6): nothing in `abci-recover` can stop a process it did not
-start. Leave the old app directory and Comet home untouched as archives. They are
-never reused: a superseded generation's app directory keeps its safety latches, and its records
-must not count for the new generation.
+operational practice (RECOV-8.2-6): nothing in the client can stop a process it did not start.
 
-## 2. Prepare the plan
+## 2. Set the old stores aside
 
-Run `prepare` with the node's own L1 and L2 HTTP endpoints and the app's chain config.
-The plan file must not exist yet.
+Move the old app directory and the Comet home's `data/` directory aside, or use new paths, and
+keep them untouched as archives. They are never reused: a superseded generation's app directory
+keeps its safety latches, and its records must not count for the new generation. Nothing deletes
+or moves them for you; an app started on the old directory refuses and exits 1 with these steps.
+
+The new app directory must be absent or empty. The Comet home keeps the node's stock Comet v0.40
+`config.toml` and its existing Ed25519 `node_key.json`; P2P identity is separate from the
+registered consensus key. A validator's `config.toml` follows the supervisor's rules in the
+[README](../README.md): a `unix://` or `noise://` `priv_validator_laddr`, the listed-peer P2P
+settings and the stock `adaptive_sync`, `double_sign_check_height` and `block_time_tolerance`
+(START-10-6). Unix socket paths must fit 103 bytes: `<home>/run/signer-<16 hex>.sock` for a
+validator and `<app dir>/checkpoint-trust.sock`, so choose short paths. The packaged image runs
+Comet as `ETNA_COMET_UID=10001`; hand it the home, for example
+`chown -R 10001:10001 /var/lib/taiko/comet-g1`.
+
+## 3. Start the app
+
+Start the EL, then the app on the new directory with the same endpoint, `--chain-config`,
+`--abci.addr` and `--fee-recipient` flags as before:
 
 ```sh
-taiko-client abci-recover prepare --l1.http http://127.0.0.1:8545 --l2.http http://127.0.0.1:8546 --chain-config /etc/taiko/chain.toml --generation 1 --out /var/lib/taiko/recovery/plan-g1.json --json
+taiko-client abci --data-dir /var/lib/taiko/app-g1 --l1.http http://127.0.0.1:8545 --l2.http http://127.0.0.1:8546 ...
 ```
 
-`prepare` checks the L1 and L2 chain IDs, authenticates generation N, c, R, the
-`fallbackKeysHash` and `maxAnchorAge` of the new generation record on
-own finalized L1 (RECOV-8.2-4), obtains the list
-with that hash, checks the EL state at c, rechecks own finality and the current generation, and
-only then writes the plan with mode 0600. A newer generation on own L1 fails with `superseded`.
-The plan holds the deployment parameters, the canonical witness, the recovery start and the exact
-genesis bytes; it holds no endpoint, path or credential.
+Before it opens the ABCI socket, its start decision authenticates the current generation N, c,
+R, and the `fallbackKeysHash` and `maxAnchorAge` of the generation record on own finalized L1
+(RECOV-8.2-4), obtains the list with that hash, checks the EL blocks c − 1 and c and the state at
+c, and builds the generation's genesis document as InitChain verifies it. It then publishes
+`/var/lib/taiko/app-g1/comet/genesis.json` and serves. While own finalized L1 lacks the
+generation or its inputs, it logs `retrying the start decision` and waits.
 
 The list comes from `getFallbackKeys()` at R. When that call returns another list or fails, as
 on an L1 without archive state at R, it comes from the `FallbackKeysUpdated` log with that hash,
-found by a scan back from R in queries of at most 10,000 blocks. Each L1 read has a 30 s
-deadline and the acquisition as a whole none, so a list stored long before R can take many
-queries. A read that misses its deadline fails `prepare` as missing history, and no plan is
-written.
+found by a scan back from R in queries of at most 10,000 blocks. Each L1 read has the app's
+`--l1.timeout` deadline; a read that misses it makes the decision wait and retry.
 
-An EL that holds another block at c than the retained landing, or none, fails `prepare` as a
-missing prerequisite that names c and the landing's EL hash at c, and no plan is written. That
-is no invalid evidence: take the settled EL state at c first
-([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
+An EL that holds another block at c than the retained landing, or none, is refused: the app exits
+1 naming c and the landing's EL hash at c, and publishes nothing. That is no invalid evidence:
+take the settled EL state at c first
+([Take the settled EL state at c](#take-the-settled-el-state-at-c)). An EL whose head is above c
+on the superseded generation's blocks, with the settled block at c, starts as it is.
 
-`prepare` prints the same summary as `status` without a home or key. Compare `genesis_hash`
-with the other operators: every honest node of the generation has the same genesis.
-Check that `fallback_keys_hash` and `generation_keys` are the list the DAO's proposal left in slot
-255, `max_anchor_age` is the Inbox implementation's `maxAnchorAge()` when `recover`
-executed, and `min_total_stake` the value it left in slot 256. A later checkpoint never changes
-the genesis or the recovery start, only `observed_checkpoint_height`.
-
-## 3. Install the new stores
-
-```sh
-taiko-client abci-recover install --plan /var/lib/taiko/recovery/plan-g1.json --comet-config /var/lib/taiko/comet/config/config.toml --node-key /var/lib/taiko/comet/config/node_key.json --home /var/lib/taiko/comet-g1 --app-dir /var/lib/taiko/app-g1
-```
-
-`--comet-config` is the node's stock Comet v0.40 config, used as a template; `--node-key` is
-its existing Ed25519 P2P key. P2P identity is separate from the registered consensus key, and a
-FilePV or secp256k1 key is refused (RECOV-8.2-2). `install` keeps the template's listeners and
-peers and points every path at the new home. A validator template (non-empty
-`priv_validator_laddr`) gets the Unix placeholder `unix://run/signer.sock`; the supervisor gives
-each start its own socket in `run/`. Unix RPC/ABCI listeners, active state sync, custom TLS files
-and a custom `home` are refused, as is a validator template that changes `adaptive_sync`,
-`double_sign_check_height` or `block_time_tolerance` from its stock default (START-10-6; see the
-[README](../README.md)).
-
-The new home and app directory must be absent or empty, except for files an interrupted
-`install` of the same plan wrote: rerun the same command and it completes, and a repeated
-install changes nothing. A home holding another genesis is refused. Directories are created with
-mode 0700 and files with 0600; `genesis.json` is written last and marks a complete install. Unix
-socket paths must fit 103 bytes: `<home>/run/signer-<16 hex>.sock` for a validator and
-`<app dir>/checkpoint-trust.sock`, so choose short paths.
-
-The packaged image runs Comet as `ETNA_COMET_UID=10001`. Hand it the new home, for example
-`chown -R 10001:10001 /var/lib/taiko/comet-g1`. Then confirm the install:
-
-```sh
-taiko-client abci-recover status --plan /var/lib/taiko/recovery/plan-g1.json --home /var/lib/taiko/comet-g1 --public-key 0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5 --json
-```
-
-`--public-key` is this node's registered key, the `publicKey` that `etna-signer keygen` printed.
-This illustrative report uses c=6, R=100, two generation keys and a later authenticated checkpoint
-at 12.
-
-```json
-{
-  "generation": 1,
-  "chain_id": "etna-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "start_height": 6,
-  "recovery_l1_block": 100,
-  "genesis_time": "2026-11-08T00:00:00Z",
-  "genesis_hash": "0x1111111111111111111111111111111111111111111111111111111111111111",
-  "fallback_keys_hash": "0xbd6806e914fa7e29c76343f854f99a4c6471b6feeb453d2b2fc6574d94379a4a",
-  "generation_keys": [
-    "0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
-    "0x02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
-  ],
-  "max_anchor_age": 5400,
-  "min_total_stake": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-  "observed_checkpoint_height": 12,
-  "installed": true,
-  "local_key_is_generation_key": true
-}
-```
-
-`status` reads only the plan and the home's `genesis.json`; it never queries a running service.
-`local_key_is_generation_key` says whether `--public-key` is one of `generation_keys`, and is `null`
-without it. `min_total_stake` is the value at R, shown for comparison only: each block of the
-new generation reads it from its own anchor.
+Compare the published `genesis.json` (for example its sha256) with the other operators: every
+honest node of the generation has the same genesis. Check that its `validators` are the list the
+DAO's proposal left in slot 255, its `initial_height` is c+1 and its `genesis_time` R's
+timestamp. A later checkpoint never changes the genesis or the recovery start.
 
 ## 4. Signer state for the new chain_id
 
 A new generation is a new full `chain_id`, so it gets its own stock HRS state, which starts
 empty and signs from c+1 (RECOV-8.2-1/8.2-5). With the old signer stopped, create it with the
 same registered key, state directory and domains log as before. Read the chain ID from the
-plan's `chain_id`:
+published genesis document, `jq -r .chain_id /var/lib/taiko/app-g1/comet/genesis.json`:
 
 ```text
 etna-signer init-state \
-  --chain-id <chain_id from the plan> \
+  --chain-id <chain_id> \
   --priv-key /var/lib/taiko/private/key/registered-key.json \
-  --priv-state /var/lib/taiko/private/hrs/<chain_id from the plan>.json \
+  --priv-state /var/lib/taiko/private/hrs/<chain_id>.json \
   --domains-log /var/lib/taiko/domains/domains.log
 
 ETNA_COMET_HOME=/var/lib/taiko/comet-g1
@@ -287,7 +236,7 @@ ETNA_APP_STORE=/var/lib/taiko/app-g1
 ETNA_PRIV_KEY=/var/lib/taiko/private/key/registered-key.json
 ETNA_PRIV_STATE_DIR=/var/lib/taiko/private/hrs
 ETNA_DOMAINS_LOG=/var/lib/taiko/domains/domains.log
-ETNA_CHAIN_ID=<chain_id from the plan>
+ETNA_CHAIN_ID=<chain_id>
 ```
 
 `init-state` refuses a chain ID already in the domains log and an existing state file, so it can
@@ -304,14 +253,11 @@ for the refusal rules.
 
 ## 5. Start the new services
 
-Start in this order (START-10-6):
+With the app serving (step 3), start (START-10-6):
 
-1. the EL, then the app on the new directory,
-   `taiko-client abci --data-dir /var/lib/taiko/app-g1`, with the same endpoint,
-   `--chain-config`, `--abci.addr` and `--fee-recipient` flags as before;
-2. the supervisor with the environment of step 4; it starts the signer, then Comet on the new
-   home;
-3. the lander with `--comet.http` at the new home's `rpc.laddr`.
+1. the supervisor with the environment of step 4; it installs the published genesis document in
+   the home, refuses one whose chain ID is not `ETNA_CHAIN_ID`, and starts the signer, then Comet;
+2. the lander with `--comet.http` at the home's `rpc.laddr`.
 
 The app runs InitChain at c+1, and its checkpoint trust is the ordinary section 9 check.
 
@@ -337,53 +283,42 @@ recovery, the settled chain is verified independently from the last settled bloc
 executed themselves, by executing the settled blocks up to c from the landings' blobs. Nodes
 take the EL state at c from that execution, in place of any blocks of their own that differ.
 
-`prepare` on such a node fails and writes nothing:
+The start decision on such a node refuses and publishes nothing:
 
 ```text
-recovery prerequisite missing: the EL does not serve the settled block 0x… at c = 6; take the settled EL state at c as docs/governance-recovery.md describes, then run prepare again
+refusing to start: the execution engine does not hold the settled block 0x… at the recovery start 6: restore or roll the EL back to it
 ```
 
-The hash is c's EL hash in the retained landing, read from your own finalized L1. The recovered
-app's InitChain treats the same EL as missing data (SYNC-9-7): it waits until the EL serves the
-settled block at c, its authenticated parent and its state. The node keeps trust closed, so its
-signer signs nothing, until its EL holds c's authenticated block. An EL that rejects that hash,
-or accepts it and keeps serving another block at c, contradicts the settled chain: a safety
-halt.
+The hash is c's EL hash in the retained landing, read from your own finalized L1. An EL without
+a block at c or c − 1 is refused the same way, naming the block it lacks. Behind a started app,
+InitChain treats such an EL as missing data (SYNC-9-7) and keeps trust closed until the EL serves
+the settled block at c, its authenticated parent and its state; an EL that rejects that hash, or
+accepts it and keeps serving another block at c, contradicts the settled chain: a safety halt.
 
-Take the settled state at c in one of these ways:
+Take the settled state at c in one of these ways, then start the app again:
 
-- **From a peer.** Give your EL a peer whose EL holds the settled chain through c, for example
-  the EL of a node that executed it, as a trusted peer. An EL syncs only toward a head it is
-  pointed at, and `prepare` makes no forkchoice call. The recovered app's InitChain points the EL
-  at c's authenticated hash, as at the Etna start; the EL then switches to the settled blocks or
-  downloads them. So install a plan that `prepare` wrote on a node whose EL holds the settled
-  block at c, and compare its `genesis_hash` with the other operators: InitChain repeats every
-  check of that plan against your own L1 and EL. While the EL lacks the block, InitChain stays
-  pending and points the EL at it again after each `--elsync.timeout` (600 s by default); from
-  the first, `/trust` names the sync (`execution engine did not reach block <c> …`). Once
-  InitChain has answered, run `prepare` on your node to a new `--out` and compare its
-  `genesis_hash` again. If the EL does not reach the block, use one of the ways below.
 - **Replace the EL datadir.** Stop your EL and replace its datadir with a copy of a stopped EL
-  datadir from a node whose EL executed the settled chain through c, then run `prepare`. Copy
-  only from a node you trust as you trust your own EL: `prepare` and InitChain check that the
-  header at c hashes to the landing and that its state is readable, but they do not recompute
-  that state's root.
+  datadir from a node whose EL executed the settled chain through c. Copy only from a node you
+  trust as you trust your own EL: the start decision and InitChain check that the header at c
+  hashes to the landing and that its state is readable, but they do not recompute that state's
+  root.
 - **Install it with its state root checked.** `etna-el-import install` builds a fresh datadir
   from a stopped EL whose state is exactly at c, and recomputes the state root. It takes c's EL
-  hash (`--trusted-el-hash`, the hash `prepare` names), the stateRoot of the header with that
+  hash (`--trusted-el-hash`, the hash the refusal names), the stateRoot of the header with that
   hash (`--trusted-state-root`), the original block-zero hash (`--trusted-genesis-hash`, from
   `etna-el-import chain-identity`), the L2 chain id, the EL runtime genesis JSON and a
-  `--manifest` of authenticated headers through c with the EL finality fence. No `abci-recover`
-  command writes that manifest, and [`abci-import`](../README.md#abci-import) writes one only for
-  a landed checkpoint above a generation's start.
+  `--manifest` of headers through c with the EL finality fence, from c − 1 or below; whoever
+  publishes the stopped EL writes it. These flags check the copy's integrity; the start decision
+  authenticates c.
 
 ## Full nodes
 
 A full node follows the same steps without step 4. Its template has an empty
 `priv_validator_laddr`, and it starts stock Comet through `script/start_etna_full_node.py`
-(`ETNA_COMET_HOME=<new home>`) instead of the supervisor. Like the supervisor, the launcher checks
-the executable's digest against the deployment manifest and deletes the pending-evidence store
-before every start (CONS-3.1-1, CONS-3.1-10). It has no registered signing authority; stock Comet creates an unregistered
+(`ETNA_COMET_HOME=<home>`, `ETNA_APP_STORE=<new app dir>`) instead of the supervisor. Like the
+supervisor, the launcher installs the app's published genesis document, checks the executable's
+digest against the deployment manifest and deletes the pending-evidence store before every start
+(CONS-3.1-1, CONS-3.1-10). It has no registered signing authority; stock Comet creates an unregistered
 local FilePV in the new home, which never signs.
 
 ## Failures
@@ -397,5 +332,5 @@ and signer-unsafe records, every HRS, the domains log with any `<chain_id>.signe
 beside it, and the WAL.
 Run the new generation from fresh stores as above, never by clearing the old ones.
 
-Read trust from the app's `/status` ABCI query, not from `abci-recover status` or Comet's sync
+Read trust from the app's `/status` ABCI query, not from the published start or Comet's sync
 progress (SYNC-9-15).

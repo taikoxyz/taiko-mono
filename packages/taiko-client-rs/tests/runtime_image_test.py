@@ -96,6 +96,9 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
         os.chown(path, 10001, 10001)
     app = root / "app"
     app.mkdir(mode=0o700)
+    # The start the app publishes; the supervisor keeps the identical genesis_file.
+    (app / "comet").mkdir()
+    (app / "comet/genesis.json").write_text(json.dumps(genesis))
     denied = subprocess.run(["python3", "-c", "import sys;open(sys.argv[1]).read()", str(key)],
                             user=10001, group=10001, extra_groups=[], capture_output=True)
     assert denied.returncode != 0 and b"PermissionError" in denied.stderr

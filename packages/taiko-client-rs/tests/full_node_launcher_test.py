@@ -1,19 +1,39 @@
 """The full-node launcher's pre-start guards (script/start_etna_full_node.py and
 script/etna_comet_guard.py) with real child processes: the executable digest the deployment
-manifest pins and the pending-evidence store deleted before every start."""
+manifest pins, the pending-evidence store deleted before every start, and the start the app
+published (genesis document and trust root) handed to Comet."""
 import fcntl
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "script/start_etna_full_node.py"
+
+
+GENESIS = b'{\n  "chain_id": "etna-test"\n}\n'
+TRUST_HASH = "8F" * 32
+
+
+def publish_start(store, genesis=GENESIS, trust=None):
+    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, for a
+    state-sync join, state-sync.json, replaced as a whole."""
+    staged, published = store / "comet.new", store / "comet"
+    shutil.rmtree(staged, ignore_errors=True)
+    staged.mkdir(parents=True)
+    (staged / "genesis.json").write_bytes(genesis)
+    if trust is not None:
+        (staged / "state-sync.json").write_text(json.dumps(trust) if isinstance(trust, dict) else trust)
+    shutil.rmtree(published, ignore_errors=True)
+    os.rename(staged, published)
 
 
 def guard_module(name="etna_comet_guard_under_test"):
@@ -35,13 +55,19 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.starts = self.base / "starts"
         self.stub = self.base / "bin/cometbft"
         self.stub.parent.mkdir()
-        # Each start records its argv and whether the evidence store existed when it began.
+        # Each start records its argv and whether the evidence store existed when it began, and
+        # every CMT_* setting the trust root uses.
+        self.environments = self.base / "environments"
         self.stub.write_text(f'#!/bin/sh\n[ -e "{self.home}/data/evidence.db" ] && e=present || e=absent\n'
-                             f'printf "%s %s\\n" "$e" "$*" >> "{self.starts}"\n')
+                             f'printf "%s %s\\n" "$e" "$*" >> "{self.starts}"\n'
+                             f'env | grep "^CMT_*STATESYNC" | sort | tr "\\n" " " >> "{self.environments}"\n'
+                             f'echo >> "{self.environments}"\n')
         self.stub.chmod(0o700)
         self.manifest = self.base / "comet-manifest.json"
         self.pin(self.stub)
-        self.env = dict(ETNA_COMET_HOME=str(self.home), ETNA_COMET_BIN=str(self.stub),
+        self.store = self.base / "app"
+        publish_start(self.store)
+        self.env = dict(ETNA_COMET_HOME=str(self.home), ETNA_COMET_BIN=str(self.stub), ETNA_APP_STORE=str(self.store),
                         ETNA_COMET_MANIFEST=str(self.manifest), PATH=os.defpath)
 
     def tearDown(self):
@@ -65,6 +91,10 @@ class FullNodeLauncherTests(unittest.TestCase):
 
     def started(self):
         return self.starts.read_text().splitlines() if self.starts.exists() else []
+
+    def comet_environments(self):
+        """Each start's CMT_*STATESYNC* settings, sorted and space-separated."""
+        return [line.strip() for line in self.environments.read_text().splitlines()] if self.environments.exists() else []
 
     def populate_evidence(self, data, marker):
         (data / "evidence.db/sub").mkdir(parents=True, exist_ok=True)
@@ -227,6 +257,94 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual((data / "evidence.db/000001.ldb").read_text(), "owned by the running Comet")
         self.assertEqual(self.started(), [])
+
+    def test_comet_starts_on_the_genesis_document_the_app_published(self):
+        """A home without genesis_file gets the published document, an identical one is kept, a
+        different one (as `cometbft init` writes) is replaced while Comet holds no chain stores,
+        and refused once it does, before Comet starts; genesis_file is followed as stock reads it."""
+        genesis = self.home / "config/genesis.json"
+        proc = self.launch()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(genesis.read_bytes(), GENESIS)
+        self.assertEqual(genesis.stat().st_mode & 0o777, 0o644)
+        self.assertIn(f"etna_full_node_genesis_installed: {genesis}", proc.stdout)
+        proc = self.launch()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("genesis_installed", proc.stdout)
+        genesis.write_text('{"chain_id": "test-chain-placeholder"}')
+        (self.home / "data/cs.wal").mkdir(parents=True)
+        proc = self.launch()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(genesis.read_bytes(), GENESIS)
+        self.assertEqual(len(self.started()), 3)
+        for store in ("blockstore.db", "state.db"):
+            with self.subTest(store=store):
+                (self.home / "data" / store).mkdir()
+                publish_start(self.store, genesis=b'{"chain_id": "etna-next"}\n')
+                proc = self.launch()
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(f"differs from the genesis document the app published, and {self.home / 'data'} holds {store}",
+                              proc.stderr)
+                self.assertEqual(genesis.read_bytes(), GENESIS)
+                (self.home / "data" / store).rmdir()
+        self.assertEqual(len(self.started()), 3, "no refused start ran Comet")
+        self.config('genesis_file = "elsewhere/genesis.json"\n')
+        (self.home / "elsewhere").mkdir()
+        proc = self.launch()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.home / "elsewhere/genesis.json").read_bytes(), b'{"chain_id": "etna-next"}\n')
+        self.assertEqual(genesis.read_bytes(), GENESIS)
+
+    def test_only_the_published_trust_root_reaches_comet(self):
+        """A published trust root reaches Comet as CMT_STATESYNC_ENABLE, _TRUST_HEIGHT and
+        _TRUST_HASH in place of every operator spelling of them; with none published state sync is
+        off; a malformed trust root is refused before Comet starts."""
+        operator = dict(CMT_STATESYNC_TRUST_HEIGHT="5", CMTSTATESYNC_TRUST_HASH="00" * 32, CMT_STATESYNC_ENABLE="true",
+                        CMT_STATESYNC_RPC_SERVERS="a:1,b:2")
+        proc = self.launch(**operator)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        publish_start(self.store, trust=dict(trust_height=917, trust_hash=TRUST_HASH))
+        proc = self.launch(**operator)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.comet_environments(), [
+            "CMT_STATESYNC_ENABLE=false CMT_STATESYNC_RPC_SERVERS=a:1,b:2",
+            f"CMT_STATESYNC_ENABLE=true CMT_STATESYNC_RPC_SERVERS=a:1,b:2 CMT_STATESYNC_TRUST_HASH={TRUST_HASH} "
+            "CMT_STATESYNC_TRUST_HEIGHT=917"])
+        for trust in (dict(trust_height=0, trust_hash=TRUST_HASH), dict(trust_height=917, trust_hash="8f" * 32),
+                      dict(trust_height="917", trust_hash=TRUST_HASH), dict(trust_height=917, trust_hash="0x" + "8F" * 31),
+                      dict(trust_height=917, trust_hash=TRUST_HASH, rpc_servers="a:1,b:2"), "[917]", "not json"):
+            with self.subTest(trust=trust):
+                publish_start(self.store, trust=trust)
+                proc = self.launch()
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn("published trust root", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(len(self.started()), 2, "no refused start ran Comet")
+
+    def test_comet_waits_for_the_app_to_publish_its_start(self):
+        """Until the app publishes its start (after authenticating it), the launcher holds the lease
+        and waits without starting Comet; a withdrawn start is not read."""
+        shutil.rmtree(self.store / "comet")
+        (self.store / "comet.old").mkdir()
+        (self.store / "comet.old/genesis.json").write_bytes(GENESIS)
+        proc = subprocess.Popen([sys.executable, str(LAUNCHER)], env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(proc.stdout.readline().strip(),
+                             f"etna_full_node_waiting_for_app_start: {self.store / 'comet'}")
+            time.sleep(1.5)
+            self.assertIsNone(proc.poll())
+            self.assertEqual(self.started(), [])
+            publish_start(self.store)
+            self.assertEqual(proc.wait(timeout=10), 0, proc.stderr.read())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+        self.assertEqual(self.started(), [f"absent start --home {self.home}"])
+        self.assertEqual((self.home / "config/genesis.json").read_bytes(), GENESIS)
 
     def test_guard_reads_the_stock_default_and_refuses_unhashable_settings(self):
         guard = guard_module()

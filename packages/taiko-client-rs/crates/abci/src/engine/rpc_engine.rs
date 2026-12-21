@@ -567,6 +567,10 @@ impl ExecutionHistory for RpcEngine {
         self.history.header_by_number(number).await
     }
 
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
+        self.history.latest_header().await
+    }
+
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
         self.history.historical_state_available(hash).await
     }
@@ -576,6 +580,10 @@ impl ExecutionHistory for RpcEngine {
 impl ExecutionHistory for RpcHistory {
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
         self.header(number.into()).await
+    }
+
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
+        self.header(BlockNumberOrTag::Latest).await
     }
 
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {

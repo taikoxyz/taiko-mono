@@ -411,6 +411,7 @@ pub(crate) enum EngineCall {
     NewPayload(B256),
     Forkchoice { head: B256, safe: B256, finalized: B256 },
     HeaderByNumber(u64),
+    LatestHeader,
     FinalizedHeader,
     HistoricalState(B256),
     StorageAt { address: Address, slots: Vec<B256>, hash: B256 },
@@ -731,6 +732,14 @@ impl ExecutionHistory for MockEngine {
             return Err(error.clone());
         }
         Ok(state.historical_state.contains(&hash))
+    }
+
+    /// The highest block of the canonical `chain`.
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
+        self.pause().await;
+        let mut state = self.state();
+        state.calls.push(EngineCall::LatestHeader);
+        Ok(state.chain.last_key_value().map(|(_, header)| header.clone()))
     }
 
     /// Pops `header_script`, falling back to the canonical `chain`.

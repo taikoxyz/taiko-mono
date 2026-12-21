@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Start stock Comet as a full node (sentries included), retaining its writer lease across exec.
 
-An imported store starts like any other. Every start is one run of this launcher: holding the
-writer lease, and so with no Comet running on the home, it reads and checks the Comet config,
-copies the executable into a sealed memfd whose digest must be the one the deployment manifest
-pins, deletes the pending-evidence store and nothing else, and execs exactly that memfd, as the
-validator supervisor does (etna_comet_guard.py).
+Every start is one run of this launcher: holding the writer lease, and so with no Comet running
+on the home, it reads and checks the Comet config, waits for the start the app published under
+ETNA_APP_STORE, installs its genesis document, copies the executable into a sealed memfd whose
+digest must be the one the deployment manifest pins, deletes the pending-evidence store and
+nothing else, and execs exactly that memfd with the published trust root, as the validator
+supervisor does (etna_comet_guard.py).
 """
 import fcntl
 import importlib.util
@@ -52,6 +53,7 @@ def main():
     guard = comet_guard()
     identity = comet_identity()
     home = Path(os.environ["ETNA_COMET_HOME"]).resolve(strict=True)
+    store = Path(os.environ["ETNA_APP_STORE"]).resolve()
     manifest = guard.load_manifest()
     parent = home.parent.stat()
     if parent.st_mode & 0o022 or parent.st_uid not in (0, os.geteuid()):
@@ -69,7 +71,10 @@ def main():
     config = tomllib.loads((home / "config/config.toml").read_text())
     if config.get("priv_validator_laddr", ""):
         raise ValueError("full-node startup refuses validator configuration")
-    evidence = guard.evidence_store(home, guard.config_values(config))
+    settings = guard.config_values(config)
+    evidence = guard.evidence_store(home, settings)
+    genesis, state_sync = guard.await_published_start(store, "etna_full_node")
+    guard.install_genesis(home, settings, genesis, "etna_full_node")
     binary = os.environ.get("ETNA_COMET_BIN", "cometbft")
     executable = guard.sealed_comet_executable(manifest, binary)
     guard.remove_pending_evidence(evidence, "etna_full_node")
@@ -77,7 +82,8 @@ def main():
     os.chdir(home)
     # Comet inherits the sealed copy it runs from, as an interpreter would need for a script.
     os.set_inheritable(executable, True)
-    os.execv(guard.executable_path(executable), [binary, "start", "--home", str(home)])
+    os.execve(guard.executable_path(executable), [binary, "start", "--home", str(home)],
+              guard.comet_environment(os.environ, state_sync))
 
 
 if __name__ == "__main__":

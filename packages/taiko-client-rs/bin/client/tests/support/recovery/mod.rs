@@ -1,4 +1,4 @@
-//! The actual recovery commands against real contracts, then an operator-style restart.
+//! Actual recoveries against real contracts, then the operator's start on fresh stores.
 pub mod full_node;
 pub mod linux;
 pub mod process;
@@ -16,7 +16,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -53,21 +53,29 @@ impl Liveness for Process {
     }
 }
 
-/// The stores `install` wrote.
+/// The published start's genesis document, relative to the app directory.
+pub fn published_genesis() -> PathBuf {
+    Path::new(abci::store::START_DIR).join(abci::app::start::GENESIS_FILE)
+}
+
+/// The new generation's fresh stores: a Comet home holding only the stopped node's config and
+/// node key, and an app directory the app creates.
 pub struct Installed {
     pub home: PathBuf,
     pub app: PathBuf,
 }
 impl Installed {
-    /// The installed Comet config.
+    /// The Comet config.
     pub fn config(&self) -> Result<toml::Table> {
         Ok(toml::from_str(&fs::read_to_string(self.home.join("config/config.toml"))?)?)
     }
-    /// The installed genesis chain ID, the supervisor's `ETNA_CHAIN_ID`.
+    /// The genesis document the app published at its start.
+    pub fn genesis(&self) -> Result<abci::GenesisDoc> {
+        Ok(serde_json::from_slice(&fs::read(self.app.join(published_genesis()))?)?)
+    }
+    /// The published genesis chain ID, the supervisor's `ETNA_CHAIN_ID`.
     pub fn chain_id(&self) -> Result<String> {
-        let doc: abci::GenesisDoc =
-            serde_json::from_slice(&fs::read(self.home.join("config/genesis.json"))?)?;
-        Ok(doc.chain_id)
+        Ok(self.genesis()?.chain_id)
     }
 }
 
@@ -214,65 +222,24 @@ impl Commands {
             self.chain.display().to_string(),
         ]
     }
-    async fn cli(&self, args: Vec<String>, log: &str) -> Result<String> {
-        Process::spawn(Path::new(CLIENT), &args, self.dir.path().join(format!("{log}.log")))?
-            .completed()
-            .await
-    }
-    /// `abci-recover status --json` for `plan`, optionally checking `home`.
-    pub async fn status(&self, plan: &Path, home: Option<&Path>, log: &str) -> Result<Value> {
-        let mut args = vec!["abci-recover".into(), "status".into(), "--plan".into()];
-        args.push(plan.display().to_string());
-        if let Some(home) = home {
-            args.extend(["--home".into(), home.display().to_string()]);
-        }
-        args.push("--json".into());
-        let output = self.cli(args, log).await?;
-        output.lines().rev().find_map(|line| serde_json::from_str(line).ok()).context("status JSON")
-    }
-    /// `prepare`, then `status`: the plan keeps the actual start c.
-    pub async fn prepare_command(&self, generation: u64) -> Result<PathBuf> {
-        let plan = self.dir.path().join(format!("plan-g{generation}.json"));
-        let mut args = vec!["abci-recover".into(), "prepare".into()];
-        args.extend(self.public_endpoints(&self.l2_http));
-        args.extend([
-            "--generation".into(),
-            generation.to_string(),
-            "--out".into(),
-            plan.display().to_string(),
-        ]);
-        self.cli(args, &format!("prepare-{generation}")).await?;
-        let report = self.status(&plan, None, &format!("status-{generation}")).await?;
-        ensure!(
-            report["start_height"] == self.start_height && report["generation"] == generation,
-            "prepare must retain the actual start: {report}"
-        );
-        Ok(plan)
-    }
-    /// `install` into a new home and app directory from the stopped node's config and P2P key.
-    pub async fn install_command(&self, plan: &Path, name: &str) -> Result<Installed> {
+    /// The runbook's fresh stores for the new generation: the stopped node's app directory and
+    /// Comet data stay where they are, and a new home gets only its config and node key.
+    pub fn fresh_stores(&self, name: &str) -> Result<Installed> {
         let home = self.dir.path().canonicalize()?.join(format!("comet-{name}"));
         let app = self.dir.path().canonicalize()?.join(format!("app-{name}"));
-        let mut args = vec!["abci-recover".to_string(), "install".into()];
-        for (flag, value) in [
-            ("--plan", plan.to_path_buf()),
-            ("--comet-config", self.old_home.join("config/config.toml")),
-            ("--node-key", self.old_home.join("config/node_key.json")),
-            ("--home", home.clone()),
-            ("--app-dir", app.clone()),
-        ] {
-            args.extend([flag.into(), value.display().to_string()]);
+        for dir in [&home, &home.join("config"), &home.join("data"), &home.join("run")] {
+            fs::DirBuilder::new().mode(0o700).create(dir)?;
         }
-        self.cli(args, &format!("install-{name}")).await?;
-        let report = self.status(plan, Some(&home), &format!("installed-{name}")).await?;
-        ensure!(report["installed"] == true, "install completes: {report}");
-        let installed = Installed { home, app };
-        if let Some(key_dir) = &self.signer {
-            init_signer_state(key_dir, &installed.chain_id()?)?;
-        }
-        Ok(installed)
+        fs::copy(self.old_home.join("config/config.toml"), home.join("config/config.toml"))?;
+        write_private(
+            &home.join("config/node_key.json"),
+            fs::read(self.old_home.join("config/node_key.json"))?,
+        )?;
+        Ok(Installed { home, app })
     }
-    /// The operator's restart on the installed stores.
+    /// The operator's start on the stores: the app decides and publishes the start (here the
+    /// recovery start c, whose genesis begins at c + 1), the signer step for a new chain_id, then
+    /// the supervisor, which installs the published genesis, or stock Comet with it.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -306,6 +273,17 @@ impl Commands {
         })
         .await
         .context("recovered app never listened")??;
+        let genesis = installed.genesis()?;
+        ensure!(
+            genesis.initial_height == (self.start_height + 1).to_string(),
+            "the app must start at the actual start {}: {genesis:?}",
+            self.start_height
+        );
+        if let Some(key_dir) = &self.signer &&
+            !test_harness::signer_hrs(key_dir, &genesis.chain_id).exists()
+        {
+            init_signer_state(key_dir, &genesis.chain_id)?;
+        }
         let comet = std::env::var_os("ETNA_COMET_BIN").context("native stock ETNA_COMET_BIN")?;
         let consensus = match &self.signer {
             Some(key_dir) => {
@@ -320,11 +298,18 @@ impl Commands {
                     .env("ETNA_COMET_BIN", &comet);
                 Process::spawn_command(supervisor, log("supervisor"))?
             }
-            None => Process::spawn(
-                Path::new(&comet),
-                &["start".into(), "--home".into(), installed.home.display().to_string()],
-                log("comet"),
-            )?,
+            None => {
+                // The full-node launcher's genesis step.
+                fs::copy(
+                    installed.app.join(published_genesis()),
+                    installed.home.join("config/genesis.json"),
+                )?;
+                Process::spawn(
+                    Path::new(&comet),
+                    &["start".into(), "--home".into(), installed.home.display().to_string()],
+                    log("comet"),
+                )?
+            }
         };
         let lander = if self.lander {
             let rpc = config["rpc"]["laddr"].as_str().context("installed rpc.laddr")?;

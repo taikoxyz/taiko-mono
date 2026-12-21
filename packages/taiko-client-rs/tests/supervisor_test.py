@@ -35,6 +35,19 @@ def supervisor_module(name="etna_validator_under_test"):
     return module
 
 
+def publish_start(store, genesis, trust=None):
+    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, for a
+    state-sync join, state-sync.json, replaced as a whole."""
+    staged, published = store / "comet.new", store / "comet"
+    shutil.rmtree(staged, ignore_errors=True)
+    staged.mkdir(parents=True)
+    (staged / "genesis.json").write_bytes(genesis)
+    if trust is not None:
+        (staged / "state-sync.json").write_text(json.dumps(trust))
+    shutil.rmtree(published, ignore_errors=True)
+    os.rename(staged, published)
+
+
 def write_manifest(path, executable, floor="1s"):
     """A deployment manifest pinning `executable` for this platform and timeout_commit `floor`."""
     module = supervisor_module("etna_manifest_writer")
@@ -138,6 +151,7 @@ class SupervisorLifecycle(TrustPeer):
         (self.home / "config/genesis.json").write_text(json.dumps(dict(chain_id=self.chain)))
         self.store = self.root / "app"
         self.store.mkdir()
+        publish_start(self.store, (self.home / "config/genesis.json").read_bytes())
         self.key = self.root / "key.json"
         self.state_dir, self.domains_log = self.root / "hrs", self.root / "domains/domains.log"
         self.state = self.state_dir / (self.chain + ".json")
@@ -182,7 +196,8 @@ class SupervisorLifecycle(TrustPeer):
                        'comet=Path(os.environ["COMET_PID"])\n'
                        'seen=int(comet.read_text()) if comet.exists() else None\n'
                        'record=dict(pid=os.getpid(),argv=sys.argv[1:],alive=[pid for pid in earlier if alive(pid)],\n'
-                       ' comet_seen=[seen,seen is not None and alive(seen)])\n'
+                       ' comet_seen=[seen,seen is not None and alive(seen)],\n'
+                       ' statesync={k:v for k,v in os.environ.items() if "STATESYNC" in k})\n'
                        'signers.open("a").write(json.dumps(record)+"\\n")\n'
                        'if code("signer_exit_on_start") is not None: sys.exit(code("signer_exit_on_start"))\n'
                        'def query():\n'
@@ -233,7 +248,8 @@ class SupervisorLifecycle(TrustPeer):
         # The pid file is replaced atomically: a signer reads it concurrently.
         return ('from pathlib import Path\nimport json,os,sys,time\n'
                 'with Path(os.environ["COMET_PID"]).with_name("comets").open("a") as out:\n'
-                ' out.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),pid=os.getpid(),script=sys.argv[0]))+"\\n")\n'
+                ' out.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),pid=os.getpid(),script=sys.argv[0],\n'
+                '  statesync={k:v for k,v in os.environ.items() if "STATESYNC" in k}))+"\\n")\n'
                 'p=Path(os.environ["STARTS"])\np.open("a").write("start\\n")\n'
                 'if Path(os.environ["COMET_PID"]).with_name("comet_exit_on_start").exists(): sys.exit(1)\n'
                 'c=Path(os.environ["COMET_PID"]);t=c.with_name(".comet.pid.%d"%os.getpid())\n'
@@ -289,6 +305,53 @@ class SupervisorLifecycle(TrustPeer):
         """The supervisor adds no --home to an explicit Comet argv."""
         self.restart_with(ETNA_COMET_COMMAND_JSON=json.dumps([str(self.bin / "cometbft"), "custom", "argv"]))
         self.assertEqual(self.comets()[-1]["argv"], ["custom", "argv"] + self.listener_args(-1))
+
+    def test_each_pair_starts_on_the_published_start(self):
+        """Comet alone gets the published trust root, in place of the operator's settings, and
+        state sync off without one; a published genesis document for another chain_id is refused
+        before any child starts and leaves Comet's genesis_file alone."""
+        genesis = (self.home / "config/genesis.json").read_bytes()
+        self.assertEqual(self.comets()[0]["statesync"], dict(CMT_STATESYNC_ENABLE="false"))
+        publish_start(self.store, genesis, trust=dict(trust_height=917, trust_hash="8F" * 32))
+        self.restart_with(CMT_STATESYNC_TRUST_HEIGHT="5")
+        self.assertEqual(self.comets()[-1]["statesync"], dict(CMT_STATESYNC_ENABLE="true", CMT_STATESYNC_TRUST_HEIGHT="917",
+                                                             CMT_STATESYNC_TRUST_HASH="8F" * 32))
+        self.assertEqual(self.signers()[-1]["statesync"], dict(CMT_STATESYNC_TRUST_HEIGHT="5"))
+        self.proc.terminate()
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        publish_start(self.store, json.dumps(dict(chain_id="etna-other")).encode())
+        refused = subprocess.run(["bash", str(ROOT / "script/start_etna_validator.sh")], env=self.env,
+                                 capture_output=True, timeout=10)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn(b"signer chain ID differs from Comet genesis", refused.stderr)
+        self.assertEqual((self.starts(), len(self.signers())), (2, 2))
+        self.assertEqual((self.home / "config/genesis.json").read_bytes(), genesis)
+
+    def test_the_pair_waits_for_the_app_to_publish_and_installs_its_genesis(self):
+        """Until the app publishes its start no child runs and SIGTERM still stops the supervisor;
+        the published genesis document then becomes Comet's genesis_file."""
+        self.proc.terminate()
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        genesis = (self.store / "comet/genesis.json").read_bytes()
+        shutil.rmtree(self.store / "comet")
+        (self.home / "config/genesis.json").unlink()
+        self.proc = subprocess.Popen(["bash", str(ROOT / "script/start_etna_validator.sh")],
+                                     env=self.env, stdout=self.log, stderr=self.log)
+        self.wait(lambda: "etna_supervisor_waiting_for_app_start" in Path(self.log.name).read_text())
+        time.sleep(.5)
+        self.assertEqual((self.starts(), len(self.signers())), (1, 1))
+        publish_start(self.store, genesis)
+        self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
+        self.assertEqual((self.home / "config/genesis.json").read_bytes(), genesis)
+        self.proc.terminate()
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        shutil.rmtree(self.store / "comet")
+        self.proc = subprocess.Popen(["bash", str(ROOT / "script/start_etna_validator.sh")],
+                                     env=self.env, stdout=self.log, stderr=self.log)
+        self.wait(lambda: Path(self.log.name).read_text().count("etna_supervisor_waiting_for_app_start") == 2)
+        self.proc.terminate()
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        self.assertEqual((self.starts(), len(self.signers())), (2, 2))
 
     def test_signer_address_override_is_gone(self):
         """ETNA_SIGNER_ADDR is ignored: the signer dials Comet's own listener."""
@@ -1376,7 +1439,8 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
 
     def test_comet_argv_flags_for_pinned_settings_are_refused(self):
         for flag in ("--p2p.pex", "--p2p.pex=true", "--p2p.seeds=aa@127.0.0.1:1", "--rpc.unsafe",
-                     "--consensus.double_sign_check_height=1", "--db_dir=elsewhere", "--priv_validator_laddr=tcp://127.0.0.1:1"):
+                     "--consensus.double_sign_check_height=1", "--db_dir=elsewhere", "--priv_validator_laddr=tcp://127.0.0.1:1",
+                     "--statesync.enable", "--statesync.trust_height=9", "--statesync.trust_hash=AB"):
             with self.subTest(flag=flag):
                 self.assert_refused_before_children(f"refuses a --{flag.lstrip('-').split('=')[0]} flag",
                                                     env={"ETNA_COMET_COMMAND_JSON": json.dumps([str(self.bin / "cometbft"), "start", flag])})
@@ -1672,6 +1736,7 @@ class MinimalCapabilityTests(TrustPeer, unittest.TestCase):
         self.observed.chmod(0o777)
         self.store = self.root / "app"
         self.store.mkdir()
+        publish_start(self.store, (self.home / "config/genesis.json").read_bytes())
         self.key, self.state_dir = self.root / "key.json", self.root / "hrs"
         self.state, self.domains_log = self.state_dir / (self.chain + ".json"), self.root / "domains/domains.log"
         self.state_dir.mkdir()
@@ -1821,8 +1886,9 @@ class LauncherPathTests(unittest.TestCase):
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "{argv}"\n')
             stub.chmod(0o700)
             write_manifest(base / "comet-manifest.json", stub)
+            publish_start(base / "app", b'{"chain_id":"etna-test"}\n')
             env = dict(ETNA_COMET_HOME=str(home), ETNA_COMET_BIN=str(stub), PATH=os.defpath,
-                       ETNA_COMET_MANIFEST=str(base / "comet-manifest.json"))
+                       ETNA_COMET_MANIFEST=str(base / "comet-manifest.json"), ETNA_APP_STORE=str(base / "app"))
             launcher = [sys.executable, str(ROOT / "script/start_etna_full_node.py")]
             (home / "config/config.toml").write_text('priv_validator_laddr = ""\n')
             proc = subprocess.run(launcher, env=env, capture_output=True, timeout=30)
@@ -1898,10 +1964,12 @@ class LauncherPathTests(unittest.TestCase):
             stub.write_text('#!/bin/sh\nid -u > launched\n')
             stub.chmod(0o755)
             write_manifest(base / "comet-manifest.json", stub)
+            publish_start(base / "app", b'{"chain_id":"etna-test"}\n')
             env = dict(ETNA_COMET_HOME=str(home), ETNA_COMET_BIN=str(stub), ETNA_COMET_UID=str(uid),
-                       ETNA_COMET_GID=str(gid), PATH=os.defpath, ETNA_COMET_MANIFEST=str(base / "comet-manifest.json"))
+                       ETNA_COMET_GID=str(gid), PATH=os.defpath, ETNA_COMET_MANIFEST=str(base / "comet-manifest.json"),
+                       ETNA_APP_STORE=str(base / "app"))
             launcher = [sys.executable, str(ROOT / "script/start_etna_full_node.py")]
-            # A private import root keeps the Comet UID out; the published traverse-only one lets it in.
+            # A private parent keeps the Comet UID out; a traverse-only one lets it in.
             for mode, reached in ((0o700, False), (0o711, True)):
                 with self.subTest(mode=oct(mode)):
                     os.chmod(root, mode)
@@ -2177,7 +2245,8 @@ class SupervisorUnitTests(unittest.TestCase):
         runtime = object.__new__(module.Supervisor)
         runtime.home, runtime.unix_run = Path("/private/runtime"), None
         runtime.comet_command, runtime.comet_listener = ["/cometbft", "start"], "unix:///private/runtime/run/signer.sock"
-        runtime.child_options = lambda: dict(pass_fds=())
+        runtime.child_options = lambda: dict(pass_fds=(), env=dict(CMT_STATESYNC_TRUST_HEIGHT="5", OTHER="kept"))
+        runtime.state_sync = dict(CMT_STATESYNC_ENABLE="false")
         runtime.observer_reason, runtime.preflight = "log observer disabled", None
         for current_uid, current_gid, uid, gid, expected in [
                 (501, 20, 501, 20, {}),
@@ -2186,7 +2255,8 @@ class SupervisorUnitTests(unittest.TestCase):
             with self.subTest(current_uid=current_uid, uid=uid), patch.dict(os.environ, {"ETNA_COMET_UID":str(uid), "ETNA_COMET_GID":str(gid)}), patch.object(module.os, "geteuid", return_value=current_uid), patch.object(module.os, "getegid", return_value=current_gid), patch.object(module.subprocess, "Popen") as spawn:
                 runtime.start_comet("00112233445566778899aabbccddeeff", 7)
                 self.assertEqual(spawn.call_args.kwargs, dict(executable="/proc/self/fd/7", cwd=runtime.home,
-                                                              pass_fds=(7,), **expected))
+                                                              pass_fds=(7,), env=dict(OTHER="kept", CMT_STATESYNC_ENABLE="false"),
+                                                              **expected))
 
     def test_consensus_log_level_follows_stock_parsing(self):
         module = supervisor_module("etna_log_level")

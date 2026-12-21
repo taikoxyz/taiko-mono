@@ -6,11 +6,7 @@ pub mod cli;
 pub mod commands;
 pub mod error;
 pub mod flags;
-/// The EL bootstrap at a landed checkpoint before state sync.
-pub mod import;
 pub mod metrics;
-pub mod recovery;
-pub mod store_instance;
 
 fn main() {
     use clap::Parser;
@@ -24,15 +20,6 @@ fn main() {
     // operator hints.
     if let Err(err) = cli::Cli::parse().run() {
         eprintln!("Error: {}", err.report());
-        std::process::exit(
-            if matches!(
-                err,
-                error::CliError::CheckpointImport(lander::el_bootstrap::ImportError::Safety(_))
-            ) {
-                2
-            } else {
-                1
-            },
-        );
+        std::process::exit(1);
     }
 }

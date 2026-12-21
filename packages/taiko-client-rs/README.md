@@ -64,7 +64,7 @@ asks the app's private control socket before every signature (see
 
 | Path                   | Description                                                                                                                       |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `bin/client/`          | The `taiko-client` binary (`driver`, `etna-handoff`, `abci`, `abci-genesis`, `abci-recover`, `abci-import`, `lander`)             |
+| `bin/client/`          | The `taiko-client` binary (`driver`, `etna-handoff`, `abci`, `abci-genesis`, `lander`)                                            |
 | `crates/driver/`       | The Unzen derivation driver behind the `driver` and `etna-handoff` commands                                                       |
 | `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                               |
 | `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes, the lander and the Raiko2 guests                                              |
@@ -107,8 +107,8 @@ leave only a cut or zero-filled last record, which the next append truncates. Th
 filesystem that writes an append's data before it updates the file size, the ordered-data guarantee
 of ext4's default `data=ordered` mode; verify that the filesystem under the app store gives it.
 Without it, as with ext4's `data=writeback`, a crash can leave a last header that reads as damage. A
-damaged segment stops the node. Repair it by bootstrapping a fresh node at a landed checkpoint
-([`abci-import`](#abci-import)); do not delete, truncate or edit these files by hand: without them
+damaged segment stops the node. Repair it by starting a fresh node at a landed checkpoint
+([Join at a landed checkpoint](#join-at-a-landed-checkpoint)); do not delete, truncate or edit these files by hand: without them
 trust stays closed. `abci-state.json` also holds
 the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
 set that signed the head (`parent_signers`; empty right after state sync, which takes it from block
@@ -163,7 +163,7 @@ on replay. The signer's side is in
    ([same-height replay](tools/etna-signer/README.md#same-height-replay)). If it cannot, H stays
    fenced and the validator signs again above H once its node has committed H.
 
-The ABCI app, the standalone lander and [`abci-import`](#abci-import) support
+The ABCI app, its [start decision](#start-decision) included, and the standalone lander support
 Etna start S = 0 and an authenticated nonzero start after
 [the Unzen driver handoff](docs/unzen-etna-handoff.md); its
 [First landing](docs/unzen-etna-handoff.md#first-landing) section covers the lander's switch checks.
@@ -419,59 +419,88 @@ L1 headers, proofs and the fallback key lists the anchors prove (`getFallbackKey
 anchor's hash or the list's `FallbackKeysUpdated` log; see L1 node requirements). Governance recovery and old-generation nonce reconciliation are covered in the
 [recovery runbook](docs/governance-recovery.md#5-start-the-new-services).
 
-### `abci-import`
+### Start decision
 
-`abci-import` prepares a fresh node for stock CometBFT state sync at a landed checkpoint s
-(`--height`), which must lie above the generation's start height. It authenticates s's landing
-on own finalized L1 (`--l1.http`, every read bounded at 30 s) against the generation's original
-`--comet-genesis`. It reads the EL headers from s down to the header floor from the untrusted
-`--l2.http` (`debug_getRawHeader`) and checks them by parent-hash links from the landed EL hash
-of s. It then installs the EL at s from the stopped `--el-source` with `--el-helper`
-(`etna-el-import install`) in a private stage under `--root` and publishes it as `ROOT/ready/el`
-with the helper's receipt beside it. The install and its receipt are pinned to the original
-block-zero hash that `etna-el-import chain-identity` derives from `--el-chain`, independently of
-the Inbox's Etna start hash H\* at S. On success it prints one JSON line:
+Before it opens the ABCI socket, `abci` decides where the node starts, from its app store, its EL
+head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that start for the Comet
+launcher. It first removes an earlier process's publication, so a launcher always waits for this
+process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
+its landing records, a landing at least 17 above the EL head), it logs `retrying the start
+decision` and waits. A store or EL that cannot start the current generation is an operator error:
+the process prints `refusing to start: <what to do>` and exits 1, before any ABCI call, without a
+safety halt or `fatal-evidence.txt`. Nothing is deleted or moved.
 
-```json
-{ "height": 900, "el_hash": "0x…", "trust_height": 917, "trust_hash": "8F3A…" }
-```
+| Case       | App store               | EL head                                                                   | Published start                                   |
+| ---------- | ----------------------- | ------------------------------------------------------------------------- | ------------------------------------------------- |
+| Resume     | the current generation  | any                                                                       | the stored original genesis document              |
+| State sync | empty                   | a checkpoint s above the generation's start, landed on own finalized L1   | the generation's genesis document, the trust root |
+| Genesis    | empty                   | the generation's start: S for generation zero, the recovery start c later | the generation's genesis document                 |
+| Refused    | a superseded generation | any                                                                       | none: exit 1                                      |
+| Refused    | empty                   | any other block, or none                                                  | none: exit 1                                      |
 
-`trust_height` and `trust_hash` are the latest landing's checkpoint L and its slot-257 Comet
-block hash, for Comet's `[statesync]` `trust_height` and `trust_hash`. L must be at least s + 17
-(the evidence age plus one): until such a landing exists the command fails as unavailable and
-exits 1, so rerun it later. A rerun after an interruption discards the stage; a rerun on a
-published root checks its receipt and prints a fresh trust root. An authenticated contradiction
-exits 2. The bootstrap grants no signing readiness: a validator resumes with its registered or
-fallback key and the same chain_id's HRS after matching its own finalized target. The
-[client rule inventory](docs/etna-conformance.md) describes the reproducible checks.
+- **State sync.** The EL head s must be on the settled chain of the current generation that own
+  finalized L1 retains: following the parent links of the landing records from the latest
+  landing reaches s, and s's EL hash is its record's. The EL also needs the state at s, s's
+  Etna `extraData` and anchor must agree with own L1, and its blocks must link by parent hash from
+  the header floor up to s: max(start, s − U + 1), lowered to s − 255 and to the checkpoint q that
+  s's anchor proves when those are lower. The trust root is the newest landing L ≥ s + 17 and its
+  slot-257 Comet block hash; the decision waits until such a landing exists, and computes it again
+  at every start. A store that holds only the snapshot at s, with the EL still at s, is a state
+  sync interrupted before CometBFT stored its state: it is checked and gets a trust root as an
+  empty store would.
+- **Recovery generations.** The generation's genesis document embeds the EL blocks c − 1 and c, so
+  the EL needs them in every fresh start, a state-sync start included. An EL whose head is above
+  c on the superseded generation's chain (its head's `extraData` names an older generation)
+  starts from genesis at c, and `InitChain` makes c canonical again; any other EL above c must be
+  a landed checkpoint of the new generation.
+- **Refused.** A store of a superseded generation names the recovery steps: move the app data
+  directory and CometBFT's data directory aside, restore or roll the EL back to c, and start
+  again. An EL below the start, at another block than the start, off the settled chain, without
+  the blocks above the floor or without its head's state is refused with the block it lacks.
 
-Then start the app with an empty app directory and the EL at s, and CometBFT with a `config.toml`
-whose `[statesync]` sets `enable = true`, the printed `trust_height` and `trust_hash`, at least two
-`rpc_servers` of this chain and a `trust_period` longer than the age of L's block (the default
-168h covers a fresh trust root); the launcher passes the operator's `config.toml` unchanged. The
-app accepts a snapshot (format 1, one chunk) only at its EL's head s with the state at s, so
+The publication is the directory `<data-dir>/comet/`, replaced by rename and never changed in
+place: `genesis.json`, the stock genesis document exactly as `InitChain` and state sync verify it,
+and, for a state-sync start only, `state-sync.json`,
+`{"trust_height": L, "trust_hash": "<64 upper-case hex characters>"}`.
+
+The full-node launcher and the validator supervisor read it from `ETNA_APP_STORE` through
+`script/etna_comet_guard.py` before every Comet start, and wait until it exists. They install
+`genesis.json` as Comet's `genesis_file` when absent, keep an identical one, replace a different
+one only while Comet's `db_dir` holds no `blockstore.db` or `state.db` (as after `cometbft init`),
+and refuse to start otherwise. A published trust root reaches Comet as `CMT_STATESYNC_ENABLE=true`,
+`CMT_STATESYNC_TRUST_HEIGHT` and `CMT_STATESYNC_TRUST_HASH`, in place of any spelling of those
+settings in the launcher's environment; without one, Comet gets `CMT_STATESYNC_ENABLE=false`, so
+no operator-configured trust root is used. Stock Comet skips state sync once its own state is past
+height 0. `[statesync]` `rpc_servers` (at least two of this chain's) and `trust_period` (longer
+than the age of L's block; the default 168h covers a fresh trust root) stay in `config.toml`.
+
+#### Join at a landed checkpoint
+
+1. Install the EL at a landed checkpoint s from a published EL snapshot with
+   `etna-el-import install` (`tools/etna-el-import`): `--source` the stopped datadir, `--manifest`
+   the published header manifest, `--trusted-el-hash` and `--trusted-state-root` the published
+   values of s, and `--trusted-genesis-hash` what `etna-el-import chain-identity` derives from the
+   operator's own `--chain`. These flags check the copy's integrity only; the start decision
+   authenticates s. The manifest's headers must start at or below the header floor above, and at
+   or below c − 1 in a recovery generation; it holds at most 262,145 headers.
+2. Start `abci` with an empty `--data-dir` and the EL at s. It publishes the trust root once a
+   landing at least 17 above s is final on own L1.
+3. Start CometBFT through its launcher on an empty data directory.
+
+The app accepts a snapshot (format 1, one chunk) only at its EL's head s with the state at s, so
 CometBFT tries another. It checks the chunk against header(s + 1)'s app_hash and the genesis
 document in it against the generation record, and derives the anchor, the generation and the set
 for s + 2 from its own finalized L1 and EL. A chunk with the wrong hash is fetched again from
 another peer, an invalid candidate is rejected, missing L1 or EL material makes it wait, and an
 authenticated contradiction halts it with `fatal-evidence.txt`. A rerun after an interruption
-accepts the same s again.
+accepts the same s again. The join grants no signing readiness: a validator resumes with its
+registered or fallback key and the same chain_id's HRS after matching its own finalized target.
 
 Every app node serves snapshots, without `[statesync]` settings, of the landed checkpoints its
 anchors prove: the newest one that has another landing at least 17 blocks above it and every newer
 one. It rebuilds each chunk on request from the validator-state segment logs and the
 `original-genesis.json` it writes at `InitChain` and at state sync; CometBFT offers peers only the
 10 newest.
-
-### `abci-recover`
-
-Three one-shot commands: `prepare` authenticates a requested generation on own finalized L1 and
-writes a plan file, `install` writes a fresh Comet home and an empty app directory from it, and
-`status` summarizes a plan offline. The operator stops the old services and starts the new ones;
-no command starts, stops or signals a process. `abci-recover` imports no snapshots and retains the
-dummy-proof development scope. Follow the [governance recovery runbook](docs/governance-recovery.md)
-for the exact commands, the EL state at c that recovery requires, the generation keys that sign
-first, the signer environment of the new generation, the start order and full nodes.
 
 ### `abci-genesis`
 
@@ -527,12 +556,14 @@ enough of them return or governance recovery replaces them.
    Build `genesis.json` with the release that runs the chain: `InitChain` refuses an
    `app_state` it cannot decode.
 
-2. **Initialize the CometBFT home** and install the genesis:
+2. **Initialize the CometBFT home**:
 
    ```sh
    cometbft init --home ./cmt
-   cp ./genesis.json ./cmt/config/genesis.json
    ```
+
+   The app publishes the same genesis document at its start, and the supervisor installs it in
+   place of the one `cometbft init` writes ([Start decision](#start-decision)).
 
    For a brand-new identity, use the bootstrap-only `etna-signer keygen` and
    `etna-signer pop` commands before registering the key with the L2 `EtnaStaking` contract
@@ -598,7 +629,7 @@ enough of them return or governance recovery replaces them.
 
    Every validator also keeps three CometBFT v0.40.1 settings at their stock defaults (SPEC
    START-10-6). Leave them out or set them to exactly these values; the supervisor refuses to
-   start, and `abci-recover install` refuses a validator template, when one differs:
+   start when one differs:
 
    ```toml
    [blocksync]
@@ -611,8 +642,7 @@ enough of them return or governance recovery replaces them.
 
    The supervisor reads `block_time_tolerance` as Comet does, so it accepts any spelling of
    exactly 60 s (a Go duration string such as `"60000ms"`, or the integer `60000000000` in
-   nanoseconds), but `abci-recover install` accepts only `"1m0s"`, `"60s"` and `"1m"` in a
-   validator template: keep one of those three.
+   nanoseconds).
 
    Keep the node's clock synchronized with NTP well
    inside the 60 s tolerance (SPEC CONS-3.4-12): stock CometBFT judges a block invalid when its
@@ -641,7 +671,7 @@ enough of them return or governance recovery replaces them.
    be evaluated exactly is refused, and so are a `CMTHOME`/`TMHOME` that would move Comet off
    `ETNA_COMET_HOME` and an explicit Comet argv (`ETNA_COMET_COMMAND_JSON`) that sets any of these
    settings, `db_dir`, `db_backend`, `node_key_file` or `priv_validator_laddr` by flag. Keep the
-   values in `config.toml`. The supervisor reads `config.toml` and `genesis.json` again and repeats
+   values in `config.toml`. The supervisor reads `config.toml` and the app's published start again and repeats
    every check before each Comet start, not only when it starts, since Comet reads its files
    afresh each time; a start that fails a check stops the supervisor (exit 1, naming the setting)
    before any child of that start runs, so signing stays closed until the operator fixes it.
@@ -761,12 +791,13 @@ committing those values to the Inbox.
    uses stock Noise with both transport peer IDs pinned, and bare `tcp://` is refused. A
    nonvalidator full node, a sentry included, runs stock Comet without the signer, using an
    unregistered local identity, through `python3 /app/script/start_etna_full_node.py` with
-   `ETNA_COMET_HOME` set. That launcher refuses a `priv_validator_laddr`, holds a writer lease
-   beside the home and makes the supervisor's two pre-start checks (`script/etna_comet_guard.py`)
-   before it execs Comet, after it reads and checks `config.toml` under that lease: the
-   executable's sha256 must be the one the deployment manifest pins (CONS-3.1-1), and the
-   pending-evidence store below is deleted (CONS-3.1-10). It execs the sealed copy it hashed,
-   as the supervisor does.
+   `ETNA_COMET_HOME` and `ETNA_APP_STORE` set. That launcher refuses a `priv_validator_laddr`,
+   holds a writer lease beside the home and makes the supervisor's pre-start checks
+   (`script/etna_comet_guard.py`) before it execs Comet, after it reads and checks `config.toml`
+   under that lease: it waits for the app's published start and installs its genesis document
+   ([Start decision](#start-decision)), the executable's sha256 must be the one the deployment
+   manifest pins (CONS-3.1-1), and the pending-evidence store below is deleted (CONS-3.1-10). It
+   execs the sealed copy it hashed, with the published trust root, as the supervisor does.
 
    Every time it starts Comet, with Comet stopped, the supervisor (and the full-node launcher,
    under its writer lease) deletes the node's pending-evidence store, `<db_dir>/evidence.db` (stock goleveldb or pebbledb; `data/evidence.db`
@@ -820,7 +851,7 @@ committing those values to the Inbox.
 - **Every node's** L1 node must serve `eth_getProof` (EIP-1186) of the Inbox at its own
   `finalized` block: the checkpoint trust check proves the latest checkpoint and its landing
   record there, and a validator's proposal proves the Inbox when its anchor moves.
-- **Fallback key lists.** Every node, the lander, `abci-genesis` and `abci-recover prepare`
+- **Fallback key lists.** Every node (its start decision included), the lander and `abci-genesis`
   obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
   hash, which needs that block's state, and failing that the Inbox's `FallbackKeysUpdated` log

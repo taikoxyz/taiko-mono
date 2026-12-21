@@ -389,14 +389,6 @@ fn anchor(
     }
 }
 
-/// Optional anchor/checkpoint progress for multi-epoch batches.
-struct EpochFixture {
-    length: u64,
-    advances: bool,
-    /// Checkpoint hash every L1 state above anchor 10 records instead of the EL header's.
-    checkpoint_hash: Option<B256>,
-}
-
 impl Fixture {
     pub fn import_witness(&self, address: Address, slots: &[B256], number: u64) -> AccountWitness {
         self.states[&number].witness(address, slots)
@@ -574,7 +566,7 @@ impl Fixture {
             tip,
             bytes,
             true,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
+            24,
             PlantedTiming::default(),
             SigningPlan::default(),
         )
@@ -586,34 +578,7 @@ impl Fixture {
             tip,
             bytes,
             false,
-            EpochFixture { length: epoch_len, advances: false, checkpoint_hash: None },
-            PlantedTiming::default(),
-            SigningPlan::default(),
-        )
-    }
-
-    /// Advances anchor checkpoints often enough to cross several epochs.
-    pub fn with_progressing_epochs(checkpoint: u64, tip: u64) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 12, advances: true, checkpoint_hash: None },
-            PlantedTiming::default(),
-            SigningPlan::default(),
-        )
-    }
-
-    /// As [`Fixture::new`], with anchors above genesis recording checkpoint hash `hash`, which
-    /// contradicts the EL ancestry.
-    pub fn with_inherited_checkpoint_hash(checkpoint: u64, tip: u64, hash: B256) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: Some(hash) },
+            epoch_len,
             PlantedTiming::default(),
             SigningPlan::default(),
         )
@@ -626,7 +591,7 @@ impl Fixture {
             tip,
             0,
             false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
+            24,
             PlantedTiming { max_anchor_age },
             SigningPlan::default(),
         )
@@ -641,15 +606,7 @@ impl Fixture {
     }
 
     pub fn with_plan(checkpoint: u64, tip: u64, signing: SigningPlan) -> Self {
-        Self::build(
-            checkpoint,
-            tip,
-            0,
-            false,
-            EpochFixture { length: 24, advances: false, checkpoint_hash: None },
-            PlantedTiming::default(),
-            signing,
-        )
+        Self::build(checkpoint, tip, 0, false, 24, PlantedTiming::default(), signing)
     }
 
     /// Builds the decided chain up to `tip`; each block carries one transaction with `bytes` of
@@ -659,19 +616,16 @@ impl Fixture {
         tip: u64,
         bytes: usize,
         zeros: bool,
-        epochs: EpochFixture,
+        epoch_len: u64,
         timing: PlantedTiming,
         signing: SigningPlan,
     ) -> Self {
-        let epoch_len = epochs.length;
         assert!(checkpoint == 0 || checkpoint >= 6);
         let anchor_number = |height: u64| {
-            if height <= 6 || (checkpoint == 0 && !epochs.advances) {
+            if height <= 6 || checkpoint == 0 {
                 10
             } else if height < epoch_len - 1 {
                 11
-            } else if epochs.advances {
-                12 + (height - (epoch_len - 1)) / (epoch_len - 6)
             } else {
                 12
             }
@@ -755,8 +709,6 @@ impl Fixture {
                 0
             } else if number == 11 {
                 6
-            } else if epochs.advances {
-                epoch_len - 6 + (number - 12) * (epoch_len - 6)
             } else {
                 epoch_len - 6
             };
@@ -767,7 +719,7 @@ impl Fixture {
                     words(number),
                     (
                         cp,
-                        epochs.checkpoint_hash.unwrap_or_else(|| headers[&cp].hash_slow()),
+                        headers[&cp].hash_slow(),
                         blocks.get(&cp).map_or(B256::ZERO, |pair| {
                             B256::from_slice(pair.block.header.hash().as_bytes())
                         }),
@@ -778,10 +730,7 @@ impl Fixture {
                 states.insert(number, state);
                 l1_headers.insert(number, raw);
             }
-            let cp_hash = match epochs.checkpoint_hash {
-                Some(hash) if number > 10 => hash,
-                _ => headers[&cp].hash_slow(),
-            };
+            let cp_hash = headers[&cp].hash_slow();
             let changing = anchors[&(height - 1)].number != number;
             let raw = &l1_headers[&number];
             let a = anchor(raw, cp, cp_hash, words(number));
@@ -1524,34 +1473,3 @@ fn authenticates_301_unit_power_members_through_comet_certificate() {
 
 #[path = "recovery.rs"]
 pub(crate) mod recovery;
-
-/// The generation-zero stock genesis built from the fixture's genesis witness.
-pub(crate) fn genesis_doc(fx: &Fixture) -> abci::GenesisDoc {
-    let witness = abci::GenesisWitness {
-        l1_header: fx.l1_headers[&fx.snapshot.genesis.l1_0].clone(),
-        inbox: fx.import_witness(
-            fx.params.inbox,
-            &abci::l1::layout::inbox::genesis_slots(0),
-            fx.snapshot.genesis.l1_0,
-        ),
-    };
-    let validators = fx.generation_keys.validator_set();
-    abci::GenesisDoc {
-        genesis_time: tendermint::Time::from_unix_timestamp(
-            witness.l1_header.timestamp() as i64,
-            0,
-        )
-        .unwrap()
-        .to_rfc3339(),
-        chain_id: abci::rules::chain_id_for(&fx.params, 0).unwrap(),
-        initial_height: "1".into(),
-        consensus_params: abci::genesis::GenesisConsensusParams::etna(),
-        validators: validators
-            .iter()
-            .map(|(key, power)| abci::genesis::GenesisValidator::new(*key, *power))
-            .collect(),
-        app_hash: abci::genesis::genesis_app_hash(0, fx.snapshot.genesis.genesis_hash, &validators)
-            .unwrap(),
-        app_state: abci::genesis::AppStateJson::from(&witness),
-    }
-}

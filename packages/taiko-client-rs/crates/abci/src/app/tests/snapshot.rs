@@ -24,19 +24,19 @@ use crate::{
 
 /// The checkpoint the joining node syncs at; [`multi_height_run`] lands every height below its
 /// last.
-const S: u64 = 10;
+pub(super) const S: u64 = 10;
 
 /// A node after [`multi_height_run`], its decided blocks, and the snapshot it serves at [`S`].
-struct Producer {
-    app: App<MockL1, MockEngine>,
+pub(super) struct Producer {
+    pub(super) app: App<MockL1, MockEngine>,
     decided: Vec<(request::FinalizeBlock, response::FinalizeBlock)>,
-    snapshot: pb::Snapshot,
-    chunk: Vec<u8>,
+    pub(super) snapshot: pb::Snapshot,
+    pub(super) chunk: Vec<u8>,
     _dir: tempfile::TempDir,
 }
 
 impl Producer {
-    async fn run(fx: &Fixture) -> Self {
+    pub(super) async fn run(fx: &Fixture) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, decided) = multi_height_run(fx, dir.path()).await;
         let snapshot = list(&mut app)
@@ -56,7 +56,7 @@ impl Producer {
     }
 
     /// The app hash after `height`, as header(height + 1) carries it.
-    fn app_hash(&self, height: u64) -> Bytes {
+    pub(super) fn app_hash(&self, height: u64) -> Bytes {
         let (req, resp) = &self.decided[usize::try_from(height - 1).unwrap()];
         assert_eq!(req.height.value(), height);
         resp.app_hash.as_bytes().to_vec().into()
@@ -64,7 +64,12 @@ impl Producer {
 
     /// A fresh node whose own L1 is the producer's and whose EL holds the producer's chain up to
     /// `head`, with the state at `head`, as `etna-el-import` leaves it.
-    fn joiner(&self, fx: &Fixture, dir: &std::path::Path, head: u64) -> App<MockL1, MockEngine> {
+    pub(super) fn joiner(
+        &self,
+        fx: &Fixture,
+        dir: &std::path::Path,
+        head: u64,
+    ) -> App<MockL1, MockEngine> {
         let l1 = fx.l1();
         {
             let from = self.app.l1().state();
@@ -97,7 +102,7 @@ async fn load(app: &mut App<MockL1, MockEngine>, height: u64, format: u32, chunk
     }
 }
 
-async fn offer(
+pub(super) async fn offer(
     app: &mut App<MockL1, MockEngine>,
     snapshot: &pb::Snapshot,
     app_hash: &Bytes,
@@ -110,7 +115,7 @@ async fn offer(
     }
 }
 
-async fn apply(
+pub(super) async fn apply(
     app: &mut App<MockL1, MockEngine>,
     chunk: &[u8],
 ) -> Result<response::ApplySnapshotChunk, AbciError> {

@@ -26,6 +26,7 @@ mod recovery_trust;
 mod rules_schedule;
 mod signers;
 mod snapshot;
+mod start;
 mod startup_alignment;
 mod val_state;
 

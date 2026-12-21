@@ -56,7 +56,10 @@ pub use etna_core::params::{MIN_MAX_ANCHOR_AGE, UINT48_MAX};
 /// etna-core.
 pub use etna_core::{domain, key, miss, staking, valstate};
 
-pub use app::{AbciError, App, AppHashReport, AppOptions, Status};
+pub use app::{
+    AbciError, App, AppHashReport, AppOptions, Status,
+    start::{Start, StartError, TrustRoot},
+};
 pub use config::{ChainParams, ChainParamsExt, ConfigError, ParamsError, SwitchConfig};
 pub use elsync::{ElSyncError, ensure_block};
 pub use engine::{

@@ -451,7 +451,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// The anchor at own-L1 block `number`: its header and the Inbox facts proven at it. A block
     /// above the own finalized one waits; a proof that fails against the own header halts.
-    async fn own_anchor(&self, number: u64) -> Result<AnchorState, AbciError> {
+    pub(super) async fn own_anchor(&self, number: u64) -> Result<AnchorState, AbciError> {
         let limit = self.opts.l1_timeout;
         let l1_header = within("L1 header read", limit, header_at(self.l1(), number)).await?;
         let finality = own_finality(self.l1(), number, l1_header.hash());

@@ -201,8 +201,9 @@ latter at the staking address the configuration hash commits, read as
 only for development deployments; a real backend must verify this witness as well as the
 remaining private inputs.
 
-At nonzero S, [`abci-import`](../README.md#abci-import) authenticates against the fixed Comet
-genesis and uses the original EL block-zero chainspec independently of the Etna start hash at S.
+At nonzero S, a [state-sync start](../README.md#start-decision) authenticates against the fixed
+Comet genesis, and `etna-el-import install` uses the original EL block-zero chainspec independently
+of the Etna start hash at S.
 
 ## Restart behavior
 

@@ -58,6 +58,3 @@ pub mod history;
 
 /// Lossless native stock-Comet certificates and key-bearing block evidence.
 pub mod native;
-
-/// Own-L1 authentication of a landed checkpoint and its EL header context for the EL bootstrap.
-pub mod el_bootstrap;

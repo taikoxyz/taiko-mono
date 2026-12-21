@@ -23,15 +23,9 @@ pub enum CliError {
     /// The selected switch deployment or fixed start contradicts the local runtime inputs.
     #[error("Etna handoff: {0}")]
     Handoff(String),
-    /// Classified EL bootstrap failure. Only authenticated safety evidence exits two.
-    #[error("checkpoint import: {0}")]
-    CheckpointImport(#[from] lander::el_bootstrap::ImportError),
     /// Canonical writer ownership is held or cannot be established safely.
     #[error(transparent)]
     Ownership(#[from] abci::ownership::OwnershipError),
-    /// Sanitized recovery operation failure, with no credential-bearing source chain.
-    #[error(transparent)]
-    Recovery(#[from] crate::recovery::RecoveryCommandError),
     /// A lander configuration, source, persistence or submission failure.
     #[error(transparent)]
     Lander(#[from] lander::LanderError),
@@ -101,6 +95,10 @@ pub enum CliError {
     /// The execution-engine client could not be built or lacks a required Engine API method.
     #[error("execution engine: {0}")]
     Engine(#[from] abci::EngineError),
+
+    /// The start decision refused the local store or EL, or its publication failed.
+    #[error(transparent)]
+    Start(#[from] abci::StartError),
 
     /// The ABCI server failed (bad address, listener failure, or the app worker stopped).
     #[error(transparent)]

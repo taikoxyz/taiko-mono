@@ -1,7 +1,8 @@
 """Checks a launcher makes before every start of stock CometBFT.
 
 Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from, and
-the pending-evidence store is deleted while Comet is stopped.
+the pending-evidence store is deleted while Comet is stopped. Comet starts from the start the app
+authenticated and published: its genesis document and, for a state-sync join, its trust root.
 Loaded by path from start_etna_full_node.py and etna_validator.py.
 """
 import errno
@@ -10,9 +11,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
+import time
 
 # Schema 2 also pins the validators' timeout_commit floor (read only by the supervisor).
 COMET_MANIFEST_SCHEMA = 2
@@ -20,7 +23,20 @@ COMET_RELEASE = "v0.40.1"
 COMET_SOURCE_COMMIT = "22a34944f1b94d090d8a485433716cea8029a596"
 # Backends that keep stores at <db_dir>/<name>.db in stock cometbft-db v0.14.1.
 COMET_DB_BACKENDS = ("goleveldb", "pebbledb")
-READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb"}
+READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb", "genesis_file": "config/genesis.json"}
+# `taiko-client abci` publishes each start it authenticated as <app store>/comet/, replacing the
+# directory by rename and never changing it in place.
+PUBLISHED_START = "comet"
+PUBLISHED_GENESIS = "genesis.json"
+PUBLISHED_TRUST_ROOT = "state-sync.json"
+PUBLICATION_POLL = 1.0  # seconds between looks for a publication
+# Stock stores whose presence means Comet has run on its genesis document.
+COMET_CHAIN_STORES = ("blockstore.db", "state.db")
+# The settings that carry the trust root, set only from the app's publication, and every
+# CMT_* (or CMT*) spelling of them.
+STATE_SYNC_SETTINGS = ("statesync.enable", "statesync.trust_height", "statesync.trust_hash")
+STATE_SYNC_NAMES = frozenset(prefix + path.upper().replace(".", "_") for prefix in ("CMT_", "CMT")
+                             for path in STATE_SYNC_SETTINGS)
 # MFD_EXEC (Linux 6.3) keeps a memfd executable under vm.memfd_noexec = 1; older kernels refuse it.
 MFD_EXEC = getattr(os, "MFD_EXEC", 0x10)
 EXECUTABLE_SEALS = (getattr(fcntl, "F_SEAL_SEAL", 0) | getattr(fcntl, "F_SEAL_SHRINK", 0)
@@ -166,3 +182,120 @@ def remove_pending_evidence(store, label):
     finally:
         os.close(directory)
     print(f"{label}_pending_evidence_removed: {store}", flush=True)
+
+
+def rooted(home, path):
+    """Stock rootify: an absolute path as is, a relative one under the Comet home."""
+    return Path(path) if os.path.isabs(path) else Path(home) / path
+
+
+def read_at(directory, name):
+    """The bytes of regular file `name` in the open `directory`, or None when it is absent."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError(f"published {name} is not a regular file")
+        return source.read()
+
+
+def state_sync_environment(raw):
+    """The CMT_STATESYNC_* overrides that hand stock Comet the published trust root; with none
+    published, state sync is off, so no operator-configured trust root is ever used.
+    rpc_servers and trust_period stay operator configuration."""
+    if raw is None:
+        return {"CMT_STATESYNC_ENABLE": "false"}
+    try:
+        root = json.loads(raw)
+    except ValueError as error:
+        raise ValueError(f"published trust root: {error}") from error
+    height, digest = (root.get("trust_height"), root.get("trust_hash")) if isinstance(root, dict) else (None, None)
+    if (type(height) is not int or height < 1 or not isinstance(digest, str)
+            or not re.fullmatch("[0-9A-F]{64}", digest) or set(root) != {"trust_height", "trust_hash"}):
+        raise ValueError(f"published trust root is not a trust height and an upper-case 32-byte hex hash: {raw!r}")
+    return {"CMT_STATESYNC_ENABLE": "true", "CMT_STATESYNC_TRUST_HEIGHT": str(height),
+            "CMT_STATESYNC_TRUST_HASH": digest}
+
+
+def comet_environment(environment, state_sync):
+    """`environment` for Comet, with the published trust root's overrides in place of every
+    spelling of those settings the caller had."""
+    return {**{name: value for name, value in environment.items() if name not in STATE_SYNC_NAMES}, **state_sync}
+
+
+def read_published_start(store):
+    """The start the app last published under `store`, as (genesis bytes, Comet environment), or
+    None while none is. The directory is read through one descriptor and must still be the
+    published one afterwards: the app renames a start away before deleting it, so both files
+    come from one start."""
+    path = Path(store) / PUBLISHED_START
+    try:
+        directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        genesis = read_at(directory, PUBLISHED_GENESIS)
+        trust = read_at(directory, PUBLISHED_TRUST_ROOT)
+        try:
+            published = os.path.samestat(os.fstat(directory), os.lstat(path))
+        except FileNotFoundError:
+            published = False
+    finally:
+        os.close(directory)
+    if not published or genesis is None:
+        return None
+    return genesis, state_sync_environment(trust)
+
+
+def await_published_start(store, label, running=lambda: True):
+    """Wait for the app's published start (see read_published_start); None once running() is
+    false. The app publishes only after it authenticated the start against own finalized L1."""
+    waiting = False
+    while running():
+        published = read_published_start(store)
+        if published is not None:
+            return published
+        if not waiting:
+            print(f"{label}_waiting_for_app_start: {Path(store) / PUBLISHED_START}", flush=True)
+            waiting = True
+        time.sleep(PUBLICATION_POLL)
+    return None
+
+
+def install_genesis(home, settings, genesis, label):
+    """Make the published genesis document Comet's genesis_file: install it if absent, keep an
+    identical one, replace a different one only while Comet's db_dir holds no chain stores (as
+    after `cometbft init`), and refuse otherwise."""
+    path = rooted(home, read_setting(settings, "genesis_file"))
+    try:
+        current = path.read_bytes()
+    except FileNotFoundError:
+        current = None
+    if current == genesis:
+        return
+    if current is not None:
+        db_dir = rooted(home, read_setting(settings, "db_dir"))
+        held = [name for name in COMET_CHAIN_STORES if os.path.lexists(db_dir / name)]
+        if held:
+            raise ValueError(f"{path} differs from the genesis document the app published, and {db_dir} holds "
+                             f"{', '.join(held)} of the chain it started: move CometBFT's data directory aside "
+                             "before starting another chain")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    try:
+        os.fchmod(descriptor, 0o644)  # Comet may run as another identity
+        view = memoryview(genesis)
+        while view:
+            view = view[os.write(descriptor, view):]
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    os.replace(temporary, path)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    print(f"{label}_genesis_installed: {path}", flush=True)

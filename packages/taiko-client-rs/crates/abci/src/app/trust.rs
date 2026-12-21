@@ -21,7 +21,7 @@ use crate::{
     engine::Engine,
     envelope::AnchorWitness,
     l1::{
-        L1Source, OwnFinality, RawL1Header, ReadBounded,
+        L1Source, OwnFinality, RawL1Header, ReadBounded, VerifiedStorage,
         layout::{inbox, word_u48},
         own_finality, verify_account_witness, verify_anchor_witness,
     },
@@ -887,17 +887,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let start_slot = inbox::generation_slots(0)[0];
         let mut slots = record_slots.to_vec();
         slots.push(start_slot);
-        let landing = within(
-            "trust landing proof",
-            self.opts.l1_timeout,
-            self.l1.account_witness(self.params.inbox, &slots, target.l1_number),
-        )
-        .await?;
-        if landing.address != self.params.inbox {
-            return Err(AbciError::SafetyHalt("checkpoint landing account mismatch".into()));
-        }
-        let storage = verify_account_witness(header.state_root(), &landing, &slots)
-            .map_err(|error| AbciError::SafetyHalt(format!("invalid landing proof: {error}")))?;
+        let storage = self.prove_inbox(target.l1_number, header.state_root(), &slots).await?;
         let landing = inbox::LandingRecord::decode(
             record_slots.map(|slot| storage.get(slot).expect("verified exact slots")),
         )
@@ -927,6 +917,30 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Err(AbciError::SafetyHalt("authenticated Etna start changed".into()));
         }
         Ok(landing.comet_hash)
+    }
+
+    /// The Inbox's `slots`, proven at own-L1 block `number` under its `state_root`. A proof that
+    /// fails is a safety halt.
+    pub(super) async fn prove_inbox(
+        &self,
+        number: u64,
+        state_root: B256,
+        slots: &[B256],
+    ) -> Result<VerifiedStorage, AbciError> {
+        let proof = within(
+            "Inbox proof read",
+            self.opts.l1_timeout,
+            self.l1.account_witness(self.params.inbox, slots, number),
+        )
+        .await?;
+        if proof.address != self.params.inbox {
+            return Err(AbciError::SafetyHalt(format!(
+                "the own L1's Inbox proof at {number} names another account"
+            )));
+        }
+        verify_account_witness(state_root, &proof, slots).map_err(|error| {
+            AbciError::SafetyHalt(format!("the own L1's Inbox proof at {number} fails: {error}"))
+        })
     }
 
     /// The own L1 header at `target`'s block, which must still be the one that proved it.

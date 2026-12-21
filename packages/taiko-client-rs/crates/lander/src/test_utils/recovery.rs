@@ -58,7 +58,7 @@ fn fixture_with_invalid_initial_age(length: u64, checkpoint: u64, tip: u64) -> F
         6,
         0,
         false,
-        EpochFixture { length, advances: false, checkpoint_hash: None },
+        length,
         PlantedTiming { max_anchor_age: 0 },
         SigningPlan::default(),
     );

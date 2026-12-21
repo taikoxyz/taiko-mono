@@ -718,6 +718,10 @@ impl abci::engine::ExecutionHistory for FixtureEngine {
     async fn header_by_number(&self, _: u64) -> Result<Option<Header>, EngineError> {
         Err(EngineError::BadReply("unexpected header_by_number".into()))
     }
+
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError> {
+        Err(EngineError::BadReply("unexpected latest_header".into()))
+    }
 }
 
 /// Against `HeaderValid ∧ AnchorValid`. A block keeping its parent's anchor number inherits the

@@ -50,6 +50,8 @@ mod prepare;
 mod process;
 /// State sync: the four snapshot methods.
 mod snapshot;
+/// The start decision before the ABCI socket opens, and its publication for the Comet launcher.
+pub mod start;
 /// Switching-network genesis authentication before first-landing trust.
 mod switch;
 /// Node-local startup checkpoint authentication and signing readiness.

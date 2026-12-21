@@ -330,9 +330,9 @@ denial file; it never opens a fixed temporary name.
 Every Comet home carries a store instance ID in `data/etna-store-instance`: 32
 lowercase hex characters (128 random bits) and a newline, mode 0600. Every path that creates,
 restores or rebuilds the stores writes a fresh one: the supervisor before the first start of a
-home without one (an empty home, or stores whose ID is gone, which count as rebuilt),
-`etna-comet-import repair-first-block` before it changes a generation's first-block stores, and
-`abci-recover install` for a recovered generation's. Never copy the ID from another home or restore it with an older
+home without one (an empty home, a recovered generation's fresh stores, or stores whose ID is
+gone, which count as rebuilt), and `etna-comet-import repair-first-block` before it changes a
+generation's first-block stores. Never copy the ID from another home or restore it with an older
 database: an ID copied that way cannot establish continuity (below).
 
 The signer learns which Comet it serves over the supervisor's private channel: a Unix socket,
@@ -624,8 +624,8 @@ to resume the identity.
 
 ## Governance recovery
 
-Use the [governance recovery runbook](../../docs/governance-recovery.md) for the
-`abci-recover prepare`, `install` and `status` commands. The supervisor adds its plain-text latch
+Follow the [governance recovery runbook](../../docs/governance-recovery.md): the new generation
+starts on fresh stores, from the genesis document its app publishes. The supervisor adds its plain-text latch
 to a superseded generation's old app store only when it observes the app's halted
 phase. When the app exits on a safety halt instead, observation fails and nothing is latched;
 signing stays refused all the same, because trust control is unavailable.
@@ -637,5 +637,5 @@ clear those standard paths or let Comet sign with that key locally. The installe
 remains a separate private identity.
 
 Successful or replayed recovery InitChain keeps the signer-established private session.
-Unavailable evidence closes readiness in that same session; contradictions halt. Offline
-`abci-recover status` and plan files never authorize a signature.
+Unavailable evidence closes readiness in that same session; contradictions halt. The app's
+published start never authorizes a signature.

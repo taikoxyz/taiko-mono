@@ -46,6 +46,9 @@ pub trait ExecutionHistory: Send + Sync + 'static {
     /// The engine's canonical header at `number`, hash-checked; `None` if it has none.
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError>;
 
+    /// The engine's hash-checked canonical head; `None` if it reports none.
+    async fn latest_header(&self) -> Result<Option<Header>, EngineError>;
+
     /// Probes whether the EL still holds the state at `hash`; a hint, not a build guarantee.
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError>;
 }
