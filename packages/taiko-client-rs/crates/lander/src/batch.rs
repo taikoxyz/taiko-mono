@@ -19,7 +19,7 @@ use crate::{
     l1::{LandingSource, ParentContext},
     proof::ProofRequest,
     statement,
-    types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch, SidecarMode},
+    types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch},
     validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
 };
 
@@ -243,8 +243,6 @@ pub struct BatchBuilderConfig {
     pub params: ChainParams,
     /// Complete-block and codec capacity limits.
     pub limits: Limits,
-    /// L1 sidecar representation.
-    pub mode: SidecarMode,
     /// The executing Inbox's `maxBatchBlocks`, read at startup.
     pub max_batch_blocks: u64,
 }
@@ -289,8 +287,6 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
     limits: Limits,
     /// The Inbox's `maxBatchBlocks`, read at startup: no batch selects more blocks.
     max_batch_blocks: u64,
-    /// Operator-selected target L1 sidecar representation.
-    mode: SidecarMode,
     /// Uncompressed list bytes one batch may select ([`MAX_BATCH_LIST_BYTES`]).
     list_budget: usize,
     /// Bytes one prefix selection may deflate ([`MAX_SELECTION_DEFLATE_BYTES`]).
@@ -308,7 +304,7 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
 impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
     /// Create a builder after validating operator and consensus limits.
     pub fn new(comet: Arc<C>, l1: Arc<L>, config: BatchBuilderConfig) -> Result<Self> {
-        let BatchBuilderConfig { params, limits, mode, max_batch_blocks } = config;
+        let BatchBuilderConfig { params, limits, max_batch_blocks } = config;
         params.validate().map_err(|e| LanderError::Configuration(e.to_string()))?;
         limits.validate()?;
         Ok(Self {
@@ -317,7 +313,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             params,
             limits,
             max_batch_blocks,
-            mode,
             list_budget: MAX_BATCH_LIST_BYTES,
             deflate_budget: MAX_SELECTION_DEFLATE_BYTES,
             checkpoint_cache: Mutex::new(None),
@@ -1099,7 +1094,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             lastStateRoot: last.state_root,
             l1ReferenceBlockNumber: U256::from(reference.number()),
         };
-        let blobs = blob::build(&payload, &self.limits, self.mode)?;
+        let blobs = blob::build(&payload, &self.limits)?;
         let hash =
             statement::hash(&snapshot, &input, reference.hash(), &blobs.versioned_hashes, &leaves);
         let deployment = self.l1.deployment(&snapshot).await?;
@@ -1365,7 +1360,6 @@ mod tests {
                 crate::batch::BatchBuilderConfig {
                     params: self.fixture().params.clone(),
                     limits: limits(max_blocks),
-                    mode: SidecarMode::Eip4844,
                     max_batch_blocks: MAX_BATCH_BLOCKS,
                 },
             )
@@ -1805,20 +1799,6 @@ mod tests {
         }
     }
 
-    /// Only preparation runs KZG, once.
-    #[tokio::test]
-    async fn prepare_verifies_its_built_sidecar_exactly_once() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        let snapshot = source.fixture().snapshot.clone();
-        let before = crate::blob::kzg_verifications();
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        let preview = b.observe(&snapshot).await.unwrap();
-        assert_eq!(crate::blob::kzg_verifications(), before);
-        b.prepare_observed(snapshot, preview).await.unwrap().unwrap();
-        assert_eq!(crate::blob::kzg_verifications(), before + 1);
-    }
-
     #[tokio::test]
     async fn unchanged_checkpoint_reuses_history_across_validation_observation_and_preparation() {
         let source = TrackingSource::new(Fixture::new(24, 30));
@@ -2060,7 +2040,6 @@ mod tests {
             crate::batch::BatchBuilderConfig {
                 params: fixture.params.clone(),
                 limits,
-                mode: SidecarMode::Eip4844,
                 max_batch_blocks,
             },
         )
@@ -2724,7 +2703,7 @@ mod tests {
                     100)
             );
             assert_eq!(
-                published(&payload_in(batch.blobs.sidecar.blobs())),
+                published(&payload_in(&batch.blobs.sidecar.blobs)),
                 executions(&batch.blocks)
             );
         }

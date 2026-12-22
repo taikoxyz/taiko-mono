@@ -287,7 +287,7 @@ fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
             blob_hashes: &batch.blobs.versioned_hashes,
             cut_leaves: &batch.leaves,
         },
-        original_blobs: batch.blobs.sidecar.blobs(),
+        original_blobs: &batch.blobs.sidecar.blobs,
         expected_statement_hash: batch.statement_hash,
     })
 }
@@ -575,7 +575,7 @@ mod tests {
                 runtime::limits,
             },
             tx::{LandingReceipt, LandingSender},
-            types::{Limits, SidecarMode},
+            types::Limits,
         };
 
         struct Sender(PreparedBatch);
@@ -609,7 +609,6 @@ mod tests {
                 BatchBuilderConfig {
                     params: source.params.clone(),
                     limits: Limits { max_blocks, ..limits() },
-                    mode: SidecarMode::Eip4844,
                     max_batch_blocks: MAX_BATCH_BLOCKS,
                 },
             )

@@ -3,7 +3,7 @@ use crate::{
     blob, codec,
     proof::ProofRequest,
     statement,
-    types::{CertifiedBlock, Limits, SidecarMode},
+    types::{CertifiedBlock, Limits},
 };
 use alloy::signers::local::PrivateKeySigner;
 use alloy_consensus::Header;
@@ -69,7 +69,7 @@ pub(crate) fn limits() -> Limits {
 
 /// Binds `request` to blobs carrying `payload`: rebuilds its sidecar and its statement hash.
 pub(crate) fn rebind(request: &mut ProofRequest, payload: &[u8]) {
-    request.batch.blobs = blob::build(payload, &limits(), SidecarMode::Eip4844).unwrap();
+    request.batch.blobs = blob::build(payload, &limits()).unwrap();
     request.batch.statement_hash = statement::hash(
         &request.batch.snapshot,
         &request.batch.input,

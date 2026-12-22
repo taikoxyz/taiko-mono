@@ -94,15 +94,6 @@ pub fn protocol_u48(value: U256) -> Result<u64> {
     Ok(value.to::<u64>())
 }
 
-/// Blob sidecar format of the target L1 fork.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SidecarMode {
-    /// EIP-4844 blob proofs.
-    Eip4844,
-    /// EIP-7594 cell proofs.
-    Eip7594,
-}
-
 /// Operator capacity budgets, additionally clamped by fixed V6 protocol ceilings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {

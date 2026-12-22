@@ -20,7 +20,7 @@ use crate::{
     l1::{LandingSource, ParentContext},
     proptests::strategies::{bytes, envelope_with, payload},
     test_utils::{consensus, payload::published, protocol},
-    types::{CertifiedBlock, LandingSnapshot, Limits, SidecarMode},
+    types::{CertifiedBlock, LandingSnapshot, Limits},
 };
 
 /// A decided chain served from memory; every read but blocks fails.
@@ -185,7 +185,6 @@ fn builder(
     let config = BatchBuilderConfig {
         params: ChainParams::builtin(167_001).expect("a built-in chain"),
         limits,
-        mode: SidecarMode::Eip4844,
         max_batch_blocks,
     };
     BatchBuilder::new(decided.clone(), decided, config)

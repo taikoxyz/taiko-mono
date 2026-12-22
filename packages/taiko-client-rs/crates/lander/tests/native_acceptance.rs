@@ -10,7 +10,7 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
-    ProofRequest, SidecarMode,
+    ProofRequest,
     batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
     comet::HttpCometSource,
     l1::{LandingSource, RpcLandingSource},
@@ -39,7 +39,6 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
         BatchBuilderConfig {
             params: f.params.clone(),
             limits: limits(),
-            mode: SidecarMode::Eip7594,
             max_batch_blocks: source.deployment(&snapshot).await?.max_batch_blocks,
         },
     )?;
@@ -243,7 +242,7 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     );
     assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
     c.stop().await?;
-    recover_landed_execution(&f, first.batch.blobs.sidecar.blobs(), &first.batch.input).await?;
+    recover_landed_execution(&f, &first.batch.blobs.sidecar.blobs, &first.batch.input).await?;
     f.l2.stop().await?;
     f.anvil.stop().await
 }

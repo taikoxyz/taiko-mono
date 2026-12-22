@@ -21,7 +21,7 @@ pub mod types;
 
 pub use error::{LanderError, Result};
 pub use proof::{DummyProofProvider, ProofError, ProofProvider, ProofRequest};
-pub use types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch, SidecarMode};
+pub use types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch};
 
 #[cfg(test)]
 pub(crate) mod test_utils;

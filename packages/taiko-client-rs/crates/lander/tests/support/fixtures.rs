@@ -22,7 +22,7 @@ use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
-    CertifiedBlock, LandingSnapshot, Limits, ProofRequest, SidecarMode,
+    CertifiedBlock, LandingSnapshot, Limits, ProofRequest,
     committee::Validators,
     l1::{LandingSource, RpcLandingSource},
     validate::{
@@ -231,12 +231,7 @@ impl FixtureChain {
         Ok(())
     }
 
-    pub async fn prepare(
-        &self,
-        fixture: &ContractFixture,
-        last: u64,
-        mode: SidecarMode,
-    ) -> Result<ProofRequest> {
+    pub async fn prepare(&self, fixture: &ContractFixture, last: u64) -> Result<ProofRequest> {
         let p = &fixture.anvil.provider;
         let source = RpcL1Source::new(p.clone());
         let state = source.header(p.get_block_number().await?).await?;
@@ -308,7 +303,6 @@ impl FixtureChain {
             lander::batch::BatchBuilderConfig {
                 params: fixture.params.clone(),
                 limits: limits(),
-                mode,
                 max_batch_blocks,
             },
         )?

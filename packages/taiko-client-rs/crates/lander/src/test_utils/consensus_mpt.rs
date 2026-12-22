@@ -1072,7 +1072,7 @@ mod readiness {
             consensus::executions,
             payload::{payload_in, published},
         },
-        types::{Limits, SidecarMode},
+        types::Limits,
     };
     use std::sync::Arc;
 
@@ -1093,7 +1093,6 @@ mod readiness {
             crate::batch::BatchBuilderConfig {
                 params: fixture.params.clone(),
                 limits,
-                mode: SidecarMode::Eip4844,
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )
@@ -1307,7 +1306,7 @@ mod readiness {
             .unwrap();
         assert_eq!(request.batch.blocks.len(), 6);
         assert_eq!(
-            published(&payload_in(request.batch.blobs.sidecar.blobs())),
+            published(&payload_in(&request.batch.blobs.sidecar.blobs)),
             executions(&request.batch.blocks)
         );
     }

@@ -6,7 +6,7 @@ use crate::{
 };
 use abci::GenesisRecord;
 use alloy_consensus::Header;
-use alloy_eips::{eip4844::BlobTransactionSidecar, eip7594::BlobTransactionSidecarVariant};
+use alloy_eips::eip4844::BlobTransactionSidecar;
 use alloy_primitives::{Address, B256, U256};
 
 pub(crate) fn request() -> ProofRequest {
@@ -57,7 +57,7 @@ pub(crate) fn request() -> ProofRequest {
             },
             blobs: PreparedBlobs {
                 payload_bytes: 0,
-                sidecar: BlobTransactionSidecarVariant::Eip4844(BlobTransactionSidecar::default()),
+                sidecar: BlobTransactionSidecar::default(),
                 versioned_hashes: vec![],
             },
             statement_hash: B256::repeat_byte(9),

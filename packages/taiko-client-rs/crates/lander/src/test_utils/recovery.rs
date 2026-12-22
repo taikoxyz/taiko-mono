@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
-    types::{Limits, SidecarMode},
+    types::Limits,
 };
 use std::sync::Arc;
 
@@ -19,7 +19,6 @@ fn builder(f: Arc<Fixture>) -> BatchBuilder<Fixture, Fixture> {
                 max_message_bytes: 200_000,
                 max_decompressed_bytes: 2_000_000,
             },
-            mode: SidecarMode::Eip4844,
             max_batch_blocks: MAX_BATCH_BLOCKS,
         },
     )

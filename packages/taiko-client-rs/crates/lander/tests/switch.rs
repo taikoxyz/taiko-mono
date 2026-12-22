@@ -21,10 +21,7 @@ use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, Bytes, U256, aliases::U48, b256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
-use lander::{
-    SidecarMode,
-    l1::{LandingSource, RpcLandingSource},
-};
+use lander::l1::{LandingSource, RpcLandingSource};
 use support::{
     ContractFixture,
     contracts::{
@@ -324,7 +321,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     f.parent_header = start;
     let mut chain = FixtureChain::new(&f).await?;
     chain.extend(&f, S + 2).await?;
-    let request = chain.prepare(&f, S + 2, SidecarMode::Eip7594).await?;
+    let request = chain.prepare(&f, S + 2).await?;
     let batch = &request.batch;
     assert!(batch.from_switch_start);
     assert_eq!(batch.input.parentHeight, U256::from(S));

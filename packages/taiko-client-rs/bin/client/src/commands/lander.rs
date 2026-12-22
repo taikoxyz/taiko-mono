@@ -5,7 +5,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 use alloy_provider::Provider;
 use clap::Parser;
 use lander::{
-    DummyProofProvider, LanderError, ProofProvider, SidecarMode,
+    DummyProofProvider, LanderError, ProofProvider,
     batch::{BatchBuilder, BatchBuilderConfig},
     comet::HttpCometSource,
     l1::{LandingSource, RpcLandingSource},
@@ -121,8 +121,6 @@ impl LanderSubCommand {
                 BatchBuilderConfig {
                     params: params.clone(),
                     limits: config.limits,
-                    // The transaction manager builds the network sidecar.
-                    mode: SidecarMode::Eip4844,
                     max_batch_blocks: deployment.max_batch_blocks,
                 },
             )?

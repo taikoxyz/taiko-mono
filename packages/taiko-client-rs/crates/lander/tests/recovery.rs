@@ -6,7 +6,6 @@ use alloy_consensus::Transaction;
 use alloy_primitives::{B256, Bytes, U256, address};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
-use lander::SidecarMode;
 use support::{ContractFixture, contracts::land, fixtures::FixtureChain};
 use test_harness::{anvil_request, mine_l1_blocks};
 
@@ -17,7 +16,7 @@ async fn lander_lands_a_reference_past_the_blockhash_window() -> Result<()> {
     let p = &fixture.anvil.provider;
     let mut chain = FixtureChain::new(&fixture).await?;
     chain.extend(&fixture, 6).await?;
-    let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
+    let request = chain.prepare(&fixture, 6).await?;
     fixture.expect_statement(request.batch.statement_hash).await?;
     let reference = request.batch.input.l1ReferenceBlockNumber.to::<u64>();
     let history = address!("0000f90827f1c53a10cb7a02335b175320002935");

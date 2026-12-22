@@ -5,7 +5,7 @@ use alloy::{consensus::Transaction, rpc::types::TransactionReceipt, sol_types::S
 use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
-use lander::{ProofRequest, SidecarMode, contracts::IEtnaInbox::landCall};
+use lander::{ProofRequest, contracts::IEtnaInbox::landCall};
 use support::{
     ContractFixture,
     contracts::{EtnaInbox, EtnaSignalService, land, land_as, transact, view},
@@ -82,13 +82,13 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
     let p = &fixture.anvil.provider;
     let mut chain = FixtureChain::new(&fixture).await?;
     chain.extend(&fixture, 6).await?;
-    let first = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
+    let first = chain.prepare(&fixture, 6).await?;
     fixture.expect_statement(first.batch.statement_hash).await?;
     assert_landed(&fixture, &first).await?;
     for last in [12, 18, 24] {
         mine_l1_blocks(p, 3).await?;
         chain.extend(&fixture, last).await?;
-        let next = chain.prepare(&fixture, last, SidecarMode::Eip7594).await?;
+        let next = chain.prepare(&fixture, last).await?;
         assert_eq!(next.batch.input.lastHeight, last);
         fixture.expect_statement(next.batch.statement_hash).await?;
         assert_landed(&fixture, &next).await?;
@@ -104,8 +104,8 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
     let p = &fixture.anvil.provider;
     let mut chain = FixtureChain::new(&fixture).await?;
     chain.extend(&fixture, 12).await?;
-    let original = chain.prepare(&fixture, 12, SidecarMode::Eip7594).await?;
-    let prefix = chain.prepare(&fixture, c, SidecarMode::Eip7594).await?;
+    let original = chain.prepare(&fixture, 12).await?;
+    let prefix = chain.prepare(&fixture, c).await?;
     let other = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;
     fixture.expect_statement(prefix.batch.statement_hash).await?;
     assert!(land_as(p, other, &prefix).await?.status());
@@ -139,7 +139,7 @@ async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let mut chain = FixtureChain::new(&fixture).await?;
     chain.extend(&fixture, 6).await?;
-    let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
+    let request = chain.prepare(&fixture, 6).await?;
     fixture.expect_statement(B256::repeat_byte(0xee)).await?;
     let p = &fixture.anvil.provider;
     let before = p.get_transaction_count(dev_signer().address()).pending().await?;

@@ -176,7 +176,7 @@ mod tests {
         use crate::{
             batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
             test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
-            types::{Limits, SidecarMode},
+            types::Limits,
         };
         use std::sync::Arc;
         let single = (0..vectors::len_at("/cuts/cut_hashes"))
@@ -202,7 +202,6 @@ mod tests {
                     max_message_bytes: 200_000,
                     max_decompressed_bytes: 2_000_000,
                 },
-                mode: SidecarMode::Eip4844,
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )
@@ -230,7 +229,7 @@ mod tests {
         use crate::{
             batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
             test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
-            types::{Limits, SidecarMode},
+            types::Limits,
         };
         use std::sync::Arc;
         let fixture = Arc::new(Fixture::new(0, 12));
@@ -246,7 +245,6 @@ mod tests {
                     max_message_bytes: 200_000,
                     max_decompressed_bytes: 2_000_000,
                 },
-                mode: SidecarMode::Eip4844,
                 max_batch_blocks: MAX_BATCH_BLOCKS,
             },
         )

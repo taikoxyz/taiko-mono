@@ -106,7 +106,7 @@ impl LandingSender for TxSender {
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt> {
         let candidate = TxCandidate {
             tx_data: land_calldata(batch, proof).into(),
-            blobs: batch.blobs.sidecar.blobs().iter().map(|blob| Box::new(*blob)).collect(),
+            blobs: batch.blobs.sidecar.blobs.iter().map(|blob| Box::new(*blob)).collect(),
             to: Some(batch.snapshot.inbox),
             // Zero lets the manager estimate the limit.
             gas_limit: 0,
