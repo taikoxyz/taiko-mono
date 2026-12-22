@@ -603,8 +603,9 @@ When the height H of the key's last signature is still undecided, the key resume
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
 `start` keeps the key's address in `data/cs.wal/validator-key` to recognize that home. In a new,
 wiped or restored home it prints the height and waits until the rest of the network commits H. So
-never delete or restore the CometBFT data directory while the chain is halted. LIMIT-12-37 lists what
-stock replay does not cover.
+never delete or restore the CometBFT data directory while the chain is halted. After you restore a
+copy, delete its `data/cs.wal` before the first start: a copy from just below H still names the key,
+but it lacks the lock of H. LIMIT-12-37 lists what stock replay does not cover.
 
 The app looks at its own finalized L1 about once a second. When L1 contradicts the committed chain, or
 shows a newer recovery generation, the app stops for safety, and CometBFT stops with it. A restarted
