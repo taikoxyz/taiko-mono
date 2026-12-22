@@ -266,10 +266,10 @@ async fn background_retry_recovers_genesis_without_signed_blocks() {
     l1.state().proof_fail = Some(L1Error::Rpc("temporary outage".into()));
     let (service, _worker) = crate::server::AppService::spawn(app, |_: &str| {});
     let trust_phase = || {
-        let mut service = service.clone();
+        let service = &service;
         async move {
             let query = request::Query { path: "/status".into(), ..Default::default() };
-            let answer = tower::Service::call(&mut service, Request::Query(query)).await.unwrap();
+            let answer = service.call(Request::Query(query)).await.unwrap();
             let Response::Query(answer) = answer else { panic!("{answer:?}") };
             serde_json::from_slice::<crate::Status>(&answer.value).unwrap().trust_phase
         }

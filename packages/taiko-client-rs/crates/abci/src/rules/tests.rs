@@ -722,8 +722,8 @@ fn planned_stop_boundary() {
 
 #[test]
 fn chain_id_fits_cometbft_max_len() {
-    assert!(chain_id_for(&devnet(), (1 << 48) - 1).unwrap().len() <= MAX_CHAIN_ID_LEN);
-    assert_eq!(MAX_CHAIN_ID_LEN, 50);
+    // CometBFT's `MaxChainIDLen`.
+    assert!(chain_id_for(&devnet(), (1 << 48) - 1).unwrap().len() <= 50);
 }
 
 fn every_violation() -> Vec<RuleViolation> {

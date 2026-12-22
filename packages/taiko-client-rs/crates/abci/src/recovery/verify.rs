@@ -139,14 +139,6 @@ pub fn verify_recovery_witness(
     verify_recovery(w, params).map(|verified| verified.recovery)
 }
 
-/// Authenticate the recovery start and the immutable deployment genesis from the same proofs.
-pub fn verify_recovery_deployment(
-    w: &RecoveryWitness,
-    params: &ChainParams,
-) -> Result<(RecoveryStart, crate::GenesisRecord), RecoveryError> {
-    verify_recovery(w, params).map(|v| (v.recovery, v.context.genesis))
-}
-
 /// What one [`verify_recovery`] authenticates.
 pub(crate) struct VerifiedRecovery {
     /// The fixed recovery start, as [`verify_recovery_witness`] returns it.

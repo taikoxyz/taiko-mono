@@ -30,10 +30,6 @@ use crate::{
 mod upgrade;
 pub use upgrade::{check_rules_schedule, check_supported_rules};
 
-/// CometBFT's `MaxChainIDLen`: the longest `chain_id` a genesis may carry, in bytes.
-#[cfg(test)]
-pub const MAX_CHAIN_ID_LEN: usize = 50;
-
 /// Everything [`expected_header`] derives the header of height `height` from.
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderInputs<'a> {

@@ -204,12 +204,6 @@ pub fn word_u48(word: U256, bit_offset: usize) -> u64 {
     word_u64(word, bit_offset) & ((1 << 48) - 1)
 }
 
-/// The `uint32` at `bit_offset` (low-order-first); bits past the word read as zero.
-#[cfg(test)]
-pub fn word_u32(word: U256, bit_offset: usize) -> u32 {
-    (word >> bit_offset).wrapping_to::<u32>()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,12 +460,6 @@ mod tests {
         assert_eq!(word_u64(word, 64), 0x1234);
         assert_eq!(word_u64(word, 128), 20);
         assert_eq!(word_u64(word, 192), 0xffff_ffff_ffff_fffe);
-
-        // Checkpoint-style word: uint64 l1Block at bit 0, uint32 count at bit 64, junk above.
-        let word = U256::from_limbs([0xdead_beef_0000_0042, 0xaaaa_aaaa_0000_0009, u64::MAX, 0]);
-        assert_eq!(word_u64(word, 0), 0xdead_beef_0000_0042);
-        assert_eq!(word_u32(word, 64), 9);
-        assert_eq!(word_u32(word, 96), 0xaaaa_aaaa);
 
         assert_eq!(word_u64(U256::MAX, 256), 0);
     }

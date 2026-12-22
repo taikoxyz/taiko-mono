@@ -118,13 +118,6 @@ impl TestState {
             .unwrap_or_default()
     }
 
-    /// The account proof `eth_getProof` returns for `address`, root first.
-    pub(crate) fn account_proof(&self, address: Address) -> Vec<Bytes> {
-        let key = keccak256(address);
-        let (_, nodes) = build_trie(&account_leaves(&self.accounts), vec![Nibbles::unpack(key)]);
-        proof_for(&nodes, key)
-    }
-
     /// An EIP-1186 witness for `address` and `slots`, as `eth_getProof` would return it.
     pub(crate) fn witness(&self, address: Address, slots: &[B256]) -> AccountWitness {
         let account = self.accounts.get(&address).expect("address is part of the test state");

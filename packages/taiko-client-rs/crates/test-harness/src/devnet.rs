@@ -23,7 +23,7 @@ use crate::{
     boot::{POLL, RPC_TIMEOUT, RethNode, boot},
     comet_node::CometNode,
     cometbft::{CmtClient, CmtStatus},
-    docker::{DockerEnv, docker},
+    docker::DockerEnv,
     keys::ValidatorKey,
     l1::set_interval_mining,
     lander::Lander,
@@ -289,11 +289,6 @@ impl Devnet {
     /// The reason of app `i`'s safety halt, if it halted.
     pub fn app_halt(&self, i: usize) -> Option<String> {
         self.apps[i].halt()
-    }
-
-    /// Whether app `i` is running.
-    pub fn app_running(&self, i: usize) -> bool {
-        self.apps[i].is_running()
     }
 
     /// Stops app `i`, modelling a crash (CometBFT may stay stuck); see [`Devnet::node_stop`].

@@ -32,30 +32,14 @@ async fn el_header<E: Engine + ?Sized>(
 /// Acquires and verifies the explicitly requested fixed recovery start from the operator's L1.
 ///
 /// Discovery reads never authorize: exact proofs bind every fact, and all L1 headers are checked
-/// final and canonical. EL operations read headers only.
+/// final and canonical. EL operations read headers only; an EL without the landing's block at c
+/// yields [`RecoveryError::StartNotHeld`].
 pub async fn authenticate_recovery<L: L1Source + ?Sized, E: Engine + ?Sized>(
     l1: &L,
     engine: &E,
     params: &ChainParams,
     generation: u64,
 ) -> Result<RecoveryWitness, RecoveryError> {
-    authenticate_recovery_with_headers(l1, params, generation, |height| el_header(engine, height))
-        .await
-}
-
-/// [`authenticate_recovery`] through a read-only header reader instead of Engine access.
-/// A reader without the landing's block at c yields [`RecoveryError::StartNotHeld`].
-pub async fn authenticate_recovery_with_headers<L, F, Fut>(
-    l1: &L,
-    params: &ChainParams,
-    generation: u64,
-    header: F,
-) -> Result<RecoveryWitness, RecoveryError>
-where
-    L: L1Source + ?Sized,
-    F: Fn(u64) -> Fut,
-    Fut: std::future::Future<Output = Result<Option<Header>, RecoveryError>>,
-{
     check_generation(generation)?;
     let finalized = l1.finalized_number().await?;
     let finalized_header = header_at(l1, finalized).await?;
@@ -119,13 +103,13 @@ where
     w.recovery_header = header_at(l1, r).await?;
     w.recovery_inbox =
         l1.account_witness(params.inbox, &inbox::recovery_slots(generation, c), r).await?;
-    // Another block at c, or none, is the reader's own chain, not evidence against the landing.
-    w.el_header = header(c)
+    // Another block at c, or none, is the EL's own chain, not evidence against the landing.
+    w.el_header = el_header(engine, c)
         .await?
         .filter(|header| header.hash_slow() == observed.landing.el_hash)
         .ok_or(RecoveryError::StartNotHeld { height: c, el_hash: observed.landing.el_hash })?;
     if c > 0 {
-        let parent = header(c - 1)
+        let parent = el_header(engine, c - 1)
             .await?
             .ok_or_else(|| RecoveryError::Unavailable(format!("EL header {} missing", c - 1)))?;
         w.parent_headers.push(parent);

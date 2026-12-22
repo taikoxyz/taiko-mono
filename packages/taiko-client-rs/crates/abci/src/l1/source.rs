@@ -273,32 +273,34 @@ impl RpcL1Source {
             .map_err(|e| L1Error::Rpc(format!("eth_getBlockByNumber({tag}): {e}")))?
             .ok_or(L1Error::BlockNotFound(tag))
     }
+}
 
-    /// The header at `number`, with the raw bytes fetched by the JSON header's hash so a head
-    /// reorg cannot mix two headers of the same height.
-    pub async fn header_hash_pinned(&self, number: u64) -> Result<RawL1Header, L1Error> {
-        self.header_at(number, true).await
+#[async_trait]
+impl L1Source for RpcL1Source {
+    /// `eth_getBlockByNumber("finalized")`'s `number`.
+    async fn finalized_number(&self) -> Result<u64, L1Error> {
+        let block = self.block(BlockNumberOrTag::Finalized).await?;
+        Ok(member::<U64>(&block, "number")?.to())
     }
 
-    /// The exact-slot account proof at `hash`, which must still be canonical.
-    pub async fn account_witness_hash_canonical(
-        &self,
-        address: Address,
-        slots: &[B256],
-        hash: B256,
-    ) -> Result<AccountWitness, L1Error> {
-        self.account_witness_at(address, slots, BlockId::hash_canonical(hash)).await
+    /// `eth_getBlockByNumber(number)`'s `hash`.
+    async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error> {
+        let block = self.block(BlockNumberOrTag::Number(number)).await?;
+        let got = member::<U64>(&block, "number")?.to();
+        if got != number {
+            return Err(L1Error::HeaderNumberMismatch { requested: number, got });
+        }
+        member(&block, "hash")
     }
 
-    /// Reads and checks the header at `number`, fetching raw bytes by number or by hash.
-    async fn header_at(&self, number: u64, pin_raw: bool) -> Result<RawL1Header, L1Error> {
+    /// `debug_getRawHeader(number)`, or the re-encoded JSON header, checked against the hash.
+    async fn header(&self, number: u64) -> Result<RawL1Header, L1Error> {
         let tag = BlockNumberOrTag::Number(number);
         let block = self.block(tag).await?;
         let reported: B256 = member(&block, "hash")?;
-        let selector = if pin_raw { serde_json::json!(reported) } else { serde_json::json!(tag) };
         let header = match self
             .provider
-            .raw_request::<_, Bytes>("debug_getRawHeader".into(), (selector,))
+            .raw_request::<_, Bytes>("debug_getRawHeader".into(), (tag,))
             .await
         {
             Ok(raw) => {
@@ -324,17 +326,19 @@ impl RpcL1Source {
         Ok(header)
     }
 
-    /// Reads an exact-slot witness at `block`.
-    async fn account_witness_at(
+    /// `eth_getProof(address, slots, block)`.
+    async fn account_witness(
         &self,
         address: Address,
         slots: &[B256],
-        block: BlockId,
+        block: u64,
     ) -> Result<AccountWitness, L1Error> {
-        let response =
-            self.provider.get_proof(address, slots.to_vec()).block_id(block).await.map_err(
-                |e| L1Error::Rpc(format!("eth_getProof({address}) at block {block}: {e}")),
-            )?;
+        let response = self
+            .provider
+            .get_proof(address, slots.to_vec())
+            .block_id(BlockId::number(block))
+            .await
+            .map_err(|e| L1Error::Rpc(format!("eth_getProof({address}) at block {block}: {e}")))?;
         if response.address != address {
             return Err(L1Error::ProofAddressMismatch { requested: address, got: response.address });
         }
@@ -356,40 +360,6 @@ impl RpcL1Source {
                 .map(|(p, slot)| StorageProof { slot: *slot, value: p.value, proof: p.proof })
                 .collect(),
         })
-    }
-}
-
-#[async_trait]
-impl L1Source for RpcL1Source {
-    /// `eth_getBlockByNumber("finalized")`'s `number`.
-    async fn finalized_number(&self) -> Result<u64, L1Error> {
-        let block = self.block(BlockNumberOrTag::Finalized).await?;
-        Ok(member::<U64>(&block, "number")?.to())
-    }
-
-    /// `eth_getBlockByNumber(number)`'s `hash`.
-    async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error> {
-        let block = self.block(BlockNumberOrTag::Number(number)).await?;
-        let got = member::<U64>(&block, "number")?.to();
-        if got != number {
-            return Err(L1Error::HeaderNumberMismatch { requested: number, got });
-        }
-        member(&block, "hash")
-    }
-
-    /// `debug_getRawHeader(number)`, or the re-encoded JSON header, checked against the hash.
-    async fn header(&self, number: u64) -> Result<RawL1Header, L1Error> {
-        self.header_at(number, false).await
-    }
-
-    /// `eth_getProof(address, slots, block)`.
-    async fn account_witness(
-        &self,
-        address: Address,
-        slots: &[B256],
-        block: u64,
-    ) -> Result<AccountWitness, L1Error> {
-        self.account_witness_at(address, slots, BlockId::number(block)).await
     }
 
     /// Calls Unzen `getCoreState()` at `hash`.

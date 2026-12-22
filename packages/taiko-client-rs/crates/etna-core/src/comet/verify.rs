@@ -270,28 +270,3 @@ pub fn verify_body_at_start<'a>(
     }
     Ok(transaction)
 }
-
-/// [`verify_structure_at_start`] with start 0. Does not verify the certificate.
-pub fn verify_structure<'a>(
-    pair: CertifiedBlockRef<'a>,
-    previous: Option<CertifiedBlockRef<'_>>,
-    expected_height: u64,
-) -> Result<&'a [u8], BftError> {
-    verify_structure_at_start(pair, previous, expected_height, 0)
-}
-
-/// [`verify_body_at_start`], plus the link to `previous`, which is absent only at start + 1.
-pub fn verify_structure_at_start<'a>(
-    pair: CertifiedBlockRef<'a>,
-    previous: Option<CertifiedBlockRef<'_>>,
-    expected_height: u64,
-    start_height: u64,
-) -> Result<&'a [u8], BftError> {
-    let envelope = verify_body_at_start(pair, expected_height, start_height)?;
-    match (&pair.block.last_commit, previous) {
-        (None, None) => {}
-        (Some(last), Some(previous)) if last.block_id == previous.commit.block_id => {}
-        _ => return Err(BftError::Commitment("missing or conflicting previous block/commit")),
-    }
-    Ok(envelope)
-}

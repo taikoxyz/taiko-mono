@@ -23,7 +23,7 @@ use etna_core::comet::{
     native::{Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature},
     verify::{
         BftError, CertifiedBlockRef, block_parts, commit_hash, verify_body_at_start,
-        verify_native_commit, verify_structure_at_start,
+        verify_native_commit,
     },
 };
 use k256::ecdsa::SigningKey;
@@ -260,27 +260,22 @@ fn empty_ancestry_is_authorized_only_at_checked_nonzero_start_plus_one() {
     let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
     let first = view(&raw, &block, &commit);
     assert_eq!(verify_body_at_start(first, 42, 41).unwrap(), block.data[0]);
-    assert!(verify_structure_at_start(first, None, 42, 41).is_ok());
     for wrong_start in [0, 42, u64::MAX] {
         assert!(verify_body_at_start(first, 42, wrong_start).is_err());
-        assert!(verify_structure_at_start(first, None, 42, wrong_start).is_err());
     }
 
     block.header.last_block_id = Some(commit.block_id);
     let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
     let first = view(&raw, &block, &commit);
     assert!(verify_body_at_start(first, 42, 41).is_err());
-    assert!(verify_structure_at_start(first, None, 42, 41).is_err());
 }
 
 #[test]
-fn nonempty_ancestry_requires_a_successor_after_generation_start() {
+fn a_last_commit_is_accepted_only_after_the_first_block() {
     let (raw, mut previous_block, mut previous_commit, validators, keys) = fixture(&fixtures()[0]);
     let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
     previous_block.header.height = 42u32.into();
-    let previous_raw =
-        rebind_block(&mut proto, &previous_block, &mut previous_commit, &validators, &keys);
-    let previous = view(&previous_raw, &previous_block, &previous_commit);
+    rebind_block(&mut proto, &previous_block, &mut previous_commit, &validators, &keys);
 
     let mut block = previous_block.clone();
     block.header.height = 43u32.into();
@@ -292,8 +287,6 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
     let successor = view(&raw, &block, &commit);
 
     assert!(verify_body_at_start(successor, 43, 41).is_ok());
-    assert!(verify_structure_at_start(successor, Some(previous), 43, 41).is_ok());
-    assert!(verify_structure_at_start(successor, None, 43, 41).is_err());
 
     let mut changed = block.clone();
     changed.last_commit.as_mut().unwrap().signatures[0] = CommitSig::BlockIdFlagAbsent;
@@ -304,20 +297,8 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
         Err(BftError::Commitment("last commit"))
     ));
 
-    let mut mismatched = previous_commit.clone();
-    mismatched.block_id.part_set_header.total += 1;
-    let wrong_previous = view(&previous_raw, &previous_block, &mismatched);
-    assert!(verify_structure_at_start(successor, Some(wrong_previous), 43, 41).is_err());
-
     for wrong_start in [42, 43, u64::MAX] {
-        let body = verify_body_at_start(successor, 43, wrong_start);
-        let structure = verify_structure_at_start(successor, Some(previous), 43, wrong_start);
-        assert!(
-            body.is_err() && structure.is_err(),
-            "start {wrong_start} accepted nonempty ancestry: body={}, structure={}",
-            body.is_ok(),
-            structure.is_ok(),
-        );
+        assert!(verify_body_at_start(successor, 43, wrong_start).is_err(), "start {wrong_start}");
     }
 }
 
