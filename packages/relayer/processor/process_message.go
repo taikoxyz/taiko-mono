@@ -28,6 +28,7 @@ import (
 var (
 	errUnprocessable                = errors.New("message is unprocessable")
 	errEstimateExceedsBlockGasLimit = errors.New("processMessage estimate exceeds latest block gas limit")
+	errBridgePaused                 = errors.New("destination bridge is paused")
 )
 
 const gasRefundPerCacheOperation uint64 = 20_000
@@ -168,9 +169,9 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, err
 	}
 
-	// if paused, let's requeue
+	// if paused, let's park the message and check again later
 	if paused {
-		return true, msgBody.TimesRetried, nil
+		return false, msgBody.TimesRetried, errBridgePaused
 	}
 
 	// destQuotaManager is optional, it will not be set for L1-L2 bridging
