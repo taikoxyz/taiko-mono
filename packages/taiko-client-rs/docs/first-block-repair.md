@@ -13,8 +13,8 @@ block store at `initial_height` and the state at 0, and the handshake panics wit
 generation's genesis validators precommitted it. They are the keys of the fallback key list whose
 hash the generation's record holds, each at power 1, and they sign the generation's first
 two blocks whatever the staking candidate is. Never wipe the stores and let the validators propose
-again, and never start fresh rounds to replace it; keep the signers of affected
-validators fenced until a recovered node holds that exact block.
+again, and never start fresh rounds to replace it. Keep the affected validators stopped until a
+recovered node holds that exact block.
 
 The repair does not depend on which keys sign: it reads the validator set from the home's
 genesis and checks the block's commit against it. Nor does it read the validator updates in the
@@ -25,15 +25,14 @@ with the response the state store kept, if any, byte for byte and leaves stock c
 so the node's state names the same validators for the second and third blocks as on the nodes
 that never crashed.
 
-`etna-comet-import repair-first-block` installs it. It is the offline store tool CONS-3.1-1
-permits: it links the pinned CometBFT module, runs with CometBFT stopped and the signer fenced,
-never runs consensus or signs, and the official executable starts only on the repaired home.
+`etna-comet repair-first-block` installs it. It is the offline store tool CONS-3.1-1 permits: it
+links the pinned CometBFT module, runs with CometBFT stopped, never runs consensus and never signs.
 
 ## Repair one node
 
-1. Stop the supervisor (signer and Comet) and every restart controller (see
+1. Stop CometBFT and every restart controller (see
    [Stop the old services](governance-recovery.md#1-stop-the-old-services)). Keep the
-   signer's key, HRS states and domains log untouched (RECOV-8.2-1..3). Stop the app and back up
+   key and its signing states untouched (RECOV-8.2-1..3). Stop the app and back up
    its directory (`cp -a /var/lib/taiko/app-g1 <safe place>`); snapshot the EL datadir if your
    storage allows it. The repair copies the Comet `data/` directory itself (block store with the
    seen commit, state store, WAL, evidence store) and never deletes any of them.
@@ -44,7 +43,7 @@ never runs consensus or signs, and the official executable starts only on the re
    `config/config.toml` and refuses another `db_backend` or `db_dir`):
 
    ```sh
-   etna-comet-import repair-first-block --home /var/lib/etna/comet-g1 \
+   etna-comet repair-first-block --home /var/lib/etna/comet-g1 \
      --backup /var/lib/etna/comet-g1.first-block-backup --app tcp://127.0.0.1:26658
    ```
 
@@ -57,9 +56,7 @@ never runs consensus or signs, and the official executable starts only on the re
    block with a commit that does (see [Committee-wide crash](#committee-wide-crash)). It then
    asks the app for its committed boundary and, before it writes anything, refuses an app at
    another height and an app at the first height whose kept FinalizeBlock response is missing or
-   carries another app hash. Only then does it write: first a fresh store instance ID
-   (`data/etna-store-instance`), so the signer fences through the last height its key signed
-   until a committed chain covers it (RECOV-8.2-2); then a peer's commit, if it needs one, as
+   carries another app hash. Only then does it write: first a peer's commit, if it needs one, as
    the seen commit; and then the block is applied as the stock handshake would have had its height
    check used `initial_height`: with the app at 0, InitChain from the genesis and stock
    `ApplyBlock`, so the app runs FinalizeBlock and Commit and executes the block on its EL; with
@@ -69,33 +66,32 @@ never runs consensus or signs, and the official executable starts only on the re
    reads back the state, the block store (the block and a seen commit that certifies it) and the
    app's Info at the first height, and prints
    one JSON line naming the height, the BlockID, the app hash, `"source"` (`local`, `peer` or
-   `peer_commit`), `"applied"` (`executed`, `replayed` or `already_repaired`), the backup and the
-   new store instance ID (empty when the run changed nothing).
+   `peer_commit`), `"applied"` (`executed`, `replayed` or `already_repaired`) and the backup.
 
-4. Start the supervisor. Comet's handshake finds its state, its block store and the app at the
+4. Start CometBFT with `etna-comet start`. Its handshake finds its state, its block store and the app at the
    first height and resumes stock operation from the next one.
 
 Exit 2 is an authenticated contradiction: a peer's certified first block that differs from the
 stored one, an app hash that differs from the kept response, a FinalizeBlock result that
-differs from the kept one, or an app at another height. Stop and investigate; keep the signers
-fenced and every store. Exit 1 is any other failure, such as a commit that does not certify the
-block, a missing kept response or an unreachable app. A refusal leaves the stores and their
-store instance ID as stock left them (the backup aside); a failure after the first write, such as an app
+differs from the kept one, or an app at another height. Stop and investigate; keep the validators
+stopped and every store. Exit 1 is any other failure, such as a commit that does not certify the
+block, a missing kept response or an unreachable app. A refusal leaves the stores
+as stock left them (the backup aside); a failure after the first write, such as an app
 that stops during InitChain or Commit, leaves the certified block and its certificate in the
 block store, and stock's write order tells the rerun whether to execute or replay the block. Fix
 the cause and rerun with a new `--backup` path. A rerun after the state was saved only checks
-(`already_repaired`) and keeps the store instance ID; given a peer export, it also replaces a
-seen commit that does not certify the block, under a fresh ID.
+(`already_repaired`). Given a peer export, it also replaces a seen commit that does not certify the
+block.
 
 ## Committee-wide crash
 
 If several validators crashed in this window, the nodes that saved
 the block hold it, possibly with nodes that never saved it (their handshake passes, and
-consensus would start rounds at the first height). Fence every affected signer first. On a node
-that holds the block, with Comet stopped, export it:
+consensus would start rounds at the first height). Stop every affected validator first. On a node
+that holds the block, export it:
 
 ```sh
-etna-comet-import export-first-block --home /var/lib/etna/comet-g1 > first-block.json
+etna-comet export-first-block --home /var/lib/etna/comet-g1 > first-block.json
 ```
 
 The export is one `blocks.jsonl` line (the original block, its own-height commit, the genesis
@@ -107,19 +103,19 @@ seen commit does not certify its block, it installs the export's commit as the s
 (`"source": "peer_commit"`). Restart the validators only after enough of them, with more than
 2/3 of the genesis validators' power, hold the block and its state: the genesis validators sign
 the second block too. If no node retained the block and a
-certificate for it, keep the signers fenced: the height cannot be decided again, and the
+certificate for it, keep the validators stopped: the height cannot be decided again, and the
 chain proceeds only through another governance recovery (spec section 8).
 
 ## A single affected node
 
-A single affected node may instead move its stores aside and catch up with signing disabled
-while the other validators keep committing: start the app on a fresh app directory and Comet on
+A single affected node may instead move its stores aside and catch up while the other validators keep
+committing: start the app on a fresh app directory and Comet on
 an empty data directory, as for a new full node. With its EL at the generation's start it
 block-syncs from that genesis through the first block and beyond; with its EL at a landed
 checkpoint on the decided chain it block-syncs from there
-([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). Either is a rebuilt store: the signer
-stays fenced through the last height its key signed until the node has committed it
-(RECOV-8.2-2).
+([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). Either way,
+`etna-comet start` gives CometBFT the key only once the node has committed the last height that the
+key signed (RECOV-8.2-2).
 
 ## Rehearsal
 

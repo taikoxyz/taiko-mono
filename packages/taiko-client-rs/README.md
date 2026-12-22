@@ -19,10 +19,9 @@ repository; Release Please targets `main` only.
 
 ## Architecture
 
-Every validator and every full node runs the three processes below. A validator also runs
-`etna-signer`, the guarded external FilePV signer: it dials CometBFT's `priv_validator_laddr` and
-asks the app's private control socket before every signature (see
-[Run a validator](#run-a-validator)).
+Every validator and every full node runs the three processes below. `etna-comet start` launches
+CometBFT. A validator's CometBFT signs with its own stock FilePV, and it gets the key only once the
+app trusts the chain (see [Run a validator](#run-a-validator)).
 
 ```
              CometBFT v0.40.x (stock, own process)
@@ -62,21 +61,21 @@ asks the app's private control socket before every signature (see
 
 ## Project structure
 
-| Path                   | Description                                                                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)                        |
-| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands                                   |
-| `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                               |
-| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes and the Raiko2 guests                                                          |
-| `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                             |
-| `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                                      |
-| `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
-| `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
-| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                                     |
-| `docs/`                | Etna handoff, first-block repair and recovery                                                                                     |
-| `tools/`               | `etna-signer` (the guarded signer, supervisor helpers and `etna-comet-import`, in Go) and `etna-el-import` (the EL import helper) |
-| `script/`              | Maintenance scripts (artifact generation, signer builds)                                                                          |
-| `tests/`               | The integration test entrypoint and the test JWT secret                                                                           |
+| Path                   | Description                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)              |
+| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands                         |
+| `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                     |
+| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes and the Raiko2 guests                                                |
+| `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                   |
+| `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                            |
+| `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                               |
+| `crates/rpc/`          | Engine API and JWT helpers                                                                                              |
+| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                           |
+| `docs/`                | Etna handoff, first-block repair and recovery                                                                           |
+| `tools/`               | `etna-comet` (the CometBFT launcher and its key and repair commands, in Go) and `etna-el-import` (the EL import helper) |
+| `script/`              | Maintenance scripts (artifact generation, launcher build)                                                               |
+| `tests/`               | The integration test entrypoint and the test JWT secret                                                                 |
 
 ## Fresh deployment
 
@@ -138,27 +137,6 @@ The client implements ruleset 0 and authenticates the rules schedule in Inbox sl
 each block's carried or inherited anchor. It selects rules by the block timestamp, refuses
 to propose or accept an unsupported ruleset, and waits for upgraded software during replay
 (spec section 10.1).
-
-A validator that upgrades during a pause at an undecided height H first stops on a precommit
-(START-10.1-14b), so that the old software's last vote at H is one the upgraded node can confirm
-on replay. The signer's side is in
-[Stop on a precommit for a planned upgrade](tools/etna-signer/README.md#stop-on-a-precommit-for-a-planned-upgrade).
-
-1. With the supervisor running, and the same environment, run
-   `python3 script/etna_validator.py stop-on-precommit` (`--timeout S`, 600 s by default). The
-   stop needs the log observer on the running Comet (`log_format = "json"`, below), goleveldb
-   stores and a last signature with a replay binding. Without them the command prints
-   `etna supervisor: stop-on-precommit refused: <reason>` on stderr, arms nothing, keeps the pair
-   running and exits 1; fix the cause and run it again. Armed, the signer closes after its next
-   bound precommit, the supervisor stops Comet and then the signer and stays alive
-   (`etna_supervisor_stopped_for_upgrade`), and the command prints the outcome, for example
-   `{"stopped": true, "height": 1205, "round": 3}`, and exits 0. On its timeout it exits 1 and the
-   stop stays armed until the supervisor restarts.
-2. Stop the supervisor, install the upgraded app, signer and supervisor, and start them again
-   with the same stores, WAL and signer state. Never reset the signer state.
-3. On restart the signer confirms the saved precommit before it signs anything higher at H
-   ([same-height replay](tools/etna-signer/README.md#same-height-replay)). If it cannot, H stays
-   fenced and the validator signs again above H once its node has committed H.
 
 The ABCI app, its [start decision](#start-decision) included, and the standalone lander support
 Etna start S = 0 and an authenticated nonzero start after
@@ -431,18 +409,15 @@ start at a landed checkpoint only, `bootstrap.json`,
 `{"trust_height": s, "trust_hash": "<Comet block hash>", "app_hash": "<EL block hash>"}`, both
 hashes as 64 upper-case hex characters.
 
-The full-node launcher and the validator supervisor read it from `ETNA_APP_STORE` through
-`script/etna_comet_guard.py` before every Comet start, and wait until it exists. They install
-`genesis.json` as Comet's `genesis_file` when absent, keep an identical one, replace a different
-one only while Comet's `db_dir` holds no `blockstore.db` or `state.db` (as after `cometbft init`),
-and refuse to start otherwise. For a published trust root they then run
-`etna-comet-import bootstrap` ([its README](tools/etna-signer/cmd/etna-comet-import/README.md#bootstrap)),
-which gives a Comet home without blocks the state after s through stock's offline bootstrap: its
-light client verifies s, s + 1 and s + 2 from the landed hash. A home that holds a block is left as
-it is. A failure refuses the start, and the next one tries again. `config.toml` needs
-`[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period` longer than the age
-of block s (the default is 168h). Keep `[statesync]` `enable = false`, as `cometbft init` writes it:
-the app offers and accepts no P2P state-sync snapshot.
+`etna-comet start` reads it from `--app-store` before every Comet start, and waits until it exists.
+It installs `genesis.json` as Comet's `genesis_file`. It replaces a different one only while Comet's
+`db_dir` holds no `blockstore.db` or `state.db`, as after `cometbft init`, and refuses to start
+otherwise. For a published trust root it gives a Comet home without blocks the state after s through
+stock's offline bootstrap, whose light client verifies s, s + 1 and s + 2 from the landed hash. A
+home that holds a block is left as it is. A failure refuses the start, and the next one tries again.
+`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period`
+longer than the age of block s (the default is 168h). Keep `[statesync]` `enable = false`, as
+`cometbft init` writes it: the app offers and accepts no P2P state-sync snapshot.
 
 #### Join at a landed checkpoint
 
@@ -456,19 +431,13 @@ the app offers and accepts no P2P state-sync snapshot.
 2. Start `abci` with an empty `--data-dir` and the EL at s. In a recovery generation whose EL
    lacks c − 1 or c, first copy the generation's `genesis.json` into that directory as
    `original-genesis.json`.
-3. Start CometBFT through its launcher on an empty data directory, with `rpc_servers` that hold
+3. Run `etna-comet start` on an empty CometBFT data directory, with `rpc_servers` that hold
    the blocks s to s + 2. It block-syncs from s + 1, so its peers must hold those blocks.
 
 The app needs no peer data for its own state. Missing L1 or EL material makes it wait, and an
-authenticated contradiction halts it with `fatal-evidence.txt`. The join grants no signing
-readiness: a validator resumes with its registered or fallback key and the same chain_id's HRS after
-matching its own finalized target.
-
-Stock CometBFT does not block sync a node whose own key is the only validator of its next height.
-Such a holder of the only fallback key therefore rejoins in two steps: start CometBFT on the empty
-home through `script/start_etna_full_node.py`, with `priv_validator_laddr` empty, until it follows
-the chain; then stop it, set `priv_validator_laddr` and start the validator supervisor on the same
-home.
+authenticated contradiction halts it with `fatal-evidence.txt`. A validator joins the same way with
+its registered or fallback key and that key's existing signing state. Its CometBFT follows the chain
+without the key first, so the holder of the only fallback key can rejoin too.
 
 ### `abci-genesis`
 
@@ -502,165 +471,91 @@ candidate's total stake with `/signers` and the signing gauges above.
 
 The walkthrough assumes the Etna Inbox on L1 is initialized with a fallback key list that holds
 the validator's native secp256k1eth consensus key, and that its configuration hash matches the
-node's built-in parameters; `abci-genesis` and `InitChain` take the genesis validators from the
-list whose hash generation 0's record holds and refuse a genesis whose configuration hash
-differs.
+node's built-in parameters. `InitChain` refuses a genesis that differs from either.
 
-Stock CometBFT signs with one key, so a fallback key holder runs, for each fallback key, a
-validator instance of its own: Comet, the app, alethia-reth and that key's `etna-signer`, each set
-up as below. Keep every instance online and following the chain at all times, also while the
-candidate set signs: one exit can drop the candidate's total stake below `minTotalStake` and hand
-the chain to the fallback key set within a few blocks, and a key can sign then only if its own
-instance has caught up. If a third or more of the fallback keys cannot sign, consensus halts until
-enough of them return or governance recovery replaces them.
+Stock CometBFT signs with one key. A fallback key holder therefore runs one validator instance per
+fallback key: CometBFT, the app and alethia-reth, each set up as below. Keep every instance online
+and following the chain, also while the candidate set signs. One exit can drop the candidate's total
+stake below `minTotalStake` and hand the chain to the fallback key set within a few blocks, and a key
+can sign then only if its own instance has caught up. If a third or more of the fallback keys cannot
+sign, consensus halts until enough of them return or governance recovery replaces them.
 
-1. **Build the genesis** from L1 (every node must use the same file):
+1. **Build the tools.** The image holds `/app/etna-comet`, `/usr/bin/cometbft` and
+   `/app/comet-manifest.json`. On a host with Go 1.27.2, `just comet` writes `etna-comet` and the
+   official CometBFT executable to `target/etna-comet/`.
 
-   ```sh
-   taiko-client abci-genesis --l1.http http://l1-node:8545 --l2.chain-id 167001 \
-     --out ./genesis.json
-   ```
-
-   Build `genesis.json` with the release that runs the chain: `InitChain` refuses an
-   `app_state` it cannot decode.
-
-2. **Initialize the CometBFT home**:
+2. **Create the consensus key** of a new validator, outside the CometBFT home and the app store:
 
    ```sh
-   cometbft init --home ./cmt
+   etna-comet keygen --priv-key /private/key/priv_validator_key.json
+   etna-comet pop --priv-key /private/key/priv_validator_key.json \
+     --owner <owner address> --staking <EtnaStaking proxy> --l2-chain-id 167001
    ```
 
-   The app publishes the same genesis document at its start, and the supervisor installs it in
-   place of the one `cometbft init` writes ([Start decision](#start-decision)).
+   Both print public JSON. `pop` signs the registration proof for the L2 `EtnaStaking` contract. A
+   fallback key needs no proof: give its public key to the DAO. Never use `keygen` to recover an
+   existing validator.
 
-   For a brand-new identity, use the bootstrap-only `etna-signer keygen` and
-   `etna-signer pop` commands before registering the key with the L2 `EtnaStaking` contract
-   (`pop` signs its registration proof for the staking proxy and L2 chain id) or handing it to the
-   DAO for a fallback key list; see the
-   [native signer instructions](tools/etna-signer/README.md). They emit public JSON
-   for deployment tooling. Never use keygen to recover an existing validator.
+3. **Create the signing state** once per chain ID, for a chain this key never signed:
 
-   Keep the registered validator's existing `priv_validator_key.json`, its HRS state directory
-   (one stock `<chain_id>.json` per chain) and its domains log in private directories outside
-   the Comet home, every separate Comet container mount and the app store, with the log on
-   another volume than the states (see the
-   [signer bootstrap](tools/etna-signer/README.md#bootstrap-a-new-validator)). The key's
-   directory must be writable by the signer, which creates its owner lock `<key>.lock` there.
-   Preserve every state across every restart; never initialize, reset or replace one to recover
-   consensus. The local key created by `cometbft init`
-   is an unused random identity: do not replace it with the registered key. Stock
-   `DefaultNewNode` also creates this dummy when absent, then replaces it with SocketPV
-   for the mandatory listener; remote setup errors abort, with no local fallback. The
-   dummy is unregistered and stays at HRS0. Its presence is not authoritative signing state. Only `etna-signer`
-   may access the registered private key and signing state. Use separate users or container
-   mounts so the Comet process cannot read that private signer directory. The combined image
-   enforces a dedicated Comet UID as described below.
+   ```sh
+   taiko-client abci-genesis --l1.http http://l1-node:8545 --l2.chain-id 167001 --out ./genesis.json
+   etna-comet init-state --sign-state-dir /private/state --chain-id "$(jq -r .chain_id genesis.json)"
+   ```
 
-3. **Configure CometBFT** in `./cmt/config/config.toml`:
+   The directory holds one stock FilePV state per chain, `<chain_id>.json`. `init-state` never
+   replaces a file. Never reset, copy or restore a signing state from a backup: a backup can miss
+   signatures that were already sent, and nothing detects that. If a state is lost, that key must not
+   sign its chain again.
+
+4. **Initialize and configure CometBFT.** Run `cometbft init --home ./cmt`, then edit
+   `./cmt/config/config.toml`:
 
    ```toml
    proxy_app = "tcp://127.0.0.1:26658"   # taiko-client abci's --abci.addr
-   priv_validator_laddr = "unix://run/signer.sock"   # validator marker; the supervisor assigns run/signer-<nonce>.sock
-   # Or network signing over stock Noise (START-10-6), with the peer ID `etna-signer
-   # transport-keygen` printed and ETNA_SIGNER_TRANSPORT_KEY naming that key:
-   # priv_validator_laddr = "noise://<signer-peer-id>@127.0.0.1:26659"
 
    [mempool]
    type = "nop"                          # user transactions travel over the EL's devp2p
 
-   [consensus]
-   timeout_commit = "4s"                 # block cadence; at least the deployment manifest's floor
-
    [p2p]
    persistent_peers = "<sentry id>@<host>:26656,…"   # the only nodes this validator dials
-   pex = false                           # no peer exchange
-   max_num_inbound_peers = 0             # no inbound slot for unlisted nodes
-   unconditional_peer_ids = "<sentry id>,…"           # exactly ETNA_P2P_INBOUND_PEER_IDS
    ```
 
-   Leave `create_empty_blocks = true` (the default). A `tcp://` `priv_validator_laddr` is refused:
-   its stock listener generates a fresh identity at every start, so neither side could
-   authenticate the other. In Noise mode the supervisor derives the peer ID the signer pins from
-   Comet's persistent node key (`config/node_key.json`, created by `cometbft init`) and refuses
-   to start without it.
+   Keep every other setting that `cometbft init` wrote. `etna-comet start` overrides the settings in
+   the `configuration` section of [`comet-manifest.json`](comet-manifest.json) for a validator
+   (START-10-6), whatever `config.toml` or a `CMT_*` variable says, and refuses a `config.toml` that
+   lacks one of them. They include peer exchange off, no inbound slot for unlisted peers and
+   `timeout_commit = "4s"`.
 
    A validator exchanges P2P messages only with nodes its operator lists, such as its own sentry
-   nodes (START-10-6): it has peer exchange off, dials only `persistent_peers` and accepts an
-   inbound connection only from the listed IDs. Stock CometBFT v0.40.1 writes a peer's consensus
-   message to the WAL before it verifies it and allows 40 inbound peers by default, so unlisted
-   direct peers could push the WAL past its 1 GiB limit within seconds and cost the validator
-   same-height resumption (LIMIT-12-2). The supervisor refuses to start a validator unless
-   `p2p.pex = false`, `p2p.max_num_inbound_peers = 0`, `p2p.unconditional_peer_ids` holds
-   exactly the comma-separated IDs in `ETNA_P2P_INBOUND_PEER_IDS` (none when unset), and nothing
-   else dials: `p2p.seeds` empty, `p2p.seed_mode = false`, `rpc.unsafe = false` (its
-   `dial_peers` would dial any node) and `p2p.libp2p.enabled = false`.
+   nodes. Stock CometBFT v0.40.1 writes a peer's consensus message to the WAL before it verifies it,
+   so unlisted peers could push the WAL past its 1 GiB limit and cost the validator same-height
+   resumption (LIMIT-12-2).
 
-   Every validator also keeps three CometBFT v0.40.1 settings at their stock defaults (SPEC
-   START-10-6). Leave them out or set them to exactly these values; the supervisor refuses to
-   start when one differs:
+   Keep the node's clock synchronized with NTP, well inside the 60 s block time tolerance
+   (CONS-3.4-12). A node whose clock lags that far prevotes nil. Once more than 2/3 of the voting
+   power accepts the block anyway, its consensus and block sync stop until it restarts with a correct
+   clock.
 
-   ```toml
-   [blocksync]
-   adaptive_sync = false
+   `timeout_commit` is also how long CometBFT waits for late precommits before the next height
+   starts. A precommit that it processes later counts as a miss. A candidate member that misses
+   `missLimit` consecutive blocks this way is penalized like an offline one.
 
-   [consensus]
-   double_sign_check_height = 0
-   block_time_tolerance = "1m0s"         # 60 s; "60s" and "1m" are accepted too
-   ```
-
-   The supervisor reads `block_time_tolerance` as Comet does, so it accepts any spelling of
-   exactly 60 s (a Go duration string such as `"60000ms"`, or the integer `60000000000` in
-   nanoseconds).
-
-   Keep the node's clock synchronized with NTP well
-   inside the 60 s tolerance (SPEC CONS-3.4-12): stock CometBFT judges a block invalid when its
-   time is not earlier than the node's clock plus the tolerance, so a node whose clock lags that
-   far prevotes nil, and once more than 2/3 of the voting power prevotes for or decides the block
-   anyway, its consensus stops, and its block sync stalls, until it is restarted after its clock is
-   corrected.
-
-   Every validator also sets `[consensus] timeout_commit`, the block cadence, no lower than the
-   floor the deployment manifest pins, `configuration["consensus.timeout_commit"].min` in
-   `comet-manifest.json` (`4s`, for the ~4 s block-time target); the supervisor refuses to start
-   a validator below it. On a validator the same setting is how long Comet waits for late
-   precommits after a block before the next height starts: a precommit it processes after that
-   counts as a miss, and a candidate member that misses `missLimit` consecutive blocks this way is
-   penalized like an offline one, again at every further `missLimit` blocks, and releases its
-   seat at `missReleaseLimit` or earlier if a penalty leaves it below `minStake`.
-   Comet reads the value as a Go duration string (`"4s"`,
-   `"4000ms"`) or a bare integer in nanoseconds, and uses its stock `1s` when it is unset, which
-   the shipped floor refuses. Full nodes do not check the floor.
-
-   These checks read the effective values: every spelling in `config.toml` (Viper folds key case
-   and reads literal dotted keys), or the stock default when there is none, and every `CMT_*`
-   override in the supervisor's environment, which Comet inherits, in both the `CMT_P2P_PEX` and
-   the copied `CMTP2P_PEX` spelling (`CMT_CONSENSUS_TIMEOUT_COMMIT` and
-   `CMTCONSENSUS_TIMEOUT_COMMIT` for the floor). Each candidate must pass, an override that cannot
-   be evaluated exactly is refused, and so are a `CMTHOME`/`TMHOME` that would move Comet off
-   `ETNA_COMET_HOME` and an explicit Comet argv (`ETNA_COMET_COMMAND_JSON`) that sets any of these
-   settings, `db_dir`, `db_backend`, `node_key_file` or `priv_validator_laddr` by flag. Keep the
-   values in `config.toml`. The supervisor reads `config.toml` and the app's published start again and repeats
-   every check before each Comet start, not only when it starts, since Comet reads its files
-   afresh each time; a start that fails a check stops the supervisor (exit 1, naming the setting)
-   before any child of that start runs, so signing stays closed until the operator fixes it.
-
-4. **Start alethia-reth** with Etna active and the agreed L2 genesis allocation (devnet example):
+5. **Start alethia-reth** with Etna active and the agreed L2 genesis allocation (devnet example):
 
    ```sh
    alethia-reth node --chain ./etna-l2-genesis.json --devnet-etna-timestamp 0 \
      --http --http.api eth,net --authrpc.addr 127.0.0.1 --authrpc.jwtsecret ./jwt.hex
    ```
 
-`etna-l2-genesis.json` must preserve the pinned Alethia devnet genesis fields outside
-`alloc` and include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage
-predeploy code at their protocol addresses. The timestamp override alone does not install
-these contracts. Build the allocation with the
-Etna genesis builder, `packages/protocol/script/layer2/build_etna_genesis.py`, and use the same
-resulting block-0 hash/state root when initializing the Inbox; `InitChain` checks the hash, which
-commits the state root, against the local EL. Validate both predeploy runtimes in the allocation before
-committing those values to the Inbox.
+   `etna-l2-genesis.json` must preserve the pinned Alethia devnet genesis fields outside `alloc` and
+   include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage predeploy code at their
+   protocol addresses. The timestamp override alone does not install these contracts. Build the
+   allocation with the Etna genesis builder,
+   `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and
+   state root when initializing the Inbox.
 
-5. **Start the app**, then the **guarded signer and CometBFT**. The app must listen first:
+6. **Start the app**:
 
    ```sh
    taiko-client abci --l1.http http://l1-node:8545 \
@@ -668,143 +563,49 @@ committing those values to the Inbox.
      --data-dir ./abci-data --fee-recipient "$L2_FEE_RECIPIENT"
    ```
 
+7. **Start CometBFT** under a process manager that restarts it, such as systemd or the container
+   runtime:
+
    ```sh
-   # Build the host helper with Go 1.27.2 (also packaged as /app/etna-signer in the image).
-   just signer
-   # Once per chain_id, with the signer stopped: create its HRS and log it. The domains log
-   # was created once with `init-domains-log`, on another volume than the HRS directory.
-   ./target/etna-signer/etna-signer init-state --chain-id "$(jq -r .chain_id genesis.json)" \
-     --priv-key /private/key/priv_validator_key.json \
-     --priv-state "/private/hrs/$(jq -r .chain_id genesis.json).json" \
-     --domains-log /private/domains/domains.log
-   # In another terminal, supervise the signer and stock Comet together.
-   ETNA_COMET_HOME="$PWD/cmt" ETNA_APP_STORE="$PWD/abci-data" \
-     ETNA_SIGNER_BIN="$PWD/target/etna-signer/etna-signer" \
-     ETNA_PRIV_KEY=/private/key/priv_validator_key.json \
-     ETNA_PRIV_STATE_DIR=/private/hrs \
-     ETNA_DOMAINS_LOG=/private/domains/domains.log \
-     ETNA_CHAIN_ID="$(jq -r .chain_id genesis.json)" \
-     bash script/start_etna_validator.sh
+   etna-comet start --home ./cmt --app-store ./abci-data \
+     --priv-key /private/key/priv_validator_key.json --sign-state-dir /private/state \
+     --inbound-peers <sentry id>,…
    ```
 
-   The signer serves only `<ETNA_PRIV_STATE_DIR>/<ETNA_CHAIN_ID>.json`, one schema-3 signer state
-   per full chain_id, and exits 3 when the signing state is lost or uncertain, as the signer's
-   [refusal matrix](tools/etna-signer/README.md#refusal-matrix-and-exit-codes) lists.
+   A sentry or another full node omits the last three flags. The image's entrypoint is the app, so a
+   CometBFT container sets `command: ["/app/etna-comet", "start", …]` and mounts the app's data
+   directory, which it only reads. Outside the image, name the executable and the manifest with
+   `--comet` and `--manifest`.
 
-   The supervisor serves the signer's private channel at `<run>/signer.sock` in its run directory,
-   `ETNA_SUPERVISOR_RUN_DIR` (default `<app-store>/supervisor`, created mode 0700 and refused if
-   another UID owns it, it is open to others or it is a symlink). Through it the signer binds its
-   key to the Comet home's store instance ID, `<comet-home>/data/etna-store-instance`, and fences
-   its last signed height whenever continuity is not established
-   ([Store binding and the height floor](tools/etna-signer/README.md#store-binding-and-the-height-floor)).
-   Never copy that file between homes or restore it with an older database.
+### How `etna-comet start` works
 
-   A restarted pair can resume at an undecided height only through a confirmed
-   [same-height replay](tools/etna-signer/README.md#same-height-replay), which needs the
-   supervisor's log observer: set `log_format = "json"` in config.toml, keep the consensus module
-   at Info (`log_level = "info"`, the stock default, or for example `consensus:info,*:error`) and
-   use goleveldb stores. The supervisor checks these settings, with their `CMT_*` and argv
-   overrides, before every Comet start. A start with another configuration reports
-   `etna_supervisor_log_observer_disabled`, naming the failed setting: that restart fences the last
-   signed height, and `stop-on-precommit` refuses to arm. A restart of every validator at the same
-   undecided height then stalls that height until governance recovery.
+Each start does the following, in order:
 
-   The host supervisor requires Bash and Python 3.11+ (`tomllib`); the production image
-   includes Python, the signer, this supervisor and stock Comet v0.40.1 (source
-   `22a34944f1b94d090d8a485433716cea8029a596`). Validators run the official upstream executable
-   (CONS-3.1-1). [`comet-manifest.json`](comet-manifest.json), installed as
-   `/app/comet-manifest.json`, is the deployment manifest: for each supported platform it names
-   the upstream release artifact, the executable's digest, the source commit, the published build
-   recipe and flags, and the configuration the supervisor enforces, including the validators'
-   `timeout_commit` floor; a manifest of another schema than 2 is refused. On linux/amd64 the
-   image copies `/usr/bin/cometbft` from the official image
-   `cometbft/cometbft:v0.40.1@sha256:3a12f442…` (platform manifest `sha256:58bdcbd3…`) and checks
-   its sha256 `a80afbf6…`; the supervisor checks the digest again before every Comet start, since
-   a reported version string alone does not identify the build (the official executable also
-   reports `0.39.0+22a3494`). It copies the executable into a sealed memfd, hashing the bytes as
-   it copies them, and execs that copy (`/proc/self/fd/<n>`), so the bytes it hashed are the bytes
-   that run: a later write to the file or a rename over its path cannot reach them. This needs
-   Linux with an executable memfd (`vm.memfd_noexec` below 2); the copy stays in memory while that
-   Comet runs. Upstream published no arm64 executable for v0.40.1: the GitHub
-   release has no assets, and the official linux/arm64 image holds the same x86-64 executable.
-   The arm64 image therefore keeps an unmodified source build only for development, and the
-   supervisor refuses to start a validator on linux/arm64, naming that reason. `ETNA_COMET_MANIFEST`
-   names another manifest, for example the one `script/build_stock_comet.sh` writes for a local
-   source build in tests. CI checks every bundled ELF against the declared matrix platform before
-   publishing the multiarch tag; emulated execution alone is insufficient.
-   Its default entrypoint remains the app; the validator supervisor container uses
-   `command: ["python3", "/app/script/etna_validator.py"]` with the same environment below.
-   Run the app in a separate container sharing the private app-store socket and persisted
-   state mounts; do not expose the socket outside the pod. The image runs supervisor/signer
-   as root and drops the stock Comet child to UID/GID 10001 (`ETNA_COMET_UID/GID`). Prepare
-   its persistent home owned by 10001, with `<comet-home>/run` owned by 10001, mode 0700 and
-   not sticky (the supervisor refuses a sticky `run/` or one not owned by the Comet UID;
-   without CAP_FOWNER it could not remove Comet's stale socket from a sticky `run/`); keep
-   registered key, HRS directory and domains log root-owned 0600 in private directories outside
-   that home and the app store. The Unix signer listener lives in that `run/`, never in the app's 0700 private
-   store. This prevents the Comet child from reading registered signing secrets. The
-   supervisor needs root with exactly CAP_SETUID and CAP_SETGID (start Comet as
-   `ETNA_COMET_UID/GID` without supplementary groups), CAP_KILL (stop that Comet) and
-   CAP_DAC_OVERRIDE (traverse the Comet-owned home and `run/`, connect the root signer to
-   Comet's socket, and remove stale `run/signer-*.sock`); it needs no CAP_FOWNER or
-   CAP_CHOWN. Comet runs as UID 10001 with zero effective capabilities. Persistent Comet
-   volume ownership is prepared separately. The HRS state and its directory must be writable
-   for atomic replacement. The key file may be read-only, but its directory must be writable for
-   the signer's `<key>.lock`, so a read-only mount such as a Kubernetes Secret volume cannot
-   hold the key directly: the signer exits 1. The domains log's directory must be writable too:
-   the supervisor writes the `<chain_id>.signer-unsafe` marker beside the log, and the signer
-   holds a lock on the log while it serves. The supervisor requires
-   `priv_validator_laddr`, signing paths outside the Comet home and app store, and a matching
-   genesis chain ID. A `unix://` value only selects Unix mode and is preferred; `noise://`
-   uses stock Noise with both transport peer IDs pinned, and bare `tcp://` is refused. A
-   nonvalidator full node, a sentry included, runs stock Comet without the signer, using an
-   unregistered local identity, through `python3 /app/script/start_etna_full_node.py` with
-   `ETNA_COMET_HOME` and `ETNA_APP_STORE` set. That launcher refuses a `priv_validator_laddr`,
-   holds a writer lease beside the home and makes the supervisor's pre-start checks
-   (`script/etna_comet_guard.py`) before it execs Comet, after it reads and checks `config.toml`
-   under that lease: it waits for the app's published start and installs its genesis document
-   and trust root ([Start decision](#start-decision)), the executable's sha256 must be the one the
-   deployment manifest pins (CONS-3.1-1), and the pending-evidence store below is deleted
-   (CONS-3.1-10). It execs the sealed copy it hashed, as the supervisor does.
+- It takes a lock in the CometBFT home and one in the signing state directory, so two CometBFT
+  processes on one host cannot share either. Nothing detects the same key on two hosts. Move a key
+  only with the old host stopped, together with its latest signing state.
+- It compares the executable's sha256 with the one the manifest pins (CONS-3.1-1). Upstream published
+  no arm64 executable for v0.40.1, so `start` refuses to run on linux/arm64. The arm64 image is for
+  development only.
+- It waits for the start that the app published and installs it ([Start decision](#start-decision)).
+- It deletes the pending-evidence store, `<db_dir>/evidence.db` (CONS-3.1-10). No block commits
+  evidence, so only a restart empties that store under pressure (LIMIT-12-22).
+- For a full node, it becomes CometBFT with an unregistered local identity.
+- For a validator, it first runs CometBFT without the validator key. When the app trusts the chain
+  and signing can resume, it stops that process and becomes CometBFT with the key (SYNC-9-10).
 
-   Every time it starts Comet, with Comet stopped, the supervisor (and the full-node launcher,
-   under its writer lease) deletes the node's pending-evidence store, `<db_dir>/evidence.db` (stock goleveldb or pebbledb; `data/evidence.db`
-   by default), and nothing else: the WAL, block and state stores, the app and EL stores and the
-   signer's files stay (CONS-3.1-10). No block commits evidence (`evidence.max_bytes = 0`), so only
-   expiry bounds the stock pool, and restarting a node under pressure empties it (LIMIT-12-22).
+A key can resume after its last signature, at height H, in two cases. Either the node has committed
+H, or it has committed H − 1 and its own WAL still holds the message with that signature. Otherwise
+`start` waits and prints the height. The rest of the network then has to commit H, and the node
+follows it. Keep the WAL, and never move it between homes.
 
-   Every Comet signer transport opens a new local trust session through the app's private
-   mode-0600 `<data-dir>/checkpoint-trust.sock`; each signature needs a fresh reply for that
-   session that names the served chain ID, phase `ready` and the request's height as
-   `eligible_height` (SYNC-9-10). The session, denial, restart and latch rules are in the signer
-   README ([Supervision and trust](tools/etna-signer/README.md#supervision-and-trust) and
-   [the restart table](tools/etna-signer/README.md#supervisor-restarts-and-latches)).
-   Halted trust, another chain_id, an unsafe signer exit or unexplained Comet exit creates
-   `<data-dir>/validator-supervisor.halted` and leaves the supervisor alive and quiescent.
-   Never delete or replace an app store holding that latch or a
-   `<data-dir>/validator-supervisor.signer-unsafe` record; before running a validator on a new app
-   store, check for both. Container restart cannot clear a retained signer fence, signer-unsafe
-   record or marker, or halt latch. Repair the underlying cause and review durable evidence before
-   explicitly removing it. A Comet home whose `run/signer-<16 hex>.sock` path would exceed 103
-   bytes (the macOS `sun_path` limit) fails startup.
+The app looks at its own finalized L1 about once a second. When L1 contradicts the committed chain, or
+shows a newer recovery generation, the app stops for safety, and CometBFT stops with it. A restarted
+CometBFT waits for the app again, without the key.
 
-   On restart, CometBFT replays missing app commits while signing stays closed until the app
-   authenticates its own latest finalized-L1 checkpoint and links it to durable committed
-   state. A Comet-only restart/reconnect rearms trust. Keep WAL,
-   blockstore, app state and FilePV state intact. Shutdown stops and reaps Comet before the
-   signer; keep the app available until Comet has stopped. A signature already authorized by
-   a fresh check can finish after a concurrent app crash; there is no cross-process atomic
-   revocation guarantee.
-
-   Read app `/trust` or `/status` through `abci_query` for Etna readiness. Stock Comet
-   `catching_up=false`, Pod Ready and a moving EL head do not establish checkpoint trust.
-   Keep a responsive observer peer with intact Comet history available for catch-up. On the
-   pinned binary, a peer blocked waiting for an unavailable signer can also block consensus
-   history gossip. An explicit signing-key handoff can restart that retained-history peer as
-   an unregistered observer while preserving its Comet home/WAL and the real signing files.
-
-   Public Comet/EL RPCs need a separate readiness-enforcing gateway if trusted output must be
-   withheld before Ready; the signer controls signatures, not those public endpoints.
+Read the app's `/status` through `abci_query` for Etna readiness (SYNC-9-15). CometBFT's
+`catching_up=false`, a ready pod and a moving EL head do not establish checkpoint trust. Public
+CometBFT and EL RPCs need a gateway of their own if they must withhold output before `ready`.
 
 ## Operations
 
@@ -875,13 +676,12 @@ well.
 - Stop CometBFT first while `taiko-client abci` can still answer in-flight requests, then stop
   the app. Start in the opposite order. CometBFT retries its ABCI dial every 3 s, and the app
   opens its ABCI socket only once alethia-reth serves its committed head (below).
-- Bound CometBFT's termination with the process supervisor: a disconnected app does not
-  guarantee CometBFT exits. After an app crash, explicitly stop/reap CometBFT before restarting
-  the pair; allow the supervisor to send SIGKILL when its graceful stop expires. Preserve the
-  CometBFT home, validator signing state and ABCI store so the normal handshake can recover.
-  This is a CometBFT process-lifecycle limitation, not a request to edit or discard chain state.
+- Bound CometBFT's termination in the process manager: a disconnected app does not guarantee that
+  CometBFT exits. After an app crash, stop CometBFT before restarting the pair, with SIGKILL when its
+  graceful stop expires. Keep the CometBFT home, the signing state and the app store, so that the
+  normal handshake can recover.
 - The normal handshake cannot resume one case: a crash inside the first block of a generation
-  whose `initial_height` is above 1. Repair it offline with `etna-comet-import repair-first-block`,
+  whose `initial_height` is above 1. Repair it offline with `etna-comet repair-first-block`,
   as [First-block repair](docs/first-block-repair.md) describes.
 - After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
   blocks is bootstrapped anew ([Start decision](#start-decision)).
@@ -892,8 +692,8 @@ well.
   the committed head with its own (and, for a store started at a landed checkpoint, the block and
   state at `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
   or that floor, is unavailable, the app points alethia-reth at the head so that it can sync
-  the blocks from its peers, names the height that lacks material in its log and as the trust
-  reason on the private control socket, and retries without opening the socket. A
+  the blocks from its peers, names the height that lacks material in its log, and retries without
+  opening the socket. A
   contradiction (alethia-reth serving or accepting another block at a committed height) is a
   safety halt: the app records fatal evidence and exits 2 before CometBFT can connect. So the
   handshake of a CometBFT started with the app never meets a misaligned app. The handshake
@@ -903,8 +703,6 @@ well.
   The app answers requests one at a time and finishes each one even after CometBFT has
   disconnected, so a CometBFT-only restart is re-checked only when the app is not stuck in a
   request: the new handshake's `Info` waits until the request in progress has been answered.
-  On a validator a CometBFT restart also reconnects `etna-signer`, and every new trust session
-  re-checks the committed head before signing reopens.
 - If alethia-reth loses its recent execution tail while the app remains running, preparation,
   proposal validation and cold/cached finalization repair the committed parent before retrying
   execution. Startup `Info` uses the same local execution archive before peer sync. A Prepare
@@ -932,23 +730,19 @@ well.
 The trust rules are spec section 9 (SYNC-9-4 to SYNC-9-16); the anchor rules are CONS-3.3 and
 CONS-3.4.
 
-- Readiness is the trust phase alone:
-  `/trust` reports it as `phase` and `/status` as `trust_phase`, one of `acquiring`,
-  `catching_up`, `ready` or `halted`, and only `ready` means trusted. The signing gate reads the
-  same value, so no signature needs an L1 read of its own. While closed, neither reports a
-  `trusted_consensus_head` and `/trust` names no `eligible_height`; `trust_target` shows the
-  latest known checkpoint and `trust_reason` why trust is still closed. Info, InitChain and
-  historical Finalize/Commit replay continue normally meanwhile.
-- A trusted node keeps following its own finalized L1 view (SYNC-9-6a). An
-  unavailable read keeps the matched result and pauses further reads for 1 s, doubling up to
-  30 s.
+- The app's `/status` reports `trust_phase`: `acquiring` before it has read a checkpoint,
+  `catching_up` while its chain does not hold the latest one, and `ready`. Only `ready` means
+  trusted. `trust_target` shows the latest known checkpoint and `trust_reason` what the last look
+  still waits for. `InitChain`, `Info` and replay continue normally in every phase.
+- A trusted node keeps following its own finalized L1 view (SYNC-9-6a). An unavailable read keeps
+  the matched result, and the app looks again after 30 s.
 - Checkpoint ancestry (CONS-3.4-16): `ProcessProposal` counts a conflict as `checkpoint_conflict` or
   `checkpoint_above_parent` in `abci_process_rejected_total`, logged at ERROR.
 - Anchor interval (CONS-3.3-4): a move at a multiple of 64 takes the newest finalized
   block the own L1 first showed at least `--anchor.hold` seconds ago (default 12, one L1 slot)
   and keeps the parent's anchor when there is none, so validators slightly behind do not reject
-  the proposal. The hold counts from the first read that showed the block, which the checkpoint
-  trust worker makes about once a second on every node, not from the node's own turn to
+  the proposal. The hold counts from the first read that showed the block, which every
+  node makes about once a second, not from the node's own turn to
   propose. `maxAnchorAge` should cover the interval
   (spec PARAM-11-5, LIMIT-12-34), or anchors move when they age out.
   `abci_l1_finality_lag` routinely reaches several hundred L1 blocks.
@@ -957,8 +751,7 @@ CONS-3.4.
   with `-38002` (invalid forkchoice state), and the app stops with a safety halt.
 - While untrusted, forkchoice passes `safe = 0`, so a replayed candidate never becomes the EL
   safe head, and still passes the historical checkpoint as `finalized`. Syncing alethia-reth to
-  a block the app already persisted (at `InitChain`, at the handshake `Info`, or when a trust
-  session finds alethia-reth missing the committed head) passes 0 for both `safe` and
+  a block the app already persisted (at `InitChain` or at the handshake `Info`) passes 0 for both `safe` and
   `finalized`, because that block passed the fence when it was finalized. Zero does not clear
   tags alethia-reth already holds.
 
@@ -996,12 +789,10 @@ just clippy     # doc lints on library code, then every target with -D warnings
   anchor finality, restart and lost-state replay, back-pressure, generation
   bump and an L1 finality stall that pauses and resumes L2. Lander scenarios cover actual Inbox
   blob transactions, multi-block batching, four native validators, beneficiary fees, dummy
-  0x00 landing, signer timeout recovery and offline catchup with retained HRS and Comet block
-  IDs at or above the committed anchor's checkpoint,
-  execution-DA replay, permissionless overlap races,
+  0x00 landing, validator restart and offline catchup, execution-DA replay, permissionless overlap races,
   verifier rejection, an L1 reference past the BLOCKHASH window, stock CometBFT collection, and
   actual-CLI SIGKILL/SIGTERM restarts; runner unit tests cover minimum and timeout batching,
-  competing progress and reverts, and the Raiko2 job, polling and SGX signature checks run
+  competing progress and reverts, and the Raiko2 job and polling checks run
   against a stub service.
   The test-harness devnets plant a `minTotalStake` of 2^256 − 1, and the contract-backed fixtures
   initialize the real Inbox with it, so their generation keys sign every height unless a
@@ -1024,7 +815,7 @@ just clippy     # doc lints on library code, then every target with -D warnings
   `execution-runtime` target) and reuses it while present; it never pulls that image. CI sets
   `ALETHIA_RETH_IMAGE` to the published image of that revision instead.
   Override images with `ANVIL_IMAGE`,
-  `ALETHIA_RETH_IMAGE`, `COMETBFT_IMAGE` and `LANDER_ANVIL_IMAGE`, or set
+  `ALETHIA_RETH_IMAGE` and `LANDER_ANVIL_IMAGE`, or set
   `PULL_POLICY=missing` to reuse local images. `just unit` also verifies the committed contract
   artifact hashes.
   Harness RPC ports bind to host loopback. SIGINT/SIGTERM remove resources owned by the interrupted
@@ -1033,13 +824,11 @@ just clippy     # doc lints on library code, then every target with -D warnings
   to a unique identifier when supervising a direct cargo/nextest run and retaining an external
   cleanup fallback for SIGKILL.
 
-- `just runtime-image-test IMAGE linux/arm64` (or `linux/amd64`) smoke-tests the actual Linux runtime composition, native
-  bootstrap, Comet UID isolation and unchanged HRS without a Rust rebuild. Build the
-  `runtime-tools` Docker target with repository-root context first. Multiarch final image CI
-  remains required before deployment. The smoke requires an explicit platform and checks
-  Comet, signer and, in a release image, client ELF architecture before child startup.
-- `just verify` is the complete merge gate: the Go signer tests, the supervisor and test-script
-  regressions, formatting, strict clippy, fast tests, the EL import helper's checks, committed
+- `just runtime-image-test IMAGE linux/amd64` (or `linux/arm64`) checks a runtime image: every
+  executable has the platform's architecture, and `etna-comet start` runs the official CometBFT on
+  linux/amd64 and refuses linux/arm64. Build the `runtime-tools` Docker target with the repository
+  root as context first, or pass a release image.
+- `just verify` is the complete merge gate: the Go launcher tests, the test-script regressions, formatting, strict clippy, fast tests, the EL import helper's checks, committed
   artifact reproduction and all Docker scenarios (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
 Regenerate lander ABI/deployment fixtures from `packages/protocol` when their inputs change, with

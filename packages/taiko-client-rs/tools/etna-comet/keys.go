@@ -158,7 +158,7 @@ func registrationPreimage(owner, staking, chain string) ([]byte, error) {
 	return append(preimage, keccak(structure)...), nil
 }
 
-// pop signs an offline registration proof; it never touches HRS state.
+// pop signs an offline registration proof; it never touches a signing state.
 func pop(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("pop", flag.ContinueOnError)
 	keyPath := flags.String("priv-key", "", "existing native FilePV key")

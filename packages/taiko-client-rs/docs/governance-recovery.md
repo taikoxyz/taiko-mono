@@ -39,7 +39,7 @@ Every anchor and L1 root the new
 generation uses is at or after R (RECOV-8.4-12/13). Validator updates the old generation
 returned that had not taken effect are discarded. Votes in different
 generations use different signing domains and are not double signs; the new generation keeps
-its own HRS state from c+1 (RECOV-8.2-5/6). The app's InitChain repeats every check the start
+its own signing state from c+1 (RECOV-8.2-5/6). The app's InitChain repeats every check the start
 decision makes, against its own L1 and EL.
 
 The Etna start is written once and never corrected (START-10-5c): a recovery at c = S starts
@@ -101,7 +101,7 @@ sequences:
   - At the latest committed L2 block, read the stored candidate and project a full store from
     that same block's occupied seats. Use each key's current `floor(effStake / vp_unit)`,
     including top-ups since the last store. In each set separately, more than two thirds of
-    the power must be online, synced and ready with guarded signers. Each party must control
+    the power must be online, synced and `ready`. Each party must control
     less than one third across all its keys. A passing projection cannot replace a fresh store.
 
   Withhold new `forfeit` and `setMinStake` authorizations and messages from the first successful
@@ -132,7 +132,7 @@ sequences:
 
 Before scheduling and executing either proposal, the DAO confirms that the keys slot 255 will
 hold when `recover` executes are online: more than 2/3 of them each have a validator instance of
-their own, in sync with the chain and with its signer running, and no party holds 1/3 or more of
+their own, in sync with the chain, and no party holds 1/3 or more of
 them.
 
 The genesis document the app publishes ([step 3](#3-start-the-app)) fixes the generation keys
@@ -152,38 +152,30 @@ in a later block's signing set.
   superseded generation's blocks, until the recovered app commits its first block through normal
   Engine calls. An EL that holds another block at c, or none, first takes the settled one
   ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
-- Never copy, restore or reset signing state (RECOV-8.2-1..3); only a failover moves the latest
-  state, with the old host stopped (signer README, Failover). The signer keeps one HRS state per
-  full `chain_id` and never lowers it. A backup can omit signatures already released, so an older
-  HRS, FilePV state or domains-log backup must never resume the same validator identity; nothing
-  detects such a rollback, because the domains log records chain IDs, never heights. If
-  the latest state is lost or uncertain, stop signing and resolve the identity through governance.
-  Restoring app, EL or Comet data never authorizes rolling back signer state.
-- Keep the registered key, the HRS state directory and the domains log outside every Comet home
-  and app store, with the log on another volume than the states. The app never reads them.
+- Never copy, restore or reset signing state (RECOV-8.2-1..3). Only a move to another host takes the
+  latest state along, with the old host stopped. CometBFT keeps one signing state per `chain_id`. A
+  backup can miss signatures that were already sent, and nothing detects such a rollback. If the
+  latest state is lost or uncertain, stop signing with that key and replace it through governance.
+- Keep the registered key and the signing state directory outside every Comet home and app store.
+  The app never reads them.
 
 ## 1. Stop the old services
 
-Stop the old app, the supervisor (signer and Comet), the lander and every restart controller
-that could start them again (systemd, Kubernetes, containers). Fencing and failover are
-operational practice (RECOV-8.2-6): nothing in the client can stop a process it did not start.
+Stop the old app, CometBFT, the lander and every restart controller that could start them again
+(systemd, Kubernetes, containers). Fencing is operational practice (RECOV-8.2-6): nothing in the
+client can stop a process it did not start.
 
 ## 2. Set the old stores aside
 
 Move the old app directory and the Comet home's `data/` directory aside, or use new paths, and
 keep them untouched as archives. They are never reused: a superseded generation's app directory
-keeps its safety latches, and its records must not count for the new generation. Nothing deletes
+keeps its fatal evidence, and its records must not count for the new generation. Nothing deletes
 or moves them for you; an app started on the old directory refuses and exits 1 with these steps.
 
 The new app directory must be absent or empty. The Comet home keeps the node's stock Comet v0.40
 `config.toml` and its existing Ed25519 `node_key.json`; P2P identity is separate from the
-registered consensus key. A validator's `config.toml` follows the supervisor's rules in the
-[README](../README.md): a `unix://` or `noise://` `priv_validator_laddr`, the listed-peer P2P
-settings and the stock `adaptive_sync`, `double_sign_check_height` and `block_time_tolerance`
-(START-10-6). Unix socket paths must fit 103 bytes: `<home>/run/signer-<16 hex>.sock` for a
-validator and `<app dir>/checkpoint-trust.sock`, so choose short paths. The packaged image runs
-Comet as `ETNA_COMET_UID=10001`; hand it the home, for example
-`chown -R 10001:10001 /var/lib/taiko/comet-g1`.
+registered consensus key. `etna-comet start` sets what a validator needs over `config.toml`
+(START-10-6), as the [README](../README.md#run-a-validator) describes.
 
 ## 3. Start the app
 
@@ -217,46 +209,33 @@ honest node of the generation has the same genesis. Check that its `validators` 
 DAO's proposal left in slot 255, its `initial_height` is c+1 and its `genesis_time` R's
 timestamp. A later checkpoint never changes the genesis or the recovery start.
 
-## 4. Signer state for the new chain_id
+## 4. Signing state for the new chain_id
 
-A new generation is a new full `chain_id`, so it gets its own stock HRS state, which starts
-empty and signs from c+1 (RECOV-8.2-1/8.2-5). With the old signer stopped, create it with the
-same registered key, state directory and domains log as before. Read the chain ID from the
-published genesis document, `jq -r .chain_id /var/lib/taiko/app-g1/comet/genesis.json`:
+A new generation is a new `chain_id`, so each validator key gets a new stock signing state, which
+starts empty and signs from c+1 (RECOV-8.2-1/8.2-5). Create it in the same directory as before:
 
-```text
-etna-signer init-state \
-  --chain-id <chain_id> \
-  --priv-key /var/lib/taiko/private/key/registered-key.json \
-  --priv-state /var/lib/taiko/private/hrs/<chain_id>.json \
-  --domains-log /var/lib/taiko/domains/domains.log
-
-ETNA_COMET_HOME=/var/lib/taiko/comet-g1
-ETNA_APP_STORE=/var/lib/taiko/app-g1
-ETNA_PRIV_KEY=/var/lib/taiko/private/key/registered-key.json
-ETNA_PRIV_STATE_DIR=/var/lib/taiko/private/hrs
-ETNA_DOMAINS_LOG=/var/lib/taiko/domains/domains.log
-ETNA_CHAIN_ID=<chain_id>
+```sh
+etna-comet init-state --sign-state-dir /var/lib/taiko/private/state \
+  --chain-id "$(jq -r .chain_id /var/lib/taiko/app-g1/comet/genesis.json)"
 ```
 
-`init-state` refuses a chain ID already in the domains log and an existing state file, so it can
-never reset a state. It appends the new chain ID to the log only after the new state is durable;
-every older chain's state stays in the directory unchanged and is never served again. The
-supervisor environment then names the new chain ID; the key, state directory and log stay the
-same. Keep the domains log on another volume than the state directory.
-
-If `init-state` was interrupted, rerunning it may refuse an unlogged state file for the new
-chain ID. Check that the file equals the stock zero state, remove it and rerun; any other file
-needs investigation. The signer answers PubKey and Ping while trust is closed and signs only
-once the new app is trusted. See the [signer operations](../tools/etna-signer/README.md#refusal-matrix-and-exit-codes)
-for the refusal rules.
+`init-state` refuses an existing file, so it can never reset a state. Every older chain's state stays
+in the directory unchanged. If `init-state` was interrupted, check that the file for the new chain ID
+holds the stock zero state before you use it.
 
 ## 5. Start the new services
 
-With the app serving (step 3), start (START-10-6):
+With the app serving (step 3), start:
 
-1. the supervisor with the environment of step 4; it installs the published genesis document in
-   the home, refuses one whose chain ID is not `ETNA_CHAIN_ID`, and starts the signer, then Comet;
+1. CometBFT on the new home. It installs the published genesis document and signs once the app
+   trusts the chain:
+
+   ```sh
+   etna-comet start --home /var/lib/taiko/comet-g1 --app-store /var/lib/taiko/app-g1 \
+     --priv-key /var/lib/taiko/private/key/registered-key.json \
+     --sign-state-dir /var/lib/taiko/private/state --inbound-peers <sentry id>,…
+   ```
+
 2. the lander with `--comet.http` at the home's `rpc.laddr`.
 
 The app runs InitChain at c+1, and its checkpoint trust is the ordinary section 9 check.
@@ -313,23 +292,16 @@ Take the settled state at c in one of these ways, then start the app again:
 
 ## Full nodes
 
-A full node follows the same steps without step 4. Its template has an empty
-`priv_validator_laddr`, and it starts stock Comet through `script/start_etna_full_node.py`
-(`ETNA_COMET_HOME=<home>`, `ETNA_APP_STORE=<new app dir>`) instead of the supervisor. Like the
-supervisor, the launcher installs the app's published genesis document, checks the executable's
-digest against the deployment manifest and deletes the pending-evidence store before every start
-(CONS-3.1-1, CONS-3.1-10). It has no registered signing authority; stock Comet creates an unregistered
-local FilePV in the new home, which never signs.
+A full node follows the same steps without step 4, and starts CometBFT without the last three flags
+of step 5. It holds no registered key.
 
 ## Failures
 
 Once an anchor shows a newer generation (a higher Inbox `recoveryGeneration`), the old generation
-can only stop. Its app refuses a proposal carrying that anchor and revokes trust while the process
-keeps running. A decided block carrying it, or a startup or signer-session trust check that finds
-another generation, is a terminal safety halt with generic fatal evidence in the old app directory
-(RECOV-8-14..16). Safety halts need investigation; preserve the fatal evidence, supervisor latches
-and signer-unsafe records, every HRS, the domains log with any `<chain_id>.signer-unsafe` marker
-beside it, and the WAL.
+can only stop. Its app refuses a proposal carrying that anchor. When a decided block carries it, or
+the app sees the newer generation on its own finalized L1, the app stops for good with fatal evidence
+in the old app directory (RECOV-8-14..16), and its CometBFT stops with it. Safety halts need
+investigation: keep the fatal evidence, every signing state and the WAL.
 Run the new generation from fresh stores as above, never by clearing the old ones.
 
 Read trust from the app's `/status` ABCI query, not from the published start or Comet's sync

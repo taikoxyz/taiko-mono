@@ -60,8 +60,7 @@ pub enum Start {
     Genesis(GenesisDoc),
 }
 
-/// A landed checkpoint s, as own finalized L1 records it and `etna-comet-import bootstrap` takes
-/// it.
+/// A landed checkpoint s, as own finalized L1 records it and `etna-comet start` takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct TrustRoot {
     /// The height s, the light client's `trust_height`.

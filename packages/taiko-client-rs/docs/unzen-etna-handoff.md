@@ -105,8 +105,8 @@ refuses to start when the EL's head is below S or its block at S is another one;
 in that case. Unzen preconf blocks that no proposal included may stay on the EL above S; the first
 Etna commit replaces them.
 
-Initialize the Comet home beforehand and start the guarded signer/Comet launcher with
-`ETNA_APP_STORE` set to `--data-dir`: it waits for that document and installs it.
+Initialize the Comet home beforehand and run `etna-comet start` with `--app-store` set to the app's
+`--data-dir`: it waits for that document and installs it.
 
 ## Writing the Etna start
 
@@ -162,11 +162,11 @@ cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
 cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,bytes32,bytes32))' "$S"
 ```
 
-| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                   |
-| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                         |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                     |
+| Failure                                                                                    | Effect                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                    |
+| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                          |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                      |
 | Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: `abci` refuses to start because its EL holds another block at that height, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
@@ -201,5 +201,5 @@ of the Etna start hash at S.
 
 `abci` resumes from its app store. Generation 0 starts at S + 1, so a crash between CometBFT saving
 that first block and saving its state stops the stock handshake (CONS-3.1-9). `abci` does not
-repair Comet stores or reset signer HRS; `etna-comet-import repair-first-block` installs the
-certified block offline (see [First-block repair](first-block-repair.md)).
+repair Comet stores. `etna-comet repair-first-block` installs the certified block offline
+(see [First-block repair](first-block-repair.md)).
