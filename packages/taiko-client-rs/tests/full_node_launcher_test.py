@@ -298,6 +298,22 @@ class FullNodeLauncherTests(unittest.TestCase):
                       f"{self.home / 'data/etna-store-instance'}", proc.stderr)
         self.assertEqual(len(self.started()), 5, "Comet does not start on stores without the commit")
 
+    def test_default_signer_path_is_where_just_signer_builds(self):
+        """Without ETNA_SIGNER_BIN, the launcher runs target/etna-signer/etna-comet-import, which
+        `just signer` builds."""
+        package = self.base / "package"
+        shutil.copytree(ROOT / "script", package / "script")
+        built = package / "target/etna-signer/etna-comet-import"
+        built.parent.mkdir(parents=True)
+        self.stub.with_name("etna-comet-import").rename(built)
+        (self.home / "data/state.db").mkdir(parents=True)
+        (self.base / "mark-report").write_text('{"state_height": 917, "marked": true}\n')
+        env = {name: value for name, value in self.env.items() if name != "ETNA_SIGNER_BIN"}
+        proc = subprocess.run([sys.executable, str(package / "script" / LAUNCHER.name)], env=env, capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("etna_full_node_state_sync_height_marked: 917", proc.stdout)
+
     def test_a_running_comet_keeps_its_evidence_store(self):
         """The store is deleted only under the writer lease: while another launcher's Comet holds
         it, the launcher refuses before touching the store."""

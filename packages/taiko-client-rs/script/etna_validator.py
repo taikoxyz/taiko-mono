@@ -581,7 +581,7 @@ class Supervisor:
         self.events = self.denial_route
         self.prior_observation = None
         self.latch = self.store / "validator-supervisor.halted"
-        binary = os.environ.get("ETNA_SIGNER_BIN", str(Path(__file__).resolve().parents[1] / "etna-signer"))
+        binary = GUARD.signer_binary()
         self.helper = self.command_prefix("ETNA_SIGNER_HELPER_JSON", [binary])
         # start() adds each pair's --comet-signer-addr (and, for Noise, --transport-key).
         self.signer_command = self.command_prefix("ETNA_SIGNER_COMMAND_JSON", [binary]) + [

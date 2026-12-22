@@ -286,6 +286,12 @@ def require_state_sync_keys(home, settings, state_sync):
                          "writes them")
 
 
+def signer_binary():
+    """The etna-signer to run, with etna-comet-import beside it: ETNA_SIGNER_BIN, else where
+    `just signer` builds both."""
+    return os.environ.get("ETNA_SIGNER_BIN") or str(Path(__file__).resolve().parents[1] / "target/etna-signer/etna-signer")
+
+
 def mark_state_sync_height(home, settings, label, options):
     """With Comet stopped, run `etna-comet-import mark-state-sync-height` on goleveldb stores: if
     state sync bootstrapped them but no block above its height was saved, it sets stock's offline
@@ -296,8 +302,7 @@ def mark_state_sync_height(home, settings, label, options):
     db_dir = rooted(home, read_setting(settings, "db_dir"))
     if read_setting(settings, "db_backend") != "goleveldb" or not (db_dir / "state.db").is_dir():
         return
-    signer = os.environ.get("ETNA_SIGNER_BIN") or str(Path(__file__).resolve().parents[1] / "etna-signer")
-    command = [str(Path(signer).with_name(COMET_IMPORT)), "mark-state-sync-height", "--db-dir", str(db_dir)]
+    command = [str(Path(signer_binary()).with_name(COMET_IMPORT)), "mark-state-sync-height", "--db-dir", str(db_dir)]
     try:
         done = subprocess.run(command, capture_output=True, timeout=120, **options)
         if done.returncode != 0:

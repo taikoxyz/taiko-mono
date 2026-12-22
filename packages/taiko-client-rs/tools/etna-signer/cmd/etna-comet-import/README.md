@@ -129,7 +129,8 @@ stock writes the same key at every start.
 
 The validator supervisor and the full-node launcher run it as the Comet UID before every CometBFT
 start on goleveldb stores whose `db_dir` has `state.db`, from beside `ETNA_SIGNER_BIN`
-(`/app/etna-comet-import` in the runtime image). They log a height it marked as
+(`/app/etna-comet-import` in the runtime image; without the variable,
+`target/etna-signer/etna-comet-import`, which `just signer` builds). They log a height it marked as
 `<launcher>_state_sync_height_marked`, and a failure as `<launcher>_state_sync_height_unchecked`,
 after which CometBFT starts as stock would. They refuse to start CometBFT on stores reported as
 `"missing_commit": true` and name the way out: keep the signer state, move `state.db` and
