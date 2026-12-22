@@ -65,6 +65,11 @@ type ethClient interface {
 	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
 }
 
+type messageKey struct {
+	msgHash common.Hash
+	txHash  common.Hash
+}
+
 // Processor is the main struct which handles message processing and queue
 // instantiation
 type Processor struct {
@@ -122,8 +127,8 @@ type Processor struct {
 
 	maxMessageRetries uint64
 
-	processingMsgHashes map[common.Hash]bool
-	processingMsgHashMu sync.Mutex
+	inFlight   map[messageKey]chan struct{}
+	inFlightMu sync.Mutex
 
 	minFeeToProcess uint64
 
@@ -382,7 +387,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 
 	p.maxMessageRetries = cfg.MaxMessageRetries
 
-	p.processingMsgHashes = make(map[common.Hash]bool, 0)
+	p.inFlight = make(map[messageKey]chan struct{})
 
 	p.minFeeToProcess = p.cfg.MinFeeToProcess
 
@@ -617,7 +622,7 @@ func (p *Processor) handleProcessMessageResult(
 ) {
 	if err != nil {
 		switch {
-		case errors.Is(err, errUnprocessable), errors.Is(err, errAlreadyProcessing):
+		case errors.Is(err, errUnprocessable):
 			if err := p.queue.Ack(ctx, m); err != nil {
 				slog.Error("Err acking message", "err", err.Error())
 			}

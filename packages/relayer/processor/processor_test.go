@@ -63,9 +63,9 @@ func newTestProcessor(profitableOnly bool) *Processor {
 		cfg: &Config{
 			DestBridgeAddress: common.HexToAddress("0xC4279588B8dA563D264e286E2ee7CE8c244444d6"),
 		},
-		maxMessageRetries:   5,
-		destQuotaManager:    &mock.QuotaManager{},
-		processingMsgHashes: make(map[common.Hash]bool, 0),
+		maxMessageRetries: 5,
+		destQuotaManager:  &mock.QuotaManager{},
+		inFlight:          make(map[messageKey]chan struct{}),
 	}
 }
 
@@ -680,6 +680,7 @@ func TestEventLoopHandlesDeliveriesDuringInFlightMessage(t *testing.T) {
 					require.NoError(t, err)
 
 					p.msgCh <- queue.Message{Body: body, Redelivered: redelivered}
+
 					synctest.Wait()
 				}
 
