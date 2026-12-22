@@ -18,6 +18,9 @@ pub enum ProofError {
     /// Backend was temporarily unable to produce the proof.
     #[error("proof backend temporarily unavailable: {0}")]
     Temporary(String),
+    /// The request exceeds a proving limit. A shorter range may fit.
+    #[error("proof request exceeds backend capacity")]
+    ResourceLimit,
     /// Backend permanently rejected the immutable request.
     #[error("proof backend rejected request: {0}")]
     Rejected(String),
