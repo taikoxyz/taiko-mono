@@ -61,8 +61,7 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	require.Equal(t, chain.l1[6].Hash(), syncer.state.GetL1Current().Hash())
 }
 
-// The driver restarts, and its L1 node does not have the L1 block of the head L1Origin. The head of the L1
-// node is block 4, so it has proposals 1 and 2.
+// The driver restarts, and its L1 node does not have the L1 block of the head L1Origin.
 func TestProcessL1BlocksAfterRestart(t *testing.T) {
 	l1Origin := func(id, height int64, l1Hash common.Hash) *rawdb.L1Origin {
 		return &rawdb.L1Origin{
@@ -71,34 +70,50 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name        string
+		l1Head      int64
 		origins     map[string]*rawdb.L1Origin
 		lostL2Block int64
 		want        []string
 	}{
 		{
-			name: "L1 node is behind",
+			name:   "L1 node is behind",
+			l1Head: 4,
 			origins: map[string]*rawdb.L1Origin{
 				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
 				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
 				"0x3": l1Origin(3, 5, l1Header(5).Hash()),
 			},
+			want: []string{"0x2"},
 		},
 		{
-			name: "L1 node is behind on another fork",
+			name:   "L1 node is behind on another fork",
+			l1Head: 4,
 			origins: map[string]*rawdb.L1Origin{
 				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
-				"0x2": l1Origin(2, 3, common.Hash{1}),
-				"0x3": l1Origin(3, 5, common.Hash{1}),
+				"0x2": l1Origin(2, 5, common.Hash{1}),
 			},
 			want: []string{"0x1", "0x2"},
 		},
 		{
 			name:    "L1 node is behind on another fork with more proposals",
+			l1Head:  4,
 			origins: map[string]*rawdb.L1Origin{"0x1": l1Origin(1, 5, common.Hash{1})},
 			want:    []string{"0x1", "0x2"},
 		},
 		{
-			name: "L1 node is behind, L2 lost the block of proposal 2 in a crash",
+			// L2 derived proposal 3 from an old fork, and then proposal 1 took over its last block.
+			name:   "L1 node is behind on another fork, block of proposal 3 belongs to proposal 1",
+			l1Head: 6,
+			origins: map[string]*rawdb.L1Origin{
+				"0x1": l1Origin(3, 1, l1Header(1).Hash()),
+				"0x2": l1Origin(4, 7, common.Hash{1}),
+				"0x3": l1Origin(3, 1, l1Header(1).Hash()),
+			},
+			want: []string{"0x1", "0x2", "0x3"},
+		},
+		{
+			name:   "L1 node is behind, L2 lost the block of proposal 2 in a crash",
+			l1Head: 4,
 			origins: map[string]*rawdb.L1Origin{
 				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
 				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
@@ -109,6 +124,7 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 		},
 		{
 			name:    "preconfirmation block without an L1 height",
+			l1Head:  4,
 			origins: map[string]*rawdb.L1Origin{"0x1": {BlockID: common.Big1, L2BlockHash: common.Hash{1}}},
 			want:    []string{"0x1", "0x2"},
 		},
@@ -117,11 +133,11 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			chain := &reorgedChain{origins: tt.origins, lostL2Block: tt.lostL2Block}
-			syncer := newReorgedChainSyncer(ctx, t, chain, 4)
+			syncer := newReorgedChainSyncer(ctx, t, chain, tt.l1Head)
 
 			require.NoError(t, syncer.ProcessL1Blocks(ctx))
 			require.Equal(t, tt.want, chain.inserted)
-			require.Equal(t, chain.l1[4].Hash(), syncer.state.GetL1Current().Hash())
+			require.Equal(t, chain.l1[tt.l1Head].Hash(), syncer.state.GetL1Current().Hash())
 		})
 	}
 }
@@ -189,15 +205,16 @@ func (c *reorgedChain) Call(args map[string]any, at gethrpc.BlockNumberOrHash) (
 		if number, ok := at.Number(); ok && number >= 0 {
 			l1Block = number.Int64()
 		}
-		nextProposalID := int64(1)
+		nextProposalID, lastProposalBlock := int64(1), int64(1)
 		for _, height := range proposalL1Blocks {
 			if height <= l1Block {
 				nextProposalID++
+				lastProposalBlock = max(lastProposalBlock, height)
 			}
 		}
 		return encoding.ShastaInboxABI.Methods["getCoreState"].Outputs.Pack(shastaBindings.IInboxCoreState{
 			NextProposalId:          big.NewInt(nextProposalID),
-			LastProposalBlockId:     big.NewInt(5),
+			LastProposalBlockId:     big.NewInt(lastProposalBlock),
 			LastFinalizedProposalId: common.Big2,
 			LastFinalizedTimestamp:  common.Big1,
 			LastCheckpointTimestamp: common.Big1,
