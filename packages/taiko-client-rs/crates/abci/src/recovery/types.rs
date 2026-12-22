@@ -47,8 +47,6 @@ pub struct RecoveryStart {
     pub l1_timestamp: u64,
     /// Retained landing EL hash at c.
     pub el_hash: B256,
-    /// State root authenticated by the retained EL header hash.
-    pub state_root: B256,
     /// Retained old-generation Comet boundary hash, zero only at c = 0.
     pub comet_hash: B256,
     /// The generation record's `fallbackKeysHash`, whose list signs c + 1 and c + 2. Never zero.

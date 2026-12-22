@@ -412,7 +412,6 @@ pub(crate) enum EngineCall {
     Forkchoice { head: B256, safe: B256, finalized: B256 },
     HeaderByNumber(u64),
     LatestHeader,
-    FinalizedHeader,
     HistoricalState(B256),
     StorageAt { address: Address, slots: Vec<B256>, hash: B256 },
     ProxyImplementation { proxy: Address, hash: B256, state_root: B256 },
@@ -425,8 +424,6 @@ pub(crate) struct MockEngineState {
     pub(crate) header_read_delay: Option<Duration>,
     /// Additional delay of each FCU, independent of payload import and header reads.
     pub(crate) forkchoice_delay: Option<Duration>,
-    /// Explicitly configured finalized boundary, absent when unknown.
-    pub(crate) finalized: Option<Header>,
     /// Hashes for which the mock retains historical state, independent of headers.
     pub(crate) historical_state: std::collections::BTreeSet<B256>,
     /// When set, every historical state probe fails with this error.
@@ -686,14 +683,6 @@ impl Engine for MockEngine {
             state.canonicalize(&header);
         }
         Ok(verdict)
-    }
-
-    /// Reads the explicitly configured finalized boundary.
-    async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        self.pause().await;
-        let mut state = self.state();
-        state.calls.push(EngineCall::FinalizedHeader);
-        Ok(state.finalized.clone())
     }
 
     /// Pops `storage_script`; else only a block in `storage` or canonical answers, like a real

@@ -404,12 +404,6 @@ impl Engine for RpcEngine {
         }
     }
 
-    async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        tokio::time::timeout(Duration::from_secs(10), self.header(BlockNumberOrTag::Finalized))
-            .await
-            .map_err(|_| EngineError::Transport("finalized EL header read deadline".into()))?
-    }
-
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
         self.header(number.into()).await
     }
@@ -1371,15 +1365,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn imported_finalized_header_does_not_require_its_pruned_body() {
-        let block = golden_block();
-        let m = mocked();
-        m.l2.push_success(&Value::Null);
-        m.l2.push_success(&alloy_primitives::Bytes::from(alloy_rlp::encode(&block.header)));
-        assert_eq!(m.engine.finalized_header().await.unwrap(), Some(block.header));
-    }
-
-    #[tokio::test]
     async fn imported_parent_state_still_needs_a_real_state_probe_after_raw_header_lookup() {
         let block = golden_block();
         let hash = block.header.hash_slow();
@@ -1461,15 +1446,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_reads_finalized_and_historical_state_without_engine_writes() {
+    async fn recovery_reads_head_and_historical_state_without_engine_writes() {
         let block: Value = serde_json::from_str::<Value>(ANVIL).unwrap()["block"].clone();
         let hash: B256 = serde_json::from_value(block["hash"].clone()).unwrap();
         let m = mocked();
         m.l2.push_success(&block);
-        assert_eq!(m.engine.finalized_header().await.unwrap().unwrap().hash_slow(), hash);
+        assert_eq!(m.engine.latest_header().await.unwrap().unwrap().hash_slow(), hash);
         m.l2.push_success(&Value::Null);
         m.l2.push_success(&Value::Null);
-        assert_eq!(m.engine.finalized_header().await.unwrap(), None);
+        assert_eq!(m.engine.latest_header().await.unwrap(), None);
         m.l2.push_success(&block);
         m.l2.push_success(&"0x0");
         assert!(m.engine.historical_state_available(hash).await.unwrap());
@@ -1480,12 +1465,12 @@ mod tests {
         m.l2.push_failure_msg("private provider credential");
         assert!(m.engine.historical_state_available(hash).await.is_err());
         m.l2.push_success(&json!({"malformed":"credential-bearing upstream payload"}));
-        assert!(matches!(m.engine.finalized_header().await, Err(EngineError::BadReply(_))));
+        assert!(matches!(m.engine.latest_header().await, Err(EngineError::BadReply(_))));
         let mut bad = block;
         bad["gasUsed"] = json!("0x5");
         m.l2.push_success(&bad);
         assert!(matches!(
-            m.engine.finalized_header().await,
+            m.engine.latest_header().await,
             Err(EngineError::HeaderHashMismatch { .. })
         ));
     }

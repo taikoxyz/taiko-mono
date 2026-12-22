@@ -118,7 +118,7 @@ COPY packages/taiko-client-rs/script/etna_validator.py /app/script/etna_validato
 COPY packages/taiko-client-rs/script/start_etna_validator.sh /app/script/start_etna_validator.sh
 COPY packages/taiko-client-rs/script/start_etna_full_node.py /app/script/start_etna_full_node.py
 COPY packages/taiko-client-rs/script/etna_comet_guard.py /app/script/etna_comet_guard.py
-ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_EL_IMPORT_BIN=/app/etna-el-import ETNA_EL_BIN=/app/alethia-reth ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
+ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
 
 FROM runtime-tools
 COPY --from=build /app/target/release/taiko-client ./taiko-client

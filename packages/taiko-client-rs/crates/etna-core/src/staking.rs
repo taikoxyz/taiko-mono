@@ -3,10 +3,7 @@
 
 use alloy_primitives::{Address, B256, U256, b256, keccak256};
 
-/// The ERC-7201 namespace identifier of the staking contract's storage.
-pub const NAMESPACE: &str = "taiko.etna.staking";
-
-/// The ERC-7201 base slot `T` of [`NAMESPACE`].
+/// The base slot `T` of the ERC-7201 namespace `taiko.etna.staking`.
 pub const BASE: B256 = b256!("5cfa9ae4fa3ccb6db5189dbaff84335bb566ebd2f7442638272a1d81ccb19e00");
 
 /// The number of snapshot seat records, whatever the contract's seat limit.
@@ -107,7 +104,6 @@ mod tests {
     #[test]
     fn base_is_the_erc7201_slot_of_the_namespace() {
         let expected = b256_at("/staking_layout/base");
-        assert_eq!(NAMESPACE, str_at("/staking_layout/namespace"));
         assert_eq!(BASE, expected);
         assert_eq!(snapshot_height_slot(), BASE);
         assert_eq!(snapshot_height_slot(), b256_at("/staking_layout/snapshot_height_slot"));

@@ -247,27 +247,10 @@ mod tests {
         assert_eq!(wire["schema_version"], CONTROL_SCHEMA_VERSION);
         assert!(wire.as_object().unwrap().contains_key("recovery_start"));
         assert!(wire["recovery_start"].is_null());
-        assert!(exchange(&path, b"{\"schema_version\":3,\"op\":\"observe\"}\n").await.is_err());
-        task.abort();
-    }
-
-    #[tokio::test]
-    async fn control_version_1_is_refused() {
-        let dir = tempfile::Builder::new().prefix("etna-t-").tempdir_in("/tmp").unwrap();
-        let app = Fixture::genesis(1).app(dir.path());
-        let path = app.trust_control_path();
-        let listener = bind(&path).await.unwrap();
-        let task = tokio::spawn(run(listener, app.trust_handle()));
-        assert_eq!(CONTROL_SCHEMA_VERSION, 2);
-        for request in [
-            b"{\"schema_version\":1,\"op\":\"observe\"}\n".as_slice(),
-            b"{\"schema_version\":1,\"op\":\"begin_session\"}\n",
-            b"{\"schema_version\":1,\"op\":\"check_session\",\"session_id\":\"x\"}\n",
-        ] {
-            assert!(exchange(&path, request).await.is_err());
+        for version in [1, 3] {
+            let request = format!("{{\"schema_version\":{version},\"op\":\"observe\"}}\n");
+            assert!(exchange(&path, request.as_bytes()).await.is_err(), "{version}");
         }
-        let current = exchange(&path, b"{\"schema_version\":2,\"op\":\"observe\"}\n").await;
-        assert_eq!(current.unwrap().schema_version, 2);
         task.abort();
     }
 

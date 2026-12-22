@@ -654,10 +654,6 @@ impl Engine for FixtureEngine {
         Err(EngineError::BadReply("unexpected forkchoice".into()))
     }
 
-    async fn finalized_header(&self) -> Result<Option<Header>, EngineError> {
-        Err(EngineError::Setup("fixture has no finalized boundary".into()))
-    }
-
     async fn storage_at(
         &self,
         address: Address,

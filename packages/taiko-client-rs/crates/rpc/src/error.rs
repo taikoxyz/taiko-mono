@@ -63,7 +63,6 @@ impl From<SubscriptionSourceError> for RpcClientError {
     fn from(err: SubscriptionSourceError) -> Self {
         match err {
             SubscriptionSourceError::Connection(msg) => RpcClientError::Connection(msg),
-            SubscriptionSourceError::Wallet(msg) => RpcClientError::Other(anyhow!(msg)),
             other => RpcClientError::Other(anyhow!(other)),
         }
     }

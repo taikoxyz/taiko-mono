@@ -38,7 +38,6 @@ mod tests {
         let recovery = verify_recovery_witness(&witness, &fx.params).unwrap();
         assert_eq!((recovery.generation, recovery.height, recovery.l1_number), (1, 6, 100));
         assert_eq!(recovery.fallback_keys_hash, recovery_fallback_keys().hash());
-        assert_eq!(recovery.state_root, B256::repeat_byte(0x55));
         assert_eq!(recovery.comet_hash, B256::repeat_byte(0xcc));
     }
 

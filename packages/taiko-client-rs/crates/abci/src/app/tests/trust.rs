@@ -1045,7 +1045,6 @@ async fn wrong_account_and_slot_set_in_latest_checkpoint_proofs_halt() {
 
 #[tokio::test]
 async fn typed_l1_adapter_integrity_errors_latch_halt_across_recovery_and_reconnect() {
-    use crate::l1::header::L1HeaderError;
     let hash = B256::repeat_byte(9);
     let cases = [
         L1Error::ProofAddressMismatch {
@@ -1055,7 +1054,6 @@ async fn typed_l1_adapter_integrity_errors_latch_halt_across_recovery_and_reconn
         L1Error::ProofSlotMismatch { requested: vec![B256::ZERO], got: vec![hash] },
         L1Error::HeaderHashMismatch { number: 100, reported: hash, computed: B256::ZERO },
         L1Error::HeaderNumberMismatch { requested: 100, got: 99 },
-        L1Error::MalformedHeader { number: 100, error: L1HeaderError::TooFewFields { got: 0 } },
         L1Error::MalformedResponse("header lacks number".into()),
     ];
     for error in cases {

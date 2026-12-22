@@ -44,7 +44,6 @@ toml = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-alethia-reth-primitives = { workspace = true }
 alloy = { workspace = true, features = ["std", "sol-types", "contract", "providers", "rpc-types", "json-abi"] }
 alloy-consensus = { workspace = true }
 alloy-eips = { workspace = true }

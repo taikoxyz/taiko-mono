@@ -21,8 +21,8 @@ WORKDIR /app
 COPY --from=execution-runtime /app/alethia-reth ./alethia-reth
 COPY rootfs/ /
 # /app/etna-el-import is deliberately absent: no recovery-image consumer imports, and the
-# production-image job covers the importer. ETNA_EL_IMPORT_BIN therefore dangles by design.
-ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_EL_IMPORT_BIN=/app/etna-el-import ETNA_EL_BIN=/app/alethia-reth ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
+# production-image job covers the importer.
+ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
 # Turn a host/base ABI mismatch into a build error instead of a scenario failure.
 RUN ./taiko-client --help > /dev/null && cometbft version
 ENTRYPOINT ["./taiko-client"]

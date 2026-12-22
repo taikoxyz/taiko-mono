@@ -71,9 +71,6 @@ pub trait Engine: Send + Sync + 'static {
     /// The engine's hash-checked canonical head; `None` if it reports none.
     async fn latest_header(&self) -> Result<Option<Header>, EngineError>;
 
-    /// The hash-checked finalized EL header; never changes forkchoice.
-    async fn finalized_header(&self) -> Result<Option<Header>, EngineError>;
-
     /// Proves `proxy`'s EIP-1967 implementation slot at EL block `hash`. An unservable proof is
     /// a retryable [`EngineError::Transport`]. `None` (the default) keeps switch trust closed.
     async fn proxy_implementation(

@@ -28,23 +28,12 @@ pub enum L1Error {
     /// The JSON-RPC call failed; the value names the method and the cause.
     #[error("L1 RPC failed: {0}")]
     Rpc(String),
-    /// Required historical data is absent; retry without inferring invalid consensus input.
-    #[error("L1 historical data unavailable: {0}")]
-    DataUnavailable(String),
     /// The L1 node has no block for the tag or number.
     #[error("L1 block {0} not found")]
     BlockNotFound(BlockNumberOrTag),
     /// The L1 node answered with a JSON value of the wrong shape.
     #[error("malformed L1 RPC response: {0}")]
     MalformedResponse(String),
-    /// The L1 node served a raw header (`debug_getRawHeader`) that is not an L1 header.
-    #[error("L1 block {number}: malformed raw header: {error}")]
-    MalformedHeader {
-        /// The requested block number.
-        number: u64,
-        /// Why the bytes are not a header.
-        error: L1HeaderError,
-    },
     /// Canonical raw bytes match the own L1 hash but require a newer header parser.
     #[error("canonical L1 header {number} requires a node upgrade: {error}")]
     UnsupportedHeaderFormat {
@@ -107,7 +96,6 @@ impl L1Error {
         matches!(
             self,
             Self::MalformedResponse(_) |
-                Self::MalformedHeader { .. } |
                 Self::HeaderHashMismatch { .. } |
                 Self::HeaderNumberMismatch { .. } |
                 Self::ProofAddressMismatch { .. } |

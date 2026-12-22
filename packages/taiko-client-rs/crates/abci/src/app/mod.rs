@@ -939,7 +939,6 @@ mod classify_tests {
             ),
             (AbciError::ElSync(ElSyncError::Engine(reply(-32603))), MissingData),
             (L1Error::Rpc("transport".into()).into(), MissingData),
-            (L1Error::DataUnavailable("pruned".into()).into(), MissingData),
             (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
             (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
@@ -947,7 +946,6 @@ mod classify_tests {
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
-            (L1Error::MalformedHeader { number: 1, error: header() }.into(), Contradiction),
             (
                 L1Error::HeaderHashMismatch { number: 1, reported: hash, computed: other }.into(),
                 Contradiction,

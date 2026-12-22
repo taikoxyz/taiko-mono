@@ -205,7 +205,6 @@ pub(crate) fn verify_recovery(
             l1_number: observed.record.l1_number,
             l1_timestamp: observed.record.l1_timestamp,
             el_hash: observed.landing.el_hash,
-            state_root: w.el_header.state_root,
             comet_hash: observed.landing.comet_hash,
             fallback_keys_hash: observed.record.fallback_keys_hash,
             max_anchor_age: observed.record.max_anchor_age,
