@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"net/http/httptest"
 	"slices"
@@ -68,6 +69,11 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			BlockID: big.NewInt(id), L2BlockHash: common.Hash{1}, L1BlockHeight: big.NewInt(height), L1BlockHash: l1Hash,
 		}
 	}
+	derived := map[string]*rawdb.L1Origin{
+		"0x1": l1Origin(1, 1, l1Header(1).Hash()),
+		"0x2": l1Origin(2, 3, l1Header(3).Hash()),
+		"0x3": l1Origin(3, 5, l1Header(5).Hash()),
+	}
 	for _, tt := range []struct {
 		name        string
 		l1Head      int64
@@ -76,14 +82,16 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 		want        []string
 	}{
 		{
-			name:   "L1 node is behind",
-			l1Head: 4,
-			origins: map[string]*rawdb.L1Origin{
-				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
-				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
-				"0x3": l1Origin(3, 5, l1Header(5).Hash()),
-			},
-			want: []string{"0x2"},
+			name:    "L1 node is behind",
+			l1Head:  4,
+			origins: derived,
+			want:    []string{"0x2"},
+		},
+		{
+			name:    "L1 node is behind, proposal 2 is in its head block",
+			l1Head:  3,
+			origins: derived,
+			want:    []string{"0x2"},
 		},
 		{
 			name:   "L1 node is behind on another fork",
@@ -112,13 +120,9 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			want: []string{"0x1", "0x2", "0x3"},
 		},
 		{
-			name:   "L1 node is behind, L2 lost the block of proposal 2 in a crash",
-			l1Head: 4,
-			origins: map[string]*rawdb.L1Origin{
-				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
-				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
-				"0x3": l1Origin(3, 5, l1Header(5).Hash()),
-			},
+			name:        "L1 node is behind, L2 lost the block of proposal 2 in a crash",
+			l1Head:      4,
+			origins:     derived,
 			lostL2Block: 2,
 			want:        []string{"0x1", "0x2"},
 		},
@@ -132,7 +136,7 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			chain := &reorgedChain{origins: tt.origins, lostL2Block: tt.lostL2Block}
+			chain := &reorgedChain{origins: maps.Clone(tt.origins), lostL2Block: tt.lostL2Block}
 			syncer := newReorgedChainSyncer(ctx, t, chain, tt.l1Head)
 
 			require.NoError(t, syncer.ProcessL1Blocks(ctx))
