@@ -1,5 +1,4 @@
-//! Canonical V6 blob construction and decoding in Unzen's blob encoding, through
-//! `protocol::shasta::BlobCoder`.
+//! V6 payload blobs in Unzen's blob encoding, through `protocol::shasta::BlobCoder`.
 use alloy_eips::eip7594::BlobTransactionSidecarVariant;
 use alloy_primitives::B256;
 /// Sidecar and immutable ordered commitments generated for one complete V6 payload.
@@ -17,7 +16,7 @@ use crate::{
     error::{LanderError, Result},
     types::{Limits, SidecarMode},
 };
-use alloy_eips::eip4844::{BYTES_PER_BLOB, Blob};
+use alloy_eips::eip4844::BYTES_PER_BLOB;
 
 /// Capacity of one blob in Unzen's blob encoding: 127 usable bytes per four field elements, minus
 /// four header bytes.
@@ -93,51 +92,10 @@ pub fn verify(blobs: &PreparedBlobs) -> Result<()> {
         .map_err(|e| LanderError::Safety(format!("sidecar fails KZG verification: {e}")))
 }
 
-/// Decode canonical chunks of Unzen's blob encoding in transaction order, bounded before
-/// allocating payload bytes.
-pub fn decode(blobs: &[Blob], limits: &Limits) -> Result<Vec<u8>> {
-    use protocol::shasta::BlobCoder;
-    let limits = crate::codec::bounded_limits(limits)?;
-    if blobs.is_empty() || blobs.len() > limits.max_blobs {
-        return Err(LanderError::Capacity(
-            "blob collection is empty or exceeds the per-landing limit".into(),
-        ));
-    }
-    let mut payload = Vec::new();
-    for (index, blob) in blobs.iter().enumerate() {
-        // `BlobCoder` checks later field elements; V6 also rejects the first one's top bits
-        // rather than masking them.
-        if blob[0] & 0xc0 != 0 {
-            return Err(LanderError::Encoding(format!(
-                "invalid first field element at index {index}"
-            )));
-        }
-        let chunk = BlobCoder::decode_blob(blob).ok_or_else(|| {
-            LanderError::Encoding(format!("invalid Unzen blob encoding at index {index}"))
-        })?;
-        if chunk.is_empty() || (index + 1 < blobs.len() && chunk.len() != PAYLOAD_BYTES_PER_BLOB) {
-            return Err(LanderError::Encoding(format!(
-                "noncanonical blob chunk length {} at index {index}",
-                chunk.len()
-            )));
-        }
-        let total = payload
-            .len()
-            .checked_add(chunk.len())
-            .ok_or_else(|| LanderError::Capacity("decoded payload length overflow".into()))?;
-        if total > limits.max_payload_bytes {
-            return Err(LanderError::Capacity(
-                "decoded payload exceeds the per-landing limit".into(),
-            ));
-        }
-        payload.extend_from_slice(&chunk);
-    }
-    Ok(payload)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::payload::payload_in;
     use alloy_eips::eip4844::env_settings::EnvKzgSettings;
 
     fn limits(blobs: usize) -> Limits {
@@ -151,35 +109,6 @@ mod tests {
     }
 
     #[test]
-    fn v6_rejects_reserved_bits_in_the_first_field_element() {
-        let prepared = build(&[6, 1, 2, 3], &limits(1), SidecarMode::Eip4844).unwrap();
-        let mut blob = prepared.sidecar.blobs()[0];
-        blob[0] |= 0x40;
-        assert!(decode(&[blob], &limits(1)).is_err());
-    }
-
-    /// A top bit in the first field element, which a masking decoder would accept.
-    #[test]
-    fn the_23c_a_blob_with_a_top_bit_in_its_first_field_element_does_not_decode() {
-        let prepared = build(&[0xff], &limits(1), SidecarMode::Eip4844).unwrap();
-        let blob = prepared.sidecar.blobs()[0];
-        assert_eq!(&blob[..6], &[0, 0, 0, 0, 1, 0xff]);
-        assert!(blob[6..].iter().all(|byte| *byte == 0));
-        assert_eq!(decode(&[blob], &limits(1)).unwrap(), [0xff]);
-        let mut flagged = blob;
-        flagged[0] = 0x40;
-        assert!(decode(&[flagged], &limits(1)).is_err());
-    }
-
-    #[test]
-    fn protocol_blob_limit_cannot_be_raised_by_operator_configuration() {
-        let prepared =
-            build(&vec![0; PAYLOAD_BYTES_PER_BLOB], &limits(1), SidecarMode::Eip4844).unwrap();
-        let blobs = vec![prepared.sidecar.blobs()[0]; 7];
-        assert!(decode(&blobs, &limits(7)).is_err());
-    }
-
-    #[test]
     fn exact_blob_capacity_and_crossing_round_trip_without_truncation() {
         assert_eq!(PAYLOAD_BYTES_PER_BLOB, 130_044);
         for bytes in
@@ -189,7 +118,7 @@ mod tests {
             let prepared = build(&payload, &limits(2), SidecarMode::Eip4844).unwrap();
             assert_eq!(prepared.payload_bytes, bytes);
             assert_eq!(prepared.sidecar.blobs().len(), required_blobs(bytes));
-            assert_eq!(decode(prepared.sidecar.blobs(), &limits(2)).unwrap(), payload);
+            assert_eq!(payload_in(prepared.sidecar.blobs()), payload);
             prepared
                 .sidecar
                 .validate(&prepared.versioned_hashes, EnvKzgSettings::Default.get())
@@ -221,88 +150,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_overlimit_noncanonical_and_truncated_collections() {
+    fn rejects_empty_and_overlimit_payloads() {
+        let over = |blobs: usize| vec![0; blobs * PAYLOAD_BYTES_PER_BLOB + 1];
         assert!(build(&[], &limits(2), SidecarMode::Eip4844).is_err());
-        assert!(decode(&[], &limits(2)).is_err());
+        assert!(build(&over(1), &limits(1), SidecarMode::Eip4844).is_err());
+        // The protocol's ceiling holds whatever the operator allows.
         assert!(
-            build(&vec![0; PAYLOAD_BYTES_PER_BLOB + 1], &limits(1), SidecarMode::Eip4844).is_err()
+            build(&over(MAX_LANDING_BLOBS), &limits(MAX_LANDING_BLOBS + 1), SidecarMode::Eip4844)
+                .is_err()
         );
-        let sidecar =
-            build(&vec![0x2a; PAYLOAD_BYTES_PER_BLOB + 1], &limits(2), SidecarMode::Eip4844)
-                .unwrap();
-        assert!(decode(sidecar.sidecar.blobs(), &limits(1)).is_err());
-        let mut cap = limits(2);
-        cap.max_payload_bytes = PAYLOAD_BYTES_PER_BLOB;
-        assert!(decode(sidecar.sidecar.blobs(), &cap).is_err());
-        let mut blobs = sidecar.sidecar.blobs().to_vec();
-        blobs[0][1] = 1;
-        assert!(decode(&blobs, &limits(2)).is_err());
-        let short = build(&[1], &limits(2), SidecarMode::Eip4844).unwrap();
-        let mut wrong = short.sidecar.blobs().to_vec();
-        wrong.push(wrong[0]);
-        assert!(decode(&wrong, &limits(2)).is_err());
-        // A truncated collection decodes; the V6 zlib stream rejects it.
-        let prefix = decode(&sidecar.sidecar.blobs()[..1], &limits(2)).unwrap();
-        assert_eq!(prefix.len(), PAYLOAD_BYTES_PER_BLOB);
-    }
-
-    /// `count` linked certified blocks from height 1, each with one incompressible `len`-byte
-    /// transaction.
-    fn noisy_blocks(count: u64, len: usize) -> Vec<crate::types::CertifiedBlock> {
-        let (_, committee, keys) = crate::test_utils::consensus::committee(&[1, 1, 1, 1]);
-        let mut blocks: Vec<crate::types::CertifiedBlock> = Vec::new();
-        let mut parent_hash = B256::repeat_byte(1);
-        for number in 1..=count {
-            let mut envelope = noisy_envelope(len);
-            envelope.block.header.number = number;
-            envelope.block.header.parent_hash = parent_hash;
-            parent_hash = envelope.block.header.hash_slow();
-            let block = crate::test_utils::consensus::pair_with_envelope(
-                envelope,
-                &committee,
-                &keys,
-                blocks.last(),
-            );
-            blocks.push(block);
-        }
-        blocks
-    }
-
-    fn noisy_envelope(len: usize) -> abci::EtnaEnvelope {
-        let noise = (0u64..)
-            .flat_map(|i| alloy_primitives::keccak256(i.to_be_bytes()).0)
-            .take(len)
-            .collect::<Vec<_>>();
-        abci::EtnaEnvelope {
-            block: abci::ExecutionBlock {
-                header: alloy_consensus::Header::default(),
-                transactions: vec![noise.into()],
-            },
-            anchor: None,
-        }
-    }
-
-    /// Limits admitting one block as large as a landing allows.
-    fn landing_limits() -> Limits {
-        Limits {
-            max_blocks: 1,
-            max_blobs: MAX_LANDING_BLOBS,
-            max_payload_bytes: MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
-            max_message_bytes: 2 << 20,
-            max_decompressed_bytes: 2 << 20,
-        }
-    }
-
-    #[test]
-    fn a_truncated_v6_payload_fails_its_zlib_stream() {
-        let limits = Limits { max_blocks: 2, ..landing_limits() };
-        let blocks = noisy_blocks(2, 100_000);
-        let payload = crate::codec::encode(&blocks, &limits).unwrap();
-        let sidecar = build(&payload, &limits, SidecarMode::Eip4844).unwrap();
-        assert_eq!(sidecar.versioned_hashes.len(), 2);
-        assert_eq!(crate::codec::decode(&payload, &limits).unwrap().len(), 2);
-        let prefix = decode(&sidecar.sidecar.blobs()[..1], &limits).unwrap();
-        assert_eq!(prefix.len(), PAYLOAD_BYTES_PER_BLOB);
-        assert!(matches!(crate::codec::decode(&prefix, &limits), Err(LanderError::Encoding(_))));
     }
 }

@@ -1,5 +1,5 @@
-//! V6 execution-only DA codec, `0x06 || zlib(rlp([ExecutionBlock, ...]))`, bounded before
-//! parsing or allocating. Envelopes, Comet headers and certificates stay private inputs.
+//! The V6 execution-only DA payload, `0x06 || zlib(rlp([ExecutionBlock, ...]))`. Envelopes, Comet
+//! headers and certificates stay private inputs.
 
 use crate::{
     error::{LanderError, Result},
@@ -13,9 +13,10 @@ pub const VERSION: u8 = 6;
 /// Protocol ceiling on the complete inflated V6 RLP list, independent of operator CLI limits.
 pub const MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 
-use crate::compression::{InflateError, zlib_compress, zlib_inflate_exact};
-use alloy_rlp::{Decodable, Header};
+use alloy_rlp::Header;
+use flate2::{Compression, write::ZlibEncoder};
 use prost::Message;
+use std::io::Write;
 use tendermint_proto::v0_38::types::Commit as RawCommit;
 
 /// Apply fixed public DA ceilings; lower operator budgets refuse work but never change validity.
@@ -32,23 +33,6 @@ pub(crate) fn bounded_limits(limits: &Limits) -> Result<Limits> {
     })
 }
 
-/// One public execution-only DA projection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublishedBlock {
-    /// Full EL header and ordered EIP-2718 transactions, without any consensus witnesses.
-    pub block: abci::ExecutionBlock,
-}
-
-impl TryFrom<&CertifiedBlock> for PublishedBlock {
-    type Error = LanderError;
-
-    /// Authenticates the private original envelope before publishing its execution projection.
-    fn try_from(pair: &CertifiedBlock) -> Result<Self> {
-        let envelope = validate_pair(pair)?;
-        Ok(Self { block: envelope.block })
-    }
-}
-
 /// Encode complete, consecutive certified blocks as their execution-only projections.
 #[cfg(test)]
 pub(crate) fn encode(blocks: &[CertifiedBlock], limits: &Limits) -> Result<Vec<u8>> {
@@ -63,21 +47,15 @@ pub(crate) fn encode(blocks: &[CertifiedBlock], limits: &Limits) -> Result<Vec<u
     compress(&list.to_list(), &limits)
 }
 
-/// `0x06 || zlib(list)`, bounded by `max_payload_bytes`.
+/// `0x06 || zlib(list)` at zlib's default level, bounded by `max_payload_bytes`.
 pub(crate) fn compress(list: &[u8], limits: &Limits) -> Result<Vec<u8>> {
-    compressed_payload(zlib_compress(list), limits)
-}
-
-/// Prefix a complete zlib stream after verifying its byte capacity.
-fn compressed_payload(compressed: Vec<u8>, limits: &Limits) -> Result<Vec<u8>> {
-    // The version byte precedes the compressed list.
-    if compressed.len() + 1 > limits.max_payload_bytes {
+    let mut encoder = ZlibEncoder::new(vec![VERSION], Compression::default());
+    encoder.write_all(list).expect("compressing into a Vec cannot fail");
+    let payload = encoder.finish().expect("compressing into a Vec cannot fail");
+    if payload.len() > limits.max_payload_bytes {
         return Err(LanderError::Capacity("batch exceeds payload limit".into()));
     }
-    let mut out = Vec::with_capacity(compressed.len() + 1);
-    out.push(VERSION);
-    out.extend_from_slice(&compressed);
-    Ok(out)
+    Ok(payload)
 }
 
 /// An upper bound on [`compress`]'s output for a `list_len`-byte list: the version byte plus
@@ -140,17 +118,25 @@ impl PayloadList {
                 "private block/commit witness budget exceeded".into(),
             ));
         }
-        let published = PublishedBlock::try_from(pair)?;
-        validate_published(
-            &published,
-            self.headers.last().map(|(header, hash)| (header.height.value(), *hash)),
-        )?;
-        if let Some((previous, _)) = self.headers.last() &&
-            pair.block.header.last_block_id.map(|id| id.hash) != Some(previous.hash())
-        {
-            return Err(LanderError::Encoding("private Comet last block id does not link".into()));
+        let block = validate_pair(pair)?.block;
+        if block.header.number == 0 {
+            return Err(LanderError::Encoding("published execution height is zero".into()));
         }
-        let execution = alloy_rlp::encode(&published.block);
+        if let Some((previous, hash)) = self.headers.last() {
+            if previous.height.value().checked_add(1) != Some(block.header.number) ||
+                block.header.parent_hash != *hash
+            {
+                return Err(LanderError::Encoding(
+                    "execution blocks do not link consecutively".into(),
+                ));
+            }
+            if pair.block.header.last_block_id.map(|id| id.hash) != Some(previous.hash()) {
+                return Err(LanderError::Encoding(
+                    "private Comet last block id does not link".into(),
+                ));
+            }
+        }
+        let execution = alloy_rlp::encode(&block);
         let length = execution.len();
         let items = self
             .items
@@ -168,7 +154,7 @@ impl PayloadList {
         self.items.extend_from_slice(&execution);
         self.ends.push(self.items.len());
         self.private_ends.push(private_bytes);
-        self.headers.push((pair.block.header.clone(), published.block.header.hash_slow()));
+        self.headers.push((pair.block.header.clone(), block.header.hash_slow()));
         Ok(())
     }
 
@@ -209,136 +195,6 @@ pub(crate) fn check_message_limits(pair: &CertifiedBlock, limits: &Limits) -> Re
     Ok(())
 }
 
-/// Parse canonical framing and execution links only, not Etna validity (see `decode_landed`).
-pub(crate) fn decode(payload: &[u8], limits: &Limits) -> Result<Vec<PublishedBlock>> {
-    let limits = bounded_limits(limits)?;
-    if payload.len() > limits.max_payload_bytes {
-        return Err(LanderError::Capacity("batch exceeds payload limit".into()));
-    }
-    let (&version, compressed) =
-        payload.split_first().ok_or_else(|| LanderError::Encoding("empty batch payload".into()))?;
-    if version != VERSION {
-        return Err(LanderError::Encoding(format!("unsupported batch version {version}")));
-    }
-    let inflated =
-        zlib_inflate_exact(compressed, limits.max_decompressed_bytes).map_err(|e| match e {
-            InflateError::TooLarge { .. } => {
-                LanderError::Capacity("batch exceeds decompressed limit".into())
-            }
-            InflateError::Malformed | InflateError::TrailingBytes => {
-                LanderError::Encoding(format!("invalid batch compression: {e}"))
-            }
-        })?;
-    let mut outer = inflated.as_slice();
-    let mut list = Header::decode_bytes(&mut outer, true).map_err(rlp_error)?;
-    if !outer.is_empty() {
-        return Err(LanderError::Encoding("trailing bytes after batch list".into()));
-    }
-    let mut blocks: Vec<PublishedBlock> = Vec::new();
-    while !list.is_empty() {
-        if blocks.len() == limits.max_blocks {
-            return Err(LanderError::Capacity("batch exceeds block limit".into()));
-        }
-        let before = list;
-        let execution_block = abci::ExecutionBlock::decode(&mut list).map_err(rlp_error)?;
-        let consumed = before.len() - list.len();
-        if consumed > limits.max_message_bytes {
-            return Err(LanderError::Capacity("execution exceeds message limit".into()));
-        }
-        if alloy_rlp::encode(&execution_block) != before[..consumed] {
-            return Err(LanderError::Encoding("noncanonical execution block RLP".into()));
-        }
-        let block = PublishedBlock { block: execution_block };
-        validate_published(
-            &block,
-            blocks
-                .last()
-                .map(|previous| (previous.block.header.number, previous.block.header.hash_slow())),
-        )?;
-        blocks.push(block);
-    }
-    if blocks.is_empty() {
-        return Err(LanderError::Encoding("empty batch list".into()));
-    }
-    Ok(blocks)
-}
-
-/// A landed L1 checkpoint interval, authenticated by the caller on finalized L1.
-#[derive(Clone, Copy, Debug)]
-pub struct LandedRange {
-    /// Height immediately before this landing; not an operator-selected start.
-    pub parent_height: u64,
-    /// Authenticated EL hash at parent_height.
-    pub parent_hash: alloy_primitives::B256,
-    /// Terminal height accepted by this landing.
-    pub last_height: u64,
-    /// Authenticated terminal EL block hash.
-    pub last_block_hash: alloy_primitives::B256,
-    /// Authenticated terminal EL state root.
-    pub last_state_root: alloy_primitives::B256,
-}
-
-/// Decode execution DA for exactly one landing interval; the caller authenticates the blobs.
-pub fn decode_landed(payload: &[u8], range: &LandedRange) -> Result<Vec<PublishedBlock>> {
-    let count = range
-        .last_height
-        .checked_sub(range.parent_height)
-        .filter(|count| *count > 0)
-        .ok_or_else(|| LanderError::Encoding("invalid landed checkpoint interval".into()))?;
-    let max_blocks = usize::try_from(count)
-        .map_err(|_| LanderError::Capacity("landed checkpoint interval exceeds usize".into()))?;
-    // L1 already enforced maxBatchBlocks; use protocol ceilings, not operator limits.
-    let limits = Limits {
-        max_blocks,
-        max_blobs: crate::blob::MAX_LANDING_BLOBS,
-        max_payload_bytes: crate::blob::MAX_LANDING_BLOBS * crate::blob::PAYLOAD_BYTES_PER_BLOB,
-        max_message_bytes: crate::config::COMET_BLOCK_MAX_BYTES,
-        max_decompressed_bytes: MAX_DECOMPRESSED_BYTES,
-    };
-    let blocks = decode(payload, &limits)?;
-    for block in &blocks {
-        validate_execution(&block.block)?;
-    }
-    let (first, last) = blocks
-        .first()
-        .zip(blocks.last())
-        .ok_or_else(|| LanderError::Encoding("empty landed checkpoint interval".into()))?;
-    if blocks.len() != max_blocks ||
-        first.block.header.number != range.parent_height + 1 ||
-        first.block.header.parent_hash != range.parent_hash ||
-        last.block.header.number != range.last_height ||
-        last.block.header.hash_slow() != range.last_block_hash ||
-        last.block.header.state_root != range.last_state_root
-    {
-        return Err(LanderError::Encoding(
-            "DA does not match exact landed checkpoint interval".into(),
-        ));
-    }
-    Ok(blocks)
-}
-
-/// Enforce the context-free Etna rules: block size and fixed header fields. Contextual checks are
-/// the builder's.
-pub(crate) fn validate_execution(block: &abci::ExecutionBlock) -> Result<()> {
-    abci::app::check_execution_size(block).map_err(|e| LanderError::Capacity(e.to_string()))?;
-    let header = &block.header;
-    let shape = if header.base_fee_per_gas.is_none() || header.parent_beacon_block_root.is_none() {
-        Err("a base fee and a parent beacon block root are required".to_owned())
-    } else {
-        abci::rules::check_fixed_fields(header).map_err(|e| e.to_string())
-    };
-    shape.map_err(|reason| {
-        LanderError::Encoding(format!(
-            "execution header is not canonical Etna Unzen shape: {reason}"
-        ))
-    })
-}
-
-/// Translate canonical RLP errors into the shared codec error category.
-fn rlp_error(error: alloy_rlp::Error) -> LanderError {
-    LanderError::Encoding(format!("malformed batch RLP: {error}"))
-}
-
 /// Authenticate the private envelope and block identity; signatures are verified elsewhere.
 pub(crate) fn validate_pair(pair: &CertifiedBlock) -> Result<abci::EtnaEnvelope> {
     pair.block_proto()?;
@@ -362,106 +218,17 @@ pub(crate) fn validate_pair(pair: &CertifiedBlock) -> Result<abci::EtnaEnvelope>
         .map_err(|e| LanderError::Encoding(format!("invalid envelope at height {height}: {e}")))
 }
 
-/// Check public framing and Comet/EL chain links; the landing proof authenticates the rest.
-fn validate_published(
-    block: &PublishedBlock,
-    previous: Option<(u64, alloy_primitives::B256)>,
-) -> Result<()> {
-    let header = &block.block.header;
-    if header.number == 0 {
-        return Err(LanderError::Encoding("published execution height is zero".into()));
-    }
-    if let Some((height, hash)) = previous &&
-        (height.checked_add(1) != Some(header.number) || header.parent_hash != hash)
-    {
-        return Err(LanderError::Encoding("execution blocks do not link consecutively".into()));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{native::CommitSig, test_utils::consensus};
+    use crate::{
+        native::CommitSig,
+        test_utils::{consensus, payload::published},
+    };
     use alloy_primitives::B256;
-    use alloy_rlp::{Encodable, Header};
-    use prost::Message;
     use tendermint_proto::v0_38::types::{
         BlockId as RawBlockId, Header as RawHeader, PartSetHeader as RawPartSetHeader,
     };
-
-    /// An executionBlock of exactly 124,000 bytes (RLP headers counted) lands;
-    /// 124,001 does not.
-    #[test]
-    fn v1_landed_import_rejects_oversize_and_non_unzen_execution() {
-        let original = abci::EtnaEnvelope::decode(&chain(1)[0].block.data[0]).unwrap().block;
-        for mutation in 0..5 {
-            let mut block = original.clone();
-            match mutation {
-                0 => {
-                    block.transactions = vec![vec![0; 100_000].into()];
-                    block.transactions[0] = vec![0; 124_001 - (block.length() - 100_000)].into();
-                    assert_eq!(block.length(), 124_001);
-                    let mut boundary = block.clone();
-                    boundary.transactions[0] = boundary.transactions[0]
-                        [..boundary.transactions[0].len() - 1]
-                        .to_vec()
-                        .into();
-                    assert_eq!(boundary.length(), 124_000);
-                    let payload = wire(&[(vec![], alloy_rlp::encode(&boundary))]);
-                    let range = LandedRange {
-                        parent_height: 0,
-                        parent_hash: boundary.header.parent_hash,
-                        last_height: 1,
-                        last_block_hash: boundary.header.hash_slow(),
-                        last_state_root: boundary.header.state_root,
-                    };
-                    decode_landed(&payload, &range).unwrap();
-                }
-                // Header RLP is positional, so a fork's field drops with all later ones.
-                1 => {
-                    block.header.requests_hash = None;
-                    block.header.block_access_list_hash = None;
-                    block.header.slot_number = None;
-                }
-                2 => {
-                    block.header.block_access_list_hash = None;
-                    block.header.slot_number = None;
-                }
-                3 => block.header.blob_gas_used = Some(1),
-                4 => block.header.slot_number = Some(block.header.number + 1),
-                _ => unreachable!(),
-            }
-            let bytes = alloy_rlp::encode(&block);
-            let payload = wire(&[(vec![], bytes)]);
-            let range = LandedRange {
-                parent_height: 0,
-                parent_hash: block.header.parent_hash,
-                last_height: 1,
-                last_block_hash: block.header.hash_slow(),
-                last_state_root: block.header.state_root,
-            };
-            assert!(decode(&payload, &limits()).is_ok(), "structural parsing is context-free");
-            assert!(
-                decode_landed(&payload, &range).is_err(),
-                "invalid execution mutation {mutation}"
-            );
-        }
-    }
-
-    #[test]
-    fn v1_public_da_is_only_execution_rlp() {
-        let blocks = chain(2);
-        let executions = blocks
-            .iter()
-            .map(|pair| abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap().block)
-            .collect::<Vec<_>>();
-        let payload = encode(&blocks, &limits()).unwrap();
-        assert_eq!(
-            zlib_inflate_exact(&payload[1..], 1_000_000).unwrap(),
-            alloy_rlp::encode(&executions)
-        );
-    }
 
     fn limits() -> Limits {
         Limits {
@@ -521,130 +288,35 @@ mod tests {
         blocks
     }
 
-    fn header_bytes(header: &tendermint::block::Header) -> Vec<u8> {
-        RawHeader::from(header.clone()).encode_to_vec()
+    /// Each block's execution RLP.
+    fn items(blocks: &[CertifiedBlock]) -> Vec<Vec<u8>> {
+        consensus::executions(blocks).iter().map(alloy_rlp::encode).collect()
     }
 
-    fn items(blocks: &[CertifiedBlock]) -> Vec<(Vec<u8>, Vec<u8>)> {
-        blocks
-            .iter()
-            .map(|pair| {
-                (
-                    header_bytes(&pair.block.header),
-                    alloy_rlp::encode(
-                        &abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap().block,
-                    ),
-                )
-            })
-            .collect()
-    }
-
-    fn published(blocks: &[CertifiedBlock]) -> Vec<PublishedBlock> {
-        blocks.iter().map(|pair| PublishedBlock::try_from(pair).unwrap()).collect()
-    }
-
-    /// V1 public DA is a list of nested execution blocks, with no BFT header.
-    fn list(items: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
-        let body =
-            items.iter().flat_map(|(_, execution)| execution.iter().copied()).collect::<Vec<_>>();
+    /// The outer RLP list over `items`, assembled independently of [`PayloadList`].
+    fn list(items: &[Vec<u8>]) -> Vec<u8> {
+        let body = items.concat();
         let mut bytes = Vec::new();
         Header { list: true, payload_length: body.len() }.encode(&mut bytes);
         bytes.extend(body);
         bytes
     }
 
-    /// `version || zlib(list)`.
-    fn frame(version: u8, list: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![version];
-        bytes.extend_from_slice(&zlib_compress(list));
-        bytes
-    }
-
-    /// `0x06 || zlib(rlp([[header, execution], ...]))`, assembled independently of `encode`.
-    fn wire(items: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
-        frame(VERSION, &list(items))
-    }
-
-    fn encoding_error(result: Result<Vec<PublishedBlock>>) -> String {
-        match result {
-            Err(LanderError::Encoding(reason)) => reason,
-            other => panic!("expected an encoding error, got {other:?}"),
-        }
-    }
-
     #[test]
     fn canonical_wire_is_nested_execution_rlp_without_consensus() {
-        let blocks = chain(1);
-        let expected = wire(&items(&blocks));
-        assert_eq!(expected[0], 6);
-        assert_eq!(encode(&blocks, &limits()).unwrap(), expected);
-        assert_eq!(decode(&expected, &limits()).unwrap(), published(&blocks));
-    }
-
-    #[test]
-    fn payload_publishes_execution_block_without_consensus_witnesses() {
-        let blocks = chain(1);
-        let envelope = abci::EtnaEnvelope::decode(&blocks[0].block.data[0]).unwrap();
-        let expected =
-            wire(&[(header_bytes(&blocks[0].block.header), alloy_rlp::encode(&envelope.block))]);
-        assert_eq!(encode(&blocks, &limits()).unwrap(), expected);
-    }
-
-    fn landed_range(blocks: &[CertifiedBlock]) -> LandedRange {
-        let first = abci::EtnaEnvelope::decode(&blocks[0].block.data[0]).unwrap().block;
-        let last = abci::EtnaEnvelope::decode(&blocks.last().unwrap().block.data[0]).unwrap().block;
-        LandedRange {
-            parent_height: first.header.number - 1,
-            parent_hash: first.header.parent_hash,
-            last_height: last.header.number,
-            last_block_hash: last.header.hash_slow(),
-            last_state_root: last.header.state_root,
-        }
-    }
-
-    #[test]
-    fn landed_decode_rejects_extra_prefix_and_suffix_pairs_before_import() {
         let blocks = chain(3);
+        let mut encoder = ZlibEncoder::new(vec![6], Compression::default());
+        encoder.write_all(&list(&items(&blocks))).unwrap();
         let payload = encode(&blocks, &limits()).unwrap();
-        assert!(decode(&payload, &limits()).is_ok(), "structural decoding alone lacks L1 context");
-        assert!(decode_landed(&payload, &landed_range(&blocks)).is_ok());
-        for required in [&blocks[1..], &blocks[..2]] {
-            assert!(
-                decode_landed(&payload, &landed_range(required)).is_err(),
-                "all pairs must belong to this landing"
-            );
-        }
-        for partial in [&blocks[1..], &blocks[..2]] {
-            let partial = encode(partial, &limits()).unwrap();
-            assert!(decode_landed(&partial, &landed_range(&blocks)).is_err());
-        }
+        assert_eq!(payload, encoder.finish().unwrap());
+        assert_eq!(published(&payload), consensus::executions(&blocks));
     }
 
     #[test]
-    fn landed_decode_binds_first_parent_and_terminal_checkpoint_fields() {
-        let blocks = chain(2);
-        let payload = encode(&blocks, &limits()).unwrap();
-        let expected = landed_range(&blocks);
-        for changed in [
-            LandedRange { parent_hash: B256::repeat_byte(0xee), ..expected },
-            LandedRange { last_block_hash: B256::repeat_byte(0xee), ..expected },
-            LandedRange { last_state_root: B256::repeat_byte(0xee), ..expected },
-            LandedRange { last_height: expected.parent_height, ..expected },
-            LandedRange { parent_height: u64::MAX, ..expected },
-        ] {
-            assert!(decode_landed(&payload, &changed).is_err());
-        }
-    }
-
-    #[test]
-    fn protocol_inflate_limit_cannot_be_raised_by_operator_configuration() {
-        let oversized = vec![0xc0; 64 * 1024 * 1024 + 1];
-        let payload = frame(VERSION, &oversized);
-        let local = Limits { max_decompressed_bytes: oversized.len(), ..limits() };
-        assert!(
-            matches!(decode(&payload, &local), Err(LanderError::Capacity(_))),
-            "protocol inflation ceiling must apply before RLP parsing"
-        );
+    fn compression_uses_the_pinned_bundled_zlib_version() {
+        // zlibVersion returns a process-lifetime NUL-terminated version string.
+        let version = unsafe { std::ffi::CStr::from_ptr(libz_sys::zlibVersion()) };
+        assert_eq!(version.to_str().unwrap(), "1.3.2");
     }
 
     #[test]
@@ -672,20 +344,6 @@ mod tests {
     }
 
     #[test]
-    fn decoded_headers_hash_to_signed_ids_and_preserve_execution() {
-        let blocks = chain(3);
-        let decoded = decode(&encode(&blocks, &limits()).unwrap(), &limits()).unwrap();
-        assert_eq!(decoded, published(&blocks));
-        for (block, pair) in decoded.iter().zip(&blocks) {
-            assert_eq!(
-                block.block.header,
-                abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap().block.header
-            );
-            assert_eq!(block.block, abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap().block);
-        }
-    }
-
-    #[test]
     fn height_one_native_private_last_block_id_preserves_go_shape() {
         let blocks = chain(1);
         let mut go = RawHeader::from(blocks[0].block.header.clone());
@@ -696,41 +354,10 @@ mod tests {
         });
         let normalized: tendermint::block::Header = go.clone().try_into().unwrap();
         assert_eq!(normalized, blocks[0].block.header);
-        let envelope =
-            alloy_rlp::encode(&abci::EtnaEnvelope::decode(&blocks[0].block.data[0]).unwrap().block);
         assert_eq!(
             blocks[0].block_proto().unwrap().header.unwrap().last_block_id,
             go.last_block_id
         );
-        assert_eq!(
-            wire(&[(go.encode_to_vec(), envelope.clone())]),
-            wire(&[(header_bytes(&normalized), envelope)])
-        );
-    }
-
-    #[test]
-    fn rejects_empty_version_trailing_truncated_and_noncanonical_items() {
-        let blocks = chain(1);
-        let valid = encode(&blocks, &limits()).unwrap();
-        assert!(decode(&[], &limits()).is_err());
-        assert!(encode(&[], &limits()).is_err());
-        assert!(encoding_error(decode(&wire(&[]), &limits())).contains("empty batch list"));
-        let mut changed = valid.clone();
-        changed[0] = 1; // the former complete-block payload version
-        assert!(decode(&changed, &limits()).is_err());
-        let mut changed = valid.clone();
-        changed.push(0);
-        assert!(decode(&changed, &limits()).is_err());
-        for end in [1, 2, valid.len() - 1] {
-            assert!(decode(&valid[..end], &limits()).is_err());
-        }
-        let mut padded =
-            alloy_rlp::encode(&abci::EtnaEnvelope::decode(&blocks[0].block.data[0]).unwrap().block);
-        padded.push(0);
-        assert!(
-            decode(&wire(&[(header_bytes(&blocks[0].block.header), padded)]), &limits()).is_err()
-        );
-        assert!(decode(&frame(VERSION, &[0xf8, 0x00]), &limits()).is_err()); // noncanonical empty RLP list.
     }
 
     #[test]
@@ -800,102 +427,13 @@ mod tests {
     }
 
     #[test]
-    fn v2_payload_is_rejected() {
-        let blocks = chain(2);
-        let list = list(&items(&blocks));
-        assert!(
-            encoding_error(decode(&frame(3, &list), &limits()))
-                .contains("unsupported batch version 3")
-        );
-        assert!(
-            encoding_error(decode(&frame(4, &list), &limits()))
-                .contains("unsupported batch version 4")
-        );
-        assert!(
-            encoding_error(decode(&frame(5, &list), &limits()))
-                .contains("unsupported batch version 5")
-        );
-        let mut v2 = vec![2];
-        v2.extend_from_slice(&list);
-        assert!(encoding_error(decode(&v2, &limits())).contains("unsupported batch version 2"));
-        // Neither the V2 version byte over a compressed list nor V6's over an uncompressed one.
-        assert!(
-            encoding_error(decode(&frame(2, &list), &limits()))
-                .contains("unsupported batch version 2")
-        );
-        let mut uncompressed = vec![VERSION];
-        uncompressed.extend_from_slice(&list);
-        assert!(encoding_error(decode(&uncompressed, &limits())).contains("zlib"));
-    }
-
-    /// Items wrapped as byte strings are refused.
-    #[test]
-    fn payload_items_that_wrap_the_execution_block_in_a_byte_string_are_rejected() {
-        let blocks = chain(2);
-        assert_eq!(decode(&wire(&items(&blocks)), &limits()).unwrap(), published(&blocks));
-        let mut body = Vec::new();
-        for (_, execution) in items(&blocks) {
-            execution.as_slice().encode(&mut body);
-        }
-        let mut wrapped = Vec::new();
-        Header { list: true, payload_length: body.len() }.encode(&mut wrapped);
-        wrapped.extend(body);
-        assert!(decode(&frame(VERSION, &wrapped), &limits()).is_err());
-    }
-
-    /// Streams from any compressor settings, stored blocks included, are accepted.
-    #[test]
-    fn any_zlib_stream_of_the_canonical_list_is_accepted() {
-        use flate2::{Compression, write::ZlibEncoder};
-        use std::io::Write;
-        let blocks = chain(3);
-        let list = list(&items(&blocks));
-        let canonical = encode(&blocks, &limits()).unwrap();
-        for level in [Compression::none(), Compression::fast(), Compression::best()] {
-            let mut encoder = ZlibEncoder::new(vec![VERSION], level);
-            encoder.write_all(&list).unwrap();
-            let payload = encoder.finish().unwrap();
-            if level == Compression::none() {
-                assert_ne!(payload, canonical, "a stored stream differs from the encoder's");
-            }
-            assert_eq!(decode(&payload, &limits()).unwrap(), published(&blocks), "{level:?}");
-        }
-    }
-
-    #[test]
-    fn trailing_bytes_after_the_zlib_stream_are_rejected() {
-        let blocks = chain(2);
-        let valid = encode(&blocks, &limits()).unwrap();
-        assert_eq!(decode(&valid, &limits()).unwrap(), published(&blocks));
-        let mut padded = valid.clone();
-        padded.push(0);
-        assert!(
-            encoding_error(decode(&padded, &limits()))
-                .contains("trailing bytes after the zlib stream")
-        );
-        let mut doubled = valid.clone();
-        doubled.extend_from_slice(&valid[1..]);
-        assert!(
-            encoding_error(decode(&doubled, &limits()))
-                .contains("trailing bytes after the zlib stream")
-        );
-    }
-
-    #[test]
     fn decompressed_size_above_cap_is_rejected() {
         let blocks = chain(3);
-        let list = list(&items(&blocks));
-        let payload = encode(&blocks, &limits()).unwrap();
-        assert_eq!(payload, frame(VERSION, &list));
         let mut cap = limits();
-        cap.max_decompressed_bytes = list.len();
-        assert_eq!(decode(&payload, &cap).unwrap(), published(&blocks));
-        assert_eq!(encode(&blocks, &cap).unwrap(), payload);
+        cap.max_decompressed_bytes = list(&items(&blocks)).len();
+        assert_eq!(encode(&blocks, &cap).unwrap(), encode(&blocks, &limits()).unwrap());
         cap.max_decompressed_bytes -= 1;
-        assert!(matches!(decode(&payload, &cap), Err(LanderError::Capacity(_))));
         assert!(matches!(encode(&blocks, &cap), Err(LanderError::Capacity(_))));
-        cap.max_decompressed_bytes = 0;
-        assert!(matches!(decode(&payload, &cap), Err(LanderError::Configuration(_))));
     }
 
     #[test]
@@ -905,10 +443,8 @@ mod tests {
         let cap = Limits { max_payload_bytes: 4_096, ..limits() };
         let payload = encode(&blocks, &cap).unwrap();
         assert!(payload.len() <= cap.max_payload_bytes);
-        assert_eq!(decode(&payload, &cap).unwrap(), published(&blocks));
         let tight = Limits { max_payload_bytes: payload.len() - 1, ..cap };
         assert!(matches!(encode(&blocks, &tight), Err(LanderError::Capacity(_))));
-        assert!(matches!(decode(&payload, &tight), Err(LanderError::Capacity(_))));
     }
 
     #[test]
@@ -926,8 +462,6 @@ mod tests {
     #[test]
     fn rejects_headers_that_do_not_link_by_last_block_id() {
         let blocks = chain(3);
-        let all = items(&blocks);
-        assert!(decode(&wire(&[all[0].clone(), all[2].clone()]), &limits()).is_err());
         let mut relinked = blocks[1].block.header.clone();
         let mut id = relinked.last_block_id.unwrap();
         id.hash = tendermint::Hash::Sha256([7; 32]);
@@ -958,26 +492,17 @@ mod tests {
         let mut cap = limits();
         cap.max_payload_bytes = encoded.len();
         assert!(encode(one, &cap).is_ok());
-        assert!(decode(&encoded, &cap).is_ok());
         cap.max_payload_bytes -= 1;
-        assert!(decode(&encoded, &cap).is_err());
         assert!(encode(one, &cap).is_err());
         cap = limits();
         cap.max_blocks = 1;
         assert!(encode(&blocks, &cap).is_err());
-        assert!(decode(&encode(&blocks, &limits()).unwrap(), &cap).is_err());
-        let largest = header_bytes(&blocks[0].block.header)
-            .len()
-            .max(alloy_rlp::encode(&published(&blocks)[0].block).len());
+        assert!(encode(&[], &cap).is_err());
         cap = limits();
-        cap.max_message_bytes = largest;
-        assert!(decode(&encoded, &cap).is_ok());
-        cap.max_message_bytes = largest - 1;
-        assert!(decode(&encoded, &cap).is_err());
         cap.max_message_bytes = 1;
         assert!(encode(one, &cap).is_err());
         cap = limits();
         cap.max_blocks = 0;
-        assert!(decode(&encoded, &cap).is_err());
+        assert!(encode(one, &cap).is_err());
     }
 }

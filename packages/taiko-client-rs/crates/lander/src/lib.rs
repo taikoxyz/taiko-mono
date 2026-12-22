@@ -6,8 +6,6 @@
 pub mod blob;
 /// Canonical execution-only public DA with bounded private certificate projection.
 pub mod codec;
-/// zlib helpers of the V6 landing payload.
-pub mod compression;
 /// Bindings of the Etna Inbox interface the lander calls, generated from the pinned artifact.
 pub mod contracts;
 /// Classified errors shared by the lander's components.

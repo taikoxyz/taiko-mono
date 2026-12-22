@@ -1068,6 +1068,10 @@ mod readiness {
     use crate::{
         batch::{BatchBuilder, BatchSource},
         blob, codec,
+        test_utils::{
+            consensus::executions,
+            payload::{payload_in, published},
+        },
         types::{Limits, SidecarMode},
     };
     use std::sync::Arc;
@@ -1302,15 +1306,9 @@ mod readiness {
             .unwrap()
             .unwrap();
         assert_eq!(request.batch.blocks.len(), 6);
-        let payload = blob::decode(request.batch.blobs.sidecar.blobs(), &bound).unwrap();
         assert_eq!(
-            codec::decode(&payload, &bound).unwrap(),
-            request
-                .batch
-                .blocks
-                .iter()
-                .map(|pair| codec::PublishedBlock::try_from(pair).unwrap())
-                .collect::<Vec<_>>()
+            published(&payload_in(request.batch.blobs.sidecar.blobs())),
+            executions(&request.batch.blocks)
         );
     }
 

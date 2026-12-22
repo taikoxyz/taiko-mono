@@ -1,5 +1,7 @@
 //! Actual four-validator native consensus, direct fees, landing and restart acceptance, and
 //! landing across the switches between the candidate and the fallback keys.
+#[path = "support/payload.rs"]
+mod payload;
 mod support;
 #[path = "support/trust_timeout.rs"]
 mod trust_timeout;
@@ -68,32 +70,24 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofReques
 async fn recover_landed_execution(
     fixture: &ContractFixture,
     archived: &[alloy_eips::eip4844::Blob],
-    checkpoint: &lander::codec::LandedRange,
+    landed: &lander::contracts::IEtnaInbox::LandInput,
 ) -> Result<()> {
     use abci::{Engine, PayloadVerdict};
     let recovered = test_harness::StandaloneReth::start().await?;
     assert_eq!(recovered.genesis.hash, fixture.genesis.genesis_hash);
     assert!(recovered.provider.get_block_by_number(1.into()).await?.is_none());
-    let limits = lander::Limits {
-        max_blocks: 100,
-        max_blobs: 6,
-        max_payload_bytes: 6 * lander::blob::PAYLOAD_BYTES_PER_BLOB,
-        max_message_bytes: lander::config::COMET_BLOCK_MAX_BYTES,
-        max_decompressed_bytes: 64 << 20,
-    };
-    let payload = lander::blob::decode(archived, &limits)?;
-    let blocks = lander::codec::decode_landed(&payload, checkpoint)?;
+    let blocks = payload::published(&payload::payload_in(archived));
     let engine = recovered.engine()?;
-    for published in &blocks {
-        assert_eq!(engine.new_payload(&published.block).await?, PayloadVerdict::Valid);
-        let hash = published.block.header.hash_slow();
+    for block in &blocks {
+        assert_eq!(engine.new_payload(block).await?, PayloadVerdict::Valid);
+        let hash = block.header.hash_slow();
         assert_eq!(engine.forkchoice(hash, hash, B256::ZERO).await?, PayloadVerdict::Valid);
     }
     let terminal =
-        engine.header_by_number(checkpoint.last_height).await?.context("recovered EL head")?;
-    assert_eq!(terminal.hash_slow(), checkpoint.last_block_hash);
-    assert_eq!(terminal.state_root, checkpoint.last_state_root);
-    let mut tampered = blocks.last().context("published block")?.block.clone();
+        engine.header_by_number(landed.lastHeight.to()).await?.context("recovered EL head")?;
+    assert_eq!(terminal.hash_slow(), landed.lastBlockHash);
+    assert_eq!(terminal.state_root, landed.lastStateRoot);
+    let mut tampered = blocks.last().context("published block")?.clone();
     tampered.header.state_root = B256::repeat_byte(0xee);
     assert_ne!(engine.new_payload(&tampered).await?, PayloadVerdict::Valid);
     recovered.stop().await
@@ -248,15 +242,8 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
         "the latest landed checkpoint keeps its Comet block ID"
     );
     assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
-    let recovery = lander::codec::LandedRange {
-        parent_height: 0,
-        parent_hash: f.genesis.genesis_hash,
-        last_height: first.batch.input.lastHeight.to(),
-        last_block_hash: first.batch.input.lastBlockHash,
-        last_state_root: first.batch.input.lastStateRoot,
-    };
     c.stop().await?;
-    recover_landed_execution(&f, first.batch.blobs.sidecar.blobs(), &recovery).await?;
+    recover_landed_execution(&f, first.batch.blobs.sidecar.blobs(), &first.batch.input).await?;
     f.l2.stop().await?;
     f.anvil.stop().await
 }

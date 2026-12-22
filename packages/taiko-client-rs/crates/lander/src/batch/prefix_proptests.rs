@@ -13,13 +13,13 @@ use proptest::{collection::vec, prelude::*};
 use super::{BatchBuilder, BatchBuilderConfig, MAX_BATCH_LIST_BYTES};
 use crate::{
     blob::{self, PAYLOAD_BYTES_PER_BLOB},
-    codec::{self, PublishedBlock},
+    codec,
     comet::{CometSource, CometStatus},
     config::COMET_BLOCK_MAX_BYTES,
     error::{LanderError, Result},
     l1::{LandingSource, ParentContext},
     proptests::strategies::{bytes, envelope_with, payload},
-    test_utils::{consensus, protocol},
+    test_utils::{consensus, payload::published, protocol},
     types::{CertifiedBlock, LandingSnapshot, Limits, SidecarMode},
 };
 
@@ -231,9 +231,7 @@ proptest! {
                 let (blocks, payload) = runtime.block_on(builder.payload(prefix))?;
                 prop_assert!(payload.len() <= limits.max_payload_bytes);
                 prop_assert!(blob::required_blobs(payload.len()) <= limits.max_blobs);
-                let published: Vec<PublishedBlock> =
-                    blocks.iter().map(|pair| PublishedBlock::try_from(pair).unwrap()).collect();
-                prop_assert_eq!(codec::decode(&payload, &limits)?, published);
+                prop_assert_eq!(published(&payload), consensus::executions(&blocks));
             }
             Err(LanderError::Capacity(reason)) => {
                 prop_assert!(!admitted, "measure {} admitted, yet: {}", measure, reason);

@@ -1,5 +1,5 @@
-//! Property tests of the landing payload codec, which reads blobs anyone can post. Case counts
-//! keep each property to a few seconds in a debug build.
+//! Property tests of the landing payload codec. Case counts keep each property to a few seconds in
+//! a debug build.
 
 /// The V6 payload codec.
 mod payload_codec;

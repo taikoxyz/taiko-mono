@@ -1304,7 +1304,11 @@ pub fn verify_reference_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS};
+    use crate::test_utils::{
+        consensus::executions,
+        consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
+        payload::{payload_in, published},
+    };
     use alloy_primitives::Bytes;
     use std::sync::{
         RwLock,
@@ -2720,16 +2724,8 @@ mod tests {
                     100)
             );
             assert_eq!(
-                codec::decode(
-                    &blob::decode(batch.blobs.sidecar.blobs(), &limits(6)).unwrap(),
-                    &limits(6)
-                )
-                .unwrap(),
-                batch
-                    .blocks
-                    .iter()
-                    .map(|pair| codec::PublishedBlock::try_from(pair).unwrap())
-                    .collect::<Vec<_>>()
+                published(&payload_in(batch.blobs.sidecar.blobs())),
+                executions(&batch.blocks)
             );
         }
     }

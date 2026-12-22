@@ -37,6 +37,11 @@ pub fn parameters() -> ChainParams {
     params
 }
 
+/// The execution blocks `blocks` publish.
+pub fn executions(blocks: &[CertifiedBlock]) -> Vec<ExecutionBlock> {
+    blocks.iter().map(|pair| EtnaEnvelope::decode(&pair.block.data[0]).unwrap().block).collect()
+}
+
 /// A fixture's signing set: its keys with their powers, and the validator set they sign as.
 #[derive(Clone, Debug)]
 pub struct FixtureCommittee {
