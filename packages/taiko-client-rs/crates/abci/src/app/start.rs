@@ -26,7 +26,7 @@ use crate::{
     },
     recovery::{RecoveryError, build_recovery_genesis},
     rules::decode_extra_data_prefix,
-    store::{AppState, ExecutionFloor, Store, StoreError},
+    store::{AppState, Store, StoreError},
     switch::SwitchGenesis,
     types::AnchorState,
 };
@@ -209,8 +209,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if let Start::Landed { genesis, trust } = &start &&
             app.state.is_none()
         {
-            let floor = ExecutionFloor { number: trust.height, hash: trust.app_hash };
-            app.install_landed(genesis, floor).await.map_err(Box::new)?;
+            app.install_landed(genesis, *trust).await.map_err(Box::new)?;
         }
         start.publish(&publication)?;
         info!(

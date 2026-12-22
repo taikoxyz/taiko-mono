@@ -400,25 +400,25 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
         // Trust wake-ups run before the next queued request.
         let job = tokio::select! {
             biased;
-            _ = async { if let Some(trust) = &control { trust.notified().await; } }, if control.is_some() => {
-                if let Err(error) = handler.retry_checkpoint().await {
-                    if let Some(trust) = &control { trust.revoke(error.to_string()); }
-                    let message = format!("checkpoint trust failed: {error}");
-                    halt.halt(&message);
-                    return message;
+            _ = async { if let Some(trust) = &control { trust.notified().await; } }, if control.is_some() => None,
+            job = queue.recv() => Some(job),
+            _ = retry.tick(), if control.is_some() => None,
+        };
+        let Some(job) = job else {
+            if let Err(error) = handler.retry_checkpoint().await {
+                if let Some(trust) = &control {
+                    trust.revoke(error.to_string());
                 }
-                continue;
+                let message = format!("checkpoint trust failed: {error}");
+                tracing::error!(
+                    %message,
+                    "safety halt: stopping the node; an operator must investigate"
+                );
+                AbciMetrics::halted().set(1);
+                halt.halt(&message);
+                return message;
             }
-            job = queue.recv() => job,
-            _ = retry.tick(), if control.is_some() => {
-                if let Err(error) = handler.retry_checkpoint().await {
-                    if let Some(trust) = &control { trust.revoke(error.to_string()); }
-                    let message = format!("checkpoint trust failed: {error}");
-                    halt.halt(&message);
-                    return message;
-                }
-                continue;
-            }
+            continue;
         };
         let Some((req, reply)) = job else { break };
         let method = method_name(&req);

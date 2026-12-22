@@ -7,6 +7,7 @@
 use super::{
     AbciError, App, check_stored_state,
     finalize::{Backoff, kept_fallback_keys},
+    start::TrustRoot,
     within,
 };
 use crate::{
@@ -22,18 +23,18 @@ use crate::{
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Installs the state after the landed checkpoint `floor`, which the start decision
+    /// Installs the state after the landed checkpoint `trust`, which the start decision
     /// authenticated against the own EL and L1. Missing input is waited for. The state is saved
     /// last, so after a crash an empty store starts over.
     pub(super) async fn install_landed(
         &mut self,
         genesis: &GenesisDoc,
-        floor: ExecutionFloor,
+        trust: TrustRoot,
     ) -> Result<(), AbciError> {
         let epoch = self.connections.current();
-        let mut backoff = Backoff::startup("the start at a landed checkpoint", floor.number);
+        let mut backoff = Backoff::startup("the start at a landed checkpoint", trust.height);
         let (state, bootstrap) = loop {
-            match self.landed_state(genesis, floor).await {
+            match self.landed_state(genesis, trust).await {
                 Ok(derived) => break derived,
                 Err(error) => {
                     self.await_startup_input(&mut backoff, "the landed state", error).await?
@@ -44,8 +45,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if let Some(bootstrap) = &bootstrap {
             self.store.save_recovery_bootstrap(bootstrap)?;
         }
+        // The latest finalized checkpoint may be s itself, whose Comet block ID trust compares.
+        self.store.save_comet_hash(trust.height, trust.hash)?;
         self.store.save(&state)?;
-        tracing::info!(height = floor.number, el_hash = %floor.hash, "installed the app state at a landed checkpoint");
+        tracing::info!(height = trust.height, el_hash = %trust.app_hash, "installed the app state at a landed checkpoint");
         self.state = Some(state);
         self.el_reconciled_epoch = Some(epoch);
         self.publish_state_metrics();
@@ -58,9 +61,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
     async fn landed_state(
         &self,
         genesis: &GenesisDoc,
-        floor: ExecutionFloor,
+        trust: TrustRoot,
     ) -> Result<(AppState, Option<RecoveryBootstrap>), AbciError> {
-        let s = floor.number;
+        let s = trust.height;
+        let floor = ExecutionFloor { number: s, hash: trust.app_hash };
         let (fixed, witness) = verified_genesis(genesis, &self.params)?;
         self.check_execution_floor(floor).await?;
         let header = self.el_header(s).await?;
@@ -92,6 +96,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         let mut state = fixed.start_state(genesis.chain_id.clone(), parent, anchor);
         state.last_height = s;
+        state.last_comet_hash = trust.hash;
         state.execution_floor = Some(floor);
         let (set, after, anchored) = self.decide_signers(&state, s).await?;
         state.next_validators = set.members;

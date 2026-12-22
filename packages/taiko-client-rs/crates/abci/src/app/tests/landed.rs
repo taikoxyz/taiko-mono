@@ -18,6 +18,7 @@ use crate::{
     genesis::AppStateJson,
     l1::L1Error,
     recovery::RecoveryWitness,
+    server::AbciHandler,
     store::ExecutionFloor,
     test_utils::{
         TestState, extended_commit_info, filler_accounts, inbox_account, init_chain_request,
@@ -131,7 +132,9 @@ async fn a_landed_start_installs_the_executed_state() {
     let state = app.state().unwrap().clone();
     assert_eq!(state.execution_floor, Some(ExecutionFloor { number: S, hash: s_hash }));
     assert_eq!(state.signers.next, None, "the app does not know the set that signs s + 1");
-    assert_eq!(state.last_comet_hash, B256::ZERO);
+    // The latest checkpoint on the own L1 is s, and the node trusts it before it runs a block.
+    app.retry_checkpoint().await.unwrap();
+    assert!(app.trust.snapshot().is_ready(), "{:?}", app.trust.snapshot());
 
     let parts = (p.landed(&fx).0, app.engine().reopen());
     drop(app);
@@ -208,8 +211,7 @@ async fn a_landed_install_waits_for_an_unavailable_l1() {
     let Start::Landed { genesis, trust } = decided(&app).await else { panic!("no landed start") };
     let down = || Err(L1Error::Rpc("connection refused".into()));
     app.l1().state().finalized_script.extend([down(), down(), down()]);
-    let floor = ExecutionFloor { number: trust.height, hash: trust.app_hash };
-    app.install_landed(&genesis, floor).await.unwrap();
+    app.install_landed(&genesis, trust).await.unwrap();
     assert!(app.l1().state().finalized_script.is_empty());
     assert_eq!(app.state().unwrap().last_height, S);
 }
