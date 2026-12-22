@@ -20,9 +20,7 @@ import (
 	"time"
 
 	cfg "github.com/cometbft/cometbft/config"
-	cs "github.com/cometbft/cometbft/consensus"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
-	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/libs/tempfile"
 	"github.com/cometbft/cometbft/privval"
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
@@ -136,9 +134,11 @@ func start(args []string) (err error) {
 	if *key == "" {
 		return node.become(config, observer)
 	}
-	if _, err = loadNativeKey(*key); err != nil {
+	signer, err := loadNativeKey(*key)
+	if err != nil {
 		return err
 	}
+	address := signer.PubKey().Address().String()
 	if err = lock(*states); err != nil {
 		return err
 	}
@@ -155,66 +155,38 @@ func start(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	record := filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
 	if err = node.observe(ctx, config, func(app appStatus) string {
-		switch {
+		switch resume := mayResume(record, address, last.Height, app.Head); {
 		case app.Trust != "ready":
 			return "the app does not trust the chain yet"
-		case !mayResume(config.Consensus.WalFile(), chain.InitialHeight, last, app.Head):
-			return fmt.Sprintf("the key signed height %d, which this node has neither committed nor in its WAL", last.Height)
+		case !resume:
+			return fmt.Sprintf("the key signed height %d with other stores, and this node has not committed it", last.Height)
 		}
 		return ""
 	}); err != nil {
 		return err
 	}
+	if err = os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		return err
+	}
+	if err = tempfile.WriteFileAtomic(record, []byte(address), 0o600); err != nil {
+		return err
+	}
 	return node.become(config, validator)
 }
 
-// mayResume reports whether a node that committed head can sign again after its last signature.
-// Past that signature's height it can. At that height it can only while CometBFT's WAL still
-// replays the messages that led to the signature, which restores the node's round and lock.
-func mayResume(wal string, initial int64, last privval.FilePVLastSignState, head int64) bool {
-	if head != last.Height-1 {
-		return head >= last.Height
+// mayResume reports whether the key at address, whose last signature is at height last, can sign on
+// a node that committed head. While last is undecided, the key needs the stores that it signed last
+// with: stock CometBFT replays their WAL, which restores the round and the lock. record, a file
+// beside the WAL, names the key that the stores belong to.
+func mayResume(record, address string, last, head int64) bool {
+	if head < last-1 {
+		// The stores are older than the signature, as after a restore.
+		os.Remove(record)
 	}
-	marker := head
-	if last.Height == initial {
-		marker = 0
-	}
-	return walHoldsOwn(wal, marker, last.Signature)
-}
-
-// walHoldsOwn reports whether the readable WAL after #ENDHEIGHT marker holds this node's own
-// message with signature. A rebuilt WAL can hold the same message from a peer, which proves
-// nothing about the inputs before it.
-func walHoldsOwn(path string, marker int64, signature []byte) bool {
-	wal, err := cs.NewWAL(path)
-	if err != nil {
-		return false
-	}
-	wal.SetLogger(log.NewNopLogger())
-	defer wal.Group().Head.Close()
-	records, found, err := wal.SearchForEndHeight(marker, &cs.WALSearchOptions{IgnoreDataCorruptionErrors: true})
-	if err != nil || !found {
-		return false
-	}
-	defer records.Close()
-	for decoder := cs.NewWALDecoder(records); ; {
-		record, err := decoder.Decode()
-		if err != nil {
-			return false
-		}
-		message, err := cs.WALToProto(record.Msg)
-		if err != nil || message.GetMsgInfo() == nil || message.GetMsgInfo().PeerID != "" {
-			continue
-		}
-		own := message.GetMsgInfo().Msg
-		if bytes.Equal(own.GetVote().GetVote().GetSignature(), signature) {
-			return true
-		}
-		if proposal := own.GetProposal(); proposal != nil && bytes.Equal(proposal.Proposal.Signature, signature) {
-			return true
-		}
-	}
+	owner, err := os.ReadFile(record)
+	return head >= last || head == last-1 && err == nil && string(owner) == address
 }
 
 // appStatus is the part of the app's /status that decides when the key may sign.

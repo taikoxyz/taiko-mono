@@ -157,10 +157,10 @@ async fn a_killed_validator_signs_again_at_its_undecided_height() -> Result<()> 
     devnet.stop().await
 }
 
-/// A key moved, with its signing state, to a home without the WAL of the undecided height.
+/// A key moved, with its signing state, to another home at the undecided height.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn a_key_without_the_wal_of_its_undecided_height_never_signs() -> Result<()> {
+async fn a_moved_key_never_signs_at_its_undecided_height() -> Result<()> {
     let spec = DevnetSpec { validators: 3, fallback_keys: 2, ..Default::default() };
     let mut devnet = Devnet::start(spec).await?;
     let signed = kill_at_an_undecided_height(&mut devnet).await?;
@@ -177,7 +177,7 @@ async fn a_key_without_the_wal_of_its_undecided_height_never_signs() -> Result<(
     assert_eq!(before, devnet.signing_state(2)?);
     assert_eq!(devnet.cmt(2).latest_height().await?, signed - 1);
 
-    // Back in the home that holds the WAL, the key signs on.
+    // Back in the home that it signed with, the key signs on.
     devnet.swap_keys(0, 2);
     devnet.cmt_restart(0).await?;
     devnet.wait_for_height(0, signed + 2, WAIT).await?;

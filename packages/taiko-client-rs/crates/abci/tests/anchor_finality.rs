@@ -53,15 +53,15 @@ async fn a_paused_l1_does_not_stop_the_chain() -> anyhow::Result<()> {
         landed + limit
     );
 
-    let past = target + 1;
-    devnet.wait_for_height(0, past, Duration::from_secs(40)).await?;
+    // CometBFT reports a height before the app commits it, so wait for the one after the target.
+    devnet.wait_for_height(0, target + 1, Duration::from_secs(40)).await?;
     assert_eq!(finalized_number(l1).await?, frozen, "L1 finalized moved while paused");
-    for h in 1..=past {
+    for h in 1..=target {
         let anchor = anchor_of(&l2, h).await?;
         assert!(anchor <= frozen, "block {h}: anchor {anchor} above L1 finalized {frozen}");
     }
     let status = devnet.abci_status(0).await?;
-    assert!(status.head >= past, "the chain passed the target: {status:?}");
+    assert!(status.head >= target, "the chain reached the target: {status:?}");
     assert_eq!(devnet.app_halt(0), None);
 
     devnet.l1_resume().await?;

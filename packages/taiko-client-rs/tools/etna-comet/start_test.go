@@ -17,11 +17,9 @@ import (
 
 	"github.com/cometbft/cometbft/cmd/cometbft/commands"
 	cfg "github.com/cometbft/cometbft/config"
-	cs "github.com/cometbft/cometbft/consensus"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 	"github.com/cometbft/cometbft/libs/cli"
 	"github.com/cometbft/cometbft/privval"
-	cmtcons "github.com/cometbft/cometbft/proto/tendermint/consensus"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/types"
 	"github.com/spf13/cobra"
@@ -222,63 +220,25 @@ func TestInitStateCreatesOneStockStatePerChain(t *testing.T) {
 	refused(t, initState([]string{"--sign-state-dir", directory, "--chain-id", "../etna"}), "requires")
 }
 
-// walWith is a stock WAL that decided height 4 and then received a prevote with signature "sig" at
-// height 5 from peer, or from this node when peer is empty.
-func walWith(t *testing.T, decided int64, peer string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "cs.wal/wal")
-	wal, err := cs.NewWAL(path)
-	check(t, err)
-	check(t, wal.Start())
-	message, err := cs.WALFromProto(&cmtcons.WALMessage{Sum: &cmtcons.WALMessage_MsgInfo{MsgInfo: &cmtcons.MsgInfo{
-		PeerID: peer,
-		Msg: cmtcons.Message{Sum: &cmtcons.Message_Vote{Vote: &cmtcons.Vote{Vote: &cmtproto.Vote{
-			Type: cmtproto.PrevoteType, Height: decided + 1, ValidatorAddress: make([]byte, 20), Signature: []byte("sig"),
-		}}}},
-	}}})
-	check(t, err)
-	// A new WAL starts with #ENDHEIGHT 0.
-	if decided > 0 {
-		check(t, wal.WriteSync(cs.EndHeightMessage{Height: decided}))
+func TestTheKeyResumesAtAnUndecidedHeightOnlyWithTheStoresItSignedWith(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "validator-key")
+	resumes := func(last, head int64, want bool) {
+		t.Helper()
+		if got := mayResume(record, "key", last, head); got != want {
+			t.Fatalf("last signature at %d, committed %d: %v", last, head, got)
+		}
 	}
-	check(t, wal.WriteSync(message))
-	check(t, wal.Stop())
-	wal.Wait()
-	return path
-}
-
-func TestTheKeyResumesOnlyWithItsLastHeightCommittedOrInTheWAL(t *testing.T) {
-	own, peers := walWith(t, 4, ""), walWith(t, 4, strings.Repeat("ab", 20))
-	first := walWith(t, 0, "")
-	torn := walWith(t, 4, "")
-	raw, err := os.ReadFile(torn)
-	check(t, err)
-	write(t, torn, raw[:len(raw)-3])
-	for _, c := range []struct {
-		name          string
-		wal           string
-		initial, last int64
-		signature     string
-		head          int64
-		want          bool
-	}{
-		{"never signed", "/absent", 1, 0, "", 0, true},
-		{"behind its last height", own, 1, 5, "sig", 3, false},
-		{"at its last height, own message in the WAL", own, 1, 5, "sig", 4, true},
-		{"at its last height, another signature in the WAL", own, 1, 5, "other", 4, false},
-		{"at its last height, only a peer holds its message", peers, 1, 5, "sig", 4, false},
-		{"at its last height, no WAL", "/absent", 1, 5, "sig", 4, false},
-		{"at its last height, the message is torn", torn, 1, 5, "sig", 4, false},
-		{"at the generation's first height", first, 71, 71, "sig", 70, true},
-		{"past its last height", "/absent", 1, 5, "sig", 5, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			last := privval.FilePVLastSignState{Height: c.last, Signature: []byte(c.signature)}
-			if got := mayResume(c.wal, c.initial, last, c.head); got != c.want {
-				t.Fatalf("mayResume %v, want %v", got, c.want)
-			}
-		})
-	}
+	resumes(0, 0, true)
+	resumes(5, 4, false)
+	resumes(5, 5, true)
+	write(t, record, []byte("another key"))
+	resumes(5, 4, false)
+	write(t, record, []byte("key"))
+	resumes(5, 4, true)
+	// Restored stores are older than the signature, and stay foreign to it as they catch up.
+	resumes(5, 3, false)
+	resumes(5, 4, false)
+	resumes(5, 5, true)
 }
 
 func TestStartRequiresAKeyWithItsStates(t *testing.T) {

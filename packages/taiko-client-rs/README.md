@@ -529,8 +529,8 @@ sign, consensus halts until enough of them return or governance recovery replace
 
    A validator exchanges P2P messages only with nodes its operator lists, such as its own sentry
    nodes. Stock CometBFT v0.40.1 writes a peer's consensus message to the WAL before it verifies it,
-   so unlisted peers could push the WAL past its 1 GiB limit and cost the validator same-height
-   resumption (LIMIT-12-2).
+   so unlisted peers could push the WAL past its 1 GiB limit, and a restart at an undecided height
+   then skips replay (LIMIT-12-37).
 
    Keep the node's clock synchronized with NTP, well inside the 60 s block time tolerance
    (CONS-3.4-12). A node whose clock lags that far prevotes nil. Once more than 2/3 of the voting
@@ -583,7 +583,8 @@ Each start does the following, in order:
 
 - It takes a lock in the CometBFT home and one in the signing state directory, so two CometBFT
   processes on one host cannot share either. Nothing detects the same key on two hosts. Move a key
-  only with the old host stopped, together with its latest signing state.
+  only with the old host stopped, together with its latest signing state, and delete the old home's
+  data directory.
 - It compares the executable's sha256 with the one the manifest pins (CONS-3.1-1). Upstream published
   no arm64 executable for v0.40.1, so `start` refuses to run on linux/arm64. The arm64 image is for
   development only.
@@ -594,10 +595,12 @@ Each start does the following, in order:
 - For a validator, it first runs CometBFT without the validator key. When the app trusts the chain
   and signing can resume, it stops that process and becomes CometBFT with the key (SYNC-9-10).
 
-A key can resume after its last signature, at height H, in two cases. Either the node has committed
-H, or it has committed H − 1 and its own WAL still holds the message with that signature. Otherwise
-`start` waits and prints the height. The rest of the network then has to commit H, and the node
-follows it. Keep the WAL, and never move it between homes.
+When the height H of the key's last signature is still undecided, the key resumes only in the home it
+signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
+`start` keeps the key's address in `data/cs.wal/validator-key` to recognize that home. In a new,
+wiped or restored home it prints the height and waits until the rest of the network commits H. So
+never delete or restore the CometBFT data directory while the chain is halted. LIMIT-12-37 lists what
+stock replay does not cover.
 
 The app looks at its own finalized L1 about once a second. When L1 contradicts the committed chain, or
 shows a newer recovery generation, the app stops for safety, and CometBFT stops with it. A restarted
