@@ -945,6 +945,49 @@ func TestProcessMessageDropsCopiesOnlyWhileTheMessageIsParked(t *testing.T) {
 	})
 }
 
+type pausedBridge struct {
+	mock.Bridge
+
+	paused bool
+}
+
+func (b *pausedBridge) Paused(*bind.CallOpts) (bool, error) {
+	return b.paused, nil
+}
+
+func TestProcessMessageParksAClaimUntilTheBridgeIsUnpaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTestProcessor(false)
+		destBridge := &pausedBridge{paused: true}
+		p.destBridge = destBridge
+		txManager := &candidateTxManager{}
+		p.txmgr = txManager
+		q := &recordingQueue{}
+		p.queue = q
+
+		msg := queuedCopy(t, newProcessMessageEvent(1))
+
+		// A pause can outlast any number of attempts, so the retry limit must not apply.
+		for attempt := 1; attempt <= int(p.maxMessageRetries)+1; attempt++ {
+			requeue, retries, err := p.processMessage(t.Context(), msg)
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retries, err)
+
+			require.Equal(t, p.queueName()+"-transient", q.publishedQueue)
+			require.Equal(t, attempt, q.acked)
+			require.Zero(t, q.nacked)
+			require.Nil(t, txManager.candidate)
+
+			msg = queue.Message{Body: q.publishedBody}
+		}
+
+		destBridge.paused = false
+
+		_, _, err := p.processMessage(t.Context(), msg)
+		require.NoError(t, err)
+		assert.NotNil(t, txManager.candidate)
+	})
+}
+
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
 	p := newTestProcessor(false)
 	p.destQuotaManager = &stubQuotaManager{

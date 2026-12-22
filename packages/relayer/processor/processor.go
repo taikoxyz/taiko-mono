@@ -835,6 +835,7 @@ func isTransientProcessMessageError(err error) bool {
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, errEstimateExceedsBlockGasLimit) ||
 		errors.Is(err, errOutOfQuota) ||
+		errors.Is(err, errBridgePaused) ||
 		// The claim lost a race for its nonce and has to be signed again, which is the one thing
 		// this error means. The transaction manager gives up on a nonce after
 		// SafeAbortNonceTooLowCount refusals and returns "aborted tx send due to critical error:
