@@ -1,9 +1,9 @@
 # Unzen to Etna handoff
 
-The restored `driver` command synchronizes existing Unzen history. `etna-handoff` uses that
-complete driver until the finalized L1 view closes Unzen proposals, then serves Etna ABCI on
-the same EL. The standalone lander supports the same nonzero start. Real proving integration
-and switch deployment remain separate work.
+`driver` derives the Unzen chain from its L1 proposals. To move a node to Etna, run `driver` until
+its EL holds the last Unzen block S, stop it, and start `abci` on the same EL
+([below](#moving-a-node-to-etna)). The standalone lander supports the same nonzero start. Real
+proving integration and switch deployment remain separate work.
 
 ## Required deployment inputs
 
@@ -30,10 +30,10 @@ signal_service_implementation = "0x0000000000000000000000000000000000000002"
 staking_implementation = "0x0000000000000000000000000000000000000003"
 ```
 
-Addresses and timestamp above are placeholders. `unzen_inbox` must equal `--shasta.inbox`;
-`signal_service_implementation` is the Etna L2 SignalService implementation, not the proxy, and
-`staking_implementation` the `EtnaStaking` implementation, not the proxy. The
-configuration file does not authenticate S. While S is the latest landing checkpoint, the app
+Addresses and timestamp above are placeholders. `unzen_inbox` is the Inbox that `driver` follows
+with `--shasta.inbox`; `signal_service_implementation` is the Etna L2 SignalService
+implementation, not the proxy, and `staking_implementation` the `EtnaStaking` implementation,
+not the proxy. The configuration file does not authenticate S. While S is the latest landing checkpoint, the app
 verifies the L2 SignalService proxy's implementation proof at S, then the `EtnaStaking` proxy's
 implementation proof at S against `staking_implementation`, S's header timestamp below the fork
 time and its state root against the L1 SignalService checkpoint at S, and that S is the last Unzen
@@ -52,7 +52,7 @@ network. alethia-reth takes its own Etna time from its built-in chainspec or, on
 client cannot check it. Run the EL with exactly the client's value. The app's fork-time check
 (SYNC-9-5a) sees only the client's value, so a different EL value is not caught there; the EL
 fails instead. An earlier EL value applies Etna rules to any Unzen block at or after it, so the driver
-cannot derive that block and the handoff never completes. A later one applies Unzen rules to the
+cannot derive that block and the EL never reaches S. A later one applies Unzen rules to the
 Etna blocks from S+1 until its own time, so the EL rejects or misbuilds them: the node can
 neither propose nor accept them, and a decided block its EL rejects stops the app as any
 execution engine contradiction does.
@@ -73,45 +73,42 @@ state. The lander's endpoint needs a proof window of at least `unsettled_limit` 
 `maxBatchBlocks` blocks on every network anyway, for the `EtnaStaking` proofs of each batch (see
 the README's lander section).
 
-## Starting the staged runtime
+## Moving a node to Etna
 
-Pass the existing common RPC/JWT/observability options, driver blob/sync options and ABCI
-options to `taiko-client etna-handoff`. Required additions are `--shasta.inbox` and the
-switching `--chain-config`.
+1. Stop the proposer and the `whitelist-preconfirmation-driver` before the proposal cutoff and run
+   `driver` on the EL. It derives every accepted proposal and does not stop at the cutoff: with no
+   further proposal it keeps following the Unzen Inbox and writes no block.
+2. Once own finalized L1 has reached the fork time, read the Unzen Inbox's `getCoreState()` there.
+   When its first value, `nextProposalId`, is the third, `lastFinalizedProposalId`, plus one, the
+   last value, `lastFinalizedBlockHash`, is S's hash. The EL holds S when it has that block at its
+   height. Until both hold, keep `driver` running.
 
-```sh
-taiko-client etna-handoff \
-  --l1.http http://127.0.0.1:8545 \
-  --l1.beacon http://127.0.0.1:5052 \
-  --l2.http http://127.0.0.1:28545 \
-  --l2.auth http://127.0.0.1:28551 \
-  --jwt.secret /srv/node/jwt.hex \
-  --engine-control-dir /srv/node/engine-control \
-  --shasta.inbox 0x0000000000000000000000000000000000000001 \
-  --chain-config /srv/node/etna.toml \
-  --fee-recipient 0x0000000000000000000000000000000000000003 \
-  --data-dir /srv/node/app
-```
+   ```sh
+   cast call --rpc-url "$L1_RPC" --block finalized "$UNZEN_INBOX" \
+     'getCoreState()((uint48,uint48,uint48,uint48,uint48,bytes32))'
+   S=$(cast block --rpc-url "$L2_RPC" "$S_HASH" --field number) # S_HASH: the last value above
+   cast block --rpc-url "$L2_RPC" "$S" --field hash             # must print S_HASH
+   ```
 
-Stop the old proposer/preconfirmation service before the proposal cutoff. No other old driver
-may keep writing the Engine. Every `driver`, `etna-handoff` and standalone `abci` controlling
-this EL must share `--engine-control-dir` (or ENGINE_CONTROL_DIR), including the same mounted
-directory across containers. The directory contains the writer lease and the durable Unzen completion receipt. Different paths do not
-coordinate, and external EL controllers must be stopped separately.
+3. Stop `driver` with SIGTERM and wait for it to exit.
+4. Start [`abci`](../README.md#abci) on the same EL with the same `--engine-control-dir` and the
+   switching `--chain-config`. Once Etna blocks are on the EL, do not run `driver` on it again: it
+   could move the head back to an Unzen block.
 
-The command derives all accepted proposals and checks the final proposal's table-backed confirmed
-boundary against own finalized L1 and the own canonical EL. It then runs the app's
-[start decision](../README.md#start-decision), which waits for the finalized `setEtnaGenesis`
-transaction ([below](#writing-the-etna-start)) and publishes the genesis document, with
-initial_height=S+1 and the original R0-based state, as `<data-dir>/comet/genesis.json`. Unzen
-preconf blocks that no proposal included may stay on the EL above S; the first Etna commit
-replaces them.
+`--engine-control-dir` (or `ENGINE_CONTROL_DIR`) holds the lease of the one command that writes to
+the EL's Engine: `abci` exits with `component ownership is busy` while `driver` runs. Every command
+that controls the EL must share it, including the same mounted directory across containers.
+Different paths do not coordinate, and external EL controllers must be stopped separately.
+
+`abci` runs its [start decision](../README.md#start-decision), which waits for the finalized
+`setEtnaGenesis` transaction ([below](#writing-the-etna-start)) and publishes the genesis document,
+with initial_height=S+1 and the original R0-based state, as `<data-dir>/comet/genesis.json`. It
+refuses to start when the EL's head is below S or its block at S is another one; run `driver` again
+in that case. Unzen preconf blocks that no proposal included may stay on the EL above S; the first
+Etna commit replaces them.
 
 Initialize the Comet home beforehand and start the guarded signer/Comet launcher with
 `ETNA_APP_STORE` set to `--data-dir`: it waits for that document and installs it.
-The ABCI server is exposed only after the driver has drained. The command holds the Engine
-lease throughout both stages. Unzen tail proving may continue independently using retained
-history and blobs. No signing state is reset by this command.
 
 ## Writing the Etna start
 
@@ -167,12 +164,12 @@ cast send --rpc-url "$L1_RPC" --unlocked --from "$GENESIS_SETTER" \
 cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,bytes32,bytes32))' "$S"
 ```
 
-| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                                                                          |
-| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                                                                                |
-| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                                                                            |
-| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: every node halts on the mismatch (SYNC-9-5a), `etna-handoff` refuses the start because its EL holds another block at that height, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
+| Failure                                                                                    | Effect                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                   |
+| Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                         |
+| No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                     |
+| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: `abci` refuses to start because its EL holds another block at that height, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
 Unzen checkpoint forwarder reverts at every height (`ForwardingClosed`). Neither a landing nor
@@ -209,18 +206,7 @@ of the Etna start hash at S.
 
 ## Restart behavior
 
-A completion receipt is written and fsynced only after the whole closing proposal has been
-derived and authenticated, before Etna can start. Its deployment, proposal and S identities
-are rechecked against own finalized L1 and canonical EL state on restart, including when the
-EL tip has entered Etna and the final Unzen proof is still pending. A batch mapping alone does
-not establish completion: EL updates it during intermediate block builds. Without a valid
-receipt, the driver replays the closing proposal, unless the finalized Unzen Inbox already
-authenticates its terminal hash. Keep the receipt with the shared Engine control directory.
-The command resumes the app store. Missing history or
-metadata keeps the handoff pending; authenticated start contradictions stop the process.
-After a first landing, ordinary authenticated checkpoint startup can use the standalone app.
-
-Generation 0 starts at S + 1, so a crash between CometBFT saving that first block and saving its
-state stops the stock handshake (CONS-3.1-9). This command does not repair Comet stores or reset
-signer HRS; `etna-comet-import repair-first-block` installs the certified block offline (see
-[First-block repair](first-block-repair.md)).
+`abci` resumes from its app store. Generation 0 starts at S + 1, so a crash between CometBFT saving
+that first block and saving its state stops the stock handshake (CONS-3.1-9). `abci` does not
+repair Comet stores or reset signer HRS; `etna-comet-import repair-first-block` installs the
+certified block offline (see [First-block repair](first-block-repair.md)).

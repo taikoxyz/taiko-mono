@@ -3123,7 +3123,6 @@ dependencies = [
  "prometheus",
  "protocol",
  "rpc",
- "serde",
  "serde_json",
  "test-log",
  "thiserror 2.0.18",

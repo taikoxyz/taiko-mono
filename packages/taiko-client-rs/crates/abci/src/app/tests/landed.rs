@@ -92,7 +92,7 @@ async fn open(
     dir: &Path,
 ) -> Result<App<MockL1, MockEngine>, StartError> {
     let store = Store::volatile(dir.to_path_buf());
-    App::open(l1, engine, fx.params.clone(), store, test_options(), None).await
+    App::open(l1, engine, fx.params.clone(), store, test_options()).await
 }
 
 /// The published files of the start in `dir`: the genesis document and the trust root, if any.

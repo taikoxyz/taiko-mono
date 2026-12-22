@@ -17,12 +17,9 @@ use thiserror::Error;
 /// - Metrics initialization errors
 #[derive(Debug, Error)]
 pub enum CliError {
-    /// Unzen derivation or synchronization failed before Engine ownership could be handed off.
+    /// The Unzen driver failed to derive or synchronize.
     #[error(transparent)]
     Driver(#[from] driver::DriverError),
-    /// The selected switch deployment or fixed start contradicts the local runtime inputs.
-    #[error("Etna handoff: {0}")]
-    Handoff(String),
     /// Canonical writer ownership is held or cannot be established safely.
     #[error(transparent)]
     Ownership(#[from] abci::ownership::OwnershipError),

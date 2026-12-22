@@ -1,4 +1,4 @@
-//! Unzen driver command and the shared configuration used before the Etna handoff.
+//! Unzen driver command and the configuration it shares with the preconfirmation driver.
 
 use alloy_primitives::Address;
 use clap::Parser;

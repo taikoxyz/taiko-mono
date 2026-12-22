@@ -10,7 +10,7 @@ use crate::{
     config::SwitchConfig,
     envelope::EtnaEnvelope,
     l1::{L1Error, layout::inbox},
-    switch::{SwitchGenesis, l2_signal_service_address},
+    switch::l2_signal_service_address,
     test_utils::{
         GenesisSpec, InboxStorage, L1Call, TestState, filler_accounts, inbox_account, l1_header,
     },
@@ -689,12 +689,7 @@ async fn missing_staking_proof_keeps_trust_closed() {
     });
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
-    app.switch_genesis = Some(SwitchGenesis {
-        l1_number: fx.witness.l1_header.number(),
-        l1_hash: fx.witness.l1_header.hash(),
-        height: S,
-        hash: fx.genesis_hash(),
-    });
+    app.l1().state().unzen_finalized_hash = Some((Address::with_last_byte(1), fx.genesis_hash()));
     init_chain(&mut app, fx.request.clone()).await.unwrap();
     app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
     let record = inbox::landing_record_slots(S)[0];

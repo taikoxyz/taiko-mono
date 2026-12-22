@@ -1,6 +1,5 @@
-//! The complete Unzen driver's finalized handoff of the last Unzen block, the L2 SignalService
-//! proxy whose implementation slot authenticates the switch and the L1 SignalService checkpoint
-//! that holds S's state root.
+//! The L2 SignalService proxy whose implementation slot authenticates the switch and the L1
+//! SignalService checkpoint that holds S's state root.
 
 use alloy_primitives::{Address, B256, aliases::U48, b256};
 use alloy_sol_types::SolCall;
@@ -70,22 +69,6 @@ pub fn l2_signal_service_address(l2_chain_id: u64) -> Address {
     format!("0x{prefix}{}5", "0".repeat(39 - prefix.len()))
         .parse()
         .expect("a u64 chain id leaves room for the predeploy suffix")
-}
-
-/// The last Unzen block the complete driver derived from the node's own finalized L1.
-///
-/// An in-process attestation, never peer or operator input: the producer must have closed
-/// proposals at the Etna cutoff and executed all of them first. ABCI still checks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SwitchGenesis {
-    /// Own finalized L1 block that established proposal closure.
-    pub l1_number: u64,
-    /// Canonical hash of that same finalized L1 observation.
-    pub l1_hash: B256,
-    /// Last fully derived Unzen execution height, which must equal the Etna start S.
-    pub height: u64,
-    /// Hash of that last fully derived Unzen block, which must equal ELHash(S).
-    pub hash: B256,
 }
 
 #[cfg(test)]

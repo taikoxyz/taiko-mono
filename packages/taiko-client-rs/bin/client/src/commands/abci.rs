@@ -1,8 +1,6 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{
-    AbciMetrics, App, ChainParams, Engine, RpcEngine, RpcL1Source, Store, SwitchGenesis, serve,
-};
+use abci::{AbciMetrics, App, ChainParams, Engine, RpcEngine, RpcL1Source, Store, serve};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
@@ -49,7 +47,7 @@ async fn l2_chain_id(url: &Url) -> Result<u64> {
 }
 
 /// Loads the deployment selected by the EL and checks the configured L1 identity.
-pub(super) async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<ChainParams> {
+async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<ChainParams> {
     let (mut params, expected_l1) = load_chain_params(l2_chain_id(l2).await?, config)?;
     super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await?)?;
     Ok(params)
@@ -73,15 +71,8 @@ impl Subcommand for AbciSubCommand {
         self.init_logs()?;
 
         self.init_metrics()?;
-        let _engine = super::engine_lease(&self.common_flags)?;
-        self.serve_app(None).await
-    }
-}
-
-impl AbciSubCommand {
-    /// Start the app after its caller has reserved the shared Engine and initialized logging.
-    pub(super) async fn serve_app(&self, switch_genesis: Option<SwitchGenesis>) -> Result<()> {
         let common = &self.common_flags;
+        let _engine = super::engine_lease(common)?;
         let flags = &self.abci_flags;
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
         let mut params = chain_params(
@@ -106,7 +97,7 @@ impl AbciSubCommand {
             http_timeout_for(opts.list_read_timeout()),
         ));
         let store = Store::new(flags.data_dir.clone());
-        let app = App::open(l1, engine, params, store, opts, switch_genesis).await?;
+        let app = App::open(l1, engine, params, store, opts).await?;
         info!(
             chain_id,
             addr = %flags.addr,

@@ -267,7 +267,7 @@ async fn build_app(c: &AppConfig) -> Result<App<RpcL1Source, RpcEngine>> {
         http_timeout_for(opts.l1_timeout),
     ));
     let store = Store::new(c.store_dir.clone());
-    Ok(App::open(l1, engine, c.params.clone(), store, opts, None).await?)
+    Ok(App::open(l1, engine, c.params.clone(), store, opts).await?)
 }
 
 /// A free host port (bound on all interfaces, then released).

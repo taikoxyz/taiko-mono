@@ -22,8 +22,6 @@ async-trait = { workspace = true }
 event-scanner = { workspace = true }
 once_cell = { workspace = true }
 prometheus = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-retry = { workspace = true }
@@ -40,6 +38,7 @@ alloy-json-rpc = { workspace = true }
 alloy-rlp = { workspace = true }
 alloy-rpc-client = { workspace = true }
 alloy-transport = { workspace = true }
+serde_json = { workspace = true }
 test-log = { workspace = true }
 # `test-util` enables paused-time (`start_paused`) unit tests; the workspace default is `full`,
 # which does not include it.

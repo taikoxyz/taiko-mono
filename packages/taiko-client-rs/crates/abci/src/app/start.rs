@@ -27,7 +27,6 @@ use crate::{
     recovery::{RecoveryError, build_recovery_genesis},
     rules::decode_extra_data_prefix,
     store::{AppState, Store, StoreError},
-    switch::SwitchGenesis,
     types::AnchorState,
 };
 
@@ -190,21 +189,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Builds the app over `store` and publishes where it starts, before anything serves it. The
     /// start an earlier process published is withdrawn first, so a launcher waits for this
     /// decision instead of installing that one.
-    ///
-    /// `switch_genesis` must come from the driver's complete derivation over finalized L1, never
-    /// from a peer, an operator checkpoint or the EL's latest head.
     pub async fn open(
         l1: L,
         engine: E,
         params: ChainParams,
         store: Store,
         opts: AppOptions,
-        switch_genesis: Option<SwitchGenesis>,
     ) -> Result<Self, StartError> {
         store.withdraw_start()?;
         let publication = store.clone();
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
-        app.switch_genesis = switch_genesis;
         let start = app.decide_start().await?;
         match &start {
             Start::Landed { genesis, trust } if app.state.is_none() => {

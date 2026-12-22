@@ -1,4 +1,4 @@
-//! Own-finalized Unzen history and own-EL authentication of the Etna start.
+//! Authentication of the Etna start against own finalized L1 and the own EL.
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -8,7 +8,7 @@ use super::{AbciError, App, within};
 use crate::{
     config::SwitchConfig,
     engine::Engine,
-    l1::{L1Source, OwnFinality, RawL1Header, own_finality},
+    l1::{L1Source, RawL1Header},
     switch::{StartCheckpointError, l2_signal_service_address},
     types::GenesisRecord,
 };
@@ -41,62 +41,19 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if observation.timestamp() < config.fork_timestamp {
             return Err(AbciError::Trust("own finalized L1 has not reached the Etna fork".into()));
         }
-        if let Some(switch_genesis) = &self.switch_genesis {
-            match within(
-                "Unzen derivation finality",
-                self.opts.l1_timeout,
-                own_finality(self.l1(), switch_genesis.l1_number, switch_genesis.l1_hash),
-            )
-            .await?
-            {
-                OwnFinality::NotFinal { .. } => {
-                    return Err(AbciError::Trust(
-                        "Unzen derivation observation is not final in own L1".into(),
-                    ))
-                }
-                OwnFinality::OffChain { .. } => {
-                    return Err(AbciError::SafetyHalt(
-                        "Unzen derivation observation contradicts own finalized L1".into(),
-                    ))
-                }
-                OwnFinality::Canonical => {}
-            }
-            let header = within(
-                "Unzen derivation observation",
-                self.opts.l1_timeout,
-                self.l1.header(switch_genesis.l1_number),
-            )
-            .await?;
-            if header.hash() != switch_genesis.l1_hash || header.timestamp() < config.fork_timestamp
-            {
-                return Err(AbciError::SafetyHalt(
-                    "Unzen derivation predates proposal closure".into(),
-                ));
-            }
-            if switch_genesis.height != genesis.genesis_height ||
-                switch_genesis.hash != genesis.genesis_hash
-            {
-                return Err(AbciError::SafetyHalt(
-                    "Etna start differs from the derived last Unzen block".into(),
-                ));
-            }
-        } else {
-            let hash = within(
-                "Unzen finalized core state",
-                self.opts.l1_timeout,
-                self.l1.finalized_unzen_hash(config.unzen_inbox, observation.hash()),
-            )
-            .await?
-            .ok_or_else(|| {
-                AbciError::Trust(
-                    "waiting for complete Unzen derivation or final proposal proofs".into(),
-                )
-            })?;
-            if hash != genesis.genesis_hash {
-                return Err(AbciError::SafetyHalt(
-                    "Etna start differs from the finalized last Unzen block".into(),
-                ));
-            }
+        let hash = within(
+            "Unzen finalized core state",
+            self.opts.l1_timeout,
+            self.l1.finalized_unzen_hash(config.unzen_inbox, observation.hash()),
+        )
+        .await?
+        .ok_or_else(|| {
+            AbciError::Trust("waiting for the last Unzen proposal's final proof".into())
+        })?;
+        if hash != genesis.genesis_hash {
+            return Err(AbciError::SafetyHalt(
+                "Etna start differs from the finalized last Unzen block".into(),
+            ));
         }
         let header = within(
             "Etna start header",
@@ -246,7 +203,7 @@ mod tests {
     use crate::{
         config::SwitchConfig,
         store::Store,
-        switch::{SwitchGenesis, signalServiceCall},
+        switch::signalServiceCall,
         test_utils::{EngineCall, Fixture, MockEngine, MockL1},
     };
 
@@ -256,7 +213,11 @@ mod tests {
     /// The L1 SignalService of [`switching_app`]'s Inbox.
     const L1_SIGNAL_SERVICE: Address = Address::with_last_byte(0x57);
 
-    /// A switching app at S = 1 with the start header in its EL.
+    /// The Unzen Inbox of [`switching_app`].
+    const UNZEN_INBOX: Address = Address::with_last_byte(1);
+
+    /// A switching app at S = 1 with the start header in its EL and the start's hash finalized in
+    /// the Unzen Inbox.
     fn switching_app(
         fx: &Fixture,
         implementation: Address,
@@ -276,21 +237,16 @@ mod tests {
             start.number,
             (start.number, start.state_root),
         );
+        l1.state().unzen_finalized_hash = Some((UNZEN_INBOX, genesis.genesis_hash));
         let mut params = fx.params.clone();
         params.switch = Some(SwitchConfig {
-            unzen_inbox: Address::with_last_byte(1),
+            unzen_inbox: UNZEN_INBOX,
             fork_timestamp,
             signal_service_implementation: implementation,
             staking_implementation: STAKING_IMPLEMENTATION,
         });
-        let switch_genesis = SwitchGenesis {
-            l1_number: fx.witness.l1_header.number(),
-            l1_hash: fx.witness.l1_header.hash(),
-            height: genesis.genesis_height,
-            hash: genesis.genesis_hash,
-        };
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(
+        let app = App::new(
             l1,
             MockEngine::with_chain([start]),
             params,
@@ -298,7 +254,6 @@ mod tests {
             Default::default(),
         )
         .unwrap();
-        app.switch_genesis = Some(switch_genesis);
         (app, genesis, dir)
     }
 
@@ -437,13 +392,13 @@ mod tests {
     }
 
     /// The designated multisig is trusted only for S's height, so a record pairing an earlier
-    /// height with the finalized tip's hash must halt on both paths.
+    /// height with the finalized tip's hash must halt, and so must one with another hash.
     #[tokio::test]
     async fn an_earlier_checkpointed_start_under_the_finalized_tip_hash_halts() {
         let fx = Fixture::genesis(1);
         let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (mut app, honest, _dir) = switching_app(&fx, implementation, fork_timestamp);
+        let (app, honest, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
         {
             let mut engine = app.engine().state();
@@ -473,23 +428,20 @@ mod tests {
             );
         };
 
-        let derived = app.switch_genesis.clone().expect("derived switch genesis");
-        app.switch_genesis =
-            Some(SwitchGenesis { height: tip.number, hash: tip.hash_slow(), ..derived });
         halted(
             app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
-            "derived last Unzen block",
+            "finalized last Unzen block",
         );
-
-        app.switch_genesis = None;
-        let unzen = app.params.switch.as_ref().unwrap().unzen_inbox;
-        app.l1().state().unzen_finalized_hash = Some((unzen, tip.hash_slow()));
+        app.l1().state().unzen_finalized_hash = Some((UNZEN_INBOX, tip.hash_slow()));
         halted(
             app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
             "own EL header contradicts the Etna start",
         );
         halted(app.check_switch_header(&wrong, &tip), "own EL header contradicts the Etna start");
-        app.l1().state().unzen_finalized_hash = Some((unzen, honest.genesis_hash));
+        app.l1().state().unzen_finalized_hash = None;
+        let result = app.verify_switch_genesis(&honest, &fx.witness.l1_header).await;
+        assert!(matches!(result, Err(AbciError::Trust(_))), "unfinalized: {result:?}");
+        app.l1().state().unzen_finalized_hash = Some((UNZEN_INBOX, honest.genesis_hash));
         app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
     }
 

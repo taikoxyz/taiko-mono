@@ -89,7 +89,7 @@ pub use server::{
 pub use store::{
     AppState, ExecutionFloor, FallbackReason, SignerStatus, Signers, Store, StoreError,
 };
-pub use switch::{SwitchGenesis, l2_signal_service_address};
+pub use switch::l2_signal_service_address;
 pub use types::{
     AccountWitness, AnchorState, GenerationRecord, GenesisRecord, InboxFacts, ParentInfo,
     StorageProof,

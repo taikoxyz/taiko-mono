@@ -11,8 +11,8 @@ The protocol rules are specified in the
 client, and names the spec section where an operator needs a rule.
 
 Mainnet and Hoodi run the Unzen `driver` from `main` builds. This revision keeps the `driver` and
-the `whitelist-preconfirmation-driver`, adds the staged `etna-handoff` command (see
-[Unzen to Etna handoff](docs/unzen-etna-handoff.md)) and removes only the `proposer` command. The
+the `whitelist-preconfirmation-driver` and removes only the `proposer` command. A node moves from
+`driver` to `abci` by hand ([Unzen to Etna handoff](docs/unzen-etna-handoff.md)). The
 `codex/taiko-client-rs-2.3.x` branch keeps `proposer`. Release its fixes with manual
 `taiko-alethia-client-rs-v2.3.x` tags, which publish to the existing `taiko-client-rs` image
 repository; Release Please targets `main` only.
@@ -64,8 +64,8 @@ asks the app's private control socket before every signature (see
 
 | Path                   | Description                                                                                                                       |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `bin/client/`          | The `taiko-client` binary (`driver`, `etna-handoff`, `abci`, `abci-genesis`, `lander`)                                            |
-| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `etna-handoff` commands                                                       |
+| `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)                        |
+| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands                                   |
 | `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                               |
 | `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes, the lander and the Raiko2 guests                                              |
 | `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                             |
@@ -166,7 +166,7 @@ on replay. The signer's side is in
 
 The ABCI app, its [start decision](#start-decision) included, and the standalone lander support
 Etna start S = 0 and an authenticated nonzero start after
-[the Unzen driver handoff](docs/unzen-etna-handoff.md); its
+[the Unzen to Etna handoff](docs/unzen-etna-handoff.md); its
 [First landing](docs/unzen-etna-handoff.md#first-landing) section covers the lander's switch checks.
 
 ## Prerequisites
@@ -894,8 +894,8 @@ committing those values to the Inbox.
 
 ### L1 beacon node requirements
 
-The Unzen driver, behind `driver`, `whitelist-preconfirmation-driver` and `etna-handoff`, reads
-each proposal's blobs from the L1 beacon node set by `--l1.beacon`, through
+The Unzen driver, behind `driver` and `whitelist-preconfirmation-driver`, reads each proposal's
+blobs from the L1 beacon node set by `--l1.beacon`, through
 `GET /eth/v1/beacon/blobs/{block_id}?versioned_hashes=...`, and checks every blob against its
 versioned hash. On Prysm, use v7.1.8 or later: v6.1.0 to v7.1.7 drop the connection when a
 requested blob appears twice in its block

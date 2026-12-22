@@ -308,8 +308,6 @@ pub struct App<L: L1Source, E: Engine> {
     connections: ConnectionEpoch,
     /// This process's checkpoint progress.
     trust: trust::Trust,
-    /// Last Unzen block independently derived by the complete driver from own finalized L1.
-    switch_genesis: Option<crate::switch::SwitchGenesis>,
 }
 
 impl From<GenesisError> for AbciError {
@@ -441,7 +439,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             el_reconciled_epoch: None,
             connections: ConnectionEpoch::default(),
             trust: trust::Trust::default(),
-            switch_genesis: None,
         };
         app.publish_state_metrics();
         Ok(app)

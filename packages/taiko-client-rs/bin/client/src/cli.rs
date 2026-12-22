@@ -10,7 +10,7 @@ use std::{future::Future, time::Duration};
 use crate::{
     commands::{
         abci::AbciSubCommand, abci_genesis::AbciGenesisSubCommand, driver::DriverSubCommand,
-        etna_handoff::EtnaHandoffSubCommand, lander::LanderSubCommand,
+        lander::LanderSubCommand,
         whitelist_preconfirmation_driver::WhitelistPreconfirmationDriverSubCommand,
     },
     error::{CliError, Result},
@@ -30,8 +30,6 @@ pub enum Commands {
     Driver(Box<DriverSubCommand>),
     /// Run the whitelist preconfirmation driver with whitelist P2P protocol.
     WhitelistPreconfirmationDriver(Box<WhitelistPreconfirmationDriverSubCommand>),
-    /// Synchronize Unzen to its finalized end, then serve Etna ABCI on the same EL.
-    EtnaHandoff(Box<EtnaHandoffSubCommand>),
     /// Run the ABCI++ application of the Etna PoS chain for CometBFT.
     Abci(Box<AbciSubCommand>),
     /// Run the permissionless Etna lander with the dummy proof provider.
@@ -55,7 +53,6 @@ impl Cli {
         match self.subcommand {
             Commands::Driver(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::WhitelistPreconfirmationDriver(cmd) => Self::run_until_shutdown(cmd.run()),
-            Commands::EtnaHandoff(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::Abci(cmd) => Self::run_until_shutdown(cmd.run()),
             // Exit 0 under --land-to means the landing is confirmed, so a signal before that is a
             // failure, as for any one-shot command.
