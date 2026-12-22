@@ -71,6 +71,7 @@ func newTestProcessor(profitableOnly bool) *Processor {
 
 type recordingQueue struct {
 	mu                  sync.Mutex
+	beforePublish       func()
 	publishErr          error
 	ackErr              error
 	nackErr             error
@@ -106,6 +107,10 @@ func (q *recordingQueue) Publish(
 	headers map[string]interface{},
 	expiration *string,
 ) error {
+	if q.beforePublish != nil {
+		q.beforePublish()
+	}
+
 	q.mu.Lock()
 	defer q.mu.Unlock()
 

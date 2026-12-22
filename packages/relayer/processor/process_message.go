@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"strings"
-	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
@@ -119,6 +118,17 @@ func (p *Processor) processMessage(
 		return true, msgBody.TimesRetried, nil
 	}
 
+	// Move the expected retry from parked to in flight under one lock so a
+	// crawler copy cannot start in between.
+	if retry, parked := p.parkedMessages.Load(key); parked {
+		if msgBody.TimesRequeued != *retry.(*uint64) {
+			p.inFlightMu.Unlock()
+			return false, msgBody.TimesRetried, nil
+		}
+
+		p.parkedMessages.CompareAndDelete(key, retry)
+	}
+
 	p.inFlight[key] = make(chan struct{})
 	p.inFlightMu.Unlock()
 
@@ -166,41 +176,8 @@ func (p *Processor) processMessage(
 	// destQuotaManager is optional, it will not be set for L1-L2 bridging
 	// but will be set for L2-L1 bridging.
 	if p.destQuotaManager != nil {
-		eventType, canonicalToken, amount, err := relayer.DecodeMessageData(
-			msgBody.Event.Message.Data,
-			msgBody.Event.Message.Value,
-		)
-		if err != nil {
+		if err := p.checkQuota(ctx, &msgBody.Event.Message); err != nil {
 			return false, msgBody.TimesRetried, err
-		}
-
-		// don't check quota for NFTs
-		if eventType == relayer.EventTypeSendERC20 || eventType == relayer.EventTypeSendETH {
-			// default to ETH (zero address) and msg value, overwrite if ERC20
-			var tokenAddress = relayer.ZeroAddress
-
-			var value = msgBody.Event.Message.Value
-
-			if eventType == relayer.EventTypeSendERC20 {
-				tokenAddress = canonicalToken.Address()
-				value = amount
-			}
-
-			hasQuota, waitUntil, err := p.hasQuotaAvailable(ctx, tokenAddress, value)
-			if err != nil {
-				return false, msgBody.TimesRetried, err
-			}
-
-			if !hasQuota {
-				// wait until quota available
-				slog.Info("quota not available for token", "waitUntil", waitUntil)
-
-				select {
-				case <-ctx.Done():
-					return false, msgBody.TimesRetried, ctx.Err()
-				case <-time.After(time.Duration(int64(waitUntil)) * time.Second):
-				}
-			}
 		}
 	}
 
@@ -406,6 +383,11 @@ func (p *Processor) sendProcessMessageCall(
 		Data: data,
 	})
 	if err != nil {
+		// Other claims can use up the quota while this one waits for its proof.
+		if p.destQuotaManager != nil && revertData(err) == outOfQuota {
+			return nil, errOutOfQuota
+		}
+
 		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 
