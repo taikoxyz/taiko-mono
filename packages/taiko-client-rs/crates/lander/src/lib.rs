@@ -51,8 +51,5 @@ pub mod metrics;
 /// The collect, prove and land loop.
 pub mod runner;
 
-/// The encoded-size bound of retained execution headers.
-pub mod history;
-
 /// Lossless native stock-Comet certificates and key-bearing block evidence.
 pub mod native;

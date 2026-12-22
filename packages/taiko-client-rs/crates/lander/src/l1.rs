@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use std::{collections::BTreeMap, time::Duration};
 
 use crate::{
-    contracts::IEtnaInbox,
+    contracts::IEtnaInbox::maxBatchBlocksCall,
     error::{LanderError, Result, sanitized_rpc_error},
     types::LandingSnapshot,
 };
@@ -102,8 +102,6 @@ pub trait LandingSource: Send + Sync {
     ) -> Result<Option<AccountWitness>> {
         Ok(None)
     }
-    /// Read an untrusted public execution header; the builder verifies checkpoint ancestry.
-    async fn execution_header(&self, number: u64) -> Result<Header>;
     /// The anchor of the generation's start o (R after a recovery, `L1_0` at generation zero).
     /// Only its number serves a block rule.
     async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState>;
@@ -136,7 +134,7 @@ pub trait LandingSource: Send + Sync {
         snapshot: &LandingSnapshot,
         anchors: &[AnchorState],
     ) -> Result<Vec<RawL1Header>>;
-    /// Authenticate the V1 deployment and its `configHash()`, and read `maxBatchBlocks`.
+    /// Authenticate the snapshot and read the Inbox's `maxBatchBlocks`.
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment>;
     /// The canonical L1 hash at a requested number, including receipt blocks.
     async fn canonical_hash(&self, number: u64) -> Result<B256>;
@@ -401,11 +399,6 @@ impl LandingSource for RpcLandingSource {
         Ok(Some(account_witness(response)))
     }
 
-    /// Return public EL data for pure checkpoint-bound history authentication.
-    async fn execution_header(&self, number: u64) -> Result<Header> {
-        self.el_header(number).await
-    }
-
     async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
         self.anchor_at(snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number))
             .await
@@ -468,35 +461,23 @@ impl LandingSource for RpcLandingSource {
         Ok(headers)
     }
 
-    /// Three `eth_call`s at one canonical L1 block; no code read, since no rule pins the
-    /// implementation. The matching config hash also shows the Inbox is initialized.
+    /// The snapshot proves the config hash, which also shows the Inbox is initialized. No code is
+    /// read, since no rule pins the implementation.
     async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<Deployment> {
         authenticate_snapshot(snapshot, &self.params)?;
-        macro_rules! read {
-            ($call:ident) => {{
-                let call = IEtnaInbox::$call {};
-                let bytes = self
-                    .l1
-                    .call(
-                        TransactionRequest::default()
-                            .to(snapshot.inbox)
-                            .input(call.abi_encode().into()),
-                    )
-                    .block(BlockId::hash_canonical(snapshot.l1_block_hash))
-                    .await
-                    .map_err(rpc_error)?;
-                IEtnaInbox::$call::abi_decode_returns(&bytes)
-                    .map_err(|_| LanderError::Configuration("invalid Inbox ABI response".into()))?
-            }};
-        }
-        let chain = read!(l2ChainIdCall);
-        let config = read!(configHashCall);
-        if chain != snapshot.l2_chain_id || config != self.params.config_hash() {
-            return Err(LanderError::Configuration(
-                "Inbox deployment/configuration mismatch".into(),
-            ));
-        }
-        Ok(Deployment { max_batch_blocks: read!(maxBatchBlocksCall) })
+        let bytes = self
+            .l1
+            .call(
+                TransactionRequest::default()
+                    .to(snapshot.inbox)
+                    .input(maxBatchBlocksCall {}.abi_encode().into()),
+            )
+            .block(BlockId::hash_canonical(snapshot.l1_block_hash))
+            .await
+            .map_err(rpc_error)?;
+        let max_batch_blocks = maxBatchBlocksCall::abi_decode_returns(&bytes)
+            .map_err(|_| LanderError::Configuration("invalid Inbox ABI response".into()))?;
+        Ok(Deployment { max_batch_blocks })
     }
 
     async fn canonical_hash(&self, number: u64) -> Result<B256> {

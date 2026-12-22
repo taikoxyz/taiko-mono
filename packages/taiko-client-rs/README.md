@@ -342,9 +342,9 @@ Logs identify failed endpoints without exposing credentials or upstream response
 
 The public blob payload carries execution blocks only (spec section 5.2, Blob payload). The
 `land` input and statement are spec section 6.1 (land). At startup and for each batch the lander
-reads the Inbox's L2 chain id, configuration hash and `maxBatchBlocks`. A configuration hash that
-matches its own also shows the Inbox is initialized. After proving and before sending it rechecks
-the checkpoint frontier and the reference block.
+reads the Inbox's `maxBatchBlocks`. Each Inbox snapshot proves the configuration hash, which must
+match the lander's own and also shows the Inbox is initialized. After proving and before sending it
+rechecks the checkpoint frontier and the reference block.
 
 Landings go through the base transaction manager (`base-tx-manager`): it estimates gas, prices a
 blob transaction with its blob fee policy, attaches an EIP-7594 sidecar, resubmits with bumped fees

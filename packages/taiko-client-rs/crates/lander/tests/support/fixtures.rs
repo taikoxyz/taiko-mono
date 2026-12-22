@@ -26,7 +26,8 @@ use lander::{
     committee::Validators,
     l1::{LandingSource, RpcLandingSource},
     validate::{
-        EnvelopeContext, commit_hash, verify_commit, verify_envelope, verify_structure_at_start,
+        EnvelopeContext, commit_hash, select_envelope_rules, verify_commit,
+        verify_selected_envelope, verify_structure_at_start,
     },
 };
 use sha2::{Digest, Sha256};
@@ -209,21 +210,20 @@ impl FixtureChain {
                 parent.hash_slow(),
                 self.start,
             )?;
-            let facts = verify_envelope(
-                envelope,
-                EnvelopeContext {
-                    recovery: None,
-                    bft_time_secs: time,
-                    // The same set signs every height, and every LastCommit is complete.
-                    miss_bitmap: 0,
-                    parent: &parent_info,
-                    parent_anchor,
-                    generation: 0,
-                    genesis: &fixture.genesis,
-                    max_anchor_age: super::contracts::MAX_ANCHOR_AGE,
-                    params: &fixture.params,
-                },
-            )?;
+            let context = EnvelopeContext {
+                recovery: None,
+                bft_time_secs: time,
+                // The same set signs every height, and every LastCommit is complete.
+                miss_bitmap: 0,
+                parent: &parent_info,
+                parent_anchor,
+                generation: 0,
+                genesis: &fixture.genesis,
+                max_anchor_age: super::contracts::MAX_ANCHOR_AGE,
+                params: &fixture.params,
+            };
+            let anchor = select_envelope_rules(&envelope, context)?;
+            let facts = verify_selected_envelope(envelope, context, anchor)?;
             self.blocks.push(pair);
             self.headers.push(header);
             self.anchors.push(facts.anchor);
@@ -453,14 +453,6 @@ impl LandingSource for FixtureLanding {
         proxy: alloy_primitives::Address,
     ) -> lander::error::Result<Option<abci::AccountWitness>> {
         self.rpc.start_proxy_witness(snapshot, proxy).await
-    }
-    async fn execution_header(&self, number: u64) -> lander::error::Result<Header> {
-        if number < self.chain.start {
-            return self.rpc.execution_header(number).await;
-        }
-        self.chain.headers.get(self.chain.index(number)).cloned().ok_or_else(|| {
-            lander::LanderError::Unavailable(format!("required execution history height {number}"))
-        })
     }
     async fn start_anchor(&self, snapshot: &LandingSnapshot) -> lander::error::Result<AnchorState> {
         self.rpc.start_anchor(snapshot).await

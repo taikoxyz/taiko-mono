@@ -60,10 +60,6 @@ impl LandingSource for Decided {
         Err(unread("L1"))
     }
 
-    async fn execution_header(&self, _: u64) -> Result<alloy_consensus::Header> {
-        Err(unread("L2"))
-    }
-
     async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
         Err(unread("L1"))
     }

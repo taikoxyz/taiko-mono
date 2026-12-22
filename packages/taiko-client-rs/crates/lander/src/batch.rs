@@ -15,7 +15,6 @@ use crate::{
     config::COMET_BLOCK_MAX_BYTES,
     contracts::IEtnaInbox::LandInput,
     error::{LanderError, Result},
-    history,
     l1::{LandingSource, ParentContext},
     proof::ProofRequest,
     statement,
@@ -582,7 +581,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let mut retained = self.checkpoint_cache.lock().await;
         let cached = retained.take();
         let parent = self.l1.parent_header(snapshot).await?;
-        history::check_header_capacity(&parent.header)?;
         if parent.header.number != snapshot.checkpoint_height ||
             parent.header.hash_slow() != snapshot.checkpoint_hash
         {
@@ -620,8 +618,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(())
     }
 
-    /// Hash-check the checkpoint's EL parent link, its anchor, the sets that sign p and p + 1 and
-    /// the checkpoint BFT certificate.
+    /// Check the checkpoint's EL header, its anchor, the sets that sign p and p + 1 and the
+    /// checkpoint BFT certificate.
     ///
     /// Above the generation's start, p's anchor witness is checked against p's EL header, not L1
     /// ancestry. The archived sets are accepted only when they hash to header(p)'s
@@ -629,22 +627,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
     async fn reconstruct_checkpoint(
         &self,
         snapshot: &LandingSnapshot,
-        mut parent: ParentContext,
+        parent: ParentContext,
     ) -> Result<BatchStart> {
-        // The parent's own parent supplies the base-fee grandparent timestamp.
-        parent.grandparent_timestamp = match snapshot.checkpoint_height.checked_sub(1) {
-            Some(below) => {
-                let header = self.l1.execution_header(below).await?;
-                history::check_header_capacity(&header)?;
-                if header.number != below || parent.header.parent_hash != header.hash_slow() {
-                    return Err(LanderError::Safety(
-                        "execution history hash/height links are discontinuous".into(),
-                    ));
-                }
-                header.timestamp
-            }
-            None => 0,
-        };
         if snapshot.recovery.as_ref().is_some_and(|recovery| {
             parent.header.number == recovery.height && parent.header.hash_slow() != recovery.el_hash
         }) {
@@ -1314,7 +1298,8 @@ mod tests {
         fixture: RwLock<Arc<Fixture>>,
         /// The `maxBatchBlocks` the Inbox reports now, which a builder read at startup.
         max_batch_blocks: AtomicU64,
-        history_reads: AtomicUsize,
+        /// Two for each checkpoint built above the generation's first blocks.
+        validator_reads: AtomicUsize,
         inbox_reads: AtomicUsize,
         list_reads: AtomicUsize,
         parent_reads: AtomicUsize,
@@ -1334,7 +1319,7 @@ mod tests {
             Arc::new(Self {
                 fixture: RwLock::new(Arc::new(fixture)),
                 max_batch_blocks: AtomicU64::new(MAX_BATCH_BLOCKS),
-                history_reads: AtomicUsize::new(0),
+                validator_reads: AtomicUsize::new(0),
                 inbox_reads: AtomicUsize::new(0),
                 list_reads: AtomicUsize::new(0),
                 parent_reads: AtomicUsize::new(0),
@@ -1383,6 +1368,7 @@ mod tests {
             &self,
             height: u64,
         ) -> Result<Vec<(abci::key::ConsensusKey, u64)>> {
+            self.validator_reads.fetch_add(1, Ordering::Relaxed);
             self.fixture().archive_validators(height).await
         }
     }
@@ -1408,11 +1394,6 @@ mod tests {
                 parent.header.timestamp += 1;
             }
             Ok(parent)
-        }
-
-        async fn execution_header(&self, number: u64) -> Result<alloy_consensus::Header> {
-            self.history_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().execution_header(number).await
         }
 
         async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
@@ -1807,7 +1788,7 @@ mod tests {
         b.validate_checkpoint(&snapshot).await.unwrap();
         b.observe(&snapshot).await.unwrap();
         b.prepare(snapshot.clone()).await.unwrap().unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 1);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
         assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.parent_reads.load(Ordering::Relaxed), 3);
@@ -1825,7 +1806,7 @@ mod tests {
         advanced.l1_headers.insert(header.number, advanced.snapshot.l1_header.clone());
         *source.fixture.write().unwrap() = Arc::new(advanced);
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 1);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
         assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 1);
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
     }
@@ -1843,9 +1824,9 @@ mod tests {
         source.anchor_reorg.store(true, Ordering::Relaxed);
         assert!(b.observe(&snapshot).await.is_err(), "a reorged proving anchor cannot be reused");
         source.anchor_reorg.store(false, Ordering::Relaxed);
-        let reads = source.history_reads.load(Ordering::Relaxed);
+        let reads = source.validator_reads.load(Ordering::Relaxed);
         b.validate_checkpoint(&snapshot).await.unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), reads + 1);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), reads + 2);
     }
 
     #[tokio::test]
@@ -1855,11 +1836,11 @@ mod tests {
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
         *source.fixture.write().unwrap() = Arc::new(Fixture::new(30, 30));
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
         assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 0);
         assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
         b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
     }
 
     #[tokio::test]
@@ -1870,10 +1851,10 @@ mod tests {
         b.validate_checkpoint(&snapshot).await.unwrap();
         source.snapshot_reorg.store(true, Ordering::Relaxed);
         assert!(matches!(b.validate_checkpoint(&snapshot).await, Err(LanderError::Stale(_))));
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 1);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
         source.snapshot_reorg.store(false, Ordering::Relaxed);
         b.validate_checkpoint(&snapshot).await.unwrap();
-        assert_eq!(source.history_reads.load(Ordering::Relaxed), 2);
+        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
     }
 
     #[tokio::test]
@@ -2005,9 +1986,13 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(matches!(b.validate_checkpoint(&changed).await, Err(LanderError::Safety(_))));
-            let reads = source.history_reads.load(Ordering::Relaxed);
+            let reads = source.validator_reads.load(Ordering::Relaxed);
             b.validate_checkpoint(&snapshot).await.unwrap();
-            assert_eq!(source.history_reads.load(Ordering::Relaxed), reads, "mutation {mutation}");
+            assert_eq!(
+                source.validator_reads.load(Ordering::Relaxed),
+                reads,
+                "mutation {mutation}"
+            );
             // The checkpoint's extraData names generation zero, so no start is built either.
             if mutation == 0 {
                 assert!(matches!(b.checkpoint(&changed).await, Err(LanderError::Safety(_))));
@@ -2179,52 +2164,6 @@ mod tests {
             three.prepare(fixture.snapshot.clone()).await,
             Err(LanderError::Capacity(_))
         ));
-    }
-
-    #[tokio::test]
-    async fn builder_and_observe_reject_missing_and_forged_required_history() {
-        for mutation in 0..5 {
-            let mut fixture = Fixture::new(24, 30);
-            match mutation {
-                0 => {
-                    fixture.headers.remove(&23);
-                }
-                1 => fixture.headers.get_mut(&23).unwrap().number = 22,
-                2 => {
-                    fixture.headers.get_mut(&23).unwrap().parent_hash = alloy_primitives::B256::ZERO
-                }
-                3 => {
-                    fixture.headers.get_mut(&23).unwrap().extra_data =
-                        abci::rules::encode_extra_data(&abci::rules::ExtraData {
-                            basefee_sharing_pctg: abci::rules::BASEFEE_SHARING_PCTG,
-                            generation: 1,
-                            anchor: 11,
-                            miss_bitmap: 0,
-                        })
-                        .unwrap()
-                }
-                4 => {
-                    fixture.headers.get_mut(&23).unwrap().parent_beacon_block_root =
-                        Some(alloy_primitives::B256::ZERO)
-                }
-                _ => unreachable!(),
-            }
-            let fixture = Arc::new(fixture);
-            for observation in [false, true] {
-                let b = builder(fixture.clone(), limits(1));
-                let error = if observation {
-                    b.observe(&fixture.snapshot).await.unwrap_err()
-                } else {
-                    b.prepare(fixture.snapshot.clone()).await.unwrap_err()
-                };
-                if mutation == 0 {
-                    assert!(matches!(error, LanderError::Unavailable(_)));
-                    assert!(error.to_string().contains("height 23"));
-                } else {
-                    assert!(matches!(error, LanderError::Safety(_)), "{error}");
-                }
-            }
-        }
     }
 
     #[tokio::test]

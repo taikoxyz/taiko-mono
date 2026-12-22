@@ -961,19 +961,11 @@ impl LandingSource for Fixture {
     async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext> {
         Ok(ParentContext {
             header: self.headers[&snapshot.checkpoint_height].clone(),
-            // The builder reads the grandparent via `execution_header`; this is only a fallback.
             grandparent_timestamp: snapshot
                 .checkpoint_height
                 .checked_sub(1)
                 .and_then(|below| self.headers.get(&below))
                 .map_or(0, |header| header.timestamp),
-        })
-    }
-    async fn execution_header(&self, number: u64) -> Result<Header> {
-        self.headers.get(&number).cloned().ok_or_else(|| {
-            LanderError::Unavailable(format!(
-                "required execution history height {number} unavailable"
-            ))
         })
     }
     async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {

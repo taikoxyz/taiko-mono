@@ -7,7 +7,7 @@ use abci::{
     AnchorState, ChainParams, ChainParamsExt, GenesisRecord, InboxFacts, l1::header::RawL1Header,
 };
 use alloy_consensus::Header;
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256, Bytes, U256};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -833,117 +833,87 @@ fn checkpoint_anchor_reads_only_the_extra_data_prefix() {
     }
 }
 
-/// Reads are pinned to the snapshot block; no pause flag is read.
+/// The read is pinned to the snapshot block.
 #[tokio::test]
-async fn deployment_reads_only_checked_getters_and_max_batch_blocks() {
-    use crate::contracts::IEtnaInbox;
+async fn deployment_reads_only_max_batch_blocks() {
+    use crate::contracts::IEtnaInbox::maxBatchBlocksCall;
     use alloy::sol_types::{SolCall, SolValue};
-    use alloy_primitives::Bytes;
-    use std::sync::atomic::{AtomicU8, Ordering};
-    let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 12);
-    let advanced = crate::test_utils::consensus_mpt::Fixture::new(18, 30);
-    let mode = Arc::new(AtomicU8::new(0));
-    let control = mode.clone();
-    let config = fixture.snapshot.config_hash;
-    let chain_id = fixture.params.l2_chain_id;
-    let hash_a = fixture.snapshot.l1_block_hash;
-    let hash_b = advanced.snapshot.l1_block_hash;
+    let fixture = crate::test_utils::consensus_mpt::Fixture::new(18, 30);
+    let pin = json!({"blockHash": fixture.snapshot.l1_block_hash, "requireCanonical": true});
     let server = rpc(move |request| {
-        let mode = control.load(Ordering::Relaxed);
-        let pin = request["params"].as_array().unwrap().last().unwrap();
-        assert!(
-            [hash_a, hash_b]
-                .iter()
-                .any(|hash| pin == &json!({"blockHash": hash, "requireCanonical": true}))
+        assert_eq!(request["method"], "eth_call");
+        assert_eq!(request["params"][1], pin);
+        assert_eq!(
+            request["params"][0]["input"],
+            json!(Bytes::from(maxBatchBlocksCall {}.abi_encode()))
         );
-        match request["method"].as_str().unwrap() {
-            "eth_call" => {
-                let input = request["params"][0]
-                    .get("input")
-                    .or_else(|| request["params"][0].get("data"))
-                    .unwrap();
-                let input: Bytes = serde_json::from_value(input.clone()).unwrap();
-                macro_rules! answer {
-                    ($call:ident, $value:expr) => {
-                        if input.as_ref() == IEtnaInbox::$call::SELECTOR {
-                            return json!(Bytes::from(($value).abi_encode()));
-                        }
-                    };
-                }
-                answer!(l2ChainIdCall, U256::from(chain_id));
-                answer!(configHashCall, if mode == 5 { B256::ZERO } else { config });
-                answer!(maxBatchBlocksCall, U256::from(120));
-                panic!("invented or unexpected ABI getter: {input}");
-            }
-            method => panic!("unexpected deployment RPC {method}"),
-        }
+        json!(Bytes::from(U256::from(120).abi_encode()))
     })
     .await;
-    let source =
-        RpcLandingSource::new(server.provider.clone(), server.provider.clone(), fixture.params);
-    let calls = || server.requests.lock().unwrap().len();
-    for snapshot in [&fixture.snapshot, &advanced.snapshot] {
-        mode.store(0, Ordering::Relaxed);
-        let before = calls();
-        assert_eq!(
-            source.deployment(snapshot).await.unwrap(),
-            crate::l1::Deployment { max_batch_blocks: 120 }
-        );
-        assert_eq!(calls() - before, 3, "exactly the three checked getters, no eth_getCode");
-    }
-    assert!(server.requests.lock().unwrap().iter().all(|request| request["method"] == "eth_call"));
-    mode.store(5, Ordering::Relaxed);
-    assert!(matches!(
-        source.deployment(&fixture.snapshot).await,
-        Err(LanderError::Configuration(_))
-    ));
+    let source = RpcLandingSource::new(
+        server.provider.clone(),
+        server.provider.clone(),
+        fixture.params.clone(),
+    );
+    assert_eq!(
+        source.deployment(&fixture.snapshot).await.unwrap(),
+        crate::l1::Deployment { max_batch_blocks: 120 }
+    );
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
 }
 
-/// A `configHash()` over another staking proxy, U or L2 chain id is refused.
-#[tokio::test]
-async fn deployment_with_another_config_hash_is_refused() {
-    use crate::contracts::IEtnaInbox;
-    use alloy::sol_types::{SolCall, SolValue};
-    use alloy_primitives::{Address, Bytes};
+/// A proven configuration hash over another staking proxy, U or L2 chain id is refused.
+#[test]
+fn snapshot_of_another_deployment_is_refused() {
     let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 12);
     let params = fixture.params.clone();
-    assert_eq!(fixture.snapshot.config_hash, params.config_hash());
-    let others = [
-        ChainParams { staking: Address::repeat_byte(0x11), ..params.clone() }.config_hash(),
-        ChainParams { unsettled_limit: params.unsettled_limit + 1, ..params.clone() }.config_hash(),
-        ChainParams { l2_chain_id: params.l2_chain_id + 1, ..params.clone() }.config_hash(),
-    ];
-    for answered in others.into_iter().chain([params.config_hash()]) {
-        let chain_id = params.l2_chain_id;
-        let server = rpc(move |request| {
-            let input = request["params"][0]
-                .get("input")
-                .or_else(|| request["params"][0].get("data"))
-                .unwrap();
-            let input: Bytes = serde_json::from_value(input.clone()).unwrap();
-            macro_rules! answer {
-                ($call:ident, $value:expr) => {
-                    if input.as_ref() == IEtnaInbox::$call::SELECTOR {
-                        return json!(Bytes::from(($value).abi_encode()));
-                    }
-                };
-            }
-            answer!(l2ChainIdCall, U256::from(chain_id));
-            answer!(configHashCall, answered);
-            answer!(maxBatchBlocksCall, U256::from(120));
-            panic!("unexpected deployment getter: {input}");
+    let mut snapshot = fixture.snapshot.clone();
+    crate::l1::authenticate_snapshot(&snapshot, &params).unwrap();
+    let other_chain = ChainParams { l2_chain_id: params.l2_chain_id + 1, ..params.clone() };
+    for other in [
+        ChainParams { staking: Address::repeat_byte(0x11), ..params.clone() },
+        ChainParams { unsettled_limit: params.unsettled_limit + 1, ..params.clone() },
+        other_chain,
+    ] {
+        snapshot.l2_chain_id = other.l2_chain_id;
+        let result = crate::l1::authenticate_snapshot(&snapshot, &other);
+        assert!(matches!(&result, Err(LanderError::Configuration(_))), "{result:?}");
+    }
+}
+
+/// The checkpoint header must hash to the snapshot's checkpoint, and the header below it to the
+/// checkpoint header's parent hash.
+#[tokio::test]
+async fn parent_header_authenticates_the_checkpoint_and_the_header_below() {
+    let fixture = crate::test_utils::consensus_mpt::Fixture::new(24, 30);
+    for mutation in 0..4 {
+        let mut headers = fixture.headers.clone();
+        match mutation {
+            1 => headers.get_mut(&24).unwrap().timestamp += 1,
+            2 => headers.get_mut(&23).unwrap().timestamp += 1,
+            3 => drop(headers.remove(&23)),
+            _ => {}
+        }
+        let l2 = rpc(move |request| {
+            assert_eq!(request["method"], "eth_getBlockByNumber");
+            let number: alloy_primitives::U64 =
+                serde_json::from_value(request["params"][0].clone()).unwrap();
+            headers
+                .get(&number.to::<u64>())
+                .map_or(Value::Null, |header| json_header(&RawL1Header::from(header)))
         })
         .await;
         let source =
-            RpcLandingSource::new(server.provider.clone(), server.provider.clone(), params.clone());
-        let result = source.deployment(&fixture.snapshot).await;
-        if answered == params.config_hash() {
-            assert_eq!(result.unwrap(), crate::l1::Deployment { max_batch_blocks: 120 });
-        } else {
-            assert!(
-                matches!(&result, Err(LanderError::Configuration(_))),
-                "another deployment's configuration hash {answered}: {result:?}"
-            );
+            RpcLandingSource::new(l2.provider.clone(), l2.provider.clone(), fixture.params.clone());
+        let result = source.parent_header(&fixture.snapshot).await;
+        match mutation {
+            0 => {
+                let parent = result.unwrap();
+                assert_eq!(parent.header, fixture.headers[&24]);
+                assert_eq!(parent.grandparent_timestamp, fixture.headers[&23].timestamp);
+            }
+            3 => assert!(matches!(result, Err(LanderError::Unavailable(_))), "{result:?}"),
+            _ => assert!(matches!(result, Err(LanderError::Safety(_))), "{result:?}"),
         }
     }
 }

@@ -182,16 +182,6 @@ pub fn block_parts(block: &RawBlock) -> tendermint::block::parts::Header {
     .expect("nonempty protobuf block yields a nonempty SHA-256 part set")
 }
 
-/// [`verify_body_at_start`] for generation zero, whose fixed start is height 0.
-#[cfg(test)]
-pub fn verify_body(
-    pair: &CertifiedBlock,
-    expected_height: u64,
-    parent_el_hash: B256,
-) -> Result<EtnaEnvelope, ValidationError> {
-    verify_body_at_start(pair, expected_height, parent_el_hash, 0)
-}
-
 /// Recomputes every CometBFT body commitment and checks the EL height and parent link; an empty
 /// LastCommit is allowed only at start + 1.
 ///
@@ -262,18 +252,8 @@ pub fn verify_body_at_start(
     Ok(envelope)
 }
 
-/// Verifies a body's commitments and its link to the previous certificate (absent only at
-/// height one). Does not verify the certificate itself.
-pub fn verify_structure(
-    pair: &CertifiedBlock,
-    previous: Option<&CertifiedBlock>,
-    expected_height: u64,
-    parent_el_hash: B256,
-) -> Result<EtnaEnvelope, ValidationError> {
-    verify_structure_at_start(pair, previous, expected_height, parent_el_hash, 0)
-}
-
-/// As [`verify_structure`], allowing an empty LastCommit only at `start_height + 1`.
+/// Verifies a body's commitments and its link to the previous certificate, both absent only at
+/// `start_height + 1`. Does not verify the certificate itself.
 pub fn verify_structure_at_start(
     pair: &CertifiedBlock,
     previous: Option<&CertifiedBlock>,
@@ -292,7 +272,7 @@ pub fn verify_structure_at_start(
     Ok(envelope)
 }
 
-/// Authenticated context of one certified block for [`verify_envelope`].
+/// Authenticated context of one certified block for [`select_envelope_rules`].
 #[derive(Clone, Copy)]
 pub struct EnvelopeContext<'a> {
     /// Whole seconds of the CometBFT block timestamp.
@@ -315,7 +295,7 @@ pub struct EnvelopeContext<'a> {
     pub params: &'a ChainParams,
 }
 
-/// The ruleset-selecting checks of [`verify_envelope`], which read no staking state; returns the
+/// The ABCI app's ruleset-selecting block rules, which read no staking state; returns the
 /// block's anchor. Run before reading staking words so an unsupported ruleset is reported first.
 /// Ignores `context.miss_bitmap`.
 pub fn select_envelope_rules(
@@ -379,17 +359,8 @@ pub fn missing_validators(
     })
 }
 
-/// Validates the envelope with the ABCI app's own block rules ([`abci::app::validate_block`]).
-pub fn verify_envelope(
-    envelope: EtnaEnvelope,
-    context: EnvelopeContext<'_>,
-) -> Result<BlockFacts, ValidationError> {
-    let anchor = select_envelope_rules(&envelope, context)?;
-    verify_selected_envelope(envelope, context, anchor)
-}
-
-/// The rest of [`verify_envelope`] after [`select_envelope_rules`] returned `anchor` under the
-/// same `context`; the anchor witness is not verified again.
+/// The rest of the ABCI app's block rules after [`select_envelope_rules`] returned `anchor` under
+/// the same `context`; the anchor witness is not verified again.
 pub fn verify_selected_envelope(
     envelope: EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -427,6 +398,15 @@ mod tests {
         self, FixtureCommittee, committee, nil_vote, pair, raw_block,
     };
     use tendermint::Time;
+
+    /// Both halves of the block rules under one context.
+    fn verify_envelope(
+        envelope: EtnaEnvelope,
+        context: EnvelopeContext<'_>,
+    ) -> Result<BlockFacts, ValidationError> {
+        let anchor = select_envelope_rules(&envelope, context)?;
+        verify_selected_envelope(envelope, context, anchor)
+    }
 
     #[test]
     fn v1_certificate_rejects_another_app_version_even_with_valid_native_signatures() {
@@ -823,46 +803,49 @@ mod tests {
     fn committed_body_and_el_linkage_are_checked_independently() {
         let (_, committee, keys) = committee(&[1]);
         let original = pair(1, B256::repeat_byte(3), &committee, &keys, None);
-        verify_structure(&original, None, 1, B256::repeat_byte(3)).unwrap();
+        verify_structure_at_start(&original, None, 1, B256::repeat_byte(3), 0).unwrap();
         let mut block = original.clone();
         block.block.data[0].push(0);
         assert!(matches!(
-            verify_structure(&block, None, 1, B256::repeat_byte(3)),
+            verify_structure_at_start(&block, None, 1, B256::repeat_byte(3), 0),
             Err(ValidationError::Commitment("data"))
         ));
         let mut block = original.clone();
         block.block.header.evidence_hash = None;
         assert!(matches!(
-            verify_structure(&block, None, 1, B256::repeat_byte(3)),
+            verify_structure_at_start(&block, None, 1, B256::repeat_byte(3), 0),
             Err(ValidationError::Commitment("evidence"))
         ));
-        assert!(verify_structure(&original, None, 1, B256::repeat_byte(4)).is_err());
+        assert!(verify_structure_at_start(&original, None, 1, B256::repeat_byte(4), 0).is_err());
         // The lander leaves app_hash unchecked.
         let mut block = original.clone();
         block.block.header.app_hash = vec![0; 32].try_into().unwrap();
         crate::test_utils::consensus::resign(&mut block, &committee, &keys);
-        verify_structure(&block, None, 1, B256::repeat_byte(3)).unwrap();
+        verify_structure_at_start(&block, None, 1, B256::repeat_byte(3), 0).unwrap();
         let second = pair(2, B256::repeat_byte(5), &committee, &keys, Some(&original));
-        verify_structure(&second, Some(&original), 2, B256::repeat_byte(5)).unwrap();
+        verify_structure_at_start(&second, Some(&original), 2, B256::repeat_byte(5), 0).unwrap();
         let mut changed = second.clone();
         changed.block.last_commit.as_mut().unwrap().signatures[0] = CommitSig::BlockIdFlagAbsent;
-        assert!(verify_structure(&changed, Some(&original), 2, B256::repeat_byte(5)).is_err());
-        assert!(verify_structure(&second, None, 2, B256::repeat_byte(5)).is_err());
+        assert!(
+            verify_structure_at_start(&changed, Some(&original), 2, B256::repeat_byte(5), 0)
+                .is_err()
+        );
+        assert!(verify_structure_at_start(&second, None, 2, B256::repeat_byte(5), 0).is_err());
     }
     #[test]
     fn authenticates_initial_empty_commit_and_multi_part_blocks() {
         let (_, committee, keys) = committee(&[1]);
         let mut original = pair(1, B256::ZERO, &committee, &keys, None);
         assert_eq!(original.block.header.last_commit_hash, Some(merkle(&[])));
-        verify_structure(&original, None, 1, B256::ZERO).unwrap();
+        verify_structure_at_start(&original, None, 1, B256::ZERO, 0).unwrap();
         let mut wrong = original.clone();
         wrong.block.header.last_commit_hash = None;
         wrong.commit.block_id.part_set_header = block_parts(&raw_block(&wrong.block));
-        assert!(verify_structure(&wrong, None, 1, B256::ZERO).is_err());
+        assert!(verify_structure_at_start(&wrong, None, 1, B256::ZERO, 0).is_err());
         original.commit.block_id.part_set_header =
             tendermint::block::parts::Header::new(1, Hash::Sha256([9; 32])).unwrap();
         assert!(matches!(
-            verify_structure(&original, None, 1, B256::ZERO),
+            verify_structure_at_start(&original, None, 1, B256::ZERO, 0),
             Err(ValidationError::Commitment("block part set"))
         ));
         let mut big = pair(1, B256::ZERO, &committee, &keys, None);
@@ -874,7 +857,7 @@ mod tests {
         ));
         crate::test_utils::consensus::resign(&mut big, &committee, &keys);
         assert_eq!(big.commit.block_id.part_set_header.total, 2);
-        verify_structure(&big, None, 1, B256::ZERO).unwrap();
+        verify_structure_at_start(&big, None, 1, B256::ZERO, 0).unwrap();
         verify_commit(
             &big.commit,
             &big.block.header,

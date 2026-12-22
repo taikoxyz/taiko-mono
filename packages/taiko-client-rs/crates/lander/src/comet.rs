@@ -468,7 +468,7 @@ mod tests {
                 "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4",
             )
             .unwrap();
-            let result = crate::validate::verify_body(&pair, 1, B256::ZERO);
+            let result = crate::validate::verify_body_at_start(&pair, 1, B256::ZERO, 0);
             assert!(result.is_ok(), "{}: {result:?}", vector["name"]);
             let expected =
                 alloy_primitives::hex::decode(vector["block_proto"].as_str().unwrap()).unwrap();
@@ -487,18 +487,20 @@ mod tests {
             );
             let mut changed = pair.clone();
             changed.block.header.time = tendermint::Time::from_unix_timestamp(999, 0).unwrap();
-            assert!(crate::validate::verify_body(&changed, 1, B256::ZERO).is_err());
+            assert!(crate::validate::verify_body_at_start(&changed, 1, B256::ZERO, 0).is_err());
             let mut noncanonical = pair.clone();
             let mut bytes = noncanonical.raw_block.to_vec();
             bytes.extend_from_slice(&[0xf8, 0x07, 0x01]);
             noncanonical.raw_block = bytes.into();
-            assert!(crate::validate::verify_body(&noncanonical, 1, B256::ZERO).is_err());
+            assert!(
+                crate::validate::verify_body_at_start(&noncanonical, 1, B256::ZERO, 0).is_err()
+            );
         }
     }
 
     #[tokio::test]
     async fn reads_stock_go_blocks_and_commits_byte_for_byte() {
-        use crate::validate::{ValidationError, verify_body, verify_commit};
+        use crate::validate::{ValidationError, verify_body_at_start, verify_commit};
         use prost::Message;
         use tendermint_proto::v0_38::types::Commit as RawCommit;
 
@@ -560,7 +562,7 @@ mod tests {
                 "{name}"
             );
             // The shared fixture envelope only matches height 1.
-            match verify_body(&pair, height, B256::ZERO) {
+            match verify_body_at_start(&pair, height, B256::ZERO, 0) {
                 Ok(_) => assert_eq!(height, 1, "{name}"),
                 Err(ValidationError::Etna(reason)) if height > 1 => {
                     assert_eq!(reason, "execution height / parent hash mismatch", "{name}")

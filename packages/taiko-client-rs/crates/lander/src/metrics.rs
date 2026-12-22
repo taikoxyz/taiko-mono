@@ -78,7 +78,6 @@ static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
         "history_unavailable",
         "competing_checkpoint_or_reference",
         "unsupported_ruleset",
-        "fatal",
     ] {
         let _ = retries.with_label_values(&[reason]);
     }

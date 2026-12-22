@@ -432,7 +432,7 @@ async fn recovery_empty_last_commit_only_authenticates_at_first_generation_heigh
     let first = &f.blocks[&7];
     let parent = f.headers[&6].hash_slow();
     crate::validate::verify_structure_at_start(first, None, 7, parent, 6).unwrap();
-    assert!(crate::validate::verify_structure(first, None, 7, parent).is_err());
+    assert!(crate::validate::verify_structure_at_start(first, None, 7, parent, 0).is_err());
     assert!(crate::validate::verify_structure_at_start(first, None, 7, parent, 5).is_err());
     let mut bad = first.clone();
     bad.block.header.last_block_id = Some(first.commit.block_id);
@@ -453,19 +453,4 @@ async fn recovery_empty_last_commit_only_authenticates_at_first_generation_heigh
     raw.last_commit.as_mut().unwrap().height = 1;
     let malformed = CertifiedBlock::from_raw(raw, first.commit.clone()).unwrap();
     assert!(crate::validate::verify_structure_at_start(&malformed, None, 7, parent, 6).is_err());
-}
-
-#[tokio::test]
-async fn recovery_before_first_commit_waits_for_missing_history() {
-    let mut f = fixture(7, 6, 6).await;
-    f.headers.retain(|height, _| *height == 0 || *height == 5 || *height == 6);
-    let source = Arc::new(f);
-    assert!(matches!(
-        builder(source.clone()).validate_checkpoint(&source.snapshot).await,
-        Err(LanderError::Unavailable(_))
-    ));
-    assert!(matches!(
-        builder(source.clone()).prepare(source.snapshot.clone()).await,
-        Err(LanderError::Unavailable(_))
-    ));
 }

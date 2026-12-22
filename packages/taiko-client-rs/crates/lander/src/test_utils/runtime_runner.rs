@@ -222,9 +222,6 @@ impl LandingSource for MockL1 {
     async fn parent_header(&self, _: &LandingSnapshot) -> Result<ParentContext> {
         unreachable!("the runner reads no EL parent")
     }
-    async fn execution_header(&self, _: u64) -> Result<alloy_consensus::Header> {
-        unreachable!()
-    }
     async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
         unreachable!("the runner reads no start anchor")
     }
