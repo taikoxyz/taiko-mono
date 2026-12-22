@@ -7,12 +7,10 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 
@@ -304,58 +302,19 @@ func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, paren
 	return state.AnchorBlockNumber.Uint64(), nil
 }
 
-// checkLastVerifiedBlockMismatch logs an error if there is a mismatch between protocol's last verified block hash
-// and the corresponding L2 EE block hash.
-func (s *Syncer) checkLastVerifiedBlockMismatch(ctx context.Context) error {
-	coreState, err := s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
-	if err != nil {
-		return fmt.Errorf("failed to fetch core state: %w", err)
-	}
-
-	// If there is no finalized proposal yet, we skip the check.
-	if coreState.LastFinalizedProposalId.Cmp(common.Big0) == 0 {
-		return nil
-	}
-
-	lastBlockInBatch, err := s.rpc.L2Engine.LastL1OriginByBatchID(ctx, coreState.LastFinalizedProposalId)
-	if err != nil &&
-		err.Error() != ethereum.NotFound.Error() &&
-		err.Error() != eth.ErrProposalLastBlockUncertain.Error() {
-		return fmt.Errorf("failed to fetch last block in batch: %w", err)
-	}
-	// If the current L2 chain is behind of the last verified block, or the hash matches, return directly.
-	if lastBlockInBatch == nil || lastBlockInBatch.L2BlockHash == coreState.LastFinalizedBlockHash {
-		return nil
-	}
-
-	log.Error(
-		"Verified block mismatch",
-		"currentHeightToCheck", lastBlockInBatch.BlockID,
-		"chainBlockHash", lastBlockInBatch.L2BlockHash,
-		"transitionBlockHash", common.Hash(coreState.LastFinalizedBlockHash),
-	)
-	return nil
-}
-
 // checkReorg checks whether the L1 chain has been reorged, and resets the L1Current cursor if necessary.
 func (s *Syncer) checkReorg(
 	ctx context.Context,
 	proposalID *big.Int,
 ) (*rpc.ReorgCheckResult, error) {
-	// 1. Log a mismatch between L2 EE and the last verified block. L2 EE keeps the stale block until its proposal is
-	// derived again, so resetting the L1Current cursor here would repeat forever.
-	if err := s.checkLastVerifiedBlockMismatch(ctx); err != nil {
-		return nil, fmt.Errorf("failed to check if the verified blocks in L2 EE have been reorged: %w", err)
-	}
-
-	// 2. Proposal 1 has no prior proposal to validate against L1 origin data.
+	// 1. Proposal 1 has no prior proposal to validate against L1 origin data.
 	// Skipping the proposalID-1 reorg check here avoids treating normal genesis state
 	// as a synthetic reorg back to genesis.
 	if proposalID.Cmp(common.Big1) <= 0 {
 		return new(rpc.ReorgCheckResult), nil
 	}
 
-	// 3. Check if the L1 block of the previous proposal has been reorged.
+	// 2. Check if the L1 block of the previous proposal has been reorged.
 	reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(proposalID, common.Big1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
