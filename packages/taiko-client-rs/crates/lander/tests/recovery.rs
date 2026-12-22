@@ -3,7 +3,7 @@
 mod support;
 
 use alloy_consensus::Transaction;
-use alloy_primitives::{B256, Bytes, U256, address, keccak256};
+use alloy_primitives::{B256, Bytes, U256, address};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
 use lander::SidecarMode;
@@ -20,8 +20,6 @@ async fn lander_lands_a_reference_past_the_blockhash_window() -> Result<()> {
     let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
     fixture.expect_statement(request.batch.statement_hash).await?;
     let reference = request.batch.input.l1ReferenceBlockNumber.to::<u64>();
-    let reference_hash =
-        keccak256(request.batch.reference_headers.first().context("reference header")?);
     let history = address!("0000f90827f1c53a10cb7a02335b175320002935");
     anvil_request::<serde_json::Value>(p, "evm_setAutomine", serde_json::json!([false])).await?;
     let head = p.get_block_number().await?;
@@ -31,7 +29,7 @@ async fn lander_lands_a_reference_past_the_blockhash_window() -> Result<()> {
     mine_l1_blocks(p, reference + 300 - head).await?;
     assert_eq!(
         B256::from(p.get_storage_at(history, U256::from(reference % 8191)).await?),
-        reference_hash
+        request.batch.reference_hash
     );
     anvil_request::<serde_json::Value>(p, "evm_setAutomine", serde_json::json!([true])).await?;
     let mined = land(p, &request).await?;

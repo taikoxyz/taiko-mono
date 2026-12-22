@@ -313,12 +313,6 @@ it again. Batches can cross signing-set changes and switches between the candida
 fallback keys; batch timing and back-pressure follow spec sections 6.3 (Batches) and 6.4
 (Back-pressure).
 
-A batch's JSON-encoded proof request is bounded at 240 MiB: the lander refuses to start with a
-batch cap above 2,275 blocks (set `--max-blocks` to at most 2,275 unless the Inbox's
-`maxBatchBlocks` already lowers the cap), ends a batch's selection early when the next block's
-request bytes (its block and commit protobufs plus 48 KiB of staking reads and lists) would pass
-the budget, and refuses, before proving, a larger request.
-
 `--land-to HEIGHT` runs the lander once: it lands at most one batch, from the latest checkpoint p
 to HEIGHT, with the same selection and leaves as any batch. It exits 0 once a confirmed landing
 ended at HEIGHT on the chain of parent links from the latest checkpoint, whoever sent that landing
@@ -334,9 +328,8 @@ pinned to the exact L2 block hash, at p and at every height in (p, h). Those hei
 window (reth's `--rpc.eth-proof-window`, 0 by default) of at least `unsettled_limit` +
 `maxBatchBlocks` blocks plus a margin, or point it at an archive endpoint. A failed read is
 retried, so with a short window the lander waits and retries without landing; a proof that does
-not verify stops it. On a switching network, the first landing from S also carries `eth_getProof`
-reads of the L2 SignalService and `EtnaStaking` proxies' implementation slots at S from the same
-endpoint.
+not verify stops it. On a switching network, the first landing from S also reads `eth_getProof` of
+the L2 SignalService and `EtnaStaking` proxies' implementation slots at S from the same endpoint.
 
 `--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
 uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are

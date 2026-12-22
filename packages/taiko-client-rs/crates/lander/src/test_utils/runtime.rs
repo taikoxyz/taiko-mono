@@ -5,7 +5,6 @@ use crate::{
     statement,
     types::{CertifiedBlock, Limits, SidecarMode},
 };
-use abci::l1::header::RawL1Header;
 use alloy::signers::local::PrivateKeySigner;
 use alloy_consensus::Header;
 use alloy_primitives::U256;
@@ -35,12 +34,8 @@ pub(crate) fn request() -> ProofRequest {
     request.batch.input.lastCometHash =
         alloy_primitives::B256::from_slice(last.block.header.hash().as_bytes());
     request.batch.leaves = leaves(&blocks);
-    // One committee signs every block, so only the terminal height is a commit height.
-    request.batch.commit_heights = vec![12];
-    request.batch.anchors = vec![request.batch.parent_anchor.clone(); blocks.len()];
     request.batch.blocks = blocks;
-    let reference = RawL1Header::from(&Header { number: 15, ..Default::default() });
-    request.batch.reference_headers = vec![reference.raw().clone()];
+    request.batch.reference_hash = Header { number: 15, ..Default::default() }.hash_slow();
     let payload = codec::encode(&request.batch.blocks, &limits()).unwrap();
     rebind(&mut request, &payload);
     request
@@ -75,11 +70,10 @@ pub(crate) fn limits() -> Limits {
 /// Binds `request` to blobs carrying `payload`: rebuilds its sidecar and its statement hash.
 pub(crate) fn rebind(request: &mut ProofRequest, payload: &[u8]) {
     request.batch.blobs = blob::build(payload, &limits(), SidecarMode::Eip4844).unwrap();
-    let reference = RawL1Header::from_raw(request.batch.reference_headers[0].clone()).unwrap();
     request.batch.statement_hash = statement::hash(
         &request.batch.snapshot,
         &request.batch.input,
-        reference.hash(),
+        request.batch.reference_hash,
         &request.batch.blobs.versioned_hashes,
         &request.batch.leaves,
     );

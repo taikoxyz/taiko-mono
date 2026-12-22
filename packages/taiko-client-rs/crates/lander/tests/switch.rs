@@ -326,9 +326,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     chain.extend(&f, S + 2).await?;
     let request = chain.prepare(&f, S + 2, SidecarMode::Eip7594).await?;
     let batch = &request.batch;
-    let witnessed = |witness: &Option<abci::AccountWitness>| witness.as_ref().map(|w| w.address);
-    assert_eq!(witnessed(&batch.start_signal_service_witness), Some(signal_service));
-    assert_eq!(witnessed(&batch.start_staking_witness), Some(f.params.staking));
+    assert!(batch.from_switch_start);
     assert_eq!(batch.input.parentHeight, U256::from(S));
     f.expect_statement(batch.statement_hash).await?;
     let landed = land(&f, &request).await?;

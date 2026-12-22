@@ -284,7 +284,6 @@ async fn recovery_start_uses_retained_boundary_and_the_generation_keys() {
             generation_keys().hash()
         );
         let prepared = builder(f.clone()).prepare(snapshot.clone()).await.unwrap().unwrap();
-        prepared.batch.verify_restored().unwrap();
         let generation_set =
             crate::committee::Validators::from_powers(&generation_keys().validator_set()).unwrap();
         assert!(
@@ -294,7 +293,6 @@ async fn recovery_start_uses_retained_boundary_and_the_generation_keys() {
                 .iter()
                 .all(|pair| pair.block.header.validators_hash == generation_set.hash())
         );
-        assert!(prepared.batch.anchors.iter().all(|a| a.number >= 20));
         assert!(prepared.batch.blocks[0].block.last_commit.is_none());
     }
 }
@@ -317,17 +315,16 @@ async fn recovered_start_binds_the_stored_parent_words() {
             })
             .collect();
         assert_eq!(batch.leaves, leaves);
-        let reference = RawL1Header::from_raw(batch.reference_headers[0].clone()).unwrap();
         let words = crate::statement::preimage(
             &batch.snapshot,
             &batch.input,
-            reference.hash(),
+            batch.reference_hash,
             &batch.blobs.versioned_hashes,
             &batch.leaves,
         );
         assert_eq!(&words[5 * 32..6 * 32], recovery.el_hash.as_slice(), "length {length}");
         assert_eq!(&words[6 * 32..7 * 32], recovery.comet_hash.as_slice(), "length {length}");
-        batch.verify_restored().unwrap();
+        assert_eq!(keccak256(words), batch.statement_hash, "length {length}");
     }
 }
 
@@ -339,7 +336,6 @@ async fn recovery_later_checkpoint_keeps_authenticated_start_and_the_generation_
         let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
         assert_eq!(prepared.batch.input.parentHeight, U256::from(checkpoint));
         assert_eq!(prepared.batch.input.lastHeight, U256::from(18));
-        prepared.batch.verify_restored().unwrap();
         if checkpoint == 6 {
             terminal_leaves.insert(
                 length,
@@ -359,47 +355,6 @@ async fn recovery_later_checkpoint_keeps_authenticated_start_and_the_generation_
                 terminal_leaves.get(&length)
             );
         }
-        let b = &prepared.batch;
-        let headers = |raw: &[alloy_primitives::Bytes]| {
-            raw.iter().map(|h| RawL1Header::from_raw(h.clone()).unwrap()).collect::<Vec<_>>()
-        };
-        crate::batch::verify_reference_chain(&headers(&b.reference_headers), &b.anchors).unwrap();
-        let truncated = &b.reference_headers[..b.reference_headers.len() - 1];
-        assert!(crate::batch::verify_reference_chain(&headers(truncated), &b.anchors).is_err());
-        assert!(
-            prepared
-                .batch
-                .reference_headers
-                .iter()
-                .all(|h| RawL1Header::from_raw(h.clone()).unwrap().number() >= 20)
-        );
-    }
-}
-
-/// R joins the reference chain only as a block's anchor; requiring it in every batch would make
-/// the generation unlandable once R falls past the reference bound.
-#[tokio::test]
-async fn recovery_root_is_consumed_only_from_the_start() {
-    // c = 6, R = 20, c + 1 anchors at R, 8 moves to 21 and blocks from 9 on inherit it.
-    for (length, checkpoint, tip, uses_r) in [
-        (6, 6, 18, true),
-        (6, 12, 18, false),
-        (7, 6, 18, true),
-        (7, 12, 18, false),
-        (8, 6, 18, true),
-        (8, 12, 18, false),
-        (8, 18, 24, false),
-    ] {
-        let f = Arc::new(fixture(length, checkpoint, tip).await);
-        let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
-        let oldest = prepared.batch.reference_headers.last().unwrap().clone();
-        let oldest = RawL1Header::from_raw(oldest).unwrap().number();
-        assert_eq!(oldest, if uses_r { 20 } else { 21 }, "length {length}, p {checkpoint}");
-        let r = f.snapshot.recovery.as_ref().unwrap().l1_number;
-        for raw in &prepared.batch.reference_headers {
-            assert!(RawL1Header::from_raw(raw.clone()).unwrap().number() >= r);
-        }
-        prepared.batch.verify_restored().unwrap();
     }
 }
 
@@ -409,9 +364,10 @@ async fn starting_witness_authenticates_the_generation_record() {
     let f = Arc::new(fixture(8, 12, 18).await);
     let recovery = f.snapshot.recovery.clone().unwrap();
     let prepared = builder(f.clone()).prepare(f.snapshot.clone()).await.unwrap().unwrap();
-    let witness = &prepared.batch.starting_inbox_witness;
-    let reference = RawL1Header::from_raw(prepared.batch.reference_headers[0].clone()).unwrap();
-    assert_eq!(witness.l1_header, reference);
+    let reference = f.l1_headers[&prepared.batch.input.l1ReferenceBlockNumber.to::<u64>()].clone();
+    assert_eq!(prepared.batch.reference_hash, reference.hash());
+    let start = f.snapshot.genesis.genesis_height;
+    let witness = &f.starting_inbox_witness(&reference, start, 2).await.unwrap();
     let slots = inbox::generation_slots(recovery.generation);
     let record = slots.map(|slot| {
         witness
@@ -513,15 +469,4 @@ async fn recovery_before_first_commit_waits_for_missing_history() {
         builder(source.clone()).prepare(source.snapshot.clone()).await,
         Err(LanderError::Unavailable(_))
     ));
-}
-
-#[test]
-fn recovery_optional_fields_preserve_generation_zero_projection() {
-    let f = Fixture::new(0, 6);
-    let bytes = serde_json::to_vec(&f.snapshot).unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert!(value.get("recovery").is_none());
-    assert!(value.get("recovery_witness").is_none());
-    let restored: LandingSnapshot = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
 }

@@ -485,13 +485,6 @@ mod tests {
                 pair.commit.block_id.part_set_header.hash.as_bytes(),
                 alloy_primitives::hex::decode(vector["parts_hash"].as_str().unwrap()).unwrap(),
             );
-            let wire = serde_json::to_value(&pair).unwrap();
-            let restored: CertifiedBlock = serde_json::from_value(wire.clone()).unwrap();
-            assert_eq!(restored, pair);
-            crate::validate::verify_body(&restored, 1, B256::ZERO).unwrap();
-            let mut missing = wire;
-            missing.as_object_mut().unwrap().remove("raw_block");
-            assert!(serde_json::from_value::<CertifiedBlock>(missing).is_err());
             let mut changed = pair.clone();
             changed.block.header.time = tendermint::Time::from_unix_timestamp(999, 0).unwrap();
             assert!(crate::validate::verify_body(&changed, 1, B256::ZERO).is_err());
@@ -500,12 +493,6 @@ mod tests {
             bytes.extend_from_slice(&[0xf8, 0x07, 0x01]);
             noncanonical.raw_block = bytes.into();
             assert!(crate::validate::verify_body(&noncanonical, 1, B256::ZERO).is_err());
-            assert!(
-                serde_json::from_value::<CertifiedBlock>(
-                    serde_json::to_value(&noncanonical).unwrap()
-                )
-                .is_err()
-            );
         }
     }
 
@@ -573,19 +560,13 @@ mod tests {
                 "{name}"
             );
             // The shared fixture envelope only matches height 1.
-            let body = |pair: &CertifiedBlock| match verify_body(pair, height, B256::ZERO) {
+            match verify_body(&pair, height, B256::ZERO) {
                 Ok(_) => assert_eq!(height, 1, "{name}"),
                 Err(ValidationError::Etna(reason)) if height > 1 => {
                     assert_eq!(reason, "execution height / parent hash mismatch", "{name}")
                 }
                 Err(e) => panic!("{name}: {e}"),
-            };
-            body(&pair);
-            let restored: CertifiedBlock =
-                serde_json::from_value(serde_json::to_value(&pair).unwrap())
-                    .unwrap_or_else(|e| panic!("{name}: wire form: {e}"));
-            assert_eq!(restored, pair, "{name}: wire form");
-            body(&restored);
+            }
         }
     }
 

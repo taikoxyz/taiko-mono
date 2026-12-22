@@ -9,35 +9,6 @@ sol!(
     "tests/fixtures/contracts/EtnaInbox.json"
 );
 
-/// The JSON form of the six-field `LandInput`: its canonical ABI bytes.
-pub(crate) mod abi_serde {
-    use alloy::sol_types::{SolType, SolValue};
-    use alloy_primitives::Bytes;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    /// Serialize without hand-writing or duplicating the ABI fields.
-    pub fn serialize<T: SolValue, S: Serializer>(
-        value: &T,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        Bytes::from(value.abi_encode()).serialize(serializer)
-    }
-
-    /// Reject noncanonical ABI bytes while restoring the ABI type.
-    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
-    where
-        T: SolValue + From<<T::SolType as SolType>::RustType>,
-        D: Deserializer<'de>,
-    {
-        let bytes = Bytes::deserialize(deserializer)?;
-        let value = T::abi_decode(&bytes).map_err(serde::de::Error::custom)?;
-        if value.abi_encode().as_slice() != bytes.as_ref() {
-            return Err(serde::de::Error::custom("noncanonical ABI value"));
-        }
-        Ok(value)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::IEtnaInbox::{Landed, configHashCall};

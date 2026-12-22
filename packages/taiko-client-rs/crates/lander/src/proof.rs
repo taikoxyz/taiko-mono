@@ -3,10 +3,9 @@
 use crate::types::PreparedBatch;
 use alloy_primitives::Bytes;
 use async_trait::async_trait;
-use serde::Serialize;
 
 /// Immutable prepared inputs passed to a proof backend.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofRequest {
     /// Batch and statement bound before any provider invocation.
     pub batch: PreparedBatch,

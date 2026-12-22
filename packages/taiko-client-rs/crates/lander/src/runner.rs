@@ -505,7 +505,7 @@ impl Runner {
             return Ok(false);
         }
         let number = crate::types::protocol_u48(batch.input.l1ReferenceBlockNumber)?;
-        match self.l1.validate_reference(snapshot, number, batch.reference_hash()?).await {
+        match self.l1.validate_reference(snapshot, number, batch.reference_hash).await {
             Ok(()) => Ok(true),
             Err(LanderError::Stale(_)) => Ok(false),
             Err(error) => Err(error),

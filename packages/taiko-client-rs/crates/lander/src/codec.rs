@@ -87,7 +87,7 @@ pub(crate) const fn payload_bound(list_len: usize) -> usize {
     list_len.saturating_add(list_len / 256).saturating_add(64)
 }
 
-/// Bound on a batch's private block and commit protobuf bytes, before base64.
+/// Bound on the block and commit protobuf bytes of a batch, which stays in memory until it lands.
 pub(crate) const MAX_PRIVATE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A V6 payload's RLP list, built one validated block at a time so each block is encoded once.
@@ -99,9 +99,9 @@ pub(crate) struct PayloadList {
     items: Vec<u8>,
     /// End offset in `items` of each block's item.
     ends: Vec<usize>,
-    /// Cumulative canonical private block and commit protobuf bytes after each item.
+    /// Cumulative block and commit protobuf bytes after each item.
     private_ends: Vec<usize>,
-    /// Independent private-witness bound; DA compression does not reduce retained proof inputs.
+    /// Bound on those bytes ([`MAX_PRIVATE_BYTES`]), which the list does not measure.
     private_limit: usize,
     /// Each block's header, linking its successor.
     headers: Vec<(tendermint::block::Header, alloy_primitives::B256)>,
@@ -194,8 +194,8 @@ impl PayloadList {
     }
 }
 
-/// Bound one block and certificate; both protobufs are kept as proof witnesses, so they are
-/// bounded although only the execution is published.
+/// Bound one block and certificate; both protobufs stay in memory until the batch lands, though
+/// only the execution is published.
 pub(crate) fn check_message_limits(pair: &CertifiedBlock, limits: &Limits) -> Result<()> {
     let commit = RawCommit::from(pair.commit.clone());
     if pair.raw_block.len() > limits.max_message_bytes ||

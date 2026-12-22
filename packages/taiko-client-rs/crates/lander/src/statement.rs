@@ -213,18 +213,15 @@ mod tests {
         assert_eq!(batch.input.lastHeight, U256::from(8));
         assert_eq!(batch.blocks.len(), 1);
         assert!(batch.leaves.is_empty());
-        let reference =
-            abci::RawL1Header::from_raw(batch.reference_headers[0].clone()).unwrap().hash();
         let encoded = preimage(
             &batch.snapshot,
             &batch.input,
-            reference,
+            batch.reference_hash,
             &batch.blobs.versioned_hashes,
             &batch.leaves,
         );
         assert_eq!(&encoded[PREIMAGE_BYTES - 32..], keccak256([]).as_slice());
         assert_eq!(keccak256(encoded), batch.statement_hash);
-        batch.verify_restored().unwrap();
     }
 
     /// A competing landing at c = p+1 is checked against leaf index 0.

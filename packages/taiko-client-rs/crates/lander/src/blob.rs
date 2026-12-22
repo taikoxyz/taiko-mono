@@ -2,9 +2,8 @@
 //! `protocol::shasta::BlobCoder`.
 use alloy_eips::eip7594::BlobTransactionSidecarVariant;
 use alloy_primitives::B256;
-use serde::{Deserialize, Serialize};
 /// Sidecar and immutable ordered commitments generated for one complete V6 payload.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedBlobs {
     /// Number of V6 payload bytes before field-element encoding.
     pub payload_bytes: usize,

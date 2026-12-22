@@ -140,7 +140,7 @@ impl Fixture {
     fn build(&self, policy: BatchPolicy, proofs: Arc<dyn ProofProvider>) -> Runner {
         Runner::new(
             Arc::new(MockBatch { control: self.control.clone() }),
-            Arc::new(MockL1 { request: self.request.clone(), control: self.control.clone() }),
+            Arc::new(MockL1 { control: self.control.clone() }),
             Arc::new(MockSender { control: self.control.clone() }),
             proofs,
             RunnerConfig {
@@ -207,7 +207,6 @@ impl BatchSource for MockBatch {
 }
 
 struct MockL1 {
-    request: ProofRequest,
     control: Arc<Mutex<Control>>,
 }
 #[async_trait]
@@ -221,16 +220,13 @@ impl LandingSource for MockL1 {
         Ok(snapshot)
     }
     async fn parent_header(&self, _: &LandingSnapshot) -> Result<ParentContext> {
-        Ok(ParentContext {
-            header: self.request.batch.parent_header.clone(),
-            grandparent_timestamp: 0,
-        })
+        unreachable!("the runner reads no EL parent")
     }
     async fn execution_header(&self, _: u64) -> Result<alloy_consensus::Header> {
         unreachable!()
     }
     async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
-        Ok(self.request.batch.parent_anchor.clone())
+        unreachable!("the runner reads no start anchor")
     }
     async fn starting_inbox_witness(
         &self,

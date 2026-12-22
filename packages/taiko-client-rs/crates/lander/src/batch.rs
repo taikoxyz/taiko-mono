@@ -2,14 +2,9 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use abci::{
-    AccountWitness, AnchorState, ChainParams, ParentInfo, committee::SignerSource,
-    fallback::FallbackKeys, rules, staking::StakingWords,
-};
-use alloy_primitives::{Address, B256, Bytes, U256};
+use abci::{AnchorState, ChainParams, ParentInfo, fallback::FallbackKeys, rules};
+use alloy_primitives::{Address, B256, U256};
 use async_trait::async_trait;
-use prost::Message;
-use tendermint_proto::v0_38::types::Commit as RawCommit;
 use tokio::sync::Mutex;
 
 use crate::{
@@ -24,7 +19,7 @@ use crate::{
     l1::{LandingSource, ParentContext},
     proof::ProofRequest,
     statement,
-    types::{CertifiedBlock, HeightReads, LandingSnapshot, Limits, PreparedBatch, SidecarMode},
+    types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch, SidecarMode},
     validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
 };
 
@@ -34,41 +29,7 @@ pub const MAX_BATCH_LIST_BYTES: usize = codec::MAX_DECOMPRESSED_BYTES;
 /// Uncompressed bytes one prefix selection may deflate; the first block is always sized.
 pub const MAX_SELECTION_DEFLATE_BYTES: usize = 32 * 1024 * 1024;
 
-const _: () = assert!(MAX_BATCH_LIST_BYTES / 3 * 4 <= MAX_REQUEST_BYTES as usize / 2);
 const _: () = assert!(COMET_BLOCK_MAX_BYTES <= MAX_BATCH_LIST_BYTES / 2);
-
-/// The bound on a batch's proof request as JSON, which caps the private witnesses one batch
-/// retains in memory; larger requests are refused before proving.
-pub(crate) const MAX_REQUEST_BYTES: u64 = 240 * 1024 * 1024;
-
-/// Request bytes reserved for the parts that do not grow with the batch's heights.
-const REQUEST_FIXED_BYTES: u64 = 48 * 1024 * 1024;
-
-/// The most bytes one height adds to the request JSON besides its block and commit protobufs
-/// (staking reads, a 128-key fallback list, anchor, leaf, commit height, JSON framing).
-pub(crate) const MAX_HEIGHT_REQUEST_BYTES: u64 = 48 * 1024;
-
-/// The request bytes a batch's heights may take.
-const HEIGHTS_REQUEST_BYTES: u64 = MAX_REQUEST_BYTES - REQUEST_FIXED_BYTES;
-
-/// The most heights whose request fits [`HEIGHTS_REQUEST_BYTES`] even at the full private budget
-/// ([`codec::MAX_PRIVATE_BYTES`]); [`batch_cap`] refuses a larger cap.
-pub const MAX_REQUEST_HEIGHTS: u64 = (HEIGHTS_REQUEST_BYTES -
-    base64_len(codec::MAX_PRIVATE_BYTES as u64)) /
-    MAX_HEIGHT_REQUEST_BYTES;
-
-const _: () = assert!(MAX_REQUEST_HEIGHTS >= 1_000);
-
-/// The length of the padded base64 of `bytes` bytes, a protobuf's encoding in the request JSON.
-const fn base64_len(bytes: u64) -> u64 {
-    bytes.div_ceil(3) * 4
-}
-
-/// The most bytes the height of `pair` adds to the proof request JSON.
-fn height_request_bytes(pair: &CertifiedBlock) -> u64 {
-    let commit = RawCommit::from(pair.commit.clone()).encoded_len() as u64;
-    base64_len(pair.raw_block.len() as u64) + base64_len(commit) + MAX_HEIGHT_REQUEST_BYTES
-}
 
 /// Decided backlog and complete-prefix facts used by the runner's publication policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,17 +92,13 @@ struct BatchStart {
     parent: ParentContext,
     /// The checkpoint's anchor; the start anchor at the generation's start.
     anchor: AnchorState,
-    /// The checkpoint's anchor witness; absent at the generation's start.
-    anchor_witness: Option<abci::AnchorWitness>,
     /// Certified checkpoint block, absent at the fixed generation start.
     previous: Option<CertifiedBlock>,
     /// The set that signs p; absent at the generation's start o.
     parent_signers: Option<Validators>,
     /// The set that signs p + 1: the generation key list while p + 1 is at most o + 2.
     signers: Validators,
-    /// The fallback key list whose hash the generation's record holds.
-    generation_keys: FallbackKeys,
-    /// Its keys, each at power 1: the set that signs o + 1 and o + 2.
+    /// The generation key list, each key at power 1: the set that signs o + 1 and o + 2.
     generation_set: Validators,
 }
 
@@ -246,35 +203,6 @@ impl ForwardState {
     }
 }
 
-/// What authenticating a batch's blocks establishes for its proof request.
-struct AuthenticatedBlocks {
-    /// Each block's own anchor, in block order.
-    anchors: Vec<AnchorState>,
-    /// One cut leaf for every height strictly inside (p, h).
-    leaves: Vec<B256>,
-    /// The heights whose commits a proof verifies, ascending: each set change in (p, h), and h.
-    commit_heights: Vec<u64>,
-    /// p's staking proof, verified under p's EL state root; absent at the generation's start.
-    staking_at_p: Option<AccountWitness>,
-    /// The verified staking words of every height in (p, h − 1].
-    staking_reads: Vec<HeightReads>,
-    /// The fallback key lists the decisions fell back to, by hash.
-    fallback_key_lists: BTreeMap<B256, FallbackKeys>,
-}
-
-/// What the decision at a parent x above the generation's start read.
-#[derive(Debug)]
-struct ParentReads {
-    /// x's staking proof, verified under x's EL state root.
-    witness: AccountWitness,
-    /// The candidate snapshot it proves.
-    words: StakingWords,
-    /// The key-to-seat word of each validator x + 1's LastCommit lacks, in CometBFT order.
-    seat_words: Vec<(Address, U256)>,
-    /// The fallback key list the decision fell back to; `None` when the candidate signs.
-    fallback: Option<FallbackKeys>,
-}
-
 /// Boundary used by the runner to prepare jobs and authenticate competing checkpoint progress.
 #[async_trait]
 pub trait BatchSource: Send + Sync {
@@ -323,7 +251,7 @@ pub struct BatchBuilderConfig {
 
 /// The most blocks one batch selects: the lower of `max_blocks` and `max_batch_blocks`.
 ///
-/// A zero cap, or one above [`MAX_REQUEST_HEIGHTS`], is a configuration error.
+/// A zero cap is a configuration error.
 pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
     let deployed = usize::try_from(max_batch_blocks).unwrap_or(usize::MAX);
     let cap = max_blocks.min(deployed);
@@ -331,13 +259,6 @@ pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
         return Err(LanderError::Configuration(format!(
             "batches of at most {max_blocks} configured and {max_batch_blocks} deployed \
              (maxBatchBlocks) blocks cannot hold one block"
-        )));
-    }
-    if cap as u64 > MAX_REQUEST_HEIGHTS {
-        return Err(LanderError::Configuration(format!(
-            "batches of up to {cap} blocks, the lower of --max-blocks {max_blocks} and the Inbox \
-             maxBatchBlocks {max_batch_blocks}, can need a proof request beyond its byte bound; \
-             set --max-blocks to at most {MAX_REQUEST_HEIGHTS}"
         )));
     }
     Ok(cap)
@@ -374,10 +295,6 @@ pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
     list_budget: usize,
     /// Bytes one prefix selection may deflate ([`MAX_SELECTION_DEFLATE_BYTES`]).
     deflate_budget: usize,
-    /// Request bytes the selected heights may take ([`HEIGHTS_REQUEST_BYTES`]).
-    heights_budget: u64,
-    /// Bytes the whole proof request may take as JSON ([`MAX_REQUEST_BYTES`]).
-    request_budget: u64,
     /// Retain at most one authenticated starting context and serialize concurrent misses.
     checkpoint_cache: Mutex<Option<CachedCheckpoint>>,
     /// The last tip whose anchor was authenticated, so later observations read only newer blocks.
@@ -403,8 +320,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             mode,
             list_budget: MAX_BATCH_LIST_BYTES,
             deflate_budget: MAX_SELECTION_DEFLATE_BYTES,
-            heights_budget: HEIGHTS_REQUEST_BYTES,
-            request_budget: MAX_REQUEST_BYTES,
             checkpoint_cache: Mutex::new(None),
             tip_anchor: Mutex::new(None),
             fallback_lists: Mutex::new(BTreeMap::new()),
@@ -430,14 +345,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
     ) -> Self {
         self.list_budget = list_bytes;
         self.deflate_budget = deflate_bytes;
-        self
-    }
-
-    /// Replaces the request budgets, so tests reach them with small batches.
-    #[cfg(test)]
-    pub(crate) fn with_request_budgets(mut self, heights_bytes: u64, request_bytes: u64) -> Self {
-        self.heights_budget = heights_bytes;
-        self.request_budget = request_bytes;
         self
     }
 
@@ -505,8 +412,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(status)
     }
 
-    /// Select complete-block boundaries under codec, blob and proof-request capacity, without
-    /// signature, MPT or KZG work.
+    /// Select complete-block boundaries under codec and blob capacity, without signature, MPT or
+    /// KZG work.
     ///
     /// An oversized first block is a capacity error; a later one ends the prefix. With an exact
     /// end the prefix runs to it, and ending earlier is a capacity error. A prefix whose
@@ -525,7 +432,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let mut blocks = Vec::new();
         let mut payload = None;
         let mut deflated = 0usize;
-        let mut request_bytes = 0u64;
         let most = self.max_batch_blocks.min(self.limits.max_blocks as u64);
         let mut stop = decided_height.min(snapshot.checkpoint_height.saturating_add(most));
         if let Some(end) = self.land_to {
@@ -539,18 +445,6 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                     pair.block.header.height
                 )));
             }
-            let height_bytes = height_request_bytes(&pair);
-            if request_bytes + height_bytes > self.heights_budget {
-                if blocks.is_empty() {
-                    return Err(LanderError::Capacity(format!(
-                        "block {height} can add {height_bytes} bytes to the proof request, beyond \
-                         the {} request bytes a batch's heights may take",
-                        self.heights_budget
-                    )));
-                }
-                break;
-            }
-            request_bytes += height_bytes;
             match list.push(&pair) {
                 Ok(()) => {}
                 Err(LanderError::Capacity(_)) if !blocks.is_empty() => break,
@@ -597,8 +491,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             last != end
         {
             return Err(LanderError::Capacity(format!(
-                "blocks {}..={end} do not fit one batch, whose payload, blob, request and \
-                 selection limits end it at {last}, so --land-to {end} cannot land",
+                "blocks {}..={end} do not fit one batch, whose payload, blob and selection \
+                 limits end it at {last}, so --land-to {end} cannot land",
                 snapshot.checkpoint_height + 1
             )));
         }
@@ -622,13 +516,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok((prefix.blocks, payload))
     }
 
-    /// The generation record's fallback key list and the set (each key at power 1) that signs o + 1
-    /// and o + 2. The list is read at R for a recovery generation, else at `anchor`.
+    /// The set that signs o + 1 and o + 2: the generation record's fallback key list, each key at
+    /// power 1. The list is read at R for a recovery generation, else at `anchor`.
     async fn generation_set(
         &self,
         snapshot: &LandingSnapshot,
         anchor: &AnchorState,
-    ) -> Result<(FallbackKeys, Validators)> {
+    ) -> Result<Validators> {
         let generation_keys_hash = crate::l1::snapshot_generation(snapshot)?.fallback_keys_hash;
         let (at, at_number) = match &snapshot.recovery {
             Some(_) => {
@@ -638,9 +532,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             None => (anchor.hash, anchor.number),
         };
         let keys = self.fallback_list(generation_keys_hash, at, at_number).await?;
-        let set = Validators::from_powers(&keys.validator_set())
-            .map_err(|e| LanderError::Safety(e.to_string()))?;
-        Ok((keys, set))
+        Validators::from_powers(&keys.validator_set())
+            .map_err(|e| LanderError::Safety(e.to_string()))
     }
 
     /// The fallback key list whose hash is `hash`, cached or read from the L1 at block `at`.
@@ -653,13 +546,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(keys)
     }
 
-    /// The batch's starting Inbox proof under `reference`; its genesis and generation records must
-    /// equal the snapshot's, or the batch stops as `Safety`.
-    async fn starting_inbox(
+    /// Refuses, as `Safety`, a `reference` whose proven genesis and generation records differ from
+    /// the snapshot's.
+    async fn check_starting_inbox(
         &self,
         snapshot: &LandingSnapshot,
         reference: &abci::RawL1Header,
-    ) -> Result<abci::AnchorWitness> {
+    ) -> Result<()> {
         let witness = self
             .l1
             .starting_inbox_witness(reference, snapshot.genesis.genesis_height, snapshot.generation)
@@ -678,7 +571,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 "starting Inbox proof under the reference header contradicts the snapshot".into(),
             ));
         }
-        Ok(witness)
+        Ok(())
     }
 
     /// Reuse only a fully authenticated checkpoint whose source parent and proving root remain
@@ -778,15 +671,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 ));
             }
             self.check_proving_anchor_canonicality(&anchor).await?;
-            let (generation_keys, generation_set) = self.generation_set(snapshot, &anchor).await?;
+            let generation_set = self.generation_set(snapshot, &anchor).await?;
             return Ok(BatchStart {
                 parent,
                 anchor,
-                anchor_witness: None,
                 previous: None,
                 parent_signers: None,
                 signers: generation_set.clone(),
-                generation_keys,
                 generation_set,
             });
         }
@@ -817,7 +708,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             self.params.inbox,
         )?;
         self.check_proving_anchor_canonicality(&anchor).await?;
-        let (generation_keys, generation_set) = self.generation_set(snapshot, &anchor).await?;
+        let generation_set = self.generation_set(snapshot, &anchor).await?;
         let p = snapshot.checkpoint_height;
         let header = &pair.block.header;
         let parent_signers = self.archived_set(p, header.validators_hash, "validator", p).await?;
@@ -840,11 +731,9 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         Ok(BatchStart {
             parent,
             anchor,
-            anchor_witness: Some(witness),
             previous: Some(pair),
             parent_signers: Some(parent_signers),
             signers,
-            generation_keys,
             generation_set,
         })
     }
@@ -909,14 +798,13 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
 
     /// Verify the successor x + 1 of the parent x in `state`, then advance `state`.
     ///
-    /// Both commits verify before any read the block's contents select. Returns what the
-    /// decision at x read, absent at the generation's start.
+    /// Both commits verify before any read the block's contents select.
     async fn authenticate_block(
         &self,
         snapshot: &LandingSnapshot,
         state: &mut ForwardState,
         pair: &CertifiedBlock,
-    ) -> Result<Option<ParentReads>> {
+    ) -> Result<()> {
         let chain_id = rules::chain_id_for(&self.params, snapshot.generation)
             .map_err(|e| LanderError::Configuration(e.to_string()))?;
         let expected = state
@@ -979,8 +867,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         // Select the ruleset before reading staking words, so an unknown ruleset pauses rather
         // than fails on a ruleset-0 read.
         let anchor = select_envelope_rules(&envelope, context).map_err(lander_error)?;
-        let (miss_bitmap, next_signers, reads) =
-            self.decide_at_parent(snapshot, state, &missing).await?;
+        let (miss_bitmap, next_signers) = self.decide_at_parent(snapshot, state, &missing).await?;
         let facts =
             verify_selected_envelope(envelope, EnvelopeContext { miss_bitmap, ..context }, anchor)
                 .map_err(lander_error)?;
@@ -994,11 +881,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         state.anchor = facts.anchor;
         state.previous = Some(pair.clone());
         state.parent_signers = Some(std::mem::replace(&mut state.signers, next_signers));
-        Ok(reads)
+        Ok(())
     }
 
-    /// The `missBitmap` of x + 1 and the set that signs x + 2, decided at the parent x, with what
-    /// the decision read.
+    /// The `missBitmap` of x + 1 and the set that signs x + 2, decided at the parent x.
     ///
     /// At the generation's start nothing is read. Above it, one staking read of x's post-state
     /// proves both the candidate snapshot and the missing validators' seat words.
@@ -1007,10 +893,10 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         snapshot: &LandingSnapshot,
         state: &ForwardState,
         missing: &[Address],
-    ) -> Result<(u128, Validators, Option<ParentReads>)> {
+    ) -> Result<(u128, Validators)> {
         let x = state.parent.number;
         if x == snapshot.start_height() {
-            return Ok((0, state.generation_set.clone(), None));
+            return Ok((0, state.generation_set.clone()));
         }
         let slots = crate::l1::staking_slots(missing);
         let witness = self.l1.staking_witness(state.parent.hash, &slots).await?;
@@ -1030,50 +916,23 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let next = Validators::from_powers(&decided.members).map_err(|error| {
             LanderError::Safety(format!("the set decided at {x} has no validator set: {error}"))
         })?;
-        let reads = ParentReads {
-            witness,
-            words,
-            seat_words: missing.iter().map(|address| (*address, seats[address])).collect(),
-            fallback: (decided.source == SignerSource::Fallback).then_some(fallback),
-        };
-        Ok((miss_bitmap, next, Some(reads)))
+        Ok((miss_bitmap, next))
     }
 
-    /// Authenticate the prefix and keep what its proof request needs.
-    ///
-    /// p's staking proof is kept whole; later heights keep only the verified words.
+    /// Authenticate the prefix. Returns each block's own anchor, in block order, and one cut leaf
+    /// for every height strictly inside (p, h).
     async fn authenticate_blocks(
         &self,
         snapshot: &LandingSnapshot,
         start: &BatchStart,
         blocks: &[CertifiedBlock],
-    ) -> Result<AuthenticatedBlocks> {
+    ) -> Result<(Vec<AnchorState>, Vec<B256>)> {
         let mut state = ForwardState::new(start, snapshot)?;
         let mut anchors = Vec::new();
         let mut leaves = Vec::new();
-        let mut commit_heights = Vec::new();
-        let mut staking_at_p = None;
-        let mut staking_reads = Vec::new();
-        let mut fallback_key_lists = BTreeMap::new();
         for (index, pair) in blocks.iter().enumerate() {
-            let signers = state.signers.clone();
-            let height = state.parent.number;
-            if let Some(reads) = self.authenticate_block(snapshot, &mut state, pair).await? {
-                let ParentReads { witness, words, seat_words, fallback } = reads;
-                if let Some(keys) = fallback {
-                    fallback_key_lists.entry(keys.hash()).or_insert(keys);
-                }
-                if height == snapshot.checkpoint_height {
-                    staking_at_p = Some(witness);
-                } else {
-                    let values = snapshot_values(&words);
-                    staking_reads.push(HeightReads { height, values, seat_words });
-                }
-            }
+            self.authenticate_block(snapshot, &mut state, pair).await?;
             anchors.push(state.anchor.clone());
-            if index + 1 == blocks.len() || state.signers != signers {
-                commit_heights.push(state.parent.number);
-            }
             if index + 1 < blocks.len() {
                 leaves.push(statement::cut_leaf(
                     state.parent.number,
@@ -1082,14 +941,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 ));
             }
         }
-        Ok(AuthenticatedBlocks {
-            anchors,
-            leaves,
-            commit_heights,
-            staking_at_p,
-            staking_reads,
-            fallback_key_lists,
-        })
+        Ok((anchors, leaves))
     }
 
     /// The authenticated anchor the decided `tip` consumes, used only for back-pressure urgency.
@@ -1221,14 +1073,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             Some(selected) => selected.prefix,
             None => self.publishable_prefix(&snapshot, status.height.min(ceiling)).await?,
         };
-        let AuthenticatedBlocks {
-            anchors,
-            leaves,
-            commit_heights,
-            staking_at_p,
-            staking_reads,
-            fallback_key_lists,
-        } = self.authenticate_blocks(&snapshot, &start, &prefix.blocks).await?;
+        let (anchors, leaves) = self.authenticate_blocks(&snapshot, &start, &prefix.blocks).await?;
         if prefix.blocks.is_empty() {
             return Ok(None);
         }
@@ -1245,7 +1090,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         verify_reference_chain(&headers, &anchors)?;
         let reference = &headers[0];
         self.l1.validate_reference(&snapshot, reference.number(), reference.hash()).await?;
-        let starting_inbox_witness = self.starting_inbox(&snapshot, reference).await?;
+        self.check_starting_inbox(&snapshot, reference).await?;
         let input = LandInput {
             parentHeight: U256::from(snapshot.checkpoint_height),
             lastHeight: U256::from(last.number),
@@ -1266,64 +1111,18 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 blocks.len()
             )));
         }
-        // The generation key list signs p + 1 up to o + 2.
-        let validators_p1 = (snapshot.checkpoint_height >= snapshot.start_height() + 2)
-            .then(|| start.signers.members());
-        let header_p = match &start.previous {
-            Some(pair) => {
-                let header = pair.block_proto()?.header.ok_or_else(|| {
-                    LanderError::Safety("checkpoint block protobuf holds no header".into())
-                })?;
-                Some(Bytes::from(header.encode_to_vec()))
-            }
-            None => None,
-        };
-        let request = ProofRequest {
+        Ok(Some(ProofRequest {
             batch: PreparedBatch {
                 snapshot,
-                parent_header: start.parent.header.clone(),
-                start_signal_service_witness,
-                start_staking_witness,
-                grandparent_timestamp: start.parent.grandparent_timestamp,
-                parent_anchor: start.anchor.clone(),
-                starting_inbox_witness,
-                p_anchor_witness: start.anchor_witness.clone(),
-                generation_keys: start.generation_keys.clone(),
-                header_p,
-                validators_p: start.parent_signers.as_ref().map(Validators::members),
-                validators_p1,
-                staking_at_p,
+                from_switch_start,
                 blocks,
-                anchors,
-                staking_reads,
-                fallback_key_lists: fallback_key_lists.into_values().collect(),
-                reference_headers: headers.iter().map(|header| header.raw().clone()).collect(),
+                reference_hash: reference.hash(),
                 input,
                 leaves,
-                commit_heights,
                 blobs,
                 statement_hash: hash,
             },
-        };
-        request.batch.check_generation_sets().map_err(LanderError::Safety)?;
-        let json_bytes = request_json_len(&request)?;
-        if json_bytes > self.request_budget {
-            // A restart selects this prefix or a longer one again; only a lower cap selects a
-            // shorter one.
-            let (first, last, budget) =
-                (request.batch.snapshot.checkpoint_height + 1, last.number, self.request_budget);
-            let blocks = last + 1 - first;
-            let remedy = if blocks > 1 {
-                format!("; lower --max-blocks below {blocks} so a batch selects fewer blocks")
-            } else {
-                String::new()
-            };
-            return Err(LanderError::Capacity(format!(
-                "the proof request of blocks {first}..={last} would take {json_bytes} JSON bytes, \
-                 beyond the {budget} a request may take{remedy}"
-            )));
-        }
-        Ok(Some(request))
+        }))
     }
 }
 
@@ -1460,33 +1259,6 @@ fn parent_info(context: &ParentContext) -> Result<ParentInfo> {
     })
 }
 
-/// The length of `request` as JSON, counted without retaining it.
-fn request_json_len(request: &ProofRequest) -> Result<u64> {
-    /// Counts the bytes written to it.
-    struct Count(u64);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len() as u64;
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, request)
-        .map_err(|error| LanderError::Encoding(format!("proof request: {error}")))?;
-    Ok(count.0)
-}
-
-/// The values of `words` in [`abci::staking::snapshot_slots`] order.
-fn snapshot_values(words: &StakingWords) -> Vec<U256> {
-    [words.snapshot_height, words.total_stake]
-        .into_iter()
-        .chain(words.records.iter().flatten().copied())
-        .collect()
-}
-
 /// Checks the exact descending header chain and every consumed anchor.
 ///
 /// The tip's canonicality is checked separately by `validate_reference`.
@@ -1533,6 +1305,7 @@ pub fn verify_reference_chain(
 mod tests {
     use super::*;
     use crate::test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS};
+    use alloy_primitives::Bytes;
     use std::sync::{
         RwLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -2174,10 +1947,8 @@ mod tests {
         );
         let anchor = fixture.anchors[&18].clone();
         let source = TrackingSource::new(fixture);
-        let (keys, validators) =
-            source.builder(1).generation_set(&snapshot, &anchor).await.unwrap();
+        let validators = source.builder(1).generation_set(&snapshot, &anchor).await.unwrap();
         let expected = Validators::from_powers(&generation_keys.validator_set()).unwrap();
-        assert_eq!(keys, generation_keys);
         assert_eq!(validators.hash(), expected.hash());
     }
 
@@ -2335,142 +2106,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_batch_cap_beyond_the_request_bound_is_refused() {
-        let most = MAX_REQUEST_HEIGHTS as usize;
-        assert!(most >= 300, "{most}");
-        assert_eq!(batch_cap(most, u64::MAX).unwrap(), most);
-        assert_eq!(batch_cap(usize::MAX, 1_000).unwrap(), 1_000);
-        for (max_blocks, max_batch_blocks) in [(most + 1, u64::MAX), (usize::MAX, u64::MAX)] {
-            let error = batch_cap(max_blocks, max_batch_blocks).unwrap_err();
-            assert!(
-                matches!(&error, LanderError::Configuration(reason)
-                    if reason.contains(&format!("set --max-blocks to at most {most}"))),
-                "{error}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn selection_stops_before_the_request_would_outgrow_its_bound() {
-        let fixture = Arc::new(Fixture::new(0, 6));
-        let cost = |height: u64| height_request_bytes(&fixture.blocks[&height]);
-        let three = cost(1) + cost(2) + cost(3);
-        for (budget, expected) in [(three, 3), (three + cost(4) - 1, 3), (three + cost(4), 4)] {
-            let b = builder(fixture.clone(), limits(6)).with_request_budgets(budget, u64::MAX);
-            let preview = b.observe(&fixture.snapshot).await.unwrap();
-            assert_eq!(preview.observation.publishable_blocks, expected, "budget {budget}");
-            let request = b.prepare_observed(fixture.snapshot.clone(), preview).await.unwrap();
-            let last = request.unwrap().batch.input.lastHeight;
-            assert_eq!(last, U256::from(expected), "budget {budget}");
-        }
-        let b = builder(fixture.clone(), limits(6)).with_request_budgets(cost(1) - 1, u64::MAX);
-        let error = b.prepare(fixture.snapshot.clone()).await.unwrap_err();
-        assert!(
-            matches!(&error, LanderError::Capacity(reason) if reason.contains("block 1 can add")),
-            "{error}"
-        );
-
-        let request = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        let json_bytes = request_json_len(&request).unwrap();
-        assert_eq!(json_bytes, serde_json::to_vec(&request).unwrap().len() as u64);
-        for (budget, fits) in [(json_bytes, true), (json_bytes - 1, false)] {
-            let b = builder(fixture.clone(), limits(6)).with_request_budgets(u64::MAX, budget);
-            let prepared = b.prepare(fixture.snapshot.clone()).await;
-            match prepared {
-                Ok(Some(prepared)) if fits => assert_eq!(prepared, request),
-                Err(LanderError::Capacity(reason)) if !fits => assert!(
-                    reason.contains(&format!(
-                        "would take {json_bytes} JSON bytes, beyond the {budget}"
-                    )) && reason.contains("lower --max-blocks below 6"),
-                    "{reason}"
-                ),
-                other => panic!("budget {budget}: {other:?}"),
-            }
-        }
-    }
-
-    /// 300 blocks (4 s blocks, 20 min landings) with every witness at its largest fit the bounds.
-    #[test]
-    fn request_of_300_blocks_stays_under_the_request_bound() {
-        use crate::test_utils::{
-            consensus::{committee, fallback_keys, pair},
-            consensus_mpt::seed_key,
-            protocol,
-            runtime::leaves,
-        };
-        /// A request of `count` blocks with every witness at its largest.
-        fn worst(count: u64) -> ProofRequest {
-            let mut request = protocol::request();
-            let batch = &mut request.batch;
-            let (_, signers, keys) = committee(&[3, 3, 3]);
-            let mut parent = batch.snapshot.checkpoint_hash;
-            for height in 1..=count {
-                let block = pair(height, parent, &signers, &keys, batch.blocks.last());
-                let envelope = abci::EtnaEnvelope::decode(&block.block.data[0]).unwrap();
-                parent = envelope.block.header.hash_slow();
-                batch.blocks.push(block);
-            }
-            let header = batch.blocks[0].block_proto().unwrap().header.unwrap();
-            batch.header_p = Some(Bytes::from(header.encode_to_vec()));
-            batch.leaves = leaves(&batch.blocks);
-            batch.anchors = vec![batch.parent_anchor.clone(); count as usize];
-            batch.commit_heights = (1..=count).collect();
-            batch.input.lastHeight = U256::from(count);
-
-            let list = fallback_keys(&(1..=128).map(seed_key).collect::<Vec<_>>());
-            let power = abci::committee::MAX_TOTAL_POWER / 128;
-            let set = list.keys().iter().map(|key| (*key, power)).collect::<Vec<_>>();
-            // A full branch node: 16 child hashes and an empty value under a three-byte header.
-            let path = vec![Bytes::from(vec![0xff; 532]); 65];
-            let seats = [Address::repeat_byte(0xff); 128];
-            batch.staking_at_p = Some(AccountWitness {
-                address: Address::repeat_byte(0xff),
-                nonce: u64::MAX,
-                balance: U256::MAX,
-                storage_root: B256::repeat_byte(0xff),
-                code_hash: B256::repeat_byte(0xff),
-                account_proof: path.clone(),
-                storage: crate::l1::staking_slots(&seats)
-                    .into_iter()
-                    .map(|slot| abci::StorageProof { slot, value: U256::MAX, proof: path.clone() })
-                    .collect(),
-            });
-            batch.staking_reads = (1..count)
-                .map(|height| HeightReads {
-                    height,
-                    values: vec![U256::MAX; abci::staking::SNAPSHOT_SLOT_COUNT],
-                    seat_words: seats.iter().map(|address| (*address, U256::MAX)).collect(),
-                })
-                .collect();
-            batch.fallback_key_lists = vec![list.clone(); count as usize];
-            batch.generation_keys = list;
-            batch.validators_p = Some(set.clone());
-            batch.validators_p1 = Some(set);
-            request
-        }
-        // The bytes of `request` besides its block and commit protobufs.
-        let witness_bytes = |request: &ProofRequest| {
-            let protobufs = request
-                .batch
-                .blocks
-                .iter()
-                .map(|pair| height_request_bytes(pair) - MAX_HEIGHT_REQUEST_BYTES);
-            request_json_len(request).unwrap() - protobufs.sum::<u64>()
-        };
-        let (one, many) = (worst(1), worst(300));
-        let per_height = (witness_bytes(&many) - witness_bytes(&one)).div_ceil(299);
-        assert!(per_height <= MAX_HEIGHT_REQUEST_BYTES, "a height adds {per_height} bytes");
-        let fixed = witness_bytes(&one) - per_height;
-        assert!(fixed <= REQUEST_FIXED_BYTES, "the fixed parts take {fixed} bytes");
-        let whole = request_json_len(&many).unwrap() + base64_len(codec::MAX_PRIVATE_BYTES as u64);
-        assert!(whole <= MAX_REQUEST_BYTES, "a 300-block request takes {whole} JSON bytes");
-    }
-
     #[tokio::test]
     async fn selection_never_exceeds_the_deployed_max_batch_blocks() {
         let fixture = Arc::new(Fixture::new(0, 18));
@@ -2561,25 +2196,6 @@ mod tests {
             three.prepare(fixture.snapshot.clone()).await,
             Err(LanderError::Capacity(_))
         ));
-    }
-
-    #[tokio::test]
-    async fn a_batch_start_keeps_the_grandparent_timestamp_and_round_trips() {
-        for (checkpoint, tip) in [(6, 12), (12, 18)] {
-            let fixture = Arc::new(Fixture::with_epoch(checkpoint, tip, 0, 12));
-            let request = builder(fixture.clone(), limits(6))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                request.batch.grandparent_timestamp,
-                fixture.headers[&(checkpoint - 1)].timestamp
-            );
-            let restored: PreparedBatch =
-                serde_json::from_slice(&serde_json::to_vec(&request.batch).unwrap()).unwrap();
-            assert_eq!(restored, request.batch);
-        }
     }
 
     #[tokio::test]
@@ -2751,46 +2367,35 @@ mod tests {
         assert!(error.to_string().contains(&violation.to_string()), "{error}");
     }
 
-    /// No reference header is below the generation's L1 start block (`L1_0`, or R after recovery).
+    /// The anchors the builder authenticates for the six blocks above `fixture`'s checkpoint.
+    async fn batch_anchors(fixture: &Arc<Fixture>) -> Vec<AnchorState> {
+        let b = builder(fixture.clone(), limits(6));
+        let start = b.checkpoint(&fixture.snapshot).await.unwrap();
+        let above = fixture.snapshot.checkpoint_height + 1;
+        let blocks =
+            (above..above + 6).map(|height| fixture.blocks[&height].clone()).collect::<Vec<_>>();
+        b.authenticate_blocks(&fixture.snapshot, &start, &blocks).await.unwrap().0
+    }
+
+    /// The reference chain ends at the oldest anchor, which is never below the generation's L1
+    /// start block (`L1_0`, or R after recovery).
     #[tokio::test]
     async fn no_reference_header_is_below_the_generations_l1_start_block() {
+        let oldest = |anchors: Vec<AnchorState>| anchors.iter().map(|a| a.number).min().unwrap();
         // Generation two, recovered at R = 20 from c = 6, from its start and from above it.
         for checkpoint in [6, 12] {
             let fixture = Arc::new(
                 crate::test_utils::consensus_mpt::recovery::fixture(8, checkpoint, 18).await,
             );
-            let r = fixture.snapshot.recovery.as_ref().unwrap().l1_number;
-            let request = builder(fixture.clone(), limits(6))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .unwrap()
-                .unwrap();
-            let numbers = request
-                .batch
-                .reference_headers
-                .iter()
-                .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap().number())
-                .collect::<Vec<_>>();
-            assert_eq!(r, 20);
-            assert!(numbers.iter().all(|n| *n >= r), "p {checkpoint}: {numbers:?}");
-            assert_eq!(numbers.last() == Some(&r), checkpoint == 6, "p {checkpoint}");
+            assert_eq!(fixture.snapshot.recovery.as_ref().unwrap().l1_number, 20);
+            let oldest = oldest(batch_anchors(&fixture).await);
+            assert!(oldest >= 20, "p {checkpoint}: {oldest}");
+            assert_eq!(oldest == 20, checkpoint == 6, "p {checkpoint}");
         }
         for (checkpoint, tip) in [(0, 6), (22, 30)] {
             let fixture = Arc::new(Fixture::new(checkpoint, tip));
-            let request = builder(fixture.clone(), limits(6))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .unwrap()
-                .unwrap();
-            let numbers = request
-                .batch
-                .reference_headers
-                .iter()
-                .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap().number())
-                .collect::<Vec<_>>();
-            let oldest_anchor = request.batch.anchors.iter().map(|a| a.number).min().unwrap();
-            assert_eq!(numbers.last(), Some(&oldest_anchor), "p {checkpoint}");
-            assert!(numbers.iter().all(|n| *n >= fixture.snapshot.genesis.l1_0), "p {checkpoint}");
+            let oldest = oldest(batch_anchors(&fixture).await);
+            assert!(oldest >= fixture.snapshot.genesis.l1_0, "p {checkpoint}: {oldest}");
         }
     }
 
@@ -2800,16 +2405,6 @@ mod tests {
             .unwrap()
             .anchor
             .expect("the block carries its anchor witness")
-    }
-
-    /// The fixture's reference chain as the headers' L1 numbers, newest first.
-    fn reference_numbers(request: &ProofRequest) -> Vec<u64> {
-        request
-            .batch
-            .reference_headers
-            .iter()
-            .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap().number())
-            .collect()
     }
 
     /// p = 22 uses anchor 11 (carried by block 7) and p + 1 moves to 12, so the reference chain
@@ -2830,19 +2425,10 @@ mod tests {
             Err(LanderError::Capacity(_))
         ));
         let fixture = Arc::new(fixture);
-        let request = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(request.batch.parent_anchor, p_anchor);
-        assert_eq!(request.batch.p_anchor_witness, Some(carried_witness(&fixture, 7)));
-        assert!(request.batch.anchors.iter().all(|anchor| anchor.number == 12));
-        assert_eq!(reference_numbers(&request), (12..=tip).rev().collect::<Vec<_>>());
-        request.batch.verify_restored().unwrap();
-        let restored: crate::types::PreparedBatch =
-            serde_json::from_slice(&serde_json::to_vec(&request.batch).unwrap()).unwrap();
-        assert_eq!(restored, request.batch);
+        let b = builder(fixture.clone(), limits(6));
+        assert_eq!(b.checkpoint(&fixture.snapshot).await.unwrap().anchor, p_anchor);
+        assert!(batch_anchors(&fixture).await.iter().all(|anchor| anchor.number == 12));
+        assert!(b.prepare(fixture.snapshot.clone()).await.unwrap().is_some());
     }
 
     /// p = 21 uses anchor 11 and p + 1 inherits it, so the reference chain must reach 11.
@@ -2862,13 +2448,9 @@ mod tests {
         let mut fixture = Fixture::new(21, 30);
         fixture.reference_bound = tip - 11 + 1;
         let fixture = Arc::new(fixture);
-        let request = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(request.batch.anchors[0], request.batch.parent_anchor);
-        assert_eq!(reference_numbers(&request).last(), Some(&11));
+        assert_eq!(batch_anchors(&fixture).await[0], fixture.anchors[&21]);
+        let b = builder(fixture.clone(), limits(6));
+        assert!(b.prepare(fixture.snapshot.clone()).await.unwrap().is_some());
     }
 
     /// p = 24 inherits anchor 12; a block 23 served with block 7's witness of 11 stops the lander.
@@ -2932,24 +2514,7 @@ mod tests {
                 .anchor
                 .is_none()
         );
-        let request = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        let witness = request.batch.p_anchor_witness.clone().unwrap();
-        assert_eq!(witness, carried_witness(&fixture, 23));
-        assert_eq!(request.batch.anchors[0], request.batch.parent_anchor);
-        assert_eq!(
-            crate::l1::verify_checkpoint_anchor(
-                &witness,
-                &fixture.headers[&25],
-                0,
-                fixture.params.inbox
-            )
-            .unwrap(),
-            request.batch.parent_anchor
-        );
+        assert_eq!(batch_anchors(&fixture).await[0], fixture.anchors[&24]);
 
         let other_root = fixture.anchors[&7].state_root;
         for (change, why) in [(0, "parent_beacon_block_root"), (1, "anchor witness")] {
@@ -2988,9 +2553,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let reference =
-            abci::RawL1Header::from_raw(request.batch.reference_headers[0].clone()).unwrap();
-        let witness = &request.batch.starting_inbox_witness;
-        assert_eq!(witness.l1_header, reference);
+            fixture.l1_headers[&request.batch.input.l1ReferenceBlockNumber.to::<u64>()].clone();
+        assert_eq!(request.batch.reference_hash, reference.hash());
+        let witness = &fixture.starting_inbox_witness(&reference, 0, 0).await.unwrap();
         let slots = witness.inbox.storage.iter().map(|proof| proof.slot).collect::<Vec<_>>();
         assert_eq!(slots, crate::l1::starting_slots(0, 0));
         for slot in [
@@ -3058,31 +2623,6 @@ mod tests {
                 "stale coherent snapshot must retry: {error}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn genesis_batch_binds_actual_proofs_committee_outputs_and_later_reference() {
-        let fixture = Arc::new(Fixture::new(0, 6));
-        let snapshot = fixture.snapshot.clone();
-        let request = builder(fixture, limits(6)).prepare(snapshot).await.unwrap().unwrap();
-        assert_eq!(request.batch.blocks.len(), 6);
-        assert_eq!(request.batch.input.lastHeight, 6);
-        assert_eq!(request.batch.input.l1ReferenceBlockNumber, 14);
-        assert_eq!(request.batch.parent_anchor.number, 10);
-        assert!(request.batch.anchors.iter().all(|anchor| anchor.number == 10));
-        assert_eq!(
-            codec::decode(
-                &blob::decode(request.batch.blobs.sidecar.blobs(), &limits(6)).unwrap(),
-                &limits(6)
-            )
-            .unwrap(),
-            request
-                .batch
-                .blocks
-                .iter()
-                .map(|pair| codec::PublishedBlock::try_from(pair).unwrap())
-                .collect::<Vec<_>>()
-        );
     }
 
     #[tokio::test]
@@ -3157,7 +2697,6 @@ mod tests {
         let batch = prepared(fixture, 12).await.unwrap().unwrap().batch;
         assert_eq!(batch.input.lastHeight, U256::from(30));
         assert_eq!(batch.leaves, leaves);
-        batch.verify_restored().unwrap();
     }
 
     #[tokio::test]
@@ -3180,7 +2719,18 @@ mod tests {
                     .extra_data[0] ==
                     100)
             );
-            batch.verify_restored().unwrap();
+            assert_eq!(
+                codec::decode(
+                    &blob::decode(batch.blobs.sidecar.blobs(), &limits(6)).unwrap(),
+                    &limits(6)
+                )
+                .unwrap(),
+                batch
+                    .blocks
+                    .iter()
+                    .map(|pair| codec::PublishedBlock::try_from(pair).unwrap())
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -3385,36 +2935,9 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(request.batch.input.lastHeight, last);
-            let headers = request
-                .batch
-                .reference_headers
-                .iter()
-                .map(|raw| abci::RawL1Header::from_raw(raw.clone()).unwrap())
-                .collect::<Vec<_>>();
-            assert!(headers.iter().all(|h| h.number() < request.batch.snapshot.l1_block_number));
-            let witness = &request.batch.starting_inbox_witness;
-            let (genesis, generation_record) =
-                crate::l1::verify_starting_inbox(witness, &headers[0], 0, fixture.params.inbox)
-                    .unwrap();
-            assert_eq!(genesis, request.batch.snapshot.genesis);
-            assert_eq!(generation_record.fallback_keys_hash, fixture.generation_keys.hash());
-            assert_eq!(
-                witness.inbox.storage.iter().map(|p| p.slot).collect::<Vec<_>>(),
-                crate::l1::starting_slots(
-                    request.batch.snapshot.genesis.genesis_height,
-                    request.batch.snapshot.generation,
-                )
-            );
-            let older = &fixture.l1_headers[&10];
-            assert_ne!(older.state_root(), headers[0].state_root());
-            let mut moved = witness.clone();
-            moved.l1_header = older.clone();
-            assert!(
-                crate::l1::verify_starting_inbox(&moved, older, 0, fixture.params.inbox).is_err()
-            );
-            assert!(
-                crate::l1::verify_starting_inbox(witness, older, 0, fixture.params.inbox).is_err()
-            );
+            let number = request.batch.input.l1ReferenceBlockNumber.to::<u64>();
+            assert!(number < request.batch.snapshot.l1_block_number);
+            assert_eq!(request.batch.reference_hash, fixture.l1_headers[&number].hash());
         }
     }
 
@@ -3463,15 +2986,12 @@ mod tests {
     /// Per-height signing sets and `missBitmap`.
     mod signing_sets {
         use super::*;
-        use crate::{
-            test_utils::{
-                consensus::{fallback_keys, public_key},
-                consensus_mpt::{
-                    Missing, PlannedAnchorWords, SigningPlan, candidate_words, recovery, seed_key,
-                    staking_words,
-                },
+        use crate::test_utils::{
+            consensus::{fallback_keys, public_key},
+            consensus_mpt::{
+                Missing, PlannedAnchorWords, SigningPlan, candidate_words, recovery, seed_key,
+                staking_words,
             },
-            types::HeightReads,
         };
         use abci::{fallback::FallbackKeys, key::ConsensusKey, staking};
 
@@ -3540,7 +3060,7 @@ mod tests {
             rules::decode_extra_data(&fixture.headers[&height].extra_data).unwrap().miss_bitmap
         }
 
-        /// The candidate signs 9 to 24; the switches make 8 and 24 commit heights of (6, 24].
+        /// The candidate signs 9 to 24.
         #[tokio::test]
         async fn mode_switch_inside_a_batch_and_at_its_end() {
             let plan = || SigningPlan {
@@ -3559,10 +3079,8 @@ mod tests {
             let fixture = Arc::new(fixture);
             let whole = batch(&fixture, 18).await.unwrap();
             assert_eq!(whole.input.lastHeight, U256::from(24));
-            assert_eq!(whole.commit_heights, [8, 24]);
             let first = batch(&fixture, 2).await.unwrap();
             assert_eq!(first.input.lastHeight, U256::from(8));
-            assert_eq!(first.commit_heights, [8]);
 
             for height in [8, 24] {
                 let mut forged = Fixture::with_plan(6, 24, plan());
@@ -3579,7 +3097,7 @@ mod tests {
             }
         }
 
-        /// A set per height from 3 on makes every height a commit height.
+        /// Another set signs each height from 3 on.
         #[tokio::test]
         async fn power_change_at_every_height() {
             let plan = || SigningPlan {
@@ -3593,9 +3111,9 @@ mod tests {
                 assert_eq!(fixture.signing_sets[&height].members, expected, "height {height}");
             }
             let deep = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(deep.commit_heights, (19..=24).collect::<Vec<_>>());
+            assert_eq!(deep.input.lastHeight, U256::from(24));
             let first = batch(&Arc::new(Fixture::with_plan(0, 6, plan())), 6).await.unwrap();
-            assert_eq!(first.commit_heights, [2, 3, 4, 5, 6]);
+            assert_eq!(first.input.lastHeight, U256::from(6));
         }
 
         /// The decider's candidate cases, each deciding at 19 the set that signs 21.
@@ -3717,9 +3235,8 @@ mod tests {
                 let fixture = Arc::new(fixture);
                 let state = forward_to(&fixture, 20).await.unwrap();
                 assert_eq!(state.signers, decided, "{name}");
-                let heights = batch(&fixture, 6).await.unwrap().commit_heights;
-                let changes = if signs.is_some() { vec![20, 21, 24] } else { vec![24] };
-                assert_eq!(heights, changes, "{name}");
+                let last = batch(&fixture, 6).await.unwrap().input.lastHeight;
+                assert_eq!(last, U256::from(24), "{name}");
             }
         }
 
@@ -3743,8 +3260,7 @@ mod tests {
             let start = b.checkpoint(&snapshot).await.unwrap();
             assert!(start.parent_signers.is_none());
             assert_eq!(start.signers, generation_set);
-            let request = b.prepare(snapshot).await.unwrap().unwrap();
-            assert_eq!(request.batch.commit_heights, [2, 6]);
+            assert!(b.prepare(snapshot).await.unwrap().is_some());
             let fixture = source.fixture();
             let reads =
                 (1..=5).map(|height| fixture.headers[&height].hash_slow()).collect::<Vec<_>>();
@@ -3758,7 +3274,6 @@ mod tests {
             assert_eq!(start.signers, set(&recovery::generation_keys().validator_set()));
             let request = b.prepare(snapshot).await.unwrap().unwrap();
             assert_eq!(request.batch.input.lastHeight, U256::from(12));
-            assert_eq!(request.batch.commit_heights, [12]);
             let fixture = source.fixture();
             let reads =
                 (7..=11).map(|height| fixture.headers[&height].hash_slow()).collect::<Vec<_>>();
@@ -4040,262 +3555,22 @@ mod tests {
             }
         }
 
-        /// The validators `height`'s LastCommit lacks, in CometBFT order.
-        fn missing_addresses(fixture: &Fixture, height: u64) -> Vec<Address> {
-            let parent = fixture.signing_sets[&(height - 1)].validators.validators();
-            missing_precommits(height)
-                .into_iter()
-                .map(|missing| {
-                    let (Missing::Absent(index) | Missing::Nil(index)) = missing;
-                    Address::from_slice(parent[index].address.as_bytes())
-                })
-                .collect()
-        }
-
-        /// p's staking proof plus the verified words of every H in (p, h − 1]; nothing at p = o.
         #[tokio::test]
-        async fn staking_reads_cover_p_plus_1_through_h_minus_1() {
-            let plan = || SigningPlan {
-                generation_keys: 7,
-                missing: Box::new(missing_precommits),
-                ..SigningPlan::default()
-            };
-            let reads = |fixture: &Fixture, height: u64| {
-                let words = staking_words(height, &fixture.generation_keys)
-                    .into_iter()
-                    .collect::<BTreeMap<_, _>>();
-                let word = |slot| words.get(&slot).copied().unwrap_or_default();
-                HeightReads {
-                    height,
-                    values: staking::snapshot_slots().map(word).to_vec(),
-                    seat_words: missing_addresses(fixture, height + 1)
-                        .into_iter()
-                        .map(|address| (address, word(staking::key_to_seat_slot(address))))
-                        .collect(),
-                }
-            };
-
-            let at_o = Fixture::with_plan(0, 6, plan());
-            let expected = (1..=5).map(|height| reads(&at_o, height)).collect::<Vec<_>>();
-            assert_eq!(expected[0].seat_words.len(), 1);
-            let request = batch(&Arc::new(at_o), 6).await.unwrap();
-            assert_eq!(request.staking_at_p, None);
-            assert_eq!(request.staking_reads, expected);
-
-            let deep = Fixture::with_plan(18, 22, plan());
-            let slots = crate::l1::staking_slots(&missing_addresses(&deep, 19));
-            assert_eq!(slots.len(), staking::SNAPSHOT_SLOT_COUNT + 1);
-            let at_p = deep.l2_states[&18].witness(deep.params.staking, &slots);
-            let expected = (19..=21).map(|height| reads(&deep, height)).collect::<Vec<_>>();
-            assert_eq!(expected[2].seat_words.len(), 2);
-            let deep = Arc::new(deep);
-            let whole = batch(&deep, 4).await.unwrap();
-            assert_eq!(whole.input.lastHeight, U256::from(22));
-            assert_eq!(whole.staking_at_p.as_ref(), Some(&at_p));
-            assert_eq!(whole.staking_reads, expected);
-            let single = batch(&deep, 1).await.unwrap();
-            assert_eq!(single.input.lastHeight, U256::from(19));
-            assert_eq!(single.staking_at_p, Some(at_p));
-            assert!(single.staking_reads.is_empty());
-        }
-
-        #[tokio::test]
-        async fn request_carries_the_sets_of_p_and_p_plus_1_above_the_start() {
-            let plan = || SigningPlan {
-                anchor_words: anchor_minimum(|_| U256::ZERO),
-                staking: Box::new(growing_candidate),
-                ..SigningPlan::default()
-            };
-            let ordered = |set: &Validators| {
-                set.validators().iter().map(|v| (v.pub_key, v.power())).collect::<Vec<_>>()
-            };
-            let at_o = Fixture::with_plan(0, 4, plan());
-            let generation_keys = at_o.generation_keys.clone();
-            let request = batch(&Arc::new(at_o), 4).await.unwrap();
-            assert_eq!(request.generation_keys, generation_keys);
-            assert_eq!((request.validators_p, request.validators_p1), (None, None));
-
-            let deep = Fixture::with_plan(18, 22, plan());
-            let generation_keys = deep.generation_keys.clone();
-            let (at_p, at_p1) = (
-                set(&growing_members(16, &generation_keys)),
-                set(&growing_members(17, &generation_keys)),
-            );
-            assert_eq!(
-                (&deep.signing_sets[&18].validators, &deep.signing_sets[&19].validators),
-                (&at_p, &at_p1)
-            );
-            let request = batch(&Arc::new(deep), 4).await.unwrap();
-            assert_eq!(request.generation_keys, generation_keys);
-            assert_eq!(request.validators_p, Some(ordered(&at_p)));
-            assert_eq!(request.validators_p1, Some(ordered(&at_p1)));
-
-            let generation_set = set(&recovery::generation_keys().validator_set());
-            for (p, carries_p1) in [(7, false), (8, true)] {
-                let source = TrackingSource::new(recovery::fixture(8, p, 12).await);
-                let snapshot = source.fixture().snapshot.clone();
-                let request = source.builder(4).prepare(snapshot).await.unwrap().unwrap().batch;
-                assert_eq!(request.generation_keys, recovery::generation_keys(), "p = {p}");
-                assert_eq!(request.validators_p, Some(ordered(&generation_set)), "p = {p}");
-                let at_p1 = carries_p1.then(|| ordered(&generation_set));
-                assert_eq!(request.validators_p1, at_p1, "p = {p}");
-            }
-        }
-
-        #[tokio::test]
-        async fn request_carries_header_p_committing_the_sets_of_p_and_p_plus_1() {
-            use prost::Message;
-            let refused = |batch: &PreparedBatch, expected: &str| {
-                let reason = batch.check_generation_sets().unwrap_err();
-                assert!(reason.contains(expected), "{expected}: {reason}");
-                let error = batch.verify_restored().unwrap_err();
-                assert!(
-                    matches!(&error, LanderError::Safety(message) if message.contains(expected)),
-                    "{expected}: {error}"
-                );
-            };
-            let header = |fixture: &Fixture, height: u64| {
-                let raw = fixture.blocks[&height].block_proto().unwrap().header.unwrap();
-                Bytes::from(raw.encode_to_vec())
-            };
-            let misplaced = "carried where the proof does not take it";
-
-            let at_o = Arc::new(Fixture::new(0, 6));
-            let request = batch(&at_o, 4).await.unwrap();
-            assert_eq!(request.header_p, None);
-            request.verify_restored().unwrap();
-            let mut changed = request.clone();
-            changed.header_p = Some(header(&at_o, 1));
-            refused(&changed, misplaced);
-
-            let deep = Arc::new(Fixture::new(18, 22));
-            let request = batch(&deep, 4).await.unwrap();
-            assert_eq!(request.header_p, Some(header(&deep, 18)));
-            request.verify_restored().unwrap();
-            let at_p = request.validators_p.clone().unwrap();
-            let at_p1 = request.validators_p1.clone().unwrap();
-            assert!(at_p.len() > 1 && at_p1.len() > 1);
-            let mut cases = Vec::new();
-            let mut changed = request.clone();
-            changed.header_p = None;
-            cases.push((changed, misplaced));
-            let mut changed = request.clone();
-            changed.validators_p = None;
-            cases.push((changed, misplaced));
-            let mut changed = request.clone();
-            changed.validators_p1 = None;
-            cases.push((changed, misplaced));
-            let mut changed = request.clone();
-            changed.header_p = Some(header(&deep, 19));
-            cases.push((changed, "does not hash to p's Comet hash"));
-            // A repeated height field decodes to the same header but re-encodes without it.
-            let mut changed = request.clone();
-            changed.header_p = Some([header(&deep, 18).as_ref(), &[0x18, 18]].concat().into());
-            cases.push((changed, "noncanonical"));
-            let mut changed = request.clone();
-            changed.header_p = Some(Bytes::from_static(&[0xff]));
-            cases.push((changed, "no CometBFT header protobuf"));
-            let mut changed = request.clone();
-            changed.validators_p.as_mut().unwrap().reverse();
-            cases.push((changed, "signs p is not in CometBFT order"));
-            let mut changed = request.clone();
-            changed.validators_p1.as_mut().unwrap().reverse();
-            cases.push((changed, "signs p + 1 is not in CometBFT order"));
-            let mut changed = request.clone();
-            changed.validators_p.as_mut().unwrap()[0].1 += 1;
-            cases.push((changed, "signs p differs from header(p)'s"));
-            let mut changed = request.clone();
-            changed.validators_p1.as_mut().unwrap()[0].1 += 1;
-            cases.push((changed, "signs p + 1 differs from header(p)'s"));
-            for (changed, expected) in &cases {
-                refused(changed, expected);
-            }
-
-            let source = TrackingSource::new(recovery::fixture(8, 7, 12).await);
-            let snapshot = source.fixture().snapshot.clone();
-            let request = source.builder(4).prepare(snapshot).await.unwrap().unwrap().batch;
-            assert_eq!(request.header_p, Some(header(&source.fixture(), 7)));
-            assert_eq!(request.validators_p1, None);
-            request.verify_restored().unwrap();
-            let mut changed = request.clone();
-            changed.generation_keys = fallback_keys(&[seed_key(0x51)]);
-            refused(&changed, "signs p + 1 differs from header(p)'s");
-            let mut changed = request;
-            changed.validators_p1 = changed.validators_p.clone();
-            refused(&changed, misplaced);
-        }
-
-        /// Each list a decision fell back to appears once, in ascending hash order.
-        #[tokio::test]
-        async fn request_carries_each_fallback_list_a_decision_used() {
-            let later = fallback_keys(&[0x41, 0x42, 0x43].map(seed_key));
-            let candidate = SigningPlan {
-                anchor_words: anchor_minimum(|_| U256::ZERO),
-                staking: Box::new(growing_candidate),
-                ..SigningPlan::default()
-            };
-            let request = batch(&Arc::new(Fixture::with_plan(18, 24, candidate)), 6).await;
-            assert!(request.unwrap().fallback_key_lists.is_empty());
-
-            let fixture = Fixture::with_plan(18, 24, SigningPlan::default());
-            let generation_keys = fixture.generation_keys.clone();
-            let request = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(request.fallback_key_lists, [generation_keys]);
-
-            let replaced = {
-                let later = later.clone();
-                SigningPlan {
-                    extra_keys: vec![0x41, 0x42, 0x43],
-                    lists: vec![later.clone()],
-                    anchor_words: Box::new(move |number, generation_keys| {
-                        let list = if number == 11 { later.hash() } else { generation_keys.hash() };
-                        (list, U256::MAX)
-                    }),
+        async fn every_missing_precommit_sets_its_seat_bit() {
+            for (checkpoint, tip) in [(0, 6), (18, 22)] {
+                let plan = SigningPlan {
+                    generation_keys: 7,
+                    missing: Box::new(missing_precommits),
                     ..SigningPlan::default()
+                };
+                let fixture = Fixture::with_plan(checkpoint, tip, plan);
+                for height in checkpoint + 2..=tip {
+                    let missing = missing_precommits(height).len() as u32;
+                    assert_eq!(header_bitmap(&fixture, height).count_ones(), missing, "{height}");
                 }
-            };
-            let fixture = Fixture::with_plan(18, 24, replaced);
-            assert_eq!(fixture.signing_sets[&24].validators, set(&later.validator_set()));
-            assert_eq!(fixture.signing_sets[&25].validators, fixture.committees[&0].validators);
-            let mut expected = vec![fixture.generation_keys.clone(), later];
-            expected.sort_by_key(FallbackKeys::hash);
-            let request = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(request.fallback_key_lists, expected);
-        }
-
-        /// A switch between equal (key, power) sets is no commit height; a power change is.
-        #[tokio::test]
-        async fn commit_heights_include_only_set_changes() {
-            /// Generation keys at power 1, the first at 2 at height 20, with a total stake of 0 at
-            /// 19.
-            fn flat(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
-                let total = if height == 19 { 0 } else { 1000 + height };
-                let members = (0..)
-                    .zip(generation_keys.keys())
-                    .map(|(i, key)| (*key, if i == 0 && height == 20 { 2 } else { 1 }))
-                    .collect::<Vec<_>>();
-                candidate_words(U256::from(height), U256::from(total), &members)
+                let last = batch(&Arc::new(fixture), 6).await.unwrap().input.lastHeight;
+                assert_eq!(last, U256::from(tip));
             }
-            let plan = SigningPlan {
-                anchor_words: anchor_minimum(usable_at_11),
-                staking: Box::new(flat),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(18, 24, plan);
-            let generation_set = fixture.committees[&0].validators.clone();
-            for height in [19, 20, 21, 23, 24, 25] {
-                assert_eq!(
-                    fixture.signing_sets[&height].validators, generation_set,
-                    "height {height}"
-                );
-            }
-            assert_ne!(fixture.signing_sets[&22].validators, generation_set);
-            let at_19 = snapshot_of(&flat(19, &fixture.generation_keys));
-            assert!(abci::committee::usable_candidate(19, &at_19, U256::from(1000)).is_none());
-            let at_20 = snapshot_of(&flat(20, &fixture.generation_keys));
-            assert!(abci::committee::usable_candidate(20, &at_20, U256::from(1000)).is_some());
-            let heights = batch(&Arc::new(fixture), 6).await.unwrap().commit_heights;
-            assert_eq!(heights, [21, 22, 24]);
         }
     }
 }

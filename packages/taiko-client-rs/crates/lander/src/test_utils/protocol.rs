@@ -4,7 +4,7 @@ use crate::{
     proof::ProofRequest,
     types::{LandingSnapshot, PreparedBatch},
 };
-use abci::{AnchorState, GenesisRecord, InboxFacts};
+use abci::GenesisRecord;
 use alloy_consensus::Header;
 use alloy_eips::{eip4844::BlobTransactionSidecar, eip7594::BlobTransactionSidecarVariant};
 use alloy_primitives::{Address, B256, U256};
@@ -15,20 +15,6 @@ pub(crate) fn request() -> ProofRequest {
         genesis_height: 0,
         l1_0: 10,
         genesis_hash: B256::repeat_byte(1),
-    };
-    let anchor = AnchorState {
-        number: 10,
-        hash: B256::repeat_byte(3),
-        state_root: B256::repeat_byte(4),
-        timestamp: 20,
-        inbox: InboxFacts {
-            rules_schedule: alloy_primitives::U256::ZERO,
-            recovery_generation: 0,
-            last_checkpoint_height: 0,
-            last_checkpoint_hash: genesis.genesis_hash,
-            fallback_keys_hash: B256::ZERO,
-            min_total_stake: alloy_primitives::U256::ZERO,
-        },
     };
     ProofRequest {
         batch: PreparedBatch {
@@ -57,36 +43,10 @@ pub(crate) fn request() -> ProofRequest {
                     storage: vec![],
                 },
             },
-            parent_header: Header::default(),
-            grandparent_timestamp: 0,
-            parent_anchor: anchor,
-            starting_inbox_witness: abci::AnchorWitness {
-                l1_header: abci::RawL1Header::from(&Header::default()),
-                inbox: abci::AccountWitness {
-                    address: Address::ZERO,
-                    nonce: 0,
-                    balance: U256::ZERO,
-                    storage_root: B256::ZERO,
-                    code_hash: B256::ZERO,
-                    account_proof: vec![],
-                    storage: vec![],
-                },
-            },
-            p_anchor_witness: None,
-            generation_keys: super::consensus::fallback_keys(&[super::consensus_mpt::seed_key(1)]),
-            header_p: None,
-            validators_p: None,
-            validators_p1: None,
-            staking_at_p: None,
-            start_signal_service_witness: None,
-            start_staking_witness: None,
+            from_switch_start: false,
             blocks: vec![],
-            anchors: vec![],
-            staking_reads: vec![],
-            fallback_key_lists: vec![],
-            reference_headers: vec![],
+            reference_hash: B256::ZERO,
             leaves: vec![],
-            commit_heights: vec![1],
             input: LandInput {
                 parentHeight: U256::ZERO,
                 lastCometHash: B256::repeat_byte(7),

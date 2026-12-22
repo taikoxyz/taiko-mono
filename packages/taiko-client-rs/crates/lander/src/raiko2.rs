@@ -258,14 +258,13 @@ struct Input {
 
 /// Project the batch onto Raiko2's compact job.
 fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
-    if batch.start_signal_service_witness.is_some() {
+    if batch.from_switch_start {
         return Err(ProofError::Rejected(
             "Raiko2 SGX cannot prove a first batch from a nonzero Etna start".into(),
         ));
     }
     let snapshot = &batch.snapshot;
     let input = &batch.input;
-    let reference = batch.reference_hash().map_err(|e| ProofError::Rejected(e.to_string()))?;
     Ok(HostRequest {
         schema: SCHEMA,
         statement: Statement {
@@ -284,7 +283,7 @@ fn host_request(batch: &PreparedBatch) -> Result<HostRequest<'_>, ProofError> {
                 last_state_root: input.lastStateRoot,
                 l1_reference_block_number: input.l1ReferenceBlockNumber,
             },
-            l1_reference_block_hash: reference,
+            l1_reference_block_hash: batch.reference_hash,
             blob_hashes: &batch.blobs.versioned_hashes,
             cut_leaves: &batch.leaves,
         },
@@ -413,7 +412,7 @@ mod tests {
         assert_eq!(statement["input"]["last_height"], "0xc");
         assert_eq!(
             statement["l1_reference_block_hash"],
-            serde_json::to_value(batch.reference_hash().unwrap()).unwrap()
+            serde_json::to_value(batch.reference_hash).unwrap()
         );
         assert_eq!(statement["cut_leaves"].as_array().unwrap().len(), batch.leaves.len());
         let blobs = json["original_blobs"].as_array().unwrap();
@@ -502,15 +501,7 @@ mod tests {
     #[test]
     fn sgx_refuses_the_first_batch_of_a_switching_network() {
         let mut batch = request().batch;
-        batch.start_signal_service_witness = Some(abci::AccountWitness {
-            address: Address::ZERO,
-            nonce: 0,
-            balance: U256::ZERO,
-            storage_root: B256::ZERO,
-            code_hash: B256::ZERO,
-            account_proof: vec![],
-            storage: vec![],
-        });
+        batch.from_switch_start = true;
         assert!(matches!(host_request(&batch), Err(ProofError::Rejected(_))));
     }
 

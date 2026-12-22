@@ -22,7 +22,6 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types::TransactionRequest;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
 use crate::{
@@ -72,7 +71,7 @@ pub(crate) fn reference_floor(anchors: &[AnchorState], tip: u64, max_headers: u6
 }
 
 /// Execution parent plus the timestamp needed by the Etna base-fee rule.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParentContext {
     /// Header authenticated against the Inbox checkpoint.
     pub header: Header,

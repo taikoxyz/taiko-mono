@@ -74,10 +74,6 @@ impl Validators {
     pub fn total_voting_power(&self) -> u64 {
         self.total
     }
-    /// The members' keys and powers, in CometBFT's order.
-    pub(crate) fn members(&self) -> Vec<(ConsensusKey, u64)> {
-        self.members.iter().map(|v| (v.pub_key, v.voting_power)).collect()
-    }
 }
 
 #[cfg(test)]
