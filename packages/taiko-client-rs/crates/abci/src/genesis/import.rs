@@ -241,11 +241,9 @@ mod tests {
     async fn init_chain_builds_the_start_state() {
         use crate::{
             app::{App, AppOptions},
-            recovery::recovery_parent,
             store::Store,
             test_utils::{init_chain_request, recovery_fixture},
             types::ParentInfo,
-            wire::Request,
         };
         let fx = crate::test_utils::Fixture::genesis(3);
         let doc = GenesisDoc::assemble(
@@ -257,7 +255,7 @@ mod tests {
         assert_eq!(init_chain_request(&doc), fx.request);
         let dir = tempfile::tempdir().unwrap();
         let mut app = fx.app(dir.path());
-        app.handle(Request::InitChain(fx.request.clone())).await.unwrap();
+        app.start_and_init(fx.request.clone()).await.unwrap();
         let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
         let b_star = &fx.el_chain[0];
         let parent = ParentInfo {
@@ -276,24 +274,18 @@ mod tests {
         assert_eq!(state.chain_context().max_anchor_age, fx.max_anchor_age);
 
         for c in [0, 6] {
-            let (fx, l1, engine, _) = recovery_fixture(1, c, 1);
+            let (fx, l1, engine, w) = recovery_fixture(1, c, 1);
             let doc = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
             let dir = tempfile::tempdir().unwrap();
             let store = Store::volatile(dir.path().to_path_buf());
             let mut app =
                 App::new(l1, engine, fx.params.clone(), store.clone(), AppOptions::default())
                     .unwrap();
-            app.handle(Request::InitChain(init_chain_request(&doc))).await.unwrap();
+            app.start_and_init(init_chain_request(&doc)).await.unwrap();
             let fixed = verify_original_genesis(&doc, &fx.params).unwrap();
-            let history =
-                store.load_recovery_bootstrap().unwrap().unwrap().verify(&fx.params).unwrap();
-            assert_ne!(history.anchor, fixed.anchor, "c = {c}: the historical anchor is not R");
-            let state = fixed.start_state(
-                doc.chain_id.clone(),
-                recovery_parent(&history.witness),
-                history.anchor,
-            );
-            assert_eq!(app.state(), Some(&state), "c = {c}");
+            let state = app.state().unwrap();
+            assert_eq!(state.anchor, fixed.anchor, "c = {c}");
+            assert_eq!(state.parent.hash, w.el_header.hash_slow(), "c = {c}");
             assert_eq!(state.last_height, c);
             assert_eq!(
                 state.chain_context().max_anchor_age,
@@ -313,7 +305,6 @@ mod tests {
             test_utils::{
                 GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, init_chain_request, recovery_fixture_over,
             },
-            wire::Request,
         };
         for max_anchor_age in [0, 1_151] {
             let spec = GenesisSpec { max_anchor_age, ..GenesisSpec::new(2) };
@@ -341,7 +332,7 @@ mod tests {
             assert!(refused(verify_original_genesis(&doc, &base.params).map(|_| ())));
             let dir = tempfile::tempdir().unwrap();
             let mut app = base.app(dir.path());
-            assert!(app.handle(Request::InitChain(base.request.clone())).await.is_err());
+            assert!(app.start_and_init(base.request.clone()).await.is_err());
             assert!(app.state().is_none());
 
             let (fx, l1, engine, witness) = recovery_fixture_over(spec, 1, 6, 1, 100);
@@ -354,7 +345,7 @@ mod tests {
             let store = Store::volatile(dir.path().to_path_buf());
             let mut app =
                 App::new(l1, engine, fx.params.clone(), store, AppOptions::default()).unwrap();
-            app.handle(Request::InitChain(init_chain_request(&doc))).await.unwrap();
+            app.start_and_init(init_chain_request(&doc)).await.unwrap();
             assert_eq!(app.state().unwrap().max_anchor_age, RECOVERY_MAX_ANCHOR_AGE);
         }
     }

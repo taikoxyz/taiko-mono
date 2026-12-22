@@ -6,7 +6,7 @@ use crate::{
     genesis::{GenesisConsensusParams, GenesisValidator},
     recovery::{RecoveryWitness, verify_recovery_witness},
     rules::chain_id_for,
-    test_utils::{fallback_list, recovery_fallback_keys, recovery_fixture, test_key},
+    test_utils::{fallback_list, recovery_fallback_keys, recovery_fixture},
 };
 use alloy_primitives::B256;
 
@@ -63,41 +63,6 @@ async fn recovery_init_preserves_guarded_signer_session_on_first_and_replayed_ha
 }
 
 #[tokio::test]
-async fn recovery_init_replay_closes_unavailable_history_without_replacing_signer_session() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let req = request(&document(&fx, &w));
-    init_chain(&mut app, req.clone()).await.unwrap();
-    app.trust.begin_session();
-    app.refresh_trust().await.unwrap();
-    let trust = app.trust_handle();
-    let session = trust.snapshot().session_id;
-    assert!(trust.snapshot().is_ready());
-    let l1 = app.l1.clone();
-    let finalized = l1.state().finalized;
-    l1.set_finalized(w.recovery_header.number() - 1);
-    {
-        let pending = init_chain(&mut app, req);
-        tokio::pin!(pending);
-        tokio::select! {
-            result = &mut pending => panic!("unavailable history must wait: {result:?}"),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(30)) => {}
-        }
-        assert!(!trust.snapshot().is_ready());
-        assert_eq!(trust.snapshot().session_id, session);
-        l1.set_finalized(finalized);
-        tokio::time::timeout(std::time::Duration::from_secs(3), pending).await.unwrap().unwrap();
-    }
-    assert_eq!(trust.snapshot().session_id, session);
-    assert!(!trust.snapshot().is_ready());
-    app.refresh_trust().await.unwrap();
-    assert!(trust.snapshot().is_ready());
-}
-
-#[tokio::test]
 async fn recovery_init_preserves_stock_zero_height_handshake() {
     use super::proposal::{decide, judge, propose};
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
@@ -110,7 +75,7 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     let info_before = info(&mut app).await.unwrap();
     assert_eq!(info_before.last_block_height.value(), 0);
     assert!(info_before.last_block_app_hash.as_bytes().is_empty());
-    assert_eq!(app.state().unwrap().anchor.number, 64);
+    assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
     let generation_set = recovery_fallback_keys().validator_set();
@@ -163,7 +128,7 @@ async fn recovery_init_accepts_zero_start_without_changing_deployment_genesis() 
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
-    assert_eq!(app.state().unwrap().anchor.number, 64);
+    assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
     assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
     checkpoint(&fx, app.l1(), &w, 0, [w.el_header.hash_slow(), B256::ZERO], 1);
     let env = super::proposal::propose(&mut app).await;
@@ -347,327 +312,6 @@ async fn recovery_genesis_is_identical_when_latest_admission_target_advances() {
     assert!(!app.trust.snapshot().is_ready());
 }
 
-#[tokio::test]
-async fn recovery_init_rejects_changed_domain_time_validators_and_config() {
-    let (fx, _, _, w) = recovery_fixture(1, 6, 1);
-    let doc = document(&fx, &w);
-    for case in 0..5 {
-        let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
-        let mut params = fx.params.clone();
-        let mut req = request(&doc);
-        match case {
-            0 => req.chain_id = chain_id_for(&params, 2).unwrap(),
-            1 => req.time = crate::genesis::genesis_time(1).unwrap(),
-            2 => req.validators.pop().map(|_| ()).unwrap(),
-            3 => req.initial_height = 1u32.into(),
-            4 => params.l2_chain_id += 1,
-            _ => unreachable!(),
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-        assert!(init_chain(&mut app, req).await.is_err(), "case {case}");
-        assert_not_initialized(&app, dir.path());
-        assert!(!app.trust.snapshot().is_ready());
-        assert!(app.store.load_recovery_bootstrap().unwrap().is_none());
-    }
-}
-
-/// Asserts that a recovery InitChain with validators changed by `edit` is refused before
-/// anything is stored.
-async fn assert_validators_refused(edit: impl FnOnce(&mut Vec<crate::wire::ValidatorUpdate>)) {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let mut req = request(&document(&fx, &w));
-    edit(&mut req.validators);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let result = init_chain(&mut app, req).await;
-    assert!(matches!(result, Err(AbciError::GenesisValidatorsMismatch(_))), "{result:?}");
-    assert_not_initialized(&app, dir.path());
-    assert!(app.store.load_recovery_bootstrap().unwrap().is_none());
-    assert!(!app.trust.snapshot().is_ready());
-}
-
-#[tokio::test]
-async fn recovery_init_chain_refuses_power_two() {
-    assert_validators_refused(|validators| {
-        validators[0].power = tendermint::vote::Power::from(2u32);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn recovery_init_chain_refuses_a_missing_key() {
-    assert_validators_refused(|validators| {
-        validators.pop();
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn recovery_init_chain_refuses_an_extra_key() {
-    assert_validators_refused(|validators| {
-        validators.push(crate::wire::ValidatorUpdate {
-            pub_key: test_key(9),
-            power: tendermint::vote::Power::from(1u32),
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn recovery_init_chain_refuses_a_list_with_another_hash() {
-    let other = fallback_list(&[3, 4]);
-    assert_ne!(other.hash(), recovery_fallback_keys().hash());
-    assert_validators_refused(|validators| {
-        *validators = other
-            .keys()
-            .iter()
-            .map(|key| crate::wire::ValidatorUpdate {
-                pub_key: *key,
-                power: tendermint::vote::Power::from(1u32),
-            })
-            .collect();
-    })
-    .await;
-}
-
-/// Without archive state the list comes from logs; each read has a deadline, the scan none.
-#[tokio::test(start_paused = true)]
-async fn recovery_init_obtains_an_old_generation_key_list_from_logs_far_below_r() {
-    use crate::{fallback::FALLBACK_KEYS_UPDATED, l1::L1Error, test_utils::recovery_fixture_at};
-    use std::time::Duration;
-    let (fx, l1, engine, w) = recovery_fixture_at(1, 6, 1, 200_000);
-    let keys = recovery_fallback_keys();
-    l1.state().call_fail = Some(L1Error::Rpc("missing trie node".into()));
-    l1.insert_log(
-        70,
-        fx.params.inbox,
-        [FALLBACK_KEYS_UPDATED, keys.hash()],
-        keys.abi_encode().into(),
-    );
-    // Each log query takes one second, within a read's deadline; the scan needs twenty.
-    l1.state().log_delay = Some(Duration::from_secs(1));
-    let opts = crate::test_utils::test_options();
-    assert!(opts.l1_timeout > Duration::from_secs(1));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), opts);
-    let started = tokio::time::Instant::now();
-    tokio::time::timeout(
-        Duration::from_secs(600),
-        init_chain(&mut app, request(&document(&fx, &w))),
-    )
-    .await
-    .expect("InitChain completes on a deep log scan")
-    .unwrap();
-    assert!(started.elapsed() >= Duration::from_secs(20));
-    assert_eq!(app.l1().log_ranges().len(), 20);
-    assert_eq!(app.l1().log_ranges().last(), Some(&(1, 10_000)));
-    let state = app.state().unwrap();
-    assert_eq!(state.next_validators, keys.validator_set());
-    assert_eq!(state.fallback_keys.get(&keys.hash()), Some(&keys));
-    assert_eq!(app.store.load_recovery_bootstrap().unwrap().unwrap().fallback_keys, keys);
-}
-
-/// A timed-out list read is missing data, never an acceptance.
-#[tokio::test(start_paused = true)]
-async fn recovery_init_waits_while_a_list_read_times_out() {
-    use crate::{fallback::FALLBACK_KEYS_UPDATED, l1::L1Error, test_utils::recovery_fixture_at};
-    use std::time::Duration;
-    let (fx, l1, engine, w) = recovery_fixture_at(1, 6, 1, 30_000);
-    let keys = recovery_fallback_keys();
-    l1.state().call_fail = Some(L1Error::Rpc("missing trie node".into()));
-    l1.insert_log(
-        70,
-        fx.params.inbox,
-        [FALLBACK_KEYS_UPDATED, keys.hash()],
-        keys.abi_encode().into(),
-    );
-    let opts = crate::test_utils::test_options();
-    l1.state().log_delay = Some(opts.list_read_timeout() + Duration::from_secs(1));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), opts);
-    let trust = app.trust_handle();
-    let req = request(&document(&fx, &w));
-    let waiting =
-        tokio::time::timeout(Duration::from_secs(120), init_chain(&mut app, req.clone())).await;
-    assert!(waiting.is_err(), "a timed-out list read must keep InitChain pending: {waiting:?}");
-    assert!(app.store.load().unwrap().is_none());
-    assert!(app.store.load_recovery_bootstrap().unwrap().is_none());
-    assert!(app.store.fatal_evidence().unwrap().is_none(), "a slow L1 is not a halt");
-    assert!(!trust.snapshot().is_ready());
-    app.l1().state().log_delay = None;
-    tokio::time::timeout(Duration::from_secs(120), init_chain(&mut app, req))
-        .await
-        .expect("InitChain completes once the reads answer in time")
-        .unwrap();
-    assert_eq!(app.state().unwrap().fallback_keys.get(&keys.hash()), Some(&keys));
-}
-
-#[tokio::test]
-async fn recovery_init_restart_rejects_missing_mixed_or_tampered_bootstrap_sidecar() {
-    for case in 0..6 {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app =
-            app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-        init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-        drop(app);
-        let path = dir.path().join("recovery-bootstrap.json");
-        match case {
-            0 => std::fs::remove_file(path).unwrap(),
-            1 => std::fs::write(path, b"{}").unwrap(),
-            2 => {
-                let store = Store::new(dir.path().into());
-                let mut sidecar = store.load_recovery_bootstrap().unwrap().unwrap();
-                sidecar.anchor = None;
-                std::fs::write(path, serde_json::to_vec(&sidecar).unwrap()).unwrap();
-            }
-            3 => {
-                let store = Store::new(dir.path().into());
-                let mut state = store.load().unwrap().unwrap();
-                state.recovery.as_mut().unwrap().comet_hash = B256::repeat_byte(0xff);
-                store.save(&state).unwrap();
-            }
-            4 | 5 => {
-                let store = Store::new(dir.path().into());
-                let mut state = store.load().unwrap().unwrap();
-                if case == 4 {
-                    state.parent.base_fee += 1;
-                } else {
-                    state.max_anchor_age += 1;
-                }
-                store.save(&state).unwrap();
-            }
-            _ => unreachable!(),
-        }
-        let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
-        assert!(
-            App::new(
-                l1,
-                engine,
-                fx.params,
-                Store::new(dir.path().into()),
-                crate::test_utils::test_options()
-            )
-            .is_err(),
-            "case {case}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn recovery_init_durable_sidecar_precedes_state_and_is_immutable_on_retry() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-    let path = dir.path().join("recovery-bootstrap.json");
-    let original = std::fs::read(&path).unwrap();
-    let mut conflict = app.store.load_recovery_bootstrap().unwrap().unwrap();
-    conflict.fallback_keys = fallback_list(&[1]);
-    assert!(matches!(
-        app.store.save_recovery_bootstrap(&conflict),
-        Err(crate::store::StoreError::BootstrapConflict)
-    ));
-    assert_eq!(std::fs::read(&path).unwrap(), original);
-    drop(app);
-    // Model a crash between the sidecar publication and AppState publication.
-    std::fs::remove_file(dir.path().join(crate::store::STATE_FILE)).unwrap();
-    let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), original);
-}
-
-#[tokio::test]
-async fn recovery_init_waits_on_the_same_request_for_historical_evidence() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let historical = l1.state().states.remove(&64).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let shared_l1 = app.l1.clone();
-    let trust = app.trust_handle();
-    let store = app.store.clone();
-    let req = request(&document(&fx, &w));
-    let pending = init_chain(&mut app, req);
-    tokio::pin!(pending);
-    tokio::select! {
-        result = &mut pending => panic!("unavailable history must keep InitChain pending: {result:?}"),
-        _ = tokio::time::sleep(std::time::Duration::from_millis(30)) => {}
-    }
-    assert!(store.load().unwrap().is_none());
-    assert!(store.load_recovery_bootstrap().unwrap().is_none());
-    assert!(!trust.snapshot().is_ready());
-    shared_l1.state().states.insert(64, historical);
-    let result =
-        tokio::time::timeout(std::time::Duration::from_secs(3), pending).await.unwrap().unwrap();
-    assert_eq!(result.app_hash, crate::app::app_hash(&store.load().unwrap().unwrap()));
-    assert_eq!(store.load().unwrap().unwrap().last_height, 6);
-    assert!(!trust.snapshot().is_ready());
-}
-
-/// A self-contradicting EL leaves durable fatal evidence, not an ordinary error.
-#[tokio::test]
-async fn recovery_init_halts_when_the_el_serves_another_block_for_the_start() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let start_hash = w.el_header.hash_slow();
-    engine.state().historical_state_fail = Some(EngineError::BlockHashMismatch {
-        expected: start_hash,
-        computed: B256::repeat_byte(9),
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        init_chain(&mut app, request(&document(&fx, &w))),
-    )
-    .await
-    .expect("a contradiction must not wait");
-    assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-    assert!(app.store.load().unwrap().is_none());
-}
-
-/// c's state lost after `prepare` is missing data, so InitChain waits rather than reporting
-/// Ready and halting on the first execution.
-#[tokio::test]
-async fn recovery_init_waits_with_trust_closed_until_the_el_serves_start_state() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let start_hash = w.el_header.hash_slow();
-    assert!(engine.state().historical_state.remove(&start_hash));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let trust = app.trust_handle();
-    let req = request(&document(&fx, &w));
-    let waiting = tokio::time::timeout(
-        std::time::Duration::from_millis(30),
-        init_chain(&mut app, req.clone()),
-    )
-    .await;
-    assert!(waiting.is_err(), "missing start state must keep InitChain pending: {waiting:?}");
-    assert!(app.store.load().unwrap().is_none());
-    assert!(app.store.fatal_evidence().unwrap().is_none(), "missing state is not a halt");
-    let closed = trust.snapshot();
-    assert!(!closed.is_ready());
-    assert!(
-        closed.reason.as_deref().is_some_and(|reason| reason.contains("lacks the state")),
-        "{closed:?}"
-    );
-    app.engine.state().historical_state.insert(start_hash);
-    let result = tokio::time::timeout(std::time::Duration::from_secs(3), init_chain(&mut app, req))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(result.app_hash, crate::app::app_hash(&app.store.load().unwrap().unwrap()));
-    assert_eq!(app.store.load().unwrap().unwrap().last_height, 6);
-}
-
 /// InitChain points the EL at c's hash and waits until it syncs.
 #[tokio::test]
 async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
@@ -760,13 +404,12 @@ async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
         .await
         .expect("a contradiction must not wait");
         assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{answer}: {result:?}");
-        assert!(app.store.fatal_evidence().unwrap().is_some(), "{answer}");
         assert!(app.store.load().unwrap().is_none(), "{answer}");
     }
 }
 
 #[tokio::test]
-async fn recovery_init_restart_reuses_authenticated_historical_sidecar_when_state_is_pruned() {
+async fn recovery_init_needs_no_proof_at_the_old_anchor_of_c() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
@@ -781,7 +424,7 @@ async fn recovery_init_restart_reuses_authenticated_historical_sidecar_when_stat
     let repeated =
         tokio::time::timeout(std::time::Duration::from_millis(100), init_chain(&mut app, req))
             .await
-            .expect("verified sidecar replaces unavailable historical state proof")
+            .expect("no read at c's anchor")
             .unwrap();
     assert_eq!(repeated, first);
     app.refresh_trust().await.unwrap();
@@ -813,18 +456,6 @@ async fn recovery_init_never_trusts_an_old_generation_header_above_the_start() {
 }
 
 #[tokio::test]
-async fn recovery_init_historical_sidecar_cannot_substitute_r_for_the_committed_c_anchor() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-    let mut sidecar = app.store.load_recovery_bootstrap().unwrap().unwrap();
-    sidecar.anchor = Some(alloy_rlp::encode(fx.anchor_witness(app.l1(), 100)).into());
-    assert!(matches!(sidecar.verify(&fx.params), Err(crate::RecoveryError::Invalid(_))));
-}
-
-#[tokio::test]
 async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     engine
@@ -839,28 +470,6 @@ async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
         Err(AbciError::SafetyHalt(_))
     ));
     assert_not_initialized(&app, dir.path());
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-}
-
-#[tokio::test]
-async fn recovered_trust_summary_uses_verified_recovery_header() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let doc = document(&fx, &w);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&doc)).await.unwrap();
-    app.refresh_trust().await.unwrap();
-    let snapshot = app.trust_handle().snapshot();
-    assert!(snapshot.is_ready());
-    let wire = serde_json::to_value(&snapshot).unwrap();
-    assert_eq!(wire["recovery_start"]["generation"], 1);
-    assert_eq!(wire["recovery_start"]["height"], 6);
-    assert_eq!(
-        wire["recovery_start"]["l1_hash"],
-        serde_json::to_value(w.recovery_header.hash()).unwrap()
-    );
 }
 
 /// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.

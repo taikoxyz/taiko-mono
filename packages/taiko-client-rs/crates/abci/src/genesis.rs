@@ -323,5 +323,7 @@ mod tests {
 
 /// Pure bootstrap verification shared by `InitChain` and a start at a landed checkpoint.
 mod import;
+#[cfg(test)]
+pub(crate) use import::named_fallback_keys;
+pub(crate) use import::original_genesis_doc;
 pub use import::{GenesisExpectation, VerifiedGenesis, verify_bootstrap, verify_original_genesis};
-pub(crate) use import::{named_fallback_keys, original_genesis_doc};

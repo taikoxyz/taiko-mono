@@ -72,7 +72,6 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             let old_key = fs::read(&old_key_path)?;
             let old_wal = fs::read(&old_wal_path)?;
             recover_and_finalize(&f, 6).await?;
-            build_unpromoted_generation_candidate(&f, old_head.hash).await?;
             let installed = commands.fresh_stores("first")?;
             // The EL keeps the old canonical suffix above c: the start decision takes it as c.
             let mut node = commands.start_recovered(&installed, "first").await?;
@@ -92,7 +91,6 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             assert_eq!(private_trust["schema_version"], 2);
             assert_eq!(private_trust["generation"], 1);
             assert_eq!(private_trust["phase"], "ready");
-            assert_eq!(private_trust["recovery_start"]["height"], 6);
             let first = c.cmt.call("block", &[("height", "7".into())]).await?;
             let first_comet: tendermint::Block = serde_json::from_value(first["block"].clone())?;
             assert_eq!(first_comet.header.height.value(), 7);
@@ -202,75 +200,6 @@ async fn full_node_joins_at_a_landed_checkpoint() -> Result<()> {
     }
     c.stop().await?;
     result
-}
-
-async fn build_unpromoted_generation_candidate(
-    f: &ContractFixture,
-    old_head: alloy_primitives::B256,
-) -> Result<()> {
-    use abci::{
-        Engine, L1Source,
-        rules::{self, HeaderInputs},
-    };
-    use alloy_rlp::Decodable;
-    use lander::l1::LandingSource;
-    let snapshot = lander::l1::RpcLandingSource::new(
-        f.anvil.provider.clone(),
-        f.l2.provider.clone(),
-        f.params.clone(),
-    )
-    .snapshot()
-    .await?;
-    let recovery = snapshot.recovery.context("authenticated recovery start for actual EL probe")?;
-    let bytes = snapshot.recovery_witness.context("authenticated recovery evidence")?;
-    let witness = abci::RecoveryWitness::decode(&mut bytes.as_ref())?;
-    let parent = abci::recovery::recovery_parent(&witness);
-    let anchor_proof = abci::RpcL1Source::new(f.anvil.provider.clone())
-        .account_witness(
-            f.inbox,
-            &abci::l1::layout::inbox::anchor_slots(),
-            snapshot.l1_header.number(),
-        )
-        .await?;
-    let anchor = abci::l1::verify_anchor_witness(
-        &abci::AnchorWitness { l1_header: snapshot.l1_header, inbox: anchor_proof },
-        f.inbox,
-    )?;
-    assert!(anchor.number >= recovery.l1_number);
-    let expected = rules::expected_header(&HeaderInputs {
-        height: recovery.height + 1,
-        parent: &parent,
-        anchor: &anchor,
-        bft_time_secs: anchor.timestamp,
-        generation: recovery.generation,
-        miss_bitmap: 0,
-        beneficiary: f.params.fee_recipient,
-        params: &f.params,
-        min_base_fee: protocol::shasta::constants::min_base_fee_for_chain(f.params.l2_chain_id),
-    })?;
-    let candidate =
-        f.l2.engine()?
-            .build_block(
-                recovery.el_hash,
-                rules::payload_attributes(
-                    &expected,
-                    anchor.hash,
-                    Some(alloy_primitives::Bytes::from_static(&[0xc0])),
-                ),
-            )
-            .await?;
-    rules::check_header(&candidate.header, &expected)?;
-    assert!(candidate.transactions.is_empty());
-    assert_eq!(
-        f.l2.provider.get_block_by_number(BlockNumberOrTag::Latest).await?.unwrap().header.hash,
-        old_head,
-        "building on c must leave the old canonical suffix above c intact until Commit"
-    );
-    eprintln!(
-        "actual unpromoted candidate: parent={} old canonical head retained={old_head}",
-        recovery.height
-    );
-    Ok(())
 }
 
 /// A bond registered before recovery first enters the snapshot at the new generation's c + 1.

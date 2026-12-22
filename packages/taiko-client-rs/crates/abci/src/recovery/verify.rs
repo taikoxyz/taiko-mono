@@ -153,11 +153,9 @@ pub(crate) struct VerifiedRecovery {
     pub(crate) recovery: RecoveryStart,
     /// The immutable deployment context proven at `L1_0`, checked once.
     pub(crate) context: GenesisContext,
-    /// The generation that originally created the retained landing at c.
-    pub(super) landing_generation: u64,
 }
 
-/// [`verify_recovery_witness`], also returning the deployment context and landing generation.
+/// [`verify_recovery_witness`], also returning the deployment context.
 pub(crate) fn verify_recovery(
     w: &RecoveryWitness,
     params: &ChainParams,
@@ -210,6 +208,5 @@ pub(crate) fn verify_recovery(
             max_anchor_age: observed.record.max_anchor_age,
         },
         context,
-        landing_generation: observed.landing.generation,
     })
 }

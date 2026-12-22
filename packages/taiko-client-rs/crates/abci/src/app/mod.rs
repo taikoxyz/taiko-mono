@@ -215,28 +215,11 @@ pub enum AbciError {
     /// A CometBFT `chain_id` differs from this chain's 48-byte `etna-` deployment-domain digest.
     #[error(transparent)]
     ChainId(#[from] RuleViolation),
-    /// The first consensus height differs from the authenticated generation start plus one.
-    #[error("initial_height {got} must be {expected} for this generation")]
-    InitialHeight {
-        /// The requested initial height.
-        got: u64,
-        /// The authenticated start plus one: 1 for genesis, c+1 for recovery.
-        expected: u64,
-    },
-    /// The request time differs from the authenticated L1 initialization timestamp.
-    #[error("genesis time {got} differs from the authenticated initialization time {expected}")]
-    GenesisTimeMismatch {
-        /// Genesis time supplied by CometBFT.
-        got: Time,
-        /// Whole-second timestamp of the authenticated initialization header.
-        expected: Time,
-    },
-    /// The request's representable consensus parameters differ from the canonical Etna values.
-    #[error("genesis consensus parameters differ from the canonical Etna parameters")]
-    GenesisConsensusParamsMismatch,
-    /// The genesis validators are not the generation keys each at power 1.
-    #[error("genesis validators are not the generation's initial validator set: {0}")]
-    GenesisValidatorsMismatch(String),
+    /// `InitChain` differs from the genesis document the app started from.
+    #[error(
+        "InitChain differs from the app's genesis document: CometBFT runs another genesis.json"
+    )]
+    GenesisMismatch,
     /// The EL has no canonical block at a height it must serve.
     #[error("execution engine has no canonical block at height {0}")]
     ElBlockMissing(u64),
@@ -319,8 +302,6 @@ pub struct App<L: L1Source, E: Engine> {
     /// Proposer-independent proposal reads kept across timed-out rounds, keyed by root/hash so
     /// they are never reused for different facts.
     preparation_cache: Mutex<preparation_cache::PreparationCache>,
-    /// One context-bound Prepare parent replay surviving cancellation of its waiting round.
-    execution_repair: Mutex<Option<execution_recovery::OwnedExecutionRepair>>,
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
     /// and by `Commit`.
     halt: Option<String>,
@@ -401,7 +382,6 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
             StoreError::Corrupt { .. } |
             StoreError::CometConflict(_) |
             StoreError::CometCorrupt { .. } |
-            StoreError::SegmentDamaged { .. } |
             StoreError::ExecutionConflict(_) |
             StoreError::BootstrapConflict,
         ) => ErrorClass::Contradiction,
@@ -456,28 +436,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let state = store.load()?;
         if let Some(state) = &state {
             check_stored_state(state, &params)?;
-            if let Some(recovery) = &state.recovery {
-                let evidence = store.load_recovery_bootstrap()?.ok_or_else(|| {
-                    AbciError::StoredState("missing immutable recovery bootstrap".into())
-                })?;
-                let history = evidence.verify(&params)?;
-                if *recovery != history.recovery ||
-                    state.genesis != history.genesis ||
-                    (!state.has_generation_commit() &&
-                        (state.anchor != history.anchor ||
-                            state.parent !=
-                                crate::recovery::recovery_parent(&history.witness) ||
-                            state.last_comet_hash != alloy_primitives::B256::ZERO))
-                {
-                    return Err(AbciError::StoredState(
-                        "recovery bootstrap contradicts stored state".into(),
-                    ));
-                }
-            } else if store.load_recovery_bootstrap()?.is_some() {
-                return Err(AbciError::StoredState(
-                    "recovery bootstrap beside generation-zero state".into(),
-                ));
-            }
         }
         let trust = trust::TrustHandle::new(state.as_ref())?;
         let app = Self {
@@ -490,7 +448,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             pending: None,
             verdicts: Verdicts::default(),
             preparation_cache: Mutex::default(),
-            execution_repair: Mutex::default(),
             halt: None,
             superseded: false,
             el_reconciled_epoch: None,
@@ -594,7 +551,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Request::Info(r) => Response::Info(self.info(r).await?),
             Request::Query(r) => Response::Query(self.query(r)),
             Request::CheckTx(r) => Response::CheckTx(self.check_tx(r)),
-            Request::InitChain(r) => Response::InitChain(self.init_chain(r).await?),
+            Request::InitChain(r) => Response::InitChain(self.init_chain(r)?),
             Request::Commit => Response::Commit(self.commit()?),
             // The app neither serves nor takes state-sync snapshots.
             Request::ListSnapshots => Response::ListSnapshots(Default::default()),
@@ -966,10 +923,6 @@ mod classify_tests {
             ),
             (StoreError::CometConflict(1).into(), Contradiction),
             (StoreError::CometCorrupt { height: 1, reason: "x".into() }.into(), Contradiction),
-            (
-                StoreError::SegmentDamaged { path: PathBuf::from("s"), offset: 0 }.into(),
-                Contradiction,
-            ),
             (StoreError::BootstrapConflict.into(), Contradiction),
             (AbciError::Recovery(RecoveryError::Invalid("forged".into())), Contradiction),
             (GenesisError::Recovery(RecoveryError::Invalid("forged".into())).into(), Contradiction),
@@ -1004,16 +957,7 @@ mod classify_tests {
             (AbciError::AlreadyInitialized, Other),
             (GenesisError::UnsupportedRecovery("x".into()).into(), Other),
             (RuleViolation::UnsupportedRuleset { rules: 9 }.into(), Other),
-            (AbciError::InitialHeight { got: 2, expected: 1 }, Other),
-            (
-                AbciError::GenesisTimeMismatch {
-                    got: Time::unix_epoch(),
-                    expected: Time::unix_epoch(),
-                },
-                Other,
-            ),
-            (AbciError::GenesisConsensusParamsMismatch, Other),
-            (AbciError::GenesisValidatorsMismatch("x".into()), Other),
+            (AbciError::GenesisMismatch, Other),
             (ConfigError::NotConfigured { chain_id: 1 }.into(), Other),
             (AbciError::StoredState("x".into()), Other),
             (

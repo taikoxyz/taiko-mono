@@ -45,10 +45,7 @@ async fn init_chain(
     app: &mut App<MockL1, MockEngine>,
     req: InitChain,
 ) -> Result<response::InitChain, AbciError> {
-    match app.handle(Request::InitChain(req)).await? {
-        Response::InitChain(r) => Ok(r),
-        other => panic!("InitChain answered {other:?}"),
-    }
+    app.start_and_init(req).await
 }
 
 /// Sends `Info` through [`App::handle`].

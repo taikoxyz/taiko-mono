@@ -8,10 +8,7 @@ use super::{
     proposal::{bft_time, next_height, process, process_req, propose, step},
     *,
 };
-use crate::{
-    app::execution_recovery::SuffixRestore,
-    store::{Record, SEGMENT_HEIGHTS},
-};
+use crate::{app::execution_recovery::SuffixRestore, store::Record};
 
 /// Lose all execution blocks above the generation start, retaining only that ancestor's state.
 fn lose_suffix(app: &App<MockL1, MockEngine>) {
@@ -102,7 +99,7 @@ async fn unavailable_execution_sidecars_keep_process_pending_without_false_rejec
         let req = process_req(&app, next_height(&app), bft_time(&app), vec![envelope.encode()]);
         let committed = app.state().unwrap().clone();
         if corrupt {
-            app.store.execution_blocks().corrupt(2);
+            app.store.execution_blocks().replace(2, b"");
         } else {
             app.store.execution_blocks().remove(2).expect("the body is retained");
         }
@@ -202,7 +199,7 @@ async fn execution_sidecar_write_failure_prevents_a_finalized_state_from_becomin
     let envelope = propose(&mut app).await;
     let (accepted, req) = super::proposal::judge(&mut app, &envelope).await;
     assert_eq!(accepted, response::ProcessProposal::Accept);
-    std::fs::create_dir(dir.path().join(format!("execution-block-{:020}.log", 0))).unwrap();
+    std::fs::write(dir.path().join("execution-block"), b"").unwrap();
     let result = super::proposal::finalize(&mut app, super::proposal::finalize_req(&req)).await;
     assert!(matches!(result, Err(AbciError::Store(_))), "{result:?}");
     assert!(app.pending.is_none(), "failed payload durability prevents Commit acknowledgement");
@@ -284,17 +281,18 @@ async fn missing_start_state_never_replays_the_available_generation_archive() {
 /// Bodies below the checkpoint are pruned, so a restore that needs one reports missing data.
 #[tokio::test(start_paused = true)]
 async fn el_suffix_below_the_checkpoint_is_missing_not_a_halt() {
-    let fx = super::finalize::short_limit_at(SEGMENT_HEIGHTS - 4);
+    let fx = super::finalize::short_limit_at(20);
     let dir = tempfile::tempdir().unwrap();
     let (app, _) = super::finalize::multi_height_run(&fx, dir.path()).await;
     let committed = app.state().unwrap().clone();
-    assert!(committed.comet_history_floor() > SEGMENT_HEIGHTS, "the checkpoint passed a segment");
-    assert_eq!(app.store.load_execution_block(SEGMENT_HEIGHTS - 1).unwrap(), Record::Missing);
-    assert!(matches!(app.store.load_execution_block(SEGMENT_HEIGHTS).unwrap(), Record::Valid(_)));
+    let floor = committed.comet_history_floor();
+    assert!(floor > 21, "the checkpoint passed the start");
+    assert_eq!(app.store.load_execution_block(floor - 1).unwrap(), Record::Missing);
+    assert!(matches!(app.store.load_execution_block(floor).unwrap(), Record::Valid(_)));
     lose_suffix(&app);
     assert_eq!(
         app.restore_committed_execution(&committed).await.unwrap(),
-        SuffixRestore::Missing(SEGMENT_HEIGHTS - 1)
+        SuffixRestore::Missing(floor - 1)
     );
     assert!(
         !app.engine().calls().iter().any(|call| matches!(call, EngineCall::NewPayload(_))),
@@ -416,107 +414,6 @@ async fn prepare_parent_recovery_uses_the_same_total_proposal_timeout() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn repeated_prepare_deadlines_do_not_cancel_a_long_execution_repair() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    let committed = app.state().unwrap().clone();
-    lose_suffix(&app);
-    app.opts.prepare_timeout = Duration::from_secs(1);
-    app.engine().state().delay = Some(Duration::from_millis(200));
-    let mut envelope = None;
-    for _ in 0..12 {
-        let request = super::proposal::prepare_req(&app, next_height(&app), bft_time(&app));
-        let started = tokio::time::Instant::now();
-        let output = super::proposal::prepare(&mut app, request).await;
-        assert!(
-            started.elapsed() <= app.opts.prepare_timeout,
-            "each Prepare request retains its original total deadline"
-        );
-        if let Some(bytes) = output.first() {
-            envelope = Some(crate::EtnaEnvelope::decode(bytes).unwrap());
-            break;
-        }
-    }
-    let envelope = envelope.expect("long parent repair must survive cancelled preparation waiters");
-    assert_eq!(envelope.block.header.parent_hash, committed.parent.hash);
-    assert_eq!(app.state(), Some(&committed));
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
-    assert!(!app.engine().calls().iter().any(|call| matches!(call,
-        EngineCall::Forkchoice { head, .. } if *head == envelope.block.header.hash_slow())));
-}
-
-#[tokio::test(start_paused = true)]
-async fn app_drop_aborts_owned_parent_repair_without_a_later_forkchoice() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    lose_suffix(&app);
-    app.opts.prepare_timeout = Duration::from_secs(1);
-    app.engine().state().delay = Some(Duration::from_millis(200));
-    let request = super::proposal::prepare_req(&app, next_height(&app), bft_time(&app));
-    assert!(super::proposal::prepare(&mut app, request).await.is_empty());
-    let engine = Arc::clone(&app.engine);
-    let calls = engine.calls();
-    drop(app);
-    tokio::time::advance(Duration::from_secs(30)).await;
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(engine.calls(), calls, "dropping the app aborts its unfinished repair I/O");
-    assert!(
-        !engine.calls().iter().any(|call| matches!(call, EngineCall::Forkchoice { .. })),
-        "background repair never canonicalizes any head"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn committing_a_new_parent_aborts_the_obsolete_owned_repair() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    let envelope = propose(&mut app).await;
-    let (accepted, decided) = super::proposal::judge(&mut app, &envelope).await;
-    assert_eq!(accepted, response::ProcessProposal::Accept);
-    let (chain, known) = {
-        let engine = app.engine().state();
-        (engine.chain.clone(), engine.known.clone())
-    };
-    lose_suffix(&app);
-    app.opts.prepare_timeout = Duration::from_secs(1);
-    app.engine().state().delay = Some(Duration::from_millis(200));
-    let request = super::proposal::prepare_req(&app, next_height(&app), bft_time(&app));
-    assert!(super::proposal::prepare(&mut app, request).await.is_empty());
-    {
-        let mut engine = app.engine().state();
-        engine.chain = chain;
-        engine.known = known;
-        engine.delay = None;
-    }
-    super::proposal::decide(&mut app, &decided).await;
-    let calls = app.engine().calls();
-    tokio::time::advance(Duration::from_secs(30)).await;
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(app.engine().calls(), calls, "Commit retires I/O owned by the old parent context");
-    assert_eq!(app.state().unwrap().parent.hash, envelope.block.header.hash_slow());
-    assert_eq!(
-        app.engine().state().chain[&envelope.block.header.number].hash_slow(),
-        envelope.block.header.hash_slow()
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn prepare_repairs_a_second_execution_crash_at_the_same_committed_parent() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
@@ -540,161 +437,4 @@ async fn prepare_repairs_a_second_execution_crash_at_the_same_committed_parent()
             "every new crash re-feeds the lost committed payload"
         );
     }
-}
-
-/// The first block of a [`delivered_execution_repair_failure`] run, last in its segment.
-const FIRST: u64 = SEGMENT_HEIGHTS - 1;
-
-/// Fails an owned repair on [`FIRST`]'s body after its Prepare waiter times out, then restores
-/// the EL independently.
-async fn delivered_execution_repair_failure(
-    directory: &Path,
-    io_failure: bool,
-) -> (App<MockL1, MockEngine>, request::ProcessProposal, crate::store::AppState) {
-    let fx = super::finalize::started_at(FIRST - 1, crate::test_utils::GenesisSpec::new(1));
-    let mut app = initialized(&fx, directory).await;
-    let mut first = step(&mut app).await.block;
-    for _ in 0..2 {
-        step(&mut app).await;
-    }
-    let envelope = propose(&mut app).await;
-    let (_, decided) = super::proposal::judge(&mut app, &envelope).await;
-    let committed = app.state().unwrap().clone();
-    let (chain, known) = {
-        let engine = app.engine().state();
-        (engine.chain.clone(), engine.known.clone())
-    };
-    assert_eq!(first.header.number, FIRST);
-    if io_failure {
-        let path = directory.join(format!("execution-block-{:020}.log", 0));
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(path).unwrap();
-    } else {
-        first.header.timestamp += 1;
-        replace_body(&app.store, &first);
-    }
-    lose_suffix(&app);
-    app.opts.prepare_timeout = Duration::from_secs(1);
-    app.engine().state().delay = Some(Duration::from_millis(400));
-    let request = super::proposal::prepare_req(&app, next_height(&app), bft_time(&app));
-    assert!(super::proposal::prepare(&mut app, request).await.is_empty());
-    for _ in 0..8 {
-        tokio::time::advance(Duration::from_secs(1)).await;
-        tokio::task::yield_now().await;
-    }
-    {
-        let mut engine = app.engine().state();
-        engine.chain = chain;
-        engine.known = known;
-        engine.delay = None;
-    }
-    (app, decided, committed)
-}
-
-#[tokio::test(start_paused = true)]
-async fn synchronous_retirement_returns_the_original_delivered_repair_error() {
-    for io_failure in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let (app, _, committed) = delivered_execution_repair_failure(dir.path(), io_failure).await;
-        let error = app
-            .execution_parent_ready(&committed)
-            .await
-            .expect_err("retirement must harvest delivered errors");
-        if io_failure {
-            assert!(
-                matches!(error, AbciError::Store(crate::store::StoreError::Io { .. })),
-                "{error}"
-            );
-        } else {
-            assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
-        }
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn commit_harvests_delivered_repair_failure_before_publishing_any_new_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, decided, committed) = delivered_execution_repair_failure(dir.path(), false).await;
-    super::proposal::finalize(&mut app, super::proposal::finalize_req(&decided)).await.unwrap();
-    let error = super::proposal::commit(&mut app)
-        .await
-        .expect_err("Commit must return the delivered contradiction");
-    assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
-    assert_eq!(app.state(), Some(&committed));
-    assert_eq!(app.store.load().unwrap(), Some(committed.clone()));
-    assert!(
-        app.store.load_comet_hash(committed.last_height + 1).unwrap().is_none(),
-        "no new commit record precedes retirement"
-    );
-    assert!(
-        std::fs::read_to_string(dir.path().join("fatal-evidence.txt"))
-            .unwrap()
-            .contains(&format!("durable execution block at {FIRST} contradicts"))
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn context_replacement_cannot_discard_a_delivered_repair_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let (app, _, mut context) = delivered_execution_repair_failure(dir.path(), false).await;
-    context.parent.timestamp += 1;
-    let error = app
-        .preparation_execution_parent_ready(&context)
-        .await
-        .expect_err("replacing a flight must harvest its error");
-    assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn app_drop_preserves_fatal_evidence_from_a_delivered_repair_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let (app, _, _) = delivered_execution_repair_failure(dir.path(), false).await;
-    drop(app);
-    assert!(
-        std::fs::read_to_string(dir.path().join("fatal-evidence.txt"))
-            .unwrap()
-            .contains(&format!("durable execution block at {FIRST} contradicts"))
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn completed_prepare_forkchoice_is_not_repeated_when_its_parent_read_timed_out() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    for _ in 0..3 {
-        step(&mut app).await;
-    }
-    let committed = app.state().unwrap().clone();
-    lose_suffix(&app);
-    app.opts.prepare_timeout = Duration::from_secs(1);
-    {
-        let mut engine = app.engine().state();
-        engine.header_read_delay = Some(Duration::from_millis(400));
-        engine.forkchoice_delay = Some(Duration::from_millis(700));
-    }
-    let mut envelope = None;
-    for _ in 0..12 {
-        let started = tokio::time::Instant::now();
-        let request = super::proposal::prepare_req(&app, next_height(&app), bft_time(&app));
-        let output = super::proposal::prepare(&mut app, request).await;
-        assert!(started.elapsed() <= app.opts.prepare_timeout);
-        if let Some(bytes) = output.first() {
-            envelope = Some(crate::EtnaEnvelope::decode(bytes).unwrap());
-            break;
-        }
-    }
-    let envelope =
-        envelope.expect("a completed FCU must survive cancellation of the confirming header read");
-    assert_eq!(envelope.block.header.parent_hash, committed.parent.hash);
-    assert_eq!(app.state(), Some(&committed));
-    assert_eq!(
-        app.engine()
-            .calls()
-            .iter()
-            .filter(|call| matches!(call, EngineCall::Forkchoice { .. }))
-            .count(),
-        1,
-        "the next waiter checks a served parent before repeating the completed FCU"
-    );
 }

@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix="etna-image-") as directory:
                 response = dict(schema_version=2, session_id=f"closed-{len(sessions)}",
                                 chain_id=chain, generation=0, phase="acquiring", target=None,
                                 committed_head=None, trusted_consensus_head=None,
-                                reason="image smoke denies signing", recovery_start=None)
+                                reason="image smoke denies signing")
                 peer.sendall((json.dumps(response) + "\n").encode())
     server = threading.Thread(target=serve_control, daemon=True)
     server.start()

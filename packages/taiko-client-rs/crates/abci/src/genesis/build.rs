@@ -55,7 +55,7 @@ pub async fn build_genesis<L: L1Source + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use crate::wire::{Request, Response, request::InitChain};
+    use crate::wire::request::InitChain;
     use tendermint::block::Height;
 
     use super::*;
@@ -100,11 +100,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = fx.app(dir.path());
-        let Response::InitChain(resp) =
-            app.handle(Request::InitChain(req.clone())).await.expect("InitChain accepts it")
-        else {
-            panic!("InitChain answers InitChain");
-        };
+        let resp = app.start_and_init(req.clone()).await.expect("InitChain accepts it");
         assert!(resp.validators.is_empty());
         assert_eq!(app.state(), Some(&fx.expected_state()));
     }

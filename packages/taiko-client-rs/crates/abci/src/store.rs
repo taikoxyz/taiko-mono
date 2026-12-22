@@ -1,12 +1,11 @@
 //! The persisted app state and its atomic file store.
 //!
 //! `Commit` saves [`AppState`] by write, fsync, rename and directory fsync, so a crash leaves the
-//! old or the new state. Per-height records live in [`SegmentLog`]s pruned below the anchor's
+//! old or the new state. Per-height records live in [`HeightLog`]s pruned below the anchor's
 //! checkpoint.
 
 use std::{
     collections::BTreeMap,
-    fmt,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -26,12 +25,10 @@ use crate::{
 
 /// Checksummed execution payloads retained for local EL crash recovery.
 mod execution;
-/// Append-only per-kind segment logs of the per-height records.
-mod segments;
+/// The per-height records.
+mod height_log;
 
-#[cfg(test)]
-pub(crate) use segments::SEGMENT_HEIGHTS;
-pub(crate) use segments::SegmentLog;
+pub(crate) use height_log::HeightLog;
 
 /// File name of the persisted state inside the data directory.
 pub const STATE_FILE: &str = "abci-state.json";
@@ -39,9 +36,6 @@ pub const STATE_FILE: &str = "abci-state.json";
 /// File name [`Store::save`] writes before renaming it to [`STATE_FILE`]; a leftover one is an
 /// interrupted save and is discarded by [`Store::load`].
 pub const TMP_FILE: &str = "abci-state.json.tmp";
-
-/// File name of a recovery generation's immutable bootstrap evidence.
-const RECOVERY_BOOTSTRAP_FILE: &str = "recovery-bootstrap.json";
 
 /// File name of the generation's immutable original genesis document.
 const ORIGINAL_GENESIS_FILE: &str = "original-genesis.json";
@@ -326,15 +320,6 @@ pub enum StoreError {
     /// Replaying a finalized height produced a different execution block.
     #[error("conflicting durable execution block at height {0}")]
     ExecutionConflict(u64),
-    /// A segment log holds damage past which nothing can be framed; it is never appended to,
-    /// truncated or re-framed there.
-    #[error("damaged segment {} from byte {offset}", path.display())]
-    SegmentDamaged {
-        /// The segment file.
-        path: PathBuf,
-        /// Where the damage starts.
-        offset: u64,
-    },
     /// An immutable bootstrap record (the recovery bootstrap or the original genesis document)
     /// already exists with different contents.
     #[error("conflicting immutable bootstrap record")]
@@ -354,20 +339,6 @@ pub enum Record<T> {
     Corrupt(String),
     /// A well-formed record of that height.
     Valid(T),
-}
-
-impl Record<Vec<u8>> {
-    /// The record with its body decoded by `decode`; a failure is [`Record::Corrupt`] naming it.
-    fn decode<T, E: fmt::Display>(self, decode: impl FnOnce(&[u8]) -> Result<T, E>) -> Record<T> {
-        match self {
-            Record::Valid(body) => match decode(&body) {
-                Ok(value) => Record::Valid(value),
-                Err(error) => Record::Corrupt(error.to_string()),
-            },
-            Record::Missing => Record::Missing,
-            Record::Corrupt(reason) => Record::Corrupt(reason),
-        }
-    }
 }
 
 /// Decode one exact durable image of the single [`AppState`] schema, with no migration.
@@ -470,28 +441,24 @@ impl Store {
         Ok(Some(state))
     }
 
-    /// The segment log of the committed Comet block IDs: `comet-hash-<f>.log`.
-    pub(crate) fn comet_hashes(&self) -> SegmentLog {
+    /// The committed Comet block IDs.
+    pub(crate) fn comet_hashes(&self) -> HeightLog {
         self.log("comet-hash", StoreError::CometConflict)
     }
 
-    /// The segment log of `kind` in the data directory, whose appends meet another body at a
-    /// height with `conflict`.
-    fn log(&self, kind: &'static str, conflict: fn(u64) -> StoreError) -> SegmentLog {
-        SegmentLog::new(self.dir.clone(), kind, self.durable, conflict)
+    /// The records of `kind` in the data directory.
+    fn log(&self, kind: &'static str, conflict: fn(u64) -> StoreError) -> HeightLog {
+        HeightLog { dir: self.dir.join(kind), durable: self.durable, conflict }
     }
 
     /// Reads committed Comet history. Absence keeps checkpoint trust closed; entries above the
     /// committed height are never evidence of a commit; a bad record is an error, never absence.
     pub fn load_comet_hash(&self, height: u64) -> Result<Option<B256>, StoreError> {
-        let corrupt = |reason| StoreError::CometCorrupt { height, reason };
-        match self.comet_hashes().read(height)? {
-            Record::Missing => Ok(None),
-            Record::Valid(body) => B256::try_from(body.as_slice())
-                .map(Some)
-                .map_err(|_| corrupt(format!("it holds {} bytes", body.len()))),
-            Record::Corrupt(reason) => Err(corrupt(reason)),
-        }
+        let Some(body) = self.comet_hashes().read(height)? else { return Ok(None) };
+        B256::try_from(body.as_slice()).map(Some).map_err(|_| StoreError::CometCorrupt {
+            height,
+            reason: format!("it holds {} bytes", body.len()),
+        })
     }
 
     /// Durably records one immutable Comet block ID before publishing its committed AppState:
@@ -501,7 +468,7 @@ impl Store {
     }
 
     /// Deletes the Comet block ID segments wholly below `floor` and returns how many files it
-    /// removed ([`SegmentLog::prune_below`]).
+    /// removed ([`HeightLog::prune_below`]).
     pub fn prune_comet_hashes(&self, floor: u64) -> Result<usize, StoreError> {
         self.comet_hashes().prune_below(floor)
     }
@@ -522,22 +489,6 @@ impl Store {
             self.save_bytes(reason.as_bytes(), "fatal-evidence.txt", "fatal-evidence.tmp")?;
         }
         Ok(())
-    }
-
-    /// Loads immutable bootstrap evidence; absence is never permission to reconstruct a saved
-    /// recovery.
-    pub(crate) fn load_recovery_bootstrap(
-        &self,
-    ) -> Result<Option<crate::recovery::RecoveryBootstrap>, StoreError> {
-        self.load_json(RECOVERY_BOOTSTRAP_FILE)
-    }
-
-    /// Saves authenticated bootstrap evidence before AppState, refusing conflicting retries.
-    pub fn save_recovery_bootstrap(
-        &self,
-        bootstrap: &crate::recovery::RecoveryBootstrap,
-    ) -> Result<(), StoreError> {
-        self.save_immutable_json(bootstrap, RECOVERY_BOOTSTRAP_FILE)
     }
 
     /// The file of the generation's original genesis document, which every start writes and an
@@ -590,19 +541,27 @@ impl Store {
     /// Fsyncs and atomically replaces one bounded file in the data directory.
     fn save_bytes(&self, bytes: &[u8], name: &str, temporary_name: &str) -> Result<(), StoreError> {
         fs::create_dir_all(&self.dir).map_err(|source| io_err("create", &self.dir, source))?;
-
-        let tmp = self.dir.join(temporary_name);
-        let mut file = File::create(&tmp).map_err(|source| io_err("create", &tmp, source))?;
-        file.write_all(bytes).map_err(|source| io_err("write", &tmp, source))?;
-        if self.durable {
-            file.sync_all().map_err(|source| io_err("fsync", &tmp, source))?;
-        }
-        drop(file);
-
-        let path = self.dir.join(name);
-        fs::rename(&tmp, &path).map_err(|source| io_err("rename", &tmp, source))?;
-        if self.durable { sync_dir(&self.dir) } else { Ok(()) }
+        write_atomic(&self.dir, name, temporary_name, bytes, self.durable)
     }
+}
+
+/// Writes `bytes` to `dir/tmp` and renames it to `dir/name`, fsyncing both when `durable`.
+fn write_atomic(
+    dir: &Path,
+    name: &str,
+    tmp: &str,
+    bytes: &[u8],
+    durable: bool,
+) -> Result<(), StoreError> {
+    let tmp = dir.join(tmp);
+    let mut file = File::create(&tmp).map_err(|source| io_err("create", &tmp, source))?;
+    file.write_all(bytes).map_err(|source| io_err("write", &tmp, source))?;
+    if durable {
+        file.sync_all().map_err(|source| io_err("fsync", &tmp, source))?;
+    }
+    drop(file);
+    fs::rename(&tmp, dir.join(name)).map_err(|source| io_err("rename", &tmp, source))?;
+    if durable { sync_dir(dir) } else { Ok(()) }
 }
 
 /// Builds a [`StoreError::Io`].
@@ -877,7 +836,6 @@ mod tests {
 #[cfg(test)]
 mod record_tests {
     use super::*;
-    use crate::envelope::ExecutionBlock;
 
     #[test]
     fn durable_comet_hashes_are_immutable_and_corruption_is_not_absence() {
@@ -893,114 +851,25 @@ mod record_tests {
             reopened.save_comet_hash(6, B256::repeat_byte(7)),
             Err(StoreError::CometConflict(6))
         ));
-        reopened.comet_hashes().corrupt(6);
-        assert!(matches!(
-            reopened.load_comet_hash(6),
-            Err(StoreError::CometCorrupt { height: 6, .. })
-        ));
         reopened.comet_hashes().replace(6, b"short");
         assert!(matches!(
             reopened.load_comet_hash(6),
             Err(StoreError::CometCorrupt { height: 6, .. })
         ));
-        reopened.comet_hashes().corrupt(6);
-        reopened.save_comet_hash(6, hash).unwrap();
-        assert_eq!(reopened.load_comet_hash(6).unwrap(), Some(hash));
-    }
-
-    /// Heights from the flipped record on are corrupt, never absent, and saves there change
-    /// nothing.
-    #[test]
-    fn flipped_header_height_is_corruption_not_another_heights_value() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().into());
-        let comet = dir.path().join("comet-hash-00000000000000000000.log");
-        store.save_comet_hash(6, B256::repeat_byte(6)).unwrap();
-        let at = fs::read(&comet).unwrap().len();
-        store.save_comet_hash(7, B256::repeat_byte(7)).unwrap();
-        store.save_comet_hash(8, B256::repeat_byte(8)).unwrap();
-        let mut bytes = fs::read(&comet).unwrap();
-        assert_eq!(bytes[at + 7], 7);
-        bytes[at + 7] = 6;
-        fs::write(&comet, bytes).unwrap();
-
-        assert_eq!(store.load_comet_hash(6).unwrap(), Some(B256::repeat_byte(6)));
-        for height in [7, 8, 9] {
-            let error = store.load_comet_hash(height).unwrap_err();
-            assert!(
-                matches!(error, StoreError::CometCorrupt { height: h, .. } if h == height),
-                "{error:?}"
-            );
-        }
-
-        let damaged = fs::read(&comet).unwrap();
-        let error = store.save_comet_hash(9, B256::repeat_byte(9)).unwrap_err();
-        assert!(matches!(error, StoreError::SegmentDamaged { .. }), "{error:?}");
-        store.save_comet_hash(6, B256::repeat_byte(6)).unwrap();
-        assert_eq!(fs::read(&comet).unwrap(), damaged, "nothing is written or truncated");
     }
 
     #[test]
-    fn pruning_removes_only_comet_hash_segments_below_the_floor() {
+    fn pruning_removes_only_records_below_the_floor() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::volatile(dir.path().into());
-        let heights = [5, SEGMENT_HEIGHTS - 1, SEGMENT_HEIGHTS, SEGMENT_HEIGHTS + 7];
-        for height in heights {
+        for height in 5..=12 {
             store.save_comet_hash(height, B256::repeat_byte(height as u8)).unwrap();
         }
-        let unrelated = [STATE_FILE, "comet-hash-5.json", "comet-hash-0.log", "comet-hash-x.log"];
-        for name in unrelated {
-            std::fs::write(dir.path().join(name), b"kept").unwrap();
-        }
-
-        assert_eq!(store.prune_comet_hashes(SEGMENT_HEIGHTS + 3).unwrap(), 1);
-
-        for height in [5, SEGMENT_HEIGHTS - 1] {
-            assert_eq!(store.load_comet_hash(height).unwrap(), None, "height {height}");
-        }
-        for height in [SEGMENT_HEIGHTS, SEGMENT_HEIGHTS + 7] {
-            let hash = Some(B256::repeat_byte(height as u8));
+        assert_eq!(store.prune_comet_hashes(9).unwrap(), 4);
+        for height in 5..=12 {
+            let hash = (height >= 9).then(|| B256::repeat_byte(height as u8));
             assert_eq!(store.load_comet_hash(height).unwrap(), hash, "height {height}");
         }
-        for name in unrelated {
-            assert!(dir.path().join(name).exists(), "{name} is not committed Comet history");
-        }
-        let again = store.prune_comet_hashes(SEGMENT_HEIGHTS + 3).unwrap();
-        assert_eq!(again, 0, "pruning again finds nothing");
-    }
-
-    /// A bare-header execution block at `height`.
-    fn execution_block(height: u64) -> ExecutionBlock {
-        let header = alloy_consensus::Header { number: height, ..Default::default() };
-        ExecutionBlock { header, transactions: vec![] }
-    }
-
-    #[test]
-    fn files_stay_bounded() {
-        const HEIGHTS: u64 = 5_000;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::volatile(dir.path().into());
-        let start = SEGMENT_HEIGHTS - 24;
-        for height in start + 1..=start + HEIGHTS {
-            store.save_comet_hash(height, B256::with_last_byte(height as u8)).unwrap();
-            store.save_execution_block(&execution_block(height)).unwrap();
-        }
-        let names = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect::<Vec<_>>();
-        let bound = (HEIGHTS / SEGMENT_HEIGHTS + 2) as usize;
-        for kind in ["comet-hash-", "execution-block-"] {
-            let files = names.iter().filter(|name| name.starts_with(kind)).count();
-            assert!((1..=bound).contains(&files), "{kind}: {files} files, bound {bound}");
-        }
-        assert!(names.len() <= 2 * bound, "{names:?}");
-        let head = start + HEIGHTS;
-        for height in [start + 1, SEGMENT_HEIGHTS, 3_333, head] {
-            let hash = B256::with_last_byte(height as u8);
-            assert_eq!(store.load_comet_hash(height).unwrap(), Some(hash), "{height}");
-            let block = store.load_execution_block(height).unwrap();
-            assert_eq!(block, Record::Valid(execution_block(height)), "{height}");
-        }
+        assert_eq!(store.prune_comet_hashes(9).unwrap(), 0, "pruning again finds nothing");
     }
 }

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use alloy_primitives::{Address, B256};
-use tendermint::{Time, block::Height, vote};
+use tendermint::{Time, vote};
 
 use super::{
     proposal::{bft_time, finalize, finalize_req, hand_envelope, next_height, process_req},
@@ -13,12 +13,8 @@ use crate::{
     config::ChainParamsExt,
     engine::PayloadVerdict,
     genesis::GenesisError,
-    l1::{RawL1Header, witness::WitnessError},
-    rules::{RuleViolation, chain_id_for},
-    test_utils::{
-        EngineCall, GenesisSpec, L1Call, MockEngine, edit_l1_header, fallback_list, l1_header,
-        test_key, validator_updates,
-    },
+    l1::witness::WitnessError,
+    test_utils::{EngineCall, GenesisSpec, L1Call, MockEngine, edit_l1_header},
 };
 
 #[tokio::test]
@@ -36,7 +32,7 @@ async fn init_chain_persists_the_verified_genesis_state() {
     assert_eq!(app.state(), Some(&expected));
     assert_eq!(Store::volatile(dir.path().to_path_buf()).load().unwrap(), Some(expected));
 
-    assert_eq!(app.l1().calls(), [L1Call::Finalized, L1Call::CanonicalHash(fx.genesis.l1_0)]);
+    assert!(app.l1().calls().is_empty());
     // The EL already holds the Etna start block.
     assert!(
         !app.engine().calls().iter().any(|c| matches!(c, EngineCall::Forkchoice { .. })),
@@ -55,20 +51,6 @@ async fn init_chain_returns_the_start_block_hash_as_app_hash() {
     assert_eq!(resp.app_hash.as_bytes(), fx.genesis_hash().as_slice());
 }
 
-#[tokio::test(start_paused = true)]
-async fn init_chain_retries_transient_l1_failure_on_the_same_abci_request() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    app.l1().state().finalized_script.push_back(Err(crate::L1Error::Rpc("offline".into())));
-    let response = init_chain(&mut app, fx.request.clone())
-        .await
-        .expect("temporary L1 failure must not fail ABCI");
-    assert_eq!(response.app_hash, crate::app::app_hash(&fx.expected_state()));
-    assert_eq!(app.state(), Some(&fx.expected_state()));
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
-}
-
 #[tokio::test]
 async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     let fx = Fixture::genesis(1);
@@ -78,7 +60,6 @@ async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     let result = init_chain(&mut app, fx.request.clone()).await;
     assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert_not_initialized(&app, dir.path());
-    assert!(dir.path().join("fatal-evidence.txt").is_file());
 }
 
 /// InitChain reads no list from L1: the request names it and the generation record's hash binds it.
@@ -103,28 +84,28 @@ async fn init_chain_validators_are_the_generation_keys_at_power_one() {
     );
 }
 
+/// Every field `InitChain` represents must be the installed document's.
 #[tokio::test]
-async fn init_chain_refuses_power_two_missing_extra_and_another_hash() {
+async fn init_chain_refuses_a_request_that_names_another_genesis() {
     let fx = Fixture::genesis(3);
-    let mut power_two = fx.request.clone();
-    power_two.validators[1].power = vote::Power::from(2u32);
-    let mut missing = fx.request.clone();
-    missing.validators.pop();
-    let mut extra = fx.request.clone();
-    extra.validators.extend(validator_updates(&[(test_key(9), 1)]));
-    let mut another = fx.request.clone();
-    let other = fallback_list(&[4, 5, 6]);
-    assert_ne!(other.hash(), fx.fallback_keys.hash());
-    another.validators = validator_updates(&other.validator_set());
-    for (case, req) in
-        [("power two", power_two), ("missing", missing), ("extra", extra), ("another", another)]
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = fx.app(dir.path());
-        let err = init_chain(&mut app, req).await.expect_err(case);
-        assert!(matches!(err, AbciError::GenesisValidatorsMismatch(_)), "{case}: {err:?}");
-        assert_not_initialized(&app, dir.path());
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    let edits: [(&str, fn(&mut crate::wire::request::InitChain)); 7] = [
+        ("chain ID", |r| r.chain_id.push('0')),
+        ("initial height", |r| r.initial_height = 2u32.into()),
+        ("time", |r| r.time = Time::from_unix_timestamp(1, 0).unwrap()),
+        ("consensus parameters", |r| r.consensus_params.version = None),
+        ("a missing key", |r| r.validators.truncate(2)),
+        ("power two", |r| r.validators[1].power = vote::Power::from(2u32)),
+        ("app state", |r| r.app_state_bytes = b"{\"witness\": \"0x00\"}".to_vec().into()),
+    ];
+    for (field, edit) in edits {
+        let mut req = fx.request.clone();
+        edit(&mut req);
+        let result = app.handle(crate::wire::Request::InitChain(req)).await;
+        assert!(matches!(result, Err(AbciError::GenesisMismatch)), "{field}: {result:?}");
     }
+    assert_eq!(app.state(), Some(&fx.expected_state()));
 }
 
 /// 128 keys is the most a list holds.
@@ -192,7 +173,6 @@ async fn init_chain_is_idempotent_at_genesis() {
         Store::volatile(dir.path().to_path_buf()).load().unwrap(),
         Some(fx.expected_state())
     );
-    assert!(app.l1().calls().contains(&L1Call::CanonicalHash(fx.genesis.l1_0)), "re-verified");
 
     let mut reordered = fx.request.clone();
     reordered.validators.reverse();
@@ -247,7 +227,7 @@ async fn init_chain_with_another_genesis_is_rejected() {
         crate::test_utils::test_options(),
     );
     let err = init_chain(&mut app, other.request.clone()).await.expect_err("another genesis");
-    assert!(matches!(err, AbciError::AlreadyInitialized), "{err:?}");
+    assert!(matches!(err, AbciError::GenesisMismatch), "{err:?}");
     assert_eq!(app.state(), Some(&fx.expected_state()));
     assert_eq!(
         Store::volatile(dir.path().to_path_buf()).load().unwrap(),
@@ -269,98 +249,6 @@ async fn init_chain_after_the_first_block_is_rejected() {
     assert!(matches!(err, AbciError::AlreadyInitialized), "{err:?}");
     assert!(app.l1().calls().is_empty(), "nothing is re-verified past genesis");
     assert_eq!(app.state(), Some(&state));
-}
-
-/// A re-sent InitChain that no longer verifies reports why.
-#[tokio::test]
-async fn re_sent_init_chain_reports_a_verification_failure() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    let mut req = fx.request.clone();
-    req.chain_id = chain_id_for(&fx.params, 1).unwrap();
-    let err = init_chain(&mut app, req).await.expect_err("generation 1 is not on L1");
-    assert!(matches!(err, AbciError::ChainId(RuleViolation::InvalidChainId { .. })), "{err:?}");
-    assert_eq!(app.state(), Some(&fx.expected_state()));
-}
-
-#[tokio::test]
-async fn malformed_app_state_is_rejected() {
-    let mut fx = Fixture::genesis(2);
-    fx.request.app_state_bytes = b"{\"witness\": \"0x00\"}".to_vec().into();
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let err = init_chain(&mut app, fx.request.clone()).await.expect_err("bad app_state");
-    assert!(matches!(err, AbciError::Genesis(GenesisError::Rlp(_))), "{err:?}");
-
-    fx.request.app_state_bytes = b"null".to_vec().into();
-    let err = init_chain(&mut app, fx.request.clone()).await.expect_err("bad app_state");
-    assert!(matches!(err, AbciError::Genesis(GenesisError::Json(_))), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test(start_paused = true)]
-async fn genesis_l1_block_above_finalized_waits_for_finality() {
-    let fx = Fixture::genesis(2);
-    let (l1, engine, params, req) = fx.parts();
-    l1.set_finalized(fx.genesis.l1_0 - 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    let l1 = app.l1.clone();
-    let finalize = async {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        l1.set_finalized(fx.genesis.l1_0);
-    };
-    let (response, ()) = tokio::join!(init_chain(&mut app, req), finalize);
-    assert!(response.is_ok(), "{response:?}");
-    assert_eq!(app.state(), Some(&fx.expected_state()));
-}
-
-/// Genesis finality takes about 13 minutes on Ethereum; `FINALIZE_RETRY_ESCALATE` does not apply.
-#[tokio::test(start_paused = true)]
-async fn init_chain_waits_for_genesis_finality_at_warn() {
-    use crate::{app::FINALIZE_RETRY_ESCALATE, test_utils::LogCapture};
-    let fx = Fixture::genesis(2);
-    let (l1, engine, params, req) = fx.parts();
-    l1.set_finalized(fx.genesis.l1_0 - 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    let l1 = app.l1.clone();
-    let finalize = async {
-        tokio::time::sleep(FINALIZE_RETRY_ESCALATE * 2).await;
-        l1.set_finalized(fx.genesis.l1_0);
-    };
-    let logs = LogCapture::start();
-    let (response, ()) = tokio::join!(init_chain(&mut app, req), finalize);
-    assert!(response.is_ok(), "{response:?}");
-    assert!(logs.at("WARN").len() > 20, "{}", logs.text());
-    assert_eq!(logs.at("ERROR"), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn non_canonical_genesis_l1_header_is_rejected() {
-    let fx = Fixture::genesis(2);
-    let (l1, engine, params, req) = fx.parts();
-    l1.insert_header(RawL1Header::from(&l1_header(fx.genesis.l1_0, 1)));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    let err = init_chain(&mut app, req).await.expect_err("not canonical");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test(start_paused = true)]
-async fn slow_l1_keeps_init_chain_pending() {
-    let fx = Fixture::genesis(2);
-    let (l1, engine, params, req) = fx.parts();
-    l1.state().delay = Some(Duration::from_secs(60));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    assert!(
-        tokio::time::timeout(Duration::from_secs(90), init_chain(&mut app, req)).await.is_err()
-    );
-    assert_not_initialized(&app, dir.path());
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
 #[tokio::test]
@@ -396,185 +284,6 @@ async fn genesis_header_must_be_the_initialization_block() {
         matches!(err, AbciError::Genesis(GenesisError::InitializationMismatch { l1_0: header, proven: a }) if header == l1_0 + 1 && a == l1_0),
         "{err:?}"
     );
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn chain_id_generation_must_match_the_inbox() {
-    let mut fx = Fixture::genesis(2);
-    fx.request.chain_id = chain_id_for(&fx.params, 1).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let err = init_chain(&mut app, fx.request.clone()).await.expect_err("generation mismatch");
-    assert!(matches!(err, AbciError::ChainId(RuleViolation::InvalidChainId { .. })), "{err:?}");
-
-    for bad in ["taiko-etna-1-g0".to_string(), format!("taiko-etna-{}-g", fx.params.l2_chain_id)] {
-        fx.request.chain_id = bad;
-        let err = init_chain(&mut app, fx.request.clone()).await.expect_err("bad chain id");
-        assert!(matches!(err, AbciError::ChainId(RuleViolation::InvalidChainId { .. })), "{err:?}");
-    }
-    assert_not_initialized(&app, dir.path());
-}
-
-/// Unsupported bootstrap records are refused before any Engine call or state write.
-#[tokio::test]
-async fn nonzero_genesis_height_is_rejected_before_el_work() {
-    let fx = Fixture::build(GenesisSpec { genesis_height: 1, ..GenesisSpec::new(2) });
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    init_chain(&mut app, fx.request.clone()).await.expect_err("nonzero genesis");
-    assert!(app.engine().calls().is_empty(), "no EL initialization for an invalid record");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn initial_height_must_be_one() {
-    let mut fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    for wrong in [0, 2, 7] {
-        fx.request.initial_height = Height::try_from(wrong).unwrap();
-        let err = init_chain(&mut app, fx.request.clone()).await.expect_err("wrong height");
-        assert!(
-            matches!(err, AbciError::InitialHeight { got, expected } if got == wrong && expected == 1),
-            "{err:?}"
-        );
-    }
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn genesis_time_must_equal_the_authenticated_initialization_time() {
-    let fx = Fixture::genesis(2);
-    let seconds = i64::try_from(fx.witness.l1_header.timestamp()).unwrap();
-    for time in [
-        Time::from_unix_timestamp(seconds - 1, 0).unwrap(),
-        Time::from_unix_timestamp(seconds + 1, 0).unwrap(),
-        Time::from_unix_timestamp(seconds, 1).unwrap(),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = fx.app(dir.path());
-        let mut req = fx.request.clone();
-        req.time = time;
-        let err = init_chain(&mut app, req).await.expect_err("altered genesis time");
-        assert!(
-            matches!(err, AbciError::GenesisTimeMismatch { got, .. } if got == time),
-            "{err:?}"
-        );
-        assert_not_initialized(&app, dir.path());
-    }
-}
-
-#[tokio::test]
-async fn genesis_rejects_noncanonical_consensus_parameters() {
-    let canonical = Fixture::genesis(2).request.consensus_params;
-    let mut changes = Vec::new();
-    let mut changed = canonical.clone();
-    changed.block.as_mut().unwrap().max_bytes -= 1;
-    changes.push(("block byte limit", changed));
-    let mut changed = canonical.clone();
-    changed.block.as_mut().unwrap().max_gas = 45_000_000;
-    changes.push(("block gas limit", changed));
-    let mut changed = canonical.clone();
-    changed.evidence.as_mut().unwrap().max_age_num_blocks -= 1;
-    changes.push(("evidence block age", changed));
-    let mut changed = canonical.clone();
-    changed.evidence.as_mut().unwrap().max_age_duration.as_mut().unwrap().seconds -= 1;
-    changes.push(("evidence duration", changed));
-    let mut changed = canonical.clone();
-    changed.evidence.as_mut().unwrap().max_bytes = 1;
-    changes.push(("evidence byte limit", changed));
-    let mut changed = canonical.clone();
-    changed.validator.as_mut().unwrap().pub_key_types.push("secp256k1".into());
-    changes.push(("validator key types", changed));
-    let mut changed = canonical.clone();
-    changed.version.as_mut().unwrap().app = crate::app::APP_VERSION + 1;
-    changes.push(("app version", changed));
-    let mut changed = canonical.clone();
-    changed.version = None;
-    changes.push(("missing app version", changed));
-    let mut changed = canonical;
-    changed.abci.as_mut().unwrap().vote_extensions_enable_height = 1;
-    changes.push(("vote extensions", changed));
-
-    let fx = Fixture::genesis(2);
-    for (field, params) in changes {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = fx.app(dir.path());
-        let mut req = fx.request.clone();
-        req.consensus_params = params;
-        let err = init_chain(&mut app, req).await.expect_err("altered consensus parameters");
-        assert!(matches!(err, AbciError::GenesisConsensusParamsMismatch), "{field}: {err:?}");
-        assert_not_initialized(&app, dir.path());
-    }
-}
-
-/// Reject stock defaults and block limits outside the fixed value.
-#[tokio::test]
-async fn genesis_rejects_stock_default_and_wrong_consensus_limits() {
-    use tendermint_proto::google::protobuf::Duration;
-    let fx = Fixture::genesis(2);
-    let edit = |f: &dyn Fn(&mut tendermint_proto::v0_38::types::ConsensusParams)| {
-        let mut params = fx.request.consensus_params.clone();
-        f(&mut params);
-        params
-    };
-    let cases = [
-        ("100,000 blocks", edit(&|p| p.evidence.as_mut().unwrap().max_age_num_blocks = 100_000)),
-        (
-            "48 h",
-            edit(&|p| {
-                p.evidence.as_mut().unwrap().max_age_duration =
-                    Some(Duration { seconds: 172_800, nanos: 0 })
-            }),
-        ),
-        ("1,576,960 bytes", edit(&|p| p.block.as_mut().unwrap().max_bytes = 1_576_960)),
-        ("2,101,248 bytes", edit(&|p| p.block.as_mut().unwrap().max_bytes = 2_101_248)),
-    ];
-    for (limit, params) in cases {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = fx.app(dir.path());
-        let mut req = fx.request.clone();
-        req.consensus_params = params;
-        let err = init_chain(&mut app, req).await.expect_err("stock default evidence limit");
-        assert!(matches!(err, AbciError::GenesisConsensusParamsMismatch), "{limit}: {err:?}");
-        assert_not_initialized(&app, dir.path());
-    }
-}
-
-/// The genesis witness, not the request, fixes the list.
-#[tokio::test]
-async fn generation_record_naming_another_list_is_refused() {
-    let fx = Fixture::build(GenesisSpec {
-        generation_keys_hash: Some(B256::repeat_byte(0xc0)),
-        ..GenesisSpec::new(3)
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let err =
-        init_chain(&mut app, fx.request.clone()).await.expect_err("another generation keys hash");
-    assert!(matches!(err, AbciError::GenesisValidatorsMismatch(_)), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn genesis_validators_must_equal_the_generation_keys() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-
-    let mut duplicate = fx.request.clone();
-    duplicate.validators[2] = duplicate.validators[0];
-    let mut empty = fx.request.clone();
-    empty.validators.clear();
-    let mut too_many = fx.request.clone();
-    too_many.validators =
-        validator_updates(&(1..=129).map(|seed| (test_key(seed), 1)).collect::<Vec<_>>());
-
-    for req in [duplicate, empty, too_many] {
-        let err = init_chain(&mut app, req).await.expect_err("validators mismatch");
-        assert!(matches!(err, AbciError::GenesisValidatorsMismatch(_)), "{err:?}");
-    }
     assert_not_initialized(&app, dir.path());
 }
 
@@ -707,20 +416,6 @@ async fn genesis_rejects_a_different_unsettled_limit() {
     assert!(
         matches!(err, AbciError::Genesis(GenesisError::ConfigMismatch {local:l,proven:p}) if l==local && p==proven)
     );
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn lost_state_rejects_old_app_zero_genesis_before_replay() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let mut request = fx.request.clone();
-    request.consensus_params.version.as_mut().unwrap().app = 0;
-    assert!(matches!(
-        init_chain(&mut app, request).await,
-        Err(AbciError::GenesisConsensusParamsMismatch)
-    ));
     assert_not_initialized(&app, dir.path());
 }
 

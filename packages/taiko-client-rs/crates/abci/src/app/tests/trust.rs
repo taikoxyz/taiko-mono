@@ -78,7 +78,6 @@ async fn trust_query_is_closed_and_available_before_init() {
             "session_id",
             "chain_id",
             "generation",
-            "recovery_start",
             "phase",
             "target",
             "committed_head",
@@ -569,29 +568,6 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-#[tokio::test(start_paused = true)]
-async fn initial_l1_outage_does_not_permanently_poison_genesis_trust() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    app.l1().state().fail = Some(L1Error::Rpc("startup outage".into()));
-    assert!(
-        tokio::time::timeout(Duration::from_secs(20), init_chain(&mut app, fx.request.clone()),)
-            .await
-            .is_err()
-    );
-    assert!(!app.trust.snapshot().is_ready());
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
-    app.l1().state().fail = None;
-    target(&app, &fx, 0, fx.genesis_hash());
-    init_chain(&mut app, fx.request.clone()).await.unwrap();
-    app.refresh_trust().await.unwrap();
-    assert!(
-        app.trust.snapshot().is_ready(),
-        "successful startup retry must recover without a signed block"
-    );
-}
-
 #[tokio::test]
 async fn closed_reconnect_recovers_only_committed_head_without_jumping_to_future_target() {
     let fx = Fixture::genesis(1);
@@ -1038,7 +1014,7 @@ async fn wrong_account_and_slot_set_in_latest_checkpoint_proofs_halt() {
         app.l1().state().proof_override = Some(proof);
         let error = app.refresh_trust().await.unwrap_err();
         assert!(matches!(error, AbciError::SafetyHalt(_)));
-        assert!(error.to_string().contains("invalid checkpoint proof"));
+        assert!(error.to_string().contains("Inbox proof at"));
         assert!(!app.trust.snapshot().is_ready());
     }
 }

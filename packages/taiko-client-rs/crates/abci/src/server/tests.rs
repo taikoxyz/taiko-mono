@@ -193,7 +193,7 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
-    app.handle(Request::InitChain(fx.request.clone())).await.unwrap();
+    app.start_and_init(fx.request.clone()).await.unwrap();
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(app, hook).await;
     let mut buf = Vec::new();
@@ -459,7 +459,7 @@ async fn safety_halt_answers_runs_the_halt_hook_and_stops_the_worker() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
-    app.handle(Request::InitChain(fx.request.clone())).await.expect("InitChain succeeds");
+    app.start_and_init(fx.request.clone()).await.expect("InitChain succeeds");
     drop(app);
     let mut other = fx.el_chain[0].clone();
     other.gas_used += 1;
@@ -524,7 +524,7 @@ async fn a_begun_session_is_checked_before_the_next_queued_request() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
-    app.handle(Request::InitChain(fx.request.clone())).await.unwrap();
+    app.start_and_init(fx.request.clone()).await.unwrap();
     fx.plant_l1_block(app.l1(), 100, &fx.inbox);
     app.l1().set_finalized(100);
     app.l1().state().delay = Some(Duration::from_millis(20));

@@ -212,7 +212,6 @@ mod tests {
             "session_id",
             "chain_id",
             "generation",
-            "recovery_start",
             "phase",
             "target",
             "committed_head",
@@ -245,8 +244,6 @@ mod tests {
         BufReader::new(stream).read_until(b'\n', &mut line).await.unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
         assert_eq!(wire["schema_version"], CONTROL_SCHEMA_VERSION);
-        assert!(wire.as_object().unwrap().contains_key("recovery_start"));
-        assert!(wire["recovery_start"].is_null());
         for version in [1, 3] {
             let request = format!("{{\"schema_version\":{version},\"op\":\"observe\"}}\n");
             assert!(exchange(&path, request.as_bytes()).await.is_err(), "{version}");

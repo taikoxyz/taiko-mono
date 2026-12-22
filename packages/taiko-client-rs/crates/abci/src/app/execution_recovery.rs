@@ -1,47 +1,14 @@
 //! Re-feeding locally committed payloads without trusting a peer or an uncommitted proposal.
 
-use std::{
-    sync::{Arc, MutexGuard, PoisonError},
-    time::Duration,
-};
-use tokio::{sync::oneshot, task::JoinHandle};
+use std::time::Duration;
 
 use super::{AbciError, App, within};
 use crate::{
     engine::{Engine, PayloadVerdict},
     envelope::ExecutionBlock,
     l1::L1Source,
-    store::{AppState, ExecutionFloor, Record, Store},
-    types::ParentInfo,
+    store::{AppState, Record, Store},
 };
-
-/// Complete committed context authorizing one owned execution replay.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ExecutionRepairKey {
-    /// Full deployment and recovery signing domain.
-    chain_id: String,
-    /// Authenticated recovery generation.
-    generation: u64,
-    /// Exact committed execution parent.
-    parent: ParentInfo,
-    /// First height whose predecessor's state is external to this generation.
-    start_height: u64,
-    /// The execution floor, whose state older sidecars can never rebuild.
-    execution_floor: Option<ExecutionFloor>,
-}
-
-impl ExecutionRepairKey {
-    /// Binds every repair result to the committed history and its state boundary.
-    fn from_state(state: &AppState) -> Self {
-        Self {
-            chain_id: state.chain_id.clone(),
-            generation: state.generation,
-            parent: state.parent.clone(),
-            start_height: state.start_height(),
-            execution_floor: state.execution_floor,
-        }
-    }
-}
 
 /// What one attempt to restore the committed execution suffix achieved
 /// ([`App::restore_committed_execution`]).
@@ -56,180 +23,10 @@ pub(super) enum SuffixRestore {
     Syncing(u64),
 }
 
-impl SuffixRestore {
-    /// Whether the EL serves the committed head again.
-    pub(super) fn restored(self) -> bool {
-        self == Self::Restored
-    }
-}
-
-/// A Prepare-only payload replay; its task never sends forkchoice updates.
-#[derive(Debug)]
-pub(super) struct OwnedExecutionRepair {
-    /// Immutable authority and availability boundary of this flight.
-    key: ExecutionRepairKey,
-    /// Original typed completion, retained when a preparation waiter is cancelled.
-    result: oneshot::Receiver<Result<bool, AbciError>>,
-    /// A successful completion stays reusable if a later handler FCU hits its deadline.
-    ready: Option<bool>,
-    /// A foreground FCU completed; a later waiter first confirms its canonical parent.
-    pointed: bool,
-    /// Fatal evidence destination if the app drops after a failure was delivered.
-    store: Store,
-    /// Owned work, aborted when its app or committed context is retired.
-    task: JoinHandle<()>,
-}
-
-impl OwnedExecutionRepair {
-    /// Harvests an already-delivered error; a success is retained in `ready`.
-    fn delivered_error(&mut self) -> Option<AbciError> {
-        if self.ready.is_some() {
-            return None
-        }
-        match self.result.try_recv() {
-            Ok(Err(error)) => Some(error),
-            Ok(Ok(ready)) => {
-                self.ready = Some(ready);
-                None
-            }
-            Err(_) => None,
-        }
-    }
-}
-
-impl Drop for OwnedExecutionRepair {
-    /// Aborts incomplete work and records a delivered fatal failure, which no request carries.
-    fn drop(&mut self) {
-        self.result.close();
-        self.task.abort();
-        if let Some(error) = self.delivered_error() &&
-            (matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) ||
-                super::classify(&error) == super::ErrorClass::Contradiction) &&
-            let Err(persist) = self.store.record_fatal(&error.to_string())
-        {
-            tracing::error!(%error, persist_error = %persist,
-                    "could not preserve a delivered execution repair failure on drop");
-        }
-    }
-}
-
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Locks the owned flight without carrying the guard across an await.
-    fn execution_repair(&self) -> MutexGuard<'_, Option<OwnedExecutionRepair>> {
-        self.execution_repair.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Retires the preparation flight, returning any already-delivered error.
-    pub(super) fn clear_execution_repair(&self) -> Result<(), AbciError> {
-        let Some(mut flight) = self.execution_repair().take() else { return Ok(()) };
-        flight.result.close();
-        flight.task.abort();
-        match flight.delivered_error() {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
-    }
-
-    /// Checks or synchronously repairs the execution parent for Process/Finalize retries.
+    /// Checks or synchronously repairs the execution parent, reporting an unavailable one.
     pub(super) async fn execution_parent_ready(&self, state: &AppState) -> Result<bool, AbciError> {
-        let repair = async {
-            self.clear_execution_repair()?;
-            self.check_or_repair_execution_parent(state).await
-        };
-        parent_repair_result(repair.await, state.last_height)
-    }
-
-    /// Lets an owned payload replay survive this Prepare request's deadline. Only the waiting
-    /// handler sends FCU; the task imports no candidate.
-    pub(super) async fn preparation_execution_parent_ready(
-        &self,
-        state: &AppState,
-    ) -> Result<bool, AbciError> {
-        parent_repair_result(self.prepare_execution_parent(state).await, state.last_height)
-    }
-
-    /// Checks the ordinary parent directly, or waits for exactly one retained repair flight.
-    async fn prepare_execution_parent(&self, state: &AppState) -> Result<bool, AbciError> {
-        let key = ExecutionRepairKey::from_state(state);
-        let obsolete = self.execution_repair().as_ref().is_some_and(|active| active.key != key);
-        if obsolete {
-            self.clear_execution_repair()?;
-        }
-        let active = self.execution_repair().is_some();
-        if !active {
-            if committed_parent_present(self.engine(), state, self.opts.engine_timeout).await? {
-                return Ok(true);
-            }
-            let engine = Arc::clone(&self.engine);
-            let store = self.store.clone();
-            let parent = state.clone();
-            let timeout = self.opts.engine_timeout;
-            let (sender, result) = oneshot::channel();
-            let task = tokio::spawn(async move {
-                let result = restore_execution_suffix(engine.as_ref(), &store, &parent, timeout)
-                    .await
-                    .map(SuffixRestore::restored);
-                let _ = sender.send(result);
-            });
-            *self.execution_repair() = Some(OwnedExecutionRepair {
-                key: key.clone(),
-                result,
-                ready: None,
-                pointed: false,
-                store: self.store.clone(),
-                task,
-            });
-        }
-        loop {
-            let completed = {
-                let mut flight = self.execution_repair();
-                let Some(active) = flight.as_mut().filter(|active| active.key == key) else {
-                    return Ok(false)
-                };
-                match active.ready {
-                    Some(ready) => Some(Ok(ready)),
-                    None => match active.result.try_recv() {
-                        Ok(Ok(ready)) => {
-                            active.ready = Some(ready);
-                            Some(Ok(ready))
-                        }
-                        Ok(Err(error)) => {
-                            flight.take();
-                            Some(Err(error))
-                        }
-                        Err(oneshot::error::TryRecvError::Empty) => None,
-                        Err(oneshot::error::TryRecvError::Closed) => {
-                            flight.take();
-                            Some(Err(AbciError::SafetyHalt(
-                                "owned execution repair stopped without a result".into(),
-                            )))
-                        }
-                    },
-                }
-            };
-            if let Some(completed) = completed {
-                completed?;
-                // Skip an FCU a timed-out waiter already sent, so the pair cannot starve.
-                let pointed = self
-                    .execution_repair()
-                    .as_ref()
-                    .is_some_and(|active| active.key == key && active.pointed);
-                if !pointed {
-                    self.point_committed_head(state.last_height, state).await?;
-                    if let Some(active) =
-                        self.execution_repair().as_mut().filter(|active| active.key == key)
-                    {
-                        active.pointed = true;
-                    }
-                }
-                let ready =
-                    committed_parent_present(self.engine(), state, self.opts.engine_timeout)
-                        .await?;
-                self.clear_execution_repair()?;
-                return Ok(ready);
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        parent_repair_result(self.check_or_repair_execution_parent(state).await, state.last_height)
     }
 
     /// Repairs only a proven missing parent and checks its canonical identity again afterward.
@@ -241,12 +38,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         committed_parent_present(self.engine(), state, self.opts.engine_timeout).await
     }
 
-    /// Re-feeds the committed suffix without changing forkchoice, superseding any Prepare flight.
+    /// Re-feeds the committed suffix.
     pub(super) async fn restore_committed_execution(
         &self,
         state: &AppState,
     ) -> Result<SuffixRestore, AbciError> {
-        self.clear_execution_repair()?;
         restore_execution_suffix(self.engine(), &self.store, state, self.opts.engine_timeout).await
     }
 }

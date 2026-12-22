@@ -19,7 +19,7 @@ use crate::{
     },
     engine::{EngineError, PayloadVerdict},
     l1::{L1Error, RawL1Header},
-    store::{AppState, SEGMENT_HEIGHTS, SignerStatus},
+    store::{AppState, SignerStatus},
     test_utils::{GenesisSpec, L1Call, LogCapture, l1_header},
     types::ParentInfo,
 };
@@ -50,10 +50,9 @@ async fn anchor_moving(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
     app
 }
 
-/// The moved checkpoint `S + 3` is here the first height of a segment.
 #[tokio::test]
 async fn commit_prunes_comet_history_below_the_committed_anchor_checkpoint() {
-    let fx = started_at(SEGMENT_HEIGHTS - 3, GenesisSpec::new(2));
+    let fx = started_at(20, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = anchor_moving(&fx, dir.path()).await;
     let b = fx.genesis.genesis_height;
@@ -63,7 +62,7 @@ async fn commit_prunes_comet_history_below_the_committed_anchor_checkpoint() {
 
     step(&mut app).await;
 
-    assert_eq!(app.state().unwrap().anchor.inbox.last_checkpoint_height, SEGMENT_HEIGHTS);
+    assert_eq!(app.state().unwrap().anchor.inbox.last_checkpoint_height, b + 3);
     for height in b + 1..b + 3 {
         assert_eq!(app.store.load_comet_hash(height).unwrap(), None, "height {height}");
     }

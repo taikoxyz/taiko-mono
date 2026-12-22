@@ -335,20 +335,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Handles `Commit`: persists the pending state and makes it the committed state.
     ///
-    /// Owned execution repair is retired first, so its failure blocks the write. Per-height
-    /// records are saved before the state; records below a raised
+    /// Per-height records are saved before the state; records below a raised
     /// [`AppState::comet_history_floor`] are pruned after it is durable (a failed prune only
     /// logs and is retried at the next raise). Answers `retain_height = 0`.
     pub(super) fn commit(&mut self) -> Result<response::Commit, AbciError> {
-        self.clear_execution_repair().map_err(|error| {
-            if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) &&
-                super::classify(&error) == super::ErrorClass::Contradiction
-            {
-                super::contradiction_halt(error)
-            } else {
-                error
-            }
-        })?;
         let pending = self.pending.as_ref().ok_or(AbciError::NothingToCommit)?;
         self.store.save_comet_hash(pending.last_height, pending.last_comet_hash)?;
         self.store.save(pending)?;

@@ -14,9 +14,9 @@ use super::{
 };
 use crate::{
     app::trust::{FOLLOW_RETRY_MAX, TrustPhase},
-    l1::{L1Error, layout::inbox},
+    l1::L1Error,
     recovery::RecoveryWitness,
-    test_utils::{L1Call, l1_header, recovery_fixture, test_options},
+    test_utils::{l1_header, recovery_fixture, test_options},
 };
 
 /// The recovery start c of [`recovered`].
@@ -61,7 +61,7 @@ fn advance(app: &App<MockL1, MockEngine>, number: u64) {
 type Flap = (&'static str, fn(&MockL1));
 
 /// One failure per read kind of the recovery evidence check, a timeout, and a view behind R.
-fn flaps() -> [Flap; 8] {
+fn flaps() -> [Flap; 7] {
     fn down(what: &str) -> L1Error {
         L1Error::Rpc(format!("{what} unavailable"))
     }
@@ -71,10 +71,6 @@ fn flaps() -> [Flap; 8] {
         ("canonical hash", |l1| l1.state().canonical_script.push_back(Err(down("canonical hash")))),
         ("header", |l1| l1.state().header_fail = Some(down("header"))),
         ("Inbox proof", |l1| l1.state().proof_fail = Some(down("eth_getProof"))),
-        ("generation record proof", |l1| {
-            l1.state().proof_fail_slot =
-                Some((inbox::generation_slots(1)[0], down("generation record")));
-        }),
         ("timeout", |l1| l1.state().delay = Some(Duration::from_secs(60))),
         ("behind R", |l1| l1.state().finalized = 99),
     ]
@@ -88,25 +84,7 @@ fn heal(l1: &MockL1) {
     l1.canonical_script.clear();
     l1.header_fail = None;
     l1.proof_fail = None;
-    l1.proof_fail_slot = None;
     l1.delay = None;
-}
-
-#[tokio::test]
-async fn recovery_start_reports_the_fallback_keys_hash() {
-    let dir = tempfile::tempdir().unwrap();
-    let (fx, w, app) = trusted(dir.path()).await;
-    let recovery = crate::recovery::verify_recovery_witness(&w, &fx.params).unwrap();
-    let snapshot = app.trust.snapshot();
-    let reported = snapshot.recovery_start.as_ref().expect("a recovery start");
-    assert_eq!(reported.fallback_keys_hash, recovery.fallback_keys_hash);
-    assert_eq!(reported.fallback_keys_hash, crate::test_utils::recovery_fallback_keys().hash());
-    let wire = serde_json::to_value(&snapshot).unwrap();
-    assert_eq!(
-        wire["recovery_start"]["fallback_keys_hash"],
-        serde_json::to_value(recovery.fallback_keys_hash).unwrap()
-    );
-    assert!(wire["recovery_start"].get("committee_hash").is_none());
 }
 
 /// Each read fails while a newer finalized block is to be followed.
@@ -156,9 +134,8 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
         app.trust.begin_session();
     }
 
-    // The evidence check reads the finalized number twice; the third read, the latest
-    // checkpoint's, fails. Then the own L1 fails over to a node behind R.
-    app.l1().state().finalized_script.extend([Ok(120), Ok(120), Err(L1Error::Rpc("lost".into()))]);
+    // The read fails. Then the own L1 fails over to a node behind R.
+    app.l1().state().finalized_script.push_back(Err(L1Error::Rpc("lost".into())));
     app.refresh_trust().await.unwrap();
     waits(&app, "latest checkpoint unavailable");
     let r = w.recovery_header.number();
@@ -169,87 +146,6 @@ async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
     app.l1().set_finalized(120);
     app.refresh_trust().await.unwrap();
     assert_trusted_at_start(&app, "back at 120");
-}
-
-/// After the check a session reads only what generation zero's follow path does; a new signer
-/// session checks again.
-#[tokio::test]
-async fn a_recovery_session_authenticates_its_evidence_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let (fx, w, mut app) = recovered(dir.path()).await;
-    let (height, hashes) = AHEAD;
-    checkpoint_at(&fx, app.l1(), &w, 121, height, hashes, 1);
-    app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::CatchingUp, "{:?}", snapshot.reason);
-    assert!(snapshot.recovery_start.is_some());
-    let before = app.l1().calls().len();
-    app.refresh_trust().await.unwrap();
-    assert_eq!(app.l1().calls()[before..], [L1Call::Finalized], "catching up");
-
-    let dir = tempfile::tempdir().unwrap();
-    let (fx, w, mut app) = trusted(dir.path()).await;
-    let before = app.l1().calls().len();
-    app.refresh_trust().await.unwrap();
-    assert_eq!(app.l1().calls()[before..], [L1Call::Finalized], "ready, unchanged");
-    advance(&app, 121);
-    let before = app.l1().calls().len();
-    app.refresh_trust().await.unwrap();
-    assert_eq!(
-        app.l1().calls()[before..],
-        [
-            L1Call::Finalized,
-            L1Call::Header(121),
-            L1Call::AccountWitness {
-                address: fx.params.inbox,
-                slots: inbox::anchor_slots(),
-                block: 121
-            },
-            L1Call::Finalized,
-            L1Call::CanonicalHash(121),
-        ],
-        "ready, newer finalized block"
-    );
-    assert_trusted_at_start(&app, "after following");
-    app.trust.begin_session();
-    let before = app.l1().calls().len();
-    app.refresh_trust().await.unwrap();
-    assert_trusted_at_start(&app, "new session");
-    let r = w.recovery_header.number();
-    assert!(app.l1().calls()[before..].contains(&L1Call::CanonicalHash(r)), "R checked again");
-}
-
-/// R off-chain at startup, or the historical anchor at a new session.
-#[tokio::test]
-async fn a_recovery_evidence_contradiction_halts_at_a_session_check() {
-    for reconnect in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let (fx, _, mut app) =
-            if reconnect { trusted(dir.path()).await } else { recovered(dir.path()).await };
-        if reconnect {
-            app.trust.begin_session();
-        }
-        let retained = app.store.load_recovery_bootstrap().unwrap().unwrap();
-        let w = retained.verify(&fx.params).unwrap().witness;
-        // Canonical hashes in read order: L1_0, R, finalized, current, then the anchor's.
-        let mut answers = vec![w.genesis.l1_header.hash()];
-        let expected = if reconnect {
-            let current = app.l1().state().headers[&120].hash();
-            answers.extend([w.recovery_header.hash(), w.finalized_header.hash(), current]);
-            "historical recovery anchor changed"
-        } else {
-            "retained L1 header is not canonical"
-        };
-        answers.push(B256::repeat_byte(0xbd));
-        app.l1().state().canonical_script.extend(answers.into_iter().map(Ok));
-        let result = app.refresh_trust().await;
-        assert!(
-            matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
-            "reconnect {reconnect}: {result:?}"
-        );
-        assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
-        assert!(app.store.fatal_evidence().unwrap().is_some());
-    }
 }
 
 /// From R on the Inbox generation never decreases; below R see

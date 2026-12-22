@@ -12,11 +12,8 @@ mod verify;
 pub use fetch::{
     authenticate_recovery, authenticate_recovery_with_headers, check_recovery_canonicality,
 };
-pub use genesis::{
-    RECOVERY_BOOTSTRAP_VERSION, RecoveryBootstrap, VerifiedBootstrap, build_recovery_genesis,
-    recovery_parent,
-};
-pub(crate) use genesis::{bootstrap_from, generation_keys, historical_anchor, recovery_anchor};
+pub use genesis::build_recovery_genesis;
+pub(crate) use genesis::recovery_anchor;
 pub use types::{RECOVERY_WITNESS_VERSION, RecoveryError, RecoveryStart, RecoveryWitness};
 pub(crate) use verify::{VerifiedRecovery, verify_recovery};
 pub use verify::{verify_recovery_deployment, verify_recovery_witness};
@@ -504,7 +501,7 @@ mod tests {
             crate::AppOptions::default(),
         )
         .unwrap();
-        app.handle(crate::wire::Request::InitChain(request)).await.unwrap();
+        app.start_and_init(request).await.unwrap();
         assert_eq!(app.state().unwrap().start_height(), 0);
         assert_eq!(app.state().unwrap().anchor.number, 64);
         assert_eq!(app.state().unwrap().generation, 1);

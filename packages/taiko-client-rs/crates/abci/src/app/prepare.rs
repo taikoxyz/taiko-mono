@@ -52,7 +52,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         Ok(selection) => selection,
                         Err(rejection) => return Ok::<_, AbciError>(Err(rejection)),
                     };
-                    if self.preparation_execution_parent_ready(state).await? {
+                    if self.execution_parent_ready(state).await? {
                         Ok(self.propose(state, &req, selection).await)
                     } else {
                         Ok(Err(Rejection::LocalBlockMissing(state.last_height)))

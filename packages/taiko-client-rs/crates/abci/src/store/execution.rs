@@ -1,13 +1,11 @@
 //! Immutable execution bodies written before their committed application state.
 
-use alloy_rlp::Decodable;
-
-use super::{Record, SegmentLog, Store, StoreError};
+use super::{HeightLog, Record, Store, StoreError};
 use crate::envelope::ExecutionBlock;
 
 impl Store {
-    /// The segment log of the finalized execution blocks' exact RLP.
-    pub(crate) fn execution_blocks(&self) -> SegmentLog {
+    /// The records of the finalized execution blocks' exact RLP.
+    pub(crate) fn execution_blocks(&self) -> HeightLog {
         self.log("execution-block", StoreError::ExecutionConflict)
     }
 
@@ -16,16 +14,12 @@ impl Store {
         &self,
         height: u64,
     ) -> Result<Record<ExecutionBlock>, StoreError> {
-        Ok(self.execution_blocks().read(height)?.decode(|mut body| {
-            let block = ExecutionBlock::decode(&mut body).map_err(|error| error.to_string())?;
-            if !body.is_empty() {
-                return Err("bytes follow the block".to_string());
-            }
-            if block.header.number != height {
-                return Err(format!("it holds height {}", block.header.number));
-            }
-            Ok(block)
-        }))
+        let Some(body) = self.execution_blocks().read(height)? else { return Ok(Record::Missing) };
+        Ok(match alloy_rlp::decode_exact::<ExecutionBlock>(&body) {
+            Ok(block) if block.header.number == height => Record::Valid(block),
+            Ok(block) => Record::Corrupt(format!("it holds height {}", block.header.number)),
+            Err(error) => Record::Corrupt(error.to_string()),
+        })
     }
 
     /// Durably records the finalized block before its AppState can be published.
@@ -33,7 +27,7 @@ impl Store {
         self.execution_blocks().append(block.header.number, &alloy_rlp::encode(block))
     }
 
-    /// Deletes the execution segments wholly below `floor`; bodies needed below it later are
+    /// Deletes the execution blocks below `floor`; bodies needed below it later are
     /// unavailable data, never a halt.
     pub(crate) fn prune_execution_blocks(&self, floor: u64) -> Result<usize, StoreError> {
         self.execution_blocks().prune_below(floor)

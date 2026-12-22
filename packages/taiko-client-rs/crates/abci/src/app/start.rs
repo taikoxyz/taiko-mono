@@ -206,10 +206,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
         app.switch_genesis = switch_genesis;
         let start = app.decide_start().await?;
-        if let Start::Landed { genesis, trust } = &start &&
-            app.state.is_none()
-        {
-            app.install_landed(genesis, *trust).await.map_err(Box::new)?;
+        match &start {
+            Start::Landed { genesis, trust } if app.state.is_none() => {
+                app.install_landed(genesis, *trust).await.map_err(Box::new)?;
+            }
+            Start::Genesis(genesis) if app.state.is_none() => {
+                app.install_start(genesis).await.map_err(Box::new)?;
+            }
+            _ => {}
         }
         start.publish(&publication)?;
         info!(

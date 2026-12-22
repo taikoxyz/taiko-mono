@@ -14,12 +14,15 @@ use crate::{
     ChainParams,
     engine::Engine,
     envelope::AnchorWitness,
-    genesis::{BootstrapWitness, GenesisDoc, VerifiedGenesis, decode_bootstrap_state},
+    genesis::{
+        BootstrapWitness, GenesisDoc, VerifiedGenesis, decode_bootstrap_state,
+        verify_original_genesis,
+    },
     l1::{L1Source, OwnFinality, header_at, layout::inbox, own_finality, verify_anchor_witness},
-    recovery::{RecoveryBootstrap, RecoveryError, check_recovery_canonicality},
+    recovery::{RecoveryError, check_recovery_canonicality},
     rules::decode_extra_data_prefix,
     store::{AppState, ExecutionFloor, Signers},
-    types::{AnchorState, ParentInfo},
+    types::AnchorState,
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -31,9 +34,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         genesis: &GenesisDoc,
         trust: TrustRoot,
     ) -> Result<(), AbciError> {
-        let epoch = self.connections.current();
         let mut backoff = Backoff::startup("the start at a landed checkpoint", trust.height);
-        let (state, bootstrap) = loop {
+        let state = loop {
             match self.landed_state(genesis, trust).await {
                 Ok(derived) => break derived,
                 Err(error) => {
@@ -41,59 +43,28 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             }
         };
-        self.store.save_original_genesis(genesis)?;
-        if let Some(bootstrap) = &bootstrap {
-            self.store.save_recovery_bootstrap(bootstrap)?;
-        }
         // The latest finalized checkpoint may be s itself, whose Comet block ID trust compares.
         self.store.save_comet_hash(trust.height, trust.hash)?;
-        self.store.save(&state)?;
-        tracing::info!(height = trust.height, el_hash = %trust.app_hash, "installed the app state at a landed checkpoint");
-        self.state = Some(state);
-        self.el_reconciled_epoch = Some(epoch);
-        self.publish_state_metrics();
-        self.trust.committed(self.state.as_ref().expect("installed state"));
-        Ok(())
+        self.install(genesis, state)
     }
 
     /// One attempt to derive the state after s from the own EL and the own finalized L1
-    /// (DATA-5.4-2a), and the recovery sidecar to install with it.
+    /// (DATA-5.4-2a).
     async fn landed_state(
         &self,
         genesis: &GenesisDoc,
         trust: TrustRoot,
-    ) -> Result<(AppState, Option<RecoveryBootstrap>), AbciError> {
+    ) -> Result<AppState, AbciError> {
         let s = trust.height;
         let floor = ExecutionFloor { number: s, hash: trust.app_hash };
-        let (fixed, witness) = verified_genesis(genesis, &self.params)?;
+        let fixed = verify_original_genesis(genesis, &self.params)?;
         self.check_execution_floor(floor).await?;
         let header = self.el_header(s).await?;
         let extra = decode_extra_data_prefix(&header.extra_data).map_err(|error| {
             AbciError::SafetyHalt(format!("block {s} carries no Etna extraData: {error}"))
         })?;
         let anchor = self.own_anchor(extra.anchor).await?;
-        let bootstrap = match &witness {
-            BootstrapWitness::Recovery(w) => Some(self.recovery_history(w).await?.0),
-            BootstrapWitness::Initial(_) => None,
-        };
-        let below = self.el_header(s - 1).await?;
-        let base_fee = header.base_fee_per_gas.filter(|_| below.hash_slow() == header.parent_hash);
-        let Some(base_fee) = base_fee else {
-            return Err(AbciError::SafetyHalt(format!(
-                "the own EL's block {s} has no base fee or another parent than its block {}",
-                s - 1
-            )));
-        };
-        let parent = ParentInfo {
-            number: s,
-            hash: floor.hash,
-            timestamp: header.timestamp,
-            gas_limit: header.gas_limit,
-            gas_used: header.gas_used,
-            base_fee,
-            difficulty: header.difficulty,
-            grandparent_timestamp: below.timestamp,
-        };
+        let parent = self.parent_info(&header, floor.hash).await?;
         let mut state = fixed.start_state(genesis.chain_id.clone(), parent, anchor);
         state.last_height = s;
         state.last_comet_hash = trust.hash;
@@ -103,7 +74,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         state.signers = Signers { next: None, after };
         state.fallback_keys = kept_fallback_keys(&state, anchored);
         check_stored_state(&state, &self.params)?;
-        Ok((state, bootstrap))
+        Ok(state)
     }
 
     /// Checks the L1 evidence of a verified genesis document against the own finalized L1: its

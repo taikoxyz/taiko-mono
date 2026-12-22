@@ -19,11 +19,10 @@ use tokio::sync::Notify;
 use super::{AbciError, App, ErrorClass, classify, contradiction_halt, within};
 use crate::{
     engine::Engine,
-    envelope::AnchorWitness,
     l1::{
-        L1Source, OwnFinality, RawL1Header, ReadBounded, VerifiedStorage,
+        L1Source, RawL1Header, VerifiedStorage,
         layout::{inbox, word_u48},
-        own_finality, verify_account_witness, verify_anchor_witness,
+        verify_account_witness,
     },
     store::AppState,
     types::AnchorState,
@@ -93,28 +92,6 @@ pub enum TrustPhase {
     Halted,
 }
 
-/// Recovery identity authenticated by the retained bootstrap evidence.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecoveryTrustStart {
-    /// Authenticated nonzero generation.
-    pub generation: u64,
-    /// Fixed retained L2 checkpoint c.
-    pub height: u64,
-    /// Canonical recovery execution block R.
-    pub l1_number: u64,
-    /// Hash of the proof-verified R header.
-    pub l1_hash: B256,
-    /// Timestamp of R in Unix seconds.
-    pub l1_timestamp: u64,
-    /// Retained execution hash at c.
-    pub el_hash: B256,
-    /// Retained old-generation Comet boundary hash at c.
-    pub comet_hash: B256,
-    /// `fallbackKeysHash` of the generation record: those keys sign c + 1 and c + 2 at power 1.
-    pub fallback_keys_hash: B256,
-}
-
 /// Private trust-control wire version; requests with any other version are refused.
 pub const CONTROL_SCHEMA_VERSION: u32 = 2;
 
@@ -129,8 +106,6 @@ pub struct TrustSnapshot {
     pub chain_id: Option<String>,
     /// Verified AppState generation; absent before InitChain.
     pub generation: Option<u64>,
-    /// Recovery evidence summary; null for generation zero and before authentication.
-    pub recovery_start: Option<RecoveryTrustStart>,
     /// Current phase; only [`TrustPhase::Ready`] authorizes signing.
     pub phase: TrustPhase,
     /// Latest authenticated checkpoint: matched while ready, pending otherwise.
@@ -156,8 +131,6 @@ struct SessionProgress {
     matched: Option<u64>,
     /// Own finalized L1 number whose Inbox slots this session read last.
     observed_l1: Option<u64>,
-    /// Whether this session authenticated the recovery evidence ([`App::recheck_recovery`]).
-    recovery_checked: bool,
 }
 
 impl TrustSnapshot {
@@ -299,7 +272,6 @@ impl TrustHandle {
             session_id: format!("{nonce}:0"),
             chain_id: state.map(|s| s.chain_id.clone()),
             generation: state.map(|s| s.generation),
-            recovery_start: None,
             phase: TrustPhase::Acquiring,
             target: None,
             committed_head: head,
@@ -362,7 +334,6 @@ impl TrustHandle {
         if snapshot.phase != TrustPhase::Halted {
             snapshot.phase = TrustPhase::Acquiring;
             snapshot.progress.matched = None;
-            snapshot.progress.recovery_checked = false;
             snapshot.reason = Some(bounded_reason(reason));
         }
         snapshot.settle();
@@ -610,15 +581,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// One attempt: recovery evidence once per session, the latest checkpoint, then the
-    /// comparison with the committed chain.
+    /// One attempt: the latest checkpoint, then the comparison with the committed chain.
     async fn try_trust(&self, snapshot: &mut TrustSnapshot) -> Result<Outcome, AbciError> {
-        if !snapshot.progress.recovery_checked &&
-            self.state.as_ref().is_some_and(|s| s.recovery.is_some())
-        {
-            self.recheck_recovery(snapshot).await?;
-            snapshot.progress.recovery_checked = true;
-        }
         let following = snapshot.following();
         match self.observe_latest(snapshot).await {
             Ok(Observation::Unchanged) => {}
@@ -721,42 +685,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(Outcome::Publish)
     }
 
-    /// Re-authenticates a recovery generation's evidence for a new session.
-    async fn recheck_recovery(&self, snapshot: &mut TrustSnapshot) -> Result<(), AbciError> {
-        let bootstrap = self
-            .store
-            .load_recovery_bootstrap()?
-            .ok_or_else(|| AbciError::SafetyHalt("missing recovery bootstrap evidence".into()))?;
-        let crate::recovery::VerifiedBootstrap { witness, anchor, recovery, .. } =
-            bootstrap.verify(&self.params)?;
-        if self.state.as_ref().and_then(|state| state.recovery.as_ref()) != Some(&recovery) {
-            return Err(AbciError::SafetyHalt("recovery trust evidence changed".into()));
-        }
-        snapshot.recovery_start = Some(RecoveryTrustStart {
-            generation: recovery.generation,
-            height: recovery.height,
-            l1_number: recovery.l1_number,
-            l1_hash: witness.recovery_header.hash(),
-            l1_timestamp: recovery.l1_timestamp,
-            el_hash: recovery.el_hash,
-            comet_hash: recovery.comet_hash,
-            fallback_keys_hash: recovery.fallback_keys_hash,
-        });
-        let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.l1_timeout };
-        crate::recovery::check_recovery_canonicality(&l1, &self.params, &witness)
-            .await
-            .map_err(AbciError::Recovery)?;
-        match own_finality(&l1, anchor.number, anchor.hash).await? {
-            OwnFinality::Canonical => Ok(()),
-            OwnFinality::NotFinal { .. } => {
-                Err(AbciError::TrustControl("historical anchor is not final in own L1".into()))
-            }
-            OwnFinality::OffChain { .. } => {
-                Err(AbciError::SafetyHalt("historical recovery anchor changed".into()))
-            }
-        }
-    }
-
     /// Makes `latest` the pending target when above the known one and publishes at once, so
     /// signing closes before the comparison. Returns `false` when L1 regressed below
     /// the pending target.
@@ -799,8 +727,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Authenticates the Inbox's latest checkpoint and generation at the own finalized L1 block.
     async fn observe_latest(&self, snapshot: &mut TrustSnapshot) -> Result<Observation, AbciError> {
-        let timeout = self.opts.l1_timeout;
-        let number = within("trust finalized L1", timeout, self.l1.finalized_number()).await?;
+        let number =
+            within("trust finalized L1", self.opts.l1_timeout, self.l1.finalized_number()).await?;
         match snapshot.progress.observed_l1 {
             Some(seen) if seen == number => return Ok(Observation::Unchanged),
             Some(seen) if number < seen => {
@@ -810,22 +738,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             _ => {}
         }
-        let header = within("trust L1 header", timeout, self.l1.header(number)).await?;
-        if header.number() != number {
-            return Err(AbciError::SafetyHalt("trust L1 header has wrong number".into()));
-        }
-        let proof = within(
-            "trust Inbox proof",
-            timeout,
-            self.l1.account_witness(self.params.inbox, &inbox::anchor_slots(), number),
-        )
-        .await?;
-        let facts = verify_anchor_witness(
-            &AnchorWitness { l1_header: header.clone(), inbox: proof },
-            self.params.inbox,
-        )
-        .map_err(|e| AbciError::SafetyHalt(format!("invalid checkpoint proof: {e}")))?
-        .inbox;
+        let anchor = self.own_anchor(number).await?;
+        let facts = &anchor.inbox;
         // An empty Inbox before L1_0 (or before InitChain) means the own L1 lags: retry. At or
         // past L1_0 it is a contradiction, below.
         if facts.last_checkpoint_hash.is_zero() &&
@@ -840,7 +754,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             facts.recovery_generation != state.generation
         {
             if facts.recovery_generation > state.generation {
-                self.confirm_target_header(&header).await?;
                 return Ok(Observation::Superseded(facts.recovery_generation));
             }
             // Below R the own L1 lags; from R on the generation never decreases.
@@ -852,7 +765,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
                     recovery.l1_number
                 )));
             }
-            self.confirm_target_header(&header).await?;
             return Err(AbciError::SafetyHalt(
                 "own finalized Inbox generation is below this chain's".into(),
             ));
@@ -862,11 +774,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         {
             return Err(AbciError::SafetyHalt("invalid finalized Inbox checkpoint/status".into()));
         }
-        self.confirm_target_header(&header).await?;
         snapshot.progress.observed_l1 = Some(number);
         Ok(Observation::Checkpoint(CheckpointTarget {
             l1_number: number,
-            l1_hash: header.hash(),
+            l1_hash: anchor.hash,
             height: facts.last_checkpoint_height,
             hash: facts.last_checkpoint_hash,
             comet_hash: None,
@@ -909,7 +820,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         {
             return Err(AbciError::SafetyHalt("invalid checkpoint landing record".into()));
         }
-        self.confirm_target_header(&header).await?;
         if is_start &&
             (state.genesis.genesis_height != start_height ||
                 state.genesis.genesis_hash != landing.el_hash)
@@ -958,26 +868,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Err(AbciError::SafetyHalt("checkpoint finalized L1 hash changed".into()));
         }
         Ok(header)
-    }
-
-    /// Reconfirms `header` is still own-finalized after its proofs were read. A receding view
-    /// retries; a different hash is a contradiction.
-    async fn confirm_target_header(&self, header: &RawL1Header) -> Result<(), AbciError> {
-        match within(
-            "trust reconfirm finalized L1",
-            self.opts.l1_timeout,
-            own_finality(self.l1(), header.number(), header.hash()),
-        )
-        .await?
-        {
-            OwnFinality::Canonical => Ok(()),
-            OwnFinality::NotFinal { .. } => Err(AbciError::TrustControl(
-                "own finalized L1 regressed during checkpoint acquisition".into(),
-            )),
-            OwnFinality::OffChain { .. } => {
-                Err(AbciError::SafetyHalt("checkpoint finalized L1 hash changed".into()))
-            }
-        }
     }
 
     /// Checks the EL holds the committed head; a missing head gets a forkchoice sync nudge.
