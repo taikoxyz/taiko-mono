@@ -31,7 +31,7 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
     use alloy_rlp::Encodable;
     let mut d = Devnet::start(DevnetSpec::default()).await?;
     d.wait_for_height(0, 3, Duration::from_secs(60)).await?;
-    d.node_stop(0).await?;
+    d.node_stop(0).await;
     let parent = Store::new(d.app_data_dir(0)).load()?.context("persisted parent")?;
     let engine = d.rpc_engine(0)?;
     let params = d.params();

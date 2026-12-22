@@ -18,7 +18,6 @@ use crate::{
     genesis::AppStateJson,
     l1::L1Error,
     recovery::RecoveryWitness,
-    server::AbciHandler,
     store::ExecutionFloor,
     test_utils::{
         TestState, extended_commit_info, filler_accounts, inbox_account, init_chain_request,
@@ -133,8 +132,8 @@ async fn a_landed_start_installs_the_executed_state() {
     assert_eq!(state.execution_floor, Some(ExecutionFloor { number: S, hash: s_hash }));
     assert_eq!(state.signers.next, None, "the app does not know the set that signs s + 1");
     // The latest checkpoint on the own L1 is s, and the node trusts it before it runs a block.
-    app.retry_checkpoint().await.unwrap();
-    assert!(app.trust.snapshot().is_ready(), "{:?}", app.trust.snapshot());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
 
     let parts = (p.landed(&fx).0, app.engine().reopen());
     drop(app);

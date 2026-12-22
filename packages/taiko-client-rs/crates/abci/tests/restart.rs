@@ -10,7 +10,7 @@ use std::{
 use abci::key::ConsensusKey;
 use alloy_eips::BlockNumberOrTag;
 use alloy_provider::Provider;
-use anyhow::{Context, ensure};
+use anyhow::Context;
 use test_harness::{Devnet, DevnetSpec, wait_until};
 
 async fn validator_set(
@@ -44,15 +44,11 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     assert_eq!(devnet.app_halt(0), None);
 
     // 2. Recover through the handshake.
-    devnet.app_stop(0).await;
-    assert!(!devnet.app_running(0));
+    devnet.node_stop(0).await;
     let l2 = devnet.l2_provider(0);
     let old_head = l2.get_block_number().await?;
     let old_hashes = devnet.l2_block_hashes(0, old_head).await?;
-    eprintln!("app stopped at L2 head {old_head} after {:?}", started.elapsed());
-    // Reap Comet explicitly: its socket client may hang after EOF.
-    devnet.node_stop(0).await?;
-    assert_eq!(l2.get_block_number().await?, old_head, "the EL moved without its app");
+    eprintln!("node stopped at L2 head {old_head} after {:?}", started.elapsed());
     let saved = std::fs::read(devnet.app_data_dir(0).join(abci::store::STATE_FILE))?;
 
     devnet.app_start(0).await?;
@@ -101,36 +97,4 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
 
     devnet.stop().await?;
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn frozen_comet_is_reaped_before_parent_read_and_recovers() -> anyhow::Result<()> {
-    let mut d = Devnet::start(DevnetSpec::default()).await?;
-    d.wait_for_height(0, 3, Duration::from_secs(60)).await?;
-    let name = d.cmt_container(0);
-    // SIGSTOP makes graceful shutdown impossible.
-    let paused = tokio::process::Command::new("docker")
-        .args(["kill", "--signal=STOP", &name])
-        .output()
-        .await?;
-    ensure!(paused.status.success(), "pause the test's Comet process");
-    d.node_stop(0).await?;
-    let parent = abci::Store::new(d.app_data_dir(0)).load()?.context("persisted parent")?;
-    ensure!(!d.app_running(0) && !d.cmt_running(0).await?, "both node processes must be stopped");
-    let exit = tokio::process::Command::new("docker")
-        .args(["inspect", "--format", "{{.State.ExitCode}}", &name])
-        .output()
-        .await?;
-    ensure!(exit.status.success() && exit.stdout == b"137\n", "unresponsive Comet must be killed");
-    let hashes = d.l2_block_hashes(0, parent.last_height).await?;
-    d.app_start(0).await?;
-    d.cmt_restart(0).await?;
-    d.wait_for_height(0, parent.last_height + 3, Duration::from_secs(60)).await?;
-    ensure!(
-        d.l2_block_hashes(0, parent.last_height).await? == hashes,
-        "managed stop and handshake must preserve committed execution history"
-    );
-    ensure!(d.app_halt(0).is_none(), "restart must not enter a safety halt");
-    d.stop().await
 }

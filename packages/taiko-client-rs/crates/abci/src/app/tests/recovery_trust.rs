@@ -1,10 +1,5 @@
-//! Checkpoint trust in a recovery generation (g ≥ 1): session checks, following, revocation and
-//! halts.
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+//! Checkpoint trust in a recovery generation (g ≥ 1).
+use std::{path::Path, time::Duration};
 
 use alloy_primitives::B256;
 
@@ -13,7 +8,7 @@ use super::{
     *,
 };
 use crate::{
-    app::trust::{FOLLOW_RETRY_MAX, TrustPhase},
+    app::trust::{MATCHED_RETRY, TrustPhase},
     l1::L1Error,
     recovery::RecoveryWitness,
     test_utils::{l1_header, recovery_fixture, test_options},
@@ -34,7 +29,7 @@ async fn recovered(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEng
     (fx, w, app)
 }
 
-/// [`recovered`], with its session trusted at c.
+/// [`recovered`], trusted at c.
 async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
     let (fx, w, mut app) = recovered(dir).await;
     app.refresh_trust().await.unwrap();
@@ -42,12 +37,10 @@ async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngin
     (fx, w, app)
 }
 
-/// Asserts that `app` is ready at c with c + 1 as its eligible height.
+/// Asserts that `app` is ready at c.
 fn assert_trusted_at_start(app: &App<MockL1, MockEngine>, when: &str) {
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready(), "{when}: {:?}", snapshot.reason);
-    assert_eq!(snapshot.target.unwrap().height, C, "{when}");
-    assert_eq!(snapshot.eligible_height, Some(C + 1), "{when}");
+    assert!(app.trust.is_ready(), "{when}: {:?}", app.trust.reason);
+    assert_eq!(app.trust.target.as_ref().unwrap().height, C, "{when}");
 }
 
 /// Finalizes L1 block `number` with block 120's state, so the follow path reads it in full.
@@ -92,7 +85,6 @@ fn heal(l1: &MockL1) {
 async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
     let dir = tempfile::tempdir().unwrap();
     let (_, _, mut app) = trusted(dir.path()).await;
-    let session = app.trust.snapshot().session_id;
     let mut number = 120;
     for (name, flap) in flaps() {
         number += 1;
@@ -103,55 +95,45 @@ async fn a_ready_recovery_generation_keeps_its_matched_result_while_l1_flaps() {
         assert!(app.store.fatal_evidence().unwrap().is_none(), "{name}");
         heal(app.l1());
         app.l1().set_finalized(number);
-        tokio::time::advance(FOLLOW_RETRY_MAX).await;
+        tokio::time::advance(MATCHED_RETRY).await;
         app.refresh_trust().await.unwrap();
         assert_trusted_at_start(&app, name);
     }
-    assert_eq!(app.trust.snapshot().session_id, session);
 }
 
 /// Below R the Inbox still shows the older generation, which is missing data, not a
 /// contradiction.
 #[tokio::test(start_paused = true)]
-async fn an_acquiring_recovery_session_waits_through_l1_flaps() {
-    let dir = tempfile::tempdir().unwrap();
-    let (fx, w, mut app) = recovered(dir.path()).await;
-    let waits = |app: &App<MockL1, MockEngine>, name: &str| {
-        let snapshot = app.trust.snapshot();
-        assert_eq!(snapshot.phase, TrustPhase::Acquiring, "{name}: {:?}", snapshot.reason);
-        assert!(snapshot.reason.is_some(), "{name}");
-        assert!(app.store.fatal_evidence().unwrap().is_none(), "{name}");
-    };
+async fn an_acquiring_recovery_generation_waits_through_l1_flaps() {
     for (name, flap) in flaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, _, mut app) = recovered(dir.path()).await;
         flap(app.l1());
         app.refresh_trust().await.unwrap_or_else(|e| panic!("{name}: missing data halted: {e}"));
-        waits(&app, name);
+        assert_eq!(app.trust.phase(), TrustPhase::Acquiring, "{name}");
+        assert!(app.trust.reason.is_some(), "{name}");
+        assert!(app.store.fatal_evidence().unwrap().is_none(), "{name}");
         heal(app.l1());
         app.l1().set_finalized(120);
         app.refresh_trust().await.unwrap();
         assert_trusted_at_start(&app, name);
-        // The next flap meets a new signer session's check.
-        app.trust.begin_session();
     }
 
-    // The read fails. Then the own L1 fails over to a node behind R.
-    app.l1().state().finalized_script.push_back(Err(L1Error::Rpc("lost".into())));
-    app.refresh_trust().await.unwrap();
-    waits(&app, "latest checkpoint unavailable");
+    let dir = tempfile::tempdir().unwrap();
+    let (fx, w, mut app) = recovered(dir.path()).await;
     let r = w.recovery_header.number();
     checkpoint_at(&fx, app.l1(), &w, r - 1, C, retained(&w), 0);
     app.refresh_trust().await.unwrap_or_else(|e| panic!("an own L1 behind R halted: {e}"));
-    waits(&app, "behind R");
-    assert!(app.trust.snapshot().reason.unwrap().contains("recovery block"));
+    assert!(app.trust.reason.as_ref().unwrap().contains("recovery block"));
     app.l1().set_finalized(120);
     app.refresh_trust().await.unwrap();
     assert_trusted_at_start(&app, "back at 120");
 }
 
 /// From R on the Inbox generation never decreases; below R see
-/// [`an_acquiring_recovery_session_waits_through_l1_flaps`].
+/// [`an_acquiring_recovery_generation_waits_through_l1_flaps`].
 #[tokio::test]
-async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session() {
+async fn a_smaller_generation_at_or_after_r_halts() {
     let dir = tempfile::tempdir().unwrap();
     let (fx, w, mut app) = trusted(dir.path()).await;
     checkpoint_at(&fx, app.l1(), &w, 121, C, retained(&w), 0);
@@ -160,7 +142,6 @@ async fn a_smaller_generation_at_or_after_r_halts_a_following_recovery_session()
         matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains("below this chain's")),
         "{result:?}"
     );
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
@@ -177,89 +158,44 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// Ready or catching up, also after a failed read; the process keeps running.
+/// Acquiring, ready, or catching up, also after a failed read.
 #[tokio::test(start_paused = true)]
-async fn a_larger_generation_revokes_a_following_recovery_session() {
-    for pending in [false, true] {
+async fn a_larger_generation_halts_and_refuses_a_restart() {
+    for phase in [TrustPhase::Acquiring, TrustPhase::Ready, TrustPhase::CatchingUp] {
         let dir = tempfile::tempdir().unwrap();
-        let (fx, w, mut app) = trusted(dir.path()).await;
+        let (fx, w, mut app) = recovered(dir.path()).await;
+        let (height, hashes) =
+            if phase == TrustPhase::CatchingUp { AHEAD } else { (C, retained(&w)) };
+        if phase != TrustPhase::Acquiring {
+            checkpoint_at(&fx, app.l1(), &w, 121, height, hashes, 1);
+            app.refresh_trust().await.unwrap();
+        }
+        assert_eq!(app.trust.phase(), phase);
         app.l1().state().fail = Some(L1Error::Rpc("connection refused".into()));
         app.refresh_trust().await.unwrap();
         app.l1().state().fail = None;
-        tokio::time::advance(FOLLOW_RETRY_MAX).await;
-        let (height, hashes) = if pending { AHEAD } else { (C, retained(&w)) };
-        if pending {
-            checkpoint_at(&fx, app.l1(), &w, 121, height, hashes, 1);
-            app.refresh_trust().await.unwrap();
-            assert_eq!(app.trust.snapshot().phase, TrustPhase::CatchingUp);
-        }
+        tokio::time::advance(MATCHED_RETRY).await;
         checkpoint_at(&fx, app.l1(), &w, 122, height, hashes, 2);
-        app.refresh_trust().await.expect("a revocation keeps the process running");
-        let snapshot = app.trust.snapshot();
-        assert_eq!(snapshot.phase, TrustPhase::Halted, "pending {pending}");
-        assert_eq!(snapshot.eligible_height, None);
-        assert!(snapshot.reason.unwrap().contains("recovery generation 2"));
-        assert!(app.status().unwrap().superseded);
-        assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
-        assert_restart_refused(&fx, dir.path());
-    }
-}
-
-/// A larger generation found at a session check halts and refuses restart.
-#[tokio::test]
-async fn a_larger_generation_at_a_recovery_session_check_halts() {
-    for reconnect in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let (fx, w, mut app) =
-            if reconnect { trusted(dir.path()).await } else { recovered(dir.path()).await };
-        if reconnect {
-            app.trust.begin_session();
-        }
-        checkpoint_at(&fx, app.l1(), &w, 121, C, retained(&w), 2);
         let result = app.refresh_trust().await;
         assert!(
             matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains("superseded")),
-            "reconnect {reconnect}: {result:?}"
+            "{phase:?}: {result:?}"
         );
-        assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
         assert_restart_refused(&fx, dir.path());
     }
 }
 
-/// A revocation and a halt through the app worker; the halt hook exits the process in
-/// production.
 #[tokio::test(start_paused = true)]
-async fn the_worker_keeps_running_after_a_revocation_and_stops_on_a_session_check_halt() {
-    for following in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let (fx, w, app) =
-            if following { trusted(dir.path()).await } else { recovered(dir.path()).await };
-        checkpoint_at(&fx, app.l1(), &w, 121, C, retained(&w), 2);
-        let trust = app.trust_handle();
-        let halts = Arc::new(Mutex::new(Vec::<String>::new()));
-        let hook = {
-            let halts = halts.clone();
-            move |reason: &str| halts.lock().unwrap().push(reason.to_owned())
-        };
-        let (_service, worker) = crate::server::AppService::spawn(app, hook);
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while trust.snapshot().phase != TrustPhase::Halted {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        if following {
-            assert!(!worker.is_finished(), "a revocation keeps the worker running");
-            assert!(halts.lock().unwrap().is_empty());
-            worker.abort();
-            let _ = worker.await;
-        } else {
-            let stopped = worker.await.unwrap();
-            assert!(stopped.starts_with("checkpoint trust failed"), "{stopped}");
-            assert_eq!(halts.lock().unwrap().len(), 1);
-        }
-        assert_restart_refused(&fx, dir.path());
-    }
+async fn the_worker_stops_through_its_halt_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fx, w, app) = trusted(dir.path()).await;
+    checkpoint_at(&fx, app.l1(), &w, 121, C, retained(&w), 2);
+    let (halted, halts) = std::sync::mpsc::channel();
+    let (_service, worker) = crate::server::AppService::spawn(app, move |reason: &str| {
+        halted.send(reason.to_owned()).unwrap();
+    });
+    let stopped = worker.await.unwrap();
+    assert!(stopped.starts_with("checkpoint trust failed"), "{stopped}");
+    assert_eq!(halts.try_iter().collect::<Vec<_>>(), [stopped]);
+    assert_restart_refused(&fx, dir.path());
 }

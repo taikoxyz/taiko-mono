@@ -61,7 +61,7 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     let before = t.staking.bond(bond.id, BlockId::latest()).await?.effStake;
     assert_eq!(before, t.stake, "the offline member's stake before it stops");
 
-    t.devnet.node_stop(offline).await?;
+    t.devnet.node_stop(offline).await;
     let stopped = t.devnet.cmt(0).latest_height().await?;
     eprintln!("validator {offline} (seat {}) stopped at height {stopped}", bond.seat);
     let staking = &t.staking;

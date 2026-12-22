@@ -13,7 +13,6 @@ use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
-use std::process::Command;
 use test_harness::{StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mine_l1_blocks};
 
 sol!(EtnaInbox, "../../crates/lander/tests/fixtures/contracts/EtnaInbox.json");
@@ -51,11 +50,11 @@ pub struct ContractFixture {
     pub params: ChainParams,
     pub genesis: GenesisRecord,
     pub parent_header: Header,
-    /// The signer-generated keys; they sign every block while `minTotalStake` stays at its
+    /// Keys from `etna-comet keygen`; they sign every block while `minTotalStake` stays at its
     /// maximum.
     pub fallback_keys: FallbackKeys,
     pub keys: Vec<ValidatorKey>,
-    pub signer_storage: tempfile::TempDir,
+    pub key_storage: tempfile::TempDir,
     /// The mock live Unzen Inbox of a switching deployment; `None` on a new network.
     pub unzen: Option<Address>,
 }
@@ -75,7 +74,7 @@ impl ContractFixture {
         Self::deploy_validators(1).await
     }
 
-    /// Creates the fallback keys with the shipped signer CLI.
+    /// `count` fallback keys, made with `etna-comet keygen`.
     pub async fn deploy_validators(count: usize) -> Result<Self> {
         Self::deploy_config(count, 120).await
     }
@@ -109,23 +108,10 @@ impl ContractFixture {
         let owner = dev_signer().address();
         let admin = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".parse()?;
         let l1_chain_id: U256 = p.raw_request("eth_chainId".into(), ()).await?;
-        let signer_storage = tempfile::Builder::new().prefix("etna-signer-").tempdir_in("/tmp")?;
-        let binary = test_harness::signer_binary()?;
+        let key_storage = tempfile::Builder::new().prefix("etna-keys-").tempdir_in("/tmp")?;
         let mut keys = Vec::new();
         for i in 0..count {
-            // Consensus start runs `init-state` once the genesis chain ID is known.
-            let dir = signer_storage.path().join(i.to_string());
-            std::fs::create_dir(&dir)?;
-            let key_file = dir.join("key.json");
-            let generated =
-                Command::new(&binary).arg("keygen").arg("--priv-key").arg(&key_file).output()?;
-            ensure!(
-                generated.status.success(),
-                "explicit keygen failed: {}",
-                String::from_utf8_lossy(&generated.stderr)
-            );
-            test_harness::init_signer_domains_log(&dir)?;
-            keys.push(ValidatorKey::from_file(&key_file)?);
+            keys.push(test_harness::create_validator_key(&key_storage.path().join(i.to_string()))?);
         }
         let unzen = match switching {
             Some(_) => Some(
@@ -262,7 +248,7 @@ impl ContractFixture {
             parent_header,
             fallback_keys,
             keys,
-            signer_storage,
+            key_storage,
             unzen,
         })
     }

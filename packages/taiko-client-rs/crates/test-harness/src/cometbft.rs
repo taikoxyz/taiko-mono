@@ -1,6 +1,6 @@
 //! CometBFT node homes and a minimal CometBFT RPC client.
 
-use std::{fs, os::unix::fs::DirBuilderExt, path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use abci::{EtnaEnvelope, Signers, Status, key::ConsensusKey, single_envelope};
 use alloy_primitives::{B256, Bytes};
@@ -9,61 +9,44 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use url::Url;
 
-use crate::keys::full_node_key;
-
-/// What differs between the devnet's CometBFT homes.
+/// What differs between the harness's CometBFT homes.
 #[derive(Clone, Debug)]
 pub(crate) struct HomeConfig<'a> {
-    /// The node's moniker.
-    pub moniker: &'a str,
-    /// `proxy_app`: where the node reaches its ABCI app.
-    pub proxy_app: &'a str,
+    /// The ABCI app's port.
+    pub app_port: u16,
+    /// The RPC port.
+    pub rpc_port: u16,
+    /// The P2P port.
+    pub p2p_port: u16,
     /// `[consensus] timeout_commit`, in milliseconds.
     pub timeout_commit_ms: u64,
     /// `[p2p] persistent_peers` (`<node id>@<host>:<port>`, comma separated); these and the
     /// harness full node are the only inbound peers.
     pub persistent_peers: &'a str,
-    /// The genesis document.
-    pub genesis_json: &'a str,
-    /// Mandatory remote signer listener (`unix://` or `noise://`); the key is outside the home.
-    pub signer_addr: &'a str,
     /// The node key (`node_key.json`).
     pub node: &'a crate::keys::NodeKey,
 }
 
-/// Writes a CometBFT home into `dir` with the P2P settings the supervisor requires, so a test
-/// full node syncs only with [`full_node_key`]. JSON logs let the supervisor follow replay and
-/// resume an undecided height.
+/// Writes a CometBFT home into `dir`, all of its addresses on 127.0.0.1. Like the file `cometbft
+/// init` writes, `config.toml` has every setting that `etna-comet start` fixes.
 pub(crate) fn write_home(dir: &Path, c: &HomeConfig<'_>) -> Result<()> {
-    ensure!(!c.signer_addr.is_empty(), "validator harness requires priv_validator_laddr");
-    let full_node = full_node_key().node_id();
-    let inbound = c
-        .persistent_peers
-        .split(',')
-        .filter(|peer| !peer.trim().is_empty())
-        .map(|peer| peer.split_once('@').map(|(id, _)| id.trim()).context("peer without node ID"))
-        .chain(std::iter::once(Ok(full_node.as_str())))
-        .collect::<Result<Vec<_>>>()?
-        .join(",");
     let config = dir.join("config");
-    let data = dir.join("data");
     fs::create_dir_all(&config)?;
-    fs::create_dir_all(&data)?;
-    fs::DirBuilder::new().mode(0o700).create(dir.join("run"))?;
+    fs::create_dir_all(dir.join("data"))?;
     let toml = format!(
-        r#"proxy_app = "{proxy_app}"
-moniker = "{moniker}"
-priv_validator_laddr = "{signer_addr}"
-log_format = "json"
+        r#"proxy_app = "tcp://127.0.0.1:{app_port}"
+priv_validator_key_file = "config/priv_validator_key.json"
+priv_validator_state_file = "data/priv_validator_state.json"
+priv_validator_laddr = ""
 
 [rpc]
-laddr = "tcp://0.0.0.0:26657"
+laddr = "tcp://127.0.0.1:{rpc_port}"
 unsafe = false
 
 [p2p]
-laddr = "tcp://0.0.0.0:26656"
+laddr = "tcp://127.0.0.1:{p2p_port}"
 persistent_peers = "{peers}"
-unconditional_peer_ids = "{inbound}"
+unconditional_peer_ids = ""
 max_num_inbound_peers = 0
 pex = false
 seeds = ""
@@ -77,30 +60,26 @@ enabled = false
 [mempool]
 type = "nop"
 
+[blocksync]
+adaptive_sync = false
+
 [consensus]
 timeout_commit = "{timeout_commit}ms"
+double_sign_check_height = 0
+block_time_tolerance = "1m0s"
 "#,
-        proxy_app = c.proxy_app,
-        moniker = c.moniker,
-        signer_addr = c.signer_addr,
+        app_port = c.app_port,
+        rpc_port = c.rpc_port,
+        p2p_port = c.p2p_port,
         peers = c.persistent_peers,
-        inbound = inbound,
         timeout_commit = c.timeout_commit_ms,
     );
     fs::write(config.join("config.toml"), toml)?;
-    fs::write(config.join("genesis.json"), c.genesis_json)?;
     fs::write(
         config.join("node_key.json"),
         serde_json::to_string_pretty(&c.node.node_key_json())?,
     )?;
     Ok(())
-}
-
-/// The `[p2p] unconditional_peer_ids` of `home`, which `ETNA_P2P_INBOUND_PEER_IDS` must equal.
-pub(crate) fn inbound_peer_ids(home: &Path) -> Option<String> {
-    let config: toml::Table =
-        toml::from_str(&fs::read_to_string(home.join("config/config.toml")).ok()?).ok()?;
-    Some(config.get("p2p")?.get("unconditional_peer_ids")?.as_str()?.to_owned())
 }
 
 /// One validator of a CometBFT validator set.

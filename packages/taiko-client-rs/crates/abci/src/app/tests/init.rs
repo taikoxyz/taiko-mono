@@ -90,7 +90,8 @@ async fn init_chain_refuses_a_request_that_names_another_genesis() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    let edits: [(&str, fn(&mut crate::wire::request::InitChain)); 7] = [
+    type Edit = fn(&mut crate::wire::request::InitChain);
+    let edits: [(&str, Edit); 7] = [
         ("chain ID", |r| r.chain_id.push('0')),
         ("initial height", |r| r.initial_height = 2u32.into()),
         ("time", |r| r.time = Time::from_unix_timestamp(1, 0).unwrap()),

@@ -5,7 +5,7 @@ mod contracts_support;
 mod support {
     pub mod recovery;
 }
-use abci::fallback::FallbackKeys;
+use abci::{app::trust::TrustPhase, fallback::FallbackKeys};
 use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_primitives::U256;
@@ -28,11 +28,11 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(1, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
-    let mut c = ContractConsensus::start_native(
+    let mut c = ContractConsensus::start(
         f.anvil.http.clone(),
         &f.l2,
         f.params.clone(),
-        vec![f.signer_storage.path().join("0")],
+        vec![f.key_storage.path().join("0")],
     )
     .await?;
     let commands = Commands::new(&f, &c)?;
@@ -49,7 +49,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             for height in 1..=6 {
                 old_blocks.push(c.cmt.envelope(height).await?.block);
             }
-            c.stop_node(0).await?;
+            c.stop_node(0).await;
             let old_head =
                 f.l2.provider
                     .get_block_by_number(BlockNumberOrTag::Latest)
@@ -65,32 +65,24 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
                     .header
                     .hash;
             let old_chain = c.chain_id()?;
-            let old_hrs_path = c.signing_state_path(0);
-            let old_key_path = f.signer_storage.path().join("0/key.json");
+            let old_signing_path = c.signing_state_path(0);
+            let old_key_path = f.key_storage.path().join("0/key.json");
             let old_wal_path = c.comet_home(0).join("data/cs.wal/wal");
-            let old_hrs = fs::read(&old_hrs_path)?;
+            let old_signing_state = fs::read(&old_signing_path)?;
             let old_key = fs::read(&old_key_path)?;
             let old_wal = fs::read(&old_wal_path)?;
             recover_and_finalize(&f, 6).await?;
             let installed = commands.fresh_stores("first")?;
             // The EL keeps the old canonical suffix above c: the start decision takes it as c.
             let mut node = commands.start_recovered(&installed, "first").await?;
-            // A new HRS domain; the old chain's HRS keeps its bytes.
+            // A new signing state; the old chain's keeps its bytes.
             let new_chain = installed.chain_id()?;
             assert_ne!(new_chain, old_chain);
-            assert_eq!(
-                fs::read_to_string(test_harness::signer_domains_log(
-                    &f.signer_storage.path().join("0")
-                ))?,
-                format!("etna-signer-domains-v1\n{old_chain}\n{new_chain}\n")
-            );
-            assert_eq!(fs::read(&old_hrs_path)?, old_hrs);
+            assert_eq!(fs::read(&old_signing_path)?, old_signing_state);
             wait_committed(&c.cmt, 7, &mut node).await?;
             node.running()?;
-            let private_trust = commands.private_trust(&installed).await?;
-            assert_eq!(private_trust["schema_version"], 2);
-            assert_eq!(private_trust["generation"], 1);
-            assert_eq!(private_trust["phase"], "ready");
+            let status = c.cmt.abci_status().await?;
+            assert_eq!((status.generation, status.trust_phase), (1, TrustPhase::Ready));
             let first = c.cmt.call("block", &[("height", "7".into())]).await?;
             let first_comet: tendermint::Block = serde_json::from_value(first["block"].clone())?;
             assert_eq!(first_comet.header.height.value(), 7);
@@ -149,13 +141,9 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             }
             support::recovery::full_node::join_after_landing(&f, &c, &old_blocks).await?;
             node.stop().await?;
-            assert_eq!(fs::read(old_hrs_path)?, old_hrs);
+            assert_eq!(fs::read(old_signing_path)?, old_signing_state);
             assert_eq!(fs::read(old_key_path)?, old_key);
             assert_eq!(fs::read(old_wal_path)?, old_wal);
-            let dummy: serde_json::Value = serde_json::from_slice(&fs::read(
-                installed.home.join("data/priv_validator_state.json"),
-            )?)?;
-            assert_eq!(dummy["height"], "0", "stock local dummy never signs");
             f.l2.restart().await?;
             let mut restarted = commands.start_recovered(&installed, "restart").await?;
             wait_committed(&c.cmt, 14, &mut restarted).await?;
@@ -184,9 +172,9 @@ async fn full_node_joins_at_a_landed_checkpoint() -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(4, 600).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
-    let signers = (0..4).map(|i| f.signer_storage.path().join(i.to_string())).collect();
-    let c = ContractConsensus::start_native(f.anvil.http.clone(), &f.l2, f.params.clone(), signers)
-        .await?;
+    let signers = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
+    let c =
+        ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), signers).await?;
     let commands = Commands::new(&f, &c)?;
     let result: Result<()> = async {
         let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
@@ -215,11 +203,11 @@ async fn recovery_generation_starts_on_generation_keys() -> Result<()> {
     // Before consensus starts, so every anchor proves the minimum.
     f.set_min_total_stake(stake).await?;
     mine_l1_blocks(&f.anvil.provider, 3).await?;
-    let mut c = ContractConsensus::start_native(
+    let mut c = ContractConsensus::start(
         f.anvil.http.clone(),
         &f.l2,
         f.params.clone(),
-        vec![f.signer_storage.path().join("0")],
+        vec![f.key_storage.path().join("0")],
     )
     .await?;
     let mut commands = Commands::new(&f, &c)?;
@@ -243,7 +231,7 @@ async fn recovery_generation_starts_on_generation_keys() -> Result<()> {
         let (start, _) = f.checkpoint().await?;
         assert!(start < test_harness::next_full_store(x));
         assert_eq!(staking.snapshot(BlockId::number(start)).await?.1, U256::ZERO);
-        c.stop_node(0).await?;
+        c.stop_node(0).await;
         recover_and_finalize(&f, start).await?;
         commands.start_height = start;
         commands.lander = false;
@@ -288,11 +276,11 @@ async fn recovery_with_maximum_min_total_stake_stays_on_generation_keys() -> Res
     // Before consensus starts, so every anchor proves the minimum.
     f.set_min_total_stake(stake).await?;
     mine_l1_blocks(p, 3).await?;
-    let mut c = ContractConsensus::start_native(
+    let mut c = ContractConsensus::start(
         f.anvil.http.clone(),
         &f.l2,
         f.params.clone(),
-        vec![f.signer_storage.path().join("0")],
+        vec![f.key_storage.path().join("0")],
     )
     .await?;
     let mut commands = Commands::new(&f, &c)?;
@@ -314,7 +302,7 @@ async fn recovery_with_maximum_min_total_stake_stays_on_generation_keys() -> Res
         let start = joined;
         commands.land_to(&c.cmt, start).await?;
         mine_l1_blocks(p, 3).await?;
-        c.stop_node(0).await?;
+        c.stop_node(0).await;
         let (owner, recover) = recover_call(&f, start).await?;
         let maximum = EtnaInbox::setMinTotalStakeCall { _value: U256::MAX }.abi_encode();
         transact_in_one_block(p, &[(owner, f.inbox, maximum), (owner, f.inbox, recover)]).await?;
@@ -358,10 +346,9 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
     let f = ContractFixture::deploy_config(2, 120).await?;
     let p = &f.anvil.provider;
     set_interval_mining(p, 1).await?;
-    let dirs = (0..2).map(|i| f.signer_storage.path().join(i.to_string())).collect();
+    let dirs = (0..2).map(|i| f.key_storage.path().join(i.to_string())).collect();
     let mut c =
-        ContractConsensus::start_native(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs)
-            .await?;
+        ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
     let mut commands = Commands::for_node(&f, &c, 1)?;
     let result: Result<()> = async {
         c.wait_for_height(6).await?;
@@ -373,8 +360,8 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         // A landing broadcast before the stop is mined before c is read.
         mine_l1_blocks(p, 3).await?;
         let (start, _) = f.checkpoint().await?;
-        c.stop_node(0).await?;
-        c.stop_node(1).await?;
+        c.stop_node(0).await;
+        c.stop_node(1).await;
         let replacement = FallbackKeys::new(vec![f.keys[1].pubkey()])?;
         f.set_fallback_keys(&replacement).await?;
         recover_and_finalize(&f, start).await?;
@@ -412,19 +399,18 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(1, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
-    let mut c = ContractConsensus::start_native(
+    let mut c = ContractConsensus::start(
         f.anvil.http.clone(),
         &f.l2,
         f.params.clone(),
-        vec![f.signer_storage.path().join("0")],
+        vec![f.key_storage.path().join("0")],
     )
     .await?;
     let mut commands = Commands::new(&f, &c)?;
     commands.start_height = 0;
-    c.stop_node(0).await?;
-    let old_chain = c.chain_id()?;
+    c.stop_node(0).await;
     let old_state = c.signing_state_path(0);
-    let old_hrs = fs::read(&old_state)?;
+    let old_signing_state = fs::read(&old_state)?;
     let old_wal = fs::read(c.comet_home(0).join("data/cs.wal/wal"))?;
     let result: Result<()> = async {
         recover_and_finalize(&f, 0).await?;
@@ -434,8 +420,8 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         wait_committed(&c.cmt, 1, &mut first).await?;
         first.stop().await?;
         assert_eq!(f.checkpoint().await?.0, 0, "no landing before second recovery");
-        let first_domain = archived_domain_states(&f)?;
-        assert!(!first_domain.is_empty());
+        let first_states = snapshot(&[&f.key_storage.path().join("0/states")])?;
+        assert!(!first_states.is_empty());
         let first_stores = snapshot(&[&first_installed.home, &first_installed.app])?;
         assert!(first_stores.iter().any(|(path, _)| path.ends_with("data/cs.wal/wal")));
         recover_and_finalize(&f, 0).await?;
@@ -465,21 +451,11 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         assert!(snapshot.checkpoint_height > 0);
         assert_eq!(snapshot.recovery.as_ref().unwrap().height, 0);
         second.stop().await?;
-        assert_eq!(fs::read(&old_state)?, old_hrs);
+        assert_eq!(fs::read(&old_state)?, old_signing_state);
         assert_eq!(fs::read(c.comet_home(0).join("data/cs.wal/wal"))?, old_wal);
-        for (path, bytes) in first_domain {
+        for (path, bytes) in first_states {
             assert_eq!(fs::read(path)?, bytes);
         }
-        assert_eq!(
-            fs::read_to_string(test_harness::signer_domains_log(
-                &f.signer_storage.path().join("0")
-            ))?,
-            format!(
-                "etna-signer-domains-v1\n{old_chain}\n{}\n{}\n",
-                first_installed.chain_id()?,
-                second_installed.chain_id()?
-            )
-        );
         assert_eq!(
             support::recovery::snapshot(&[&first_installed.home, &first_installed.app])?,
             first_stores,
@@ -491,84 +467,6 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     if result.is_err() {
         commands.diagnostics();
     }
-    c.stop().await?;
-    result
-}
-
-/// Validator 0's `<chain_id>.json` HRS files.
-fn archived_domain_states(f: &ContractFixture) -> Result<Vec<(std::path::PathBuf, Vec<u8>)>> {
-    let mut states = snapshot(&[&f.signer_storage.path().join("0/hrs")])?;
-    states.retain(|(path, _)| path.extension().is_some_and(|ext| ext == "json"));
-    Ok(states)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn governance_recovery_linux_comet_uid_reads_p2p_and_cannot_read_registered_key() -> Result<()>
-{
-    test_harness::init_tracing();
-    let f = ContractFixture::deploy_config(1, 120).await?;
-    set_interval_mining(&f.anvil.provider, 1).await?;
-    let mut c = ContractConsensus::start_native(
-        f.anvil.http.clone(),
-        &f.l2,
-        f.params.clone(),
-        vec![f.signer_storage.path().join("0")],
-    )
-    .await?;
-    let mut commands = Commands::new(&f, &c)?;
-    commands.start_height = 0;
-    c.stop_node(0).await?;
-    let fixture_hrs = format!("/fixture/signer/hrs/{}.json", c.chain_id()?);
-    let archives = [
-        f.signer_storage.path().join("0/key.json"),
-        c.signing_state_path(0),
-        c.comet_home(0).join("data/cs.wal/wal"),
-        c.app_dir(0).join("abci-state.json"),
-    ]
-    .into_iter()
-    .map(|path| Ok((path.clone(), fs::read(path)?)))
-    .collect::<Result<Vec<_>>>()?;
-    let runtime = support::recovery::linux::LinuxRuntime::start(&f, &c, &commands)?;
-    for ((_, bytes), remote) in archives.iter().zip([
-        "/fixture/signer/key.json",
-        &fixture_hrs,
-        "/fixture/original-comet/data/cs.wal/wal",
-        "/fixture/original-app/abci-state.json",
-    ]) {
-        assert_eq!(runtime.read(remote)?, *bytes, "retained legacy input copied without rewriting");
-    }
-    let result: Result<()> = async {
-        recover_and_finalize(&f, 0).await?;
-        runtime.fresh_stores()?;
-        let mut node = runtime.start_recovered(&f, &commands).await?;
-        wait_committed(&c.cmt, 1, &mut node).await?;
-        runtime.assert_uid_boundary()?;
-        wait_checkpoint(&f, &mut node, 6).await?;
-        mine_l1_blocks(&f.anvil.provider, 3).await?;
-        use lander::l1::LandingSource;
-        let snapshot = lander::l1::RpcLandingSource::new(
-            f.anvil.provider.clone(),
-            f.l2.provider.clone(),
-            f.params.clone(),
-        )
-        .snapshot()
-        .await?;
-        assert_eq!(snapshot.generation, 1);
-        assert!(snapshot.checkpoint_height > 0);
-        node.stop().await?;
-        assert_eq!(runtime.read(&fixture_hrs)?, archives[1].1);
-        assert_eq!(runtime.read("/fixture/original-comet/data/cs.wal/wal")?, archives[2].1);
-        for (path, bytes) in &archives {
-            assert_eq!(fs::read(path)?, *bytes);
-        }
-        Ok(())
-    }
-    .await;
-    if result.is_err() {
-        commands.diagnostics();
-    }
-    drop(runtime);
     c.stop().await?;
     result
 }

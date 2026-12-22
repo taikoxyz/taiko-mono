@@ -30,8 +30,7 @@ type Start struct {
 // verifies s, s + 1 and s + 2 from s's landed hash over config's statesync.rpc_servers. It reports
 // false, changing nothing, once the home holds a block. An empty block store means no block was
 // ever applied here, so whatever the state store holds is an earlier attempt that did not reach
-// block s + 1, or an unused genesis state: both stores are rebuilt, and the supervisor assigns the
-// home a fresh store instance ID.
+// block s + 1, or an unused genesis state: both stores are rebuilt.
 func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error) {
 	var start Start
 	if err := json.Unmarshal(raw, &start); err != nil {
@@ -48,7 +47,6 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 	for _, path := range []string{
 		filepath.Join(config.DBDir(), "state.db"),
 		filepath.Join(config.DBDir(), "blockstore.db"),
-		filepath.Join(config.RootDir, "data", StoreInstanceFile),
 	} {
 		if err = os.RemoveAll(path); err != nil {
 			return false, err

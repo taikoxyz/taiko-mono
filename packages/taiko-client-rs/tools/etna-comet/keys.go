@@ -61,33 +61,55 @@ func keygen(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err = createKeyFile(*keyPath, keyBytes); err != nil {
+	if err = createFile(*keyPath, keyBytes); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(publicIdentity{"0x" + hex.EncodeToString(pv.Key.PubKey.Bytes()), "0x" + hex.EncodeToString(pv.Key.Address)})
 }
 
-// createKeyFile exclusively and durably creates the key; a failure removes only this file.
-func createKeyFile(keyPath string, keyBytes []byte) (err error) {
-	file, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+// createFile exclusively and durably creates a private file; a failure removes only this file.
+func createFile(path string, content []byte) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("exclusive bootstrap output: %w", err)
+		return fmt.Errorf("create a new file: %w", err)
 	}
 	defer func() {
 		if closeErr := file.Close(); err == nil {
 			err = closeErr
 		}
 		if err != nil {
-			os.Remove(keyPath)
+			os.Remove(path)
 		}
 	}()
-	if _, err = file.Write(keyBytes); err != nil {
+	if _, err = file.Write(content); err != nil {
 		return err
 	}
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	return syncDirectory(filepath.Dir(keyPath))
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(directory.Sync(), directory.Close())
+}
+
+// initState creates the empty signing state of a chain that the key never signed.
+func initState(args []string) error {
+	flags := flag.NewFlagSet("init-state", flag.ContinueOnError)
+	states := flags.String("sign-state-dir", "", "existing directory of the key's signing states")
+	chain := flags.String("chain-id", "", "chain_id of the genesis document")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *states == "" || *chain == "" || filepath.Base(*chain) != *chain || flags.NArg() != 0 {
+		return errors.New("init-state requires --sign-state-dir and --chain-id")
+	}
+	content, err := cmtjson.MarshalIndent(privval.FilePVLastSignState{}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return createFile(statePath(*states, *chain), content)
 }
 
 // keccak returns the Ethereum legacy Keccak-256 hash, not FIPS SHA3-256.

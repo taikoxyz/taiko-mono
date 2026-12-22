@@ -1,7 +1,8 @@
-//! Real Comet v0.40.1 signing boundaries, preserved signing state and history catch-up.
+//! Real CometBFT runs: the validator key signs only once the app trusts the chain.
 
 use std::{fs, time::Duration};
 
+use abci::app::trust::TrustPhase;
 use alloy_primitives::B256;
 use anyhow::{Context, Result, ensure};
 use test_harness::{Devnet, DevnetSpec, InboxValues, wait_until};
@@ -9,88 +10,46 @@ use test_harness::{Devnet, DevnetSpec, InboxValues, wait_until};
 const WAIT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(100);
 
-async fn trust(devnet: &Devnet, node: usize) -> Result<serde_json::Value> {
-    let response = devnet.trust_control(node, "read-current-session").await?;
-    let session = response["session_id"].as_str().context("opaque trust session")?;
-    devnet.trust_control(node, session).await
+fn signed_height(devnet: &Devnet, node: usize) -> Result<u64> {
+    Ok(devnet.signing_state(node)?["height"].as_str().context("signed height")?.parse()?)
 }
 
-async fn ready(devnet: &Devnet, node: usize) -> Result<serde_json::Value> {
-    wait_until("Etna checkpoint Ready", WAIT, POLL, || async {
-        let snapshot = trust(devnet, node).await?;
-        Ok((snapshot["phase"] == "ready").then_some(snapshot))
+/// Waits until `node`'s key signs above `height`.
+async fn signs_above(devnet: &Devnet, node: usize, height: u64) -> Result<()> {
+    wait_until("validator signature", WAIT, POLL, || async {
+        Ok((signed_height(devnet, node)? > height).then_some(()))
     })
     .await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_trust_first_start_comet_reconnect_and_app_crash_fail_closed() -> Result<()> {
+async fn the_key_signs_only_while_the_app_runs() -> Result<()> {
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 4, WAIT).await?;
-    devnet.lander_pause().await;
-    let first = ready(&devnet, 0).await?;
-    let height = devnet.cmt(0).latest_height().await?;
-    let state = devnet.signer_state(0)?;
-    assert!(state["height"].as_str().unwrap().parse::<u64>()? >= height);
-    devnet.cmt_restart(0).await?;
-    let second = ready(&devnet, 0).await?;
-    assert_ne!(first["session_id"], second["session_id"], "Comet-only restart must rearm");
-    devnet.wait_for_height(0, height + 2, WAIT).await?;
 
-    // An authorization just before the crash may still finish.
+    // A signature requested just before the crash may still finish.
     devnet.app_stop(0).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let stopped = devnet.signer_state(0)?;
-    let delegated = devnet.signer_authorizations(0)?;
+    let stopped = devnet.signing_state(0)?;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(stopped, devnet.signer_state(0)?, "app loss must not allow further FilePV writes");
-    assert_eq!(delegated, devnet.signer_authorizations(0)?, "no cached Ready after app death");
+    assert_eq!(stopped, devnet.signing_state(0)?, "no signature without the app");
     devnet.app_start(0).await?;
-    let old = second["session_id"].as_str().unwrap();
-    let response = devnet.trust_control(0, old).await?;
-    assert_eq!(response["phase"], "acquiring", "a stale session answers closed");
-    assert_ne!(
-        response["session_id"], second["session_id"],
-        "app-only restart changes incarnation"
-    );
-    // The ABCI socket client may hang after app EOF.
-    devnet.node_stop(0).await?;
-    devnet.app_start(0).await?;
-    devnet.cmt_restart(0).await?;
-    ready(&devnet, 0).await?;
-    devnet.wait_for_height(0, height + 4, WAIT).await?;
-
-    // Signing stays closed while own-L1 proofs fail, even with Comet ready; idle retries recover.
-    // The app decides its start on own L1 before it listens, so L1 stops after that.
-    devnet.node_stop(0).await?;
-    let before_l1 = devnet.signer_state(0)?;
-    let calls = devnet.signer_authorizations(0)?;
-    devnet.app_start(0).await?;
-    devnet.l1_rpc_pause().await?;
-    devnet.cmt_restart(0).await?;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let unavailable = trust(&devnet, 0).await?;
-    assert_eq!(unavailable["phase"], "acquiring");
-    assert_eq!(before_l1, devnet.signer_state(0)?);
-    assert_eq!(calls, devnet.signer_authorizations(0)?);
-    devnet.l1_rpc_resume().await?;
-    ready(&devnet, 0).await?;
-    devnet.wait_for_height(0, height + 6, WAIT).await?;
+    signs_above(&devnet, 0, signed_height(&devnet, 0)?).await?;
     devnet.stop().await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_trust_ahead_keeps_short_local_tip_nonsigning() -> Result<()> {
+async fn a_node_below_the_landed_checkpoint_never_signs() -> Result<()> {
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 4, WAIT).await?;
     devnet.lander_pause().await;
-    devnet.node_stop(0).await?;
+    devnet.node_stop(0).await;
     let saved: abci::AppState =
         serde_json::from_slice(&fs::read(devnet.app_data_dir(0).join(abci::store::STATE_FILE))?)?;
     let head = saved.last_height;
-    let before = devnet.signer_state(0)?;
+    let before = devnet.signing_state(0)?;
     devnet
         .planter()
         .plant_inbox(&InboxValues {
@@ -104,18 +63,16 @@ async fn checkpoint_trust_ahead_keeps_short_local_tip_nonsigning() -> Result<()>
     devnet.app_start(0).await?;
     devnet.cmt_restart(0).await?;
     tokio::time::sleep(Duration::from_secs(4)).await;
-    let snapshot = trust(&devnet, 0).await?;
-    assert_eq!(snapshot["phase"], "catching_up");
-    assert_eq!(snapshot["trusted_consensus_head"], serde_json::Value::Null);
-    assert_eq!(snapshot["target"]["height"], head + 50);
-    assert_eq!(before, devnet.signer_state(0)?);
+    let status = devnet.abci_status(0).await?;
+    assert_eq!(status.trust_phase, TrustPhase::CatchingUp);
+    assert_eq!(status.trust_target.context("checkpoint")?.height, head + 50);
+    assert_eq!(before, devnet.signing_state(0)?);
     devnet.stop().await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_commits_target()
--> Result<()> {
+async fn a_replay_that_contradicts_the_landed_checkpoint_halts_unsigned() -> Result<()> {
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 2, WAIT).await?;
     let file = devnet.app_data_dir(0).join(abci::store::STATE_FILE);
@@ -123,9 +80,8 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     let target = serde_json::from_slice::<abci::AppState>(&saved)?.last_height + 2;
     devnet.wait_for_height(0, target + 4, WAIT).await?;
     devnet.lander_pause().await;
-    devnet.node_stop(0).await?;
-    let before = devnet.signer_state(0)?;
-    let delegated = devnet.signer_authorizations(0)?;
+    devnet.node_stop(0).await;
+    let before = devnet.signing_state(0)?;
     devnet
         .planter()
         .plant_inbox(&InboxValues {
@@ -140,82 +96,90 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     // landing at the EL's head.
     fs::write(&file, saved)?;
     devnet.app_start(0).await?;
-    devnet.cmt_restart_begin(0).await?;
-    wait_until("checkpoint mismatch halt", WAIT, POLL, || async {
-        Ok(devnet.app_halt(0).map(|reason| {
-            eprintln!("expected checkpoint mismatch: {reason}");
-            reason
-        }))
-    })
-    .await?;
-    assert_eq!(before, devnet.signer_state(0)?);
-    assert_eq!(delegated, devnet.signer_authorizations(0)?);
+    devnet.cmt_restart_begin(0)?;
+    wait_until("checkpoint mismatch halt", WAIT, POLL, || async { Ok(devnet.app_halt(0)) }).await?;
+    assert_eq!(before, devnet.signing_state(0)?);
     let state: abci::AppState = serde_json::from_slice(&fs::read(file)?)?;
     assert!(state.last_height < target, "mismatching target must never be durable");
     devnet.stop().await
 }
 
-/// The retained-history peer restarts as an unregistered observer, so no blocked signer holds its
-/// consensus mutex; the behind peer's voting power makes Comet enter consensus early.
-async fn catch_up_with_local_voting_power(validators: usize, initial: usize) -> Result<()> {
-    let mut devnet =
-        Devnet::start(DevnetSpec { validators, fallback_keys: initial, ..Default::default() })
-            .await?;
-    let observer = validators - 1;
-    devnet.wait_for_height(observer, 2, WAIT).await?;
-    devnet.node_stop(observer).await?;
-    let behind = devnet.signer_state(observer)?;
-    devnet.wait_for_height(0, 12, WAIT).await?;
-    devnet.lander_pause().await;
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    let source_head = devnet.cmt(0).latest_height().await?;
-    devnet.node_stop(0).await?;
-    let original_state = devnet.signer_state(0)?;
-    devnet.signer_swap_identity(observer, 0);
-    assert_eq!(
-        original_state,
-        devnet.signer_state(observer)?,
-        "same existing FilePV state, never reset"
-    );
-    assert_ne!(original_state, behind, "observer adopted the registered identity and existing HRS");
-    assert_eq!(
-        behind,
-        devnet.signer_state(0)?,
-        "retained peer uses the existing unregistered observer state"
-    );
-    devnet.app_start(0).await?;
-    devnet.cmt_restart(0).await?;
-    let delegated = devnet.signer_authorizations(observer)?;
-    devnet.app_start(observer).await?;
-    devnet.cmt_restart(observer).await?;
-    wait_until("real Comet high-power checkpoint catch-up", WAIT, POLL, || async {
-        let count = devnet.signer_authorizations(observer)?;
-        let snapshot = trust(&devnet, observer).await?;
-        if snapshot["phase"] != "ready" {
-            ensure!(count == delegated, "FilePV received a request before checkpoint match");
-            return Ok(None);
-        }
-        ensure!(
-            snapshot["target"]["height"].as_u64().unwrap_or(0) > 2,
-            "target must require historical catch-up"
-        );
-        Ok(Some(()))
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn a_validator_that_fell_behind_catches_up_before_it_signs() -> Result<()> {
+    let spec = DevnetSpec { validators: 4, fallback_keys: 4, ..Default::default() };
+    let mut devnet = Devnet::start(spec).await?;
+    devnet.wait_for_height(3, 2, WAIT).await?;
+    devnet.node_stop(3).await;
+    let before = devnet.signing_state(3)?;
+    let missed = devnet.wait_for_height(0, signed_height(&devnet, 3)? + 8, WAIT).await?;
+    devnet.app_start(3).await?;
+    devnet.cmt_restart_begin(3)?;
+    wait_until("the key's next signature", WAIT, POLL, || async {
+        // Read before the trust: the key may start as soon as the app trusts the chain.
+        let state = devnet.signing_state(3)?;
+        let Ok(status) = devnet.abci_status(3).await else { return Ok(None) };
+        let ready = status.trust_phase == TrustPhase::Ready;
+        ensure!(ready || state == before, "signed before the app trusted the chain");
+        Ok((signed_height(&devnet, 3)? > missed).then_some(()))
     })
     .await?;
-    devnet.wait_for_height(observer, source_head, WAIT).await?;
     devnet.stop().await
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn checkpoint_trust_sole_validator_catches_up_from_retained_peer_history_while_signer_closed()
--> Result<()> {
-    catch_up_with_local_voting_power(2, 1).await
+/// Leaves validator 0 with a signature at a height that validator 1, once stopped, keeps
+/// undecided, then kills validator 0; returns that height.
+async fn kill_at_an_undecided_height(devnet: &mut Devnet) -> Result<u64> {
+    devnet.wait_for_height(0, 3, WAIT).await?;
+    devnet.node_stop(1).await;
+    let devnet = &*devnet;
+    let signed = wait_until("a signature at an undecided height", WAIT, POLL, || async {
+        let signed = signed_height(devnet, 0)?;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let head = devnet.cmt(0).latest_height().await?;
+        Ok((signed == head + 1 && signed == signed_height(devnet, 0)?).then_some(signed))
+    })
+    .await?;
+    devnet.cmt_kill(0);
+    Ok(signed)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn checkpoint_trust_one_third_local_power_catches_up_from_retained_peer_history_while_signer_closed()
--> Result<()> {
-    catch_up_with_local_voting_power(4, 3).await
+async fn a_killed_validator_signs_again_at_its_undecided_height() -> Result<()> {
+    let spec = DevnetSpec { validators: 2, fallback_keys: 2, ..Default::default() };
+    let mut devnet = Devnet::start(spec).await?;
+    let signed = kill_at_an_undecided_height(&mut devnet).await?;
+    devnet.cmt_restart(0).await?;
+    devnet.app_start(1).await?;
+    devnet.cmt_restart(1).await?;
+    devnet.wait_for_height(0, signed + 2, WAIT).await?;
+    devnet.stop().await
+}
+
+/// A key moved, with its signing state, to a home without the WAL of the undecided height.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn a_key_without_the_wal_of_its_undecided_height_never_signs() -> Result<()> {
+    let spec = DevnetSpec { validators: 3, fallback_keys: 2, ..Default::default() };
+    let mut devnet = Devnet::start(spec).await?;
+    let signed = kill_at_an_undecided_height(&mut devnet).await?;
+    devnet.swap_keys(0, 2);
+    let before = devnet.signing_state(2)?;
+    devnet.app_start(1).await?;
+    devnet.cmt_restart(1).await?;
+    devnet.cmt_restart(2).await?;
+    wait_until("the app's trust", WAIT, POLL, || async {
+        Ok((devnet.abci_status(2).await?.trust_phase == TrustPhase::Ready).then_some(()))
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(before, devnet.signing_state(2)?);
+    assert_eq!(devnet.cmt(2).latest_height().await?, signed - 1);
+
+    // Back in the home that holds the WAL, the key signs on.
+    devnet.swap_keys(0, 2);
+    devnet.cmt_restart(0).await?;
+    devnet.wait_for_height(0, signed + 2, WAIT).await?;
+    devnet.stop().await
 }

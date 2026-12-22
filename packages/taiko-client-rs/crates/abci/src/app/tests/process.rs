@@ -183,7 +183,6 @@ async fn generation_mismatch_is_rejected() {
         Err(Rejection::Rule(RuleViolation::GenerationMismatch { chain: 0, extra: 1 }))
     );
     assert_eq!(rejected(&mut app, &bad).await, "generation_mismatch");
-    assert!(!app.superseded);
 }
 
 #[tokio::test]
@@ -543,11 +542,10 @@ async fn process_accepts_a_zero_heavy_block() {
 }
 
 #[tokio::test]
-async fn superseded_generation_rejects_every_proposal() {
+async fn an_anchor_of_a_later_generation_is_rejected() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let valid = propose(&mut app).await;
     let mut inbox = fx.inbox.clone();
     inbox.recovery_generation = 1;
     fx.advance_l1(app.l1(), 66, &inbox);
@@ -555,16 +553,7 @@ async fn superseded_generation_rejects_every_proposal() {
     let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
     assert_eq!(validate(&app, &env).map(|_| ()), Err(Rejection::Superseded { chain: 0, inbox: 1 }));
     assert_eq!(rejected(&mut app, &env).await, "superseded");
-    assert!(app.superseded);
-    let status = app.status().unwrap();
-    assert!(status.superseded);
-    assert_eq!(status.halt_reason.as_deref(), Some("superseded"));
-
-    app.l1().state().calls.clear();
-    let engine_calls = app.engine().calls().len();
-    assert_eq!(rejected(&mut app, &valid).await, "superseded");
-    assert!(app.l1().calls().is_empty());
-    assert_eq!(app.engine().calls().len(), engine_calls);
+    assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("superseded"));
 }
 
 /// A forged (non-final) L1 header claiming a later generation must not supersede the chain.
@@ -579,7 +568,6 @@ async fn superseding_anchor_must_be_final() {
 
     let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
     assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
-    assert!(!app.superseded);
 }
 
 #[tokio::test]
@@ -687,7 +675,6 @@ async fn historical_state_unavailable_halts_every_handler_and_survives_restart()
             }
         };
         assert!(matches!(app.handle(request).await, Err(AbciError::SafetyHalt(_))), "{method}");
-        assert!(!app.trust.snapshot().is_ready());
         assert!(app.store.fatal_evidence().unwrap().unwrap().contains("-38100"));
         assert!(matches!(
             App::new(
@@ -799,8 +786,6 @@ async fn review_own_el_bad_reply_halts_durably_but_peer_proof_rejects() {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
         let mut app = initialized(&fx, dir.path()).await;
-        app.refresh_trust().await.unwrap();
-        assert!(app.trust.snapshot().is_ready());
         let mut env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
         if own_el {
             app.engine()
@@ -814,7 +799,6 @@ async fn review_own_el_bad_reply_halts_durably_but_peer_proof_rejects() {
         let result = app.handle(Request::ProcessProposal(req)).await;
         if own_el {
             assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-            assert!(!app.trust.snapshot().is_ready());
             assert!(app.store.fatal_evidence().unwrap().is_some());
             assert!(matches!(
                 App::new(
@@ -832,7 +816,6 @@ async fn review_own_el_bad_reply_halts_durably_but_peer_proof_rejects() {
                 Ok(Response::ProcessProposal(response::ProcessProposal::Reject))
             ));
             assert!(app.store.fatal_evidence().unwrap().is_none());
-            assert!(app.trust.snapshot().is_ready());
         }
     }
 }

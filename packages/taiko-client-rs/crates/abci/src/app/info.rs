@@ -138,7 +138,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
                     detail: detail.into(),
                 };
                 tracing::warn!(number, missing, %hash, "{pending}");
-                self.trust.await_authentication(pending.to_string());
                 self.sync_el_to("EL sync to the committed head", number, hash).await.map_err(
                     |error| match classify(&error) {
                         ErrorClass::MissingData => AbciError::ExecutionInputMissing {
@@ -182,7 +181,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Handles `Query`: `/trust`, `/status` and `/signers` (JSON). Callers authenticate the
+    /// Handles `Query`: `/status` and `/signers` (JSON). Callers authenticate the
     /// answers themselves.
     pub(super) fn query(&self, req: crate::wire::request::Query) -> response::Query {
         let height =
@@ -200,9 +199,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// The answer to the query `path`, or the reason it has none.
     fn query_value(&self, path: &str) -> Result<Vec<u8>, String> {
-        if path == "/trust" {
-            return serde_json::to_vec(&self.trust.snapshot()).map_err(|e| e.to_string());
-        }
         let Some(state) = &self.state else {
             return Err("the app is not initialized".into());
         };

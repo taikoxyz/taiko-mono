@@ -35,9 +35,6 @@ use crate::{
     metrics::AbciMetrics,
 };
 
-/// Independent private Unix session control.
-mod trust_control;
-
 /// The process exit code after a safety halt.
 pub const SAFETY_HALT_EXIT_CODE: i32 = 2;
 
@@ -155,13 +152,8 @@ pub trait AbciHandler: Send + 'static {
         None
     }
 
-    /// Optional checkpoint control handle/path; test handlers need not expose trust.
-    fn checkpoint_control(&self) -> Option<(crate::app::trust::TrustHandle, PathBuf)> {
-        None
-    }
-
-    /// Performs one bounded local checkpoint retry between consensus requests.
-    fn retry_checkpoint(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+    /// Looks for the latest landed checkpoint between requests, about once a second.
+    fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         async { Ok(()) }
     }
 
@@ -183,14 +175,9 @@ impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
         Some(self.connections().clone())
     }
 
-    /// Shares the private control capability without sharing mutable consensus state.
-    fn checkpoint_control(&self) -> Option<(crate::app::trust::TrustHandle, PathBuf)> {
-        Some((self.trust_handle(), self.trust_control_path()))
-    }
-
-    /// Retries authentication even when a closed signer cannot produce any new blocks.
-    fn retry_checkpoint(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
-        self.refresh_trust()
+    /// Forwards to the app's method of the same name.
+    fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+        App::refresh_trust(self)
     }
 
     /// Forwards to [`App::align_startup`].
@@ -263,7 +250,7 @@ pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result
 
 /// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt.
 ///
-/// Order: clear a stale unix socket, bind the trust socket, align, then bind ABCI.
+/// Order: clear a stale unix socket, align, then bind ABCI.
 pub async fn serve_with<H: AbciHandler, K: HaltHook>(
     mut handler: H,
     addr: &str,
@@ -273,24 +260,7 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
     if let ListenAddr::Unix(path) = &listen_addr {
         remove_stale_socket(addr, path).await?;
     }
-    let control = handler.checkpoint_control();
     let epoch = handler.connection_epoch().unwrap_or_default();
-    let control_task = if let Some((trust, path)) = &control {
-        let listener = trust_control::bind(path).await?;
-        let trust = trust.clone();
-        Some(tokio::spawn(async move {
-            let result = trust_control::run(listener, trust.clone()).await;
-            trust.revoke("checkpoint control listener stopped");
-            result
-        }))
-    } else {
-        None
-    };
-    let mut lifecycle =
-        ServerTasks { tasks: vec![], trust: control.as_ref().map(|(trust, _)| trust.clone()) };
-    if let Some(task) = &control_task {
-        lifecycle.tasks.push(task.abort_handle());
-    }
     if let Err(error) = handler.align_before_serving().await {
         let message = format!("before opening the ABCI socket: {error}");
         if matches!(error, AbciError::SafetyHalt(_)) {
@@ -304,18 +274,8 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
         return Err(ServerError::Alignment(message));
     }
     let (service, worker) = AppService::spawn(handler, halt);
-    lifecycle.tasks.push(worker.abort_handle());
     let listen = listen_native(listen_addr, service, epoch);
-    let control_watch = async move {
-        match control_task {
-            Some(task) => {
-                let _ = task.await;
-            }
-            None => std::future::pending::<()>().await,
-        }
-    };
     tokio::select! {
-        _ = control_watch => Err(ServerError::WorkerStopped("checkpoint control listener stopped".into())),
         result = listen => Err(ServerError::Listen {
             addr: addr.to_string(),
             source: result.err().unwrap_or_else(|| "the listener returned".into()),
@@ -323,26 +283,6 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
         stopped = worker => Err(ServerError::WorkerStopped(
             stopped.unwrap_or_else(|e| format!("the worker task failed: {e}")),
         )),
-    }
-}
-
-/// Cancels child tasks and revokes authorization when the server future is dropped.
-struct ServerTasks {
-    /// Children owned exclusively by this server invocation.
-    tasks: Vec<tokio::task::AbortHandle>,
-    /// Local readiness shared with outstanding signer connections.
-    trust: Option<crate::app::trust::TrustHandle>,
-}
-
-impl Drop for ServerTasks {
-    /// Revoke synchronously before cancellation can leave any detached worker running.
-    fn drop(&mut self) {
-        if let Some(trust) = &self.trust {
-            trust.revoke("ABCI server stopped");
-        }
-        for task in &self.tasks {
-            task.abort();
-        }
     }
 }
 
@@ -393,32 +333,25 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
     mut queue: mpsc::UnboundedReceiver<Job>,
     halt: K,
 ) -> String {
-    let control = handler.checkpoint_control().map(|(trust, _)| trust);
-    let mut retry = tokio::time::interval(std::time::Duration::from_secs(1));
-    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        // Trust wake-ups run before the next queued request.
         let job = tokio::select! {
             biased;
-            _ = async { if let Some(trust) = &control { trust.notified().await; } }, if control.is_some() => None,
-            job = queue.recv() => Some(job),
-            _ = retry.tick(), if control.is_some() => None,
-        };
-        let Some(job) = job else {
-            if let Err(error) = handler.retry_checkpoint().await {
-                if let Some(trust) = &control {
-                    trust.revoke(error.to_string());
+            job = queue.recv() => job,
+            _ = refresh.tick() => {
+                if let Err(error) = handler.refresh_trust().await {
+                    let message = format!("checkpoint trust failed: {error}");
+                    tracing::error!(
+                        %message,
+                        "safety halt: stopping the node; an operator must investigate"
+                    );
+                    AbciMetrics::halted().set(1);
+                    halt.halt(&message);
+                    return message;
                 }
-                let message = format!("checkpoint trust failed: {error}");
-                tracing::error!(
-                    %message,
-                    "safety halt: stopping the node; an operator must investigate"
-                );
-                AbciMetrics::halted().set(1);
-                halt.halt(&message);
-                return message;
+                continue;
             }
-            continue;
         };
         let Some((req, reply)) = job else { break };
         let method = method_name(&req);

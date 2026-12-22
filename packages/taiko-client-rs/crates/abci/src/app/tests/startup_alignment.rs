@@ -11,7 +11,6 @@ use tokio::{
 
 use super::{proposal::step, *};
 use crate::{
-    app::trust::TrustPhase,
     server::{ServerError, serve_with},
     store::AppState,
 };
@@ -93,7 +92,6 @@ async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
     // Slow EL calls, so a socket bound too early would accept a connection.
     app.engine().state().delay = Some(Duration::from_millis(200));
     let engine = Arc::clone(&app.engine);
-    let trust = app.trust_handle();
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(app, &addr, |_: &str| {}).await });
@@ -106,7 +104,6 @@ async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
                 break (stream, refused);
             }
             assert!(!server.is_finished(), "server stopped early: {:?}", server.await);
-            assert_ne!(trust.snapshot().phase, TrustPhase::Ready, "signing stays closed");
             assert!(tokio::time::Instant::now() < deadline, "the ABCI socket never opened");
             refused += 1;
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -144,24 +141,21 @@ async fn startup_reports_the_missing_height_and_retries_without_serving() {
     let missing = committed.last_height - 1;
     let saved = app.store.execution_blocks().remove(missing).expect("the body is retained");
     let store = app.store.clone();
-    let trust = app.trust_handle();
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(app, &addr, |_: &str| {}).await });
 
+    let logs = crate::test_utils::LogCapture::start();
     let reported = format!("re-execute height {missing} is unavailable");
     let deadline = tokio::time::Instant::now() + WAIT;
-    while !trust.snapshot().reason.is_some_and(|reason| reason.contains(&reported)) {
-        assert!(tokio::time::Instant::now() < deadline, "{:?}", trust.snapshot());
+    while !logs.text().contains(&reported) {
+        assert!(tokio::time::Instant::now() < deadline, "{}", logs.text());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     // Several retries later.
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(try_connect(port).await.is_none(), "an unaligned app must not serve the handshake");
     assert!(!server.is_finished());
-    let snapshot = trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::Acquiring);
-    assert!(snapshot.reason.unwrap().contains(&reported));
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 
     store.execution_blocks().append(missing, &saved).unwrap();
@@ -193,7 +187,6 @@ async fn startup_stops_on_a_contradicting_el() {
         engine.known.insert(other.hash_slow(), other.clone());
         engine.chain.insert(committed.last_height, other);
     }
-    let trust = app.trust_handle();
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let (tx, mut halts) = tokio::sync::mpsc::unbounded_channel();
@@ -206,7 +199,6 @@ async fn startup_stops_on_a_contradicting_el() {
     assert_eq!(halts.try_recv().unwrap(), message, "the halt hook runs once");
     assert!(halts.try_recv().is_err());
     assert!(try_connect(port).await.is_none(), "the ABCI socket never opened");
-    assert_eq!(trust.snapshot().phase, TrustPhase::Halted);
     let evidence = std::fs::read_to_string(dir.path().join("fatal-evidence.txt")).unwrap();
     assert!(evidence.contains(&committed.last_height.to_string()), "{evidence}");
 }

@@ -1,6 +1,5 @@
 //! Actual recoveries against real contracts, then the operator's start on fresh stores.
 pub mod full_node;
-pub mod linux;
 pub mod process;
 use self::process::Process;
 use crate::contracts_support::{
@@ -13,7 +12,6 @@ use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::U256;
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -32,13 +30,6 @@ pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     Ok(())
 }
-/// A native helper from `ETNA_<NAME>_BIN` or the default `just signer` output.
-fn helper(variable: &str, name: &str) -> PathBuf {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| package().join("target/etna-signer").join(name))
-}
-
 /// A started node whose liveness and logs the waits check.
 pub trait Liveness {
     fn running(&mut self) -> Result<()>;
@@ -73,13 +64,13 @@ impl Installed {
     pub fn genesis(&self) -> Result<abci::GenesisDoc> {
         Ok(serde_json::from_slice(&fs::read(self.app.join(published_genesis()))?)?)
     }
-    /// The published genesis chain ID, the supervisor's `ETNA_CHAIN_ID`.
+    /// The published genesis chain ID.
     pub fn chain_id(&self) -> Result<String> {
         Ok(self.genesis()?.chain_id)
     }
 }
 
-/// A recovered node: the app, the supervisor or stock Comet, and the optional lander.
+/// A recovered node: the app, CometBFT and the optional lander.
 pub struct RecoveredNode {
     app: Process,
     consensus: Process,
@@ -129,8 +120,8 @@ pub struct Commands {
     pub jwt: PathBuf,
     /// The stopped node's Comet home, source of its config and node key.
     pub old_home: PathBuf,
-    /// The registered key/HRS directory; `None` for a full node.
-    pub signer: Option<PathBuf>,
+    /// The validator's key directory; `None` for a full node.
+    pub key_dir: Option<PathBuf>,
     pub lander: bool,
 }
 impl Drop for Commands {
@@ -173,7 +164,7 @@ impl Commands {
                 .with_file_name(format!("engine-control-{index}")),
             jwt: package().join("tests/docker/jwt.hex"),
             old_home: c.comet_home(index).canonicalize()?,
-            signer: Some(f.signer_storage.path().join(index.to_string()).canonicalize()?),
+            key_dir: Some(f.key_storage.path().join(index.to_string()).canonicalize()?),
             lander: true,
         })
     }
@@ -227,7 +218,7 @@ impl Commands {
     pub fn fresh_stores(&self, name: &str) -> Result<Installed> {
         let home = self.dir.path().canonicalize()?.join(format!("comet-{name}"));
         let app = self.dir.path().canonicalize()?.join(format!("app-{name}"));
-        for dir in [&home, &home.join("config"), &home.join("data"), &home.join("run")] {
+        for dir in [&home, &home.join("config")] {
             fs::DirBuilder::new().mode(0o700).create(dir)?;
         }
         fs::copy(self.old_home.join("config/config.toml"), home.join("config/config.toml"))?;
@@ -238,8 +229,8 @@ impl Commands {
         Ok(Installed { home, app })
     }
     /// The operator's start on the stores: the app decides and publishes the start, whose genesis
-    /// begins right above `start_height`, the signer step for a new chain_id, then the supervisor
-    /// or the full-node launcher, which installs the published genesis.
+    /// begins right above `start_height`, then a validator's signing state for a new chain_id, then
+    /// `etna-comet start`, which installs the published genesis.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -279,24 +270,13 @@ impl Commands {
             "the app must start at the actual start {}: {genesis:?}",
             self.start_height
         );
-        if let Some(key_dir) = &self.signer &&
-            !test_harness::signer_hrs(key_dir, &genesis.chain_id).exists()
+        if let Some(key_dir) = &self.key_dir &&
+            !test_harness::signing_state_path(key_dir, &genesis.chain_id).exists()
         {
-            init_signer_state(key_dir, &genesis.chain_id)?;
+            test_harness::init_signing_state(key_dir, &genesis.chain_id)?;
         }
-        let comet = std::env::var_os("ETNA_COMET_BIN").context("native stock ETNA_COMET_BIN")?;
-        let mut launcher = match &self.signer {
-            Some(key_dir) => test_harness::supervisor_command(
-                &installed.home,
-                &installed.app,
-                key_dir,
-                &installed.chain_id()?,
-            )?,
-            None => test_harness::full_node_command(&installed.home, &installed.app),
-        };
-        launcher
-            .env("ETNA_SIGNER_BIN", helper("ETNA_SIGNER_BIN", "etna-signer"))
-            .env("ETNA_COMET_BIN", &comet);
+        let launcher =
+            test_harness::comet_command(&installed.home, &installed.app, self.key_dir.as_deref())?;
         let consensus = Process::spawn_command(launcher, log("comet"))?;
         let lander = if self.lander {
             let rpc = config["rpc"]["laddr"].as_str().context("installed rpc.laddr")?;
@@ -306,16 +286,6 @@ impl Commands {
             None
         };
         Ok(RecoveredNode::new(app, consensus, lander))
-    }
-    /// One observation over the recovered app's private trust socket.
-    pub async fn private_trust(&self, installed: &Installed) -> Result<Value> {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-        let mut stream =
-            tokio::net::UnixStream::connect(installed.app.join("checkpoint-trust.sock")).await?;
-        stream.write_all(b"{\"schema_version\":2,\"op\":\"observe\"}\n").await?;
-        let mut line = String::new();
-        tokio::io::BufReader::new(stream).read_line(&mut line).await?;
-        Ok(serde_json::from_str(&line)?)
     }
     pub fn diagnostics(&self) {
         eprintln!("recovery logs: {}", self.dir.path().display());
@@ -331,28 +301,6 @@ impl Commands {
             }
         }
     }
-}
-
-/// The runbook's signer step for a new generation; earlier states keep their bytes.
-pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
-    let log = test_harness::signer_domains_log(key_dir);
-    let hrs = key_dir.join("hrs");
-    let (log_before, states_before) = (fs::read(&log)?, snapshot(&[&hrs])?);
-    test_harness::init_signer_state(key_dir, chain_id)?;
-    let mut expected = log_before;
-    expected.extend_from_slice(format!("{chain_id}\n").as_bytes());
-    ensure!(fs::read(&log)? == expected, "init-state appends exactly the new chain_id");
-    let created = test_harness::signer_hrs(key_dir, chain_id);
-    let zero: Value = serde_json::from_slice(&fs::read(&created)?)?;
-    let unsigned = serde_json::json!({
-        "schema": 3, "chain_id": chain_id, "height": "0", "round": 0, "step": 0,
-        "store_instance": "", "floor": "0", "replay": null
-    });
-    ensure!(zero == unsigned, "{zero}");
-    let mut states_after = snapshot(&[&hrs])?;
-    states_after.retain(|(path, _)| *path != created);
-    ensure!(states_after == states_before, "init-state changed an earlier generation's HRS");
-    Ok(())
 }
 
 /// Every regular file under `dirs` with its bytes.

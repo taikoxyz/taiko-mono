@@ -2,7 +2,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -22,13 +21,13 @@ use url::Url;
 use crate::{
     DevnetSpec,
     app::{AppConfig, AppNode, free_port},
-    cometbft::{CmtClient, HomeConfig, write_home},
+    comet_node::{CometNode, start_validators},
+    cometbft::CmtClient,
     docker::{DockerEnv, host_port},
-    keys::{ValidatorKey, node_keys, validator_keys},
+    keys::{ValidatorKey, validator_keys},
     l1::finalized_number,
     lander::{Lander, LanderCtx},
     planter::{InboxValues, Planter},
-    signer::{CometLaunch, SignerNode, signer_transport_keygen},
     wait::wait_until,
 };
 
@@ -36,8 +35,6 @@ use crate::{
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
 pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-f022efafb2517716c692f7c052f17d7e30f7d215";
-/// Default CometBFT image (override with `COMETBFT_IMAGE`).
-const COMETBFT_IMAGE: &str = "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
@@ -67,8 +64,8 @@ pub(crate) struct Booted {
     pub lander: Lander,
     /// The apps, by validator index.
     pub apps: Vec<AppNode>,
-    /// Guarded signers.
-    pub signers: Vec<SignerNode>,
+    /// The CometBFT nodes, by validator index.
+    pub comets: Vec<CometNode>,
     /// The CometBFT RPC clients, by validator index.
     pub cmt: Vec<CmtClient>,
     /// The alethia-reth nodes, by validator index.
@@ -182,7 +179,6 @@ pub(crate) async fn boot(
     })
     .await?;
     let genesis_doc = build_genesis(&RpcL1Source::new(l1.clone()), &params).await?;
-    let genesis_json = genesis_doc.to_json_pretty();
 
     // 5. The apps, listening before CometBFT starts.
     let mut apps = Vec::with_capacity(n);
@@ -200,90 +196,26 @@ pub(crate) async fn boot(
     }
 
     // 6. CometBFT.
-    let node_keys = node_keys(n);
-    let cmt_image = image("COMETBFT_IMAGE", COMETBFT_IMAGE);
-    let user = host_user().await?;
-    let cmt_names: Vec<String> = (0..n).map(|i| format!("abci-{id}-cmt-{i}")).collect();
-    let mut signers = Vec::with_capacity(n);
-    let mut rpc_ports = Vec::with_capacity(n);
-    for i in 0..n {
-        let home = tmp.join(format!("cmt-{i}"));
-        // Fixed host ports survive container restarts.
-        let rpc_port = free_port()?;
-        let signer_port = free_port()?;
-        let transport_key = tmp.join(format!("transport-{i}.json"));
-        let signer_peer = signer_transport_keygen(&transport_key)?;
-        let peers = (0..n)
-            .filter(|j| *j != i)
-            .map(|j| format!("{}@{}:26656", node_keys[j].node_id(), cmt_names[j]))
-            .collect::<Vec<_>>()
-            .join(",");
-        write_home(
-            &home,
-            &HomeConfig {
-                moniker: &cmt_names[i],
-                proxy_app: &format!("tcp://host.docker.internal:{}", apps[i].port()),
-                timeout_commit_ms: spec.timeout_commit_ms,
-                persistent_peers: &peers,
-                genesis_json: &genesis_json,
-                signer_addr: &format!("noise://{signer_peer}@127.0.0.1:{signer_port}"),
-                node: &node_keys[i],
-            },
-        )?;
-        let signer = SignerNode::ephemeral(
-            tmp.join(format!("signer-{i}")),
-            tmp.join(format!("app-{i}/checkpoint-trust.sock")),
-            genesis_doc.chain_id.clone(),
-            &keys[i],
-        )?
-        .supervised(
-            home.clone(),
-            CometLaunch::Docker { container: cmt_names[i].clone(), transport_key },
-        );
-        make_world_writable(&home)?;
-        let mount = format!("{}:/cometbft", home.display());
-        let rpc = format!("127.0.0.1:{rpc_port}:26657");
-        let pv = format!("127.0.0.1:{signer_port}:26659");
-        let listener = format!("noise://{signer_peer}@0.0.0.0:26659");
-        let args = [
-            "--add-host",
-            "host.docker.internal:host-gateway",
-            "--user",
-            &user,
-            "-p",
-            &rpc,
-            "-p",
-            &pv,
-            "-v",
-            &mount,
-            "--entrypoint",
-            "/usr/bin/cometbft",
-            &cmt_image,
-            "start",
-            "--home",
-            "/cometbft",
-            "--priv_validator_laddr",
-            &listener,
-        ];
-        docker.create_container(&cmt_names[i], &args).await?;
-        signer.start()?;
-        signers.push(signer);
-        rpc_ports.push(rpc_port);
+    let mut key_dirs = Vec::with_capacity(n);
+    for (i, key) in keys.iter().enumerate() {
+        let dir = tmp.join(format!("key-{i}"));
+        fs::create_dir_all(dir.join("states"))?;
+        fs::write(dir.join("key.json"), key.priv_validator_key_json().to_string())?;
+        key_dirs.push(dir);
     }
-    let mut cmt = Vec::with_capacity(n);
-    for (name, port) in cmt_names.iter().zip(rpc_ports) {
-        let client = CmtClient::new(local_url(port)?);
-        wait_until(&format!("{name} RPC"), RPC_TIMEOUT, POLL, || async {
+    let (comets, cmt) =
+        start_validators(tmp, &apps, &key_dirs, &genesis_doc.chain_id, spec.timeout_commit_ms)?;
+    for (i, client) in cmt.iter().enumerate() {
+        wait_until(&format!("CometBFT {i} RPC"), RPC_TIMEOUT, POLL, || async {
             Ok(Some(client.latest_height().await?))
         })
         .await?;
-        cmt.push(client);
     }
 
     // 7. The fake lander.
     let lander = Lander::spawn(LanderCtx { planter: planter.clone(), l2, cmt: cmt[0].clone() });
 
-    Ok(Booted { lander, apps, signers, cmt, reth, l1, keys, params, genesis, planter })
+    Ok(Booted { lander, apps, comets, cmt, reth, l1, keys, params, genesis, planter })
 }
 
 /// The hash of block 0 of the EL behind `l2`.
@@ -343,28 +275,4 @@ pub(crate) fn jwt_path() -> Result<PathBuf> {
 pub(crate) fn auth_provider(auth: Url) -> Result<RootProvider> {
     let secret = read_jwt_secret(&jwt_path()?).context("unreadable test JWT secret")?;
     Ok(build_jwt_http_provider(auth, secret, DEFAULT_HTTP_TIMEOUT))
-}
-
-/// `<uid>:<gid>` of this process, so CometBFT writes its home as the host user.
-pub(crate) async fn host_user() -> Result<String> {
-    let id = |flag: &'static str| async move {
-        let out = tokio::process::Command::new("id").arg(flag).output().await?;
-        ensure!(out.status.success(), "id {flag} failed");
-        Ok::<_, anyhow::Error>(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    Ok(format!("{}:{}", id("-u").await?, id("-g").await?))
-}
-
-/// Makes every directory under `dir` (included) mode 0777 and every file 0666.
-pub(crate) fn make_world_writable(dir: &Path) -> Result<()> {
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o777))?;
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            make_world_writable(&path)?;
-        } else {
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
-        }
-    }
-    Ok(())
 }

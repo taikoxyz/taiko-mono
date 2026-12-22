@@ -357,10 +357,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.prepare_next_height();
         self.clear_halt();
         self.publish_state_metrics();
-        let state = self.state.as_ref().expect("committed state");
-        self.trust.committed(state);
-        // A checkpoint above the last matched one stays pending until compared.
-        self.observe_anchor_checkpoint(&state.anchor);
         Ok(response::Commit { data: Default::default(), retain_height: Height::from(0u32) })
     }
 
@@ -436,9 +432,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// The FCU safe hash: `hash` only in a ready trust session, else zero (unknown).
+    /// The FCU safe hash: `hash` while the chain is trusted, else zero (unknown).
     fn trusted_safe(&self, hash: B256) -> B256 {
-        if self.trust.snapshot().is_ready() { hash } else { B256::ZERO }
+        if self.trust.is_ready() { hash } else { B256::ZERO }
     }
 
     /// Confirms that an unjudged block's anchor `header` is final and canonical in the own L1.

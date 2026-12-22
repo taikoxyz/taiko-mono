@@ -149,15 +149,10 @@ async fn proposer_anchors_at_the_own_finalized_block() {
 /// No fallback to the parent's anchor.
 #[tokio::test]
 async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain() {
-    use crate::app::trust::TrustPhase;
     let fx = Fixture::genesis(1);
-    for (inbox, phase, label) in [
-        (fx.inbox_with(6), TrustPhase::CatchingUp, "checkpoint_above_parent"),
-        (
-            fx.inbox_at_checkpoint(3, B256::repeat_byte(0xc4)),
-            TrustPhase::Halted,
-            "checkpoint_conflict",
-        ),
+    for (inbox, label) in [
+        (fx.inbox_with(6), "checkpoint_above_parent"),
+        (fx.inbox_at_checkpoint(3, B256::repeat_byte(0xc4)), "checkpoint_conflict"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = mid_epoch(&fx, dir.path(), 5).await;
@@ -173,10 +168,6 @@ async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain
             "{label}: the refusal is an alert: {}",
             logs.text()
         );
-        let snapshot = app.trust.snapshot();
-        assert_eq!(snapshot.phase, phase, "{label}");
-        assert_eq!(snapshot.eligible_height, None);
-        assert_eq!(app.store.fatal_evidence().unwrap().is_some(), phase == TrustPhase::Halted);
     }
 }
 
@@ -471,12 +462,6 @@ async fn superseded_generation_stops_proposing() {
     fx.advance_l1(app.l1(), 66, &inbox);
 
     assert_eq!(refused(&mut app).await, "superseded");
-    assert!(app.superseded);
-    assert!(app.status().unwrap().superseded);
-
-    app.l1().state().calls.clear();
-    assert_eq!(refused(&mut app).await, "superseded");
-    assert!(app.l1().calls().is_empty(), "a superseded chain does not even read L1");
 }
 
 /// The default mock build is what an honest EL returns for the derived attributes.
@@ -559,8 +544,6 @@ async fn review_own_l1_invalid_mpt_proof_halts_durably() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
     fx.advance_l1(app.l1(), 66, &fx.inbox);
     let mut proof = fx.anchor_witness(app.l1(), 66).inbox;
     proof.storage[0].value += alloy_primitives::U256::from(1);
@@ -568,7 +551,6 @@ async fn review_own_l1_invalid_mpt_proof_halts_durably() {
     let request = prepare_req(&app, next_height(&app), bft_time(&app));
     let result = app.handle(Request::PrepareProposal(request)).await;
     assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-    assert!(!app.trust.snapshot().is_ready());
     assert!(app.store.fatal_evidence().unwrap().is_some());
     assert!(matches!(
         App::new(

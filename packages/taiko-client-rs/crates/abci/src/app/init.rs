@@ -51,7 +51,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             el_hash = %state.parent.hash,
             "installed the start state"
         );
-        self.trust.committed(&state);
         self.state = Some(state);
         self.el_reconciled_epoch = Some(self.connections.current());
         self.publish_state_metrics();
@@ -126,8 +125,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Handles a failed startup attempt by its [`classify`] class: missing data closes
-    /// readiness and waits out `backoff` for a retry; anything else fails.
+    /// Handles a failed startup attempt by its [`classify`] class: missing data waits
+    /// out `backoff` for a retry; anything else fails.
     pub(super) async fn await_startup_input(
         &self,
         backoff: &mut Backoff,
@@ -136,9 +135,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<(), AbciError> {
         match classify(&error) {
             ErrorClass::MissingData => {
-                let reason = error.to_string();
-                self.trust.await_authentication(reason.clone());
-                backoff.wait(method, &reason).await;
+                backoff.wait(method, &error.to_string()).await;
                 Ok(())
             }
             ErrorClass::Contradiction => Err(contradiction_halt(error)),

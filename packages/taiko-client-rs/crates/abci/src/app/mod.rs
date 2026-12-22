@@ -54,7 +54,7 @@ mod process;
 pub mod start;
 /// Switching-network genesis authentication before first-landing trust.
 mod switch;
-/// Node-local startup checkpoint authentication and signing readiness.
+/// Whether the committed chain holds the latest landed checkpoint.
 pub mod trust;
 /// Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander.
 mod validate;
@@ -167,24 +167,20 @@ pub struct Status {
     /// The label of the last refused proposal or failed build (a liveness pause). Despite the
     /// name, a safety halt is never reported here: it stops the node.
     pub halt_reason: Option<String>,
-    /// Whether L1 records a larger recovery generation than the running chain's.
-    pub superseded: bool,
-    /// Node-local checkpoint phase; only [`trust::TrustPhase::Ready`] is trusted.
+    /// Whether the committed chain holds the latest landed checkpoint this node knows.
     pub trust_phase: trust::TrustPhase,
-    /// Own-finalized checkpoint pinned for this startup attempt.
+    /// That checkpoint.
     pub trust_target: Option<trust::CheckpointTarget>,
-    /// Durable trusted head; absent while closed.
-    pub trusted_consensus_head: Option<trust::BlockRef>,
-    /// Local checkpoint acquisition or ancestry retry reason.
+    /// What the last look at it still waits for.
     pub trust_reason: Option<String>,
 }
 
 /// Why an ABCI request failed. Every variant is fatal to the request; see the module docs.
 #[derive(Debug, thiserror::Error)]
 pub enum AbciError {
-    /// Local checkpoint control or acquisition failed without authenticating a contradiction.
+    /// The committed chain cannot be compared with the latest landed checkpoint yet.
     #[error("checkpoint trust: {0}")]
-    TrustControl(String),
+    Trust(String),
     /// A committed block or the EL contradicts the app's verified state: the process must exit.
     #[error("safety halt: {0}")]
     SafetyHalt(String),
@@ -305,21 +301,15 @@ pub struct App<L: L1Source, E: Engine> {
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
     /// and by `Commit`.
     halt: Option<String>,
-    /// Whether L1 records a larger recovery generation than the running chain's.
-    superseded: bool,
     /// The [`App::connections`] count read when the last successful EL reconcile started
     /// ([`App::reconcile_el_once`]). While it is current, `Info` answers without EL I/O.
     el_reconciled_epoch: Option<u64>,
     /// The count of ABCI connections the server accepted.
     connections: ConnectionEpoch,
-    /// Process-local trust and session state, never serialized into AppState.
-    trust: trust::TrustHandle,
+    /// This process's checkpoint progress.
+    trust: trust::Trust,
     /// Last Unzen block independently derived by the complete driver from own finalized L1.
     switch_genesis: Option<crate::switch::SwitchGenesis>,
-    /// The pause of a ready session's latest-checkpoint reads after failed ones.
-    follow_backoff: trust::FollowBackoff,
-    /// Revokes shared authorization on worker destruction, including panic/cancellation.
-    _trust_lifetime: trust::TrustLifetime,
 }
 
 impl From<GenesisError> for AbciError {
@@ -437,7 +427,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if let Some(state) = &state {
             check_stored_state(state, &params)?;
         }
-        let trust = trust::TrustHandle::new(state.as_ref())?;
         let app = Self {
             l1: Arc::new(OwnL1::new(l1)),
             engine: Arc::new(engine),
@@ -449,13 +438,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             verdicts: Verdicts::default(),
             preparation_cache: Mutex::default(),
             halt: None,
-            superseded: false,
             el_reconciled_epoch: None,
             connections: ConnectionEpoch::default(),
-            _trust_lifetime: trust::TrustLifetime(trust.clone()),
-            trust,
+            trust: trust::Trust::default(),
             switch_genesis: None,
-            follow_backoff: trust::FollowBackoff::default(),
         };
         app.publish_state_metrics();
         Ok(app)
@@ -494,7 +480,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// The `/status` view of the app; `None` before `InitChain`.
     pub fn status(&self) -> Option<Status> {
         let state = self.state.as_ref()?;
-        let trust = self.trust.snapshot();
         Some(Status {
             execution_floor: state.execution_floor.map(|floor| floor.number),
             head: state.last_height,
@@ -503,36 +488,25 @@ impl<L: L1Source, E: Engine> App<L, E> {
             anchor: state.anchor.number,
             signers: state.signers,
             halt_reason: self.halt.clone(),
-            superseded: self.superseded,
-            trust_phase: trust.phase,
-            trust_target: trust.target,
-            trusted_consensus_head: trust.trusted_consensus_head,
-            trust_reason: trust.reason,
+            trust_phase: self.trust.phase(),
+            trust_target: self.trust.target.clone(),
+            trust_reason: self.trust.reason.clone(),
         })
     }
 
     /// Answers one ABCI request.
     ///
-    /// Vote extensions are disabled. A safety halt or store failure revokes trust and is recorded
-    /// as fatal evidence.
+    /// Vote extensions are disabled. A safety halt or store failure is recorded as fatal evidence.
     pub async fn handle(&mut self, req: Request) -> Result<Response, AbciError> {
-        let result = self.dispatch(req).await;
-        if let Err(error) = &result &&
-            !self.record_fatal_failure(error)
-        {
-            // Non-fatal failures close authorization but let a later handshake recover.
-            self.trust.begin_session();
-        }
-        result
+        self.dispatch(req).await.inspect_err(|error| self.record_fatal_failure(error))
     }
 
-    /// Revokes trust and records fatal evidence when `error` is a safety halt or store failure,
-    /// and says whether it was. A failure to persist the evidence is only logged.
-    fn record_fatal_failure(&self, error: &AbciError) -> bool {
+    /// Records fatal evidence when `error` is a safety halt or store failure. A failure to persist
+    /// the evidence is only logged.
+    fn record_fatal_failure(&self, error: &AbciError) {
         if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) {
-            return false;
+            return;
         }
-        self.trust.revoke(error.to_string());
         if let Err(persist) = self.store.record_fatal(&error.to_string()) {
             tracing::error!(
                 %error,
@@ -540,10 +514,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "could not persist the fatal evidence; the halt stands"
             );
         }
-        true
     }
 
-    /// Dispatches sequential consensus requests; the outer handler revokes trust on failure.
+    /// Dispatches sequential consensus requests.
     async fn dispatch(&mut self, req: Request) -> Result<Response, AbciError> {
         Ok(match req {
             Request::Echo(r) => Response::Echo(response::Echo { message: r.message }),
@@ -579,8 +552,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Records a refused proposal: logs it, keeps its label for `/status`, and marks a proven
-    /// later generation as superseded.
+    /// Records a refused proposal: logs it and keeps its label for `/status`.
     ///
     /// A [`Rejection::PlaceholderProposal`] never replaces a recorded reason: the earlier reason
     /// explains the pause.
@@ -590,16 +562,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             tracing::error!(method, height, reason, error = %rejection, "proposal refused");
         } else {
             tracing::warn!(method, height, reason, error = %rejection, "proposal refused");
-        }
-        if matches!(rejection, Rejection::Superseded { .. }) {
-            // Revoke but keep running; the fatal record refuses a restart.
-            self.superseded = true;
-            let reason = "authenticated higher recovery generation";
-            if self.trust.revoke(reason) &&
-                let Err(error) = self.store.record_fatal(reason)
-            {
-                tracing::error!(%error, "could not persist the supersession fatal evidence; the halt stands");
-            }
         }
         if matches!(rejection, Rejection::PlaceholderProposal) && self.halt.is_some() {
             return;
@@ -951,7 +913,7 @@ mod classify_tests {
                 Contradiction,
             ),
             // Neither: startup fails the request, the trust worker retries with the reason.
-            (AbciError::TrustControl("not final".into()), Other),
+            (AbciError::Trust("not final".into()), Other),
             (AbciError::NothingToCommit, Other),
             (AbciError::Uninitialized("FinalizeBlock"), Other),
             (AbciError::AlreadyInitialized, Other),

@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math/big"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,27 +20,24 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-func commandJSON(t *testing.T, binary string, args ...string) map[string]string {
+// commandJSON runs a key command and decodes its output.
+func commandJSON(t *testing.T, command func([]string, io.Writer) error, args ...string) map[string]string {
 	t.Helper()
-	var stderr bytes.Buffer
-	cmd := exec.Command(binary, args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("%s: %v %s", args[0], err, stderr.String())
+	var out bytes.Buffer
+	if err := command(args, &out); err != nil {
+		t.Fatal(err)
 	}
 	var result map[string]string
-	if err = json.Unmarshal(out, &result); err != nil {
-		t.Fatalf("non-JSON stdout: %s", out)
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("non-JSON output: %s", out.Bytes())
 	}
 	return result
 }
 
 func TestKeygenWritesOnlyKey(t *testing.T) {
-	binary := signerBinary(t)
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key.json")
-	out := commandJSON(t, binary, "keygen", "--priv-key", key)
+	out := commandJSON(t, keygen, "--priv-key", key)
 	native, err := loadNativeKey(key)
 	if err != nil || len(native.PubKey().Bytes()) != 33 {
 		t.Fatalf("bootstrap did not create a stock native key: %v", err)
@@ -54,14 +51,6 @@ func TestKeygenWritesOnlyKey(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Fatalf("keygen wrote more than the key: %v", entries)
 	}
-	other := t.TempDir()
-	cmd := exec.Command(binary, "keygen", "--priv-key", filepath.Join(other, "key.json"), "--priv-state", filepath.Join(other, "state.json"))
-	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "flag provided but not defined: -priv-state") {
-		t.Fatalf("keygen accepted --priv-state: %v %s", err, output)
-	}
-	if entries, _ := os.ReadDir(other); len(entries) != 0 {
-		t.Fatalf("refused keygen wrote files: %v", entries)
-	}
 	for _, which := range []string{"existing", "symlink"} {
 		t.Run(which, func(t *testing.T) {
 			dir := t.TempDir()
@@ -72,8 +61,8 @@ func TestKeygenWritesOnlyKey(t *testing.T) {
 			} else {
 				os.Symlink(filepath.Join(dir, "absent"), k)
 			}
-			if output, err := exec.Command(binary, "keygen", "--priv-key", k).Output(); err == nil || len(output) != 0 {
-				t.Fatalf("existing/alias output accepted: %v %s", err, output)
+			if err := keygen([]string{"--priv-key", k}, io.Discard); err == nil {
+				t.Fatal("existing/alias output accepted")
 			}
 			if b, err := os.ReadFile(k); err == nil && !bytes.Equal(b, sentinel) {
 				t.Fatal("exclusive failure replaced existing output")
@@ -99,7 +88,7 @@ type popDomain struct{ name, version, chain, contract string }
 
 var testStakingDomain = popDomain{"EtnaStaking", "1", "167001", "0x1670010000000000000000000000000000010003"}
 
-// registrationDigest recomputes the EIP-712 digest independently of the signer's code.
+// registrationDigest recomputes the EIP-712 digest independently of the command's code.
 func registrationDigest(t *testing.T, d popDomain, owner string) []byte {
 	t.Helper()
 	id, ok := new(big.Int).SetString(d.chain, 10)
@@ -127,7 +116,6 @@ func recoveredAddress(t *testing.T, signature, digest []byte) string {
 
 // The digests and signatures are the shared Etna registration vectors the contracts check too.
 func TestPopUsesTheL2StakingDomain(t *testing.T) {
-	binary := signerBinary(t)
 	raw, err := os.ReadFile("../../../../testdata/etna_vectors/vectors.json")
 	if err != nil {
 		t.Fatal(err)
@@ -177,12 +165,10 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 			if got := "0x" + hex.EncodeToString(digest); got != v.Digest {
 				t.Fatalf("registration digest %s, want %s", got, v.Digest)
 			}
-			dir := t.TempDir()
-			key, state := filepath.Join(dir, "key"), filepath.Join(dir, "state")
+			key := filepath.Join(t.TempDir(), "key")
 			secret := new(big.Int).SetBytes(fromHex(t, private)).FillBytes(make([]byte, 32))
-			privval.NewFilePV(secp256k1eth.PrivKey(secret), key, state).Save()
-			before := readFile(t, state)
-			got := commandJSON(t, binary, "pop", "--priv-key", key, "--owner", v.Owner, "--staking", v.Staking, "--l2-chain-id", v.Chain)
+			privval.NewFilePV(secp256k1eth.PrivKey(secret), key, "").Key.Save()
+			got := commandJSON(t, pop, "--priv-key", key, "--owner", v.Owner, "--staking", v.Staking, "--l2-chain-id", v.Chain)
 			if len(got) != 2 || got["publicKey"] != v.Key || got["signature"] != v.Signature {
 				t.Fatalf("PoP mismatch: %v", got)
 			}
@@ -203,53 +189,44 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 					t.Fatalf("the PoP also verifies under %v", other)
 				}
 			}
-			if !bytes.Equal(before, readFile(t, state)) {
-				t.Fatal("PoP changed consensus HRS")
-			}
 		})
 	}
 }
 
-func TestPopRejectsInvalidInputsAndLegacyKeys(t *testing.T) {
-	binary := signerBinary(t)
-	_, key, state := filePV(t)
-	base := []string{"pop", "--priv-key", key, "--owner", "0x" + strings.Repeat("a", 40), "--staking", "0x" + strings.Repeat("2", 40), "--l2-chain-id", "1"}
-	before, _ := os.ReadFile(state)
-	if out, err := exec.Command(binary, base...).Output(); err != nil || len(out) == 0 {
-		t.Fatalf("valid PoP input refused: %v", err)
-	}
+func TestPopRejectsInvalidInputs(t *testing.T) {
+	key := newKey(t)
+	base := []string{"--priv-key", key, "--owner", "0x" + strings.Repeat("a", 40), "--staking", "0x" + strings.Repeat("2", 40), "--l2-chain-id", "1"}
+	commandJSON(t, pop, base...)
 	for _, c := range []struct {
 		index int
 		value string
-	}{{2, "/absent-key"}, {4, "0x1234"}, {4, "0x" + strings.Repeat("z", 40)}, {6, ""}, {8, "-1"}, {8, "1.5"}, {8, new(big.Int).Lsh(big.NewInt(1), 256).String()}, {8, "0x1"}} {
+	}{{1, "/absent-key"}, {3, "0x1234"}, {3, "0x" + strings.Repeat("z", 40)}, {5, ""}, {7, "-1"}, {7, "1.5"}, {7, new(big.Int).Lsh(big.NewInt(1), 256).String()}, {7, "0x1"}} {
 		args := append([]string(nil), base...)
 		args[c.index] = c.value
-		if out, err := exec.Command(binary, args...).Output(); err == nil || len(out) != 0 {
-			t.Fatalf("invalid PoP input accepted: %v %s", args, out)
+		if err := pop(args, io.Discard); err == nil {
+			t.Fatalf("invalid PoP input accepted: %v", args)
 		}
-	}
-	privval.NewFilePV(ed25519.GenPrivKey(), key, state).Key.Save()
-	if out, err := exec.Command(binary, base...).Output(); err == nil || len(out) != 0 {
-		t.Fatalf("legacy key accepted: %s", out)
-	}
-	after, _ := os.ReadFile(state)
-	if !bytes.Equal(before, after) {
-		t.Fatal("PoP modified state")
 	}
 }
 
-func TestRuntimeRefusesLegacyConsensusIdentity(t *testing.T) {
-	binary := signerBinary(t)
-	_, key, state := filePV(t)
-	privval.NewFilePV(ed25519.GenPrivKey(), key, state).Key.Save()
-	out, err := exec.Command(binary, "--comet-signer-addr", "bad://transport", "--trust-socket", "/absent", "--supervisor-socket", "/absent-supervisor", "--chain-id", chain, "--priv-key", key, "--priv-state", state, "--domains-log", domainsLogOf(state)).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "secp256k1eth") {
-		t.Fatalf("legacy consensus key reached runtime: %v %s", err, out)
+// newKey generates a key file.
+func newKey(t *testing.T) string {
+	t.Helper()
+	key := filepath.Join(t.TempDir(), "key.json")
+	commandJSON(t, keygen, "--priv-key", key)
+	return key
+}
+
+func TestKeyLoaderRejectsEd25519(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "key.json")
+	privval.NewFilePV(ed25519.GenPrivKey(), key, "").Key.Save()
+	if _, err := loadNativeKey(key); err == nil || !strings.Contains(err.Error(), "secp256k1eth") {
+		t.Fatalf("an ed25519 consensus key was accepted: %v", err)
 	}
 }
 
 func TestNativeKeyLoaderRejectsMalformedStockKeys(t *testing.T) {
-	_, key, _ := filePV(t)
+	key := newKey(t)
 	original, err := os.ReadFile(key)
 	if err != nil {
 		t.Fatal(err)

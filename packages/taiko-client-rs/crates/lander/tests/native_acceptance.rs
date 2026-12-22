@@ -3,8 +3,6 @@
 #[path = "support/payload.rs"]
 mod payload;
 mod support;
-#[path = "support/trust_timeout.rs"]
-mod trust_timeout;
 use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
 use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
@@ -100,7 +98,7 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     let p = &f.anvil.provider;
     let l2 = &f.l2.provider;
     set_interval_mining(p, 1).await?;
-    let dirs = (0..4).map(|i| f.signer_storage.path().join(i.to_string())).collect();
+    let dirs = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
     let mut c =
         ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
     assert_eq!(c.cmt.validators(Some(1)).await?.len(), 4);
@@ -131,37 +129,13 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     c.wait_for_height(18).await?;
     // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
     assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
-    let trust_path = c.app_dir(0).join("checkpoint-trust.sock");
-    let before_timeout = trust_timeout::observe(&trust_path).await?;
-    let old_session = before_timeout["session_id"].as_str().context("pre-timeout session")?;
-    let hrs = c.signing_state(0)?;
-    let timeout = trust_timeout::TrustTimeout::install(&c.app_dir(0)).await?;
-    timeout.wait_recovered(old_session).await?;
-    assert!(
-        timeout.ready_when_delayed.load(std::sync::atomic::Ordering::SeqCst),
-        "the actual app stayed Ready at the failed signer-specific query"
-    );
-    // Recovery is complete once Comet serves again and signs above the refused step.
-    let refused_height = hrs["height"].as_str().unwrap().parse::<u64>()?;
-    wait_until(
-        "recovered validator signs above the refused step",
-        Duration::from_secs(60),
-        Duration::from_millis(200),
-        || async {
-            let serving = c.peers[0].latest_height().await.is_ok();
-            let signed = c.signing_state(0)?["height"].as_str().unwrap().parse::<u64>()?;
-            Ok((serving && signed > refused_height).then_some(()))
-        },
-    )
-    .await?;
-    drop(timeout);
     let (first, _) = land(&f, &c).await?;
     assert!(first.batch.input.lastHeight >= U256::from(h));
     mine_l1_blocks(p, 3).await?;
     // The other three can decide a block before peer 3 executes it: take its own baseline first.
     let first_height = first.batch.input.lastHeight.to::<u64>();
     let history = abci::Store::new(c.app_dir(3));
-    let hrs_path = c.signing_state_path(3);
+    let state_path = c.signing_state_path(3);
     let (peer_head, signed_height) = wait_until(
         &format!("peer 3 to commit and sign the first landing at {first_height}"),
         Duration::from_secs(120),
@@ -171,11 +145,11 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
             let catching_up = c.peers[3].call("status", &[]).await?["sync_info"]["catching_up"]
                 .as_bool()
                 .context("peer 3 stock catching_up flag")?;
-            let signer = c.signing_state(3).with_context(|| format!("read {}", hrs_path.display()))?;
-            let signed = signer["height"].as_str().context("peer 3 HRS height")?.parse::<u64>()?;
+            let state = c.signing_state(3).with_context(|| format!("read {}", state_path.display()))?;
+            let signed = state["height"].as_str().context("peer 3 signed height")?.parse::<u64>()?;
             ensure!(
                 app.head >= first_height && app.trust_phase == abci::app::trust::TrustPhase::Ready && !catching_up && signed >= first_height,
-                "peer 3 head={}, trust_phase={:?}, stock catching_up={catching_up}, HRS={signed}, required={first_height}",
+                "peer 3 head={}, trust_phase={:?}, stock catching_up={catching_up}, signed={signed}, required={first_height}",
                 app.head, app.trust_phase,
             );
             Ok(Some((app.head, signed)))
@@ -191,13 +165,13 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
         first.batch.input.lastCometHash
     );
     eprintln!(
-        "peer 3 before stop: head={peer_head} HRS={signed_height} first_landing={first_height} comet={local_hash}"
+        "peer 3 before stop: head={peer_head} signed={signed_height} first_landing={first_height} comet={local_hash}"
     );
-    c.stop_node(3).await?;
+    c.stop_node(3).await;
     let old_state =
-        c.signing_state(3).with_context(|| format!("read stopped HRS {}", hrs_path.display()))?;
-    let old_height = old_state["height"].as_str().context("HRS height")?.parse::<u64>()?;
-    let key_path = f.signer_storage.path().join("3/key.json");
+        c.signing_state(3).with_context(|| format!("read stopped {}", state_path.display()))?;
+    let old_height = old_state["height"].as_str().context("signed height")?.parse::<u64>()?;
+    let key_path = f.key_storage.path().join("3/key.json");
     let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
     assert_eq!(history.load_comet_hash(first_height)?, Some(local_hash));
     let wal = c.comet_home(3).join("data/cs.wal/wal");
@@ -206,7 +180,7 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     let (second, _) = land(&f, &c).await?;
     mine_l1_blocks(p, 3).await?;
     assert!(second.batch.input.lastHeight > U256::from(old_height));
-    assert_eq!(c.signing_state(3)?, old_state, "offline HRS unchanged");
+    assert_eq!(c.signing_state(3)?, old_state, "a stopped validator signs nothing");
     c.restart_node(3).await?;
     wait_until(
         "fourth validator catches up",
@@ -264,7 +238,7 @@ async fn four_validator_landing_across_candidate_and_fallback_switches() -> Resu
     let minimum = staking_params.min_stake * U256::from(7);
     f.set_min_total_stake(minimum).await?;
     mine_l1_blocks(p, 3).await?;
-    let dirs = (0..4).map(|i| f.signer_storage.path().join(i.to_string())).collect();
+    let dirs = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
     let c = ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
     let result = async {
         let staking = Staking::new(c.execution_providers(&f.l2), f.params.staking).await?;

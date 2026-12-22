@@ -197,7 +197,7 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(app, hook).await;
     let mut buf = Vec::new();
-    for path in ["/status", "/trust", "/unknown"] {
+    for path in ["/status", "/signers", "/unknown"] {
         for height in [i64::MIN, -1, i64::MAX] {
             let query = pb::Request {
                 value: Some(pb::request::Value::Query(pb::RequestQuery {
@@ -515,41 +515,5 @@ impl AbciHandler for Halting {
     async fn handle_request(&mut self, req: Request) -> Result<Response, AbciError> {
         let Request::Echo(echo) = req else { panic!("unexpected {req:?}") };
         Err(AbciError::SafetyHalt(echo.message))
-    }
-}
-
-/// A begun session is verified by the time the handshake `Info` is answered.
-#[tokio::test]
-async fn a_begun_session_is_checked_before_the_next_queued_request() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    app.start_and_init(fx.request.clone()).await.unwrap();
-    fx.plant_l1_block(app.l1(), 100, &fx.inbox);
-    app.l1().set_finalized(100);
-    app.l1().state().delay = Some(Duration::from_millis(20));
-    let trust = app.trust_handle();
-    let (hook, _halts) = recording_hook();
-    let (mut service, _worker) = AppService::spawn(app, hook);
-    tokio::time::timeout(WAIT, async {
-        while !trust.snapshot().is_ready() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the first session becomes ready");
-    for _ in 0..3 {
-        let session = trust.begin_session();
-        assert!(!session.is_ready());
-        let info = Request::Info(request::Info {
-            version: "0.39.0".into(),
-            block_version: 11,
-            p2p_version: 9,
-            abci_version: "2.2.0".into(),
-        });
-        service.ready().await.unwrap().call(info).await.unwrap();
-        let snapshot = trust.snapshot();
-        assert_eq!(snapshot.session_id, session.session_id);
-        assert!(snapshot.is_ready(), "checked before Info: {:?}", snapshot.reason);
     }
 }

@@ -29,15 +29,14 @@ FROM ${ALETHIA_RETH_IMAGE} AS execution-runtime
 
 # CONS-3.1-1: validators run the official upstream executable. On linux/amd64 it is
 # /usr/bin/cometbft of the official v0.40.1 image, pinned by its platform manifest digest and by
-# the executable digest comet-manifest.json records; the supervisor checks that digest again
-# before every Comet start.
+# the executable digest comet-manifest.json records, which `etna-comet start` checks again.
 FROM --platform=linux/amd64 cometbft/cometbft:v0.40.1@sha256:58bdcbd31707e85ed61719da3954a5bff7c5344e489a20ca27f79b738baae435 AS comet-amd64
 RUN echo "a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81  /usr/bin/cometbft" | sha256sum -c -
 
 # Upstream published no arm64 executable for v0.40.1: the release has no assets, and the
 # official arm64 image holds the x86-64 one (comet-manifest.json). This unmodified stock source
-# build only keeps arm64 development images complete; it is not the official executable, so the
-# validator supervisor refuses to start it.
+# build only keeps arm64 development images complete; it is not the official executable, so
+# `etna-comet start` refuses it.
 FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS comet-arm64
 ARG TARGETPLATFORM
 ARG TARGETARCH
@@ -55,15 +54,12 @@ RUN test "$TARGETPLATFORM" = "linux/$TARGETARCH" && test "$TARGETARCH" = arm64 &
 
 FROM comet-${TARGETARCH} AS comet
 
-FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS signer-build
-WORKDIR /signer
-COPY packages/taiko-client-rs/tools/etna-signer/go.mod packages/taiko-client-rs/tools/etna-signer/go.sum ./
+FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS etna-comet-build
+WORKDIR /etna-comet
+COPY packages/taiko-client-rs/tools/etna-comet/go.mod packages/taiko-client-rs/tools/etna-comet/go.sum ./
 RUN go mod download
-COPY packages/taiko-client-rs/tools/etna-signer/*.go ./
-COPY packages/taiko-client-rs/tools/etna-signer/cmd ./cmd
-COPY packages/taiko-client-rs/tools/etna-signer/internal ./internal
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-signer . && \
-    CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-comet-import ./cmd/etna-comet-import
+COPY packages/taiko-client-rs/tools/etna-comet/ ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-comet-bin .
 
 FROM lukemathwalker/cargo-chef:0.1.78-rust-1.99.0-bookworm@sha256:2ee6e8edf0b91b5a7295071299596601710bccb243bd9735e0b9abf6e114582b AS planner
 WORKDIR /app
@@ -100,25 +96,17 @@ RUN cargo build --release --locked -p taiko-client --bin taiko-client
 FROM ubuntu:24.04 AS runtime-tools
 
 RUN apt-get update && \
-  apt-get install -y jq curl python3 libstdc++6 && \
-  rm -rf /var/lib/apt/lists/* && \
-  groupadd --gid 10001 etna-comet && \
-  useradd --uid 10001 --gid 10001 --no-create-home etna-comet
+  apt-get install -y jq curl libstdc++6 && \
+  rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-COPY --from=signer-build /etna-signer ./etna-signer
-COPY --from=signer-build /etna-comet-import ./etna-comet-import
+COPY --from=etna-comet-build /etna-comet-bin ./etna-comet
 COPY --from=execution-runtime /app/alethia-reth ./alethia-reth
 COPY --from=el-import-build /tmp/etna-el-import ./etna-el-import
 
 COPY --from=comet /usr/bin/cometbft /usr/bin/cometbft
 COPY packages/taiko-client-rs/comet-manifest.json /app/comet-manifest.json
-COPY packages/taiko-client-rs/script/etna_validator.py /app/script/etna_validator.py
-COPY packages/taiko-client-rs/script/start_etna_validator.sh /app/script/start_etna_validator.sh
-COPY packages/taiko-client-rs/script/start_etna_full_node.py /app/script/start_etna_full_node.py
-COPY packages/taiko-client-rs/script/etna_comet_guard.py /app/script/etna_comet_guard.py
-ENV ETNA_SIGNER_BIN=/app/etna-signer ETNA_COMET_UID=10001 ETNA_COMET_GID=10001
 
 FROM runtime-tools
 COPY --from=build /app/target/release/taiko-client ./taiko-client

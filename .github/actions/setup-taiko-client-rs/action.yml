@@ -14,7 +14,7 @@ inputs:
     description: Install the isolated helper's pinned formatter
     default: "false"
   go:
-    description: Install the pinned guarded-signer toolchain
+    description: Install the pinned Comet launcher toolchain
     default: "false"
 runs:
   using: composite
@@ -95,9 +95,9 @@ runs:
       if: inputs.nightly == 'true'
       shell: bash
       run: rustup toolchain install nightly-2025-09-27 --profile minimal --component rustfmt
-    - name: Install guarded signer Go toolchain
+    - name: Install the Comet launcher's Go toolchain
       if: inputs.go == 'true'
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version: "1.27.2"
-        cache-dependency-path: packages/taiko-client-rs/tools/etna-signer/go.sum
+        cache-dependency-path: packages/taiko-client-rs/tools/etna-comet/go.sum

@@ -12,8 +12,8 @@ fn port() -> Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-/// A full node before its first start: its EL holds only `blocks`, and its Comet has no signer
-/// and the node key every validator lists as an inbound peer.
+/// A full node before its first start: its EL holds only `blocks`, and its Comet has no
+/// validator key and the node key every validator lists as an inbound peer.
 struct FullNode {
     el: StandaloneReth,
     commands: Commands,
@@ -43,7 +43,6 @@ impl FullNode {
         let mut config: toml::Table =
             toml::from_str(&fs::read_to_string(c.comet_home(0).join("config/config.toml"))?)?;
         config.insert("proxy_app".into(), format!("tcp://127.0.0.1:{}", port()?).into());
-        config.insert("priv_validator_laddr".into(), "".into());
         let rpc = format!("127.0.0.1:{}", port()?);
         let (mut peers, mut rpc_servers) = (vec![], vec![]);
         for peer in &c.peers {
@@ -74,7 +73,7 @@ impl FullNode {
         }
         fs::write(template.join("config/config.toml"), toml::to_string(&config)?)?;
         commands.old_home = template.canonicalize()?;
-        commands.signer = None;
+        commands.key_dir = None;
         commands.lander = false;
         commands.l2_http = el.http.clone();
         commands.l2_auth = el.auth.clone();
@@ -124,9 +123,9 @@ pub async fn join_after_landing(
         let status = full.wait_ready(&mut node).await?;
         assert!(status.trust_target.as_ref().unwrap().height >= 12);
         assert_eq!(status.generation, 1);
-        let dummy = installed.home.join("data/priv_validator_state.json");
-        let hrs: Value = serde_json::from_slice(&fs::read(dummy)?)?;
-        assert_eq!(hrs["height"], "0", "unregistered local dummy never signs");
+        let observer = installed.home.join("data/observer_state.json");
+        let state: Value = serde_json::from_slice(&fs::read(observer)?)?;
+        assert_eq!(state["height"], "0", "a full node signs nothing");
         node.stop().await
     }
     .await;

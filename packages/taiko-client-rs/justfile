@@ -67,7 +67,7 @@ unit *ARGS:
 
 # Complete merge gate.
 verify:
-  just signer-test && just supervisor-test && just fmt-check && just clippy && just unit && just el-import-verify && just check-lander-artifacts && just test-full
+  just tools-test && just fmt-check && just clippy && just unit && just el-import-verify && just check-lander-artifacts && just test-full
 
 # The local database helper is intentionally an isolated Cargo workspace.
 el-import-verify:
@@ -79,33 +79,16 @@ el-import-verify:
 check-lander-artifacts:
   ./script/check_lander_artifacts.sh
 
-# Official CometBFT FilePV signing helper, built for this host and pinned to Go 1.27.2.
-signer:
-  bash ./script/build_etna_signer.sh
+# The Comet launcher and stock CometBFT for this host, which the docker scenarios run.
+comet:
+  bash ./script/build_comet.sh
 
-# Every test that re-execs the test binary, and its `Test…Helper` entry point, must live in a
-# `*_process_test.go` file. Every Test in those files runs in a second pass without -race, so
-# only re-exec tests and their helpers belong there; all other tests stay in the -race pass.
-signer-test:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd tools/etna-signer
-  process="^($(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*/\1/p' *_process_test.go | paste -sd'|' -))\$"
-  go test -mod=readonly -race -skip "$process" ./...
-  go test -mod=readonly -run "$process" .
-
-# Lifecycle regression with real child processes and private observation sockets.
-supervisor-test:
-  python3 tests/supervisor_test.py
-  PYTHONDONTWRITEBYTECODE=1 python3 tests/full_node_launcher_test.py
+# The Comet launcher's tests and the test scripts' own.
+tools-test:
+  cd tools/etna-comet && go vet ./... && go test -mod=readonly -race ./...
   PYTHONDONTWRITEBYTECODE=1 python3 tests/entrypoint_test.py
   PYTHONDONTWRITEBYTECODE=1 python3 tests/runtime_build_test.py
 
-# Linux root holding only the documented supervisor capabilities (SETUID, SETGID, KILL,
-# DAC_OVERRIDE) restarts Comet over its stale signer socket. Needs Docker.
-supervisor-caps-test:
-  docker run --rm --network none --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL --cap-add DAC_OVERRIDE -e ETNA_MIN_CAPS_TEST=1 -v "$PWD":/src:ro rust:1.99.0-bookworm bash -c 'mkdir -p /w && cp -r /src/tests /src/script /w/ && cd /w && python3 tests/supervisor_test.py MinimalCapabilityTests'
-
 # Build runtime-tools (repository-root context) or use the final client image before this smoke.
 runtime-image-test image platform:
-  docker run --rm --platform {{platform}} -e ETNA_EXPECTED_PLATFORM={{platform}} --network none --entrypoint python3 -v "$PWD/tests:/app/tests:ro" {{image}} /app/tests/runtime_image_test.py
+  docker run --rm --platform {{platform}} -e ETNA_EXPECTED_PLATFORM={{platform}} --network none --entrypoint bash -v "$PWD/tests:/app/tests:ro" {{image}} /app/tests/runtime_image_test.sh

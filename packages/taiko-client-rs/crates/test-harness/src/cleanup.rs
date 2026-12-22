@@ -1,7 +1,9 @@
-//! Process-owned Docker resources and signal cleanup, independent of a test's tokio runtime.
+//! Process-owned Docker resources and child processes, and their signal cleanup, independent of a
+//! test's tokio runtime.
 
 use std::{
     collections::BTreeMap,
+    process::{Child, Command},
     sync::{Mutex, OnceLock},
 };
 
@@ -14,6 +16,18 @@ use crate::docker::docker_blocking;
 pub(crate) fn resources() -> &'static Mutex<BTreeMap<String, Vec<String>>> {
     static RESOURCES: OnceLock<Mutex<BTreeMap<String, Vec<String>>>> = OnceLock::new();
     RESOURCES.get_or_init(Mutex::default)
+}
+
+/// Child processes owned by this process, by PID.
+pub(crate) fn processes() -> &'static Mutex<BTreeMap<u32, Child>> {
+    static PROCESSES: OnceLock<Mutex<BTreeMap<u32, Child>>> = OnceLock::new();
+    PROCESSES.get_or_init(Mutex::default)
+}
+
+/// Kills `child`, the leader of its process group, with that group.
+pub(crate) fn kill_group(child: &mut Child) {
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+    let _ = child.wait();
 }
 
 /// The Docker label of this test run (`TAIKO_CLIENT_RS_TEST_RUN`, else this process).
@@ -70,11 +84,9 @@ pub(crate) fn install() -> Result<()> {
                                     eprintln!("signal cleanup: {error:#}");
                                 }
                             }
-                            for (_, mut child) in
-                                std::mem::take(&mut *crate::signer::processes().lock().unwrap())
+                            for (_, mut child) in std::mem::take(&mut *processes().lock().unwrap())
                             {
-                                let _ = child.kill();
-                                let _ = child.wait();
+                                kill_group(&mut child);
                             }
                             std::process::exit(exit_code);
                         }

@@ -134,9 +134,9 @@ jobs:
         working-directory: packages/taiko-client-rs
         run: just clippy
 
-  signer:
+  tools:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Signer Tests
+    name: Tool Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -146,32 +146,13 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.27.2"
-          cache-dependency-path: packages/taiko-client-rs/tools/etna-signer/go.sum
+          cache-dependency-path: packages/taiko-client-rs/tools/etna-comet/go.sum
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: 1.5.0
-      - name: Run guarded signer tests
+      - name: Run the Comet launcher and test script tests
         working-directory: packages/taiko-client-rs
-        run: just signer-test
-
-  supervisor:
-    if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Supervisor Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-        with:
-          just-version: 1.5.0
-      - name: Run Python process regressions
-        working-directory: packages/taiko-client-rs
-        run: just supervisor-test
-      - name: Run minimal-capability supervisor regression
-        working-directory: packages/taiko-client-rs
-        run: just supervisor-caps-test
+        run: just tools-test
 
   rust-unit:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
@@ -301,14 +282,13 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [signer, supervisor, rust-unit]
+    needs: [tools, rust-unit]
     steps:
       - name: Require language checks
         env:
-          SIGNER_RESULT: ${{ needs.signer.result }}
-          SUPERVISOR_RESULT: ${{ needs.supervisor.result }}
+          TOOLS_RESULT: ${{ needs.tools.result }}
           RUST_RESULT: ${{ needs.rust-unit.result }}
-        run: test "$SIGNER_RESULT" = success && test "$SUPERVISOR_RESULT" = success && test "$RUST_RESULT" = success
+        run: test "$TOOLS_RESULT" = success && test "$RUST_RESULT" = success
 
   test:
     if: ${{ always() && github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}

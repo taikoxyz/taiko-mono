@@ -23,9 +23,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// landing settles the node's own fork time.
     fn switch_config(&self, genesis: &GenesisRecord) -> Result<Option<&SwitchConfig>, AbciError> {
         match &self.params.switch {
-            None if genesis.genesis_height != 0 => Err(AbciError::TrustControl(
-                "nonzero Etna start requires switch configuration".into(),
-            )),
+            None if genesis.genesis_height != 0 => {
+                Err(AbciError::Trust("nonzero Etna start requires switch configuration".into()))
+            }
             config => Ok(config.as_ref()),
         }
     }
@@ -39,9 +39,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<(), AbciError> {
         let Some(config) = self.switch_config(genesis)? else { return Ok(()) };
         if observation.timestamp() < config.fork_timestamp {
-            return Err(AbciError::TrustControl(
-                "own finalized L1 has not reached the Etna fork".into(),
-            ));
+            return Err(AbciError::Trust("own finalized L1 has not reached the Etna fork".into()));
         }
         if let Some(switch_genesis) = &self.switch_genesis {
             match within(
@@ -52,7 +50,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .await?
             {
                 OwnFinality::NotFinal { .. } => {
-                    return Err(AbciError::TrustControl(
+                    return Err(AbciError::Trust(
                         "Unzen derivation observation is not final in own L1".into(),
                     ))
                 }
@@ -90,7 +88,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )
             .await?
             .ok_or_else(|| {
-                AbciError::TrustControl(
+                AbciError::Trust(
                     "waiting for complete Unzen derivation or final proposal proofs".into(),
                 )
             })?;
@@ -129,7 +127,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )
             .await?
             .ok_or_else(|| {
-                AbciError::TrustControl(format!("Etna start {contract} state is unavailable"))
+                AbciError::Trust(format!("Etna start {contract} state is unavailable"))
             })?;
             if implementation != built_in {
                 return Err(AbciError::SafetyHalt(format!(
@@ -158,7 +156,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         {
             Ok(answer) => answer,
             Err(AbciError::L1(error)) if !error.is_integrity_failure() => {
-                return Err(AbciError::TrustControl(format!(
+                return Err(AbciError::Trust(format!(
                     "EtnaInbox fork time is unavailable: {error}"
                 )));
             }
@@ -198,7 +196,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             match within("L1 SignalService checkpoint", self.opts.l1_timeout, read).await? {
                 Ok(checkpoint) => checkpoint,
                 Err(StartCheckpointError::L1(error)) if !error.is_integrity_failure() => {
-                    return Err(AbciError::TrustControl(format!(
+                    return Err(AbciError::Trust(format!(
                         "L1 SignalService checkpoint at the Etna start is unavailable: {error}"
                     )));
                 }
@@ -317,10 +315,10 @@ mod tests {
         };
         prove(fx.params.staking, STAKING_IMPLEMENTATION);
 
-        assert!(matches!(verify().await, Err(AbciError::TrustControl(_))), "no proof yet");
+        assert!(matches!(verify().await, Err(AbciError::Trust(_))), "no proof yet");
         // The Anchor proxy is not switch evidence.
         prove(get_treasury_address(fx.params.l2_chain_id), implementation);
-        assert!(matches!(verify().await, Err(AbciError::TrustControl(_))));
+        assert!(matches!(verify().await, Err(AbciError::Trust(_))));
         prove(signal_service, Address::with_last_byte(3));
         let result = verify().await;
         assert!(
@@ -366,7 +364,7 @@ mod tests {
         prove(Address::with_last_byte(0x99), STAKING_IMPLEMENTATION);
         let result = verify().await;
         assert!(
-            matches!(result, Err(AbciError::TrustControl(ref reason))
+            matches!(result, Err(AbciError::Trust(ref reason))
             if reason.contains("EtnaStaking")),
             "{result:?}"
         );
@@ -430,7 +428,7 @@ mod tests {
         app.l1().state().call_answers.clear();
         let result = verify().await;
         assert!(
-            matches!(result, Err(AbciError::TrustControl(ref reason))
+            matches!(result, Err(AbciError::Trust(ref reason))
             if reason.contains("unavailable")),
             "{result:?}"
         );
@@ -506,7 +504,7 @@ mod tests {
         let verify = || app.verify_fork_time(&genesis, finalized);
 
         let unavailable = |result: Result<(), AbciError>| {
-            matches!(result, Err(AbciError::TrustControl(ref reason))
+            matches!(result, Err(AbciError::Trust(ref reason))
                 if reason.contains("EtnaInbox fork time is unavailable"))
         };
         assert!(unavailable(verify().await), "no answer yet");
@@ -552,7 +550,7 @@ mod tests {
             app.verify_fork_time(&genesis, genesis.genesis_hash).await,
         ] {
             assert!(
-                matches!(result, Err(AbciError::TrustControl(ref reason))
+                matches!(result, Err(AbciError::Trust(ref reason))
                 if reason.contains("switch configuration")),
                 "{result:?}"
             );

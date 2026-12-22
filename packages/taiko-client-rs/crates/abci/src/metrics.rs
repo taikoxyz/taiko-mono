@@ -108,7 +108,7 @@ impl AbciMetrics {
         &METRICS.checkpoint_trust_ready
     }
 
-    /// `abci_checkpoint_trust_phase`: acquiring=0, catching_up=1, ready=2, halted=3.
+    /// `abci_checkpoint_trust_phase`: acquiring=0, catching_up=1, ready=2.
     pub fn checkpoint_trust_phase() -> &'static IntGauge {
         &METRICS.checkpoint_trust_phase
     }

@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -346,23 +345,6 @@ func (f *firstBlockFixture) repair(t *testing.T, home, addr, peer string) (Repai
 	return report, backup, err
 }
 
-var instancePattern = regexp.MustCompile(`^[0-9a-f]{32}\n$`)
-
-// readInstance checks the store instance ID file's format and mode and returns its value.
-func readInstance(t *testing.T, home string) string {
-	t.Helper()
-	path := filepath.Join(home, "data", StoreInstanceFile)
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := os.ReadFile(path)
-	if info.Mode().Perm() != 0o600 || !instancePattern.Match(raw) {
-		t.Fatalf("store instance %q mode %v", raw, info.Mode())
-	}
-	return strings.TrimSpace(string(raw))
-}
-
 func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
 	home := f.home(t, true)
@@ -384,7 +366,7 @@ func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 		t.Fatalf("app calls %v", got)
 	}
 	afterHash := f.app.resultHash(f.id.Hash)
-	want := RepairReport{Height: firstHeight, BlockID: BlockID{Hash: hexBytes(f.id.Hash), Parts: PartSet{Total: f.id.PartSetHeader.Total, Hash: hexBytes(f.id.PartSetHeader.Hash)}}, AppHash: hexBytes(afterHash), Source: "local", Applied: "executed", Backup: backup, StoreInstance: readInstance(t, home)}
+	want := RepairReport{Height: firstHeight, BlockID: BlockID{Hash: hexBytes(f.id.Hash), Parts: PartSet{Total: f.id.PartSetHeader.Total, Hash: hexBytes(f.id.PartSetHeader.Hash)}}, AppHash: hexBytes(afterHash), Source: "local", Applied: "executed", Backup: backup}
 	if report != want {
 		t.Fatalf("report %+v, want %+v", report, want)
 	}
@@ -399,74 +381,8 @@ func TestStockHandshakeStopsOnTheFirstBlockAndTheRepairResumesIt(t *testing.T) {
 	}
 
 	again, _, err := f.repair(t, home, serve(t, f.app), "")
-	if err != nil || again.Applied != "already_repaired" || again.AppHash != want.AppHash || again.StoreInstance != "" || readInstance(t, home) != want.StoreInstance {
+	if err != nil || again.Applied != "already_repaired" || again.AppHash != want.AppHash {
 		t.Fatalf("rerun %+v: %v", again, err)
-	}
-}
-
-// A refusal must not fence the signer needlessly.
-func TestRepairWritesTheStoreInstanceOnlyWhenItChangesTheStores(t *testing.T) {
-	const prior = "0123456789abcdef0123456789abcdef"
-	withInstance := func(t *testing.T, home string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(home, "data", StoreInstanceFile), []byte(prior+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	other := newFirstBlockFixture(t, 4, 3, "another-envelope")
-	contradicting, err := encodeFirstBlock(other.block, other.commit, other.vals)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name    string
-		signers int
-		setup   func(*firstBlockFixture, string)
-		peer    func(*testing.T) string
-		want    string
-	}{
-		{name: "uncertified", signers: 2, want: "does not certify"},
-		{name: "app at another height", signers: 3, setup: func(f *firstBlockFixture, _ string) {
-			f.app.committed, f.app.committedHash = 5, bytes.Repeat([]byte{0x33}, 32)
-		}, want: "first-block contradiction"},
-		{name: "another certified block", signers: 3, peer: func(t *testing.T) string { return writeExport(t, contradicting) }, want: "first-block contradiction"},
-		{name: "not the first-block failure", signers: 3, setup: func(f *firstBlockFixture, home string) {
-			withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
-				next := &types.Block{Header: f.block.Header}
-				next.Height, next.LastCommit = firstHeight+1, f.commit
-				parts, err := next.MakePartSet(types.BlockPartSizeBytes)
-				if err != nil {
-					t.Fatal(err)
-				}
-				blocks.SaveBlock(next, parts, &types.Commit{Height: firstHeight + 1, BlockID: types.BlockID{Hash: next.Hash(), PartSetHeader: parts.Header()}, Signatures: f.commit.Signatures})
-			})
-		}, want: "not the first-block failure"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFirstBlockFixture(t, 4, tc.signers, "certified-envelope")
-			home := f.home(t, true)
-			withInstance(t, home)
-			if tc.setup != nil {
-				tc.setup(f, home)
-			}
-			peer := ""
-			if tc.peer != nil {
-				peer = tc.peer(t)
-			}
-			if _, _, err := f.repair(t, home, serve(t, f.app), peer); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want %q", err, tc.want)
-			}
-			if got := readInstance(t, home); got != prior {
-				t.Fatalf("a refused repair replaced the store instance ID with %s", got)
-			}
-		})
-	}
-	f := newFirstBlockFixture(t, 4, 3, "certified-envelope")
-	home := f.home(t, true)
-	withInstance(t, home)
-	report, _, err := f.repair(t, home, serve(t, f.app), "")
-	if err != nil || report.StoreInstance == prior || report.StoreInstance != readInstance(t, home) {
-		t.Fatalf("a repair that changed the stores reported %+v (%v), ID %s", report, err, readInstance(t, home))
 	}
 }
 
@@ -650,9 +566,6 @@ func TestRepairRefusesAKeptResponseItCannotLoad(t *testing.T) {
 			}
 			if h, _, _ := f.stored(t, home); h != 0 || len(f.app.callLog()) != 0 {
 				t.Fatal("a refused repair changed the state or called the app")
-			}
-			if _, err := os.Stat(filepath.Join(home, "data", StoreInstanceFile)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("a refused repair wrote a store instance ID: %v", err)
 			}
 		})
 	}
@@ -1011,9 +924,6 @@ func TestRepairRefusesARunningCometAndAnUnusableBackup(t *testing.T) {
 		if _, err = RepairFirstBlock(RepairOptions{Home: home, Backup: backup, App: addr}); err == nil || !strings.Contains(err.Error(), message) {
 			t.Fatalf("backup %s: %v", backup, err)
 		}
-	}
-	if _, err = os.Stat(filepath.Join(home, "data", StoreInstanceFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused repair wrote a store instance ID: %v", err)
 	}
 	f.genesis.InitialHeight = 1
 	one := filepath.Join(t.TempDir(), "comet")

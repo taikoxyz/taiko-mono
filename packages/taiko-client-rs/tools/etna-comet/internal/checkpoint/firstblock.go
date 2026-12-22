@@ -70,9 +70,6 @@ type RepairReport struct {
 	Applied string `json:"applied"`
 	// Backup is the preserved copy of data/.
 	Backup string `json:"backup"`
-	// StoreInstance is the fresh store instance ID written before changing the stores; empty when
-	// nothing changed.
-	StoreInstance string `json:"store_instance"`
 }
 
 // ExportFirstBlock reads a generation's certified first block, its commit and the genesis
@@ -227,13 +224,6 @@ func RepairFirstBlock(o RepairOptions) (report RepairReport, err error) {
 		return RepairReport{}, contradiction("the app reports committed height %d; a generation starting at %d can only be at 0 or %d", info.LastBlockHeight, height, height)
 	}
 
-	// Changed stores get a fresh instance ID first so the signer fences through the last height
-	// its key signed.
-	if source != "local" || report.Applied != "already_repaired" {
-		if report.StoreInstance, err = writeStoreInstance(data); err != nil {
-			return RepairReport{}, err
-		}
-	}
 	// The block store first, so a rerun after a later failure finds the certified block.
 	switch source {
 	case "peer":
@@ -321,8 +311,7 @@ func firstBlockGenesis(home string) (*types.GenesisDoc, *types.ValidatorSet, err
 
 // requireStockStores refuses a home whose config keeps its stores anywhere but goleveldb in
 // <home>/data; a home without config.toml has the stock defaults. Keys are matched
-// case-insensitively as Viper reads them; CMT_* overrides are checked by the supervisor and the
-// full-node launcher.
+// case-insensitively as Viper reads them; CMT_* overrides are not visible here.
 func requireStockStores(home string) error {
 	path := filepath.Join(home, "config", "config.toml")
 	raw, err := os.ReadFile(path)

@@ -200,7 +200,7 @@ async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_blo
         f.inbox,
     )?;
     assert_eq!(abci::l1::layout::word_u48(anchor.inbox.rules_schedule, 144), stop_time);
-    let dirs = vec![f.signer_storage.path().join("0")];
+    let dirs = vec![f.key_storage.path().join("0")];
     let consensus =
         ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
     // Block 1's anchor is mined at or after `stopTime`, so its timestamp is too.

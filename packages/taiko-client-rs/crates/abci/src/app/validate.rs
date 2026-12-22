@@ -97,9 +97,6 @@ pub enum Rejection {
         /// The Inbox's `recoveryGeneration` proven at the anchor.
         inbox: u64,
     },
-    /// An earlier proposal proved a later recovery generation, so every proposal is refused.
-    #[error("the chain is superseded by a later recovery generation")]
-    ChainSuperseded,
     /// The height requires an anchor witness, and the block has none.
     #[error("the block lacks its required anchor witness")]
     MissingAnchorWitness,
@@ -218,7 +215,7 @@ impl Rejection {
             Self::Rule(rule) => rule.label(),
             Self::Witness(_) => "anchor_witness",
             Self::OwnWitness(_) => "own_l1_witness",
-            Self::Superseded { .. } | Self::ChainSuperseded => "superseded",
+            Self::Superseded { .. } => "superseded",
             Self::MissingAnchorWitness => "missing_anchor_witness",
             Self::UnexpectedAnchorWitness => "unexpected_anchor_witness",
             Self::AnchorNotFinal { .. } => "anchor_not_final",

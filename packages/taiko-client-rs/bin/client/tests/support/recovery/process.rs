@@ -11,20 +11,11 @@ use tokio::process::{Child, Command};
 pub struct Process {
     child: Child,
     log: PathBuf,
-    remote: Option<(String, String)>,
 }
 impl Process {
     pub fn spawn(binary: &Path, args: &[String], log: PathBuf) -> Result<Self> {
-        Self::spawn_with_env(binary, args, &[], log)
-    }
-    pub fn spawn_with_env(
-        binary: &Path,
-        args: &[String],
-        env: &[(String, String)],
-        log: PathBuf,
-    ) -> Result<Self> {
         let mut command = std::process::Command::new(binary);
-        command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
+        command.args(args);
         Self::spawn_command(command, log)
     }
     /// Runs `command` as is, adding only the log and the shared test environment.
@@ -38,52 +29,10 @@ impl Process {
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        Ok(Self { child, log, remote: None })
-    }
-    /// Runs `program args` in `container`, recording its PID so a stop signals that process.
-    pub fn in_container(
-        container: &str,
-        program: &str,
-        args: &[String],
-        env: &[(String, String)],
-        log: PathBuf,
-    ) -> Result<Self> {
-        let marker = format!("/fixture/{}.pid", log.file_stem().unwrap().to_string_lossy());
-        let mut command = vec!["exec".to_string()];
-        for (key, value) in env {
-            command.extend(["-e".into(), format!("{key}={value}")]);
-        }
-        command.extend([
-            container.into(),
-            "python3".into(),
-            "-c".into(),
-            "import os,sys; open(sys.argv[1],'w').write(str(os.getpid())); os.execv(sys.argv[2],sys.argv[2:])".into(),
-            marker.clone(),
-            program.into(),
-        ]);
-        command.extend_from_slice(args);
-        let mut process = Self::spawn(Path::new("docker"), &command, log)?;
-        process.remote = Some((container.into(), marker));
-        Ok(process)
+        Ok(Self { child, log })
     }
     fn signal(&self) -> Result<()> {
-        if let Some((container, marker)) = &self.remote {
-            let result = std::process::Command::new("docker")
-                .args([
-                    "exec",
-                    container,
-                    "python3",
-                    "-c",
-                    "import os,signal,sys; os.kill(int(open(sys.argv[1]).read()),signal.SIGTERM)",
-                    marker,
-                ])
-                .output()?;
-            ensure!(
-                result.status.success(),
-                "owned container process SIGTERM: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        } else if let Some(id) = self.child.id() {
+        if let Some(id) = self.child.id() {
             // SAFETY: the retained child has not been reaped, so this PID cannot be reused.
             ensure!(unsafe { libc::kill(id as i32, libc::SIGTERM) } == 0, "owned SIGTERM");
         }

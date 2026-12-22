@@ -92,9 +92,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<Selection, Rejection> {
         let votes = req.local_last_commit.iter().flat_map(|commit| &commit.votes);
         let missing = missing_signers(votes.map(|vote| (&vote.validator, vote.sig_info)));
-        if self.superseded {
-            return Err(Rejection::ChainSuperseded);
-        }
         let height = req.height.value();
         let bft_secs = unix_secs(req.time);
         let finalized = self.l1_read("L1 finalized read", self.l1.finalized_number()).await?;
@@ -246,21 +243,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Checks the checkpoint ancestry of a selected anchor that carries a `witness`.
     ///
-    /// A refusal is an alert ([`App::checkpoint_refused`]); the node never falls back to an older
-    /// anchor.
+    /// A refusal is an alert; the node never falls back to an older anchor.
     async fn check_selected_checkpoint(
         &self,
         state: &AppState,
         witness: Option<&AnchorWitness>,
         anchor: &AnchorState,
     ) -> Result<(), Rejection> {
-        if witness.is_some() &&
-            let Err(rejection) = self.check_anchor_checkpoint(state, anchor).await
-        {
-            self.checkpoint_refused(anchor, &rejection);
-            return Err(rejection);
-        }
-        Ok(())
+        if witness.is_some() { self.check_anchor_checkpoint(state, anchor).await } else { Ok(()) }
     }
 
     /// A candidate anchored at L1 block `n`: its witness when needed, and the anchor it proves or

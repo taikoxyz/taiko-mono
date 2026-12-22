@@ -1,5 +1,5 @@
-//! Docker scenario: planting `recoveryGeneration = 1` supersedes the generation-0 chain, and the
-//! supervisor durably stops Comet and its signer. The fake lander never overwrites the generation.
+//! Docker scenario: planting `recoveryGeneration = 1` supersedes the generation-0 chain: its app
+//! halts and its validator signs nothing more. The fake lander never overwrites the generation.
 
 use std::time::{Duration, Instant};
 
@@ -32,29 +32,20 @@ async fn generation_bump_supersedes_the_chain() -> anyhow::Result<()> {
         started.elapsed()
     );
 
-    let latch = devnet.app_data_dir(0).join("validator-supervisor.halted");
-    wait_until(
-        "terminal generation latch",
+    let halt = wait_until(
+        "the halt of the superseded chain",
         Duration::from_secs(30),
         Duration::from_millis(100),
-        || async { Ok(latch.is_file().then_some(())) },
+        || async { Ok(devnet.app_halt(0)) },
     )
     .await?;
     let stop = devnet.l2_provider(0).get_block_number().await?;
-    let state = devnet.signer_state(0)?;
-    let delegated = devnet.signer_authorizations(0)?;
-    let hold_end = Instant::now() + spec.stall_hold();
-    while Instant::now() < hold_end {
-        assert_eq!(devnet.l2_provider(0).get_block_number().await?, stop);
-        assert_eq!(devnet.signer_state(0)?, state);
-        assert_eq!(devnet.signer_authorizations(0)?, delegated);
-        let trust = devnet.trust_control(0, "unregistered-observer").await?;
-        assert_eq!(trust["phase"], "halted");
-        assert!(latch.is_file());
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    let state = devnet.signing_state(0)?;
+    tokio::time::sleep(spec.stall_hold()).await;
+    assert_eq!(devnet.l2_provider(0).get_block_number().await?, stop);
+    assert_eq!(devnet.signing_state(0)?, state);
     assert!(stop <= planted_at + MAX_BLOCKS_AFTER_PLANT);
-    eprintln!("generation bump durably latched at {stop}; no signatures or restarts");
+    eprintln!("generation bump halted the app at {stop}: {halt}");
 
     let l2 = devnet.l2_provider(0);
     assert_eq!(l2.get_block_number().await?, stop, "the EL moved past CometBFT");

@@ -15,9 +15,7 @@ use crate::{
     envelope::{AnchorWitness, single_envelope},
     l1::{L1Source, OwnFinality, own_finality},
     metrics::AbciMetrics,
-    rules::RuleViolation,
     store::AppState,
-    types::AnchorState,
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -92,9 +90,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<Validated, Rejection> {
         let votes = req.proposed_last_commit.iter().flat_map(|commit| &commit.votes);
         let missing = missing_signers(votes.map(|vote| (&vote.validator, vote.sig_info)));
-        if self.superseded {
-            return Err(Rejection::ChainSuperseded);
-        }
         if req.txs.is_empty() {
             return Err(Rejection::PlaceholderProposal);
         }
@@ -127,11 +122,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)?;
         if let Some(w) = &env.anchor {
             self.check_anchor_final(w).await?;
-            if let Err(rejection) = self.check_anchor_checkpoint(state, &anchor).await {
-                self.checkpoint_refused(&anchor, &rejection);
-                return Err(rejection);
-            }
-            self.observe_anchor_checkpoint(&anchor);
+            self.check_anchor_checkpoint(state, &anchor).await?;
         }
         let verdict = deadline(
             "engine_newPayload",
@@ -196,20 +187,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 tracing::warn!(number, %error, "own L1 cannot confirm the anchor's finality now");
                 Err(Rejection::AnchorNotFinal { number })
             }
-        }
-    }
-
-    /// Applies a refused checkpoint to this node's trust: above the parent it
-    /// waits to compare; a conflicting hash revokes trust.
-    pub(super) fn checkpoint_refused(&self, anchor: &AnchorState, rejection: &Rejection) {
-        match rejection {
-            Rejection::Rule(RuleViolation::CheckpointAboveParent { .. }) => {
-                self.observe_anchor_checkpoint(anchor);
-            }
-            Rejection::Rule(RuleViolation::CheckpointConflict { .. }) => {
-                self.revoke_checkpoint_trust(&rejection.to_string());
-            }
-            _ => {}
         }
     }
 }

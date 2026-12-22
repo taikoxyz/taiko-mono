@@ -119,7 +119,6 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     let l2_head = l2.get_block_number().await?;
     assert!(status.head.abs_diff(l2_head) <= 1, "app head {} vs L2 head {l2_head}", status.head);
     assert_eq!(status.generation, 0);
-    assert!(!status.superseded);
     assert_eq!(devnet.app_halt(0), None);
 
     devnet.stop().await?;

@@ -492,12 +492,12 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
     fx.plant_l1_block(app.l1(), 100, &target);
     app.l1().set_finalized(100);
     app.refresh_trust().await.unwrap();
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::CatchingUp);
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
 
     let env = super::proposal::hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
     let hash = env.block.header.hash_slow();
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    let (l1, engine, trust) = (app.l1.clone(), app.engine.clone(), app.trust.clone());
+    let (l1, engine) = (app.l1.clone(), app.engine.clone());
     let logs = LogCapture::start();
     let resp = {
         let fut = finalize(&mut app, finalize_req(&req));
@@ -530,7 +530,6 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
         ));
         let warned = logs.at("WARN");
         assert!(warned.iter().any(|line| line.contains(&other.hash().to_string())), "{warned:?}");
-        assert_eq!(trust.snapshot().phase, TrustPhase::CatchingUp);
 
         serve_fallback_keys(&l1, fx.params.inbox, &other);
         fut.await.expect("finalizes once the list is served")
@@ -541,7 +540,7 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
     let pending = app.pending.as_ref().unwrap();
     assert_eq!(pending.fallback_keys.get(&other.hash()), Some(&other));
     assert_eq!(sources(pending), [SignerSource::Fallback; 2]);
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::CatchingUp);
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
 }
 
 /// Fallback key lists are fetched in `PrepareProposal` / `ProcessProposal`, before the decision.

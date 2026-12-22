@@ -62,50 +62,18 @@ async fn commit_to(app: &mut App<MockL1, MockEngine>, fx: &Fixture, height: u64)
 }
 
 #[tokio::test]
-async fn trust_query_is_closed_and_available_before_init() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let response = query(&mut app, "/trust").await;
-    assert!(response.code.is_ok(), "trust status must be available before init");
-    let value: serde_json::Value = serde_json::from_slice(&response.value).unwrap();
-    assert_eq!(value["schema_version"], 2);
-    assert_eq!(value["phase"], "acquiring");
-    let keys = value.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(
-        std::collections::BTreeSet::from([
-            "schema_version",
-            "session_id",
-            "chain_id",
-            "generation",
-            "phase",
-            "target",
-            "committed_head",
-            "trusted_consensus_head",
-            "eligible_height",
-            "reason",
-        ]),
-        keys
-    );
-    assert!(value["chain_id"].is_null());
-    assert!(value["trusted_consensus_head"].is_null());
-    assert!(value["eligible_height"].is_null());
-}
-
-#[tokio::test]
 async fn ready_requires_authenticated_checkpoint_and_durable_genesis() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
-    assert_eq!(app.trust.snapshot().target.unwrap().l1_number, 100);
+    assert_eq!(app.trust.phase(), TrustPhase::Acquiring);
     init_chain(&mut app, fx.request.clone()).await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
-    assert_eq!(app.trust.snapshot().trusted_consensus_head.unwrap().hash, fx.genesis_hash());
+    assert!(app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().l1_number, 100);
     assert!(Store::volatile(dir.path().into()).load().unwrap().is_some());
     assert!(
         app.l1()
@@ -131,7 +99,7 @@ async fn future_target_allows_info_and_replay_but_finalize_does_not_unlock() {
     let hash = env.block.header.hash_slow();
     target(&app, &fx, LANDED, hash);
     app.refresh_trust().await.unwrap();
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::CatchingUp);
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(1), info(&mut app))
             .await
@@ -143,13 +111,13 @@ async fn future_target_allows_info_and_replay_but_finalize_does_not_unlock() {
     );
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
     finalize(&mut app, finalize_req(&req)).await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     assert!(app.engine().calls().iter().any(|call| matches!(call,
         EngineCall::Forkchoice { head, safe, finalized } if *head == hash && safe.is_zero() && *finalized == fx.genesis_hash())));
     commit(&mut app).await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
     assert_eq!(Store::volatile(dir.path().into()).load().unwrap().unwrap().parent.hash, hash);
 }
 
@@ -168,9 +136,6 @@ async fn conflicting_decided_checkpoint_halts_before_settle_or_pending() {
     assert!(error.to_string().contains("checkpoint hash mismatch"), "{error}");
     assert!(app.pending.is_none());
     assert_eq!(app.engine().calls().len(), before);
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
-    assert!(!app.trust.begin_session().is_ready());
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
 }
 
 #[tokio::test]
@@ -181,15 +146,15 @@ async fn proof_errors_and_timeout_stay_closed_and_retry_recovers_without_blocks(
     target(&app, &fx, 0, fx.genesis_hash());
     app.l1().state().proof_fail = Some(L1Error::Rpc("unavailable".into()));
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     app.l1().state().proof_fail = None;
     app.opts.l1_timeout = Duration::from_millis(1);
     app.l1().state().proof_delay = Some(Duration::from_millis(20));
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     app.l1().state().proof_delay = None;
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
 }
 
 #[tokio::test]
@@ -218,7 +183,7 @@ async fn checkpoint_proof_root_canonical_status_and_generation_are_authenticated
             app.l1().insert_header(crate::l1::RawL1Header::from(&header));
         }
         assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))), "case {case}");
-        assert!(!app.trust.snapshot().is_ready());
+        assert!(!app.trust.is_ready());
     }
 }
 
@@ -242,14 +207,13 @@ async fn a_newer_checkpoint_replaces_the_pending_target_until_matched() {
     app.l1().set_finalized(101);
     app.refresh_trust().await.unwrap();
     // The latest known target is the one a complete match must reach.
-    assert_eq!(app.trust.snapshot().target.unwrap().height, 2 * LANDED);
+    assert_eq!(app.trust.target.as_ref().unwrap().height, 2 * LANDED);
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
     finalize(&mut app, finalize_req(&req)).await.unwrap();
     commit(&mut app).await.unwrap();
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(!snapshot.is_ready());
-    assert_eq!(snapshot.target.unwrap().height, 2 * LANDED);
+    assert!(!app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().height, 2 * LANDED);
 }
 
 #[tokio::test]
@@ -263,7 +227,7 @@ async fn restart_checks_contiguous_ancestry_not_presence_of_genuine_checkpoint()
     commit(&mut app).await.unwrap();
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
     let mut broken = env.block.header.clone();
     broken.parent_hash = B256::repeat_byte(3);
     let mut state = app.state().unwrap().clone();
@@ -274,57 +238,22 @@ async fn restart_checks_contiguous_ancestry_not_presence_of_genuine_checkpoint()
     let mut restarted =
         app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     target(&restarted, &fx, 0, fx.genesis_hash());
-    assert!(!restarted.trust.snapshot().is_ready());
-    assert_ne!(restarted.trust.snapshot().session_id, app.trust.snapshot().session_id);
+    assert!(!restarted.trust.is_ready());
     assert!(matches!(restarted.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
 }
 
 #[tokio::test]
-async fn missing_ancestry_retries_and_sessions_revoke_ready_without_stale_reuse() {
+async fn missing_ancestry_retries() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
     target(&app, &fx, 0, fx.genesis_hash());
     let header = app.engine().state().chain.remove(&0).unwrap();
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     app.engine().state().chain.insert(0, header);
     app.refresh_trust().await.unwrap();
-    let old = app.trust.snapshot();
-    assert!(old.is_ready());
-    let new = app.trust.begin_session();
-    assert!(!new.is_ready());
-    assert_ne!(new.session_id, old.session_id);
-    assert!(!app.trust.check_session(&old.session_id).is_ready());
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.check_session(&new.session_id).is_ready());
-    let stale = app.trust.check_session(&old.session_id);
-    assert_eq!(stale.phase, TrustPhase::Acquiring);
-    assert!(stale.trusted_consensus_head.is_none());
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Ready);
-    assert!(app.trust.check_session(&new.session_id).trusted_consensus_head.is_some());
-    let handle = app.trust_handle();
-    drop(app);
-    assert!(!handle.snapshot().is_ready());
-}
-
-#[tokio::test]
-async fn begin_session_during_io_cannot_receive_stale_ready_result() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, 0, fx.genesis_hash());
-    app.l1().state().proof_delay = Some(Duration::from_millis(20));
-    let handle = app.trust_handle();
-    let (result, session) = tokio::join!(app.refresh_trust(), async {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        handle.begin_session()
-    });
-    result.unwrap();
-    assert!(!handle.check_session(&session.session_id).is_ready());
-    app.l1().state().proof_delay = None;
-    app.refresh_trust().await.unwrap();
-    assert!(handle.check_session(&session.session_id).is_ready());
+    assert!(app.trust.is_ready());
 }
 
 #[tokio::test]
@@ -335,22 +264,26 @@ async fn background_retry_recovers_genesis_without_signed_blocks() {
     target(&app, &fx, 0, fx.genesis_hash());
     let l1 = app.l1.clone();
     l1.state().proof_fail = Some(L1Error::Rpc("temporary outage".into()));
-    let trust = app.trust_handle();
-    let (_service, worker) = crate::server::AppService::spawn(app, |_: &str| {});
+    let (service, _worker) = crate::server::AppService::spawn(app, |_: &str| {});
+    let trust_phase = || {
+        let mut service = service.clone();
+        async move {
+            let query = request::Query { path: "/status".into(), ..Default::default() };
+            let answer = tower::Service::call(&mut service, Request::Query(query)).await.unwrap();
+            let Response::Query(answer) = answer else { panic!("{answer:?}") };
+            serde_json::from_slice::<crate::Status>(&answer.value).unwrap().trust_phase
+        }
+    };
     tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!trust.snapshot().is_ready());
+    assert_eq!(trust_phase().await, TrustPhase::Acquiring);
     l1.state().proof_fail = None;
     tokio::time::timeout(Duration::from_secs(3), async {
-        while !trust.snapshot().is_ready() {
+        while trust_phase().await != TrustPhase::Ready {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(trust.snapshot().committed_head.unwrap().height, 0);
-    worker.abort();
-    let _ = worker.await;
-    assert!(!trust.snapshot().is_ready());
 }
 
 #[tokio::test]
@@ -367,8 +300,7 @@ async fn failed_commit_never_authorizes_and_keeps_original_durable_head() {
     // An occupied temp path causes the actual atomic store write to fail.
     std::fs::create_dir(dir.path().join(crate::store::TMP_FILE)).unwrap();
     assert!(matches!(commit(&mut app).await, Err(AbciError::Store(_))));
-    assert!(!app.trust.snapshot().is_ready());
-    assert_eq!(app.trust.snapshot().committed_head.unwrap().height, 0);
+    assert!(!app.trust.is_ready());
     assert_eq!(app.state().unwrap().last_height, 0);
     let saved: crate::store::AppState =
         serde_json::from_slice(&std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap())
@@ -398,31 +330,6 @@ fn assert_superseded_store(
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// A later generation in a proposal's anchor revokes trust; the process runs on.
-#[tokio::test]
-async fn higher_generation_proposal_revokes_even_without_finalize_error() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, 0, fx.genesis_hash());
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
-    let mut inbox = fx.inbox.clone();
-    inbox.recovery_generation = 1;
-    fx.plant_l1_block(app.l1(), 101, &inbox);
-    app.l1().set_finalized(101);
-    let before = store_files(dir.path());
-    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 101)));
-    let (response, _) = super::proposal::judge(&mut app, &env).await;
-    assert_eq!(response, response::ProcessProposal::Reject);
-    assert!(app.superseded);
-    assert!(!app.trust.snapshot().is_ready());
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-    assert_superseded_store(&fx, dir.path(), &before);
-    assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
-}
-
 /// A later Inbox generation at startup halts and keeps the AppState bytes.
 #[tokio::test]
 async fn generation_zero_startup_supersession_records_generic_fatal() {
@@ -436,11 +343,9 @@ async fn generation_zero_startup_supersession_records_generic_fatal() {
     fx.plant_l1_block(app.l1(), 101, &inbox);
     app.l1().set_finalized(101);
     assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
     assert!(app.store.fatal_evidence().unwrap().is_some());
     assert_superseded_store(&fx, dir.path(), &before);
     assert_eq!(std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap(), original);
-    assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
 }
 
 #[tokio::test]
@@ -459,16 +364,15 @@ async fn trust_forkchoice_invalid_state_halts_but_transient_replies_retry() {
         let result = app.refresh_trust().await;
         if code == -38002 {
             assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-            assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
             assert!(dir.path().join("fatal-evidence.txt").is_file());
         } else {
             result.unwrap();
-            assert!(!app.trust.snapshot().is_ready());
+            assert!(!app.trust.is_ready());
             assert!(!dir.path().join("fatal-evidence.txt").exists());
             for _ in 0..2 {
                 app.refresh_trust().await.unwrap();
             }
-            assert!(app.trust.snapshot().is_ready(), "code {code}");
+            assert!(app.trust.is_ready(), "code {code}");
         }
     }
 }
@@ -489,26 +393,8 @@ async fn refreshed_lower_checkpoint_never_downgrades_pinned_target() {
     fx.plant_l1_block(app.l1(), 101, &fx.inbox);
     app.l1().set_finalized(101);
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
-    assert_eq!(app.trust.snapshot().target.unwrap().height, LANDED);
-}
-
-#[tokio::test]
-async fn reconnect_never_forgets_an_authenticated_unreached_checkpoint() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, 2, B256::repeat_byte(8));
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
-    fx.plant_l1_block(app.l1(), 101, &fx.inbox);
-    app.l1().set_finalized(101);
-    app.trust.begin_session();
-    app.refresh_trust().await.unwrap();
-    assert!(
-        !app.trust.snapshot().is_ready(),
-        "reconnect must not lower an unreached authenticated checkpoint"
-    );
+    assert!(!app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().height, LANDED);
 }
 
 /// An own L1 before L1_0 sees an empty Inbox: missing data, not a contradiction.
@@ -533,28 +419,21 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
         fx.plant_l1_block(app.l1(), early, &empty);
         app.l1().set_finalized(early);
     };
-    let waits = |app: &App<MockL1, MockEngine>, when: &str| {
-        let snapshot = app.trust.snapshot();
-        assert!(!snapshot.is_ready(), "{when}");
-        assert!(
-            snapshot.reason.as_deref().is_some_and(|reason| reason.contains("precedes the Inbox")),
-            "{when}: {snapshot:?}"
-        );
-        assert!(app.store.fatal_evidence().unwrap().is_none(), "{when}");
+    let waits = |app: &App<MockL1, MockEngine>| {
+        assert!(!app.trust.is_ready());
+        let reason = app.trust.reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("precedes the Inbox"), "{reason}");
+        assert!(app.store.fatal_evidence().unwrap().is_none());
     };
-    behind(&app);
-    app.refresh_trust().await.unwrap();
-    waits(&app, "before InitChain");
-
     target(&app, &fx, 0, fx.genesis_hash());
     init_chain(&mut app, fx.request.clone()).await.unwrap();
     behind(&app);
     app.refresh_trust().await.unwrap();
-    waits(&app, "after InitChain");
+    waits(&app);
 
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready(), "{:?}", app.trust.snapshot());
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
 
     // At or past L1_0 an empty Inbox is a contradiction.
     let dir = tempfile::tempdir().unwrap();
@@ -577,16 +456,15 @@ async fn closed_reconnect_recovers_only_committed_head_without_jumping_to_future
     app.engine().state().chain.remove(&0);
     let before = app.engine().calls().len();
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
     assert!(app.engine().calls()[before..].iter().any(|call| matches!(call,
         EngineCall::Forkchoice { head, safe, finalized } if *head == fx.genesis_hash() && safe.is_zero() && finalized.is_zero())));
     assert!(!app.engine().calls()[before..].iter().any(|call| matches!(call,
         EngineCall::Forkchoice { head, .. } if *head == B256::repeat_byte(8))));
 }
 
-/// A ready node follows newer checkpoints without a proposal.
 #[tokio::test]
-async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates_safe() {
+async fn a_ready_node_follows_newer_finalized_checkpoints_and_labels_candidates_safe() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -594,7 +472,6 @@ async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates
     finalize_landing(&app, &fx, 65, LANDED);
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, LANDED);
-    assert_eq!(app.trust.snapshot().eligible_height, Some(2 * LANDED));
 
     finalize_landing(&app, &fx, 66, 2 * LANDED - 1);
     for _ in 0..3 {
@@ -617,29 +494,11 @@ async fn ready_session_follows_newer_finalized_checkpoints_and_labels_candidates
     assert!(app.engine().calls().iter().any(|call| matches!(call,
         EngineCall::Forkchoice { head, safe, finalized } if *head == hash && *safe == hash && *finalized == fx.genesis_hash())));
     commit(&mut app).await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready());
-    assert_eq!(snapshot.target.unwrap().height, 2 * LANDED - 1);
-    assert_eq!(snapshot.trusted_consensus_head.unwrap().hash, hash);
-    assert_eq!(snapshot.eligible_height, Some(2 * LANDED + 1));
+    assert_ready_at(&app, 2 * LANDED - 1);
 }
 
-/// Before a generation's first commit the eligible height is start + 1.
 #[tokio::test]
-async fn the_first_eligible_height_is_the_generation_initial_height() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, fx.genesis.genesis_height, fx.genesis_hash());
-    app.refresh_trust().await.unwrap();
-    assert_ready_at(&app, fx.genesis.genesis_height);
-    assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
-    assert_eq!(app.trust.snapshot().eligible_height, Some(fx.genesis.genesis_height + 1));
-}
-
-/// A checkpoint above the head closes trust until met.
-#[tokio::test]
-async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matched() {
+async fn a_newer_checkpoint_above_the_head_is_pending_until_reached_and_matched() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -653,11 +512,8 @@ async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matc
     app.l1().state().proof_fail_slot = Some((record, L1Error::Rpc("record unavailable".into())));
     app.refresh_trust().await.unwrap();
     let pending = |app: &App<MockL1, MockEngine>| {
-        let snapshot = app.trust.snapshot();
-        assert_eq!(snapshot.phase, TrustPhase::CatchingUp, "{:?}", snapshot.reason);
-        assert_eq!(snapshot.target.unwrap().height, LANDED);
-        assert_eq!(snapshot.eligible_height, None);
-        assert!(snapshot.trusted_consensus_head.is_none());
+        assert_eq!(app.trust.phase(), TrustPhase::CatchingUp, "{:?}", app.trust.reason);
+        assert_eq!(app.trust.target.as_ref().unwrap().height, LANDED);
     };
     pending(&app);
     app.l1().state().fail = Some(L1Error::Rpc("down".into()));
@@ -674,7 +530,6 @@ async fn a_newer_checkpoint_above_the_head_closes_signing_until_reached_and_matc
     pending(&app);
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, LANDED);
-    assert_eq!(app.trust.snapshot().eligible_height, Some(LANDED + 1));
     assert!(app.store.fatal_evidence().unwrap().is_none());
 }
 
@@ -691,9 +546,8 @@ async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     let record = inbox::landing_record_slots(2 * LANDED)[0];
     app.l1().state().proof_fail_slot = Some((record, L1Error::Rpc("record unavailable".into())));
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::CatchingUp);
-    assert!(snapshot.reason.unwrap().contains("slot 257 record at L1 block 66"));
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
+    assert!(app.trust.reason.as_ref().unwrap().contains("record unavailable"));
     fx.plant_l1_block(app.l1(), 67, &landed(&app, &fx, 2 * LANDED));
     app.l1().state().proof_fail_slot = None;
     app.refresh_trust().await.unwrap();
@@ -703,9 +557,8 @@ async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
     }));
 }
 
-/// A conflicting newer checkpoint revokes.
 #[tokio::test]
-async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_running() {
+async fn a_conflicting_newer_checkpoint_halts_and_refuses_a_restart() {
     for el_conflict in [true, false] {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
@@ -715,23 +568,20 @@ async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_ru
         app.refresh_trust().await.unwrap();
         assert_ready_at(&app, LANDED);
         let mut inbox = landed(&app, &fx, 2 * LANDED);
-        if el_conflict {
+        let kind = if el_conflict {
             inbox.last_checkpoint_hash = B256::repeat_byte(0xc4);
-            let record = inbox::landing_record_slots(2 * LANDED)[0];
-            app.l1().state().proof_fail_slot =
-                Some((record, L1Error::Rpc("record unavailable".into())));
+            "checkpoint hash mismatch"
         } else {
             inbox.last_checkpoint_comet_hash = B256::repeat_byte(0xc5);
-        }
+            "Comet hash mismatch"
+        };
         fx.advance_l1(app.l1(), 66, &inbox);
-        app.refresh_trust().await.expect("a revocation keeps the process running");
-        let snapshot = app.trust.snapshot();
-        assert_eq!(snapshot.phase, TrustPhase::Halted, "EL conflict {el_conflict}");
-        assert_eq!(snapshot.eligible_height, None);
-        let kind = if el_conflict { "checkpoint hash mismatch" } else { "Comet hash mismatch" };
-        assert!(snapshot.reason.unwrap().contains(kind));
-        assert!(app.store.fatal_evidence().unwrap().is_some());
-        assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
+        let result = app.refresh_trust().await;
+        assert!(
+            matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains(kind)),
+            "{result:?}"
+        );
+        assert!(!app.trust.is_ready());
         let restarted = App::new(
             fx.l1(),
             app.engine().reopen(),
@@ -743,45 +593,23 @@ async fn a_conflicting_newer_checkpoint_revokes_trust_while_the_process_keeps_ru
     }
 }
 
-/// At startup an EL hash mismatch halts even before the slot 257 read.
 #[tokio::test]
-async fn a_startup_el_mismatch_halts_while_the_record_is_unavailable() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    commit_to(&mut app, &fx, LANDED).await;
-    fx.advance_l1(app.l1(), 66, &fx.inbox_at_checkpoint(LANDED, B256::repeat_byte(0xc4)));
-    let record = inbox::landing_record_slots(LANDED)[0];
-    app.l1().state().proof_fail_slot = Some((record, L1Error::Rpc("record unavailable".into())));
-    let result = app.refresh_trust().await;
-    assert!(
-        matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains("checkpoint hash mismatch")),
-        "{result:?}"
-    );
-    assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-}
-
-/// A larger own-L1 generation revokes a ready node.
-#[tokio::test]
-async fn a_larger_generation_in_the_finalized_view_revokes_a_ready_node() {
+async fn a_larger_generation_in_the_finalized_view_halts_a_ready_node() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
-    let mut inbox = fx.inbox.clone();
-    inbox.recovery_generation += 1;
+    assert!(app.trust.is_ready());
+    let before = store_files(dir.path());
+    let inbox = InboxStorage { recovery_generation: 1, ..fx.inbox.clone() };
     fx.advance_l1(app.l1(), 101, &inbox);
-    app.refresh_trust().await.expect("a revocation keeps the process running");
-    let snapshot = app.trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::Halted);
-    assert_eq!(snapshot.eligible_height, None);
-    assert!(snapshot.reason.unwrap().contains("recovery generation"));
-    assert!(app.status().unwrap().superseded);
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-    assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
+    let result = app.refresh_trust().await;
+    assert!(
+        matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains("superseded")),
+        "{result:?}"
+    );
+    assert_superseded_store(&fx, dir.path(), &before);
 }
 
 /// An unavailable read keeps the match and backs off.
@@ -792,58 +620,18 @@ async fn an_unavailable_latest_checkpoint_keeps_the_matched_result() {
     let mut app = initialized(&fx, dir.path()).await;
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
     app.l1().state().fail = Some(L1Error::Rpc("down".into()));
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready());
-    assert_eq!(snapshot.eligible_height, Some(fx.genesis.genesis_height + 1));
+    assert!(app.trust.is_ready());
     let before = app.l1().calls().len();
     app.refresh_trust().await.unwrap();
     assert_eq!(app.l1().calls().len(), before, "paused");
     app.l1().state().fail = None;
-    tokio::time::advance(crate::app::trust::FOLLOW_RETRY_INITIAL).await;
+    tokio::time::advance(crate::app::trust::MATCHED_RETRY).await;
     app.refresh_trust().await.unwrap();
     assert_eq!(app.l1().calls()[before..], [L1Call::Finalized]);
-    assert!(app.trust.snapshot().is_ready());
-}
-
-/// Anchor-proven checkpoints above the parent pause signing; conflicts revoke.
-#[tokio::test]
-async fn proposal_checkpoints_above_the_parent_pend_and_conflicting_ones_revoke() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    commit_to(&mut app, &fx, LANDED - 1).await;
-    finalize_landing(&app, &fx, 65, LANDED - 1);
-    app.refresh_trust().await.unwrap();
-    assert_ready_at(&app, LANDED - 1);
-    let env = next_envelope(&app, &fx);
-    target(&app, &fx, LANDED, env.block.header.hash_slow());
-    let ahead = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 100)));
-    let logs = crate::test_utils::LogCapture::start();
-    assert_eq!(super::proposal::rejected(&mut app, &ahead).await, "checkpoint_above_parent");
-    assert!(logs.at("ERROR").iter().any(|line| line.contains("checkpoint_above_parent")));
-    let snapshot = app.trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::CatchingUp);
-    assert_eq!(snapshot.target.unwrap().height, LANDED);
-    assert_eq!(snapshot.eligible_height, None);
-
-    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    finalize(&mut app, finalize_req(&req)).await.unwrap();
-    commit(&mut app).await.unwrap();
-    app.refresh_trust().await.unwrap();
-    assert_ready_at(&app, LANDED);
-    assert!(app.store.fatal_evidence().unwrap().is_none());
-
-    fx.advance_l1(app.l1(), 101, &fx.inbox_at_checkpoint(LANDED - 2, B256::repeat_byte(0xc4)));
-    let conflicting = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 101)));
-    assert_eq!(super::proposal::rejected(&mut app, &conflicting).await, "checkpoint_conflict");
-    let snapshot = app.trust.snapshot();
-    assert_eq!(snapshot.phase, TrustPhase::Halted);
-    assert!(snapshot.reason.unwrap().contains("differs from the local block"));
-    assert!(app.store.fatal_evidence().unwrap().is_some());
-    assert_eq!(app.trust.begin_session().phase, TrustPhase::Halted);
+    assert!(app.trust.is_ready());
 }
 
 /// Every grant checks the fork time at the target's L1 block.
@@ -864,13 +652,12 @@ async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
     let hash = app.engine().state().chain[&LANDED].hash_slow();
     target(&app, &fx, LANDED, hash);
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(!snapshot.is_ready());
-    assert!(snapshot.reason.unwrap().contains("EtnaInbox fork time"));
+    assert!(!app.trust.is_ready());
+    assert!(app.trust.reason.as_ref().unwrap().contains("EtnaInbox fork time"));
     app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready(), "{:?}", app.trust.snapshot().reason);
-    let l1_hash = app.trust.snapshot().target.unwrap().l1_hash;
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
+    let l1_hash = app.trust.target.as_ref().unwrap().l1_hash;
     assert!(app.l1().calls().iter().any(|call| matches!(call,
         L1Call::CallAt { address, hash, .. } if *address == fx.params.inbox && *hash == l1_hash)));
 
@@ -883,7 +670,7 @@ async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
         matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains("etnaForkTime")),
         "{result:?}"
     );
-    assert!(!restarted.trust.snapshot().is_ready());
+    assert!(!restarted.trust.is_ready());
 }
 
 /// At a nonzero start S trust also needs the `EtnaStaking` implementation proven; none waits.
@@ -919,10 +706,8 @@ async fn missing_staking_proof_keeps_trust_closed() {
         .insert(signal_service, Ok(signal_service_implementation));
 
     let closed = |app: &App<MockL1, MockEngine>, needle: &str| {
-        let snapshot = app.trust.snapshot();
-        assert!(!snapshot.is_ready());
-        assert_ne!(snapshot.phase, TrustPhase::Halted);
-        let reason = snapshot.reason.unwrap_or_default();
+        assert!(!app.trust.is_ready());
+        let reason = app.trust.reason.as_deref().unwrap_or_default();
         assert!(reason.contains(needle), "{reason}");
     };
     app.refresh_trust().await.unwrap();
@@ -966,10 +751,9 @@ async fn restart_equal_and_above_checkpoint_require_fresh_proof_and_linked_histo
             crate::test_utils::test_options(),
         );
         target(&restarted, &fx, checkpoint, hash);
-        assert!(!restarted.trust.snapshot().is_ready());
+        assert!(!restarted.trust.is_ready());
         restarted.refresh_trust().await.unwrap();
-        assert!(restarted.trust.snapshot().is_ready());
-        assert_eq!(restarted.trust.snapshot().committed_head.unwrap().height, 2 * LANDED);
+        assert!(restarted.trust.is_ready());
     }
     let mut restarted = app_with(
         fx.l1(),
@@ -982,20 +766,12 @@ async fn restart_equal_and_above_checkpoint_require_fresh_proof_and_linked_histo
     let missing = restarted.engine().state().chain.remove(&1).unwrap();
     restarted.refresh_trust().await.unwrap();
     assert!(
-        !restarted.trust.snapshot().is_ready(),
+        !restarted.trust.is_ready(),
         "missing intermediate history does not establish ancestry"
     );
     restarted.engine().state().chain.insert(1, missing);
     restarted.refresh_trust().await.unwrap();
-    assert!(restarted.trust.snapshot().is_ready());
-    let json: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap())
-            .unwrap();
-    assert!(
-        json.get("phase").is_none() &&
-            json.get("target").is_none() &&
-            json.get("session_id").is_none()
-    );
+    assert!(restarted.trust.is_ready());
 }
 
 #[tokio::test]
@@ -1015,12 +791,12 @@ async fn wrong_account_and_slot_set_in_latest_checkpoint_proofs_halt() {
         let error = app.refresh_trust().await.unwrap_err();
         assert!(matches!(error, AbciError::SafetyHalt(_)));
         assert!(error.to_string().contains("Inbox proof at"));
-        assert!(!app.trust.snapshot().is_ready());
+        assert!(!app.trust.is_ready());
     }
 }
 
 #[tokio::test]
-async fn typed_l1_adapter_integrity_errors_latch_halt_across_recovery_and_reconnect() {
+async fn typed_l1_adapter_integrity_errors_halt() {
     let hash = B256::repeat_byte(9);
     let cases = [
         L1Error::ProofAddressMismatch {
@@ -1048,19 +824,11 @@ async fn typed_l1_adapter_integrity_errors_latch_halt_across_recovery_and_reconn
             matches!(result, Err(AbciError::SafetyHalt(_))),
             "typed integrity failure must halt: {error}; got {result:?}"
         );
-        assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
-        let reason = app.trust.snapshot().reason;
-        app.l1().state().proof_fail = None;
-        app.l1().state().header_fail = None;
-        app.trust.begin_session();
-        app.refresh_trust().await.unwrap();
-        assert!(!app.trust.snapshot().is_ready());
-        assert_eq!(app.trust.snapshot().reason, reason, "first integrity failure remains sticky");
     }
 }
 
 #[tokio::test]
-async fn typed_engine_header_integrity_errors_latch_halt() {
+async fn typed_engine_header_integrity_errors_halt() {
     use crate::engine::EngineError;
     for error in [
         EngineError::HeaderHashMismatch {
@@ -1077,9 +845,6 @@ async fn typed_engine_header_integrity_errors_latch_halt() {
         target(&app, &fx, 0, fx.genesis_hash());
         app.engine().state().header_script.push_back(Err(error));
         assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-        app.trust.begin_session();
-        app.refresh_trust().await.unwrap();
-        assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
     }
 }
 
@@ -1096,38 +861,11 @@ async fn typed_source_unavailability_and_capability_errors_remain_retryable() {
         target(&app, &fx, 0, fx.genesis_hash());
         app.l1().state().header_fail = Some(error);
         app.refresh_trust().await.unwrap();
-        assert!(!app.trust.snapshot().is_ready());
-        assert_ne!(app.trust.snapshot().phase, TrustPhase::Halted);
+        assert!(!app.trust.is_ready());
         app.l1().state().header_fail = None;
         app.refresh_trust().await.unwrap();
-        assert!(app.trust.snapshot().is_ready());
+        assert!(app.trust.is_ready());
     }
-}
-
-#[tokio::test]
-async fn stale_adapter_integrity_failure_does_not_stop_new_session_recovery() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, 0, fx.genesis_hash());
-    app.l1().state().header_fail = Some(L1Error::HeaderNumberMismatch { requested: 100, got: 99 });
-    app.l1().state().delay = Some(Duration::from_millis(20));
-    let l1 = app.l1.clone();
-    let handle = app.trust_handle();
-    let (result, current) = tokio::join!(app.refresh_trust(), async {
-        // Allocate the new session while the old acquisition is suspended in its L1 call.
-        while l1.state().in_flight == 0 {
-            tokio::task::yield_now().await;
-        }
-        handle.begin_session()
-    });
-    result.expect("a stale fatal result must not terminate the app worker");
-    assert_eq!(handle.snapshot().session_id, current.session_id);
-    assert_eq!(handle.snapshot().phase, TrustPhase::Acquiring);
-    app.l1().state().header_fail = None;
-    app.l1().state().delay = None;
-    app.refresh_trust().await.unwrap();
-    assert!(handle.check_session(&current.session_id).is_ready());
 }
 
 #[tokio::test]
@@ -1140,7 +878,7 @@ async fn authenticated_genesis_landing_requires_zero_comet_hash() {
     fx.plant_l1_block(app.l1(), 100, &inbox);
     app.l1().set_finalized(100);
     assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
 }
 
 #[tokio::test]
@@ -1172,30 +910,11 @@ async fn committed_comet_history_is_required_and_survives_restart() {
     target(&restarted, &fx, LANDED, el);
     restarted.store.comet_hashes().remove(LANDED).expect("LANDED is committed");
     restarted.refresh_trust().await.unwrap();
-    assert!(!restarted.trust.snapshot().is_ready());
-    assert!(restarted.trust.snapshot().reason.unwrap().contains("missing committed Comet"));
+    assert!(!restarted.trust.is_ready());
+    assert!(restarted.trust.reason.as_ref().unwrap().contains("missing committed Comet"));
     restarted.store.save_comet_hash(LANDED, comet).unwrap();
     restarted.refresh_trust().await.unwrap();
-    assert!(restarted.trust.snapshot().is_ready());
-    restarted.trust.begin_session();
-    let inbox = InboxStorage {
-        last_checkpoint_comet_hash: B256::repeat_byte(0xaa),
-        ..landed(&restarted, &fx, LANDED)
-    };
-    fx.plant_l1_block(restarted.l1(), 101, &inbox);
-    restarted.l1().set_finalized(101);
-    assert!(matches!(restarted.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-    assert!(restarted.store.fatal_evidence().unwrap().is_some());
-    assert!(matches!(
-        App::new(
-            fx.l1(),
-            app.engine().reopen(),
-            fx.params.clone(),
-            Store::volatile(dir.path().into()),
-            crate::test_utils::test_options()
-        ),
-        Err(AbciError::SafetyHalt(_))
-    ));
+    assert!(restarted.trust.is_ready());
 }
 
 #[tokio::test]
@@ -1257,13 +976,11 @@ async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history
 
     app.l1().set_finalized(65);
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
 
     app.l1().set_finalized(66);
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready(), "{:?}", snapshot.reason);
-    assert_eq!(snapshot.target.unwrap().height, 2 * LANDED);
+    assert_ready_at(&app, 2 * LANDED);
 }
 
 /// A pinned target that fell into pruned Comet history is replaced, not waited on.
@@ -1281,7 +998,7 @@ async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
     };
     fx.advance_l1(app.l1(), 65, &inbox);
     app.refresh_trust().await.unwrap();
-    let pinned = app.trust.snapshot().target.unwrap().height;
+    let pinned = app.trust.target.as_ref().unwrap().height;
     assert_eq!(pinned, LANDED, "pinned above the head");
     finalize(&mut app, finalize_req(&req)).await.unwrap();
     commit(&mut app).await.unwrap();
@@ -1291,9 +1008,7 @@ async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
     assert!(app.state().unwrap().comet_history_floor() > LANDED, "below the anchored checkpoint");
 
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready(), "{:?}", snapshot.reason);
-    assert_eq!(snapshot.target.unwrap().height, 2 * LANDED);
+    assert_ready_at(&app, 2 * LANDED);
 }
 
 /// Plants and finalizes L1 block 100 holding `inbox` with storage `slot` set to `word`.
@@ -1330,10 +1045,8 @@ async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_compari
             fourth_word,
         );
         app.refresh_trust().await.unwrap();
-        let snapshot = app.trust.snapshot();
-        assert!(snapshot.is_ready(), "checkpoint {checkpoint}: {:?}", snapshot.reason);
-        let target = snapshot.target.unwrap();
-        assert_eq!(target.height, checkpoint);
+        assert_ready_at(&app, checkpoint);
+        let target = app.trust.target.as_ref().unwrap();
         assert_eq!(target.hash, app.engine().state().chain[&checkpoint].hash_slow());
         assert_eq!(target.comet_hash, app.store.load_comet_hash(checkpoint).unwrap());
         assert!(app.store.fatal_evidence().unwrap().is_none());
@@ -1341,9 +1054,8 @@ async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_compari
 }
 
 fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {
-    let snapshot = app.trust.snapshot();
-    assert!(snapshot.is_ready(), "{:?}", snapshot.reason);
-    assert_eq!(snapshot.target.unwrap().height, height);
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
+    assert_eq!(app.trust.target.as_ref().unwrap().height, height);
 }
 
 /// A reserved bit in word 1 of the landing record or above generation 0's start
@@ -1366,38 +1078,7 @@ async fn landing_record_with_a_reserved_bit_is_invalid() {
         let error = app.refresh_trust().await.unwrap_err();
         assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
         assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
-        assert!(!app.trust.snapshot().is_ready());
-    }
-}
-
-/// A pinned target's landing record cannot change: a different Comet hash halts.
-#[tokio::test]
-async fn pinned_target_changing_only_the_comet_hash_is_rejected() {
-    for reconnect in [false, true] {
-        let reason = "authenticated checkpoint conflicts with retained floor";
-        let fx = Fixture::genesis(1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = initialized(&fx, dir.path()).await;
-        commit_to(&mut app, &fx, LANDED - 1).await;
-        let env = next_envelope(&app, &fx);
-        target(&app, &fx, LANDED, env.block.header.hash_slow());
-        app.refresh_trust().await.unwrap();
-        assert_eq!(app.trust.snapshot().target.unwrap().height, LANDED);
-        let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-        finalize(&mut app, finalize_req(&req)).await.unwrap();
-        commit(&mut app).await.unwrap();
-        let changed = InboxStorage {
-            last_checkpoint_comet_hash: B256::repeat_byte(0x5a),
-            ..landed(&app, &fx, LANDED)
-        };
-        fx.advance_l1(app.l1(), 101, &changed);
-        if reconnect {
-            app.trust.begin_session();
-        }
-        let error = app.refresh_trust().await.unwrap_err();
-        assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
-        assert!(error.to_string().contains(reason), "{error}");
-        assert_eq!(app.trust.snapshot().phase, TrustPhase::Halted);
+        assert!(!app.trust.is_ready());
     }
 }
 
@@ -1423,15 +1104,12 @@ async fn trust_stays_closed_until_the_execution_floor_is_checked() {
     app.engine().state().historical_state.insert(floor.hash);
 
     app.refresh_trust().await.unwrap();
-    let snapshot = app.trust.snapshot();
-    assert!(!snapshot.is_ready());
-    assert!(snapshot.reason.unwrap().contains("execution floor"));
+    assert!(!app.trust.is_ready());
+    assert!(app.trust.reason.as_ref().unwrap().contains("execution floor"));
 
     info(&mut app).await.expect("the EL serves the floor and its state");
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, LANDED);
-    // Right after a start at s the only eligible height is s + 1.
-    assert_eq!(app.trust.snapshot().eligible_height, Some(LANDED + 1));
 }
 
 /// `FinalizeBlock` before any `Info` still checks the execution floor.

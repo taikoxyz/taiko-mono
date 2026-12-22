@@ -2,10 +2,9 @@
 use crate::{
     CmtClient, StandaloneReth,
     app::{AppConfig, AppNode, free_port},
-    boot::{RethNode, host_user, jwt_path, local_url, make_world_writable},
-    cometbft::{HomeConfig, write_home},
-    docker::{DockerEnv, docker},
-    signer::{CometLaunch, SignerNode, signer_transport_keygen},
+    boot::{RethNode, jwt_path},
+    cleanup,
+    comet_node::{CometNode, start_validators},
     wait_until,
 };
 use abci::{ChainParams, RpcL1Source, build_genesis};
@@ -24,69 +23,32 @@ pub struct ContractConsensus {
     pub genesis_json: String,
     /// The ABCI apps.
     apps: Vec<AppNode>,
-    /// Supervisors over caller-owned signing files.
-    signers: Vec<SignerNode>,
-    /// Comet container names.
-    names: Vec<String>,
+    /// The CometBFT nodes, over caller-owned key directories.
+    comets: Vec<CometNode>,
     /// The ELs of every validator after the first.
     extra_el: Vec<StandaloneReth>,
-    /// The Comet network and containers.
-    docker: DockerEnv,
     /// Comet homes and app stores.
     tmp: TempDir,
     /// Suppresses failure diagnostics after clean teardown.
     stopped: bool,
-    /// Whether Comet runs on this host rather than in the `names` containers.
-    native: bool,
 }
 impl ContractConsensus {
-    /// Starts one validator, with its own EL, per signer directory.
+    /// Starts one validator, with its own EL, per key directory.
     pub async fn start(
         l1_http: Url,
         l2: &StandaloneReth,
         params: ChainParams,
-        signer_dirs: Vec<PathBuf>,
+        key_dirs: Vec<PathBuf>,
     ) -> Result<Self> {
-        Self::start_mode(l1_http, l2, params, signer_dirs, false).await
-    }
-
-    /// Like [`ContractConsensus::start`], with Comet as host processes (`ETNA_COMET_BIN`).
-    pub async fn start_native(
-        l1_http: Url,
-        l2: &StandaloneReth,
-        params: ChainParams,
-        signer_dirs: Vec<PathBuf>,
-    ) -> Result<Self> {
-        Self::start_mode(l1_http, l2, params, signer_dirs, true).await
-    }
-
-    /// Starts the validators; each signer directory needs a key and a domains log.
-    async fn start_mode(
-        l1_http: Url,
-        l2: &StandaloneReth,
-        params: ChainParams,
-        signer_dirs: Vec<PathBuf>,
-        native: bool,
-    ) -> Result<Self> {
-        ensure!(!signer_dirs.is_empty(), "validators required");
+        ensure!(!key_dirs.is_empty(), "validators required");
+        cleanup::install()?;
         let tmp = tempfile::Builder::new().prefix("real-consensus-").tempdir_in("/tmp")?;
-        let name = tmp.path().file_name().unwrap().to_string_lossy().into_owned();
-        let mut docker = DockerEnv::create(format!("{name}-net")).await?;
         let provider =
             rpc::client::connect_http_with_timeout(l1_http.clone(), Duration::from_secs(10));
-        let genesis_doc = build_genesis(&RpcL1Source::new(provider), &params).await?;
-        let genesis_json = genesis_doc.to_json_pretty();
-        let n = signer_dirs.len();
-        let names: Vec<_> = (0..n).map(|i| format!("{name}-{i}")).collect();
-        let nodes = crate::node_keys(n);
+        let genesis = build_genesis(&RpcL1Source::new(provider), &params).await?;
         let mut apps = Vec::new();
-        let mut signers = Vec::new();
-        let mut peers = Vec::new();
         let mut extra_el = Vec::new();
-        let image = std::env::var("COMETBFT_IMAGE").unwrap_or_else(|_| "cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5".into());
-        let user = host_user().await?;
-        let native_p2p = (0..n).map(|_| free_port()).collect::<Result<Vec<_>>>()?;
-        for i in 0..n {
+        for i in 0..key_dirs.len() {
             if i > 0 {
                 extra_el.push(StandaloneReth::start().await?);
             }
@@ -101,122 +63,19 @@ impl ContractConsensus {
                 port: free_port()?,
             })
             .await?;
-            let home = tmp.path().join(format!("comet-{i}"));
-            let persistent_peers = (0..n)
-                .filter(|j| *j != i)
-                .map(|j| {
-                    if native {
-                        format!("{}@127.0.0.1:{}", nodes[j].node_id(), native_p2p[j])
-                    } else {
-                        format!("{}@{}:26656", nodes[j].node_id(), names[j])
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(",");
-            let rpc_port = free_port()?;
-            let signer_port = free_port()?;
-            let proxy = format!(
-                "tcp://{}:{}",
-                if native { "127.0.0.1" } else { "host.docker.internal" },
-                app.port()
-            );
-            // Native: this marker selects the Unix transport; the supervisor picks the socket.
-            let transport_key = tmp.path().join(format!("transport-{i}.json"));
-            let (signer_address, listener) = if native {
-                ("unix://run/signer.sock".into(), String::new())
-            } else {
-                let peer = signer_transport_keygen(&transport_key)?;
-                (
-                    format!("noise://{peer}@127.0.0.1:{signer_port}"),
-                    format!("noise://{peer}@0.0.0.0:26659"),
-                )
-            };
-            write_home(
-                &home,
-                &HomeConfig {
-                    moniker: &names[i],
-                    proxy_app: &proxy,
-                    timeout_commit_ms: 250,
-                    persistent_peers: &persistent_peers,
-                    genesis_json: &genesis_json,
-                    signer_addr: &signer_address,
-                    node: &nodes[i],
-                },
-            )?;
-            crate::signer::init_signer_state(&signer_dirs[i], &genesis_doc.chain_id)?;
-            let signer = SignerNode::existing(
-                signer_dirs[i].clone(),
-                tmp.path().join(format!("app-{i}/checkpoint-trust.sock")),
-                genesis_doc.chain_id.clone(),
-            )?;
-            if native {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(
-                    home.join("config/node_key.json"),
-                    std::fs::Permissions::from_mode(0o600),
-                )?;
-                let path = home.join("config/config.toml");
-                let config = std::fs::read_to_string(&path)?
-                    .replace("tcp://0.0.0.0:26657", &format!("tcp://127.0.0.1:{rpc_port}"))
-                    .replace("tcp://0.0.0.0:26656", &format!("tcp://127.0.0.1:{}", native_p2p[i]));
-                std::fs::write(path, config)?;
-                let signer = signer.native(home);
-                signer.start()?;
-                peers.push(CmtClient::new(local_url(rpc_port)?));
-                apps.push(app);
-                signers.push(signer);
-                continue;
-            }
-            let signer = signer.supervised(
-                home.clone(),
-                CometLaunch::Docker { container: names[i].clone(), transport_key },
-            );
-            make_world_writable(&home)?;
-            let mount = format!("{}:/cometbft", home.display());
-            let rpc = format!("127.0.0.1:{rpc_port}:26657");
-            let pv = format!("127.0.0.1:{signer_port}:26659");
-            docker
-                .create_container(
-                    &names[i],
-                    &[
-                        "--add-host",
-                        "host.docker.internal:host-gateway",
-                        "--user",
-                        &user,
-                        "-p",
-                        &rpc,
-                        "-p",
-                        &pv,
-                        "-v",
-                        &mount,
-                        "--entrypoint",
-                        "/usr/bin/cometbft",
-                        &image,
-                        "start",
-                        "--home",
-                        "/cometbft",
-                        "--priv_validator_laddr",
-                        &listener,
-                    ],
-                )
-                .await?;
-            signer.start()?;
-            peers.push(CmtClient::new(local_url(rpc_port)?));
             apps.push(app);
-            signers.push(signer);
         }
+        let (comets, peers) =
+            start_validators(tmp.path(), &apps, &key_dirs, &genesis.chain_id, 250)?;
         let this = Self {
             cmt: peers[0].clone(),
             peers,
-            genesis_json,
+            genesis_json: genesis.to_json_pretty(),
             apps,
-            signers,
-            names,
+            comets,
             extra_el,
-            docker,
             tmp,
             stopped: false,
-            native,
         };
         this.wait_for_height(1).await?;
         Ok(this)
@@ -249,14 +108,14 @@ impl ContractConsensus {
         let el = if i == 0 { first } else { &self.extra_el[i - 1] };
         (el.http.clone(), el.auth.clone())
     }
-    /// Validator `i`'s HRS state.
+    /// The last signature validator `i` recorded.
     pub fn signing_state(&self, i: usize) -> Result<serde_json::Value> {
-        self.signers[i].state()
+        self.comets[i].state()
     }
 
-    /// Validator `i`'s HRS path for this chain.
+    /// The path of validator `i`'s last signature.
     pub fn signing_state_path(&self, i: usize) -> PathBuf {
-        self.signers[i].state_path()
+        self.comets[i].state_path()
     }
 
     /// The genesis chain ID every validator signs for.
@@ -265,22 +124,15 @@ impl ContractConsensus {
         Ok(genesis["chain_id"].as_str().context("genesis chain_id")?.to_owned())
     }
 
-    /// Stops validator `i`, keeping its state. The container is stopped too, as a killed
-    /// supervisor can leave it running.
-    pub async fn stop_node(&mut self, i: usize) -> Result<()> {
-        self.signers[i].stop();
-        let stopped = if self.native {
-            Ok(())
-        } else {
-            docker(&["stop", "--time", "10", &self.names[i]]).await.map(drop)
-        };
+    /// Stops validator `i`, keeping its state.
+    pub async fn stop_node(&mut self, i: usize) {
+        self.comets[i].stop();
         self.apps[i].stop().await;
-        stopped
     }
-    /// Restarts the app, then its supervised Comet.
+    /// Restarts validator `i`.
     pub async fn restart_node(&mut self, i: usize) -> Result<()> {
         self.apps[i].launch().await?;
-        self.signers[i].start()
+        self.comets[i].start()
     }
     /// Fails with a [`Fatal`](crate::Fatal) error when an app halted or stopped on its own.
     pub fn check_apps(&self) -> Result<()> {
@@ -302,12 +154,11 @@ impl ContractConsensus {
         )
         .await
     }
-    /// Stops every node, then removes the Docker resources.
+    /// Stops every node.
     pub async fn stop(mut self) -> Result<()> {
         for i in 0..self.apps.len() {
-            self.stop_node(i).await?;
+            self.stop_node(i).await;
         }
-        self.docker.cleanup().await?;
         for el in self.extra_el.drain(..) {
             el.stop().await?;
         }
@@ -316,21 +167,14 @@ impl ContractConsensus {
     }
 }
 impl Drop for ContractConsensus {
-    /// Dumps diagnostics unless stopped, then reaps this fixture's resources.
+    /// Prints diagnostics unless stopped.
     fn drop(&mut self) {
         if !self.stopped {
-            for app in &self.apps {
+            for (app, comet) in self.apps.iter().zip(&self.comets) {
                 eprintln!("real consensus app halt: {:?}", app.halt());
+                comet.dump_logs();
             }
-            for signer in &self.signers {
-                signer.dump_logs();
-            }
-            self.docker.dump_logs();
         }
-        for signer in &self.signers {
-            signer.stop();
-        }
-        self.docker.cleanup_blocking();
     }
 }
 

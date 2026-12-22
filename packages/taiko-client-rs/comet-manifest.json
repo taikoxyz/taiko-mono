@@ -41,19 +41,15 @@
     "linux/arm64": "upstream published no arm64 executable for v0.40.1: the GitHub release has no assets (its release job failed the version check, since the source reports 0.39.0), and the linux/arm64 image sha256:39473d64619478effa1674a21a2f60a998dc91c84b58449bb619861aa30aaf0c holds the same x86-64 executable as linux/amd64, sha256 a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81, because DOCKER/Dockerfile passes an undeclared TARGETPLATFORM to make build-linux"
   },
   "configuration": {
-    "priv_validator_laddr": "unix://<comet-home>/run/signer-<16 hex>.sock or noise://<signer-peer-id>@<ip>:<port>",
     "blocksync.adaptive_sync": false,
     "consensus.double_sign_check_height": 0,
     "consensus.block_time_tolerance": "1m0s",
-    "consensus.timeout_commit": { "min": "4s" },
+    "consensus.timeout_commit": "4s",
     "p2p.pex": false,
     "p2p.seeds": "",
     "p2p.seed_mode": false,
     "p2p.libp2p.enabled": false,
-    "rpc.unsafe": false,
     "p2p.max_num_inbound_peers": 0,
-    "p2p.unconditional_peer_ids": "exactly the listed inbound peer IDs (ETNA_P2P_INBOUND_PEER_IDS)",
-    "db_backend": ["goleveldb", "pebbledb"],
-    "pending_evidence_store": "<db_dir>/evidence.db, deleted with Comet stopped before every start"
+    "rpc.unsafe": false
   }
 }

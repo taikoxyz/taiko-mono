@@ -1,8 +1,8 @@
 //! Docker devnet harness for the Etna PoS `abci` app.
 //!
 //! [`Devnet::start`] boots one throw-away devnet per test: an anvil L1 with a planted Inbox whose
-//! `minTotalStake` is 2^256 − 1 ([`Planter`]), and per validator one alethia-reth EL and one
-//! CometBFT node (docker containers on a private network) plus one in-process `abci` app on its
+//! `minTotalStake` is 2^256 − 1 ([`Planter`]), and per validator one alethia-reth EL (both docker
+//! containers), one host CometBFT behind `etna-comet start`, and one in-process `abci` app on its
 //! own OS thread and tokio runtime, so a test can stop and restart it ([`Devnet::app_stop`],
 //! [`Devnet::app_start`], [`Devnet::node_stop`]). A background fake lander advances only
 //! `lastCheckpoint`. Scenarios stake through [`Staking`].
@@ -15,6 +15,7 @@ mod anvil;
 mod app;
 mod boot;
 mod cleanup;
+mod comet_node;
 mod cometbft;
 mod consensus;
 mod devnet;
@@ -25,11 +26,11 @@ mod l1;
 mod l2;
 mod lander;
 mod planter;
-mod signer;
 mod staking;
 mod wait;
 
 pub use anvil::StandaloneAnvil;
+pub use comet_node::{comet_command, create_validator_key, init_signing_state, signing_state_path};
 pub use cometbft::{CmtClient, CmtStatus, CmtValidator};
 pub use consensus::ContractConsensus;
 pub use devnet::{Devnet, DevnetSpec, init_tracing};
@@ -40,10 +41,6 @@ pub use l2::{
     DEV_KEY, anchor_of, dev_signer, extra_data_of, first_anchored_at, send_transfer, sign_transfer,
 };
 pub use planter::{InboxValues, NextBlock, Planter};
-pub use signer::{
-    full_node_command, init_signer_domains_log, init_signer_state, signer_binary,
-    signer_domains_log, signer_hrs, supervisor_command, test_comet_manifest,
-};
 pub use staking::{
     Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, next_full_store,
     registration_preimage, staker,

@@ -34,32 +34,23 @@ pub(super) fn document(fx: &Fixture, w: &RecoveryWitness) -> GenesisDoc {
 /// The `InitChain` request CometBFT sends for a genesis document.
 pub(super) use crate::test_utils::init_chain_request as request;
 
+/// CometBFT sends `InitChain` again while the app's `Info` reports height zero at the start.
 #[tokio::test]
-async fn recovery_init_preserves_guarded_signer_session_on_first_and_replayed_handshake() {
+async fn a_replayed_recovery_init_keeps_the_trust_at_the_start() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     let doc = document(&fx, &w);
-    let first = app.trust.begin_session();
-    assert!(!first.is_ready());
     init_chain(&mut app, request(&doc)).await.unwrap();
-    assert_eq!(app.trust.snapshot().session_id, first.session_id);
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
     // At the start c only the EL hash is compared; no Comet block exists.
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
-    // The eligible height is c + 1.
-    assert_eq!(app.trust.snapshot().eligible_height, Some(7));
-    // Stock Comet replays InitChain while app Info still reports zero at the start.
-    let rearmed = app.trust.begin_session();
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
     init_chain(&mut app, request(&doc)).await.unwrap();
-    assert_eq!(app.trust.snapshot().session_id, rearmed.session_id);
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
 }
 
 #[tokio::test]
@@ -199,19 +190,11 @@ async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_co
     let dir = tempfile::tempdir().unwrap();
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    // Before InitChain there is no authenticated reason to accept an older landing generation.
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready());
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     app.refresh_trust().await.unwrap();
-    assert!(app.trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
     assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
-    // A later generation revokes trust; the process keeps running.
-    checkpoint_at(&fx, app.l1(), &w, 121, 6, retained(&w), 2);
-    app.refresh_trust().await.expect("a revocation keeps the process running");
-    assert!(!app.trust.snapshot().is_ready());
-    assert!(app.status().unwrap().superseded);
 }
 
 #[tokio::test]
@@ -257,18 +240,18 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     replay.l1().insert_header(anchor_header);
     replay.l1().set_finalized(121);
     replay.refresh_trust().await.unwrap();
-    assert!(!replay.trust.snapshot().is_ready());
+    assert!(!replay.trust.is_ready());
     for req in requests {
         decide(&mut replay, &req).await;
     }
-    assert!(!replay.trust.snapshot().is_ready());
+    assert!(!replay.trust.is_ready());
     replay.refresh_trust().await.unwrap();
-    assert!(replay.trust.snapshot().is_ready());
-    replay.trust.begin_session();
+    assert!(replay.trust.is_ready());
+    replay.trust = Default::default();
     replay.store.comet_hashes().remove(12).expect("12 is committed");
     replay.state.as_mut().unwrap().last_comet_hash = B256::repeat_byte(0xff);
     assert!(matches!(replay.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-    assert!(!replay.trust.snapshot().is_ready());
+    assert!(!replay.trust.is_ready());
 }
 
 #[test]
@@ -308,8 +291,8 @@ async fn recovery_genesis_is_identical_when_latest_admission_target_advances() {
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     init_chain(&mut app, request(&next)).await.unwrap();
     app.refresh_trust().await.unwrap();
-    assert_eq!(app.trust.snapshot().target.unwrap().height, 18);
-    assert!(!app.trust.snapshot().is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().height, 18);
+    assert!(!app.trust.is_ready());
 }
 
 /// InitChain points the EL at c's hash and waits until it syncs.
@@ -339,19 +322,12 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     };
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), opts);
-    let trust = app.trust_handle();
     let req = request(&document(&fx, &w));
     let waiting =
         tokio::time::timeout(Duration::from_millis(300), init_chain(&mut app, req.clone())).await;
     assert!(waiting.is_err(), "another block at c must keep InitChain pending: {waiting:?}");
     assert!(app.store.load().unwrap().is_none());
     assert!(app.store.fatal_evidence().unwrap().is_none(), "another block at c is not a halt");
-    let closed = trust.snapshot();
-    assert!(!closed.is_ready());
-    assert!(
-        closed.reason.as_deref().is_some_and(|reason| reason.contains("did not reach block 6")),
-        "{closed:?}"
-    );
     let pointed = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: B256::ZERO };
     assert!(app.engine.calls().contains(&pointed), "{:?}", app.engine.calls());
     app.engine.state().backfill.extend(settled.iter().map(|h| (h.number, h.clone())));
@@ -365,7 +341,7 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     assert_eq!(app.engine.state().chain.get(&5), Some(&settled[0]));
     assert_eq!(app.engine.state().chain.get(&6), Some(&settled[1]));
     app.refresh_trust().await.unwrap();
-    assert!(trust.snapshot().is_ready());
+    assert!(app.trust.is_ready());
 }
 
 /// These are contradictions, not missing data.
@@ -428,7 +404,7 @@ async fn recovery_init_needs_no_proof_at_the_old_anchor_of_c() {
             .unwrap();
     assert_eq!(repeated, first);
     app.refresh_trust().await.unwrap();
-    assert!(!app.trust.snapshot().is_ready(), "the later target still needs replay");
+    assert!(!app.trust.is_ready(), "the later target still needs replay");
 }
 
 #[tokio::test]
@@ -452,7 +428,7 @@ async fn recovery_init_never_trusts_an_old_generation_header_above_the_start() {
     assert!(
         matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(reason)) if reason.contains("old-generation"))
     );
-    assert!(!app.trust.snapshot().is_ready());
+    assert!(!app.trust.is_ready());
 }
 
 #[tokio::test]
@@ -616,7 +592,7 @@ async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_st
             );
         } else {
             result.unwrap();
-            assert!(app.trust.snapshot().is_ready(), "{extra_len} bytes");
+            assert!(app.trust.is_ready(), "{extra_len} bytes");
         }
     }
 }

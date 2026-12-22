@@ -1,4 +1,4 @@
-//! The Etna PoS docker devnet: anvil, alethia-reth and CometBFT containers plus in-process
+//! The Etna PoS devnet: anvil and alethia-reth containers, host CometBFT processes and in-process
 //! `abci` apps.
 
 use std::{
@@ -21,13 +21,13 @@ use url::Url;
 use crate::{
     app::AppNode,
     boot::{POLL, RPC_TIMEOUT, RethNode, boot},
+    comet_node::CometNode,
     cometbft::{CmtClient, CmtStatus},
     docker::{DockerEnv, docker},
     keys::ValidatorKey,
     l1::set_interval_mining,
     lander::Lander,
     planter::Planter,
-    signer::SignerNode,
     staking::Staking,
     wait::{Fatal, wait_until},
 };
@@ -93,8 +93,8 @@ pub struct Devnet {
     lander: Lander,
     /// The apps, by validator index.
     apps: Vec<AppNode>,
-    /// The guarded FilePV helpers.
-    signers: Vec<SignerNode>,
+    /// The CometBFT nodes, by validator index.
+    comets: Vec<CometNode>,
     /// The CometBFT RPC clients, by validator index.
     cmt: Vec<CmtClient>,
     /// The alethia-reth nodes, by validator index.
@@ -132,7 +132,7 @@ impl Devnet {
                     id,
                     lander: b.lander,
                     apps: b.apps,
-                    signers: b.signers,
+                    comets: b.comets,
                     cmt: b.cmt,
                     reth: b.reth,
                     l1: b.l1,
@@ -222,85 +222,48 @@ impl Devnet {
         Ok(hashes)
     }
 
-    /// The docker container name of CometBFT node `i`.
-    pub fn cmt_container(&self, i: usize) -> String {
-        format!("abci-{}-cmt-{i}", self.id)
-    }
-
-    /// Whether CometBFT node `i`'s container is running; an ABCI disconnect alone may not exit it.
-    pub async fn cmt_running(&self, i: usize) -> Result<bool> {
-        let name = self.cmt_container(i);
-        Ok(docker(&["inspect", "-f", "{{.State.Running}}", &name]).await? == "true")
+    /// CometBFT node `i`'s home.
+    pub fn comet_home(&self, i: usize) -> PathBuf {
+        self._tmp.path().join(format!("comet-{i}"))
     }
 
     /// Stops CometBFT before the app, keeping ABCI available while consensus drains.
-    /// The 10 s grace bounds a stuck Comet. Callers must not touch the store until this succeeds.
-    pub async fn node_stop(&mut self, i: usize) -> Result<()> {
-        let name = self.cmt_container(i);
-        self.signers[i].stop();
-        let stopped = docker(&["stop", "--time", "10", &name]).await;
+    pub async fn node_stop(&mut self, i: usize) {
+        self.comets[i].stop();
         self.app_stop(i).await;
-        stopped?;
-        let exit = docker(&["inspect", "--format", "{{.State.ExitCode}}", &name]).await?;
-        if exit == "137" {
-            tracing::warn!(node = i, container = %name, "CometBFT stopped with SIGKILL; inspect its shutdown logs");
-        }
-        Ok(())
+    }
+
+    /// Kills CometBFT node `i` at once, leaving its app running.
+    pub fn cmt_kill(&self, i: usize) {
+        self.comets[i].kill();
     }
 
     /// Restarts CometBFT node `i` and waits until its RPC answers, i.e. the handshake is done.
     pub async fn cmt_restart(&self, i: usize) -> Result<()> {
-        self.cmt_restart_begin(i).await?;
-        let name = self.cmt_container(i);
+        self.cmt_restart_begin(i)?;
         let client = &self.cmt[i];
-        wait_until(&format!("{name} RPC after restart"), RPC_TIMEOUT, POLL, || async move {
+        wait_until(&format!("CometBFT {i} RPC after restart"), RPC_TIMEOUT, POLL, || async move {
             Ok(Some(client.latest_height().await?))
         })
         .await
         .map(drop)
     }
 
-    /// Starts a Comet/helper restart without waiting for the handshake, so failure-path tests
-    /// can observe a safety halt. The container is stopped too: a killed supervisor can leave it
-    /// running.
-    pub async fn cmt_restart_begin(&self, i: usize) -> Result<()> {
-        let name = self.cmt_container(i);
-        self.signers[i].stop();
-        docker(&["stop", "--time", "10", &name]).await?;
-        self.signers[i].start()
+    /// Starts a CometBFT restart without waiting for the handshake, so failure-path tests can
+    /// observe a safety halt.
+    pub fn cmt_restart_begin(&self, i: usize) -> Result<()> {
+        self.comets[i].start()
     }
 
-    /// The actual FilePV anti-double-sign state outside the Comet-mounted home.
-    pub fn signer_state(&self, i: usize) -> Result<serde_json::Value> {
-        self.signers[i].state()
+    /// The last signature validator `i` recorded.
+    pub fn signing_state(&self, i: usize) -> Result<serde_json::Value> {
+        self.comets[i].state()
     }
 
-    /// Swaps test identities between Comet peers, keeping each node's WAL and FilePV state.
-    pub fn signer_swap_identity(&self, destination: usize, source: usize) {
-        assert_ne!(destination, source);
-        self.signers[destination].swap_identity(&self.signers[source]);
-    }
-
-    /// Number of requests delegated to FilePV after a fresh Ready check.
-    pub fn signer_authorizations(&self, i: usize) -> Result<usize> {
-        self.signers[i].authorizations()
-    }
-
-    /// Current checkpoint trust through the private control socket; never starts a session.
-    pub async fn trust_control(&self, i: usize, session: &str) -> Result<serde_json::Value> {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let socket = self.app_data_dir(i).join("checkpoint-trust.sock");
-        tokio::time::timeout(Duration::from_secs(2), async {
-            let mut stream = tokio::net::UnixStream::connect(socket).await?;
-            let request =
-                serde_json::json!({"schema_version":2,"op":"check_session","session_id":session});
-            stream.write_all(format!("{request}\n").as_bytes()).await?;
-            let mut line = String::new();
-            BufReader::new(stream).read_line(&mut line).await?;
-            Ok::<_, anyhow::Error>(serde_json::from_str(&line)?)
-        })
-        .await
-        .context("trust control timed out")?
+    /// Swaps two validators' keys with their signing states; each home keeps its WAL.
+    pub fn swap_keys(&self, a: usize, b: usize) {
+        assert_ne!(a, b);
+        self.comets[a].swap_keys(&self.comets[b]);
     }
 
     /// The RPC client of CometBFT node `i`.
@@ -353,8 +316,7 @@ impl Devnet {
         saved: &[u8],
     ) -> Result<(AppState, AppState)> {
         self.lander_pause().await;
-        self.app_stop(i).await;
-        self.node_stop(i).await?;
+        self.node_stop(i).await;
         let file = self.app_data_dir(i).join(STATE_FILE);
         let before: AppState = serde_json::from_slice(&fs::read(&file)?)?;
         let old_head = before.last_height;
@@ -379,16 +341,6 @@ impl Devnet {
         self.lander_resume();
         self.wait_for_height(i, old_head + 3, Duration::from_secs(60)).await?;
         Ok((before, restored))
-    }
-
-    /// Suspends the anvil container so L1 requests time out (unlike [`Devnet::l1_pause`]).
-    pub async fn l1_rpc_pause(&self) -> Result<()> {
-        docker(&["pause", &format!("abci-{}-anvil", self.id)]).await.map(drop)
-    }
-
-    /// Resumes the suspended anvil container.
-    pub async fn l1_rpc_resume(&self) -> Result<()> {
-        docker(&["unpause", &format!("abci-{}-anvil", self.id)]).await.map(drop)
     }
 
     /// Pauses anvil's interval mining; [`Planter::next_block`] resumes it on commit.
@@ -449,17 +401,17 @@ impl Devnet {
     pub async fn stop(mut self) -> Result<()> {
         self.lander.stop();
         for i in 0..self.apps.len() {
-            self.node_stop(i).await?;
+            self.node_stop(i).await;
         }
         self.docker.cleanup().await?;
         self.stopped = true;
         Ok(())
     }
 
-    /// Prints signer logs and each app's halt reason.
+    /// Prints CometBFT's logs and each app's halt reason.
     fn print_statuses(&self) {
-        for signer in &self.signers {
-            signer.dump_logs();
+        for comet in &self.comets {
+            comet.dump_logs();
         }
         for (i, app) in self.apps.iter().enumerate() {
             if let Some(reason) = app.halt() {
@@ -480,9 +432,6 @@ impl Drop for Devnet {
             self.docker.dump_logs();
         }
         self.docker.cleanup_blocking();
-        for signer in &self.signers {
-            signer.stop();
-        }
     }
 }
 

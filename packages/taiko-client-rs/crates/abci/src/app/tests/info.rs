@@ -317,7 +317,6 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
         if code == -38002 {
             assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
             assert!(dir.path().join("fatal-evidence.txt").is_file());
-            assert!(!app.trust.snapshot().is_ready());
         } else {
             assert_eq!(result.unwrap().last_block_height.value(), 0, "code {code}");
             assert!(!dir.path().join("fatal-evidence.txt").exists());
@@ -383,7 +382,6 @@ async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     assert!(message.contains("execution floor"), "{message}");
     assert!(message.contains(&other.to_string()) && message.contains(&h12.to_string()));
     assert!(dir.path().join("fatal-evidence.txt").is_file());
-    assert!(!app.trust.snapshot().is_ready());
     assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(12)], "the floor comes first");
 }
 
@@ -398,8 +396,6 @@ async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     let mut app = synced_app(&fx, dir.path(), &state, chain, &[]);
 
     assert!(tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err());
-    assert!(!app.trust.snapshot().is_ready());
-    assert!(app.trust.snapshot().reason.unwrap().contains("height 12"));
     assert!(!app.engine().calls().contains(&EngineCall::HistoricalState(h12)));
     {
         let mut engine = app.engine().state();
@@ -407,7 +403,6 @@ async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
         engine.chain.insert(12, floor);
     }
     assert!(tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err());
-    assert!(!app.trust.snapshot().is_ready());
     assert!(app.engine().calls().contains(&EngineCall::HistoricalState(h12)));
 
     app.engine().state().historical_state.insert(h12);
@@ -605,10 +600,8 @@ async fn status_query_reports_the_committed_head() {
             anchor: fx.genesis.l1_0,
             signers: Signers::start(&fx.fallback_keys),
             halt_reason: None,
-            superseded: false,
             trust_phase: crate::app::trust::TrustPhase::Acquiring,
             trust_target: None,
-            trusted_consensus_head: None,
             trust_reason: None,
         }
     );

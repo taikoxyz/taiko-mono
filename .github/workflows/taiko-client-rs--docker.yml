@@ -126,9 +126,9 @@ jobs:
           docker run --rm --network none --platform "$EXPECTED_PLATFORM" "$image" --help
           docker run --rm --network none --platform "$EXPECTED_PLATFORM" \
             --env ETNA_EXPECTED_PLATFORM="$EXPECTED_PLATFORM" \
-            --entrypoint python3 \
+            --entrypoint bash \
             -v "$GITHUB_WORKSPACE/packages/taiko-client-rs/tests:/app/tests:ro" \
-            "$image" /app/tests/runtime_image_test.py
+            "$image" /app/tests/runtime_image_test.sh
 
       - name: Export digest
         run: |

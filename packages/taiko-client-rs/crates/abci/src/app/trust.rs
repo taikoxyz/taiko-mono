@@ -1,20 +1,14 @@
-//! Node-local checkpoint trust read by the signing gate and trust status, so no signature needs
-//! its own L1 read. Never enters the app hash.
+//! Node-local checkpoint trust: whether the committed chain holds the latest landed checkpoint
+//! that the own finalized L1 proves. `etna-comet start` gives CometBFT the validator key only once
+//! it does. Never enters the app hash.
 //!
-//! Phases of one signer session ([`TrustPhase`]), moved by the sequential app worker:
-//! acquiring (every start and `begin_session`) -> catching_up (a target is pending) -> ready (EL
-//! and Comet hashes match the latest known target) -> halted. A contradiction before the first
-//! match exits the process; after it, a conflict or a larger generation revokes trust while the
-//! process keeps running.
-use std::{
-    io::Read,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+//! The app worker looks about once a second. A checkpoint or a generation that contradicts the
+//! committed chain is a safety halt; anything missing is a reason to wait.
+use std::time::Duration;
 
 use alloy_primitives::{Address, B256};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::{AbciError, App, ErrorClass, classify, contradiction_halt, within};
 use crate::{
@@ -25,15 +19,11 @@ use crate::{
         verify_account_witness,
     },
     store::AppState,
-    types::AnchorState,
 };
 
-/// First pause of a ready session's checkpoint reads after a failure; doubles up to
-/// [`FOLLOW_RETRY_MAX`], so an unreachable L1 does not eat the worker's time.
-pub const FOLLOW_RETRY_INITIAL: Duration = Duration::from_secs(1);
-
-/// Cap of the pause between the latest-checkpoint reads of a ready session.
-pub const FOLLOW_RETRY_MAX: Duration = Duration::from_secs(30);
+/// The pause after a failed look while the latest known checkpoint stands matched, so an
+/// unreachable L1 does not eat the worker's time.
+pub const MATCHED_RETRY: Duration = Duration::from_secs(30);
 
 /// One authenticated checkpoint at an immutable own-finalized L1 block.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,685 +44,174 @@ pub struct CheckpointTarget {
     pub inbox: Address,
 }
 
-impl CheckpointTarget {
-    /// The checkpoint `anchor` proves at its own L1 block, before its slot 257 record is read.
-    pub(super) fn of_anchor(anchor: &AnchorState, inbox: Address) -> Self {
-        Self {
-            l1_number: anchor.number,
-            l1_hash: anchor.hash,
-            height: anchor.inbox.last_checkpoint_height,
-            hash: anchor.inbox.last_checkpoint_hash,
-            comet_hash: None,
-            generation: anchor.inbox.recovery_generation,
-            inbox,
-        }
-    }
-}
-
-/// A committed L2 block reference, never an uncommitted execution result.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BlockRef {
-    /// L2 block number.
-    pub height: u64,
-    /// L2 block hash.
-    pub hash: B256,
-}
-
-/// Local trust phase; the module docs give the transitions.
+/// Local trust phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustPhase {
-    /// No checkpoint authenticated in this session yet, or waiting for initialization.
+    /// This process has authenticated no checkpoint yet.
     Acquiring,
-    /// A checkpoint target is pending.
+    /// The latest known checkpoint is not found in the committed chain yet.
     CatchingUp,
-    /// The latest known checkpoint matched and the generation is current.
+    /// The committed chain holds the latest known checkpoint.
     Ready,
-    /// Trust halted or revoked for the rest of the process.
-    Halted,
 }
 
-/// Private trust-control wire version; requests with any other version are refused.
-pub const CONTROL_SCHEMA_VERSION: u32 = 2;
-
-/// Versioned read-only signing/readiness snapshot. Null identity is always closed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrustSnapshot {
-    /// Private control protocol version; always [`CONTROL_SCHEMA_VERSION`].
-    pub schema_version: u32,
-    /// Opaque process nonce and session counter; never reused across process restarts.
-    pub session_id: String,
-    /// Verified AppState identity; absent before InitChain.
-    pub chain_id: Option<String>,
-    /// Verified AppState generation; absent before InitChain.
-    pub generation: Option<u64>,
-    /// Current phase; only [`TrustPhase::Ready`] authorizes signing.
-    pub phase: TrustPhase,
-    /// Latest authenticated checkpoint: matched while ready, pending otherwise.
-    pub target: Option<CheckpointTarget>,
-    /// Raw durable local progress, whether or not trusted.
-    pub committed_head: Option<BlockRef>,
-    /// Available only when the current session is ready.
-    pub trusted_consensus_head: Option<BlockRef>,
-    /// The only height admitted for signing, set only while ready: the durable
-    /// committed boundary plus one. At most `i64::MAX`.
-    pub eligible_height: Option<u64>,
-    /// Reason for remaining closed, if available.
-    pub reason: Option<String>,
-    /// The session's progress, private to the app worker.
-    #[serde(skip)]
-    progress: SessionProgress,
-}
-
-/// What one signer session has done so far; reset by every `begin_session`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct SessionProgress {
-    /// Height of the checkpoint last matched; once set, a conflict revokes instead of halting.
+/// The app worker's checkpoint progress in this process.
+#[derive(Debug, Default)]
+pub(super) struct Trust {
+    /// The latest checkpoint the own finalized L1 proved.
+    pub(super) target: Option<CheckpointTarget>,
+    /// Height of the checkpoint last found in the committed chain.
     matched: Option<u64>,
-    /// Own finalized L1 number whose Inbox slots this session read last.
-    observed_l1: Option<u64>,
+    /// What the last look still waits for.
+    pub(super) reason: Option<String>,
+    /// No look before this instant.
+    paused_until: Option<Instant>,
 }
 
-impl TrustSnapshot {
-    /// Whether this snapshot authorizes signing and serving ([`TrustPhase::Ready`]).
-    pub fn is_ready(&self) -> bool {
-        self.phase == TrustPhase::Ready
-    }
-
-    /// Whether this session has matched a checkpoint, and so follows the own finalized L1 view.
-    fn following(&self) -> bool {
-        self.progress.matched.is_some()
-    }
-
-    /// Whether the known target is the one this session matched last: nothing is pending.
-    fn target_matched(&self) -> bool {
-        self.target.as_ref().is_some_and(|target| Some(target.height) == self.progress.matched)
-    }
-
-    /// Derives the trusted head and eligible height (only while ready) and publishes gauges.
-    fn settle(&mut self) {
-        if self.is_ready() {
-            self.trusted_consensus_head = self.committed_head.clone();
-            self.eligible_height = self
-                .committed_head
-                .as_ref()
-                .and_then(|head| head.height.checked_add(1))
-                .filter(|height| i64::try_from(*height).is_ok());
-        } else {
-            self.trusted_consensus_head = None;
-            self.eligible_height = None;
+impl Trust {
+    /// The current phase.
+    pub(super) fn phase(&self) -> TrustPhase {
+        match &self.target {
+            None => TrustPhase::Acquiring,
+            Some(target) if self.matched == Some(target.height) => TrustPhase::Ready,
+            Some(_) => TrustPhase::CatchingUp,
         }
-        self.publish_metrics();
     }
 
-    /// Latches the first fatal reason and revokes this snapshot. Callers hold the state mutex.
-    /// Returns false when an earlier fatal failure already revoked authorization.
-    fn halt(&mut self, reason: String) -> bool {
-        if self.phase == TrustPhase::Halted {
-            return false;
+    /// Whether the committed chain holds the latest known checkpoint.
+    pub(super) fn is_ready(&self) -> bool {
+        self.phase() == TrustPhase::Ready
+    }
+
+    /// Makes `latest`, proven at a newer own finalized block, the target. A checkpoint below the
+    /// known one means an inconsistent own L1: wait.
+    fn adopt(&mut self, mut latest: CheckpointTarget) -> Result<(), AbciError> {
+        if let Some(known) = &self.target {
+            if latest.height < known.height {
+                return Err(AbciError::Trust(format!(
+                    "own finalized checkpoint {} is below the known {}; waiting",
+                    latest.height, known.height
+                )));
+            }
+            if latest.height == known.height {
+                if latest.hash != known.hash {
+                    return Err(AbciError::SafetyHalt(
+                        "authenticated checkpoint changed at the same height".into(),
+                    ));
+                }
+                latest.comet_hash = known.comet_hash;
+            }
         }
-        self.phase = TrustPhase::Halted;
-        self.reason = Some(bounded_reason(reason));
-        self.settle();
-        true
+        self.target = Some(latest);
+        Ok(())
     }
 
-    /// Reports only bounded numeric readiness metadata; detailed failure reasons stay in status.
-    fn publish_metrics(&self) {
+    /// Publishes the trust gauges for a chain committed up to `head`.
+    fn publish_metrics(&self, head: u64) {
         use crate::metrics::{AbciMetrics, set_u64};
         AbciMetrics::checkpoint_trust_ready().set(i64::from(self.is_ready()));
-        AbciMetrics::checkpoint_trust_phase().set(match self.phase {
+        AbciMetrics::checkpoint_trust_phase().set(match self.phase() {
             TrustPhase::Acquiring => 0,
             TrustPhase::CatchingUp => 1,
             TrustPhase::Ready => 2,
-            TrustPhase::Halted => 3,
         });
-        set_u64(
-            AbciMetrics::checkpoint_target_l1(),
-            self.target.as_ref().map_or(0, |t| t.l1_number),
-        );
-        let height = self.target.as_ref().map_or(0, |t| t.height);
+        let (l1_number, height) = self.target.as_ref().map_or((0, 0), |t| (t.l1_number, t.height));
+        set_u64(AbciMetrics::checkpoint_target_l1(), l1_number);
         set_u64(AbciMetrics::checkpoint_target_l2(), height);
-        set_u64(
-            AbciMetrics::checkpoint_distance(),
-            height.saturating_sub(self.committed_head.as_ref().map_or(0, |h| h.height)),
-        );
-    }
-}
-
-/// Shared snapshot and session counter. The app alone may publish verified readiness.
-#[derive(Debug)]
-struct TrustState {
-    /// Random process incarnation identifier.
-    nonce: String,
-    /// Monotonic count of signer connections within this process.
-    counter: u64,
-    /// Current authorization snapshot.
-    snapshot: TrustSnapshot,
-    /// Strongest authenticated checkpoint in this process; survives reconnects, never persisted.
-    floor: Option<CheckpointTarget>,
-}
-
-impl TrustState {
-    /// Checks `target` against the floor and raises the floor to it. Lagging L1 retries; an
-    /// identity or hash conflict is a safety halt.
-    fn raise_floor(&mut self, target: &CheckpointTarget) -> Result<(), AbciError> {
-        if let Some(floor) = &self.floor {
-            if target.generation != floor.generation || target.inbox != floor.inbox {
-                return Err(AbciError::SafetyHalt(
-                    "authenticated checkpoint identity changed".into(),
-                ));
-            }
-            if target.l1_number < floor.l1_number || target.height < floor.height {
-                return Err(AbciError::TrustControl(
-                    "own finalized checkpoint is below authenticated floor".into(),
-                ));
-            }
-            if (target.l1_number == floor.l1_number && target.l1_hash != floor.l1_hash) ||
-                (target.height == floor.height &&
-                    (target.hash != floor.hash ||
-                        floor
-                            .comet_hash
-                            .zip(target.comet_hash)
-                            .is_some_and(|(a, b)| a != b)))
-            {
-                return Err(AbciError::SafetyHalt(
-                    "authenticated checkpoint conflicts with retained floor".into(),
-                ));
-            }
-        }
-        let comet_hash = target.comet_hash.or_else(|| {
-            self.floor.as_ref().filter(|floor| floor.height == target.height)?.comet_hash
-        });
-        self.floor = Some(CheckpointTarget { comet_hash, ..target.clone() });
-        Ok(())
-    }
-}
-
-/// Independent read handle and private session rearm capability.
-#[derive(Clone, Debug)]
-pub struct TrustHandle {
-    /// Mutex holds only short synchronous snapshot updates, never network I/O.
-    inner: Arc<Mutex<TrustState>>,
-    /// Wakes the sequential worker to authenticate a new session or a pending target.
-    wake: Arc<Notify>,
-}
-
-impl TrustHandle {
-    /// Starts closed with a fresh OS-random process nonce; entropy failure refuses startup.
-    pub(super) fn new(state: Option<&AppState>) -> Result<Self, AbciError> {
-        let mut nonce = [0u8; 16];
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut nonce))
-            .map_err(|e| AbciError::TrustControl(format!("session entropy: {e}")))?;
-        let nonce = nonce.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let head = state.map(|s| BlockRef { height: s.last_height, hash: s.parent.hash });
-        let mut snapshot = TrustSnapshot {
-            schema_version: CONTROL_SCHEMA_VERSION,
-            session_id: format!("{nonce}:0"),
-            chain_id: state.map(|s| s.chain_id.clone()),
-            generation: state.map(|s| s.generation),
-            phase: TrustPhase::Acquiring,
-            target: None,
-            committed_head: head,
-            trusted_consensus_head: None,
-            eligible_height: None,
-            reason: None,
-            progress: SessionProgress::default(),
-        };
-        snapshot.settle();
-        Ok(Self {
-            inner: Arc::new(Mutex::new(TrustState {
-                nonce,
-                counter: 0,
-                snapshot,
-                // The committed anchor gives the EL hash; the Comet hash waits for slot 257.
-                floor: state.map(|state| CheckpointTarget {
-                    generation: state.generation,
-                    ..CheckpointTarget::of_anchor(&state.anchor, state.inbox)
-                }),
-            })),
-            wake: Arc::new(Notify::new()),
-        })
-    }
-
-    /// Reads current authorization without waiting for the app worker or any network call.
-    pub fn snapshot(&self) -> TrustSnapshot {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner).snapshot.clone()
-    }
-
-    /// Closes the old session, allocates a new one and schedules verification. Halt is sticky.
-    pub(crate) fn begin_session(&self) -> TrustSnapshot {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        match state.counter.checked_add(1) {
-            Some(counter) => {
-                state.counter = counter;
-                state.snapshot.session_id = format!("{}:{counter}", state.nonce);
-                state.snapshot.progress = SessionProgress::default();
-                if state.snapshot.phase != TrustPhase::Halted {
-                    state.snapshot.phase = TrustPhase::Acquiring;
-                    state.snapshot.target = None;
-                    state.snapshot.reason = None;
-                }
-            }
-            None => {
-                state.snapshot.phase = TrustPhase::Halted;
-                state.snapshot.reason = Some("session counter exhausted".into());
-            }
-        }
-        state.snapshot.settle();
-        let snapshot = state.snapshot.clone();
-        drop(state);
-        self.wake.notify_one();
-        snapshot
-    }
-
-    /// Closes authorization while retrying recovery inputs; keeps the session and the floor.
-    pub(super) fn await_authentication(&self, reason: String) {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let snapshot = &mut state.snapshot;
-        if snapshot.phase != TrustPhase::Halted {
-            snapshot.phase = TrustPhase::Acquiring;
-            snapshot.progress.matched = None;
-            snapshot.reason = Some(bounded_reason(reason));
-        }
-        snapshot.settle();
-    }
-
-    /// Returns a closed copy for a stale session without altering the current one; a halt stays
-    /// visible.
-    pub(crate) fn check_session(&self, session: &str) -> TrustSnapshot {
-        let mut snapshot = self.snapshot();
-        if snapshot.session_id != session {
-            if snapshot.phase != TrustPhase::Halted {
-                snapshot.phase = TrustPhase::Acquiring;
-            }
-            snapshot.trusted_consensus_head = None;
-            snapshot.eligible_height = None;
-            snapshot.reason = Some("stale trust session".into());
-        }
-        snapshot
-    }
-
-    /// Waits for a rearm request. Periodic retries are driven independently by the worker.
-    pub(crate) async fn notified(&self) {
-        self.wake.notified().await;
-    }
-
-    /// Permanently revokes authorization before a fatal error, shutdown or worker drop.
-    pub(crate) fn revoke(&self, reason: impl Into<String>) -> bool {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        state.snapshot.halt(reason.into())
-    }
-
-    /// Revokes only if `session` is still current, under one lock so a reconnect cannot
-    /// interleave. True when this call halted the session.
-    fn revoke_if_session(&self, session: &str, reason: String) -> bool {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        state.snapshot.session_id == session && state.snapshot.halt(reason)
-    }
-
-    /// Raises the floor to `target` for the current session, so reconnects cannot lower it.
-    fn pin(&self, session: &str, target: &CheckpointTarget) -> Result<(), AbciError> {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.snapshot.session_id != session || state.snapshot.phase == TrustPhase::Halted {
-            return Err(AbciError::TrustControl("trust session changed during acquisition".into()));
-        }
-        state.raise_floor(target)
-    }
-
-    /// Makes an anchor-proven `target` above the known and matched ones pending, closing signing
-    /// until compared. Errs with a revocation reason on a conflict.
-    pub(super) fn raise(&self, target: CheckpointTarget) -> Result<(), String> {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let snapshot = &state.snapshot;
-        let known = snapshot.target.as_ref().map(|t| t.height).max(snapshot.progress.matched);
-        if snapshot.phase == TrustPhase::Halted || known.is_some_and(|known| target.height <= known)
-        {
-            return Ok(());
-        }
-        match state.raise_floor(&target) {
-            Ok(()) => {}
-            Err(AbciError::SafetyHalt(reason)) => return Err(reason),
-            Err(_) => return Ok(()),
-        }
-        let snapshot = &mut state.snapshot;
-        snapshot.phase = TrustPhase::CatchingUp;
-        snapshot.target = Some(target);
-        snapshot.reason = Some("a newer authenticated checkpoint is pending".into());
-        snapshot.settle();
-        drop(state);
-        self.wake.notify_one();
-        Ok(())
-    }
-
-    /// Publishes only into the session that verified it and never over a halt.
-    fn publish(&self, mut snapshot: TrustSnapshot) {
-        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.snapshot.session_id == snapshot.session_id &&
-            state.snapshot.phase != TrustPhase::Halted
-        {
-            snapshot.settle();
-            state.snapshot = snapshot;
-        }
-    }
-
-    /// Records the durable committed head. Wakes the worker only when not ready, keeping L1
-    /// reads off the path between blocks.
-    pub(super) fn committed(&self, state: &AppState) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let snapshot = &mut inner.snapshot;
-        snapshot.chain_id = Some(state.chain_id.clone());
-        snapshot.generation = Some(state.generation);
-        snapshot.committed_head =
-            Some(BlockRef { height: state.last_height, hash: state.parent.hash });
-        snapshot.settle();
-        let ready = snapshot.is_ready();
-        drop(inner);
-        if !ready {
-            self.wake.notify_one();
-        }
-    }
-}
-
-/// What one trust attempt leaves for [`App::refresh_trust`] to do.
-#[derive(Debug)]
-enum Outcome {
-    /// Publish the attempt's snapshot.
-    Publish,
-    /// The read failed while a matched result stands: keep it and pause.
-    Unavailable(AbciError),
-    /// Revoke trust while the process keeps running.
-    Revoke(Revocation),
-}
-
-/// Why a following session's trust is revoked.
-#[derive(Debug)]
-enum Revocation {
-    /// A newer checkpoint's EL or Comet hash conflicts with local history.
-    Conflict(String),
-    /// The own finalized L1 view shows this larger `recoveryGeneration`.
-    Superseded(u64),
-}
-
-/// The latest checkpoint in the own finalized L1 view.
-#[derive(Debug)]
-enum Observation {
-    /// The own finalized block is the one the session read last.
-    Unchanged,
-    /// The checkpoint the own finalized block's Inbox proves.
-    Checkpoint(CheckpointTarget),
-    /// The Inbox's `recoveryGeneration` is this larger one.
-    Superseded(u64),
-}
-
-/// The pause bookkeeping of a ready session's latest-checkpoint reads ([`FOLLOW_RETRY_INITIAL`]).
-#[derive(Debug, Default)]
-pub(super) struct FollowBackoff {
-    /// Consecutive failed reads.
-    failures: u32,
-    /// No read before this instant.
-    until: Option<tokio::time::Instant>,
-}
-
-impl FollowBackoff {
-    /// Whether reads are paused.
-    fn paused(&self) -> bool {
-        self.until.is_some_and(|until| tokio::time::Instant::now() < until)
-    }
-
-    /// Records one failed read and returns the pause before the next.
-    fn failed(&mut self) -> Duration {
-        self.failures = self.failures.saturating_add(1);
-        let doublings = self.failures.saturating_sub(1).min(5);
-        let pause = FOLLOW_RETRY_INITIAL.saturating_mul(1 << doublings).min(FOLLOW_RETRY_MAX);
-        self.until = Some(tokio::time::Instant::now() + pause);
-        pause
+        set_u64(AbciMetrics::checkpoint_distance(), height.saturating_sub(head));
     }
 }
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Cloneable local readiness handle. It never grants access to persisted consensus data.
-    pub fn trust_handle(&self) -> TrustHandle {
-        self.trust.clone()
-    }
-
-    /// Private control path beside the durable app store.
-    pub fn trust_control_path(&self) -> std::path::PathBuf {
-        self.store.directory().join("checkpoint-trust.sock")
-    }
-
-    /// Performs one bounded trust attempt. A [`ErrorClass::Contradiction`] halts;
-    /// other errors become the retry reason; a conflict while following revokes trust.
+    /// Looks once at the latest checkpoint and compares it with the committed chain. An
+    /// [`ErrorClass::Contradiction`] is returned as a safety halt; any other error becomes the
+    /// reason to wait.
     pub(crate) async fn refresh_trust(&mut self) -> Result<(), AbciError> {
-        let mut snapshot = self.trust.snapshot();
-        if snapshot.phase == TrustPhase::Halted ||
-            (snapshot.is_ready() && snapshot.target_matched() && self.follow_backoff.paused())
-        {
+        if self.state.is_none() || self.trust.paused_until.is_some_and(|t| Instant::now() < t) {
             return Ok(());
         }
-        match self.try_trust(&mut snapshot).await {
-            Ok(Outcome::Publish) => {
-                self.follow_backoff = FollowBackoff::default();
-                self.trust.publish(snapshot);
-            }
-            Ok(Outcome::Unavailable(error)) => {
-                let pause = self.follow_backoff.failed();
-                tracing::warn!(
-                    %error,
-                    ?pause,
-                    "latest checkpoint unavailable in the own finalized L1 view; keeping the \
-                     matched result"
-                );
-            }
-            Ok(Outcome::Revoke(revocation)) => {
-                let reason = match revocation {
-                    Revocation::Conflict(reason) => reason,
-                    Revocation::Superseded(current) => {
-                        self.superseded = true;
-                        format!("authenticated higher recovery generation {current}")
-                    }
-                };
-                if self.trust.revoke_if_session(&snapshot.session_id, reason.clone()) {
-                    self.record_revocation(&reason);
-                }
-            }
+        self.trust.reason = match self.try_trust().await {
+            Ok(()) => None,
             Err(error) if classify(&error) == ErrorClass::Contradiction => {
                 let error = contradiction_halt(error);
-                // A stale result cannot halt a newer session. The fatal record makes the next
-                // start refuse.
-                if self.trust.revoke_if_session(&snapshot.session_id, error.to_string()) {
-                    self.store.record_fatal(&error.to_string())?;
-                    return Err(error);
-                }
+                self.record_fatal_failure(&error);
+                return Err(error);
             }
             Err(error) => {
-                snapshot.reason = Some(bounded_reason(error.to_string()));
-                self.trust.publish(snapshot);
+                if self.trust.is_ready() {
+                    tracing::warn!(%error, "cannot look for a newer landed checkpoint");
+                    self.trust.paused_until = Some(Instant::now() + MATCHED_RETRY);
+                }
+                Some(error.to_string())
             }
-        }
+        };
+        self.trust.publish_metrics(self.state.as_ref().map_or(0, |state| state.last_height));
         Ok(())
     }
 
-    /// Revokes trust for the rest of the process, which keeps running.
-    pub(super) fn revoke_checkpoint_trust(&self, reason: &str) {
-        if self.trust.revoke(reason) {
-            self.record_revocation(reason);
-        }
-    }
-
-    /// Logs a revocation and records the fatal evidence so the next start refuses.
-    fn record_revocation(&self, reason: &str) {
-        tracing::error!(
-            reason,
-            "checkpoint trust revoked; signing stops, the process keeps running"
-        );
-        if let Err(error) = self.store.record_fatal(reason) {
-            tracing::error!(%error, "could not persist the revocation's fatal evidence; it stands");
-        }
-    }
-
-    /// Feeds the checkpoint an own-finalized `anchor` proves to [`TrustHandle::raise`].
-    pub(super) fn observe_anchor_checkpoint(&self, anchor: &AnchorState) {
-        if let Err(reason) =
-            self.trust.raise(CheckpointTarget::of_anchor(anchor, self.params.inbox))
-        {
-            self.revoke_checkpoint_trust(&reason);
-        }
-    }
-
-    /// One attempt: the latest checkpoint, then the comparison with the committed chain.
-    async fn try_trust(&self, snapshot: &mut TrustSnapshot) -> Result<Outcome, AbciError> {
-        let following = snapshot.following();
-        match self.observe_latest(snapshot).await {
-            Ok(Observation::Unchanged) => {}
-            Ok(Observation::Checkpoint(latest)) => {
-                if !self.adopt(snapshot, latest)? {
-                    return Ok(Outcome::Publish);
-                }
-            }
-            Ok(Observation::Superseded(current)) if following => {
-                return Ok(Outcome::Revoke(Revocation::Superseded(current)));
-            }
-            Ok(Observation::Superseded(current)) => {
-                return Err(AbciError::Recovery(crate::RecoveryError::Superseded {
-                    requested: self.state.as_ref().map_or(0, |state| state.generation),
-                    current,
-                }));
-            }
-            Err(error) if classify(&error) == ErrorClass::Contradiction => return Err(error),
-            // A failed read never clears a known target; a matched one stands.
-            Err(error) if snapshot.is_ready() && snapshot.target_matched() => {
-                return Ok(Outcome::Unavailable(error));
-            }
-            Err(error) if snapshot.target.is_none() => return Err(error),
-            Err(error) => snapshot.reason = Some(bounded_reason(error.to_string())),
-        }
-        let (Some(state), Some(mut target)) = (&self.state, snapshot.target.clone()) else {
-            return Ok(Outcome::Publish);
+    /// One look: the latest checkpoint, then its comparison with the committed chain unless it is
+    /// the matched one.
+    async fn try_trust(&mut self) -> Result<(), AbciError> {
+        self.observe_latest().await?;
+        let (Some(state), Some(target)) = (&self.state, self.trust.target.clone()) else {
+            return Ok(());
         };
-        check_identity(state, &target)?;
-        if snapshot.is_ready() && snapshot.target_matched() {
-            return Ok(Outcome::Publish);
+        if self.trust.is_ready() {
+            return Ok(());
         }
-        snapshot.phase = TrustPhase::CatchingUp;
-        // The EL comparison below never waits for the slot 257 record.
-        let mut record_wait = None;
-        if target.comet_hash.is_none() {
-            match self.read_landing(state, &target).await {
-                Ok(comet_hash) => {
-                    target.comet_hash = Some(comet_hash);
-                    self.trust.pin(&snapshot.session_id, &target)?;
-                    snapshot.target = Some(target.clone());
-                }
-                Err(error) if classify(&error) == ErrorClass::Contradiction => return Err(error),
-                Err(error) => {
-                    record_wait = Some(bounded_reason(format!(
-                        "waiting for the checkpoint's slot 257 record at L1 block {}: {error}",
-                        target.l1_number
-                    )));
-                }
-            }
-        }
-        // The handshake reconciliation checks a store's execution floor, not this
-        // worker.
+        let comet_hash = match target.comet_hash {
+            Some(hash) => hash,
+            None => self.read_landing(state, &target).await?,
+        };
+        self.trust.target =
+            Some(CheckpointTarget { comet_hash: Some(comet_hash), ..target.clone() });
+        // The handshake reconciliation checks a store's execution floor, not this worker.
         if state.execution_floor.is_some() && !self.el_reconciled() {
-            snapshot.reason = Some("waiting for the startup execution floor check".into());
-            return Ok(Outcome::Publish);
+            return Err(AbciError::Trust("waiting for the startup execution floor check".into()));
         }
         if !self.reconcile_trust_head(state).await? {
-            snapshot.reason = Some("execution engine is recovering the committed head".into());
-            return Ok(Outcome::Publish);
+            return Err(AbciError::Trust(
+                "execution engine is recovering the committed head".into(),
+            ));
         }
         if state.last_height < target.height {
-            snapshot.reason = Some("committed head is below the checkpoint".into());
-            return Ok(Outcome::Publish);
+            return Err(AbciError::Trust("committed head is below the checkpoint".into()));
         }
-        if names_pruned_history(Some(state), target.height) {
-            return Err(AbciError::TrustControl(
+        if state.start_height() < target.height && target.height < state.comet_history_floor() {
+            return Err(AbciError::Trust(
                 "own finalized checkpoint precedes the retained Comet history".into(),
             ));
         }
-        if let Some(conflict) = self.verify_link(state, &target).await? {
-            return mismatch(following, conflict);
-        }
-        let Some(comet_hash) = target.comet_hash else {
-            snapshot.reason = record_wait;
-            return Ok(Outcome::Publish);
-        };
+        self.verify_link(state, &target).await?;
         // No Comet block of this generation exists at its start.
         if target.height != state.start_height() &&
             self.committed_comet_hash(state, target.height)? != comet_hash
         {
-            return mismatch(
-                following,
-                format!("committed checkpoint Comet hash mismatch at {}", target.height),
-            );
+            return Err(AbciError::SafetyHalt(format!(
+                "committed checkpoint Comet hash mismatch at {}",
+                target.height
+            )));
         }
         self.verify_fork_time(&state.genesis, target.l1_hash).await?;
         if target.height == state.genesis.genesis_height {
             let header = self.pinned_header(&target).await?;
             self.verify_switch_genesis(&state.genesis, &header).await?;
         }
-        // Every session reads the latest checkpoint itself before it trusts.
-        if snapshot.progress.observed_l1.is_none() {
-            snapshot.reason = Some("waiting for the own finalized L1 view".into());
-            return Ok(Outcome::Publish);
-        }
-        snapshot.progress.matched = Some(target.height);
-        snapshot.phase = TrustPhase::Ready;
-        snapshot.reason = None;
-        Ok(Outcome::Publish)
+        self.trust.matched = Some(target.height);
+        Ok(())
     }
 
-    /// Makes `latest` the pending target when above the known one and publishes at once, so
-    /// signing closes before the comparison. Returns `false` when L1 regressed below
-    /// the pending target.
-    fn adopt(
-        &self,
-        snapshot: &mut TrustSnapshot,
-        latest: CheckpointTarget,
-    ) -> Result<bool, AbciError> {
-        if let Some(known) = &snapshot.target {
-            if latest.height == known.height && latest.hash != known.hash {
-                return Err(AbciError::SafetyHalt(
-                    "authenticated checkpoint changed at the same height".into(),
-                ));
-            }
-            if snapshot.target_matched() && latest.height <= known.height {
-                return Ok(true);
-            }
-            if latest.height < known.height {
-                snapshot.progress.observed_l1 = None;
-                snapshot.reason = Some(
-                    "own finalized checkpoint regressed below the pending target; waiting for \
-                     consistent L1"
-                        .into(),
-                );
-                return Ok(false);
-            }
-            if latest.height == known.height && latest.l1_number <= known.l1_number {
-                return Ok(true);
-            }
-        }
-        self.trust.pin(&snapshot.session_id, &latest)?;
-        snapshot.target = Some(latest);
-        if self.state.is_some() {
-            snapshot.phase = TrustPhase::CatchingUp;
-            snapshot.reason = Some("a newer authenticated checkpoint is pending".into());
-        }
-        self.trust.publish(snapshot.clone());
-        Ok(true)
-    }
-
-    /// Authenticates the Inbox's latest checkpoint and generation at the own finalized L1 block.
-    async fn observe_latest(&self, snapshot: &mut TrustSnapshot) -> Result<Observation, AbciError> {
+    /// Authenticates the Inbox's latest checkpoint and generation at the own finalized L1 block,
+    /// unless that is the block of the known checkpoint.
+    async fn observe_latest(&mut self) -> Result<(), AbciError> {
+        let Some(state) = &self.state else { return Ok(()) };
         let number =
             within("trust finalized L1", self.opts.l1_timeout, self.l1.finalized_number()).await?;
-        match snapshot.progress.observed_l1 {
-            Some(seen) if seen == number => return Ok(Observation::Unchanged),
+        match self.trust.target.as_ref().map(|target| target.l1_number) {
+            Some(seen) if seen == number => return Ok(()),
             Some(seen) if number < seen => {
-                return Err(AbciError::TrustControl(format!(
+                return Err(AbciError::Trust(format!(
                     "own finalized L1 {number} is below the observed {seen}; waiting"
                 )));
             }
@@ -740,27 +219,25 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         let anchor = self.own_anchor(number).await?;
         let facts = &anchor.inbox;
-        // An empty Inbox before L1_0 (or before InitChain) means the own L1 lags: retry. At or
-        // past L1_0 it is a contradiction, below.
-        if facts.last_checkpoint_hash.is_zero() &&
-            self.state.as_ref().is_none_or(|state| number < state.genesis.l1_0)
-        {
-            return Err(AbciError::TrustControl(format!(
+        // An empty Inbox before L1_0 means the own L1 lags: retry. At or past L1_0 it is a
+        // contradiction, below.
+        if facts.last_checkpoint_hash.is_zero() && number < state.genesis.l1_0 {
+            return Err(AbciError::Trust(format!(
                 "own finalized L1 {number} precedes the Inbox's genesis checkpoint; waiting"
             )));
         }
-        // Check supersession before reading a recovery start's old-generation record.
-        if let Some(state) = &self.state &&
-            facts.recovery_generation != state.generation
-        {
-            if facts.recovery_generation > state.generation {
-                return Ok(Observation::Superseded(facts.recovery_generation));
-            }
+        if facts.recovery_generation > state.generation {
+            return Err(AbciError::Recovery(crate::RecoveryError::Superseded {
+                requested: state.generation,
+                current: facts.recovery_generation,
+            }));
+        }
+        if facts.recovery_generation < state.generation {
             // Below R the own L1 lags; from R on the generation never decreases.
             if let Some(recovery) = &state.recovery &&
                 number < recovery.l1_number
             {
-                return Err(AbciError::TrustControl(format!(
+                return Err(AbciError::Trust(format!(
                     "own finalized L1 {number} precedes the recovery block {}; waiting",
                     recovery.l1_number
                 )));
@@ -774,8 +251,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         {
             return Err(AbciError::SafetyHalt("invalid finalized Inbox checkpoint/status".into()));
         }
-        snapshot.progress.observed_l1 = Some(number);
-        Ok(Observation::Checkpoint(CheckpointTarget {
+        self.trust.adopt(CheckpointTarget {
             l1_number: number,
             l1_hash: anchor.hash,
             height: facts.last_checkpoint_height,
@@ -783,7 +259,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             comet_hash: None,
             generation: facts.recovery_generation,
             inbox: self.params.inbox,
-        }))
+        })
     }
 
     /// Authenticates `target`'s slot 257 record at the L1 block that proved it and
@@ -906,15 +382,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Follows parent hashes from the durable head down to the target and returns the conflict
-    /// when the EL hash there differs. Broken ancestry halts; missing history retries.
+    /// Follows parent hashes from the durable head down to the target. Another EL hash there or a
+    /// broken ancestry is a safety halt; missing history retries.
     async fn verify_link(
         &self,
         state: &AppState,
         target: &CheckpointTarget,
-    ) -> Result<Option<String>, AbciError> {
+    ) -> Result<(), AbciError> {
         if state.last_height == target.height && state.parent.hash != target.hash {
-            return Ok(Some(format!("durable checkpoint hash mismatch at {}", target.height)));
+            return Err(AbciError::SafetyHalt(format!(
+                "durable checkpoint hash mismatch at {}",
+                target.height
+            )));
         }
         if target.height < state.start_height() {
             return Err(AbciError::SafetyHalt("checkpoint precedes fixed generation start".into()));
@@ -923,7 +402,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             target.height == recovery.height &&
             target.hash != recovery.el_hash
         {
-            return Ok(Some("checkpoint contradicts retained start".into()));
+            return Err(AbciError::SafetyHalt("checkpoint contradicts retained start".into()));
         }
         let mut expected = state.parent.hash;
         for number in (target.height..=state.last_height).rev() {
@@ -940,7 +419,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 )));
             }
             if number == target.height && expected != target.hash {
-                return Ok(Some(format!("committed checkpoint hash mismatch at {number}")));
+                return Err(AbciError::SafetyHalt(format!(
+                    "committed checkpoint hash mismatch at {number}"
+                )));
             }
             if state.recovery.is_some() &&
                 number > state.start_height() &&
@@ -953,7 +434,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             expected = header.parent_hash;
         }
-        Ok(None)
+        Ok(())
     }
 
     /// The Comet block ID committed at `height`; pruned or never-held history retries.
@@ -961,9 +442,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if height == state.last_height {
             return Ok(state.last_comet_hash);
         }
-        self.store.load_comet_hash(height)?.ok_or_else(|| {
-            AbciError::TrustControl(format!("missing committed Comet hash at {height}"))
-        })
+        self.store
+            .load_comet_hash(height)?
+            .ok_or_else(|| AbciError::Trust(format!("missing committed Comet hash at {height}")))
     }
 
     /// Checks a decided block at the pending target height against the target's hashes.
@@ -973,121 +454,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         hash: B256,
         comet_hash: B256,
     ) -> Result<(), AbciError> {
-        let Some(target) = self.trust.snapshot().target.filter(|t| t.height == height) else {
+        let Some(target) = self.trust.target.as_ref().filter(|t| t.height == height) else {
             return Ok(());
         };
         if hash == target.hash && target.comet_hash.is_none_or(|comet| comet == comet_hash) {
             return Ok(());
         }
-        let reason = format!("decided checkpoint hash mismatch at {height}");
-        self.trust.revoke(reason.clone());
-        Err(AbciError::SafetyHalt(reason))
-    }
-}
-
-/// A checkpoint conflict: revocation when following, else a halt.
-fn mismatch(following: bool, conflict: String) -> Result<Outcome, AbciError> {
-    if following {
-        Ok(Outcome::Revoke(Revocation::Conflict(conflict)))
-    } else {
-        Err(AbciError::SafetyHalt(conflict))
-    }
-}
-
-/// Binds a finalized proof to verified initialization identity, never query parameters.
-fn check_identity(state: &AppState, target: &CheckpointTarget) -> Result<(), AbciError> {
-    if target.inbox == state.inbox && target.generation > state.generation {
-        return Err(AbciError::Recovery(crate::RecoveryError::Superseded {
-            requested: state.generation,
-            current: target.generation,
-        }));
-    }
-    if target.generation != state.generation || target.inbox != state.inbox {
-        return Err(AbciError::SafetyHalt(
-            "checkpoint generation/Inbox differs from initialized chain".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Whether a checkpoint at `height` names a pruned Comet block ID (above the start, below
-/// [`AppState::comet_history_floor`]).
-fn names_pruned_history(state: Option<&AppState>, height: u64) -> bool {
-    state.is_some_and(|state| state.start_height() < height && height < state.comet_history_floor())
-}
-
-/// Revokes the independently cloned handle when its sole app owner is dropped.
-#[derive(Debug)]
-pub(super) struct TrustLifetime(
-    /// Shared authorization owned by the app worker.
-    pub(super) TrustHandle,
-);
-
-impl Drop for TrustLifetime {
-    /// Covers graceful shutdown, task cancellation and stack unwinding.
-    fn drop(&mut self) {
-        self.0.revoke("app worker stopped");
-    }
-}
-
-/// Bounds status/control diagnostics so external RPC error text cannot exceed the wire budget.
-fn bounded_reason(reason: String) -> String {
-    reason.chars().take(512).collect()
-}
-
-#[cfg(test)]
-mod session_tests {
-    use super::*;
-
-    #[test]
-    fn delayed_fatal_result_cannot_revoke_rearmed_session() {
-        let trust = TrustHandle::new(None).unwrap();
-        let old_session = trust.snapshot().session_id;
-        let old_worker = trust.clone();
-        let (error_ready, error_captured) = std::sync::mpsc::channel();
-        let (apply_error, error_allowed) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            // Let BeginSession finish before the old result reaches revocation.
-            error_ready.send(()).unwrap();
-            error_allowed.recv().unwrap();
-            old_worker.revoke_if_session(&old_session, "old fatal proof result".into())
-        });
-        error_captured.recv().unwrap();
-        let current = trust.begin_session();
-        apply_error.send(()).unwrap();
-        assert!(!worker.join().unwrap(), "stale failure must not report a current fatal halt");
-        assert_eq!(trust.snapshot().session_id, current.session_id);
-        assert_eq!(trust.snapshot().phase, TrustPhase::Acquiring);
-        assert!(trust.snapshot().reason.is_none());
-        assert!(trust.revoke_if_session(&current.session_id, "current fatal proof result".into()));
-        assert!(!trust.revoke_if_session(&current.session_id, "later fatal result".into()));
-        assert_eq!(trust.snapshot().reason.as_deref(), Some("current fatal proof result"));
-        assert_eq!(trust.begin_session().phase, TrustPhase::Halted);
-        assert_eq!(trust.check_session(&current.session_id).phase, TrustPhase::Halted);
-    }
-
-    #[test]
-    fn only_a_ready_session_names_the_eligible_height() {
-        let trust = TrustHandle::new(None).unwrap();
-        let session = trust.snapshot().session_id;
-        let mut snapshot = trust.snapshot();
-        snapshot.committed_head = Some(BlockRef { height: 1200, hash: B256::repeat_byte(1) });
-        snapshot.phase = TrustPhase::CatchingUp;
-        trust.publish(snapshot.clone());
-        assert_eq!(trust.snapshot().eligible_height, None);
-        snapshot.phase = TrustPhase::Ready;
-        trust.publish(snapshot.clone());
-        assert_eq!(trust.snapshot().eligible_height, Some(1201));
-        assert_eq!(trust.check_session(&session).eligible_height, Some(1201));
-        assert_eq!(trust.check_session("other").eligible_height, None);
-        // The next height must fit a CometBFT `i64` height.
-        snapshot.committed_head = Some(BlockRef { height: i64::MAX as u64, hash: B256::ZERO });
-        trust.publish(snapshot);
-        assert_eq!(trust.snapshot().eligible_height, None);
-        let current = trust.begin_session();
-        assert_eq!(current.phase, TrustPhase::Acquiring);
-        assert_eq!(current.eligible_height, None);
-        assert!(trust.revoke("revoked"));
-        assert_eq!(trust.snapshot().eligible_height, None);
+        Err(AbciError::SafetyHalt(format!("decided checkpoint hash mismatch at {height}")))
     }
 }
