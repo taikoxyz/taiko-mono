@@ -95,7 +95,8 @@ func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 }
 
 // LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header,
-// if we can't find the L1Origin data, we will use the L1 genesis header instead.
+// if we can't find the L1Origin data, we will use the L1 genesis header instead. If the L1 node
+// has not reached the latest known L1 header yet, we will use the head of the L1 node.
 func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -115,11 +116,29 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 		return c.GetGenesisL1Header(ctxWithTimeout)
 	}
 
+	// Read the L1 head first, so that a block at or below its height that is not found has been reorged,
+	// even if the L1 node is catching up.
+	l1Head, err := c.L1.HeaderByNumber(ctxWithTimeout, nil)
+	if err != nil {
+		return nil, err
+	}
+
 	// Fetch the L1 header from the L1 chain.
 	header, err := c.L1.HeaderByHash(ctxWithTimeout, headL1Origin.L1BlockHash)
 	if err != nil {
 		switch err.Error() {
 		case ethereum.NotFound.Error():
+			// The proposals up to the L1 head are already in the L2 chain, so there is no need to rescan them.
+			// If one of them has been reorged, `CheckL1Reorg` finds it when the next proposal is processed.
+			if !headL1Origin.IsPreconfBlock() && l1Head.Number.Cmp(headL1Origin.L1BlockHeight) < 0 {
+				log.Warn(
+					"L1 node is behind the latest L2 known L1 header, use the L1 head instead",
+					"l1Head", l1Head.Number,
+					"height", headL1Origin.L1BlockHeight,
+					"hash", headL1Origin.L1BlockHash,
+				)
+				return l1Head, nil
+			}
 			log.Warn("Latest L2 known L1 header not found, use genesis instead", "hash", headL1Origin.L1BlockHash)
 			return c.GetGenesisL1Header(ctxWithTimeout)
 		default:
