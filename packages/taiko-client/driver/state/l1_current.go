@@ -57,19 +57,43 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 		return fmt.Errorf("no transactions found in block %d", blockID)
 	}
 
+	var proposedIn *big.Int
 	// For L2 blocks, we need to get the last block ID from the last seen proposal ID - 1.
 	proposalID, err := core.DecodeShastaProposalID(block.Extra())
 	if err != nil {
 		return fmt.Errorf("failed to decode proposal ID from block %d: %w", blockID, err)
 	}
-	var l1Current *types.Header
 	if proposalID.Cmp(common.Big1) <= 0 {
-		l1Current, err = s.rpc.GetGenesisL1Header(ctx)
+		if proposedIn, err = s.rpc.GetActivationBlockNumber(ctx); err != nil {
+			return fmt.Errorf("failed to get activation block number: %w", err)
+		}
 	} else {
-		l1Current, err = s.rpc.GetAnchorL1HeaderByBatchID(ctx, new(big.Int).Sub(proposalID, common.Big1))
+		blockIDFromLastProposal, err := s.rpc.L2Engine.LastBlockIDByBatchID(ctx, new(big.Int).Sub(proposalID, common.Big1))
+		if err != nil {
+			return fmt.Errorf("failed to get last block ID for proposal %d: %w", new(big.Int).Sub(proposalID, common.Big1), err)
+		}
+		if blockIDFromLastProposal == nil {
+			return fmt.Errorf("no last block ID found for proposal %d", new(big.Int).Sub(proposalID, common.Big1))
+		}
+
+		blockFromLastProposal, err := s.rpc.L2.BlockByNumber(ctx, blockIDFromLastProposal.ToInt())
+		if err != nil {
+			return fmt.Errorf("failed to get L2 block by number (%d): %w", blockIDFromLastProposal.ToInt(), err)
+		}
+		if blockFromLastProposal.Transactions().Len() == 0 {
+			return fmt.Errorf("no transactions found in block %d", blockIDFromLastProposal.ToInt())
+		}
+		// Fetch the anchor block number from the anchorV4 transaction for blocks.
+		_, anchorBlockNumber, _, err := s.rpc.GetSyncedL1SnippetFromAnchor(blockFromLastProposal.Transactions()[0])
+		if err != nil {
+			return fmt.Errorf("failed to decode anchorV4 block params: %w", err)
+		}
+		proposedIn = new(big.Int).SetUint64(anchorBlockNumber)
 	}
+
+	l1Current, err := s.rpc.L1.HeaderByNumber(ctx, proposedIn)
 	if err != nil {
-		return fmt.Errorf("failed to fetch L1 header for proposal %d: %w", proposalID, err)
+		return fmt.Errorf("failed to fetch L1 header by number (%d): %w", proposedIn, err)
 	}
 	s.SetL1Current(l1Current)
 

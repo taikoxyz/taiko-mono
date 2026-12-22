@@ -582,15 +582,29 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 		}
 		// If the L2 EE is just synced through P2P, so there is no L1Origin information recorded in
 		// its local database, we skip this check.
-		if l1Origin == nil {
+		if l1Origin == nil && !result.IsReorged {
 			log.Info("L1Origin not found, the L2 execution engine has just synced from P2P network", "proposalID", proposalID)
-			// If a later proposal has been reorged, derive again from the L1 block this proposal is anchored to.
-			if result.IsReorged {
-				if result.L1CurrentToReset, err = c.GetAnchorL1HeaderByBatchID(ctxWithTimeout, proposalID); err != nil {
-					return nil, err
+			return result, nil
+		}
+		// If a later proposal has been reorged, we derive again from the L1 block that this proposal is anchored to.
+		// If that L1 block has been reorged too, or the L2 EE can not locate the proposal, we check the previous one.
+		if l1Origin == nil {
+			var blockID *hexutil.Big
+			if err == nil {
+				if blockID, err = c.L2Engine.LastBlockIDByBatchID(ctxWithTimeout, proposalID); err != nil {
+					return nil, fmt.Errorf("failed to get last block ID for proposal %d: %w", proposalID, err)
 				}
 			}
-			return result, nil
+			if blockID != nil {
+				if result.L1CurrentToReset, err = c.canonicalAnchorHeader(ctxWithTimeout, blockID.ToInt()); err != nil {
+					return nil, fmt.Errorf("failed to check L1 reorg from anchor transaction: %w", err)
+				}
+				if result.L1CurrentToReset != nil {
+					return result, nil
+				}
+			}
+			proposalID = new(big.Int).Sub(proposalID, common.Big1)
+			continue
 		}
 
 		// Compare the L1 header hash in the L1Origin with the current L1 header hash in the L1 chain.
@@ -619,15 +633,11 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 		}
 
 		// 2. Check whether the L1 information which in the given L2 block's anchor transaction has been reorged.
-		isSyncedL1SnippetInvalid, err := c.checkSyncedL1SnippetFromAnchor(
-			ctxWithTimeout,
-			l1Origin.BlockID,
-			l1Origin.L1BlockHeight.Uint64(),
-		)
+		anchorHeader, err := c.canonicalAnchorHeader(ctxWithTimeout, l1Origin.BlockID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check L1 reorg from anchor transaction: %w", err)
 		}
-		if isSyncedL1SnippetInvalid {
+		if anchorHeader == nil {
 			proposalID = new(big.Int).Sub(proposalID, common.Big1)
 			result.IsReorged = true
 			continue
@@ -649,52 +659,18 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 	return result, nil
 }
 
-// GetAnchorL1HeaderByBatchID fetches the L1 header that the last L2 block of the given batch is anchored to.
-func (c *Client) GetAnchorL1HeaderByBatchID(ctx context.Context, batchID *big.Int) (*types.Header, error) {
-	blockID, err := c.L2Engine.LastBlockIDByBatchID(ctx, batchID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get last block ID for proposal %d: %w", batchID, err)
-	}
-	if blockID == nil {
-		return nil, fmt.Errorf("no last block ID found for proposal %d", batchID)
-	}
-
-	block, err := c.L2.BlockByNumber(ctx, blockID.ToInt())
-	if err != nil {
-		return nil, fmt.Errorf("failed to get L2 block by number (%d): %w", blockID.ToInt(), err)
-	}
-	if block.Transactions().Len() == 0 {
-		return nil, fmt.Errorf("no transactions found in block %d", blockID.ToInt())
-	}
-	// Fetch the anchor block number from the anchorV4 transaction for blocks.
-	_, anchorBlockNumber, _, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode anchorV4 block params: %w", err)
-	}
-
-	header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(anchorBlockNumber))
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch L1 header by number (%d): %w", anchorBlockNumber, err)
-	}
-	return header, nil
-}
-
-// checkSyncedL1SnippetFromAnchor checks whether the L1 snippet synced from the anchor transaction is valid.
-func (c *Client) checkSyncedL1SnippetFromAnchor(
-	ctx context.Context,
-	blockID *big.Int,
-	l1Height uint64,
-) (bool, error) {
-	log.Debug("Check synced L1 snippet from anchor", "blockID", blockID, "l1Height", l1Height)
+// canonicalAnchorHeader returns the L1 header that the given L2 block is anchored to, or nil if it has been reorged.
+func (c *Client) canonicalAnchorHeader(ctx context.Context, blockID *big.Int) (*types.Header, error) {
+	log.Debug("Check synced L1 snippet from anchor", "blockID", blockID)
 	block, err := c.L2.BlockByNumber(ctx, blockID)
 	if err != nil {
 		log.Error("Failed to fetch L2 block", "blockID", blockID, "error", err)
-		return false, err
+		return nil, err
 	}
 	parent, err := c.L2.BlockByHash(ctx, block.ParentHash())
 	if err != nil {
 		log.Error("Failed to fetch L2 parent block", "blockID", blockID, "parentHash", block.ParentHash(), "error", err)
-		return false, err
+		return nil, err
 	}
 
 	l1StateRoot, l1HeightInAnchor, parentGasUsed, err := c.GetSyncedL1SnippetFromAnchor(
@@ -702,7 +678,7 @@ func (c *Client) checkSyncedL1SnippetFromAnchor(
 	)
 	if err != nil {
 		log.Error("Failed to parse L1 snippet from anchor transaction", "blockID", blockID, "error", err)
-		return false, err
+		return nil, err
 	}
 
 	if parentGasUsed != 0 && parentGasUsed != uint32(parent.GasUsed()) {
@@ -712,13 +688,13 @@ func (c *Client) checkSyncedL1SnippetFromAnchor(
 			"parentGasUsedInAnchor", parentGasUsed,
 			"parentGasUsed", parent.GasUsed(),
 		)
-		return true, nil
+		return nil, nil
 	}
 
 	l1Header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(l1HeightInAnchor))
 	if err != nil {
 		log.Error("Failed to fetch L1 header", "blockID", blockID, "error", err)
-		return false, err
+		return nil, err
 	}
 
 	if l1StateRoot != (common.Hash{}) && l1Header.Root != l1StateRoot {
@@ -728,10 +704,10 @@ func (c *Client) checkSyncedL1SnippetFromAnchor(
 			"l1StateRootInAnchor", l1StateRoot,
 			"l1StateRoot", l1Header.Root,
 		)
-		return true, nil
+		return nil, nil
 	}
 
-	return false, nil
+	return l1Header, nil
 }
 
 // ProposalLastBlockID returns the last L2 block number of the given proposal, resolved from
