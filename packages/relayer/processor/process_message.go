@@ -28,7 +28,6 @@ import (
 
 var (
 	errUnprocessable                = errors.New("message is unprocessable")
-	errAlreadyProcessing            = errors.New("already processing txHash")
 	errEstimateExceedsBlockGasLimit = errors.New("processMessage estimate exceeds latest block gas limit")
 )
 
@@ -79,33 +78,6 @@ func (p *Processor) processMessage(
 
 	slog.Info("message received", "srcTxHash", msgBody.Event.Raw.TxHash.Hex())
 
-	// check if we already processing this hash
-	checkHash := func(hash common.Hash) error {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
-
-		if _, ok := p.processingTxHashes[hash]; ok {
-			slog.Warn("already processing txHash", "txhash", hash.Hex())
-			return errAlreadyProcessing
-		}
-
-		p.processingTxHashes[hash] = true
-
-		return nil
-	}
-
-	// if we are, we don't need to continue
-	if err := checkHash(msgBody.Event.Raw.TxHash); err != nil {
-		return false, 0, err
-	}
-
-	// otherwise, make sure when we exit, we remove this hash from being checked
-	defer func(hash common.Hash) {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
-		delete(p.processingTxHashes, hash)
-	}(msgBody.Event.Raw.TxHash)
-
 	if msgBody.TimesRetried >= p.maxMessageRetries {
 		slog.Warn("max retries reached", "timesRetried", msgBody.TimesRetried)
 
@@ -123,6 +95,40 @@ func (p *Processor) processMessage(
 
 		return false, msgBody.TimesRetried, nil
 	}
+
+	// A replacement transaction can emit the same message after a reorg.
+	key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
+
+	p.inFlightMu.Lock()
+
+	if done, ok := p.inFlight[key]; ok {
+		p.inFlightMu.Unlock()
+
+		if !msg.Redelivered {
+			slog.Debug("already processing message", "msgHash", key.msgHash.Hex())
+			return false, msgBody.TimesRetried, nil
+		}
+
+		// A redelivery can be the only copy after a channel closes.
+		// Requeuing it immediately would hit the same guard again.
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+
+		return true, msgBody.TimesRetried, nil
+	}
+
+	p.inFlight[key] = make(chan struct{})
+	p.inFlightMu.Unlock()
+
+	defer func() {
+		p.inFlightMu.Lock()
+		defer p.inFlightMu.Unlock()
+
+		close(p.inFlight[key])
+		delete(p.inFlight, key)
+	}()
 
 	// check message process eligibility before waiting for confirmations to process
 	eventStatus, err := p.eventStatusFromMsgHash(ctx, msgBody.Event.MsgHash)
