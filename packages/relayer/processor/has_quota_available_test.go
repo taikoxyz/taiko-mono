@@ -15,6 +15,7 @@ import (
 // stubQuotaManager answers with whatever the test sets, which the shared mock cannot do.
 type stubQuotaManager struct {
 	available    *big.Int
+	full         *big.Int
 	availableErr error
 	period       *big.Int
 	periodErr    error
@@ -24,10 +25,14 @@ type stubQuotaManager struct {
 func (q *stubQuotaManager) AvailableQuota(
 	_ *bind.CallOpts,
 	_ common.Address,
-	_ *big.Int,
+	leap *big.Int,
 ) (*big.Int, error) {
 	if q.availableErr != nil {
 		return nil, q.availableErr
+	}
+
+	if leap.Sign() > 0 {
+		return q.full, nil
 	}
 
 	return q.available, nil

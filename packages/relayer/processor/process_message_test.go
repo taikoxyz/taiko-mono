@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/retry"
@@ -513,6 +514,7 @@ func Test_sendProcessMessageCall_estimateErrorRetryability(t *testing.T) {
 		{name: "bad gateway", err: rpc.HTTPError{StatusCode: 502, Status: "502 Bad Gateway"}, wantTransient: true},
 		{name: "connection closed", err: io.EOF, wantTransient: true},
 		{name: "reverted", err: errors.New("execution reverted"), wantTransient: false},
+		{name: "out of quota", err: signalProofRevert("0x51d8fe3a"), wantTransient: true}, // QM_OUT_OF_QUOTA()
 	}
 
 	for _, profitableOnly := range []bool{false, true} {
@@ -716,6 +718,114 @@ func Test_ProcessMessage_unprofitable(t *testing.T) {
 	)
 
 	assert.False(t, shouldRequeue)
+}
+
+// erc20MessageData encodes the payload that an ERC20Vault puts in Message.Data.
+func erc20MessageData(t *testing.T, token common.Address, amount *big.Int) []byte {
+	t.Helper()
+
+	newType := func(name string, components ...abi.ArgumentMarshaling) abi.Argument {
+		argType, err := abi.NewType(name, "", components)
+		require.NoError(t, err)
+
+		return abi.Argument{Type: argType}
+	}
+
+	payload, err := abi.Arguments{
+		newType("tuple",
+			abi.ArgumentMarshaling{Name: "chainId", Type: "uint64"},
+			abi.ArgumentMarshaling{Name: "addr", Type: "address"},
+			abi.ArgumentMarshaling{Name: "decimals", Type: "uint8"},
+			abi.ArgumentMarshaling{Name: "symbol", Type: "string"},
+			abi.ArgumentMarshaling{Name: "name", Type: "string"},
+		),
+		newType("address"),
+		newType("address"),
+		newType("uint256"),
+	}.Pack(
+		relayer.CanonicalERC20{ChainId: 1, Addr: token, Decimals: 18, Symbol: "TEST", Name: "Test"},
+		common.HexToAddress("0x1"),
+		common.HexToAddress("0x2"),
+		amount,
+	)
+	require.NoError(t, err)
+
+	data, err := abi.Arguments{newType("bytes")}.Pack(payload)
+	require.NoError(t, err)
+
+	return append(common.Hex2Bytes("7f07c947"), data...)
+}
+
+// queuedCopy is the event as the indexer publishes it.
+func queuedCopy(t *testing.T, event *bridge.BridgeMessageSent) queue.Message {
+	t.Helper()
+
+	body, err := json.Marshal(queue.QueueMessageSentBody{Event: event, ID: 1})
+	require.NoError(t, err)
+
+	return queue.Message{Body: body}
+}
+
+// Anyone can call Bridge.sendMessage with the data of an ERC20 send, and claiming that message
+// releases no token.
+func TestProcessMessageIgnoresATokenPayloadThatTheVaultDidNotSend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTestProcessor(false)
+		p.cfg.DestERC20VaultAddress = common.HexToAddress("0x20")
+		p.destQuotaManager = &stubQuotaManager{
+			available: big.NewInt(1000),
+			full:      big.NewInt(1000),
+			period:    big.NewInt(86_400),
+		}
+		txManager := &candidateTxManager{}
+		p.txmgr = txManager
+
+		event := newProcessMessageEvent(1)
+		event.Message.To = p.cfg.DestERC20VaultAddress
+		event.Message.Data = erc20MessageData(t, common.HexToAddress("0x30"), big.NewInt(1001))
+
+		start := time.Now()
+		_, _, err := p.processMessage(t.Context(), queuedCopy(t, event))
+
+		require.NoError(t, err)
+		assert.Zero(t, time.Since(start))
+		assert.NotNil(t, txManager.candidate)
+	})
+}
+
+func TestProcessMessageParksAClaimUntilTheQuotaRefills(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		quota := &stubQuotaManager{
+			available: big.NewInt(1000),
+			full:      big.NewInt(5000),
+			period:    big.NewInt(86_400),
+		}
+		p := newTestProcessor(false)
+		p.destQuotaManager = quota
+		txManager := &candidateTxManager{}
+		p.txmgr = txManager
+		q := &recordingQueue{}
+		p.queue = q
+
+		event := newProcessMessageEvent(1)
+		event.Message.Value = big.NewInt(2000)
+
+		start := time.Now()
+		msg := queuedCopy(t, event)
+		requeue, retries, err := p.processMessage(t.Context(), msg)
+		p.handleProcessMessageResult(t.Context(), msg, requeue, retries, err)
+
+		assert.Zero(t, time.Since(start), "a claim that waits for quota must not hold its delivery")
+		require.Equal(t, p.queueName()+"-transient", q.publishedQueue)
+		assert.Equal(t, 1, q.acked)
+		assert.Nil(t, txManager.candidate)
+
+		quota.available = big.NewInt(2001)
+
+		_, _, err = p.processMessage(t.Context(), queue.Message{Body: q.publishedBody})
+		require.NoError(t, err)
+		assert.NotNil(t, txManager.candidate)
+	})
 }
 
 func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
