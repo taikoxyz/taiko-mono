@@ -1,10 +1,14 @@
 package event
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"math/big"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -16,7 +20,10 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
+	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
+	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -34,56 +41,177 @@ func TestProcessProposalSkipsActivationProposal(t *testing.T) {
 	require.Zero(t, syncer.lastInsertedProposalID.Sign())
 }
 
-func TestVerifiedBlockMismatchResetsToActivation(t *testing.T) {
+// The driver derived proposal 1 from an orphaned L1 block, and the canonical proposal 1 is already
+// finalized when proposal 2 arrives. The driver must derive both canonical proposals and stop.
+func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	orphaned := &types.Header{Number: common.Big2, Difficulty: common.Big0, Extra: []byte("orphaned")}
+	chain := &reorgedChain{origins: map[string]*rawdb.L1Origin{
+		"0x1": {BlockID: common.Big1, L2BlockHash: common.Hash{1}, L1BlockHeight: common.Big1, L1BlockHash: common.Hash{1}},
+	}}
+	for number := range int64(5) {
+		chain.l1 = append(chain.l1, &types.Header{Number: big.NewInt(number), Difficulty: common.Big0})
+	}
+
 	server := gethrpc.NewServer()
 	t.Cleanup(server.Stop)
-	service := &mismatchRPC{}
-	require.NoError(t, server.RegisterName("eth", service))
-	require.NoError(t, server.RegisterName("taikoAuth", service))
+	for _, namespace := range []string{"eth", "taiko", "taikoAuth"} {
+		require.NoError(t, server.RegisterName(namespace, chain))
+	}
 	endpoint := httptest.NewServer(server)
 	t.Cleanup(endpoint.Close)
 
-	l1, err := rpc.NewEthClient(t.Context(), endpoint.URL, 0)
+	client, err := rpc.NewEthClient(ctx, endpoint.URL, 0)
 	require.NoError(t, err)
-	t.Cleanup(l1.Client.Close)
-	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, l1.EthClient())
+	t.Cleanup(client.Client.Close)
+	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client.EthClient())
 	require.NoError(t, err)
-	activation := big.NewInt(1234)
+	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, client.EthClient())
+	require.NoError(t, err)
+	cli := &rpc.Client{
+		L1:            client,
+		L2:            client,
+		L2Engine:      &rpc.EngineClient{Client: client.Client},
+		ShastaClients: &rpc.ShastaClients{Inbox: inbox, Anchor: anchor},
+	}
+	driverState, err := state.New(ctx, cli)
+	require.NoError(t, err)
+	driverState.SetL1Current(orphaned)
 	syncer := &Syncer{
-		state: &state.State{GenesisL1Height: activation},
-		rpc: &rpc.Client{
-			L1:            l1,
-			L2Engine:      &rpc.EngineClient{Client: l1.Client},
-			ShastaClients: &rpc.ShastaClients{Inbox: inbox},
-		},
+		rpc:                     cli,
+		state:                   driverState,
+		progressTracker:         beaconsync.NewSyncProgressTracker(client),
+		blocksInserter:          chain,
+		derivationSourceFetcher: derivation.NewDerivationSourceFetcher(cli, nil),
+		lastInsertedProposalID:  common.Big1,
 	}
 
-	result, err := syncer.checkLastVerifiedBlockMismatch(t.Context())
-	require.NoError(t, err)
-	require.True(t, result.IsReorged)
-	require.Equal(t, activation, result.L1CurrentToReset.Number)
-	require.Equal(t, common.Big0, result.LastHandledProposalIDToReset)
+	require.NoError(t, syncer.ProcessL1Blocks(ctx))
+	require.Equal(t, []string{"0x1", "0x2"}, chain.inserted)
+	require.Equal(t, chain.l1[4].Hash(), driverState.GetL1Current().Hash())
 }
 
-type mismatchRPC struct{}
+// reorgedChain serves the canonical L1 chain, with proposal 1 in block 1 and proposal 2 in block 3,
+// and an L2 execution engine in which each proposal has one block.
+type reorgedChain struct {
+	l1       []*types.Header
+	origins  map[string]*rawdb.L1Origin
+	inserted []string
+}
 
-func (*mismatchRPC) ChainId() hexutil.Uint64 { return 1 }
+func (*reorgedChain) ChainId() hexutil.Uint64 { return 1 }
 
-func (*mismatchRPC) Call(map[string]any, string) (hexutil.Bytes, error) {
-	return encoding.ShastaInboxABI.Methods["getCoreState"].Outputs.Pack(shastaBindings.IInboxCoreState{
-		NextProposalId:          common.Big2,
-		LastProposalBlockId:     big.NewInt(1235),
-		LastFinalizedProposalId: common.Big1,
-		LastFinalizedTimestamp:  common.Big1,
-		LastCheckpointTimestamp: common.Big1,
-		LastFinalizedBlockHash:  common.Hash{1},
+func (c *reorgedChain) Call(args map[string]any, _ gethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
+	switch input := args["input"].(string); input[:10] {
+	case hexutil.Encode(encoding.ShastaInboxABI.Methods["getCoreState"].ID):
+		return encoding.ShastaInboxABI.Methods["getCoreState"].Outputs.Pack(shastaBindings.IInboxCoreState{
+			NextProposalId:          common.Big3,
+			LastProposalBlockId:     common.Big3,
+			LastFinalizedProposalId: common.Big1,
+			LastFinalizedTimestamp:  common.Big1,
+			LastCheckpointTimestamp: common.Big1,
+			LastFinalizedBlockHash:  common.Hash{2},
+		})
+	case hexutil.Encode(encoding.ShastaAnchorABI.Methods["getBlockState"].ID):
+		return encoding.ShastaAnchorABI.Methods["getBlockState"].Outputs.Pack(
+			shastaBindings.AnchorBlockState{AnchorBlockNumber: common.Big0},
+		)
+	default:
+		return common.Big0.FillBytes(make([]byte, 32)), nil
+	}
+}
+
+func (c *reorgedChain) GetLogs(query struct{ FromBlock, ToBlock gethrpc.BlockNumber }) ([]types.Log, error) {
+	event := encoding.ShastaInboxABI.Events["Proposed"]
+	logs := []types.Log{}
+	for id, height := range map[int64]int64{1: 1, 2: 3} {
+		if height < query.FromBlock.Int64() || height > query.ToBlock.Int64() {
+			continue
+		}
+		data, err := event.Inputs.NonIndexed().Pack(
+			common.Hash{}, common.Big0, uint8(0), []shastaBindings.IInboxDerivationSource{
+				{BlobSlice: shastaBindings.LibBlobsBlobSlice{Offset: common.Big0, Timestamp: common.Big0}},
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		logs = append(logs, types.Log{
+			Topics:      []common.Hash{event.ID, common.BigToHash(big.NewInt(id)), {}},
+			Data:        data,
+			BlockNumber: uint64(height),
+			BlockHash:   c.l1[height].Hash(),
+		})
+	}
+	slices.SortFunc(logs, func(a, b types.Log) int { return cmp.Compare(a.BlockNumber, b.BlockNumber) })
+	return logs, nil
+}
+
+func (c *reorgedChain) GetBlockByNumber(number gethrpc.BlockNumber, full bool) (any, error) {
+	if full {
+		return l2Block(number.Int64())
+	}
+	if number < 0 {
+		return c.l1[len(c.l1)-1], nil
+	}
+	return c.l1[number], nil
+}
+
+func (c *reorgedChain) GetBlockByHash(hash common.Hash, full bool) (any, error) {
+	if full {
+		return l2Block(0)
+	}
+	for _, header := range c.l1 {
+		if header.Hash() == hash {
+			return header, nil
+		}
+	}
+	return nil, nil
+}
+
+func (c *reorgedChain) HeadL1Origin() *rawdb.L1Origin { return c.origins["0x1"] }
+
+func (c *reorgedChain) LastL1OriginByBatchID(id string) *rawdb.L1Origin { return c.origins[id] }
+
+func (c *reorgedChain) LastBlockIDByBatchID(id string) string { return id }
+
+func (c *reorgedChain) InsertBlocksWithManifest(
+	_ context.Context,
+	meta metadata.TaikoProposalMetaData,
+	_ *derivation.DerivationSourcePayload,
+	_ eventIterator.EndProposalEventIterFunc,
+) (*big.Int, error) {
+	id := hexutil.EncodeBig(meta.GetProposalID())
+	c.inserted = append(c.inserted, id)
+	c.origins[id] = &rawdb.L1Origin{
+		BlockID:       meta.GetProposalID(),
+		L2BlockHash:   common.Hash{2},
+		L1BlockHeight: meta.GetRawBlockHeight(),
+		L1BlockHash:   meta.GetRawBlockHash(),
+	}
+	return meta.GetProposalID(), nil
+}
+
+// l2Block returns the JSON-RPC form of an L2 block that only contains an anchor transaction.
+func l2Block(number int64) (map[string]any, error) {
+	input, err := encoding.ShastaAnchorABI.Pack(
+		"anchorV4", shastaBindings.ICheckpointStoreCheckpoint{BlockNumber: common.Big0},
+	)
+	if err != nil {
+		return nil, err
+	}
+	header, err := json.Marshal(&types.Header{
+		Number: big.NewInt(number), Difficulty: common.Big0, UncleHash: types.EmptyUncleHash,
 	})
-}
-
-func (*mismatchRPC) LastL1OriginByBatchID(string) *rawdb.L1Origin {
-	return &rawdb.L1Origin{BlockID: common.Big1, L2BlockHash: common.Hash{2}}
-}
-
-func (*mismatchRPC) GetBlockByNumber(height gethrpc.BlockNumber, _ bool) *types.Header {
-	return &types.Header{Number: big.NewInt(int64(height)), Difficulty: common.Big0}
+	if err != nil {
+		return nil, err
+	}
+	block := map[string]any{}
+	if err := json.Unmarshal(header, &block); err != nil {
+		return nil, err
+	}
+	block["transactions"] = types.Transactions{types.NewTx(&types.LegacyTx{Data: input})}
+	return block, nil
 }
