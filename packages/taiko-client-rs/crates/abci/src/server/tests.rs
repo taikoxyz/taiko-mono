@@ -227,60 +227,35 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     server.abort();
 }
 
+/// The app takes part in no P2P state sync: it lists no snapshot and aborts one it is offered.
 #[tokio::test]
-async fn snapshot_requests_with_unrepresentable_fields_are_refused_and_keep_the_socket_open() {
+async fn snapshot_requests_are_declined_and_keep_the_socket_open() {
+    use pb::{request::Value as Req, response::Value as Resp};
     let dir = tempfile::tempdir().unwrap();
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(fixture_app(dir.path()), hook).await;
     let mut buf = Vec::new();
-    let offer = |result: pb::response_offer_snapshot::Result| {
-        pb::response::Value::OfferSnapshot(pb::ResponseOfferSnapshot { result: result as i32 })
-    };
     let cases = [
+        (Req::ListSnapshots(Default::default()), Resp::ListSnapshots(Default::default())),
         (
-            pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot::default()),
-            offer(pb::response_offer_snapshot::Result::Reject),
-        ),
-        (
-            pb::request::Value::OfferSnapshot(pb::RequestOfferSnapshot {
-                snapshot: Some(pb::Snapshot {
-                    height: u64::MAX,
-                    format: 1,
-                    chunks: 1,
-                    hash: vec![0; 32].into(),
-                    ..Default::default()
-                }),
-                app_hash: vec![0; 32].into(),
+            Req::OfferSnapshot(Default::default()),
+            Resp::OfferSnapshot(pb::ResponseOfferSnapshot {
+                result: pb::response_offer_snapshot::Result::Abort as i32,
             }),
-            offer(pb::response_offer_snapshot::Result::Reject),
         ),
+        (Req::LoadSnapshotChunk(Default::default()), Resp::LoadSnapshotChunk(Default::default())),
         (
-            pb::request::Value::LoadSnapshotChunk(pb::RequestLoadSnapshotChunk {
-                height: u64::MAX,
-                format: u32::MAX,
-                chunk: u32::MAX,
-            }),
-            pb::response::Value::LoadSnapshotChunk(Default::default()),
-        ),
-        (
-            pb::request::Value::ApplySnapshotChunk(pb::RequestApplySnapshotChunk {
-                index: u32::MAX,
-                chunk: vec![255].into(),
-                sender: "peer".into(),
-            }),
-            pb::response::Value::ApplySnapshotChunk(pb::ResponseApplySnapshotChunk {
-                result: pb::response_apply_snapshot_chunk::Result::RejectSnapshot as i32,
+            Req::ApplySnapshotChunk(Default::default()),
+            Resp::ApplySnapshotChunk(pb::ResponseApplySnapshotChunk {
+                result: pb::response_apply_snapshot_chunk::Result::Abort as i32,
                 ..Default::default()
             }),
         ),
     ];
     for (request, expected) in cases {
-        send(&mut stream, &[pb::Request { value: Some(request) }, pb_echo("alive"), pb_flush()])
-            .await;
+        send(&mut stream, &[pb::Request { value: Some(request) }, pb_flush()]).await;
         assert_eq!(recv_value(&mut stream, &mut buf).await, expected);
-        assert!(matches!(recv_value(&mut stream, &mut buf).await,
-            pb::response::Value::Echo(value) if value.message == "alive"));
-        assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Flush(_)));
+        assert!(matches!(recv_value(&mut stream, &mut buf).await, Resp::Flush(_)));
     }
     assert!(halts.try_recv().is_err());
     server.abort();

@@ -1,6 +1,7 @@
 //! The start decision: before the ABCI socket opens, the own finalized L1, the local EL and the
-//! store decide where this node starts. [`App::open`] then publishes the CometBFT genesis
-//! document, and for a state-sync start the light-client trust root, for its Comet launcher.
+//! store decide where this node starts. [`App::open`] installs the state of a start at a landed
+//! checkpoint, then publishes the CometBFT genesis document, and for such a start the trust root
+//! CometBFT bootstraps its stores from, for its Comet launcher.
 //!
 //! A local install that cannot start the current generation is refused with what the operator
 //! must do; nothing is moved or deleted, and no fatal evidence is recorded. Own-L1 input that is
@@ -12,8 +13,8 @@ use serde::Serialize;
 use tracing::info;
 
 use super::{
-    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff,
-    snapshot::verified_genesis, within,
+    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff, landed::verified_genesis,
+    within,
 };
 use crate::{
     config::ChainParams,
@@ -25,7 +26,7 @@ use crate::{
     },
     recovery::{RecoveryError, build_recovery_genesis},
     rules::decode_extra_data_prefix,
-    store::{AppState, SNAPSHOT_TRUST_DEPTH, Store, StoreError},
+    store::{AppState, ExecutionFloor, Store, StoreError},
     switch::SwitchGenesis,
     types::AnchorState,
 };
@@ -33,24 +34,22 @@ use crate::{
 /// The file of the published genesis document, under [`Store::start_dir`].
 pub const GENESIS_FILE: &str = "genesis.json";
 
-/// The file of the published trust root, under [`Store::start_dir`]; only a state-sync start has
-/// one.
-pub const TRUST_ROOT_FILE: &str = "state-sync.json";
+/// The file of the published trust root, under [`Store::start_dir`]; only a start at a landed
+/// checkpoint has one.
+pub const TRUST_ROOT_FILE: &str = "bootstrap.json";
 
 /// Where this node starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The store holds the current generation's state: CometBFT resumes from its own data.
     Resume(GenesisDoc),
-    /// The store is empty, or holds only the snapshot at `height` with the EL still there, and
-    /// the EL head is the landed checkpoint `height` above the generation's start: CometBFT
-    /// state-syncs to it from `trust`.
-    StateSync {
+    /// The EL head is the landed checkpoint `trust` above the generation's start, and the store is
+    /// empty or holds that checkpoint's state: CometBFT bootstraps its stores there and block-syncs
+    /// from the next height.
+    Landed {
         /// The current generation's original genesis document.
         genesis: GenesisDoc,
-        /// The EL head s.
-        height: u64,
-        /// The newest landed checkpoint, at least [`SNAPSHOT_TRUST_DEPTH`] above s.
+        /// The checkpoint.
         trust: TrustRoot,
     },
     /// The store is empty and the EL head is the generation's start, or a superseded chain's
@@ -58,15 +57,19 @@ pub enum Start {
     Genesis(GenesisDoc),
 }
 
-/// A CometBFT light-client trust root: a landed checkpoint and its Comet block hash.
+/// A landed checkpoint s, as own finalized L1 records it and `etna-comet-import bootstrap` takes
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct TrustRoot {
-    /// The landed height L.
+    /// The height s, the light client's `trust_height`.
     #[serde(rename = "trust_height")]
     pub height: u64,
-    /// The Comet block hash landed at L, as CometBFT's `trust_hash` takes it.
+    /// The Comet block hash landed at s, the light client's `trust_hash`.
     #[serde(rename = "trust_hash", serialize_with = "upper_hex")]
     pub hash: B256,
+    /// The app hash after s, which is its EL block hash.
+    #[serde(serialize_with = "upper_hex")]
+    pub app_hash: B256,
 }
 
 /// Why the node does not start.
@@ -89,22 +92,22 @@ impl Start {
     /// The genesis document CometBFT must hold.
     pub fn genesis(&self) -> &GenesisDoc {
         match self {
-            Self::Resume(genesis) | Self::Genesis(genesis) | Self::StateSync { genesis, .. } => {
+            Self::Resume(genesis) | Self::Genesis(genesis) | Self::Landed { genesis, .. } => {
                 genesis
             }
         }
     }
 
-    /// The state-sync trust root, for a state-sync start only.
+    /// The trust root, for a start at a landed checkpoint only.
     pub fn trust_root(&self) -> Option<TrustRoot> {
         match self {
-            Self::StateSync { trust, .. } => Some(*trust),
+            Self::Landed { trust, .. } => Some(*trust),
             Self::Resume(_) | Self::Genesis(_) => None,
         }
     }
 
     /// Replaces the start published in `store` with this one: the genesis document's exact
-    /// `genesis.json` bytes and, for a state-sync start, the trust root.
+    /// `genesis.json` bytes and, for a start at a landed checkpoint, the trust root.
     pub fn publish(&self, store: &Store) -> Result<(), StoreError> {
         let genesis = format!("{}\n", self.genesis().to_json_pretty()).into_bytes();
         let mut files = vec![(GENESIS_FILE, genesis)];
@@ -178,7 +181,7 @@ pub(super) fn header_floor(start: u64, height: u64, unsettled_limit: u64) -> u64
         .min(start.max(height.saturating_sub(unsettled_limit.saturating_sub(1))))
 }
 
-/// `hash` as the bare upper-case hex CometBFT prints and `trust_hash` takes.
+/// `hash` as the bare upper-case hex CometBFT prints.
 fn upper_hex<S: serde::Serializer>(hash: &B256, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&hex::encode_upper(hash))
 }
@@ -203,6 +206,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
         app.switch_genesis = switch_genesis;
         let start = app.decide_start().await?;
+        if let Start::Landed { genesis, trust } = &start &&
+            app.state.is_none()
+        {
+            let floor = ExecutionFloor { number: trust.height, hash: trust.app_hash };
+            app.install_landed(genesis, floor).await.map_err(Box::new)?;
+        }
         start.publish(&publication)?;
         info!(
             dir = %publication.start_dir().display(),
@@ -239,9 +248,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         let Some(state) = &self.state else { return self.fresh_start(&frontier).await };
         let resume = self.resume(state, &frontier)?;
-        // A state sync interrupted after this store and before CometBFT's runs again: the start
-        // is checked and the trust root derived as for an empty store. A CometBFT that stored its
-        // state skips state sync; one that finalized past s moved the EL off it.
+        // Until a block above s commits, CometBFT may not have bootstrapped, so the trust root is
+        // derived and published again. One that stored a block ignores it.
         match state.execution_floor {
             Some(floor)
                 if floor.number == state.last_height &&
@@ -312,7 +320,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let current = decode_extra_data_prefix(&head.extra_data)
             .is_ok_and(|prefix| prefix.generation >= generation);
         if head.number > start && current {
-            return self.state_sync_start(genesis, start, frontier, head).await;
+            return self.landed_start(genesis, start, frontier, head).await;
         }
         let block = if head.number == start {
             head
@@ -332,9 +340,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// The current generation's original genesis document for a store without state of its own:
-    /// the copy in the store when there is one, written by a state sync that CometBFT did not
-    /// complete or placed by the operator, checked against own finalized L1 as
-    /// `ApplySnapshotChunk` checks a chunk's; otherwise built from own L1 and, for a recovery,
+    /// the copy in the store when there is one, written by an earlier start or placed by the
+    /// operator, checked against own finalized L1; otherwise built from own L1 and, for a recovery,
     /// the EL's blocks c − 1 and c, which a recovery genesis document embeds.
     async fn fresh_genesis(&self, generation: u64, start: u64) -> Result<GenesisDoc, Blocked> {
         let path = self.store.original_genesis_path();
@@ -386,10 +393,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .map_err(recovery_blocked)
     }
 
-    /// The state-sync start at the EL head s: s must be a landed checkpoint on the settled chain
-    /// own finalized L1 retains, with its parent-linked headers down to the floor, and a landed
-    /// checkpoint L at least [`SNAPSHOT_TRUST_DEPTH`] above it gives the trust root.
-    async fn state_sync_start(
+    /// The start at the EL head s, which must be a landed checkpoint on the settled chain own
+    /// finalized L1 retains, with its parent-linked headers down to the floor. Its landing record
+    /// is the trust root.
+    async fn landed_start(
         &self,
         genesis: GenesisDoc,
         start: u64,
@@ -465,7 +472,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             (q == s && q_hash == record.el_hash) || (q + 1 == s && head.parent_hash == q_hash);
         let mut child = head.clone();
         for number in (floor..s).rev() {
-            let header = self.required_header(number, floor, "a state-sync start").await?;
+            let header =
+                self.required_header(number, floor, "a start at a landed checkpoint").await?;
             if header.hash_slow() != child.parent_hash {
                 return Err(refuse(format!(
                     "the EL's block {number} is not the parent of its block {}: install the EL \
@@ -483,17 +491,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         self.check_state(&head).await?;
-        if latest < s + SNAPSHOT_TRUST_DEPTH {
-            return Err(Blocked::Wait(format!(
-                "the trust root must land at least {SNAPSHOT_TRUST_DEPTH} above the EL head {s}; \
-                 own finalized L1's latest landing is {latest}"
-            )));
-        }
-        Ok(Start::StateSync {
-            genesis,
-            height: s,
-            trust: TrustRoot { height: latest, hash: landed.comet_hash },
-        })
+        let trust = TrustRoot { height: s, hash: record.comet_hash, app_hash: record.el_hash };
+        Ok(Start::Landed { genesis, trust })
     }
 
     /// The slot 257 record of `height` proven at the frontier, if it is a landing of the

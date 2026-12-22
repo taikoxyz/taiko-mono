@@ -137,7 +137,7 @@ async fn checkpoint_trust_mismatch_during_intact_comet_replay_never_signs_or_com
     tokio::time::sleep(Duration::from_secs(4)).await;
     // Only the app's state is rolled back below the target; Comet's data and the signing state
     // stay intact. A store without state would not replay: the start decision would wait for a
-    // state-sync trust root.
+    // landing at the EL's head.
     fs::write(&file, saved)?;
     devnet.app_start(0).await?;
     devnet.cmt_restart_begin(0).await?;

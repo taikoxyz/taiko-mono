@@ -16,6 +16,7 @@ mod finalize;
 mod handle;
 mod info;
 mod init;
+mod landed;
 mod metrics;
 mod miss_bitmap;
 mod prepare;
@@ -25,10 +26,8 @@ mod recovery_init;
 mod recovery_trust;
 mod rules_schedule;
 mod signers;
-mod snapshot;
 mod start;
 mod startup_alignment;
-mod val_state;
 
 /// A fresh app over the given parts, with a store in `dir`.
 fn app_with(

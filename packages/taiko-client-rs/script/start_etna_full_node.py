@@ -5,9 +5,8 @@ Every start is one run of this launcher: holding the writer lease, and so with n
 on the home, it reads and checks the Comet config, waits for the start the app published under
 ETNA_APP_STORE, installs its genesis document, copies the executable into a sealed memfd whose
 digest must be the one the deployment manifest pins, deletes the pending-evidence store and
-nothing else, marks stores that state sync left without the block above its height, and execs
-exactly that memfd with the published trust root, as the validator supervisor does
-(etna_comet_guard.py).
+nothing else, builds Comet's state at the published landed checkpoint while the home holds no
+block, and execs exactly that memfd, as the validator supervisor does (etna_comet_guard.py).
 """
 import fcntl
 import importlib.util
@@ -74,20 +73,18 @@ def main():
         raise ValueError("full-node startup refuses validator configuration")
     settings = guard.config_values(config)
     evidence = guard.evidence_store(home, settings)
-    genesis, state_sync = guard.await_published_start(store, "etna_full_node")
-    guard.require_state_sync_keys(home, settings, state_sync)
+    genesis, trust_root = guard.await_published_start(store, "etna_full_node")
     guard.install_genesis(home, settings, genesis, "etna_full_node")
     binary = os.environ.get("ETNA_COMET_BIN", "cometbft")
     executable = guard.sealed_comet_executable(manifest, binary)
     guard.remove_pending_evidence(evidence, "etna_full_node")
     as_comet = {} if identity == (os.geteuid(), os.getegid()) else dict(user=identity[0], group=identity[1], extra_groups=[])
-    guard.mark_state_sync_height(home, settings, "etna_full_node", as_comet)
+    guard.bootstrap_comet(home, trust_root, "etna_full_node", as_comet)
     assume_comet_identity(*identity)
     os.chdir(home)
     # Comet inherits the sealed copy it runs from, as an interpreter would need for a script.
     os.set_inheritable(executable, True)
-    os.execve(guard.executable_path(executable), [binary, "start", "--home", str(home)],
-              guard.comet_environment(os.environ, state_sync))
+    os.execv(guard.executable_path(executable), [binary, "start", "--home", str(home)])
 
 
 if __name__ == "__main__":

@@ -26,12 +26,7 @@ pub(super) fn document(fx: &Fixture, w: &RecoveryWitness) -> GenesisDoc {
         initial_height: (recovery.height + 1).to_string(),
         consensus_params: GenesisConsensusParams::etna(),
         validators: keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
-        app_hash: crate::genesis::genesis_app_hash(
-            recovery.height,
-            recovery.el_hash,
-            &keys.validator_set(),
-        )
-        .unwrap(),
+        app_hash: crate::genesis::genesis_app_hash(recovery.el_hash),
         app_state: AppStateJson { witness: bytes.into() },
     }
 }
@@ -118,15 +113,9 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert_eq!(app.state().unwrap().anchor.number, 64);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
-    let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
-    let genesis_vals = crate::valstate::ValState::genesis(
-        recovery.height,
-        &recovery_fallback_keys().validator_set(),
-    )
-    .unwrap();
-    assert_eq!(app.state().unwrap().val_state, genesis_vals);
-    let expected = crate::valstate::app_hash(w.el_header.hash_slow(), genesis_vals.hash());
-    assert_eq!(response.app_hash.as_bytes(), expected.as_slice());
+    let generation_set = recovery_fallback_keys().validator_set();
+    assert_eq!(app.state().unwrap().next_validators, generation_set);
+    assert_eq!(response.app_hash.as_bytes(), w.el_header.hash_slow().as_slice());
     drop(app);
     let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
     let mut app =
@@ -142,13 +131,12 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert_ne!(env.block.header.base_fee_per_gas, Some(25_000_000), "block-1 rule is global");
     let (accepted, req) = judge(&mut app, &env).await;
     assert_eq!(accepted, response::ProcessProposal::Accept);
-    decide(&mut app, &req).await;
-    assert_eq!(app.state().unwrap().val_state, genesis_vals.advance(&[]).unwrap());
+    assert!(decide(&mut app, &req).await.validator_updates.is_empty());
+    assert_eq!(app.state().unwrap().next_validators, generation_set);
     let info_after = info(&mut app).await.unwrap();
     assert_eq!(info_after.last_block_height.value(), 7);
-    let after = genesis_vals.advance(&[]).unwrap();
-    let expected = crate::valstate::app_hash(env.block.header.hash_slow(), after.hash());
-    assert_eq!(info_after.last_block_app_hash.as_bytes(), expected.as_slice());
+    let block_hash = env.block.header.hash_slow();
+    assert_eq!(info_after.last_block_app_hash.as_bytes(), block_hash.as_slice());
     assert!(app.state().unwrap().has_generation_commit());
     let chain = app.engine.state().chain.values().cloned().collect::<Vec<_>>();
     drop(app);
@@ -447,10 +435,7 @@ async fn recovery_init_chain_refuses_a_list_with_another_hash() {
 /// Without archive state the list comes from logs; each read has a deadline, the scan none.
 #[tokio::test(start_paused = true)]
 async fn recovery_init_obtains_an_old_generation_key_list_from_logs_far_below_r() {
-    use crate::{
-        fallback::FALLBACK_KEYS_UPDATED, l1::L1Error, test_utils::recovery_fixture_at,
-        valstate::ValState,
-    };
+    use crate::{fallback::FALLBACK_KEYS_UPDATED, l1::L1Error, test_utils::recovery_fixture_at};
     use std::time::Duration;
     let (fx, l1, engine, w) = recovery_fixture_at(1, 6, 1, 200_000);
     let keys = recovery_fallback_keys();
@@ -479,7 +464,7 @@ async fn recovery_init_obtains_an_old_generation_key_list_from_logs_far_below_r(
     assert_eq!(app.l1().log_ranges().len(), 20);
     assert_eq!(app.l1().log_ranges().last(), Some(&(1, 10_000)));
     let state = app.state().unwrap();
-    assert_eq!(state.val_state, ValState::genesis(6, &keys.validator_set()).unwrap());
+    assert_eq!(state.next_validators, keys.validator_set());
     assert_eq!(state.fallback_keys.get(&keys.hash()), Some(&keys));
     assert_eq!(app.store.load_recovery_bootstrap().unwrap().unwrap().fallback_keys, keys);
 }
@@ -517,42 +502,6 @@ async fn recovery_init_waits_while_a_list_read_times_out() {
         .expect("InitChain completes once the reads answer in time")
         .unwrap();
     assert_eq!(app.state().unwrap().fallback_keys.get(&keys.hash()), Some(&keys));
-}
-
-/// The generation keys sign c + 1 and c + 2 whatever the old generation returned.
-#[tokio::test]
-async fn old_generation_updates_are_discarded() {
-    use super::proposal::{decide, judge, propose};
-    use crate::valstate::ValState;
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let dir = tempfile::tempdir().unwrap();
-    // Old-generation updates for c + 1 and c + 2.
-    let store = Store::new(dir.path().into());
-    store.save_val_state(&ValState::genesis(5, &[(test_key(9), 4)]).unwrap()).unwrap();
-    store.save_val_updates(5, &[(test_key(9), 4), (test_key(1), 0)]).unwrap();
-    store.save_val_updates(6, &[(test_key(8), 2), (test_key(2), 0)]).unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-    let start = ValState::genesis(6, &recovery_fallback_keys().validator_set()).unwrap();
-    let state = app.state().unwrap();
-    assert_eq!(state.val_state, start);
-    assert_eq!(state.val_state.next.members(), start.current.members());
-    for height in [7, 8] {
-        let env = propose(&mut app).await;
-        let (accepted, req) = judge(&mut app, &env).await;
-        assert_eq!(accepted, response::ProcessProposal::Accept, "height {height}");
-        assert!(decide(&mut app, &req).await.validator_updates.is_empty(), "height {height}");
-        let state = app.state().unwrap();
-        assert_eq!(state.last_height, height);
-        assert_eq!(state.val_state.current.members(), start.current.members(), "{height}");
-        assert_eq!(
-            app.store.load_val_state(height).unwrap(),
-            crate::store::Record::Valid(state.val_state.clone()),
-            "height {height}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -916,7 +865,7 @@ async fn recovered_trust_summary_uses_verified_recovery_header() {
 
 /// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.
 fn recovered_state() -> (Fixture, crate::store::AppState) {
-    use crate::{l1::verify_anchor_witness, valstate::ValState};
+    use crate::l1::verify_anchor_witness;
     let (fx, l1, _, witness) = recovery_fixture(1, 6, 1);
     let recovery = verify_recovery_witness(&witness, &fx.params).unwrap();
     let keys = recovery_fallback_keys();
@@ -927,7 +876,7 @@ fn recovered_state() -> (Fixture, crate::store::AppState) {
     state.last_height = 6;
     state.parent.number = 6;
     state.parent.hash = recovery.el_hash;
-    state.val_state = ValState::genesis(recovery.height, &keys.validator_set()).unwrap();
+    state.next_validators = keys.validator_set();
     state.fallback_keys = [(keys.hash(), keys)].into();
     state.max_anchor_age = recovery.max_anchor_age;
     state.recovery = Some(recovery);

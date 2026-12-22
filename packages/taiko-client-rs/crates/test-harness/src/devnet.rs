@@ -345,7 +345,7 @@ impl Devnet {
 
     /// Crash-replays validator `i` after its app state is rolled back to the earlier `saved`
     /// state file; returns the persisted and the rebuilt state. A store without state is not
-    /// replayed: with the EL ahead, the start decision waits for a state-sync trust root. The
+    /// replayed: with the EL ahead, the start decision waits for a landing at the EL's head. The
     /// lander stays paused so `lastCheckpoint` is frozen during the replay.
     pub async fn replay_after_rollback(
         &mut self,

@@ -30,7 +30,6 @@ use crate::{
     rules::chain_id_for,
     store::{AppState, Store},
     types::{AnchorState, GenesisRecord, InboxFacts, ParentInfo},
-    valstate::{ValEntry, ValState},
 };
 
 /// The knobs of a [`Fixture`]; [`GenesisSpec::new`] gives a valid default.
@@ -305,22 +304,16 @@ impl Fixture {
                     min_total_stake: U256::MAX,
                 },
             },
-            val_state: ValState::genesis(
-                self.genesis.genesis_height,
-                &self.fallback_keys.validator_set(),
-            )
-            .expect("the generation keys are a CometBFT validator set"),
-            parent_signers: Vec::new(),
+            next_validators: self.fallback_keys.validator_set(),
             signers: crate::store::Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
-            snapshot_checkpoints: Vec::new(),
         }
     }
 
-    /// The state of a store state-synced at `floor` and committed up to `head`, and its EL chain
-    /// of [`committed_block`]s above S. The validator state advances without updates.
-    pub(crate) fn synced_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
+    /// The state of a store that started at the landed checkpoint `floor` and committed up to
+    /// `head`, and its EL chain of [`committed_block`]s above S.
+    pub(crate) fn landed_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
         let mut chain = self.el_chain.clone();
         chain.extend((self.genesis.genesis_height + 1..=head).map(committed_block));
         let block = |number: u64| {
@@ -331,13 +324,8 @@ impl Fixture {
             ParentInfo { number: head, hash: block(head).hash_slow(), ..state.parent.clone() };
         state.last_height = head;
         state.last_comet_hash = B256::repeat_byte(0xc0);
-        while state.val_state.height < head {
-            state.parent_signers = state.val_state.current.entries.clone();
-            state.val_state = state.val_state.advance(&[]).expect("a nonempty set advances");
-        }
         let hash = block(floor).hash_slow();
         state.execution_floor = Some(crate::store::ExecutionFloor { number: floor, hash });
-        state.snapshot_checkpoints = vec![crate::store::Checkpoint { height: floor, hash }];
         (state, chain)
     }
 }
@@ -363,15 +351,15 @@ pub(crate) fn validator_updates(
 }
 
 /// The LastCommit for a parent signed by `signers`, `flags[i]` for `signers[i]`.
-pub(crate) fn commit_info(signers: &[ValEntry], flags: &[BlockIdFlag]) -> CommitInfo {
+pub(crate) fn commit_info(signers: &[(ConsensusKey, u64)], flags: &[BlockIdFlag]) -> CommitInfo {
     assert_eq!(signers.len(), flags.len(), "one flag per signer");
     let votes = signers
         .iter()
         .zip(flags)
-        .map(|(entry, &flag)| VoteInfo {
+        .map(|((key, power), &flag)| VoteInfo {
             validator: Validator {
-                address: entry.key.address().into_array(),
-                power: vote::Power::try_from(entry.power).expect("a positive power"),
+                address: key.address().into_array(),
+                power: vote::Power::try_from(*power).expect("power fits i64"),
             },
             sig_info: BlockSignatureInfo::Flag(flag),
         })

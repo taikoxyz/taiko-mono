@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use alloy_primitives::B256;
-use tendermint::{AppHash, Hash, abci::Code};
+use tendermint::{Hash, abci::Code};
 
 use super::{
     proposal::{
-        bft_time, commit, decide, finalize, finalize_req, hand_envelope, judge, mid_epoch,
-        next_height, process, process_req, propose, set_anchor_age, step, validate,
+        bft_time, commit, finalize, finalize_req, hand_envelope, judge, mid_epoch, next_height,
+        process, process_req, propose, set_anchor_age, step, validate,
     },
     *,
 };
@@ -18,12 +18,10 @@ use crate::{
         finalize::{Backoff, DECIDED_BLOCK},
     },
     engine::{EngineError, PayloadVerdict},
-    envelope::EtnaEnvelope,
     l1::{L1Error, RawL1Header},
-    store::{AppState, Record, SEGMENT_HEIGHTS, SignerStatus},
+    store::{AppState, SEGMENT_HEIGHTS, SignerStatus},
     test_utils::{GenesisSpec, L1Call, LogCapture, l1_header},
     types::ParentInfo,
-    valstate,
 };
 
 /// `(pubkey, power)` pairs of CometBFT validator updates, in response order.
@@ -299,8 +297,6 @@ async fn finalize_updates_parent_and_anchor() {
     let h = &env.block.header;
     let mut expected = before.clone();
     expected.last_height = h0;
-    expected.parent_signers = before.val_state.current.entries.clone();
-    expected.val_state = before.val_state.advance(&[]).unwrap();
     expected.last_comet_hash = B256::from_slice(req.hash.as_bytes());
     expected.parent = ParentInfo {
         number: h0,
@@ -326,7 +322,7 @@ async fn finalize_updates_parent_and_anchor() {
     assert_eq!(state.parent.hash, env.block.header.hash_slow());
     assert_eq!(state.parent.grandparent_timestamp, expected.parent.timestamp);
     assert_eq!(state.anchor, expected.anchor);
-    assert_eq!(state.val_state.current.members(), expected.val_state.current.members());
+    assert_eq!(state.next_validators, expected.next_validators);
 
     let inbox = fx.inbox_at_checkpoint(h0, expected.parent.hash);
     fx.advance_l1(app.l1(), 66, &inbox);
@@ -1151,63 +1147,21 @@ fn only_anchor_confirmations(calls: &[L1Call]) -> bool {
     calls.iter().all(|c| matches!(c, L1Call::Finalized | L1Call::CanonicalHash(_)))
 }
 
-/// The app hash covers the validator state after the block, never the one before it.
+/// The app hash after a block is its EL hash.
 #[tokio::test]
-async fn finalize_block_and_info_answer_the_app_hash_of_the_block_and_validator_state() {
-    let fx = short_limit();
-    let source_dir = tempfile::tempdir().unwrap();
-    let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    share_l1_chain(source.l1(), app.l1());
-
-    let as_app_hash = |hash: B256| AppHash::try_from(hash.to_vec()).unwrap();
-    let mut before = app.state().unwrap().val_state.clone();
-    for (req, _) in &decided {
-        let height = req.height.value();
-        let block_hash = EtnaEnvelope::decode(&req.txs[0]).unwrap().block.header.hash_slow();
-        let response = finalize(&mut app, req.clone()).await.expect("finalizes");
-        let updates = updates_of(&response);
-        assert!(updates.is_empty(), "height {height}");
-        let after = before.advance(&updates).unwrap();
-        let expected = as_app_hash(valstate::app_hash(block_hash, after.hash()));
-        assert_eq!(response.app_hash, expected, "height {height}");
-        assert_ne!(response.app_hash, as_app_hash(valstate::app_hash(block_hash, before.hash())));
-
-        commit(&mut app).await.expect("commits");
-        let committed = info(&mut app).await.expect("Info answers");
-        assert_eq!(committed.last_block_height.value(), height);
-        assert_eq!(committed.last_block_app_hash, expected, "height {height}");
-        before = after;
-    }
-}
-
-/// Empty lists are recorded too, so a recompute never confuses a lost record with "no change".
-#[tokio::test]
-async fn every_height_records_validator_updates() {
+async fn finalize_block_and_info_answer_the_block_hash_as_app_hash() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    let genesis = app.state().unwrap().val_state.clone();
-    let start = fx.genesis.genesis_height;
-    assert_eq!(app.store.load_val_updates(start).unwrap(), Record::Missing, "none at the start");
-    for _ in 0..8 {
-        let env = propose(&mut app).await;
-        let (resp, req) = judge(&mut app, &env).await;
-        assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-        let height = req.height.value();
-        let out = decide(&mut app, &req).await;
-        assert!(out.validator_updates.is_empty(), "height {height}");
-        let state = app.state().unwrap();
-        assert_eq!(state.comet_history_floor(), start, "nothing is pruned yet");
-        assert_eq!(state.val_state.current.members(), genesis.current.members(), "{height}");
-    }
-    let head = app.state().unwrap().last_height;
-    for height in start + 1..=head {
-        assert_eq!(app.store.load_val_updates(height).unwrap(), Record::Valid(vec![]), "{height}");
-    }
-    let recorded = (start + 1..=head).collect::<Vec<_>>();
-    assert_eq!(app.store.val_updates().heights().unwrap(), recorded);
+    let env = propose(&mut app).await;
+    let (_, req) = judge(&mut app, &env).await;
+    let hash = env.block.header.hash_slow();
+    let response = finalize(&mut app, finalize_req(&req)).await.expect("finalizes");
+    assert_eq!(response.app_hash.as_bytes(), hash.as_slice());
+    commit(&mut app).await.expect("commits");
+    let committed = info(&mut app).await.expect("Info answers");
+    assert_eq!(committed.last_block_height, req.height);
+    assert_eq!(committed.last_block_app_hash, response.app_hash);
 }
 
 #[tokio::test]

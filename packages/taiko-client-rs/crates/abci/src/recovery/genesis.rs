@@ -43,12 +43,7 @@ pub async fn build_recovery_genesis<L: L1Source + ?Sized, E: Engine + ?Sized>(
         initial_height: (recovery.height + 1).to_string(),
         consensus_params: GenesisConsensusParams::etna(),
         validators: fallback_keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
-        app_hash: crate::genesis::genesis_app_hash(
-            recovery.height,
-            recovery.el_hash,
-            &fallback_keys.validator_set(),
-        )
-        .map_err(invalid)?,
+        app_hash: crate::genesis::genesis_app_hash(recovery.el_hash),
         app_state: AppStateJson::from(&fixed),
     })
 }
@@ -354,11 +349,7 @@ mod tests {
         let validators: Vec<_> =
             doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
         assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
-        assert_eq!(
-            doc.app_hash,
-            crate::genesis::genesis_app_hash(6, w.el_header.hash_slow(), &keys.validator_set())
-                .unwrap()
-        );
+        assert_eq!(doc.app_hash, crate::genesis::genesis_app_hash(w.el_header.hash_slow()));
     }
 
     /// After a later `setFallbackKeys`, the list comes from its `FallbackKeysUpdated` log.

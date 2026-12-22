@@ -56,9 +56,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if restart && self.state.as_ref() != Some(&state) {
             return Err(AbciError::AlreadyInitialized);
         }
-        // Recorded on every InitChain: later records are recomputed from it, and the document
-        // goes into every state-sync snapshot this node serves.
-        self.store.save_val_state(&state.val_state)?;
         self.store.save_original_genesis(&doc)?;
         if restart {
             tracing::info!(chain_id = %state.chain_id, "InitChain re-sent at genesis; re-verified");
@@ -135,10 +132,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 }
             }
             let parent = self.genesis_parent(&verified.genesis).await?;
-            let state = verified
-                .start_state(chain_id, parent, verified.anchor.clone())
-                .map_err(not_a_validator_set)?;
-            return Ok((state, doc));
+            return Ok((verified.start_state(chain_id, parent, verified.anchor.clone()), doc));
         };
         let mut backoff = Backoff::startup("recovery InitChain", verified.start_height());
         let (bootstrap, history) = loop {
@@ -152,9 +146,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         check_fallback_validators(&req.validators, &history.fallback_keys)?;
-        let state = verified
-            .start_state(chain_id, recovery_parent(w), history.anchor)
-            .map_err(not_a_validator_set)?;
+        let state = verified.start_state(chain_id, recovery_parent(w), history.anchor);
         self.store.save_recovery_bootstrap(&bootstrap)?;
         Ok((state, doc))
     }
@@ -413,14 +405,4 @@ pub(crate) fn check_fallback_validators(
         )));
     }
     Ok(())
-}
-
-/// Maps an initial set CometBFT could not build to a validator mismatch.
-fn not_a_validator_set(error: GenesisError) -> AbciError {
-    match error {
-        GenesisError::ValidatorSet(error) => {
-            AbciError::GenesisValidatorsMismatch(format!("not a CometBFT validator set: {error}"))
-        }
-        other => other.into(),
-    }
 }

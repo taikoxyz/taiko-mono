@@ -8,10 +8,7 @@ use serde::{Deserialize, Serialize};
 use tendermint::Time;
 
 use super::{AppStateJson, GenesisError, GenesisWitness};
-use crate::{
-    l1::layout::inbox,
-    valstate::{ValState, ValStateError, app_hash},
-};
+use crate::l1::layout::inbox;
 
 /// The CometBFT `genesis.json` of an Etna chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,14 +197,9 @@ pub fn validator_address(pubkey: ConsensusKey) -> String {
     alloy_primitives::hex::encode_upper(pubkey.address())
 }
 
-/// A genesis document's `app_hash` as uppercase hex. Fails exactly where CometBFT refuses the set.
-pub fn genesis_app_hash(
-    height: u64,
-    el_hash: B256,
-    validators: &[(ConsensusKey, u64)],
-) -> Result<String, ValStateError> {
-    let val_state = ValState::genesis(height, validators)?;
-    Ok(alloy_primitives::hex::encode_upper(app_hash(el_hash, val_state.hash())))
+/// A genesis document's `app_hash`: the start block's hash `el_hash` as uppercase hex.
+pub fn genesis_app_hash(el_hash: B256) -> String {
+    alloy_primitives::hex::encode_upper(el_hash)
 }
 
 impl GenesisDoc {
@@ -237,7 +229,7 @@ impl GenesisDoc {
                 .iter()
                 .map(|(key, power)| GenesisValidator::new(*key, *power))
                 .collect(),
-            app_hash: genesis_app_hash(start_height, start_hash, validators)?,
+            app_hash: genesis_app_hash(start_hash),
             app_state: AppStateJson::from(w),
         })
     }
@@ -276,13 +268,7 @@ mod tests {
         );
         assert_eq!(value["consensus_params"]["version"]["app"], "1");
         assert_eq!(value["consensus_params"]["block"]["max_bytes"], "2097152");
-        let genesis =
-            ValState::genesis(fx.genesis.genesis_height, &fx.fallback_keys.validator_set())
-                .unwrap();
-        assert_eq!(
-            doc.app_hash,
-            alloy_primitives::hex::encode_upper(app_hash(fx.genesis.genesis_hash, genesis.hash()))
-        );
+        assert_eq!(doc.app_hash, alloy_primitives::hex::encode_upper(fx.genesis.genesis_hash));
         assert_eq!(doc.initial_height, "1");
         assert_eq!(serde_json::from_value::<GenesisDoc>(value).unwrap(), doc);
     }

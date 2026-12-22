@@ -19,8 +19,8 @@ builds the same genesis (RECOV-8.4-7..9):
 
 - `chain_id` is the full chain ID of the new generation;
 - `initial_height = c+1` and `genesis_time = R.timestamp`;
-- InitChain returns `app_hash` = appHash of ELHash(c) and the genesis validator state
-  (CONS-3.1-8), and the EL state must match c's authenticated hash and state root;
+- InitChain returns `app_hash` = ELHash(c) (CONS-3.1-8), and the EL state must match c's
+  authenticated hash and state root;
 - the validators are the keys of the fallback key list whose hash the new generation record holds,
   each at power 1, obtained by that hash from the node's own L1. The record holds the hash in
   the Inbox's slot 255 when `recover` executes, so these generation keys sign c+1 and c+2 whatever
@@ -278,7 +278,7 @@ Honest nodes can hold another block than the one L1 settled at a height at or be
 block there, without any verifier failure (RECOV-8.1-7, RECOV-8.1-8). When more than 1/3 of the
 voting power double-signs, L1 can settle the block honest nodes did not commit, and they hold
 their own blocks from that height on. A block that only stock CometBFT rejects, such as one whose
-header commits another validator state (SYNC-9-5c), stops honest nodes below it. Before
+header carries another app_hash than its parent's (SYNC-9-5c), stops honest nodes below it. Before
 recovery, the settled chain is verified independently from the last settled block honest nodes
 executed themselves, by executing the settled blocks up to c from the landings' blobs. Nodes
 take the EL state at c from that execution, in place of any blocks of their own that differ.

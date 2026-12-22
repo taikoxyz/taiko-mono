@@ -543,6 +543,7 @@ impl MockEngine {
             state.chain = old.chain.clone();
             state.known = old.known.clone();
             state.storage = old.storage.clone();
+            state.historical_state = old.historical_state.clone();
         }
         engine
     }

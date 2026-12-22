@@ -29,9 +29,13 @@ pub(super) fn proposer() -> account::Id {
     account::Id::new(test_key(1).address().into_array())
 }
 
-/// The LastCommit of `app`'s next height in which every parent signer committed.
+/// The LastCommit of `app`'s next height in which every signer committed; a generation's first
+/// block has none.
 pub(super) fn full_commit(app: &App<MockL1, MockEngine>) -> CommitInfo {
-    let signers = app.state().map_or(&[][..], |state| &state.parent_signers);
+    let signers = app
+        .state()
+        .filter(|state| state.last_height > state.start_height())
+        .map_or(&[][..], |state| &state.next_validators);
     commit_info(signers, &vec![BlockIdFlag::Commit; signers.len()])
 }
 
@@ -72,7 +76,7 @@ pub(super) fn process_req(
         height: Height::try_from(height).unwrap(),
         time: Time::from_unix_timestamp(i64::try_from(time).unwrap(), 0).unwrap(),
         next_validators_hash: app.state().map_or(Hash::None, |state| {
-            Hash::Sha256(state.val_state.next.validators_hash().unwrap().0)
+            Hash::Sha256(crate::wire::validators_hash(&state.next_validators).unwrap().0)
         }),
         proposer_address: proposer(),
     }
@@ -204,7 +208,7 @@ pub(super) async fn step(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
 /// Moves the committed state to height `last` on [`committed_block`]s, anchored at `anchor`.
 ///
 /// The EL gains every missing block above genesis so `Fixture::inbox_with` checkpoints name the
-/// local chain; the validator state advances without updates.
+/// local chain.
 pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorState) {
     let genesis_height = app.state().expect("initialized").genesis.genesis_height;
     {
@@ -227,10 +231,6 @@ pub(super) fn jump(app: &mut App<MockL1, MockEngine>, last: u64, anchor: AnchorS
     };
     state.last_height = last;
     state.anchor = anchor;
-    while state.val_state.height < last {
-        state.parent_signers = state.val_state.current.entries.clone();
-        state.val_state = state.val_state.advance(&[]).expect("a nonempty set advances");
-    }
 }
 
 /// Moves the parent's timestamp so the next block is `age` seconds after the committed anchor.

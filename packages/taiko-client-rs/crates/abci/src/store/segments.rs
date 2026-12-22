@@ -19,7 +19,6 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
-    ops::RangeInclusive,
     path::PathBuf,
 };
 
@@ -27,7 +26,7 @@ use alloy_primitives::keccak256;
 
 use super::{Record, StoreError, io_err, sync_dir};
 
-/// The heights one segment file holds; also the validator-state snapshot interval.
+/// The heights one segment file holds.
 pub(crate) const SEGMENT_HEIGHTS: u64 = 1_024;
 
 /// The bytes a record's header check covers: its height, its body length and its body hash.
@@ -166,58 +165,24 @@ impl SegmentLog {
     /// The body recorded for `height`. Corrupt when every record of it fails its hash or the
     /// segment is damaged before one; missing only in an undamaged segment.
     pub(crate) fn read(&self, height: u64) -> Result<Record<Vec<u8>>, StoreError> {
-        Ok(self.read_range(height..=height)?.pop().expect("one height"))
-    }
-
-    /// [`Self::read`] of each of `heights`, scanning each segment once.
-    pub(crate) fn read_range(
-        &self,
-        heights: RangeInclusive<u64>,
-    ) -> Result<Vec<Record<Vec<u8>>>, StoreError> {
-        let mut records = vec![];
-        for first in
-            (first_height(*heights.start())..=*heights.end()).step_by(SEGMENT_HEIGHTS as usize)
-        {
-            let from = first.max(*heights.start());
-            let to = (first + (SEGMENT_HEIGHTS - 1)).min(*heights.end());
-            records.extend(self.read_segment(first, from..=to)?);
-        }
-        Ok(records)
-    }
-
-    /// [`Self::read_range`] of `heights` in the one segment starting at `first`.
-    fn read_segment(
-        &self,
-        first: u64,
-        heights: RangeInclusive<u64>,
-    ) -> Result<Vec<Record<Vec<u8>>>, StoreError> {
+        let first = first_height(height);
         let path = self.path(first);
-        let count = heights.clone().count();
         let mut file = match File::open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(vec![Record::Missing; count]);
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Record::Missing),
             Err(source) => return Err(io_err("open", &path, source)),
         };
         let scan = scan(&file, first).map_err(|source| io_err("read", &path, source))?;
-        let absent = scan.damaged.map_or(Record::Missing, |offset| {
+        let mut record = scan.damaged.map_or(Record::Missing, |offset| {
             Record::Corrupt(format!("its segment is damaged from byte {offset}"))
         });
-        let mut records = vec![absent; count];
-        for entry in scan.entries.iter().filter(|entry| heights.contains(&entry.height)) {
-            let record = &mut records[(entry.height - heights.start()) as usize];
-            if matches!(record, Record::Valid(_)) {
-                continue;
+        for entry in scan.entries.iter().filter(|entry| entry.height == height) {
+            match read_body(&mut file, entry).map_err(|source| io_err("read", &path, source))? {
+                Some(body) => return Ok(Record::Valid(body)),
+                None => record = Record::Corrupt("the body does not match its hash".into()),
             }
-            let body =
-                read_body(&mut file, entry).map_err(|source| io_err("read", &path, source))?;
-            *record = body.map_or_else(
-                || Record::Corrupt("the body does not match its hash".into()),
-                Record::Valid,
-            );
         }
-        Ok(records)
+        Ok(record)
     }
 
     /// Deletes every segment wholly below `floor` and returns how many it removed. No directory
@@ -236,44 +201,6 @@ impl SegmentLog {
             }
         }
         Ok(removed)
-    }
-
-    /// The heights of every accepted header, ascending and deduplicated. Reads every segment, so
-    /// it is for sparse kinds such as the validator-state snapshots.
-    pub(crate) fn heights(&self) -> Result<Vec<u64>, StoreError> {
-        let mut heights = vec![];
-        for (_, scan) in self.scan_all()? {
-            heights.extend(scan.entries.iter().map(|entry| entry.height));
-        }
-        heights.sort_unstable();
-        heights.dedup();
-        Ok(heights)
-    }
-
-    /// The first damage, as (segment first height, offset), in a segment at or below `height`.
-    pub(crate) fn damaged_at_or_below(
-        &self,
-        height: u64,
-    ) -> Result<Option<(u64, u64)>, StoreError> {
-        Ok(self
-            .scan_all()?
-            .into_iter()
-            .filter(|(first, _)| *first <= height)
-            .find_map(|(first, scan)| scan.damaged.map(|offset| (first, offset))))
-    }
-
-    /// The scan of every segment, by first height, ascending.
-    fn scan_all(&self) -> Result<Vec<(u64, Scan)>, StoreError> {
-        let mut scans = vec![];
-        for first in self.segments()? {
-            let path = self.path(first);
-            match File::open(&path).and_then(|file| scan(&file, first)) {
-                Ok(scan) => scans.push((first, scan)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(source) => return Err(io_err("read", &path, source)),
-            }
-        }
-        Ok(scans)
     }
 
     /// The first heights of this kind's canonical segment names in the directory, ascending.
@@ -553,8 +480,6 @@ mod tests {
             fs::read(segment(dir.path(), SEGMENT_HEIGHTS)).unwrap(),
             record(SEGMENT_HEIGHTS, b"first of the second")
         );
-        assert_eq!(log.heights().unwrap(), [0, 3, 5, SEGMENT_HEIGHTS - 1, SEGMENT_HEIGHTS]);
-        assert_eq!(log.damaged_at_or_below(u64::MAX).unwrap(), None);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 
         // A segment that is no regular file fails instead of reading as empty.
@@ -562,7 +487,6 @@ mod tests {
         let height = 2 * SEGMENT_HEIGHTS + 1;
         assert!(matches!(log.read(height), Err(StoreError::Io { .. })));
         assert!(matches!(log.append(height, b"x"), Err(StoreError::Io { .. })));
-        assert!(matches!(log.heights(), Err(StoreError::Io { .. })));
     }
 
     #[test]
@@ -617,8 +541,6 @@ mod tests {
             assert_eq!(log.read(3).unwrap(), Record::Missing, "{len} bytes");
             assert_eq!(log.read(4).unwrap(), Record::Missing, "{len} bytes");
             assert_eq!(log.read(2).unwrap(), Record::Valid(b"two".to_vec()));
-            assert_eq!(log.heights().unwrap(), [1, 2]);
-            assert_eq!(log.damaged_at_or_below(0).unwrap(), None);
             log.append(3, b"three").unwrap();
             assert_eq!(fs::read(&path).unwrap(), complete, "{len} bytes");
         }
@@ -643,8 +565,6 @@ mod tests {
         for height in [7, 8, 9] {
             assert!(matches!(log.read(height).unwrap(), Record::Corrupt(_)), "{height}");
         }
-        assert_eq!(log.heights().unwrap(), [6]);
-        assert_eq!(log.damaged_at_or_below(0).unwrap(), Some((0, at as u64)));
     }
 
     #[test]
@@ -677,8 +597,6 @@ mod tests {
                 let record = log.read(height).unwrap();
                 assert!(matches!(record, Record::Corrupt(_)), "{name}: {height} reads {record:?}");
             }
-            assert_eq!(log.heights().unwrap(), [1], "{name}");
-            assert_eq!(log.damaged_at_or_below(SEGMENT_HEIGHTS - 1).unwrap(), Some((0, at as u64)));
             let error = log.append(5, b"five").unwrap_err();
             assert!(
                 matches!(&error, StoreError::SegmentDamaged { offset, .. } if *offset == at as u64),
@@ -704,7 +622,6 @@ mod tests {
         assert_eq!(log.read(1).unwrap(), Record::Valid(planted.clone()));
         assert_eq!(log.read(2).unwrap(), Record::Valid(b"two".to_vec()));
         assert_eq!(log.read(3).unwrap(), Record::Missing);
-        assert_eq!(log.heights().unwrap(), [1, 2]);
 
         let mut bytes = fs::read(&path).unwrap();
         bytes[11] ^= 1;
@@ -713,7 +630,6 @@ mod tests {
             let record = log.read(height).unwrap();
             assert!(matches!(record, Record::Corrupt(_)), "{height} reads {record:?}");
         }
-        assert!(log.heights().unwrap().is_empty());
         assert!(matches!(log.append(3, b"three"), Err(StoreError::SegmentDamaged { .. })));
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
@@ -735,7 +651,6 @@ mod tests {
         assert_eq!(log.read(SEGMENT_HEIGHTS + 3).unwrap(), Record::Valid(b"x".to_vec()));
         assert_eq!(log.prune_below(2 * SEGMENT_HEIGHTS).unwrap(), 1);
         assert_eq!(log.prune_below(2 * SEGMENT_HEIGHTS).unwrap(), 0, "pruning again finds none");
-        assert_eq!(log.heights().unwrap(), [2 * SEGMENT_HEIGHTS + 3, 3 * SEGMENT_HEIGHTS + 3]);
         assert_eq!(log.prune_below(u64::MAX).unwrap(), 2);
         for name in unrelated {
             assert!(dir.path().join(name).exists(), "{name} is no segment of this kind");

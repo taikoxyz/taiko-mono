@@ -139,9 +139,10 @@ pub(crate) fn set_u64(gauge: &IntGauge, value: u64) {
     gauge.set(i64::try_from(value).unwrap_or(i64::MAX));
 }
 
-/// Publishes the signing-set metrics of `signers`.
+/// Publishes the signing-set metrics of `signers`; an unknown set keeps its last values.
 pub(crate) fn publish_signers(signers: &Signers) {
-    for (set, status) in [("next", &signers.next), ("after", &signers.after)] {
+    let next = signers.next.as_ref().map(|status| ("next", status));
+    for (set, status) in next.into_iter().chain([("after", &signers.after)]) {
         let source = match status.source {
             SignerSource::Candidate => 0,
             SignerSource::Fallback => 1,

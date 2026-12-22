@@ -3,7 +3,7 @@
 
 use crate::key::KeyError;
 use etna_core::validator::WireValidator;
-pub use etna_core::validator::{ValidatorUpdate, validators_hash, validators_hash_in_order};
+pub use etna_core::validator::{ValidatorUpdate, validators_hash};
 use prost::Message;
 
 /// Requests, with native InitChain keys and raw Query/snapshot protobufs.
@@ -28,8 +28,7 @@ pub mod request {
         pub validators: Vec<super::ValidatorUpdate>,
         /// App genesis state.
         pub app_state_bytes: prost::bytes::Bytes,
-        /// First Comet height of the generation, distinct from a state-synced node's snapshot
-        /// height.
+        /// First Comet height of the generation.
         pub initial_height: tendermint::block::Height,
     }
 }
@@ -48,7 +47,7 @@ pub mod response {
         pub validator_updates: Vec<super::ValidatorUpdate>,
         /// Always `None`: Etna never updates consensus params.
         pub consensus_param_updates: Option<tendermint_proto::v0_38::types::ConsensusParams>,
-        /// The app hash (`valstate::app_hash`).
+        /// The app hash: the finalized block's EL hash.
         pub app_hash: tendermint::AppHash,
     }
 }

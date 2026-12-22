@@ -2,9 +2,9 @@
 
 Only the manifest-pinned executable runs, exec'd from the sealed memfd it was hashed from, and
 the pending-evidence store is deleted while Comet is stopped. Comet starts from the start the app
-authenticated and published: its genesis document and, for a state-sync join, its trust root.
-Stores that state sync left without the block above its height get stock's offline state-sync
-height first. Loaded by path from start_etna_full_node.py and etna_validator.py.
+authenticated and published: its genesis document and, for a start at a landed checkpoint, the
+trust root that stock's offline bootstrap builds Comet's state from. Loaded by path from
+start_etna_full_node.py and etna_validator.py.
 """
 import errno
 import fcntl
@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess
@@ -30,17 +29,12 @@ READ_SETTINGS = {"db_dir": "data", "db_backend": "goleveldb", "genesis_file": "c
 # directory by rename and never changing it in place.
 PUBLISHED_START = "comet"
 PUBLISHED_GENESIS = "genesis.json"
-PUBLISHED_TRUST_ROOT = "state-sync.json"
+PUBLISHED_TRUST_ROOT = "bootstrap.json"
 PUBLICATION_POLL = 1.0  # seconds between looks for a publication
 # Stock stores whose presence means Comet has run on its genesis document.
 COMET_CHAIN_STORES = ("blockstore.db", "state.db")
-# Packaged beside etna-signer; marks stores that state sync left without the block above its height.
+# Packaged beside etna-signer; runs stock's offline bootstrap.
 COMET_IMPORT = "etna-comet-import"
-# The settings that carry the trust root, set only from the app's publication, and every
-# CMT_* (or CMT*) spelling of them.
-STATE_SYNC_SETTINGS = ("statesync.enable", "statesync.trust_height", "statesync.trust_hash")
-STATE_SYNC_NAMES = frozenset(prefix + path.upper().replace(".", "_") for prefix in ("CMT_", "CMT")
-                             for path in STATE_SYNC_SETTINGS)
 # MFD_EXEC (Linux 6.3) keeps a memfd executable under vm.memfd_noexec = 1; older kernels refuse it.
 MFD_EXEC = getattr(os, "MFD_EXEC", 0x10)
 EXECUTABLE_SEALS = (getattr(fcntl, "F_SEAL_SEAL", 0) | getattr(fcntl, "F_SEAL_SHRINK", 0)
@@ -205,33 +199,9 @@ def read_at(directory, name):
         return source.read()
 
 
-def state_sync_environment(raw):
-    """The CMT_STATESYNC_* overrides that hand stock Comet the published trust root; with none
-    published, state sync is off, so no operator-configured trust root is ever used.
-    rpc_servers and trust_period stay operator configuration."""
-    if raw is None:
-        return {"CMT_STATESYNC_ENABLE": "false"}
-    try:
-        root = json.loads(raw)
-    except ValueError as error:
-        raise ValueError(f"published trust root: {error}") from error
-    height, digest = (root.get("trust_height"), root.get("trust_hash")) if isinstance(root, dict) else (None, None)
-    if (type(height) is not int or height < 1 or not isinstance(digest, str)
-            or not re.fullmatch("[0-9A-F]{64}", digest) or set(root) != {"trust_height", "trust_hash"}):
-        raise ValueError(f"published trust root is not a trust height and an upper-case 32-byte hex hash: {raw!r}")
-    return {"CMT_STATESYNC_ENABLE": "true", "CMT_STATESYNC_TRUST_HEIGHT": str(height),
-            "CMT_STATESYNC_TRUST_HASH": digest}
-
-
-def comet_environment(environment, state_sync):
-    """`environment` for Comet, with the published trust root's overrides in place of every
-    spelling of those settings the caller had."""
-    return {**{name: value for name, value in environment.items() if name not in STATE_SYNC_NAMES}, **state_sync}
-
-
 def read_published_start(store):
-    """The start the app last published under `store`, as (genesis bytes, Comet environment), or
-    None while none is. The directory is read through one descriptor and must still be the
+    """The start the app last published under `store`, as (genesis bytes, trust root bytes or
+    None), or None while none is. The directory is read through one descriptor and must still be the
     published one afterwards: the app renames a start away before deleting it, so both files
     come from one start."""
     path = Path(store) / PUBLISHED_START
@@ -250,7 +220,7 @@ def read_published_start(store):
         os.close(directory)
     if not published or genesis is None:
         return None
-    return genesis, state_sync_environment(trust)
+    return genesis, trust
 
 
 def await_published_start(store, label, running=lambda: True):
@@ -274,53 +244,28 @@ def chain_stores(home, settings):
     return db_dir, [name for name in COMET_CHAIN_STORES if os.path.lexists(db_dir / name)]
 
 
-def require_state_sync_keys(home, settings, state_sync):
-    """Refuse a published trust root while config.toml lacks a key it overrides: stock Comet's
-    Viper applies a CMT_* override only to a key config.toml has, so the join would silently skip
-    state sync or fail to start. config.toml is the operator's and is never edited."""
-    missing = [path for path in STATE_SYNC_SETTINGS if path not in settings]
-    if state_sync.get("CMT_STATESYNC_ENABLE") == "true" and missing:
-        raise ValueError(f"the app published a state-sync trust root, but {Path(home) / 'config/config.toml'} has no "
-                         f"{', '.join(missing)}: stock CometBFT applies the launcher's CMT_STATESYNC_* overrides "
-                         "only to keys config.toml has; add them under [statesync] with any value, as `cometbft init` "
-                         "writes them")
-
-
 def signer_binary():
     """The etna-signer to run, with etna-comet-import beside it: ETNA_SIGNER_BIN, else where
     `just signer` builds both."""
     return os.environ.get("ETNA_SIGNER_BIN") or str(Path(__file__).resolve().parents[1] / "target/etna-signer/etna-signer")
 
 
-def mark_state_sync_height(home, settings, label, options):
-    """With Comet stopped, run `etna-comet-import mark-state-sync-height` on goleveldb stores: if
-    state sync bootstrapped them but no block above its height was saved, it sets stock's offline
-    state-sync height, so stock resumes block sync above it instead of panicking, and otherwise
-    changes nothing. A failure is logged and Comet starts as stock would. Stores it reports without
-    the commit of their height, on which stock cannot start, are refused. `options` are the
-    subprocess options that run it as the Comet identity."""
-    db_dir = rooted(home, read_setting(settings, "db_dir"))
-    if read_setting(settings, "db_backend") != "goleveldb" or not (db_dir / "state.db").is_dir():
+def bootstrap_comet(home, trust_root, label, options):
+    """With Comet stopped, build its state at the landed checkpoint `trust_root` the app published,
+    if it published one: `etna-comet-import bootstrap` verifies it with stock's light client over
+    config.toml's statesync.rpc_servers and changes nothing once the home holds a block. A failure
+    refuses the start. `options` are the subprocess options that run it as the Comet identity."""
+    if trust_root is None:
         return
-    command = [str(Path(signer_binary()).with_name(COMET_IMPORT)), "mark-state-sync-height", "--db-dir", str(db_dir)]
+    command = [str(Path(signer_binary()).with_name(COMET_IMPORT)), "bootstrap", "--home", str(home)]
     try:
-        done = subprocess.run(command, capture_output=True, timeout=120, **options)
-        if done.returncode != 0:
-            raise ValueError(done.stderr.decode(errors="replace").strip())
-        report = json.loads(done.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"{label}_state_sync_height_unchecked: {error}", flush=True)
-        return
-    if not isinstance(report, dict):
-        return
-    if report.get("missing_commit") is True:
-        raise ValueError(f"state sync stopped after CometBFT saved its state at {report.get('state_height')} in "
-                         f"{db_dir} and before it saved the commit for it, so stock CometBFT cannot start there: "
-                         "keep the signer state, move state.db and blockstore.db aside, and on a validator also "
-                         f"{Path(home) / 'data/etna-store-instance'} so that the rebuilt stores get a fresh instance "
-                         "ID, and start again to join by state sync")
-    if report.get("marked") is True:
-        print(f"{label}_state_sync_height_marked: {report.get('state_height')}", flush=True)
+        done = subprocess.run(command, input=trust_root, capture_output=True, timeout=120, **options)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"bootstrap CometBFT at the published checkpoint: {error}") from error
+    if done.returncode != 0:
+        raise ValueError(f"bootstrap CometBFT at the published checkpoint: {done.stderr.decode(errors='replace').strip()}")
+    if done.stdout:
+        print(f"{label}_comet_bootstrapped: {trust_root.decode()}", flush=True)
 
 
 def install_genesis(home, settings, genesis, label):

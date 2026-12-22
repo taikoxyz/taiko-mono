@@ -410,10 +410,3 @@ func TestServeRefusesUnsupportedTransports(t *testing.T) {
 		t.Fatal("a refused transport changed the HRS")
 	}
 }
-
-func TestAwaitTrustFlagIsGone(t *testing.T) {
-	_, key, state := filePV(t)
-	if code, stderr := runSigner(t, append(serveArgs(key, state, domainsLogOf(state)), "--await-trust")...); code == 0 || !strings.Contains(stderr, "await-trust") {
-		t.Fatalf("exit %d, stderr %q", code, stderr)
-	}
-}

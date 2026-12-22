@@ -86,7 +86,6 @@ async fn info_reconciles_the_el_again_after_comet_reconnects() {
     };
     let mut state = fx.expected_state();
     state.last_height = first.number;
-    state.val_state = state.val_state.advance(&[]).unwrap();
     state.parent = ParentInfo {
         number: first.number,
         hash: first.hash_slow(),
@@ -202,7 +201,6 @@ async fn info_after_the_first_block_reports_the_committed_head() {
     };
     let mut state = fx.expected_state();
     state.last_height = first.number;
-    state.val_state = state.val_state.advance(&[]).unwrap();
     state.parent = ParentInfo {
         number: first.number,
         hash: first.hash_slow(),
@@ -327,7 +325,8 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
     }
 }
 
-/// An app over the state-synced `state`, its EL serving `chain` with the state of `states`.
+/// An app over `state`, which has an execution floor, its EL serving `chain` with the state of
+/// `states`.
 fn synced_app(
     fx: &Fixture,
     dir: &std::path::Path,
@@ -346,7 +345,7 @@ fn synced_app(
 async fn info_checks_the_execution_floor_header_and_state_once() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, chain) = fx.synced_state(12, 12);
+    let (state, chain) = fx.landed_state(12, 12);
     let h12 = state.execution_floor.unwrap().hash;
     let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12]);
 
@@ -372,14 +371,14 @@ async fn info_checks_the_execution_floor_header_and_state_once() {
 async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.synced_state(12, 13);
+    let (state, mut chain) = fx.landed_state(12, 13);
     let h12 = state.execution_floor.unwrap().hash;
     let other = chain.iter_mut().find(|header| header.number == 12).unwrap();
     other.gas_used += 1;
     let other = other.hash_slow();
     let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12, other]);
 
-    let error = info(&mut app).await.expect_err("the EL contradicts the state-synced floor");
+    let error = info(&mut app).await.expect_err("the EL contradicts the floor");
     let AbciError::SafetyHalt(message) = &error else { panic!("{error:?}") };
     assert!(message.contains("execution floor"), "{message}");
     assert!(message.contains(&other.to_string()) && message.contains(&h12.to_string()));
@@ -393,7 +392,7 @@ async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
 async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.synced_state(12, 12);
+    let (state, mut chain) = fx.landed_state(12, 12);
     let h12 = state.execution_floor.unwrap().hash;
     let floor = chain.pop().unwrap();
     let mut app = synced_app(&fx, dir.path(), &state, chain, &[]);
@@ -423,7 +422,7 @@ fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
-    let (state, _) = fx.synced_state(12, 12);
+    let (state, _) = fx.landed_state(12, 12);
     for number in [13, state.start_height()] {
         let mut bad = state.clone();
         bad.execution_floor = Some(ExecutionFloor { number, ..state.execution_floor.unwrap() });
@@ -537,17 +536,17 @@ fn prior_state_schema_is_refused() {
         )
     };
     let mut old = fx.expected_state();
-    old.schema_version = 26;
+    old.schema_version = 27;
     store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 26 is refused");
+    let err = open(&store).expect_err("schema 27 is refused");
     assert!(
         matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 26 (expected 27)"),
+            if msg == "unsupported app state schema 27 (expected 28)"),
         "{err:?}"
     );
 
     let mut json = serde_json::to_value(&old).unwrap();
-    json.as_object_mut().unwrap().remove("snapshot_checkpoints").unwrap();
+    json.as_object_mut().unwrap().remove("next_validators").unwrap();
     std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
         .unwrap();
     let err = open(&store).expect_err("the old state shape does not decode");
@@ -572,10 +571,8 @@ async fn app_new_rejects_an_inconsistent_stored_state() {
     bad_height.parent.number = u64::MAX;
     let mut bad_schema = good.clone();
     bad_schema.schema_version = crate::store::STATE_SCHEMA_VERSION + 1;
-    let mut bad_val_state = good.clone();
-    bad_val_state.val_state = good.val_state.advance(&[]).unwrap();
 
-    for state in [bad_generation, bad_genesis, bad_parent, bad_height, bad_schema, bad_val_state] {
+    for state in [bad_generation, bad_genesis, bad_parent, bad_height, bad_schema] {
         store.save(&state).unwrap();
         let err = App::new(
             fx.l1(),
@@ -605,7 +602,6 @@ async fn status_query_reports_the_committed_head() {
             head: fx.genesis.genesis_height,
             generation: 0,
             last_checkpoint_height: fx.genesis.genesis_height,
-            served_snapshots: vec![],
             anchor: fx.genesis.l1_0,
             signers: Signers::start(&fx.fallback_keys),
             halt_reason: None,
@@ -649,19 +645,21 @@ async fn status_reports_both_sets() {
     let candidate =
         |height, total: u64, size| SignerStatus::candidate(height, U256::from(total), min, size);
     let signers = |app: &App<MockL1, MockEngine>| app.status().expect("initialized").signers;
-    assert_eq!(signers(&app), Signers { next: start, after: start });
+    assert_eq!(signers(&app), Signers { next: Some(start), after: start });
 
     // No snapshot planted: all words are zero.
     let h = next_height(&app);
     step(&mut app, None).await;
-    assert_eq!(signers(&app), Signers { next: start, after: fallback });
+    assert_eq!(signers(&app), Signers { next: Some(start), after: fallback });
 
     let members = [(test_key(11), 5), (test_key(12), 7), (test_key(13), 1), (test_key(14), 2)];
     step(&mut app, Some(snapshot(h + 1, 4_000, &members))).await;
-    assert_eq!(signers(&app), Signers { next: fallback, after: candidate(h + 1, 4_000, 4) });
+    let expected = Signers { next: Some(fallback), after: candidate(h + 1, 4_000, 4) };
+    assert_eq!(signers(&app), expected);
 
     step(&mut app, Some(snapshot(h + 2, 5_000, &members[..3]))).await;
-    let expected = Signers { next: candidate(h + 1, 4_000, 4), after: candidate(h + 2, 5_000, 3) };
+    let expected =
+        Signers { next: Some(candidate(h + 1, 4_000, 4)), after: candidate(h + 2, 5_000, 3) };
     assert_eq!(signers(&app), expected);
 
     drop(app);
@@ -803,16 +801,9 @@ async fn bad_queries_answer_code_one() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    for path in [
-        "/committee/0",
-        "/committee/1",
-        "/committee/x",
-        "/committee",
-        "/signers/0",
-        "/val_state/0",
-        "/nope",
-        "",
-    ] {
+    for path in
+        ["/committee/0", "/committee/1", "/committee/x", "/committee", "/signers/0", "/nope", ""]
+    {
         let resp = query(&mut app, path).await;
         assert_eq!(resp.code, Code::from(1), "{path:?}");
         assert!(!resp.log.is_empty(), "{path:?}");
@@ -857,36 +848,4 @@ fn saved_state_rejects_old_and_unknown_protocol_versions() {
             matches!(result,Err(AbciError::StoredState(ref msg)) if msg.contains("app version"))
         );
     }
-}
-
-/// Lets an operator facing a CometBFT AppHash mismatch compare the preimages.
-#[tokio::test]
-async fn handshake_info_reports_the_app_hash_and_its_preimages() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    let state = app.state().unwrap().clone();
-    let report = crate::app::AppHashReport::of(&state);
-    assert_eq!(report.height, state.last_height);
-    assert_eq!(report.el_hash, state.parent.hash);
-    assert_eq!(report.val_state_hash, state.val_state.hash());
-    assert_eq!(report.app_hash.as_slice(), crate::app::app_hash(&state).as_bytes());
-
-    app.connections().bump();
-    let logs = crate::test_utils::LogCapture::start();
-    info(&mut app).await.unwrap();
-    let line = logs.at("INFO").into_iter().find(|line| line.contains("handshake Info"));
-    let line = line.unwrap_or_else(|| panic!("no report: {}", logs.text()));
-    assert!(line.contains(&report.to_string()), "{line}");
-
-    let logs = crate::test_utils::LogCapture::start();
-    super::proposal::step(&mut app).await;
-    let committed = crate::app::AppHashReport::of(app.state().unwrap());
-    assert_eq!(committed.height, report.height + 1);
-    let line = logs.at("INFO").into_iter().find(|line| line.contains("block committed"));
-    let line = line.unwrap_or_else(|| panic!("no commit report: {}", logs.text()));
-    for value in [committed.app_hash, committed.el_hash, committed.val_state_hash] {
-        assert!(line.contains(&value.to_string()), "{line}");
-    }
-    assert!(line.contains(&format!("height={}", committed.height)), "{line}");
 }

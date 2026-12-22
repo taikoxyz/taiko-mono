@@ -166,9 +166,6 @@ pub enum Rejection {
         /// The block size bound, in bytes.
         max: usize,
     },
-    /// The LastCommit disagrees with the replica's parent signers; needs repair.
-    #[error("the LastCommit contradicts the validator-state replica: {0}")]
-    LastCommit(#[from] super::last_commit::LastCommitError),
 }
 
 /// A block item the envelope decode refused for size is the block size bound's rejection.
@@ -185,7 +182,7 @@ impl Rejection {
     /// Whether an own-node integrity failure or unavailable execution state requires repair.
     pub(crate) fn requires_dependency_repair(&self) -> bool {
         match self {
-            Self::OwnWitness(_) | Self::LastCommit(_) => true,
+            Self::OwnWitness(_) => true,
             Self::L1(error) => error.is_integrity_failure(),
             Self::Engine(error) => {
                 error.is_integrity_failure() ||
@@ -237,7 +234,6 @@ impl Rejection {
             Self::Oversize { .. } => "envelope_too_large",
             Self::BuiltHeader(_) => "built_header_mismatch",
             Self::BlockSizeBound { .. } => "block_size_bound",
-            Self::LastCommit(_) => "last_commit",
         }
     }
 

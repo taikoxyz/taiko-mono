@@ -21,7 +21,6 @@ use abci::{
     key::ConsensusKey,
     l1::layout::inbox,
     rules::RuleViolation,
-    valstate::{ValEntry, comet_order},
 };
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
@@ -515,12 +514,9 @@ impl BlockCase {
         }
     }
 
-    /// The parent's signers in CometBFT order; empty at the start, which has no LastCommit.
-    fn parent_set(&self) -> Vec<ValEntry> {
-        if self.parent_height == 0 {
-            return Vec::new();
-        }
-        comet_order(&self.parent_signers).expect("a valid parent signing set")
+    /// The parent's signers; empty at the start, which has no LastCommit.
+    fn parent_set(&self) -> &[(ConsensusKey, u64)] {
+        if self.parent_height == 0 { &[] } else { &self.parent_signers }
     }
 
     /// The generation's first block and every block that moves the anchor carry a witness.
@@ -579,10 +575,10 @@ impl BlockCase {
     /// The `missBitmap` the client derives, as `ProcessProposal` and `FinalizeBlock` do.
     async fn derived_bitmap(&self) -> Result<u128, String> {
         let signers = self.parent_set();
-        let addresses: Vec<Address> = signers.iter().map(|entry| entry.key.address()).collect();
+        let addresses: Vec<Address> = signers.iter().map(|(key, _)| key.address()).collect();
         let committed: Vec<bool> = signers
             .iter()
-            .map(|entry| self.flags.get(&entry.key).is_none_or(|f| *f == BlockIdFlag::Commit))
+            .map(|(key, _)| self.flags.get(key).is_none_or(|f| *f == BlockIdFlag::Commit))
             .collect();
         let missing =
             missing_addresses(&addresses, &committed).expect("one flag per parent signer");
@@ -872,16 +868,4 @@ async fn candidate_client(input: &Value) -> Decision {
 #[tokio::test]
 async fn candidate_vectors() {
     run_family("candidate", candidate_client).await;
-}
-
-/// The app hash of a fixed block hash and validator-state hash matches the shared vector.
-#[test]
-fn app_hash_matches_29b_g() {
-    let block_hash = B256::repeat_byte(0x11);
-    let val_state_hash =
-        alloy_primitives::b256!("368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b");
-    assert_eq!(
-        abci::valstate::app_hash(block_hash, val_state_hash),
-        alloy_primitives::b256!("381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451")
-    );
 }

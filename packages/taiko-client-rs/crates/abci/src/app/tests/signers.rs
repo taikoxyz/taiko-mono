@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use alloy_primitives::{B256, U256};
 use etna_core::staking::{StakingWords, snapshot_height_slot, snapshot_total_stake_slot};
-use tendermint::account;
 
 use super::{
     finalize::{started_at, updates_of},
@@ -30,7 +29,6 @@ use crate::{
         GenesisSpec, InboxStorage, L1Call, LogCapture, fallback_list, init_chain_request,
         recovery_fixture, serve_fallback_keys, test_key, test_options,
     },
-    valstate::{ValEntry, ValSet, ValState, comet_order},
 };
 
 /// The minimum total stake the tests' anchors prove.
@@ -69,15 +67,9 @@ fn at_power(seeds: &[u64], power: u64) -> Vec<(ConsensusKey, u64)> {
     members
 }
 
-fn sorted(set: &ValSet) -> Vec<(ConsensusKey, u64)> {
-    let mut members = set.members();
-    members.sort();
-    members
-}
-
 /// The sources of the sets that sign `state`'s next two heights.
 fn sources(state: &AppState) -> [SignerSource; 2] {
-    [state.signers.next.source, state.signers.after.source]
+    [state.signers.next.expect("known after a block").source, state.signers.after.source]
 }
 
 /// `updates` in ascending key order, the order a response lists them in.
@@ -86,29 +78,16 @@ fn by_key(mut updates: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> {
     updates
 }
 
-fn address(key: ConsensusKey) -> account::Id {
-    account::Id::new(key.address().into_array())
-}
-
-/// A member of the set that signs `app`'s next height; the app checks set membership, not
-/// CometBFT's proposer rotation.
-fn proposer_of(app: &App<MockL1, MockEngine>) -> account::Id {
-    address(app.state().expect("initialized").val_state.current.entries[0].key)
-}
-
-/// Prepares `app`'s next height with a proposer of its signing set; returns the envelope.
+/// Prepares `app`'s next height; returns the envelope.
 async fn propose(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
-    let mut req = prepare_req(app, next_height(app), bft_time(app));
-    req.proposer_address = proposer_of(app);
+    let req = prepare_req(app, next_height(app), bft_time(app));
     let txs = prepare(app, req).await;
     assert_eq!(txs.len(), 1, "one envelope; halt = {:?}", app.halt);
     EtnaEnvelope::decode(&txs[0]).expect("the envelope decodes")
 }
 
 fn process_request(app: &App<MockL1, MockEngine>, env: &EtnaEnvelope) -> request::ProcessProposal {
-    let mut req = process_req(app, next_height(app), bft_time(app), vec![env.encode()]);
-    req.proposer_address = proposer_of(app);
-    req
+    process_req(app, next_height(app), bft_time(app), vec![env.encode()])
 }
 
 /// Builds, processes, finalizes and commits `app`'s next height with `words` planted (none: all
@@ -149,7 +128,6 @@ fn header_slots() -> Vec<B256> {
     vec![snapshot_height_slot(), snapshot_total_stake_slot()]
 }
 
-/// The updates take effect at H + 2 and not before; from H + 3 the LastCommit lists the members.
 #[tokio::test]
 async fn usable_candidate_signs_h_plus_2() {
     let fx = Fixture::genesis(2);
@@ -164,45 +142,13 @@ async fn usable_candidate_signs_h_plus_2() {
     expected.extend(members.iter().copied());
     assert_eq!(updates_of(&resp), by_key(expected));
     let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.current), generation_set, "the generation keys sign H + 1");
-    assert_eq!(sorted(&state.val_state.next), by_key(members.clone()), "the members sign H + 2");
+    assert_eq!(state.next_validators, by_key(members.clone()), "the members sign H + 2");
     assert_eq!(sources(state), [SignerSource::Fallback, SignerSource::Candidate]);
 
-    let env = propose(&mut app).await;
-    let words = snapshot(h + 1, MIN_STAKE, &members);
-    app.engine().set_staking_words(env.block.header.hash_slow(), app.params.staking, &words);
-    let req = process_request(&app, &env);
-    assert!(generation_set.iter().any(|&(key, _)| address(key) == req.proposer_address));
-    let listed: Vec<_> = req
-        .proposed_last_commit
-        .as_ref()
-        .unwrap()
-        .votes
-        .iter()
-        .map(|v| v.validator.address)
-        .collect();
-    let generation_order = comet_order(&generation_set).unwrap();
-    assert_eq!(
-        listed,
-        generation_order.iter().map(|e| e.key.address().into_array()).collect::<Vec<_>>()
-    );
-    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Accept);
-    let resp = finalize(&mut app, finalize_req(&req)).await.unwrap();
+    let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE, &members))).await;
     assert!(resp.validator_updates.is_empty(), "the same candidate signs H + 3");
-    commit(&mut app).await.unwrap();
-
-    let env = propose(&mut app).await;
-    let words = snapshot(h + 2, MIN_STAKE, &members);
-    app.engine().set_staking_words(env.block.header.hash_slow(), app.params.staking, &words);
-    let req = process_request(&app, &env);
-    assert!(members.iter().any(|&(key, _)| address(key) == req.proposer_address));
-    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Accept);
-    finalize(&mut app, finalize_req(&req)).await.unwrap();
-    commit(&mut app).await.unwrap();
     let state = app.state().unwrap();
-    let listed: Vec<_> = state.parent_signers.iter().map(|e| (e.key, e.power)).collect();
-    let order: Vec<_> = comet_order(&members).unwrap().iter().map(|e| (e.key, e.power)).collect();
-    assert_eq!(listed, order, "H + 3's LastCommit lists the members");
+    assert_eq!(state.next_validators, by_key(members));
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
@@ -224,7 +170,7 @@ async fn fallback_returns_when_total_drops_below_m() {
     expected.extend(generation_set.iter().copied());
     assert_eq!(updates_of(&resp), by_key(expected));
     let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.next), generation_set);
+    assert_eq!(state.next_validators, generation_set);
     assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
     let hash = state.parent.hash;
     assert_eq!(storage_reads(&app)[reads..], [(hash, header_slots())], "the header alone");
@@ -315,142 +261,39 @@ async fn invalid_candidate_falls_back_without_a_halt() {
     }
 }
 
-/// One case of the stock CometBFT v0.40.1 validator-state vectors.
-struct StockCase {
-    /// The vector keys, of seeds 1 to 256.
-    keys: Vec<ConsensusKey>,
-    /// The case's steps, the first the genesis.
-    steps: Vec<serde_json::Value>,
-}
-
-impl StockCase {
-    fn load(name: &str) -> Self {
-        let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../etna-core/testdata/cometbft-v0.40-valstate/vectors.json"
-        ))
-        .unwrap();
-        let keys = serde_json::from_value(vectors["keys"].clone()).unwrap();
-        let case = vectors["cases"].as_array().unwrap().iter().find(|case| case["name"] == name);
-        let steps = case.unwrap()["steps"].as_array().unwrap().clone();
-        Self { keys, steps }
-    }
-
-    /// The comma-separated `key:…` items of `field` at `step`, each integer parsed.
-    fn items(&self, step: usize, field: &str) -> Vec<Vec<i64>> {
-        let list = self.steps[step][field].as_str().unwrap();
-        list.split(',')
-            .filter(|item| !item.is_empty())
-            .map(|item| item.split(':').map(|n| n.parse().unwrap()).collect())
-            .collect()
-    }
-
-    /// The updates of `step`, the genesis members at step 0.
-    fn updates(&self, step: usize) -> Vec<(ConsensusKey, u64)> {
-        self.items(step, "updates")
-            .iter()
-            .map(|i| (self.keys[i[0] as usize], i[1] as u64))
-            .collect()
-    }
-
-    /// The validator state stock CometBFT holds after `step`, at the app's `height`.
-    fn state(&self, step: usize, height: u64) -> ValState {
-        let set = |field: &str| ValSet {
-            entries: self
-                .items(step, field)
-                .iter()
-                .map(|i| ValEntry { key: self.keys[i[0] as usize], power: i[1], priority: i[2] })
-                .collect(),
-            proposer: self.steps[step][format!("{field}_proposer")].as_u64().unwrap() as usize,
-        };
-        ValState { height, current: set("current"), next: set("next") }
-    }
-
-    /// A fixture whose generation keys are the genesis members of the case, at power 1.
-    fn fixture(&self) -> Fixture {
-        let mut keys: Vec<_> = self.updates(0).into_iter().map(|(key, _)| key).collect();
-        keys.sort();
-        let generation_keys = FallbackKeys::new(keys).unwrap();
-        Fixture::build(GenesisSpec {
-            generation_keys: Some(generation_keys),
-            ..GenesisSpec::new(1)
-        })
-    }
-}
-
-/// Replays `case` with `candidate(step)` deciding each height, checking updates and state.
-async fn replay_stock(
-    case: &StockCase,
-    dir: &std::path::Path,
-    candidate: impl Fn(usize) -> Option<Vec<(ConsensusKey, u64)>>,
-) -> App<MockL1, MockEngine> {
-    let fx = case.fixture();
-    let mut app = node(&fx, dir, U256::from(1)).await;
-    let o = fx.genesis.genesis_height;
-    assert_eq!(app.state().unwrap().val_state, case.state(0, o));
-    for step_index in 1..case.steps.len() {
-        let h = next_height(&app);
-        let words = candidate(step_index).map(|members| snapshot(h, 1, &members));
-        let resp = step(&mut app, words).await;
-        assert_eq!(updates_of(&resp), case.updates(step_index), "height {h}");
-        assert_eq!(app.state().unwrap().val_state, case.state(step_index, h), "height {h}");
-    }
-    app
-}
-
 /// A key in both sets is re-weighted by one entry, never removed, in both directions.
 #[tokio::test]
 async fn mode_switch_reweights_a_key_in_both_sets() {
-    let case = StockCase::load("fallback_key_reweighted_as_seat_key");
-    let shared = case.keys[0];
-    let switched = case.updates(2);
-    assert_eq!(switched.len(), 4);
-    assert!(switched.contains(&(shared, 250_000)));
-    let candidate = |step: usize| (step >= 2).then(|| vec![(shared, 250_000)]);
+    let fx = Fixture::genesis(4);
+    let generation_set = fx.fallback_keys.validator_set();
+    let shared = generation_set[0].0;
     let dir = tempfile::tempdir().unwrap();
-    let mut app = replay_stock(&case, dir.path(), candidate).await;
-    assert_eq!(sources(app.state().unwrap()), [SignerSource::Candidate; 2]);
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let h = next_height(&app);
+    let resp = step(&mut app, Some(snapshot(h, MIN_STAKE, &[(shared, 250_000)]))).await;
+    let mut expected: Vec<_> = generation_set.iter().map(|&(key, _)| (key, 0)).collect();
+    expected[0].1 = 250_000;
+    assert_eq!(updates_of(&resp), expected);
 
     let resp = step(&mut app, None).await;
-    let generation_set = case.fixture().fallback_keys.validator_set();
     assert_eq!(
         updates_of(&resp),
         generation_set,
         "the shared key goes back to power 1, the others return"
     );
-    let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.next), generation_set);
-    assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
+    assert_eq!(app.state().unwrap().next_validators, generation_set);
 }
 
 #[tokio::test]
 async fn replace_128_with_128() {
-    let case = StockCase::load("replace_128_with_128_other_keys");
-    let replaced = case.updates(3);
-    assert_eq!(replaced.len(), 256);
-    let members: Vec<_> = replaced.iter().copied().filter(|&(_, power)| power > 0).collect();
-    assert_eq!(members.len(), 128);
+    let fx = Fixture::genesis(128);
     let dir = tempfile::tempdir().unwrap();
-    let app = replay_stock(&case, dir.path(), |step| (step >= 3).then(|| members.clone())).await;
-    let state = app.state().unwrap();
-    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
-    assert_eq!(state.parent_signers.len(), 128);
-}
-
-/// Each switch's total before its removals exceeds the maximum power.
-#[tokio::test]
-async fn whole_set_switches_at_the_maximum_total_follow_stock() {
-    let case = StockCase::load("max_total_switches_with_128_fallback_keys");
-    let generation_set = case.fixture().fallback_keys.validator_set();
-    let candidate = |step: usize| {
-        let next = sorted(&case.state(step, 0).next);
-        (next != generation_set).then_some(next)
-    };
-    assert_eq!((1..case.steps.len()).filter(|&step| candidate(step).is_some()).count(), 4);
-    let dir = tempfile::tempdir().unwrap();
-    let app = replay_stock(&case, dir.path(), candidate).await;
-    let state = app.state().unwrap();
-    assert_eq!(sources(state), [SignerSource::Fallback; 2]);
-    assert_eq!(sorted(&state.val_state.current), generation_set);
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let members = at_power(&(1_001..=1_128).collect::<Vec<_>>(), 9);
+    let h = next_height(&app);
+    let resp = step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
+    assert_eq!(updates_of(&resp).len(), 256);
+    assert_eq!(app.state().unwrap().next_validators, members);
 }
 
 /// Same members and powers, seated otherwise and with another total stake.
@@ -462,13 +305,13 @@ async fn same_set_returns_an_empty_list() {
     let mut members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
     let h = next_height(&app);
     step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
-    let next = app.state().unwrap().val_state.next.clone();
+    let next = app.state().unwrap().next_validators.clone();
 
     members.reverse();
     let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE * 5, &members))).await;
     assert!(resp.validator_updates.is_empty());
     let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.next), sorted(&next));
+    assert_eq!(state.next_validators, next);
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
@@ -485,8 +328,7 @@ async fn penalty_that_keeps_every_power_returns_an_empty_list() {
     let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE, &members))).await;
     assert!(resp.validator_updates.is_empty(), "{:?}", updates_of(&resp));
     let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.current), by_key(members.clone()), "the set of H + 1");
-    assert_eq!(sorted(&state.val_state.next), by_key(members), "the set of H + 2");
+    assert_eq!(state.next_validators, by_key(members));
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
     let min = U256::from(MIN_STAKE);
     assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
@@ -510,8 +352,7 @@ async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
     let resp = step(&mut app, Some(snapshot(h + 2, 2 * MIN_STAKE - 100, &penalized))).await;
     assert_eq!(updates_of(&resp), [(test_key(12), q)]);
     let state = app.state().unwrap();
-    assert_eq!(sorted(&state.val_state.current), by_key(signing), "the set of H + 1");
-    assert_eq!(sorted(&state.val_state.next), by_key(penalized), "the set of H + 2");
+    assert_eq!(state.next_validators, by_key(penalized));
     assert_eq!(sources(state), [SignerSource::Candidate; 2]);
 }
 
@@ -539,12 +380,7 @@ async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fall
         let resp = step(&mut app, Some(snapshot(h + 2, MIN_STAKE, &members))).await;
         assert_eq!(updates_of(&resp), expected, "{members:?}");
         let state = app.state().unwrap();
-        assert_eq!(
-            sorted(&state.val_state.current),
-            generation_set,
-            "the fallback keys sign H + 1"
-        );
-        assert_eq!(sorted(&state.val_state.next), by_key(members), "the candidate signs H + 2");
+        assert_eq!(state.next_validators, by_key(members), "the candidate signs H + 2");
         assert_eq!(sources(state), [SignerSource::Fallback, SignerSource::Candidate]);
     }
 }
@@ -576,7 +412,7 @@ async fn h_equal_o_plus_1_diffs_against_the_generation_keys() {
     inbox.recovery_generation = 1;
     inbox.min_total_stake = U256::from(MIN_STAKE);
     fx.advance_l1(app.l1(), 111, &inbox);
-    let generation_set = app.state().unwrap().val_state.next.members();
+    let generation_set = app.state().unwrap().next_validators.clone();
     let members = at_power(&[1, 21], 8);
     assert_eq!(next_height(&app), 7, "c + 1");
     let resp = step(&mut app, Some(snapshot(7, MIN_STAKE, &members))).await;

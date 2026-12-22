@@ -1,15 +1,21 @@
 // etna-comet-import exports and repairs a generation's first block after the stock handshake
-// stopped on it, and marks stores that state sync left without their first block.
+// stopped on it, and bootstraps a home at a landed checkpoint.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
+	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/libs/log"
+	"github.com/spf13/viper"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client-rs/tools/etna-signer/internal/checkpoint"
 )
 
@@ -20,28 +26,51 @@ func run(args []string) error {
 	if len(args) != 0 && args[0] == "repair-first-block" {
 		return repairFirstBlock(args[1:])
 	}
-	if len(args) != 0 && args[0] == "mark-state-sync-height" {
-		return markStateSyncHeight(args[1:])
+	if len(args) != 0 && args[0] == "bootstrap" {
+		return bootstrapHome(args[1:])
 	}
-	return errors.New("expected export-first-block, repair-first-block or mark-state-sync-height")
+	return errors.New("expected export-first-block, repair-first-block or bootstrap")
 }
 
-// markStateSyncHeight sets stock's offline state-sync height on stopped stores that state sync
-// left without the block above its height, printing one JSON report line.
-func markStateSyncHeight(args []string) error {
-	flags := flag.NewFlagSet("mark-state-sync-height", flag.ContinueOnError)
-	dbDir := flags.String("db-dir", "", "the stopped node's effective db_dir holding goleveldb state.db and blockstore.db")
+// bootstrapHome bootstraps a stopped home from the published start on stdin (see
+// checkpoint.Bootstrap).
+func bootstrapHome(args []string) error {
+	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	home := flags.String("home", "", "stopped stock home, with its config.toml and the published genesis document")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *dbDir == "" {
-		return errors.New("mark-state-sync-height requires only --db-dir")
+	if flags.NArg() != 0 || *home == "" {
+		return errors.New("bootstrap requires only --home")
 	}
-	mark, err := checkpoint.MarkStateSyncHeight(*dbDir)
+	config, err := stockConfig(*home)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(mark)
+	start, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	done, err := checkpoint.Bootstrap(context.Background(), config, start)
+	if err == nil && done {
+		fmt.Println("bootstrapped the CometBFT state")
+	}
+	return err
+}
+
+// stockConfig is the configuration `cometbft start --home home` would run with: config.toml under
+// the CMT_* overrides.
+func stockConfig(home string) (*cfg.Config, error) {
+	v := viper.New()
+	v.SetEnvPrefix("CMT")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
+	v.AutomaticEnv()
+	v.SetConfigFile(filepath.Join(home, "config", "config.toml"))
+	config := cfg.DefaultConfig()
+	if err := errors.Join(v.ReadInConfig(), v.Unmarshal(config)); err != nil {
+		return nil, err
+	}
+	return config.SetRoot(home), nil
 }
 
 // exportFirstBlock prints a stopped node's certified first generation block as a blocks.jsonl line.

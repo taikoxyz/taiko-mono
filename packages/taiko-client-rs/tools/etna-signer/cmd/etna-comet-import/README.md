@@ -1,4 +1,4 @@
-# Offline stock Comet first-block repair
+# Offline stock Comet store tool
 
 Build from `tools/etna-signer` using the module's pinned Go toolchain:
 
@@ -8,8 +8,9 @@ go test -race -mod=readonly ./...
 ```
 
 Package this binary beside `etna-signer` in runtime images. It is the offline
-store tool that CONS-3.1-1 permits for the certified first-block repair of
-CONS-3.1-9 ([below](#first-block-repair)): it links the pinned CometBFT v0.40.1
+store tool that CONS-3.1-1 permits, for the certified first-block repair of
+CONS-3.1-9 ([below](#first-block-repair)) and the [bootstrap](#bootstrap) at a
+landed checkpoint: it links the pinned CometBFT v0.40.1
 module and GoLevelDB only to read and write the native stores, unforked. Run it
 with CometBFT stopped and the signer disconnected. It starts no service, never
 runs consensus or signs, loads no signing keys and never reads or writes FilePV
@@ -103,36 +104,26 @@ them for these settings.
 saved the next block, else the seen commit) and the genesis keys and powers. It
 refuses a block the genesis committee did not certify.
 
-## Interrupted state sync
-
-Stock state sync saves the state at the snapshot height H and the seen commit of H, then
-block-syncs from H + 1, keeping that height only in memory. After a crash before block H + 1 is
-saved, every stock start panics in the block-sync reactor: `state (H) and store (0) height
-mismatch, stores were left in an inconsistent state`. Stock's own offline bootstrap (`cometbft
-bootstrap-state`) records H for exactly this shape as the state store's offline state-sync height,
-which stock reads, and then clears, at every start.
+## Bootstrap
 
 ```sh
-etna-comet-import mark-state-sync-height --db-dir /stopped/comet/home/data
+etna-comet-import bootstrap --home /stopped/comet/home < <app store>/comet/bootstrap.json
 ```
 
-`mark-state-sync-height` sets that height to H only when the goleveldb stores in `--db-dir` hold a
-state at H > 0, an empty block store, the seen commit of H and no marker (absent, or the 0 stock
-leaves at every start), and prints `{"state_height": H, "marked": true, "missing_commit": false}`.
-In every other shape, absent stores included, it changes nothing and prints `"marked": false`.
-When state sync stopped after it saved the state at H and before it saved the seen commit of H, the
-stores hold a state at H > 0, an empty block store and no seen commit: stock cannot start on them,
-and nothing can mark them, so it prints `"missing_commit": true`. It decides on read-only
-stores first, so the files of every other shape stay as they were, and it fails, changing nothing,
-while CometBFT holds the stores. It writes no store instance ID: the stores keep their content, and
-stock writes the same key at every start.
+`bootstrap` gives a stopped home that holds no block the state after the landed checkpoint s that
+the app published ([Start decision](../../../../README.md#start-decision)). It runs stock's own
+offline bootstrap (`node.BootstrapState`): the light client starts from the Comet block hash that
+landed at s, verifies the blocks s, s + 1 and s + 2 over `[statesync]` `rpc_servers`, and requires
+s + 1's app hash to be the published one. Stock then saves the state and the seen commit of s, and
+its next start block-syncs from s + 1. The settings come from `config.toml` and the `CMT_*`
+environment, as for stock.
+
+It first deletes `state.db`, `blockstore.db` and `data/etna-store-instance`: in a home without a
+block they hold at most an earlier attempt or an unused genesis state, and the supervisor gives the
+rebuilt stores a fresh instance ID (RECOV-8.2-2). In a home that holds a block it changes nothing.
+It fails while CometBFT holds the stores.
 
 The validator supervisor and the full-node launcher run it as the Comet UID before every CometBFT
-start on goleveldb stores whose `db_dir` has `state.db`, from beside `ETNA_SIGNER_BIN`
+start for which the app publishes a trust root, from beside `ETNA_SIGNER_BIN`
 (`/app/etna-comet-import` in the runtime image; without the variable,
-`target/etna-signer/etna-comet-import`, which `just signer` builds). They log a height it marked as
-`<launcher>_state_sync_height_marked`, and a failure as `<launcher>_state_sync_height_unchecked`,
-after which CometBFT starts as stock would. They refuse to start CometBFT on stores reported as
-`"missing_commit": true` and name the way out: keep the signer state, move `state.db` and
-`blockstore.db` aside (on a validator also `data/etna-store-instance`, so that the rebuilt stores
-get a fresh instance ID), and start again, so the node joins by state sync on fresh chain stores.
+`target/etna-signer/etna-comet-import`, which `just signer` builds).

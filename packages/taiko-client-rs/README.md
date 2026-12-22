@@ -102,7 +102,7 @@ separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deploy
 `abci-genesis` writes.
 
 Never reset signed state or Comet history to force a start. The app keeps its per-height records
-(`comet-hash-*.log`, `val-updates-*.log`, `val-state-*.log`, `execution-block-*.log`) in the
+(`comet-hash-*.log`, `execution-block-*.log`) in the
 append-only segment logs `crates/abci/src/store/segments.rs` describes, fsynced on append; commits
 delete whole segments below the checkpoint the committed anchor proves. A crash during an append can
 leave only a cut or zero-filled last record, which the next append truncates. This assumes a
@@ -113,8 +113,8 @@ damaged segment stops the node. Repair it by starting a fresh node at a landed c
 ([Join at a landed checkpoint](#join-at-a-landed-checkpoint)); do not delete, truncate or edit these files by hand: without them
 trust stays closed. `abci-state.json` also holds
 the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
-set that signed the head (`parent_signers`; empty right after state sync, which takes it from block
-s + 1's LastCommit) and where the sets of the next two heights come from (`signers`).
+set that signs the height after next (`next_validators`) and where the sets of the next two heights
+come from (`signers`).
 `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
 unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
 shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
@@ -127,17 +127,16 @@ Recovery authenticates the chain backward from the committed EL hash and replays
 bounded memory; it never makes an uncommitted proposal canonical. Keep `execution-block-*.log`
 alongside the app data. Bodies are retained from the segment of the checkpoint the committed
 anchor proves: an EL that lost blocks below it needs them from peers or a snapshot, since the
-local bodies are gone. A fresh recovery or state sync establishes a new boundary in a fresh app
+local bodies are gone. A recovery or a start at a landed checkpoint sets a new boundary in a fresh app
 directory; keep older directories under the existing recovery retention policy. Missing or corrupt
-auxiliary bodies keep the request pending; missing state at the generation start or at a
-state-synced checkpoint must be restored separately.
+auxiliary bodies keep the request pending; missing state at the generation start or at the
+checkpoint the store started from must be restored separately.
 
-The `app_hash` is spec CONS-3.1-8 and ENC-A-29b; a block whose app_hash commits another validator
-state stops this node's consensus without a process exit (spec SYNC-9-5c). CometBFT's refusal names
-the header's AppHash beside the app's (`wrong Block.Header.AppHash. Expected <app's>, got
-<header's>`, or `... does not match AppHash after replay` in the handshake); the app's `block
-committed` log line for the height below that header, and the handshake `Info`'s for the head, give
-its app hash, local EL hash and validator-state hash.
+The `app_hash` after a height is the hash of its EL block (spec CONS-3.1-8). A block whose header
+carries another app_hash for its parent stops this node's consensus without a process exit (spec
+SYNC-9-5c). CometBFT's refusal names the header's value beside the app's (`wrong Block.Header.AppHash. Expected <app's>, got <header's>`, or
+`... does not match AppHash after replay` in the handshake); the app's `block committed` log line for
+the height below that header, and the handshake `Info`'s for the head, give its app hash.
 
 The client implements ruleset 0 and authenticates the rules schedule in Inbox slot 260 at
 each block's carried or inherited anchor. It selects rules by the block timestamp, refuses
@@ -263,9 +262,8 @@ the new generation.
 `/status` (field `signers`) and the ABCI query `/signers` report where the sets that sign the
 next two heights come from, as `next` and `after`: the source (`candidate` or `fallback`), the
 reason the fallback keys sign (`generation_start` for a generation's first two blocks,
-`min_total_stake_max`, `stale_snapshot`, `below_min_total_stake`, `invalid_set`, or `state_synced`
-for an s + 1 set whose cause a state-synced node cannot know), the candidate's stored total stake
-(none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the
+`min_total_stake_max`, `stale_snapshot`, `below_min_total_stake` or `invalid_set`), the candidate's
+stored total stake (none while `minTotalStake` is 2^256 − 1, which decides without reading it) and the
 `minTotalStake` the deciding anchor proves, the candidate's snapshot height or the fallback list's
 hash, and the set size. The Prometheus gauges `abci_signing_source{set}` (0 candidate, 1
 fallback) and `abci_fallback_reason{set,reason}` (1 for the current reason, all 0 while the
@@ -438,36 +436,33 @@ Before it opens the ABCI socket, `abci` decides where the node starts, from its 
 head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that start for the Comet
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
-its landing records, a landing at least 17 above the EL head), it logs `retrying the start
-decision` and waits. A store or EL that cannot start the current generation is an operator error:
-the process prints `refusing to start: <what to do>` and exits 1, before any ABCI call, without a
-safety halt or `fatal-evidence.txt`. Nothing is deleted or moved.
+its landing records, the anchor of the EL head), it logs `retrying the start decision` and waits. A
+store or EL that cannot start the current generation is an operator error: the process prints
+`refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
+`fatal-evidence.txt`. Nothing is deleted or moved.
 
-| Case       | App store               | EL head                                                                   | Published start                                   |
-| ---------- | ----------------------- | ------------------------------------------------------------------------- | ------------------------------------------------- |
-| Resume     | the current generation  | any                                                                       | the stored original genesis document              |
-| State sync | empty                   | a checkpoint s above the generation's start, landed on own finalized L1   | the generation's genesis document, the trust root |
-| Genesis    | empty                   | the generation's start: S for generation zero, the recovery start c later | the generation's genesis document                 |
-| Refused    | a superseded generation | any                                                                       | none: exit 1                                      |
-| Refused    | empty                   | any other block, or none                                                  | none: exit 1                                      |
+| Case    | App store               | EL head                                                                   | Published start                                   |
+| ------- | ----------------------- | ------------------------------------------------------------------------- | ------------------------------------------------- |
+| Resume  | the current generation  | any                                                                       | the stored original genesis document              |
+| Landed  | empty                   | a checkpoint s above the generation's start, landed on own finalized L1   | the generation's genesis document, the trust root |
+| Genesis | empty                   | the generation's start: S for generation zero, the recovery start c later | the generation's genesis document                 |
+| Refused | a superseded generation | any                                                                       | none: exit 1                                      |
+| Refused | empty                   | any other block, or none                                                  | none: exit 1                                      |
 
-- **State sync.** The EL head s must be on the settled chain of the current generation that own
-  finalized L1 retains: following the parent links of the landing records from the latest
+- **Landed checkpoint.** The EL head s must be on the settled chain of the current generation that
+  own finalized L1 retains: following the parent links of the landing records from the latest
   landing reaches s, and s's EL hash is its record's. The EL also needs the state at s, s's
   Etna `extraData` and anchor must agree with own L1, and its blocks must link by parent hash from
   the header floor up to s: max(start, s − U + 1), lowered to s − 255 and to the checkpoint q that
-  s's anchor proves when those are lower. The trust root is the newest landing L ≥ s + 17 and its
-  slot-257 Comet block hash; the decision waits until such a landing exists, and computes it again
-  at every start. A store that holds only the snapshot at s, with the EL still at s, is a state
-  sync interrupted before CometBFT stored its state: it is checked and gets a trust root as an
-  empty store would.
+  s's anchor proves when those are lower. The app installs its own state after s from that EL and
+  own L1. The trust root is s with the Comet block hash and the EL hash of its landing record. The
+  app publishes it at every start until it commits block s + 1.
 - **Recovery generations.** The generation's genesis document embeds the EL blocks c − 1 and c.
   A fresh start takes the document from `original-genesis.json` in the data directory when that
-  file exists, after checking it against own finalized L1 as state sync checks a chunk's: a state
-  sync that CometBFT did not finish leaves it there, and an operator may copy it from any node
+  file exists, after checking it against own finalized L1; an operator may copy it from any node
   of the generation (its published `comet/genesis.json`). Otherwise the start builds the document
   from own L1 and the EL's blocks c − 1 and c, and refuses an EL that lacks them. An EL installed
-  more than 255 blocks above c and past U holds neither, so its state-sync start needs the copy.
+  more than 255 blocks above c and past U holds neither, so its start needs the copy.
 - **Superseded blocks above the start.** The EL may keep blocks that the start replaced: an older
   generation's above c, or Unzen preconf blocks above S that no proposal included. A head whose
   `extraData` names an older generation or is not Etna's starts from genesis, and the first commit
@@ -478,28 +473,25 @@ safety halt or `fatal-evidence.txt`. Nothing is deleted or moved.
   without its head's state is refused with the block it lacks.
 
 The publication is the directory `<data-dir>/comet/`, replaced by rename and never changed in
-place: `genesis.json`, the stock genesis document exactly as `InitChain` and state sync verify it,
-and, for a state-sync start only, `state-sync.json`,
-`{"trust_height": L, "trust_hash": "<64 upper-case hex characters>"}`.
+place: `genesis.json`, the stock genesis document exactly as `InitChain` verifies it, and, for a
+start at a landed checkpoint only, `bootstrap.json`,
+`{"trust_height": s, "trust_hash": "<Comet block hash>", "app_hash": "<EL block hash>"}`, both
+hashes as 64 upper-case hex characters.
 
 The full-node launcher and the validator supervisor read it from `ETNA_APP_STORE` through
 `script/etna_comet_guard.py` before every Comet start, and wait until it exists. They install
 `genesis.json` as Comet's `genesis_file` when absent, keep an identical one, replace a different
 one only while Comet's `db_dir` holds no `blockstore.db` or `state.db` (as after `cometbft init`),
-and refuse to start otherwise. A published trust root reaches Comet as `CMT_STATESYNC_ENABLE=true`,
-`CMT_STATESYNC_TRUST_HEIGHT` and `CMT_STATESYNC_TRUST_HASH`, in place of any spelling of those
-settings in the launcher's environment; without one, Comet gets `CMT_STATESYNC_ENABLE=false`, so
-no operator-configured trust root is used. Stock Comet skips state sync once its own state is past
-height 0. `[statesync]` `rpc_servers` (at least two of this chain's) and `trust_period` (longer
-than the age of L's block; the default 168h covers a fresh trust root) stay in `config.toml`.
-Stock CometBFT applies a `CMT_*` override only to a key `config.toml` already has, so a launcher
-refuses a published trust root unless `config.toml` has `[statesync]` `enable`, `trust_height`
-and `trust_hash`, with any values, as `cometbft init` writes them. It never edits `config.toml`.
+and refuse to start otherwise. For a published trust root they then run
+`etna-comet-import bootstrap` ([its README](tools/etna-signer/cmd/etna-comet-import/README.md#bootstrap)),
+which gives a Comet home without blocks the state after s through stock's offline bootstrap: its
+light client verifies s, s + 1 and s + 2 from the landed hash. A home that holds a block is left as
+it is. A failure refuses the start, and the next one tries again. `config.toml` needs
+`[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period` longer than the age
+of block s (the default is 168h). Keep `[statesync]` `enable = false`, as `cometbft init` writes it:
+the app offers and accepts no P2P state-sync snapshot.
 
 #### Join at a landed checkpoint
-
-The pinned version of CometBFT (v0.40.1) cannot start state sync with the `nop` mempool
-Etna requires ([CometBFT #6238](https://github.com/cometbft/cometbft/pull/6238)).
 
 1. Install the EL at a landed checkpoint s from a published EL snapshot with
    `etna-el-import install` (`tools/etna-el-import`): `--source` the stopped datadir, `--manifest`
@@ -507,38 +499,23 @@ Etna requires ([CometBFT #6238](https://github.com/cometbft/cometbft/pull/6238))
    values of s, and `--trusted-genesis-hash` what `etna-el-import chain-identity` derives from the
    operator's own `--chain`. These flags check the copy's integrity only; the start decision
    authenticates s. The manifest's headers must start at or below the header floor above; it
-   holds at most 262,145 headers. The publisher takes s from `served_snapshots` in a serving
-   app node's `/status` (ABCI query), so that CometBFT finds peers that serve a snapshot at s.
+   holds at most 262,145 headers.
 2. Start `abci` with an empty `--data-dir` and the EL at s. In a recovery generation whose EL
    lacks c − 1 or c, first copy the generation's `genesis.json` into that directory as
-   `original-genesis.json`. It publishes the trust root once a landing at least 17 above s is
-   final on own L1.
-3. Start CometBFT through its launcher on an empty data directory.
+   `original-genesis.json`.
+3. Start CometBFT through its launcher on an empty data directory, with `rpc_servers` that hold
+   the blocks s to s + 2. It block-syncs from s + 1, so its peers must hold those blocks.
 
-The app accepts a snapshot (format 1, one chunk) only at its EL's head s with the state at s, so
-CometBFT tries another. It checks the chunk against header(s + 1)'s app_hash and the genesis
-document in it against the generation record, and derives the anchor, the generation and the set
-for s + 2 from its own finalized L1 and EL. A chunk with the wrong hash is fetched again from
-another peer, an invalid candidate is rejected, missing L1 or EL material makes it wait, and an
-authenticated contradiction halts it with `fatal-evidence.txt`. A rerun after an interruption
-accepts the same s again. The join grants no signing readiness: a validator resumes with its
-registered or fallback key and the same chain_id's HRS after matching its own finalized target.
+The app needs no peer data for its own state. Missing L1 or EL material makes it wait, and an
+authenticated contradiction halts it with `fatal-evidence.txt`. The join grants no signing
+readiness: a validator resumes with its registered or fallback key and the same chain_id's HRS after
+matching its own finalized target.
 
-Stock CometBFT does not state sync a node whose own key is the only validator in the genesis
-document. When the generation's fallback key list has one key, its holder therefore rejoins in two
-steps: start CometBFT on the empty home through `script/start_etna_full_node.py`, with
-`priv_validator_laddr` empty, until it follows the chain; then stop it, set `priv_validator_laddr`
-and start the validator supervisor on the same home.
-
-Every app node serves snapshots, without `[statesync]` settings, of the landed checkpoints its
-anchors prove that a joining node can use: those with another landing at least 17 blocks above
-them, newest first and at most 10, because stock CometBFT offers peers only the 10 newest
-snapshots an app lists. It keeps those 10 and every newer landing, which becomes usable once a
-landing stands 17 above it. It rebuilds each chunk on request from the validator-state segment
-logs and the `original-genesis.json` it writes at `InitChain` and at state sync. `/status` lists
-the served heights as `served_snapshots`: publish EL snapshots only at one of them, and replace a
-published one before its height leaves that list, which happens after 10 newer heights become
-usable. A landing the anchors never proved has no app snapshot.
+Stock CometBFT does not block sync a node whose own key is the only validator of its next height.
+Such a holder of the only fallback key therefore rejoins in two steps: start CometBFT on the empty
+home through `script/start_etna_full_node.py`, with `priv_validator_laddr` empty, until it follows
+the chain; then stop it, set `priv_validator_laddr` and start the validator supervisor on the same
+home.
 
 ### `abci-genesis`
 
@@ -833,9 +810,9 @@ committing those values to the Inbox.
    holds a writer lease beside the home and makes the supervisor's pre-start checks
    (`script/etna_comet_guard.py`) before it execs Comet, after it reads and checks `config.toml`
    under that lease: it waits for the app's published start and installs its genesis document
-   ([Start decision](#start-decision)), the executable's sha256 must be the one the deployment
-   manifest pins (CONS-3.1-1), and the pending-evidence store below is deleted (CONS-3.1-10). It
-   execs the sealed copy it hashed, with the published trust root, as the supervisor does.
+   and trust root ([Start decision](#start-decision)), the executable's sha256 must be the one the
+   deployment manifest pins (CONS-3.1-1), and the pending-evidence store below is deleted
+   (CONS-3.1-10). It execs the sealed copy it hashed, as the supervisor does.
 
    Every time it starts Comet, with Comet stopped, the supervisor (and the full-node launcher,
    under its writer lease) deletes the node's pending-evidence store, `<db_dir>/evidence.db` (stock goleveldb or pebbledb; `data/evidence.db`
@@ -889,6 +866,13 @@ committing those values to the Inbox.
 - **Every node's** L1 node must serve `eth_getProof` (EIP-1186) of the Inbox at its own
   `finalized` block: the checkpoint trust check proves the latest checkpoint and its landing
   record there, and a validator's proposal proves the Inbox when its anchor moves.
+- **A node that starts on an empty app store** also needs `eth_getProof` of the Inbox at older L1
+  blocks. A start at a landed checkpoint s reads it at the anchor block of s. A start without a
+  copied `original-genesis.json` reads it at the Inbox's initialization block and, in a recovery
+  generation, at the recovery block R. A geth full node keeps the state of the last 128 blocks
+  (about 26 minutes) by default, and these blocks are usually older: the start decision then logs
+  the failed read and retries until `--l1.http` serves a node with that state. Once the node has
+  committed a block above its start, it no longer needs them.
 - **Fallback key lists.** Every node (its start decision included), the lander and `abci-genesis`
   obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
@@ -946,22 +930,14 @@ well.
 - The normal handshake cannot resume one case: a crash inside the first block of a generation
   whose `initial_height` is above 1. Repair it offline with `etna-comet-import repair-first-block`,
   as [First-block repair](docs/first-block-repair.md) describes.
-- A crash after stock state sync saved its state at s but before it saved block s + 1 leaves an
-  empty block store, on which stock CometBFT panics at its next start (`state (s) and store (0)
-height mismatch`). Before every CometBFT start on goleveldb stores, the launchers run
-  `etna-comet-import mark-state-sync-height`, which sets stock's offline state-sync height to s in
-  exactly that shape, so that stock resumes block sync from s + 1. It changes nothing otherwise,
-  and a failure is logged without blocking the start. A crash before stock also saved the commit
-  for s leaves nothing to resume from: the launchers refuse to start CometBFT on those stores and
-  say to keep the signer state, move `state.db` and `blockstore.db` aside (on a validator also
-  `data/etna-store-instance`, so that the rebuilt stores get a fresh instance ID), and start
-  again, which joins by state sync.
+- After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
+  blocks is bootstrapped anew ([Start decision](#start-decision)).
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
   independently of `Info` and every other CometBFT callback and with signing closed: it
   re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,
   starting at the last state alethia-reth holds, and compares alethia-reth's canonical hash at
-  the committed head with its own (and, for a state-synced store, the block and state at
-  `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
+  the committed head with its own (and, for a store started at a landed checkpoint, the block and
+  state at `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
   or that floor, is unavailable, the app points alethia-reth at the head so that it can sync
   the blocks from its peers, names the height that lacks material in its log and as the trust
   reason on the private control socket, and retries without opening the socket. A

@@ -23,8 +23,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 # A validator's listed-peer P2P configuration.
 VALIDATOR_P2P = "[p2p]\npex = false\nmax_num_inbound_peers = 0\n"
-# The [statesync] keys `cometbft init` writes, which a published trust root overrides.
-STATE_SYNC_KEYS = '[statesync]\nenable = false\ntrust_height = 0\ntrust_hash = ""\n'
 # A stock Ed25519 node key and its peer ID, as TestTransportPeerIDVector pins them.
 PEER_ID_VECTOR = ('{"priv_key":{"type":"tendermint/PrivKeyEd25519","value":"nZGcTgiuNXtFuZUZGISAcSje3hVT+bGhna2LmuPCFRKyPL6KLy400isFcvbvDSQ5ljD7QR05nMHahbB+NhZltA=="}}',
                   "12D3KooWMp8TizWt75VicSKSACXjXQ8pByDngq47VN51SMPF5mfh")
@@ -38,14 +36,14 @@ def supervisor_module(name="etna_validator_under_test"):
 
 
 def publish_start(store, genesis, trust=None):
-    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, for a
-    state-sync join, state-sync.json, replaced as a whole."""
+    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, at a
+    landed checkpoint, bootstrap.json, replaced as a whole."""
     staged, published = store / "comet.new", store / "comet"
     shutil.rmtree(staged, ignore_errors=True)
     staged.mkdir(parents=True)
     (staged / "genesis.json").write_bytes(genesis)
     if trust is not None:
-        (staged / "state-sync.json").write_text(json.dumps(trust))
+        (staged / "bootstrap.json").write_text(json.dumps(trust))
     shutil.rmtree(published, ignore_errors=True)
     os.rename(staged, published)
 
@@ -198,8 +196,7 @@ class SupervisorLifecycle(TrustPeer):
                        'comet=Path(os.environ["COMET_PID"])\n'
                        'seen=int(comet.read_text()) if comet.exists() else None\n'
                        'record=dict(pid=os.getpid(),argv=sys.argv[1:],alive=[pid for pid in earlier if alive(pid)],\n'
-                       ' comet_seen=[seen,seen is not None and alive(seen)],\n'
-                       ' statesync={k:v for k,v in os.environ.items() if "STATESYNC" in k})\n'
+                       ' comet_seen=[seen,seen is not None and alive(seen)])\n'
                        'signers.open("a").write(json.dumps(record)+"\\n")\n'
                        'if code("signer_exit_on_start") is not None: sys.exit(code("signer_exit_on_start"))\n'
                        'def query():\n'
@@ -217,19 +214,19 @@ class SupervisorLifecycle(TrustPeer):
                        '  reply=query()\n'
                        '  if json.loads(reply).get("comet", True) is not None: (root/"signer_reply").write_bytes(reply)\n'
                        ' time.sleep(.05)'),
-            # Records its argv, the Comet starts so far and whether the last Comet is still alive;
-            # prints mark_report, or fails while mark_fail exists.
+            # Records its argv, stdin, the Comet starts so far and whether the last Comet is still
+            # alive, and stands for a bootstrap that rebuilt the stores; fails while bootstrap_fail
+            # exists.
             "etna-comet-import": ('import json,os,sys\nfrom pathlib import Path\n'
                                   'pid=Path(os.environ["COMET_PID"]);root=pid.parent;starts=Path(os.environ["STARTS"])\n'
                                   'def alive(p):\n'
                                   ' try: os.kill(p,0); return True\n'
                                   ' except ProcessLookupError: return False\n'
-                                  'record=dict(argv=sys.argv[1:],starts=len(starts.read_text().splitlines()) if starts.exists() else 0,\n'
+                                  'record=dict(argv=sys.argv[1:],trust=json.load(sys.stdin),starts=len(starts.read_text().splitlines()) if starts.exists() else 0,\n'
                                   ' comet_alive=pid.exists() and alive(int(pid.read_text())))\n'
-                                  '(root/"marks").open("a").write(json.dumps(record)+"\\n")\n'
-                                  'if (root/"mark_fail").exists(): sys.stderr.write((root/"mark_fail").read_text()); sys.exit(1)\n'
-                                  'report=root/"mark_report"\n'
-                                  'print(report.read_text() if report.exists() else json.dumps(dict(state_height=0,marked=False)))'),
+                                  '(root/"bootstraps").open("a").write(json.dumps(record)+"\\n")\n'
+                                  'if (root/"bootstrap_fail").exists(): sys.exit((root/"bootstrap_fail").read_text())\n'
+                                  'print("bootstrapped the CometBFT state")'),
         }.items():
             path = self.bin / name
             path.write_text("#!/usr/bin/env python3\n" + body + "\n")
@@ -263,8 +260,7 @@ class SupervisorLifecycle(TrustPeer):
         # The pid file is replaced atomically: a signer reads it concurrently.
         return ('from pathlib import Path\nimport json,os,sys,time\n'
                 'with Path(os.environ["COMET_PID"]).with_name("comets").open("a") as out:\n'
-                ' out.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),pid=os.getpid(),script=sys.argv[0],\n'
-                '  statesync={k:v for k,v in os.environ.items() if "STATESYNC" in k}))+"\\n")\n'
+                ' out.write(json.dumps(dict(argv=sys.argv[1:],cwd=os.getcwd(),pid=os.getpid(),script=sys.argv[0]))+"\\n")\n'
                 'p=Path(os.environ["STARTS"])\np.open("a").write("start\\n")\n'
                 'if Path(os.environ["COMET_PID"]).with_name("comet_exit_on_start").exists(): sys.exit(1)\n'
                 'c=Path(os.environ["COMET_PID"]);t=c.with_name(".comet.pid.%d"%os.getpid())\n'
@@ -321,18 +317,10 @@ class SupervisorLifecycle(TrustPeer):
         self.restart_with(ETNA_COMET_COMMAND_JSON=json.dumps([str(self.bin / "cometbft"), "custom", "argv"]))
         self.assertEqual(self.comets()[-1]["argv"], ["custom", "argv"] + self.listener_args(-1))
 
-    def test_each_pair_starts_on_the_published_start(self):
-        """Comet alone gets the published trust root, in place of the operator's settings, and
-        state sync off without one; a published genesis document for another chain_id is refused
-        before any child starts and leaves Comet's genesis_file alone."""
+    def test_a_genesis_of_another_chain_is_refused(self):
+        """A published genesis document for another chain_id is refused before any child starts and
+        leaves Comet's genesis_file alone."""
         genesis = (self.home / "config/genesis.json").read_bytes()
-        self.assertEqual(self.comets()[0]["statesync"], dict(CMT_STATESYNC_ENABLE="false"))
-        publish_start(self.store, genesis, trust=dict(trust_height=917, trust_hash="8F" * 32))
-        (self.home / "config/config.toml").write_text(self.base_config + STATE_SYNC_KEYS + VALIDATOR_P2P)
-        self.restart_with(CMT_STATESYNC_TRUST_HEIGHT="5")
-        self.assertEqual(self.comets()[-1]["statesync"], dict(CMT_STATESYNC_ENABLE="true", CMT_STATESYNC_TRUST_HEIGHT="917",
-                                                             CMT_STATESYNC_TRUST_HASH="8F" * 32))
-        self.assertEqual(self.signers()[-1]["statesync"], dict(CMT_STATESYNC_TRUST_HEIGHT="5"))
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=5), 0)
         publish_start(self.store, json.dumps(dict(chain_id="etna-other")).encode())
@@ -340,7 +328,7 @@ class SupervisorLifecycle(TrustPeer):
                                  capture_output=True, timeout=10)
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn(b"signer chain ID differs from Comet genesis", refused.stderr)
-        self.assertEqual((self.starts(), len(self.signers())), (2, 2))
+        self.assertEqual((self.starts(), len(self.signers())), (1, 1))
         self.assertEqual((self.home / "config/genesis.json").read_bytes(), genesis)
 
     def test_the_pair_waits_for_the_app_to_publish_and_installs_its_genesis(self):
@@ -368,14 +356,6 @@ class SupervisorLifecycle(TrustPeer):
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=5), 0)
         self.assertEqual((self.starts(), len(self.signers())), (2, 2))
-
-    def test_signer_address_override_is_gone(self):
-        """ETNA_SIGNER_ADDR is ignored: the signer dials Comet's own listener."""
-        self.restart_with(ETNA_SIGNER_ADDR="tcp://127.0.0.1:1")
-        if self.fresh_listener_per_pair:
-            self.assertEqual(self.signer_address(-1), self.comet_listener(-1))
-        else:
-            self.signer_address(-1)  # Noise: Comet's own listener, pinning its node key
 
     def tearDown(self):
         self.proc.terminate()
@@ -1530,45 +1510,21 @@ class UnixSupervisorTests(SupervisorLifecycle, unittest.TestCase):
         self.manifest.write_text(json.dumps(earlier))
         self.assert_refused_before_children("pins no valid CometBFT consensus.timeout_commit floor")
 
-    def test_a_state_sync_join_needs_the_state_sync_keys_in_config_toml(self):
-        """Stock Comet applies a CMT_* override only to a key config.toml has, so a published trust
-        root for an empty data directory needs every statesync key there; otherwise the supervisor
-        refuses before any child, naming the missing keys, and never edits config.toml."""
-        publish_start(self.store, (self.home / "config/genesis.json").read_bytes(),
-                      trust=dict(trust_height=917, trust_hash="8F" * 32))
-        config = self.home / "config/config.toml"
-        self.assert_refused_before_children(f"{config} has no statesync.enable, statesync.trust_height, "
-                                            "statesync.trust_hash: stock CometBFT applies")
-        self.assert_refused_before_children(f"{config} has no statesync.trust_hash",
-                                            "[statesync]\nenable = false\ntrust_height = 0")
-        self.assertEqual(config.read_text(), self.base_config + "[statesync]\nenable = false\ntrust_height = 0\n" + VALIDATOR_P2P)
-        self.restart_over_settings(STATE_SYNC_KEYS)
-        self.wait(lambda: self.starts() == 2 and len(self.signers()) == 2)
-        self.assertEqual(self.comets()[-1]["statesync"], dict(CMT_STATESYNC_ENABLE="true", CMT_STATESYNC_TRUST_HEIGHT="917",
-                                                             CMT_STATESYNC_TRUST_HASH="8F" * 32))
-
-    def test_stores_are_marked_before_every_comet_start(self):
-        """Before every Comet start, with the last Comet reaped, the supervisor runs `etna-comet-import
-        mark-state-sync-height` beside the signer on goleveldb stores and logs a height it marked; a
-        failure is logged and the pair still starts. Stores reported without the commit of their
-        height are refused before any child."""
-        self.assertFalse((self.root / "marks").exists())
-        (self.home / "data/state.db").mkdir()
-        (self.root / "mark_report").write_text(json.dumps(dict(state_height=917, marked=True)))
+    def test_a_published_checkpoint_bootstraps_comet_before_every_start(self):
+        """While the app publishes a landed checkpoint, the supervisor hands it to `etna-comet-import
+        bootstrap` beside the signer before every Comet start, with the last Comet reaped; a failure
+        refuses the start before any child."""
+        self.assertFalse((self.root / "bootstraps").exists())
+        trust = dict(trust_height=917, trust_hash="8F" * 32, app_hash="11" * 32)
+        publish_start(self.store, (self.home / "config/genesis.json").read_bytes(), trust=trust)
         self.restart_over_settings("")
         self.wait(lambda: self.starts() == 2)
-        (self.root / "mark_fail").write_text("open the state store (is CometBFT stopped?)")
-        self.publish(1, self.session)
-        self.wait(lambda: self.starts() == 3)
-        log = Path(self.log.name).read_text(errors="replace")
-        self.assertIn("etna_supervisor_state_sync_height_marked: 917", log)
-        self.assertIn("etna_supervisor_state_sync_height_unchecked: open the state store (is CometBFT stopped?)", log)
-        marks = [json.loads(line) for line in (self.root / "marks").read_text().splitlines()]
-        argv = ["mark-state-sync-height", "--db-dir", str(self.home.resolve() / "data")]
-        self.assertEqual(marks, [dict(argv=argv, starts=starts, comet_alive=False) for starts in (1, 2)])
-        (self.root / "mark_fail").unlink()
-        (self.root / "mark_report").write_text(json.dumps(dict(state_height=917, marked=False, missing_commit=True)))
-        self.assert_refused_before_children("CometBFT saved its state at 917")
+        self.assertIn(f"etna_supervisor_comet_bootstrapped: {json.dumps(trust)}", Path(self.log.name).read_text(errors="replace"))
+        (self.root / "bootstrap_fail").write_text("no witnesses connected")
+        self.assert_refused_before_children("bootstrap CometBFT at the published checkpoint: no witnesses connected")
+        bootstraps = [json.loads(line) for line in (self.root / "bootstraps").read_text().splitlines()]
+        argv = ["bootstrap", "--home", str(self.home.resolve())]
+        self.assertEqual(bootstraps, [dict(argv=argv, trust=trust, starts=starts, comet_alive=False) for starts in (1, 2)])
 
     def test_pending_evidence_store_is_deleted_before_every_comet_start(self):
         data = self.home / "data"
@@ -2065,32 +2021,6 @@ class LauncherPathTests(unittest.TestCase):
 
 
 class SupervisorUnitTests(unittest.TestCase):
-    def test_observation_in_control_schema_1_is_refused(self):
-        runtime = object.__new__(supervisor_module("etna_control_schema").Supervisor)
-        requests = []
-        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
-            runtime.store = Path(directory)
-            server.bind(str(runtime.store / "checkpoint-trust.sock"))
-            server.listen()
-
-            def answer(version):
-                peer, _ = server.accept()
-                with peer:
-                    requests.append(json.loads(peer.makefile("rb").readline()))
-                    reply = dict(schema_version=version, session_id="session", recovery_start=None)
-                    peer.sendall((json.dumps(reply) + "\n").encode())
-
-            for version in (2, 1):
-                thread = threading.Thread(target=answer, args=(version,))
-                thread.start()
-                if version == 2:
-                    self.assertEqual(runtime.observe()["schema_version"], 2)
-                else:
-                    with self.assertRaisesRegex(ValueError, "schema"):
-                        runtime.observe()
-                thread.join()
-        self.assertEqual([request["schema_version"] for request in requests], [2, 2])
-
     def supersession_with_children(self, directory, signer_status):
         """Create a superseded app store and real children with controlled exit status."""
         spec = importlib.util.spec_from_file_location("etna_supersession_stop", ROOT / "script/etna_validator.py")
@@ -2300,8 +2230,7 @@ class SupervisorUnitTests(unittest.TestCase):
         runtime = object.__new__(module.Supervisor)
         runtime.home, runtime.unix_run = Path("/private/runtime"), None
         runtime.comet_command, runtime.comet_listener = ["/cometbft", "start"], "unix:///private/runtime/run/signer.sock"
-        runtime.child_options = lambda: dict(pass_fds=(), env=dict(CMT_STATESYNC_TRUST_HEIGHT="5", OTHER="kept"))
-        runtime.state_sync = dict(CMT_STATESYNC_ENABLE="false")
+        runtime.child_options = lambda: dict(pass_fds=(), env=dict(OTHER="kept"))
         runtime.observer_reason, runtime.preflight = "log observer disabled", None
         for current_uid, current_gid, uid, gid, expected in [
                 (501, 20, 501, 20, {}),
@@ -2310,7 +2239,7 @@ class SupervisorUnitTests(unittest.TestCase):
             with self.subTest(current_uid=current_uid, uid=uid), patch.dict(os.environ, {"ETNA_COMET_UID":str(uid), "ETNA_COMET_GID":str(gid)}), patch.object(module.os, "geteuid", return_value=current_uid), patch.object(module.os, "getegid", return_value=current_gid), patch.object(module.subprocess, "Popen") as spawn:
                 runtime.start_comet("00112233445566778899aabbccddeeff", 7)
                 self.assertEqual(spawn.call_args.kwargs, dict(executable="/proc/self/fd/7", cwd=runtime.home,
-                                                              pass_fds=(7,), env=dict(OTHER="kept", CMT_STATESYNC_ENABLE="false"),
+                                                              pass_fds=(7,), env=dict(OTHER="kept"),
                                                               **expected))
 
     def test_consensus_log_level_follows_stock_parsing(self):

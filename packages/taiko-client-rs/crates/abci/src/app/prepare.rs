@@ -7,7 +7,7 @@ use alloy_primitives::{Address, Bytes};
 
 use super::{
     AbciError, App, deadline,
-    last_commit::last_commit_signers,
+    last_commit::missing_signers,
     unix_secs,
     validate::{Rejection, check_anchor, check_execution_size, expected_header},
 };
@@ -23,10 +23,8 @@ use crate::{
 
 /// What [`App::select_proposal`] settles before anything reads the EL.
 struct Selection {
-    /// The addresses of the set that signs the parent, in CometBFT order.
-    signers: Vec<Address>,
-    /// Which of them the request's `local_last_commit` counts as committed.
-    committed: Vec<bool>,
+    /// The signers of the parent whose commit the request's `local_last_commit` lacks.
+    missing: Vec<Address>,
     /// The anchor witness, when the anchor moves or at `H0`.
     anchor: Option<AnchorWitness>,
     /// The anchor the block carries; the block's ruleset and stop are checked under it.
@@ -92,8 +90,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         state: &AppState,
         req: &request::PrepareProposal,
     ) -> Result<Selection, Rejection> {
-        let votes = req.local_last_commit.as_ref().map_or(&[][..], |commit| &commit.votes);
-        let (signers, committed) = last_commit_signers(state, votes)?;
+        let votes = req.local_last_commit.iter().flat_map(|commit| &commit.votes);
+        let missing = missing_signers(votes.map(|vote| (&vote.validator, vote.sig_info)));
         if self.superseded {
             return Err(Rejection::ChainSuperseded);
         }
@@ -103,7 +101,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
         let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
-        Ok(Selection { signers, committed, anchor, anchor_state })
+        Ok(Selection { missing, anchor, anchor_state })
     }
 
     /// Builds the encoded envelope for `selection` once the committed parent is on the EL.
@@ -113,12 +111,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::PrepareProposal,
         selection: Selection,
     ) -> Result<Bytes, Rejection> {
-        let Selection { signers, committed, anchor, anchor_state } = selection;
+        let Selection { missing, anchor, anchor_state } = selection;
         self.check_selected_checkpoint(state, anchor.as_ref(), &anchor_state).await?;
         let params = &self.params;
         let height = req.height.value();
         self.prefetch_fallback_keys(state, &anchor_state).await?;
-        let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
+        let miss_bitmap = self.miss_bitmap(state, &missing).await?;
         let expected = expected_header(
             &state.chain_context(),
             params,

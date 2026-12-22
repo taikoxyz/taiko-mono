@@ -5,16 +5,15 @@ use alloy_primitives::{B256, U256};
 
 use super::{
     finalize::short_limit,
+    landed::{Producer, S},
     recovery_init::{checkpoint, checkpoint_at, document, request, retained},
-    snapshot::{Producer, S, apply, offer},
     *,
 };
 use crate::{
     app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
-    genesis::{GenesisDoc, build_genesis, verify_original_genesis},
+    genesis::{build_genesis, verify_original_genesis},
     l1::layout::inbox,
     rules::chain_id_for,
-    store::SNAPSHOT_TRUST_DEPTH,
     test_utils::{
         TestState, filler_accounts, inbox_account, init_chain_request, l1_header,
         recovery_fallback_keys, recovery_fixture, test_options,
@@ -22,7 +21,7 @@ use crate::{
 };
 
 /// The start one attempt decides; panics on a wait or refusal.
-async fn decided(app: &App<MockL1, MockEngine>) -> Start {
+pub(super) async fn decided(app: &App<MockL1, MockEngine>) -> Start {
     match app.try_start().await {
         Ok(start) => start,
         Err(blocked) => panic!("the start is blocked: {blocked:?}"),
@@ -30,7 +29,7 @@ async fn decided(app: &App<MockL1, MockEngine>) -> Start {
 }
 
 /// The reason one attempt refuses the start; panics otherwise.
-async fn refused(app: &App<MockL1, MockEngine>) -> String {
+pub(super) async fn refused(app: &App<MockL1, MockEngine>) -> String {
     match app.try_start().await {
         Err(Blocked::Refuse(reason)) => reason,
         other => panic!("expected a refusal, got {other:?}"),
@@ -213,11 +212,11 @@ async fn a_recovery_start_needs_the_el_blocks_and_state_at_c() {
 }
 
 /// A landing record at `height`: parent link, EL hash and Comet hash.
-type Landing = (u64, u64, B256, B256);
+pub(super) type Landing = (u64, u64, B256, B256);
 
 /// Finalizes own-L1 block `number` whose Inbox's latest checkpoint is the first of `landings`,
 /// with every landing's slot 257 record.
-fn plant_landings(fx: &Fixture, l1: &MockL1, number: u64, landings: &[Landing]) {
+pub(super) fn plant_landings(fx: &Fixture, l1: &MockL1, number: u64, landings: &[Landing]) {
     let &(latest, _, hash, comet) = landings.first().expect("a latest landing");
     let mut storage = fx.inbox_at_checkpoint(latest, hash);
     storage.last_checkpoint_comet_hash = comet;
@@ -232,58 +231,57 @@ fn plant_landings(fx: &Fixture, l1: &MockL1, number: u64, landings: &[Landing]) 
     l1.set_finalized(number);
 }
 
-/// The trust root's height and Comet hash in the state-sync tests.
-const L: u64 = S + SNAPSHOT_TRUST_DEPTH;
-const TRUST_HASH: B256 = B256::repeat_byte(0xc7);
+/// The Comet hash of the landing of [`S`].
+const S_COMET_HASH: B256 = B256::repeat_byte(0xc1);
 
 /// A producer's chain and a fresh node whose EL holds it up to s = [`S`] with its state, its own
 /// L1 finalizing `landings` above the producer's.
-async fn state_sync_node(
+async fn landed_node(
     landings: impl FnOnce(B256) -> Vec<Landing>,
 ) -> (Producer, App<MockL1, MockEngine>, tempfile::TempDir) {
     let fx = short_limit();
     let p = Producer::run(&fx).await;
     let dir = tempfile::tempdir().unwrap();
-    let app = p.joiner(&fx, dir.path(), S);
-    let s_hash = app.engine().state().chain[&S].hash_slow();
-    let number = app.l1().state().finalized + 1;
-    plant_landings(&fx, app.l1(), number, &landings(s_hash));
-    (p, app, dir)
+    let (l1, engine) = p.joiner(&fx);
+    let s_hash = engine.state().chain[&S].hash_slow();
+    let number = l1.state().finalized + 1;
+    plant_landings(&fx, &l1, number, &landings(s_hash));
+    (p, app_with(l1, engine, fx.params.clone(), dir.path(), test_options()), dir)
 }
 
-/// The landed checkpoint L at least 17 above s, whose parent link is `parent`.
-fn trust_root(parent: u64) -> Landing {
-    (L, parent, B256::repeat_byte(0x27), TRUST_HASH)
+/// The latest landing, above s, whose parent link is `parent`.
+fn latest(parent: u64) -> Landing {
+    (27, parent, B256::repeat_byte(0x27), B256::repeat_byte(0xc7))
 }
 
 /// A landing of the EL's block s.
-fn landed_s(s_hash: B256) -> Landing {
-    (S, 4, s_hash, B256::repeat_byte(0xc1))
+pub(super) fn landed_s(s_hash: B256) -> Landing {
+    (S, 4, s_hash, S_COMET_HASH)
 }
 
 /// An empty store whose EL head is a landed checkpoint s on the settled chain publishes the
-/// generation's original genesis (the one the snapshot chunk carries) and the newest landing at
-/// least 17 above s as the trust root.
+/// generation's original genesis and the landing of s as the trust root: s may be the latest
+/// checkpoint or a parent link away from it.
 #[tokio::test]
-async fn a_fresh_node_at_a_landed_checkpoint_state_syncs_from_the_trust_root() {
-    let (p, app, _dir) = state_sync_node(|s| vec![trust_root(S), landed_s(s)]).await;
-    let start = decided(&app).await;
-    let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
-    let trust = TrustRoot { height: L, hash: TRUST_HASH };
-    assert_eq!(start, Start::StateSync { genesis: genesis.clone(), height: S, trust });
-    let chunk: serde_json::Value = serde_json::from_slice(&p.chunk).unwrap();
-    let carried: GenesisDoc = serde_json::from_value(chunk["genesis"].clone()).unwrap();
-    assert_eq!(start.genesis(), &carried);
-
-    // Through an intermediate landing too.
-    let (_, app, _dir) = state_sync_node(|s| {
-        vec![trust_root(20), (20, S, B256::repeat_byte(0x20), B256::repeat_byte(0xc2)), landed_s(s)]
-    })
-    .await;
-    assert_eq!(decided(&app).await.trust_root(), Some(trust));
+async fn a_fresh_node_at_a_landed_checkpoint_starts_from_its_landing_record() {
+    let chains: [fn(B256) -> Vec<Landing>; 3] = [
+        |s| vec![landed_s(s)],
+        |s| vec![latest(S), landed_s(s)],
+        |s| {
+            let between = (20, S, B256::repeat_byte(0x20), B256::repeat_byte(0xc2));
+            vec![latest(20), between, landed_s(s)]
+        },
+    ];
+    for landings in chains {
+        let (p, app, _dir) = landed_node(landings).await;
+        let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
+        let app_hash = app.engine().state().chain[&S].hash_slow();
+        let trust = TrustRoot { height: S, hash: S_COMET_HASH, app_hash };
+        assert_eq!(decided(&app).await, Start::Landed { genesis, trust });
+    }
 }
 
-/// The EL blocks a state-sync start needs reach the next block's BLOCKHASH context (256 blocks)
+/// The EL blocks a landed start needs reach the next block's BLOCKHASH context (256 blocks)
 /// and the unsettled-depth fence max(start, s − U + 1).
 #[test]
 fn header_floor_covers_blockhash_and_the_inherited_fence() {
@@ -295,56 +293,16 @@ fn header_floor_covers_blockhash_and_the_inherited_fence() {
     assert_eq!(header_floor(0, 6, 3600), 0);
 }
 
-/// A state sync interrupted after the app stored the snapshot and before CometBFT stored its own
-/// runs again: the start is checked and the trust root derived as for an empty store. Once
-/// CometBFT finalized past s, the EL moved off it and the store resumes.
 #[tokio::test]
-async fn an_interrupted_state_sync_derives_the_trust_root_again() {
-    let fx = short_limit();
-    let p = Producer::run(&fx).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = p.joiner(&fx, dir.path(), S);
-    offer(&mut app, &p.snapshot, &p.app_hash(S)).await.unwrap();
-    apply(&mut app, &p.chunk).await.unwrap();
-    drop(app);
-
-    let app = p.joiner(&fx, dir.path(), S);
-    assert_eq!(app.state().map(|state| state.last_height), Some(S));
-    let s_hash = app.engine().state().chain[&S].hash_slow();
-    let number = app.l1().state().finalized + 1;
-    plant_landings(&fx, app.l1(), number, &[trust_root(S), landed_s(s_hash)]);
-    let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
-    let trust = TrustRoot { height: L, hash: TRUST_HASH };
-    assert_eq!(
-        decided(&app).await,
-        Start::StateSync { genesis: genesis.clone(), height: S, trust }
-    );
-    let next = p.app.engine().state().chain[&(S + 1)].clone();
-    app.engine().state().chain.insert(S + 1, next);
-    assert_eq!(decided(&app).await, Start::Resume(genesis));
-}
-
-#[tokio::test]
-async fn a_state_sync_start_waits_for_own_finalized_landings() {
-    // No landing yet at or above s.
-    let (_, app, _dir) =
-        state_sync_node(|_| vec![(S - 1, 4, B256::repeat_byte(0x09), B256::repeat_byte(0xc9))])
-            .await;
+async fn a_landed_start_waits_until_own_finalized_l1_reaches_it() {
+    let below = (S - 1, 4, B256::repeat_byte(0x09), B256::repeat_byte(0xc9));
+    let (_, app, _dir) = landed_node(|_| vec![below]).await;
     assert!(waits(&app).await.contains("above the latest checkpoint"));
-    // s is landed, but no landing stands 17 above it.
-    let (_, app, _dir) =
-        state_sync_node(|s| vec![(L - 1, S, B256::repeat_byte(0x26), TRUST_HASH), landed_s(s)])
-            .await;
-    let reason = waits(&app).await;
-    assert!(
-        reason.contains(&format!("at least {SNAPSHOT_TRUST_DEPTH} above the EL head {S}")),
-        "{reason}"
-    );
 }
 
-/// Asserts the state-sync start over `landings` is refused for `expected`, recording nothing.
+/// Asserts the start over `landings` is refused for `expected`, recording nothing.
 async fn assert_refused(landings: fn(B256) -> Vec<Landing>, expected: &str) {
-    let (_, app, dir) = state_sync_node(landings).await;
+    let (_, app, dir) = landed_node(landings).await;
     let reason = refused(&app).await;
     assert!(reason.contains(expected), "{reason}");
     assert_eq!(Store::volatile(dir.path().into()).fatal_evidence().unwrap(), None);
@@ -353,21 +311,20 @@ async fn assert_refused(landings: fn(B256) -> Vec<Landing>, expected: &str) {
 /// An EL head that is not the landed s, or lacks the headers below it, is the operator's to fix:
 /// refused, never recorded.
 #[tokio::test]
-async fn a_state_sync_start_refuses_an_el_off_the_settled_chain() {
+async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
     // No landing at s.
-    assert_refused(|_| vec![trust_root(S)], "is not a checkpoint landed").await;
+    assert_refused(|_| vec![latest(S)], "is not a checkpoint landed").await;
     // A landing at s that the settled chain skips.
-    assert_refused(|s| vec![trust_root(5), landed_s(s)], "is not a checkpoint landed").await;
+    assert_refused(|s| vec![latest(5), landed_s(s)], "is not a checkpoint landed").await;
     // A landing at s of another EL block.
-    assert_refused(|_| vec![trust_root(S), landed_s(B256::repeat_byte(0x10))], "not the landed")
-        .await;
+    assert_refused(|_| vec![latest(S), landed_s(B256::repeat_byte(0x10))], "not the landed").await;
 
-    let (_, app, _dir) = state_sync_node(|s| vec![trust_root(S), landed_s(s)]).await;
+    let (_, app, _dir) = landed_node(|s| vec![landed_s(s)]).await;
     app.engine().state().chain.remove(&3);
     let reason = refused(&app).await;
     assert!(reason.contains("lacks block 3"), "{reason}");
     assert!(reason.contains("header manifest that starts at or below 0"), "{reason}");
-    let (_, app, _dir) = state_sync_node(|s| vec![trust_root(S), landed_s(s)]).await;
+    let (_, app, _dir) = landed_node(|s| vec![landed_s(s)]).await;
     app.engine().state().historical_state.clear();
     assert!(refused(&app).await.contains(&format!("lacks the state at its block {S}")));
 }
@@ -379,8 +336,9 @@ async fn publication_replaces_the_earlier_start() {
     let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
-    let trust = TrustRoot { height: 27, hash: B256::repeat_byte(0xab) };
-    Start::StateSync { genesis: doc.clone(), height: 10, trust }.publish(&store).unwrap();
+    let trust =
+        TrustRoot { height: 27, hash: B256::repeat_byte(0xab), app_hash: B256::repeat_byte(0xcd) };
+    Start::Landed { genesis: doc.clone(), trust }.publish(&store).unwrap();
     let published = store.start_dir();
     assert_eq!(
         std::fs::read_to_string(published.join(GENESIS_FILE)).unwrap(),
@@ -388,7 +346,10 @@ async fn publication_replaces_the_earlier_start() {
     );
     let root: serde_json::Value =
         serde_json::from_slice(&std::fs::read(published.join(TRUST_ROOT_FILE)).unwrap()).unwrap();
-    assert_eq!(root, serde_json::json!({"trust_height": 27, "trust_hash": "AB".repeat(32)}));
+    let expected = serde_json::json!({
+        "trust_height": 27, "trust_hash": "AB".repeat(32), "app_hash": "CD".repeat(32),
+    });
+    assert_eq!(root, expected);
 
     Start::Genesis(doc.clone()).publish(&store).unwrap();
     let mut names: Vec<_> = std::fs::read_dir(&published)

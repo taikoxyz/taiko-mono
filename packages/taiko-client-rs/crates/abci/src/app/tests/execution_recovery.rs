@@ -182,12 +182,12 @@ async fn execution_recovery_stops_at_the_import_floor_and_requires_its_existing_
         if keep_floor {
             assert_eq!(result.unwrap().unwrap().last_block_height.value(), committed.last_height);
         } else {
-            assert!(result.is_err(), "sidecars never recreate an absent state-synced floor");
+            assert!(result.is_err(), "sidecars never recreate an absent execution floor");
         }
         assert!(
             !reopened.engine().calls().iter().any(|call| matches!(call,
             EngineCall::NewPayload(hash) if *hash == floor.hash_slow())),
-            "never replay the state-sync boundary"
+            "never replay the execution floor"
         );
         assert_eq!(reopened.state(), Some(&committed));
     }

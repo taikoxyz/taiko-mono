@@ -8,26 +8,26 @@ use std::time::Duration;
 use alloy_primitives::{Address, U256};
 use etna_core::staking::{key_to_seat_slot, snapshot_slots};
 use proptest::prelude::*;
-use tendermint::{abci::types::CommitInfo, block::BlockIdFlag, vote::Power};
+use tendermint::{abci::types::CommitInfo, block::BlockIdFlag};
 
 use super::{
     proposal::{
-        bft_time, commit, finalize, finalize_req, hand_envelope, hand_envelope_with_bitmap, judge,
-        mid_epoch, next_height, prepare, prepare_req, process, process_req, propose, step,
+        bft_time, commit, finalize, finalize_req, hand_envelope_with_bitmap, judge, mid_epoch,
+        next_height, prepare, prepare_req, process, process_req, propose, step,
     },
     recovery_init::document,
     *,
 };
 use crate::{
-    app::{LastCommitError, validate::Rejection},
+    app::validate::Rejection,
     engine::EngineError,
     envelope::EtnaEnvelope,
+    key::ConsensusKey,
     rules::{self, RuleViolation},
     test_utils::{
-        commit_info, committed_block, extended_commit_info, init_chain_request,
-        recovery_fallback_keys, recovery_fixture, test_key, test_options,
+        commit_info, committed_block, extended_commit_info, init_chain_request, recovery_fixture,
+        test_key, test_options,
     },
-    valstate::{ValEntry, comet_order},
 };
 
 /// A committed vote for the parent.
@@ -41,22 +41,14 @@ fn fixture() -> Fixture {
     Fixture::genesis(4)
 }
 
-/// The set that signs the parent of `app`'s next height, in CometBFT order.
-fn parent_signers(app: &App<MockL1, MockEngine>) -> Vec<ValEntry> {
-    app.state().expect("initialized").parent_signers.clone()
-}
-
-fn parent_members(app: &App<MockL1, MockEngine>) -> Vec<(crate::key::ConsensusKey, i64)> {
-    parent_signers(app).iter().map(|entry| (entry.key, entry.power)).collect()
-}
-
-fn members(set: &[ValEntry]) -> Vec<(crate::key::ConsensusKey, i64)> {
-    set.iter().map(|entry| (entry.key, entry.power)).collect()
+/// The set that signs the parent of `app`'s next height; the generation keys sign throughout.
+fn parent_signers(app: &App<MockL1, MockEngine>) -> Vec<(ConsensusKey, u64)> {
+    app.state().expect("initialized").next_validators.clone()
 }
 
 /// The address of the `i`-th parent signer.
 fn signer(app: &App<MockL1, MockEngine>, i: usize) -> Address {
-    parent_signers(app)[i].key.address()
+    parent_signers(app)[i].0.address()
 }
 
 /// Sets `address`'s key-to-seat word in the post-state of block `hash` of `app`'s EL.
@@ -284,13 +276,11 @@ async fn seat_at_or_above_n_max_sets_its_bit() {
     assert_eq!(built(&fx, &words(&[0, 0, 0, 0x7f01]), &[C, C, C, N]).await, 1 << 127);
 }
 
-/// A nonempty LastCommit on the first block contradicts the replica.
 #[tokio::test]
 async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     let fx = fixture();
-    let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
     let mut proposer = initialized(&fx, dirs[0].path()).await;
-    assert!(parent_signers(&proposer).is_empty());
     let env = propose(&mut proposer).await;
     assert_eq!(bitmap_of(&env), 0);
 
@@ -305,20 +295,10 @@ async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     for app in [&proposer, &validator, &cold] {
         assert!(storage_reads(app).is_empty(), "nobody is missing");
     }
-    let generation_set = comet_order(&fx.fallback_keys.validator_set()).unwrap();
-    assert_eq!(parent_members(&cold), members(&generation_set));
-
-    let mut other = initialized(&fx, dirs[3].path()).await;
-    let mut req = prepare_req(&other, next_height(&other), bft_time(&other));
-    req.local_last_commit = Some(extended_commit_info(&commit_info(&generation_set, &[C; 4])));
-    let err = other.handle(Request::PrepareProposal(req)).await.expect_err("a safety halt");
-    let expected = Rejection::LastCommit(LastCommitError::Length { expected: 0, got: 4 });
-    assert!(matches!(&err, AbciError::SafetyHalt(m) if *m == expected.to_string()), "{err:?}");
 }
 
 #[tokio::test]
 async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
-    use super::proposal::decide;
     let recovered = |dir: &std::path::Path| {
         let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
         let app = app_with(l1, engine, fx.params.clone(), dir, test_options());
@@ -329,7 +309,6 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     for dir in &dirs {
         let (fx, w, mut app) = recovered(dir.path());
         init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
-        assert!(parent_signers(&app).is_empty());
         let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
         inbox.recovery_generation = 1;
         fx.advance_l1(app.l1(), 111, &inbox);
@@ -343,9 +322,6 @@ async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", proposer.halt);
     assert!(req.proposed_last_commit.as_ref().unwrap().votes.is_empty());
     finalize(&mut cold, finalize_req(&req)).await.expect("the cold node finalizes the block");
-    decide(&mut proposer, &req).await;
-    let generation_set = comet_order(&recovery_fallback_keys().validator_set()).unwrap();
-    assert_eq!(parent_members(&proposer), members(&generation_set));
 }
 
 /// B's LastCommit lists the candidate that signed B − 1; B + 1's
@@ -358,29 +334,19 @@ async fn first_fallback_block_counts_its_candidate_signed_parent() {
     let mut app = signers::node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let bonds = [(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
     let seat_word = |seat: u64| U256::from((seat << 8) | 1);
-    let sorted = |mut set: Vec<(crate::key::ConsensusKey, i64)>| {
-        set.sort();
-        set
-    };
-    let fallback = sorted(fx.fallback_keys.keys().iter().map(|&key| (key, 1)).collect());
+    let fallback = fx.fallback_keys.validator_set();
     let h = next_height(&app);
     // The candidate signs h + 2 = B − 1; h + 1's low total hands B to the fallback keys.
     signers::step(&mut app, Some(snapshot(h, MIN_STAKE, &bonds))).await;
     signers::step(&mut app, Some(snapshot(h + 1, MIN_STAKE - 1, &bonds))).await;
     signers::step(&mut app, None).await;
     assert_eq!(next_height(&app), h + 3, "B");
-    let candidate = sorted(bonds.iter().map(|&(key, power)| (key, power as i64)).collect());
-    assert_eq!(sorted(parent_members(&app)), candidate, "the candidate signed B − 1");
-    let signing_b = members(&app.state().unwrap().val_state.current.entries);
-    assert_eq!(sorted(signing_b), fallback, "the fallback keys sign B");
 
     for (seat, (key, _)) in (0..).zip(&bonds) {
         set_seat_word(&app, key.address(), seat_word(seat));
     }
     set_seat_word(&app, test_key(9).address(), seat_word(5));
-    let flags: Vec<_> =
-        parent_signers(&app).iter().map(|e| if e.key == test_key(12) { A } else { C }).collect();
-    let lacking = last_commit(&app, &flags);
+    let lacking = commit_info(&bonds, &[C, A, C]);
     let env = propose_with(&mut app, &lacking).await;
     assert_eq!(bitmap_of(&env), 1 << 1, "the bond in seat 1 missed B − 1");
     let req = process_with(&app, &env, &lacking);
@@ -391,72 +357,11 @@ async fn first_fallback_block_counts_its_candidate_signed_parent() {
     for (seat, (key, _)) in (0..).zip(&bonds) {
         set_seat_word(&app, key.address(), seat_word(seat));
     }
-    assert_eq!(sorted(parent_members(&app)), fallback, "the fallback keys signed B");
-    let mut flags = vec![C; fallback.len()];
-    flags[fallback.len() - 1] = A;
-    let lacking = last_commit(&app, &flags);
+    let lacking = commit_info(&fallback, &[C, C, C, A]);
     let env = propose_with(&mut app, &lacking).await;
     assert_eq!(bitmap_of(&env), 0);
     let req = process_with(&app, &env, &lacking);
     assert_eq!(process(&mut app, req).await, response::ProcessProposal::Accept);
-}
-
-/// The halt comes before any entry is paired with a validator.
-#[tokio::test]
-async fn vote_info_that_disagrees_with_the_replica_halts() {
-    let fx = fixture();
-    let dir = tempfile::tempdir().unwrap();
-    let reference = node(&fx, dir.path(), &[]).await;
-    let full = last_commit(&reference, &[C, A, C, C]);
-    let edit = |f: fn(&mut CommitInfo)| {
-        let mut commit = full.clone();
-        f(&mut commit);
-        commit
-    };
-    let cases = [
-        (
-            edit(|c| c.votes[1].validator.address = test_key(9).address().into_array()),
-            LastCommitError::Validator { index: 1 },
-        ),
-        (
-            edit(|c| c.votes[1].validator.power = Power::from(2u32)),
-            LastCommitError::Power { index: 1 },
-        ),
-        (edit(|c| c.votes.swap(0, 1)), LastCommitError::Validator { index: 0 }),
-        (edit(|c| c.votes.truncate(3)), LastCommitError::Length { expected: 4, got: 3 }),
-        (
-            edit(|c| {
-                let extra = c.votes[0].clone();
-                c.votes.push(extra);
-            }),
-            LastCommitError::Length { expected: 4, got: 5 },
-        ),
-    ];
-    let env = hand_envelope(&reference, None);
-    for (commit, error) in cases {
-        let halt = Rejection::LastCommit(error).to_string();
-        let is_halt =
-            |err: &AbciError| matches!(err, AbciError::SafetyHalt(m) if m.contains(&halt));
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = node(&fx, dir.path(), &[]).await;
-        let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
-        req.local_last_commit = Some(extended_commit_info(&commit));
-        let err = app.handle(Request::PrepareProposal(req)).await.expect_err("halts");
-        assert!(is_halt(&err), "{error:?}: {err:?}");
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = node(&fx, dir.path(), &[]).await;
-        let req = process_with(&app, &env, &commit);
-        let err = app.handle(Request::ProcessProposal(req.clone())).await.expect_err("halts");
-        assert!(is_halt(&err), "{error:?}: {err:?}");
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = node(&fx, dir.path(), &[]).await;
-        let err = finalize(&mut app, finalize_req(&req)).await.expect_err("halts");
-        assert!(is_halt(&err), "{error:?}: {err:?}");
-        assert!(storage_reads(&app).is_empty(), "{error:?}: nothing is paired or read");
-    }
 }
 
 /// A word read once at the parent's hash is reused across LastCommits.

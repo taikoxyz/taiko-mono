@@ -437,7 +437,7 @@ every request at H the signer asks `observe`, which consumes every record alread
 `Catchup by replaying consensus messages` with its height opens an attempt (only the first in a
 process); `Replay: Done` ends it; the WAL corruption and repair records, `error on catchup replay;
 proceeding to start state anyway` and `CONSENSUS FAILURE!!!` cancel it and taint the process. The
-records exist only when stock replays its WAL, which it skips after block or state sync, so an
+records exist only when stock replays its WAL, which it skips after block sync, so an
 open attempt also shows that this start synced nothing. The supervisor checks these settings again
 before every Comet start; any other configuration is reported at that start
 (`etna_supervisor_log_observer_disabled: ...`, naming the failed setting) and keeps the observer

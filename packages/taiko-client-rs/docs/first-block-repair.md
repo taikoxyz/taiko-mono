@@ -116,7 +116,7 @@ A single affected node may instead move its stores aside and catch up with signi
 while the other validators keep committing: start the app on a fresh app directory and Comet on
 an empty data directory, as for a new full node. With its EL at the generation's start it
 block-syncs from that genesis through the first block and beyond; with its EL at a landed
-checkpoint on the decided chain it state-syncs
+checkpoint on the decided chain it block-syncs from there
 ([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). Either is a rebuilt store: the signer
 stays fenced through the last height its key signed until the node has committed it
 (RECOV-8.2-2).

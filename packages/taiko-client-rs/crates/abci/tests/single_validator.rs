@@ -70,8 +70,6 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     assert_eq!(genesis.header.block_access_list_hash, None);
     let mut prev_timestamp = genesis.header.timestamp;
     let mut prev_anchor = devnet.genesis().l1_0;
-    // No FinalizeBlock returns an update, so the state after h is the genesis one advanced h times.
-    let mut val_state = abci::valstate::ValState::genesis(0, &[(key, 1)])?;
     for h in 1..=head {
         let block =
             l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("missing block")?;
@@ -109,14 +107,8 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
         assert_eq!(header.difficulty, U256::ZERO, "block {h}: difficulty");
         assert_eq!(header.slot_number, Some(h), "block {h}: slotNumber");
         assert!(header.block_access_list_hash.is_some(), "block {h}: missing BAL hash");
-        val_state = val_state.advance(&[])?;
         let app_hash = devnet.cmt(0).header_app_hash(h + 1).await?;
-        assert_eq!(
-            app_hash,
-            abci::valstate::app_hash(header.hash, val_state.hash()),
-            "CometBFT header {} app_hash",
-            h + 1
-        );
+        assert_eq!(app_hash, header.hash, "CometBFT header {} app_hash", h + 1);
         prev_timestamp = header.timestamp;
         prev_anchor = anchor;
     }

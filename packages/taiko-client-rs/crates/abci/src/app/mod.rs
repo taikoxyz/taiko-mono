@@ -14,7 +14,7 @@ use std::{
 use alloy_primitives::B256;
 use rpc::client::http_timeout_for;
 use serde::{Deserialize, Serialize};
-use tendermint::{AppHash, Hash, Time, block::Height};
+use tendermint::{AppHash, Hash, Time, abci::response::ApplySnapshotChunkResult, block::Height};
 
 use crate::{
     config::{ChainParams, ConfigError},
@@ -38,7 +38,9 @@ mod finalize;
 mod info;
 /// The `InitChain` handler.
 mod init;
-/// A block's LastCommit against the validator-state replica, and the `missBitmap` it gives.
+/// The start of an empty store at a landed checkpoint.
+mod landed;
+/// The `missBitmap` a block's LastCommit gives.
 mod last_commit;
 /// The own L1 source, noting when its finalized head first showed each number.
 mod own_l1;
@@ -48,8 +50,6 @@ mod preparation_cache;
 mod prepare;
 /// The `ProcessProposal` handler.
 mod process;
-/// State sync: the four snapshot methods.
-mod snapshot;
 /// The start decision before the ABCI socket opens, and its publication for the Comet launcher.
 pub mod start;
 /// Switching-network genesis authentication before first-landing trust.
@@ -66,9 +66,7 @@ mod tests;
 pub(crate) use switch::etnaForkTimeCall;
 
 pub use info::{CHECK_TX_LOG, CODE_REJECTED};
-pub use last_commit::LastCommitError;
 pub use own_l1::OwnL1;
-pub use snapshot::{MAX_CHUNK_BYTES, SNAPSHOT_FORMAT};
 pub use validate::{
     ChainContext, Rejection, Validated, check_execution_size, select_block_rules, validate_block,
     validate_selected_block,
@@ -152,8 +150,8 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The height s that state sync installed the store at ([`AppState::execution_floor`]);
-    /// absent after `InitChain`.
+    /// The landed checkpoint the store started at ([`AppState::execution_floor`]); absent after
+    /// `InitChain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
@@ -162,9 +160,6 @@ pub struct Status {
     pub generation: u64,
     /// `lastCheckpoint.height` proven by the head's anchor.
     pub last_checkpoint_height: u64,
-    /// The heights `ListSnapshots` lists, newest first: served checkpoints whose chunk this node
-    /// can rebuild now; a published EL snapshot is taken at one of them.
-    pub served_snapshots: Vec<u64>,
     /// L1 block number of the head's anchor.
     pub anchor: u64,
     /// Where the sets that sign `head + 1` and `head + 2` come from ([`AppState::signers`]).
@@ -245,9 +240,9 @@ pub enum AbciError {
     /// The EL has no canonical block at a height it must serve.
     #[error("execution engine has no canonical block at height {0}")]
     ElBlockMissing(u64),
-    /// A state-sync input is not yet final in the own L1 view.
-    #[error("state sync waits: {0}")]
-    StateSyncPending(String),
+    /// An own-L1 block the start needs is not final yet.
+    #[error("waiting for own L1 finality: {0}")]
+    L1Pending(String),
     /// The EL lacks the committed head and the input to re-execute `missing` is unavailable.
     #[error(
         "execution engine lacks committed block {head}; the input to re-execute height {missing} \
@@ -319,8 +314,6 @@ pub struct App<L: L1Source, E: Engine> {
     state: Option<AppState>,
     /// The state `FinalizeBlock` derived for the decided block; `Commit` persists it.
     pending: Option<AppState>,
-    /// The validator updates for [`App::pending`]; `Commit` records them before the state.
-    pending_val_updates: Vec<(crate::key::ConsensusKey, u64)>,
     /// The latest `ProcessProposal` ACCEPT verdicts by block hash; cleared at `Commit`.
     verdicts: Verdicts,
     /// Proposer-independent proposal reads kept across timed-out rounds, keyed by root/hash so
@@ -331,8 +324,6 @@ pub struct App<L: L1Source, E: Engine> {
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
     /// and by `Commit`.
     halt: Option<String>,
-    /// The state-sync snapshot `OfferSnapshot` accepted, until its chunk is applied.
-    snapshot_offer: Option<snapshot::Offer>,
     /// Whether L1 records a larger recovery generation than the running chain's.
     superseded: bool,
     /// The [`App::connections`] count read when the last successful EL reconcile started
@@ -397,7 +388,7 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
         AbciError::Recovery(RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. }) |
         AbciError::Timeout { .. } |
         AbciError::ElBlockMissing(_) |
-        AbciError::StateSyncPending(_) |
+        AbciError::L1Pending(_) |
         AbciError::ExecutionInputMissing { .. } |
         AbciError::GenesisNotFinal { .. } |
         AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
@@ -412,8 +403,6 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
             StoreError::CometCorrupt { .. } |
             StoreError::SegmentDamaged { .. } |
             StoreError::ExecutionConflict(_) |
-            StoreError::ValStateConflict(_) |
-            StoreError::ValUpdatesConflict(_) |
             StoreError::BootstrapConflict,
         ) => ErrorClass::Contradiction,
         AbciError::L1(error) if error.is_integrity_failure() => ErrorClass::Contradiction,
@@ -450,7 +439,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Creates the app, validating `params` and loading any persisted state from `store`.
     ///
     /// The loaded state's consistency checks do not authenticate a coherently rewritten state
-    /// file. Repair is a fresh state sync or clearing all three stores.
+    /// file. Repair is clearing all three stores.
     pub fn new(
         l1: L,
         engine: E,
@@ -499,12 +488,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             opts,
             state,
             pending: None,
-            pending_val_updates: Vec::new(),
             verdicts: Verdicts::default(),
             preparation_cache: Mutex::default(),
             execution_repair: Mutex::default(),
             halt: None,
-            snapshot_offer: None,
             superseded: false,
             el_reconciled_epoch: None,
             connections: ConnectionEpoch::default(),
@@ -556,12 +543,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
-            served_snapshots: self
-                .list_snapshots()
-                .snapshots
-                .iter()
-                .map(|snapshot| snapshot.height.value())
-                .collect(),
             anchor: state.anchor.number,
             signers: state.signers,
             halt_reason: self.halt.clone(),
@@ -615,16 +596,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Request::CheckTx(r) => Response::CheckTx(self.check_tx(r)),
             Request::InitChain(r) => Response::InitChain(self.init_chain(r).await?),
             Request::Commit => Response::Commit(self.commit()?),
-            Request::ListSnapshots => Response::ListSnapshots(self.list_snapshots()),
-            Request::OfferSnapshot(r) => {
-                Response::OfferSnapshot(self.offer_snapshot(r).await.map_err(snapshot::halt)?)
+            // The app neither serves nor takes state-sync snapshots.
+            Request::ListSnapshots => Response::ListSnapshots(Default::default()),
+            Request::OfferSnapshot(_) => Response::OfferSnapshot(response::OfferSnapshot::Abort),
+            Request::LoadSnapshotChunk(_) => Response::LoadSnapshotChunk(Default::default()),
+            Request::ApplySnapshotChunk(_) => {
+                Response::ApplySnapshotChunk(response::ApplySnapshotChunk {
+                    result: ApplySnapshotChunkResult::Abort,
+                    ..Default::default()
+                })
             }
-            Request::LoadSnapshotChunk(r) => {
-                Response::LoadSnapshotChunk(self.load_snapshot_chunk(r))
-            }
-            Request::ApplySnapshotChunk(r) => Response::ApplySnapshotChunk(
-                self.apply_snapshot_chunk(r).await.map_err(snapshot::halt)?,
-            ),
             Request::ExtendVote(_) => {
                 Response::ExtendVote(response::ExtendVote { vote_extension: Default::default() })
             }
@@ -830,12 +811,6 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
             state.last_height, state.parent.number
         )));
     }
-    if state.val_state.height != state.last_height {
-        return Err(AbciError::StoredState(format!(
-            "last height {} differs from the validator state's height {}",
-            state.last_height, state.val_state.height
-        )));
-    }
     if Height::try_from(state.last_height).is_err() {
         return Err(AbciError::StoredState(format!(
             "last height {} exceeds the CometBFT height range",
@@ -895,49 +870,9 @@ fn cometbft_height(h: u64) -> Height {
     Height::try_from(h).expect("stored heights fit a CometBFT height (checked at InitChain/load)")
 }
 
-/// The `app_hash` of `state`.
+/// The `app_hash` of `state`: the EL block hash of its last height.
 fn app_hash(state: &AppState) -> AppHash {
-    let report = AppHashReport::of(state);
-    AppHash::try_from(report.app_hash.to_vec()).expect("any byte string is a valid AppHash")
-}
-
-/// The app hash and its preimages, logged for an operator to diagnose an AppHash mismatch.
-///
-/// The header's AppHash is not here: no ABCI 2.0 request carries it; CometBFT compares it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct AppHashReport {
-    /// The committed height whose state the app hash commits.
-    pub height: u64,
-    /// The app's own app hash for `height`.
-    pub app_hash: B256,
-    /// The local EL block hash at `height`.
-    pub el_hash: B256,
-    /// The hash of the validator state after `height`.
-    pub val_state_hash: B256,
-}
-
-impl AppHashReport {
-    /// The report of `state`'s head.
-    pub fn of(state: &AppState) -> Self {
-        let val_state_hash = state.val_state.hash();
-        Self {
-            height: state.last_height,
-            app_hash: crate::valstate::app_hash(state.parent.hash, val_state_hash),
-            el_hash: state.parent.hash,
-            val_state_hash,
-        }
-    }
-}
-
-impl std::fmt::Display for AppHashReport {
-    /// One line naming every value.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "height {}: app hash {}, local EL hash {}, validator-state hash {}",
-            self.height, self.app_hash, self.el_hash, self.val_state_hash
-        )
-    }
+    AppHash::try_from(state.parent.hash.to_vec()).expect("any byte string is a valid AppHash")
 }
 
 #[cfg(test)]
@@ -1008,7 +943,7 @@ mod classify_tests {
             (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
             (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
-            (AbciError::StateSyncPending("anchor".into()), MissingData),
+            (AbciError::L1Pending("anchor".into()), MissingData),
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
@@ -1037,8 +972,6 @@ mod classify_tests {
                 StoreError::SegmentDamaged { path: PathBuf::from("s"), offset: 0 }.into(),
                 Contradiction,
             ),
-            (StoreError::ValStateConflict(1).into(), Contradiction),
-            (StoreError::ValUpdatesConflict(1).into(), Contradiction),
             (StoreError::BootstrapConflict.into(), Contradiction),
             (AbciError::Recovery(RecoveryError::Invalid("forged".into())), Contradiction),
             (GenesisError::Recovery(RecoveryError::Invalid("forged".into())).into(), Contradiction),
@@ -1085,7 +1018,6 @@ mod classify_tests {
             (AbciError::GenesisValidatorsMismatch("x".into()), Other),
             (ConfigError::NotConfigured { chain_id: 1 }.into(), Other),
             (AbciError::StoredState("x".into()), Other),
-            (StoreError::Snapshot("x").into(), Other),
             (
                 StoreError::Io {
                     op: "read",

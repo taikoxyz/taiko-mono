@@ -26,7 +26,7 @@ struct ExecutionRepairKey {
     parent: ParentInfo,
     /// First height whose predecessor's state is external to this generation.
     start_height: u64,
-    /// The state-synced floor, whose state older sidecars can never rebuild.
+    /// The execution floor, whose state older sidecars can never rebuild.
     execution_floor: Option<ExecutionFloor>,
 }
 
@@ -50,7 +50,7 @@ pub(super) enum SuffixRestore {
     /// The EL serves the committed head again, or already did.
     Restored,
     /// Re-executing needs material at this height that is unavailable (a retained body, or the
-    /// EL's own block and state at the start or state-sync floor).
+    /// EL's own block and state at the start or execution floor).
     Missing(u64),
     /// The EL answered `SYNCING` to the committed payload at this height.
     Syncing(u64),

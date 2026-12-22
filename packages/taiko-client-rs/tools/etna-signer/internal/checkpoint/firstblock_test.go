@@ -255,7 +255,7 @@ func (f *firstBlockFixture) home(t *testing.T, withBlock bool) string {
 	if err := os.WriteFile(filepath.Join(home, "data/cs.wal/wal"), []byte("#ENDHEIGHT 71 and the votes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
 		if err := states.Save(f.state); err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +267,7 @@ func (f *firstBlockFixture) home(t *testing.T, withBlock bool) string {
 }
 
 // withStores opens home's stock state and block stores read-write for visit.
-func (f *firstBlockFixture) withStores(t *testing.T, home string, visit func(sm.Store, *bs.BlockStore)) {
+func withStores(t *testing.T, home string, visit func(sm.Store, *bs.BlockStore)) {
 	t.Helper()
 	data := filepath.Join(home, "data")
 	stateDB, err := dbm.NewGoLevelDB("state", data)
@@ -286,7 +286,7 @@ func (f *firstBlockFixture) withStores(t *testing.T, home string, visit func(sm.
 // stockHandshake runs the pinned stock Handshaker and returns its error or panic.
 func (f *firstBlockFixture) stockHandshake(t *testing.T, home string, app abci.Application) (err error) {
 	t.Helper()
-	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
 		state, e := states.LoadFromDBOrGenesisDoc(f.genesis)
 		if e != nil {
 			t.Fatal(e)
@@ -311,7 +311,7 @@ func (f *firstBlockFixture) stockHandshake(t *testing.T, home string, app abci.A
 
 func (f *firstBlockFixture) stored(t *testing.T, home string) (stateHeight int64, appHash []byte, storeHeight int64) {
 	t.Helper()
-	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
 		state, err := states.Load()
 		if err != nil {
 			t.Fatal(err)
@@ -431,7 +431,7 @@ func TestRepairWritesTheStoreInstanceOnlyWhenItChangesTheStores(t *testing.T) {
 		}, want: "first-block contradiction"},
 		{name: "another certified block", signers: 3, peer: func(t *testing.T) string { return writeExport(t, contradicting) }, want: "first-block contradiction"},
 		{name: "not the first-block failure", signers: 3, setup: func(f *firstBlockFixture, home string) {
-			f.withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
+			withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
 				next := &types.Block{Header: f.block.Header}
 				next.Height, next.LastCommit = firstHeight+1, f.commit
 				parts, err := next.MakePartSet(types.BlockPartSizeBytes)
@@ -489,7 +489,7 @@ func TestRepairReplaysTheKeptResponseOfAnAppThatCommitted(t *testing.T) {
 				if tc.kept == "other" {
 					hash = bytes.Repeat([]byte{0x22}, 32)
 				}
-				f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+				withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 					if err := states.SaveFinalizeBlockResponse(firstHeight, finalizeResponse(1, hash)); err != nil {
 						t.Fatal(err)
 					}
@@ -567,7 +567,7 @@ func TestFirstBlockKeepsUpdates(t *testing.T) {
 					kept.ValidatorUpdates = append([]abci.ValidatorUpdate(nil), updates...)
 					kept.ValidatorUpdates[1].Power++
 				}
-				f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+				withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 					if err := states.SaveFinalizeBlockResponse(firstHeight, kept); err != nil {
 						t.Fatal(err)
 					}
@@ -603,7 +603,7 @@ func TestFirstBlockKeepsUpdates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+			withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 				state, err := states.Load()
 				if err != nil {
 					t.Fatal(err)
@@ -640,7 +640,7 @@ func TestRepairRefusesAKeptResponseItCannotLoad(t *testing.T) {
 			if committed {
 				f.app.committed, f.app.committedHash = firstHeight, after
 			}
-			f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+			withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 				if err := states.SaveFinalizeBlockResponse(firstHeight-1, finalizeResponse(1, after)); err != nil {
 					t.Fatal(err)
 				}
@@ -719,7 +719,7 @@ func TestRepairInstallsTheCertifiedBlockFromAPeerExport(t *testing.T) {
 	if err != nil || report.Source != "peer" || report.Applied != "executed" || report.BlockID.Hash != hexBytes(f.id.Hash) {
 		t.Fatalf("got %+v, %v", report, err)
 	}
-	f.withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
 		if meta := blocks.LoadBlockMeta(firstHeight); meta == nil || !meta.BlockID.Equals(f.id) || !sameCommit(blocks.LoadSeenCommit(firstHeight), f.commit) {
 			t.Fatal("the certified block and its commit are not in the block store")
 		}
@@ -740,7 +740,7 @@ func damaged(commit *types.Commit) *types.Commit {
 // stockLastCommit checks the seen commit as stock votesFromSeenCommit would.
 func (f *firstBlockFixture) stockLastCommit(t *testing.T, home string) (err error) {
 	t.Helper()
-	f.withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(states sm.Store, blocks *bs.BlockStore) {
 		state, e := states.Load()
 		if e != nil {
 			t.Fatal(e)
@@ -780,7 +780,7 @@ func TestRepairInstallsAVerifiedPeerCommitOverADamagedSeenCommit(t *testing.T) {
 	}
 	export := writeExport(t, item)
 	home := f.home(t, false)
-	f.withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
 		blocks.SaveBlock(f.block, f.parts, damaged(f.commit))
 	})
 	if _, _, err = f.repair(t, home, serve(t, f.app), ""); err == nil || !strings.Contains(err.Error(), "does not certify") {
@@ -798,7 +798,7 @@ func TestRepairInstallsAVerifiedPeerCommitOverADamagedSeenCommit(t *testing.T) {
 	if got := tree(t, backup); fmt.Sprint(got) != fmt.Sprint(original) {
 		t.Fatal("the backup is not the original data directory with its damaged seen commit")
 	}
-	f.withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
 		if !sameCommit(blocks.LoadSeenCommit(firstHeight), f.commit) {
 			t.Fatal("the seen commit is not the peer's verified commit")
 		}
@@ -824,7 +824,7 @@ func TestRepairRerunConvergesOnAnAppliedBlockWithADamagedSeenCommit(t *testing.T
 	if _, _, err = f.repair(t, home, serve(t, f.app), ""); err != nil {
 		t.Fatal(err)
 	}
-	f.withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
+	withStores(t, home, func(_ sm.Store, blocks *bs.BlockStore) {
 		if err := blocks.SaveSeenCommit(firstHeight, damaged(f.commit)); err != nil {
 			t.Fatal(err)
 		}
@@ -897,7 +897,7 @@ func TestRepairRefusesBeforeItWritesAndConvergesAfterALaterFailure(t *testing.T)
 	})
 	t.Run("state at the first height over an empty block store", func(t *testing.T) {
 		home := f.home(t, false)
-		f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+		withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 			state := f.state.Copy()
 			state.LastBlockHeight, state.LastBlockID, state.LastValidators = firstHeight, f.id, state.Validators.Copy()
 			if err := states.Save(state); err != nil {
@@ -969,7 +969,7 @@ func TestRepairRefusesUncertifiedAndContradictingFirstBlocks(t *testing.T) {
 	t.Run("a FinalizeBlock result unlike the kept one", func(t *testing.T) {
 		f := newFirstBlockFixture(t, 1, 1, "certified-envelope")
 		home := f.home(t, true)
-		f.withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
+		withStores(t, home, func(states sm.Store, _ *bs.BlockStore) {
 			if err := states.SaveFinalizeBlockResponse(firstHeight, finalizeResponse(1, f.app.resultHash(f.id.Hash))); err != nil {
 				t.Fatal(err)
 			}

@@ -1,5 +1,5 @@
-// Package checkpoint repairs offline stock CometBFT stores: a generation's first block, and the
-// offline state-sync height of stores that state sync left without the block above it.
+// Package checkpoint writes offline stock CometBFT stores: a generation's first block, and the
+// state a node that joins at a landed checkpoint starts from.
 package checkpoint
 
 import (

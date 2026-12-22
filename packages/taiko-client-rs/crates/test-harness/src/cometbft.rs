@@ -2,7 +2,7 @@
 
 use std::{fs, os::unix::fs::DirBuilderExt, path::Path, time::Duration};
 
-use abci::{EtnaEnvelope, Signers, Status, key::ConsensusKey, single_envelope, valstate::ValEntry};
+use abci::{EtnaEnvelope, Signers, Status, key::ConsensusKey, single_envelope};
 use alloy_primitives::{B256, Bytes};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -172,15 +172,6 @@ impl CmtClient {
         str_u64(&status["sync_info"]["latest_block_height"])
     }
 
-    /// The validator set at `height` (the latest when `None`).
-    pub async fn validators(&self, height: Option<u64>) -> Result<Vec<CmtValidator>> {
-        self.validator_entries(height)
-            .await?
-            .into_iter()
-            .map(|e| Ok(CmtValidator { pubkey: e.key, power: u64::try_from(e.power)? }))
-            .collect()
-    }
-
     /// The set that signs `height`, each key with its power, sorted by key.
     pub async fn signing_set(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
         let mut set: Vec<_> =
@@ -189,9 +180,8 @@ impl CmtClient {
         Ok(set)
     }
 
-    /// Every validator `/validators` reports at `height` (the latest when `None`), in CometBFT
-    /// order. Priorities at heights CometBFT did not store in full can differ from live state.
-    pub async fn validator_entries(&self, mut height: Option<u64>) -> Result<Vec<ValEntry>> {
+    /// The validator set at `height` (the latest when `None`), in CometBFT order.
+    pub async fn validators(&self, mut height: Option<u64>) -> Result<Vec<CmtValidator>> {
         /// CometBFT's largest `per_page`.
         const PER_PAGE: u64 = 100;
         let mut entries = Vec::new();
@@ -212,10 +202,9 @@ impl CmtClient {
                     "native validator key type required"
                 );
                 let key = STANDARD.decode(v["pub_key"]["value"].as_str().context("pub_key")?)?;
-                entries.push(ValEntry {
-                    key: ConsensusKey::from_slice(&key)?,
-                    power: str_i64(&v["voting_power"])?,
-                    priority: str_i64(&v["proposer_priority"])?,
+                entries.push(CmtValidator {
+                    pubkey: ConsensusKey::from_slice(&key)?,
+                    power: str_u64(&v["voting_power"])?,
                 });
             }
             ensure!(entries.len() <= total, "validators: more than the total {total}");
@@ -246,12 +235,6 @@ impl CmtClient {
                 Ok((ConsensusKey::from_slice(&STANDARD.decode(key)?)?, power))
             })
             .collect()
-    }
-
-    /// The round of the commit that decided `height`.
-    pub async fn commit_round(&self, height: u64) -> Result<u64> {
-        let result = self.call("commit", &[("height", height.to_string())]).await?;
-        str_u64(&result["signed_header"]["commit"]["round"])
     }
 
     /// The latest height and the validator set there.
@@ -345,15 +328,6 @@ fn str_u64(v: &Value) -> Result<u64> {
     match v {
         Value::String(s) => Ok(s.parse()?),
         Value::Number(n) => n.as_u64().context("u64"),
-        other => bail!("expected a decimal string, got {other}"),
-    }
-}
-
-/// A signed decimal-string (or number) JSON value as `i64`.
-fn str_i64(v: &Value) -> Result<i64> {
-    match v {
-        Value::String(s) => Ok(s.parse()?),
-        Value::Number(n) => n.as_i64().context("i64"),
         other => bail!("expected a decimal string, got {other}"),
     }
 }

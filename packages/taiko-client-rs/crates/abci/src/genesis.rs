@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     l1::{L1Error, WitnessError, header::RawL1Header},
     types::AccountWitness,
-    valstate::ValStateError,
 };
 
 /// The `abci-genesis` builder: L1 reads and self-checks.
@@ -141,9 +140,6 @@ pub enum GenesisError {
     /// The `L1_0` timestamp (Unix seconds) is not a valid CometBFT genesis time.
     #[error("L1_0 timestamp {0} is not a valid genesis time")]
     GenesisTime(u64),
-    /// The initial set is not a validator set CometBFT accepts.
-    #[error("the genesis validators are not a CometBFT validator set: {0}")]
-    ValidatorSet(#[from] ValStateError),
     /// A fallback key list does not hash to its generation record's `fallbackKeysHash`.
     #[error("fallback key list hashes to {got}, the generation record holds {expected}")]
     FallbackKeysMismatch {
@@ -325,7 +321,7 @@ mod tests {
     }
 }
 
-/// Pure bootstrap verification shared by `InitChain` and state sync.
+/// Pure bootstrap verification shared by `InitChain` and a start at a landed checkpoint.
 mod import;
 pub use import::{GenesisExpectation, VerifiedGenesis, verify_bootstrap, verify_original_genesis};
 pub(crate) use import::{named_fallback_keys, original_genesis_doc};

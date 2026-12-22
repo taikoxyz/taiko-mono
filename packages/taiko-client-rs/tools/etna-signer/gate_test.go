@@ -387,42 +387,6 @@ func TestGateChecksOnlySessionChainAndPhase(t *testing.T) {
 	}
 }
 
-func TestControlSchema1IsRefused(t *testing.T) {
-	if controlSchema != 2 {
-		t.Fatalf("control schema %d", controlSchema)
-	}
-	var mu sync.Mutex
-	var asked []any
-	path := control(t, func(req map[string]any) any {
-		mu.Lock()
-		asked = append(asked, req["schema_version"])
-		mu.Unlock()
-		r := snapshot(true)
-		r["schema_version"] = 1
-		return r
-	})
-	g := armed(path)
-	backend, _, state := filePV(t)
-	signer := &recordingPV{guardedPV: backend}
-	before, _ := os.ReadFile(state)
-	if res, err := g.handle(signer, voteRequest(tm.PrevoteType, 0, false), chain); err == nil || res.GetSignedVoteResponse().Error == nil {
-		t.Fatal("signed on a version-1 reply")
-	}
-	if after, _ := os.ReadFile(state); signer.calls.Load() != 0 || !bytes.Equal(before, after) {
-		t.Fatal("denial reached FilePV")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(asked) == 0 {
-		t.Fatal("no trust query")
-	}
-	for _, version := range asked {
-		if version != float64(2) {
-			t.Fatalf("asked in version %v", version)
-		}
-	}
-}
-
 // Before InitChain chain_id is null: begin_session arms the session, signing on it denies.
 func TestBeginArmsSessionBeforeInitChain(t *testing.T) {
 	path := control(t, func(req map[string]any) any {

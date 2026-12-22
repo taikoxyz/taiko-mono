@@ -36,8 +36,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.reconcile_el_once("startup Info").await?;
         if handshake && let Some(state) = &self.state {
             // Logged for an operator diagnosing a CometBFT AppHash mismatch.
-            let report = super::AppHashReport::of(state);
-            tracing::info!(%report, "handshake Info answers the committed app hash");
+            tracing::info!(
+                height = state.last_height,
+                app_hash = %state.parent.hash,
+                "handshake Info answers the committed app hash"
+            );
         }
         let (last_block_height, last_block_app_hash) = match &self.state {
             Some(state) if !at_generation_start(state) => {
@@ -150,8 +153,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// Makes sure the own EL serves a state-synced store's execution floor and still holds its
-    /// state. Another block there is a safety halt; a missing one is missing data.
+    /// Makes sure the own EL serves a store's execution floor and still holds its state. Another
+    /// block there is a safety halt; a missing one is missing data.
     pub(super) async fn check_execution_floor(
         &self,
         floor: ExecutionFloor,
@@ -164,8 +167,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             Some(header) if header.hash_slow() == hash => {}
             Some(header) => {
                 return Err(AbciError::SafetyHalt(format!(
-                    "execution engine serves {} at execution floor {number}, the state-synced store \
-                     has {hash}",
+                    "execution engine serves {} at execution floor {number}, the app store has \
+                     {hash}",
                     header.hash_slow()
                 )));
             }

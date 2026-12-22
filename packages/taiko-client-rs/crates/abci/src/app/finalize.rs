@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use super::{
     AbciError, App, FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, app_hash,
     deadline,
-    last_commit::last_commit_signers,
+    last_commit::missing_signers,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
 };
@@ -32,8 +32,9 @@ use crate::{
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{L1Source, OwnFinality, RawL1Header, ReadBounded, own_finality},
     metrics::AbciMetrics,
-    store::{AppState, SEGMENT_HEIGHTS, SignerStatus, Signers},
+    store::{AppState, SignerStatus, Signers},
     types::{AnchorState, ParentInfo},
+    wire::validators_hash,
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -43,7 +44,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Only after execution do its post-state and anchor decide the set signing `height + 2`.
     /// State stays pending until `Commit`. Invalid decisions halt; EL and L1 failures retry.
     ///
-    /// A state-synced store reconciles first, so no block executes over an unchecked floor.
+    /// A store with an execution floor reconciles first, so no block executes over an unchecked
+    /// one.
     pub(super) async fn finalize_block(
         &mut self,
         req: request::FinalizeBlock,
@@ -57,15 +59,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Err(AbciError::Uninitialized("FinalizeBlock"));
         };
         // At h the decided header commits the set signing h+1, before this response's
-        // updates take effect at h+2. Its hash checks keys/powers, not proposer priorities.
-        let next_validators_hash = state
-            .val_state
-            .next
-            .validators_hash()
+        // updates take effect at h+2.
+        let next_validators_hash = validators_hash(&state.next_validators)
             .map_err(|error| safety_halt(height, "next_validators_hash", error))?;
         if req.next_validators_hash.as_bytes() != next_validators_hash.as_slice() {
             return Err(AbciError::SafetyHalt(format!(
-                "height {height}: next_validators_hash contradicts the validator-state replica"
+                "height {height}: next_validators_hash contradicts the app's own next validators"
             )));
         }
         let (validated, cold) = match self.verdicts.remove(&req.hash) {
@@ -86,22 +85,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.settle(&validated.block, finalized, !cold).await?;
         self.store.save_execution_block(&validated.block)?;
 
-        // CometBFT applies these updates at height + 2, so they are the diff from the replica's
-        // next set. A change set CometBFT would refuse must halt the replica first.
+        // CometBFT applies these updates at height + 2, so they are the diff from the set signing
+        // height + 1.
         let (signers, decided, anchored) = self.decide_signers(&next, height).await?;
         next.fallback_keys = kept_fallback_keys(&next, anchored);
-        let updates =
-            committee::validator_updates(&state.val_state.next.members(), &signers.members);
-        next.parent_signers = state.val_state.current.entries.clone();
-        next.val_state = state
-            .val_state
-            .advance(&updates)
-            .map_err(|error| safety_halt(height, "validator_state", error))?;
-        next.signers = Signers { next: state.signers.after, after: decided };
-        let validator_updates = updates
-            .iter()
-            .map(|&update| validator_update(height, update))
-            .collect::<Result<Vec<_>, _>>()?;
+        let validator_updates =
+            committee::validator_updates(&state.next_validators, &signers.members)
+                .into_iter()
+                .map(|update| validator_update(height, update))
+                .collect::<Result<Vec<_>, _>>()?;
+        next.next_validators = signers.members;
+        next.signers = Signers { next: Some(state.signers.after), after: decided };
 
         tracing::debug!(
             height,
@@ -112,10 +106,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             validator_updates = validator_updates.len(),
             "block finalized"
         );
-        // The app hash covers the validator state with this response's updates.
         let app_hash = app_hash(&next);
         self.pending = Some(next);
-        self.pending_val_updates = updates;
         Ok(response::FinalizeBlock {
             events: vec![],
             tx_results: vec![ExecTxResult { code: Code::Ok, ..Default::default() }],
@@ -136,8 +128,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: &request::FinalizeBlock,
         height: u64,
     ) -> Result<Validated, AbciError> {
-        let (signers, committed) = last_commit_signers(state, &req.decided_last_commit.votes)
-            .map_err(|error| safety_halt(height, "last_commit", Rejection::LastCommit(error)))?;
+        let votes = req.decided_last_commit.votes.iter();
+        let missing = missing_signers(votes.map(|vote| (&vote.validator, vote.sig_info)));
         let bft_secs = unix_secs(req.time);
         let txs: Vec<Bytes> = req.txs.iter().cloned().map(Bytes::from).collect();
         let env = match single_envelope(&txs) {
@@ -172,7 +164,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(error) => return Err(invalid_block(height, &error)),
             }
         };
-        let miss_bitmap = self.decided_miss_bitmap(state, height, &signers, &committed).await?;
+        let miss_bitmap = self.decided_miss_bitmap(state, height, &missing).await?;
         validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)
             .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
@@ -188,12 +180,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &self,
         state: &AppState,
         height: u64,
-        signers: &[Address],
-        committed: &[bool],
+        missing: &[Address],
     ) -> Result<u128, AbciError> {
         let mut backoff = Backoff::new(DECIDED_BLOCK, height);
         loop {
-            match self.miss_bitmap(state, signers, committed).await {
+            match self.miss_bitmap(state, missing).await {
                 Ok(bitmap) => return Ok(bitmap),
                 Err(wait) if wait.retryable_dependency() && !wait.requires_dependency_repair() => {
                     backoff.wait(SEAT_WORD_READ, &wait.to_string()).await;
@@ -360,35 +351,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })?;
         let pending = self.pending.as_ref().ok_or(AbciError::NothingToCommit)?;
         self.store.save_comet_hash(pending.last_height, pending.last_comet_hash)?;
-        if pending.last_height % SEGMENT_HEIGHTS == 0 {
-            self.store.save_val_state(&pending.val_state)?;
-        }
-        self.store.save_val_updates(pending.last_height, &self.pending_val_updates)?;
         self.store.save(pending)?;
         let floor = pending.comet_history_floor();
         if self.state.as_ref().is_none_or(|state| state.comet_history_floor() < floor) {
             if let Err(error) = self.store.prune_comet_hashes(floor) {
                 tracing::warn!(%error, floor, "could not prune committed Comet history");
             }
-            // A served snapshot's validator state stays recomputable (DATA-5.4-8).
-            let served = pending.snapshot_checkpoints.first().map_or(floor, |c| c.height);
-            if let Err(error) = self.store.prune_val_records(floor.min(served)) {
-                tracing::warn!(%error, floor, "could not prune committed validator records");
-            }
             if let Err(error) = self.store.prune_execution_blocks(floor) {
                 tracing::warn!(%error, floor, "could not prune committed execution blocks");
             }
         }
-        let report = super::AppHashReport::of(pending);
-        tracing::info!(
-            height = report.height,
-            hash = %report.el_hash,
-            app_hash = %report.app_hash,
-            val_state_hash = %report.val_state_hash,
-            "block committed"
-        );
+        tracing::info!(height = pending.last_height, hash = %pending.parent.hash, "block committed");
         self.state = self.pending.take();
-        self.pending_val_updates.clear();
         self.verdicts.clear();
         self.prepare_next_height();
         self.clear_halt();
@@ -744,8 +718,7 @@ impl Backoff {
     }
 }
 
-/// The state after committing `v` at `height`, before the signer decision, with the checkpoint
-/// its anchor proves recorded for state sync.
+/// The state after committing `v` at `height`, before the signer decision.
 fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
     let header = &v.block.header;
     let mut next = state.clone();
@@ -763,7 +736,6 @@ fn next_state(state: &AppState, v: &Validated, height: u64) -> AppState {
         grandparent_timestamp: state.parent.timestamp,
     };
     next.anchor = v.anchor.clone();
-    next.record_snapshot_checkpoint();
     next
 }
 

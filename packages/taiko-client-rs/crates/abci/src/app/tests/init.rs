@@ -19,7 +19,6 @@ use crate::{
         EngineCall, GenesisSpec, L1Call, MockEngine, edit_l1_header, fallback_list, l1_header,
         test_key, validator_updates,
     },
-    valstate::{ValState, app_hash},
 };
 
 #[tokio::test]
@@ -46,20 +45,14 @@ async fn init_chain_persists_the_verified_genesis_state() {
     );
 }
 
-/// appHash(o) covers the genesis validator state, not the EL hash alone.
 #[tokio::test]
-async fn init_chain_returns_the_app_hash_of_the_start_and_its_genesis_validator_state() {
+async fn init_chain_returns_the_start_block_hash_as_app_hash() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
 
     let resp = init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
-
-    let start = fx.genesis.genesis_height;
-    let genesis = ValState::genesis(start, &fx.fallback_keys.validator_set()).unwrap();
-    let expected = app_hash(fx.genesis_hash(), genesis.hash());
-    assert_eq!(resp.app_hash.as_bytes(), expected.as_slice());
-    assert_ne!(resp.app_hash.as_bytes(), fx.genesis_hash().as_slice());
+    assert_eq!(resp.app_hash.as_bytes(), fx.genesis_hash().as_slice());
 }
 
 #[tokio::test(start_paused = true)]
@@ -97,25 +90,8 @@ async fn init_chain_validators_are_the_generation_keys_at_power_one() {
     init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
     let state = app.state().expect("initialized");
     assert_eq!(state, &fx.expected_state());
-    let mut signing: Vec<_> = state
-        .val_state
-        .current
-        .entries
-        .iter()
-        .map(|e| (e.key, u64::try_from(e.power).unwrap()))
-        .collect();
-    signing.sort();
-    assert_eq!(signing, fx.fallback_keys.validator_set());
+    assert_eq!(state.next_validators, fx.fallback_keys.validator_set());
     assert!(fx.fallback_keys.validator_set().iter().all(|(_, power)| *power == 1));
-    let mut next: Vec<_> = state
-        .val_state
-        .next
-        .entries
-        .iter()
-        .map(|e| (e.key, u64::try_from(e.power).unwrap()))
-        .collect();
-    next.sort();
-    assert_eq!(next, signing, "the generation keys sign the second block too");
     assert_eq!(state.fallback_keys.get(&fx.fallback_keys.hash()), Some(&fx.fallback_keys));
     assert!(
         !app.l1()
@@ -159,7 +135,6 @@ async fn init_chain_accepts_128_keys() {
     let dir = tempfile::tempdir().unwrap();
     let app = initialized(&fx, dir.path()).await;
     let state = app.state().expect("initialized");
-    assert_eq!(state.val_state.current.entries.len(), 128);
     assert_eq!(state, &fx.expected_state());
 }
 
@@ -256,49 +231,6 @@ async fn re_sent_init_chain_after_a_crash_in_block_one_returns_the_same_app_hash
     assert_eq!(replayed, decided);
 }
 
-/// The genesis validator state is the immutable base later states are recomputed from.
-#[tokio::test]
-async fn init_chain_records_the_genesis_validator_state() {
-    use crate::{
-        recovery::verify_recovery_witness, store::Record, test_utils::recovery_fixture,
-        valstate::ValState,
-    };
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    let start = fx.genesis.genesis_height;
-    let genesis =
-        Record::Valid(ValState::genesis(start, &fx.fallback_keys.validator_set()).unwrap());
-    assert_eq!(app.store.load_val_state(start).unwrap(), genesis);
-    let path = dir.path().join(format!("val-state-{start:020}.log"));
-    let recorded = std::fs::read(&path).unwrap();
-
-    init_chain(&mut app, fx.request.clone()).await.expect("re-sent InitChain");
-    let mut app = fx.app(dir.path());
-    init_chain(&mut app, fx.request.clone()).await.expect("re-sent after a restart");
-    assert_eq!(std::fs::read(&path).unwrap(), recorded);
-    std::fs::remove_file(&path).unwrap();
-    init_chain(&mut app, fx.request.clone()).await.expect("re-sent without the record");
-    assert_eq!(std::fs::read(&path).unwrap(), recorded);
-
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let req = super::recovery_init::request(&super::recovery_init::document(&fx, &w));
-    init_chain(&mut app, req.clone()).await.expect("recovery InitChain");
-    let recovery = verify_recovery_witness(&w, &fx.params).unwrap();
-    assert_eq!(app.state().unwrap().start_height(), recovery.height);
-    let genesis = ValState::genesis(
-        recovery.height,
-        &crate::test_utils::recovery_fallback_keys().validator_set(),
-    )
-    .unwrap();
-    assert_eq!(app.store.load_val_state(recovery.height).unwrap(), Record::Valid(genesis.clone()));
-    init_chain(&mut app, req).await.expect("re-sent at the recovery start");
-    assert_eq!(app.store.load_val_state(recovery.height).unwrap(), Record::Valid(genesis));
-}
-
 #[tokio::test]
 async fn init_chain_with_another_genesis_is_rejected() {
     let fx = Fixture::genesis(2);
@@ -330,7 +262,6 @@ async fn init_chain_after_the_first_block_is_rejected() {
     let mut state = fx.expected_state();
     state.last_height += 1;
     state.parent.number += 1;
-    state.val_state = state.val_state.advance(&[]).unwrap();
     Store::volatile(dir.path().to_path_buf()).save(&state).unwrap();
 
     let mut app = fx.app(dir.path());

@@ -54,10 +54,10 @@ mod proptests;
 pub use etna_core::params::{MIN_MAX_ANCHOR_AGE, UINT48_MAX};
 /// Signing domain, consensus keys, `missBitmap`, staking layout and validator state, from
 /// etna-core.
-pub use etna_core::{domain, key, miss, staking, valstate};
+pub use etna_core::{domain, key, miss, staking};
 
 pub use app::{
-    AbciError, App, AppHashReport, AppOptions, Status,
+    AbciError, App, AppOptions, Status,
     start::{Start, StartError, TrustRoot},
 };
 pub use config::{ChainParams, ChainParamsExt, ConfigError, ParamsError, SwitchConfig};

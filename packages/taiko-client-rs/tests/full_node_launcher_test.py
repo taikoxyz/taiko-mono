@@ -1,8 +1,7 @@
 """The full-node launcher's pre-start guards (script/start_etna_full_node.py and
 script/etna_comet_guard.py) with real child processes: the executable digest the deployment
-manifest pins, the pending-evidence store deleted before every start, stores that state sync left
-without the block above its height marked, and the start the app published (genesis document and
-trust root) handed to Comet."""
+manifest pins, the pending-evidence store deleted before every start, and the start the app
+published (genesis document and trust root) installed for Comet."""
 import fcntl
 import importlib.util
 import json
@@ -21,20 +20,17 @@ LAUNCHER = ROOT / "script/start_etna_full_node.py"
 
 
 GENESIS = b'{\n  "chain_id": "etna-test"\n}\n'
-TRUST_HASH = "8F" * 32
-# The [statesync] keys `cometbft init` writes, which a published trust root overrides.
-STATE_SYNC_KEYS = '[statesync]\nenable = false\ntrust_height = 0\ntrust_hash = ""\n'
 
 
 def publish_start(store, genesis=GENESIS, trust=None):
-    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, for a
-    state-sync join, state-sync.json, replaced as a whole."""
+    """Publish a start as `taiko-client abci` does: <store>/comet/ with genesis.json and, at a
+    landed checkpoint, bootstrap.json, replaced as a whole."""
     staged, published = store / "comet.new", store / "comet"
     shutil.rmtree(staged, ignore_errors=True)
     staged.mkdir(parents=True)
     (staged / "genesis.json").write_bytes(genesis)
     if trust is not None:
-        (staged / "state-sync.json").write_text(json.dumps(trust) if isinstance(trust, dict) else trust)
+        (staged / "bootstrap.json").write_text(trust)
     shutil.rmtree(published, ignore_errors=True)
     os.rename(staged, published)
 
@@ -58,23 +54,19 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.starts = self.base / "starts"
         self.stub = self.base / "bin/cometbft"
         self.stub.parent.mkdir()
-        # Each start records its argv and whether the evidence store existed when it began, and
-        # every CMT_* setting the trust root uses.
-        self.environments = self.base / "environments"
+        # Each start records its argv and whether the evidence store existed when it began.
         self.stub.write_text(f'#!/bin/sh\n[ -e "{self.home}/data/evidence.db" ] && e=present || e=absent\n'
-                             f'printf "%s %s\\n" "$e" "$*" >> "{self.starts}"\n'
-                             f'env | grep "^CMT_*STATESYNC" | sort | tr "\\n" " " >> "{self.environments}"\n'
-                             f'echo >> "{self.environments}"\n')
+                             f'printf "%s %s\\n" "$e" "$*" >> "{self.starts}"\n')
         self.stub.chmod(0o700)
         self.manifest = self.base / "comet-manifest.json"
         self.pin(self.stub)
-        # etna-comet-import beside ETNA_SIGNER_BIN records its argv after the number of Comet
-        # starts so far, and prints <base>/mark-report, or fails while <base>/mark-fail exists.
-        self.marks = self.base / "marks"
+        # etna-comet-import beside ETNA_SIGNER_BIN records the Comet starts so far, its argv and its
+        # stdin, and fails while <base>/bootstrap-fail exists.
+        self.bootstraps = self.base / "bootstraps"
         importer = self.stub.with_name("etna-comet-import")
-        importer.write_text(f'#!/bin/sh\nprintf "%s %s\\n" "$(cat "{self.starts}" 2>/dev/null | wc -l)" "$*" >> "{self.marks}"\n'
-                            f'[ -e "{self.base}/mark-fail" ] && {{ cat "{self.base}/mark-fail" >&2; exit 1; }}\n'
-                            f'cat "{self.base}/mark-report" 2>/dev/null || echo \'{{"state_height": 0, "marked": false}}\'\n')
+        importer.write_text(f'#!/bin/sh\nprintf "%s %s %s\\n" "$(cat "{self.starts}" 2>/dev/null | wc -l)" "$*" "$(cat)" >> "{self.bootstraps}"\n'
+                            f'[ -e "{self.base}/bootstrap-fail" ] && {{ cat "{self.base}/bootstrap-fail" >&2; exit 1; }}\n'
+                            f'echo "bootstrapped the CometBFT state"\n')
         importer.chmod(0o700)
         self.store = self.base / "app"
         publish_start(self.store)
@@ -103,10 +95,6 @@ class FullNodeLauncherTests(unittest.TestCase):
 
     def started(self):
         return self.starts.read_text().splitlines() if self.starts.exists() else []
-
-    def comet_environments(self):
-        """Each start's CMT_*STATESYNC* settings, sorted and space-separated."""
-        return [line.strip() for line in self.environments.read_text().splitlines()] if self.environments.exists() else []
 
     def populate_evidence(self, data, marker):
         (data / "evidence.db/sub").mkdir(parents=True, exist_ok=True)
@@ -255,48 +243,24 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.assertEqual((target / "keep").read_text(), "outside")
         self.assertEqual(len(self.started()), 2, "no refused start ran Comet")
 
-    def mark_calls(self):
-        return self.marks.read_text().splitlines() if self.marks.exists() else []
-
-    def test_stores_are_marked_before_every_start(self):
-        """With goleveldb stores in db_dir, every start runs `etna-comet-import
-        mark-state-sync-height` (beside ETNA_SIGNER_BIN) on them before Comet starts, and logs a
-        height it marked; a failure is logged and Comet starts as stock would. Without state.db,
-        or with pebbledb stores, it does not run. Stores reported without the commit of their
-        height are refused before Comet starts."""
+    def test_a_published_checkpoint_bootstraps_comet_before_every_start(self):
+        """While the app publishes a landed checkpoint, every start hands it to `etna-comet-import
+        bootstrap` (beside ETNA_SIGNER_BIN) before Comet starts, and a failure refuses the start;
+        without one it does not run."""
         proc = self.launch()
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(self.mark_calls(), [])
-        data = self.home / "elsewhere"
-        self.config('db_dir = "elsewhere"\n')
-        (data / "state.db").mkdir(parents=True)
-        (self.base / "mark-report").write_text('{"state_height": 917, "marked": true}\n')
+        self.assertFalse(self.bootstraps.exists())
+        publish_start(self.store, trust='{"trust_height":917}')
         proc = self.launch()
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("etna_full_node_state_sync_height_marked: 917", proc.stdout)
-        (self.base / "mark-report").write_text('{"state_height": 917, "marked": false}\n')
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertNotIn("state_sync_height", proc.stdout)
-        (self.base / "mark-fail").write_text("open the state store (is CometBFT stopped?): resource temporarily unavailable")
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("etna_full_node_state_sync_height_unchecked: open the state store (is CometBFT stopped?)", proc.stdout)
-        self.assertEqual(self.mark_calls(), [f"{starts} mark-state-sync-height --db-dir {data}" for starts in (1, 2, 3)])
-        self.config('db_dir = "elsewhere"\ndb_backend = "pebbledb"\n')
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(len(self.mark_calls()), 3)
-        self.assertEqual(len(self.started()), 5)
-        self.config('db_dir = "elsewhere"\n')
-        (self.base / "mark-fail").unlink()
-        (self.base / "mark-report").write_text('{"state_height": 917, "marked": false, "missing_commit": true}\n')
+        self.assertIn('etna_full_node_comet_bootstrapped: {"trust_height":917}', proc.stdout)
+        (self.base / "bootstrap-fail").write_text("no witnesses connected")
         proc = self.launch()
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertIn("saved its state at 917", proc.stderr)
-        self.assertIn("keep the signer state, move state.db and blockstore.db aside, and on a validator also "
-                      f"{self.home / 'data/etna-store-instance'}", proc.stderr)
-        self.assertEqual(len(self.started()), 5, "Comet does not start on stores without the commit")
+        self.assertIn("bootstrap CometBFT at the published checkpoint: no witnesses connected", proc.stderr)
+        self.assertEqual(self.bootstraps.read_text().splitlines(),
+                         [f'{starts} bootstrap --home {self.home} {{"trust_height":917}}' for starts in (1, 2)])
+        self.assertEqual(len(self.started()), 2, "no refused start ran Comet")
 
     def test_default_signer_path_is_where_just_signer_builds(self):
         """Without ETNA_SIGNER_BIN, the launcher runs target/etna-signer/etna-comet-import, which
@@ -306,13 +270,12 @@ class FullNodeLauncherTests(unittest.TestCase):
         built = package / "target/etna-signer/etna-comet-import"
         built.parent.mkdir(parents=True)
         self.stub.with_name("etna-comet-import").rename(built)
-        (self.home / "data/state.db").mkdir(parents=True)
-        (self.base / "mark-report").write_text('{"state_height": 917, "marked": true}\n')
+        publish_start(self.store, trust="{}")
         env = {name: value for name, value in self.env.items() if name != "ETNA_SIGNER_BIN"}
         proc = subprocess.run([sys.executable, str(package / "script" / LAUNCHER.name)], env=env, capture_output=True,
                               text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("etna_full_node_state_sync_height_marked: 917", proc.stdout)
+        self.assertTrue(self.bootstraps.exists())
 
     def test_a_running_comet_keeps_its_evidence_store(self):
         """The store is deleted only under the writer lease: while another launcher's Comet holds
@@ -365,68 +328,6 @@ class FullNodeLauncherTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual((self.home / "elsewhere/genesis.json").read_bytes(), b'{"chain_id": "etna-next"}\n')
         self.assertEqual(genesis.read_bytes(), GENESIS)
-
-    def test_only_the_published_trust_root_reaches_comet(self):
-        """A published trust root reaches Comet as CMT_STATESYNC_ENABLE, _TRUST_HEIGHT and
-        _TRUST_HASH in place of every operator spelling of them; with none published state sync is
-        off; a malformed trust root is refused before Comet starts."""
-        operator = dict(CMT_STATESYNC_TRUST_HEIGHT="5", CMTSTATESYNC_TRUST_HASH="00" * 32, CMT_STATESYNC_ENABLE="true",
-                        CMT_STATESYNC_RPC_SERVERS="a:1,b:2")
-        self.config(STATE_SYNC_KEYS)
-        proc = self.launch(**operator)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        publish_start(self.store, trust=dict(trust_height=917, trust_hash=TRUST_HASH))
-        proc = self.launch(**operator)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(self.comet_environments(), [
-            "CMT_STATESYNC_ENABLE=false CMT_STATESYNC_RPC_SERVERS=a:1,b:2",
-            f"CMT_STATESYNC_ENABLE=true CMT_STATESYNC_RPC_SERVERS=a:1,b:2 CMT_STATESYNC_TRUST_HASH={TRUST_HASH} "
-            "CMT_STATESYNC_TRUST_HEIGHT=917"])
-        for trust in (dict(trust_height=0, trust_hash=TRUST_HASH), dict(trust_height=917, trust_hash="8f" * 32),
-                      dict(trust_height="917", trust_hash=TRUST_HASH), dict(trust_height=917, trust_hash="0x" + "8F" * 31),
-                      dict(trust_height=917, trust_hash=TRUST_HASH, rpc_servers="a:1,b:2"), "[917]", "not json"):
-            with self.subTest(trust=trust):
-                publish_start(self.store, trust=trust)
-                proc = self.launch()
-                self.assertEqual(proc.returncode, 1, proc.stderr)
-                self.assertIn("published trust root", proc.stderr)
-                self.assertNotIn("Traceback", proc.stderr)
-        self.assertEqual(len(self.started()), 2, "no refused start ran Comet")
-
-    def test_a_state_sync_join_needs_the_state_sync_keys_in_config_toml(self):
-        """Stock Comet applies a CMT_* override only to a key config.toml has, so a published trust
-        root for an empty data directory is refused before Comet starts, naming every missing
-        statesync key, and config.toml stays as the operator wrote it; any values will do, and no
-        trust root needs none. Chain stores already in the data directory change nothing."""
-        publish_start(self.store, trust=dict(trust_height=917, trust_hash=TRUST_HASH))
-        config = self.home / "config/config.toml"
-        for keys, missing in (("", "statesync.enable, statesync.trust_height, statesync.trust_hash"),
-                              ('[statesync]\nrpc_servers = "a:1,b:2"\ntrust_period = "168h"\n',
-                               "statesync.enable, statesync.trust_height, statesync.trust_hash"),
-                              ('[statesync]\ntrust_height = 1\ntrust_hash = ""\n', "statesync.enable"),
-                              ("[STATESYNC]\nEnable = true\nTrust_Height = 1\n", "statesync.trust_hash")):
-            with self.subTest(keys=keys):
-                self.config(keys)
-                written = config.read_bytes()
-                proc = self.launch()
-                self.assertEqual(proc.returncode, 1, proc.stderr)
-                self.assertIn(f"{config} has no {missing}: stock CometBFT applies", proc.stderr)
-                self.assertNotIn("Traceback", proc.stderr)
-                self.assertEqual(config.read_bytes(), written)
-        self.assertEqual(self.started(), [], "no refused start ran Comet")
-        self.config('[StateSync]\nENABLE = true\ntrust_height = 1\n"trust_hash" = "AB"\n')
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.config("")
-        (self.home / "data/state.db").mkdir(parents=True)
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertIn(f"{config} has no statesync.enable", proc.stderr)
-        (self.home / "data/state.db").rmdir()
-        publish_start(self.store)
-        proc = self.launch()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(len(self.started()), 2)
 
     def test_comet_waits_for_the_app_to_publish_its_start(self):
         """Until the app publishes its start (after authenticating it), the launcher holds the lease

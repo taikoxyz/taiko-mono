@@ -73,15 +73,9 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
         old_hashes,
         "L2 chain changed below the old head"
     );
-    // No FinalizeBlock returns an update, so the state after h is the genesis one advanced h times.
-    let genesis_set: Vec<_> = validator_set(&devnet, 1).await?.into_iter().collect();
-    assert_eq!(genesis_set.len(), 1);
-    let mut val_state = abci::valstate::ValState::genesis(0, &genesis_set)?;
     for h in 1..=old_head {
-        val_state = val_state.advance(&[])?;
         let app_hash = devnet.cmt(0).header_app_hash(h + 1).await?;
-        let expected = abci::valstate::app_hash(old_hashes[h as usize - 1], val_state.hash());
-        assert_eq!(app_hash, expected, "CometBFT header {} app_hash", h + 1);
+        assert_eq!(app_hash, old_hashes[h as usize - 1], "CometBFT header {} app_hash", h + 1);
     }
 
     let status = devnet.abci_status(0).await?;
@@ -100,7 +94,7 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     let (before, restored) = devnet.replay_after_rollback(0, &saved).await?;
     assert!(restored.last_height >= before.last_height);
     assert_eq!(restored.genesis, before.genesis);
-    assert_eq!(restored.val_state.current.members(), before.val_state.current.members());
+    assert_eq!(restored.next_validators, before.next_validators);
     assert_eq!(restored.generation, before.generation);
     assert_eq!(devnet.app_halt(0), None);
     eprintln!("rollback replay done after {:?}", started.elapsed());

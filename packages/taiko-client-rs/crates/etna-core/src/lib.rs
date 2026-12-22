@@ -32,5 +32,3 @@ mod test_utils;
 pub mod types;
 /// Stock native validator protobuf and commitments.
 pub mod validator;
-/// CometBFT validator-state arithmetic and the app hash.
-pub mod valstate;

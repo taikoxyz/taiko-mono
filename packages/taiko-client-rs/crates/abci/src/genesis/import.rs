@@ -1,4 +1,4 @@
-//! Pure bootstrap verification shared by `InitChain` and state sync.
+//! Pure bootstrap verification shared by `InitChain` and a start at a landed checkpoint.
 
 use alloy_primitives::{Address, B256};
 use tendermint::Time;
@@ -15,7 +15,6 @@ use crate::{
     rules::chain_id_for,
     store::{AppState, STATE_SCHEMA_VERSION, Signers},
     types::ParentInfo,
-    valstate::ValState,
 };
 
 /// Pure bootstrap facts; callers must independently check every retained header against own L1.
@@ -135,7 +134,7 @@ impl VerifiedGenesis {
         self.fallback_keys.validator_set()
     }
 
-    /// The `AppState` the generation starts from, for `InitChain` and state sync alike. `parent`
+    /// The `AppState` the generation starts from. `parent`
     /// must be authenticated against [`VerifiedGenesis::start_hash`]; `anchor` is the one the
     /// start block inherited, never R.
     pub fn start_state(
@@ -143,9 +142,8 @@ impl VerifiedGenesis {
         chain_id: String,
         parent: ParentInfo,
         anchor: AnchorState,
-    ) -> Result<AppState, GenesisError> {
-        let height = self.start_height();
-        Ok(AppState {
+    ) -> AppState {
+        AppState {
             schema_version: STATE_SCHEMA_VERSION,
             app_version: crate::app::APP_VERSION,
             chain_id,
@@ -154,17 +152,15 @@ impl VerifiedGenesis {
             inbox: self.inbox,
             genesis: self.genesis.clone(),
             max_anchor_age: self.max_anchor_age,
-            last_height: height,
+            last_height: self.start_height(),
             last_comet_hash: B256::ZERO,
             parent,
             anchor,
-            val_state: ValState::genesis(height, &self.initial_set())?,
-            parent_signers: Vec::new(),
+            next_validators: self.initial_set(),
             signers: Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
             execution_floor: None,
-            snapshot_checkpoints: Vec::new(),
-        })
+        }
     }
 }
 
@@ -216,11 +212,7 @@ pub(crate) fn original_genesis_doc(
             .iter()
             .map(|(key, power)| GenesisValidator::new(*key, *power))
             .collect(),
-        app_hash: super::genesis_app_hash(
-            verified.start_height(),
-            verified.start_hash(),
-            &expected.validators,
-        )?,
+        app_hash: super::genesis_app_hash(verified.start_hash()),
         app_state: match witness {
             BootstrapWitness::Initial(w) => AppStateJson::from(w),
             BootstrapWitness::Recovery(w) => AppStateJson::from(w),
@@ -244,9 +236,9 @@ mod tests {
         assert!(verify_original_genesis(&doc, &fx.params).is_err());
     }
 
-    /// `InitChain` and state sync derive the same start state.
+    /// `InitChain` persists the start state a landed start builds on.
     #[tokio::test]
-    async fn init_chain_and_state_sync_build_the_same_start_state() {
+    async fn init_chain_builds_the_start_state() {
         use crate::{
             app::{App, AppOptions},
             recovery::recovery_parent,
@@ -278,7 +270,7 @@ mod tests {
             difficulty: b_star.difficulty,
             grandparent_timestamp: 0,
         };
-        let state = fixed.start_state(doc.chain_id.clone(), parent, fixed.anchor.clone()).unwrap();
+        let state = fixed.start_state(doc.chain_id.clone(), parent, fixed.anchor.clone());
         assert_eq!(app.state(), Some(&state));
         assert_eq!(state, fx.expected_state());
         assert_eq!(state.chain_context().max_anchor_age, fx.max_anchor_age);
@@ -296,13 +288,11 @@ mod tests {
             let history =
                 store.load_recovery_bootstrap().unwrap().unwrap().verify(&fx.params).unwrap();
             assert_ne!(history.anchor, fixed.anchor, "c = {c}: the historical anchor is not R");
-            let state = fixed
-                .start_state(
-                    doc.chain_id.clone(),
-                    recovery_parent(&history.witness),
-                    history.anchor,
-                )
-                .unwrap();
+            let state = fixed.start_state(
+                doc.chain_id.clone(),
+                recovery_parent(&history.witness),
+                history.anchor,
+            );
             assert_eq!(app.state(), Some(&state), "c = {c}");
             assert_eq!(state.last_height, c);
             assert_eq!(

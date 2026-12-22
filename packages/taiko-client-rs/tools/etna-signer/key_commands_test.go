@@ -210,31 +210,6 @@ func TestPopUsesTheL2StakingDomain(t *testing.T) {
 	}
 }
 
-func TestPopRejectsTheOldFlags(t *testing.T) {
-	binary := signerBinary(t)
-	_, key, state := filePV(t)
-	before := readFile(t, state)
-	owner, registry := "0x"+strings.Repeat("a", 40), "0x"+strings.Repeat("2", 40)
-	for _, c := range []struct {
-		args    []string
-		unknown string
-	}{
-		{[]string{"--registry", registry, "--l1-chain-id", "1"}, "-registry"},
-		{[]string{"--staking", testStakingDomain.contract, "--l1-chain-id", "1"}, "-l1-chain-id"},
-		{[]string{"--registry", registry, "--l2-chain-id", testStakingDomain.chain}, "-registry"},
-	} {
-		cmd := exec.Command(binary, append([]string{"pop", "--priv-key", key, "--owner", owner}, c.args...)...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if out, err := cmd.Output(); err == nil || len(out) != 0 || !strings.Contains(stderr.String(), "flag provided but not defined: "+c.unknown) {
-			t.Fatalf("pop %v: %v %s %s", c.args, err, out, stderr.String())
-		}
-	}
-	if !bytes.Equal(before, readFile(t, state)) {
-		t.Fatal("refused PoP changed consensus HRS")
-	}
-}
-
 func TestPopRejectsInvalidInputsAndLegacyKeys(t *testing.T) {
 	binary := signerBinary(t)
 	_, key, state := filePV(t)

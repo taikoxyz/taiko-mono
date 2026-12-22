@@ -242,10 +242,6 @@ def peer_credentials(peer):
     if sys.platform.startswith("linux"):
         pid, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
         return pid, uid
-    if sys.platform == "darwin":
-        pid = peer.getsockopt(0, 2)  # SOL_LOCAL, LOCAL_PEERPID
-        _, uid = struct.unpack("Ii", peer.getsockopt(0, 1, 8))  # LOCAL_PEERCRED: version, uid
-        return pid, uid
     raise OSError(f"no peer credentials on {sys.platform}")
 
 
@@ -373,19 +369,6 @@ class Supervisor:
         if not isinstance(prefix, list) or not prefix or not all(isinstance(arg, str) and "\0" not in arg for arg in prefix) or not Path(prefix[0]).is_absolute():
             raise ValueError("invalid explicit executable prefix")
         return prefix
-
-    @staticmethod
-    def config_values(config):
-        """Every value config.toml gives each Viper path; one path can have several spellings."""
-        found = {}
-        def walk(table, prefix=""):
-            for key, value in table.items():
-                path = prefix + key.lower()
-                found.setdefault(path, []).append(value)
-                if isinstance(value, dict):
-                    walk(value, path + ".")
-        walk(config)
-        return found
 
     @staticmethod
     def env_values(path, kind):
@@ -545,10 +528,6 @@ class Supervisor:
         return dict(marker=marker, predecessor=predecessor, wal_length=binding.get("wal_length"),
                     wal_sha256=binding.get("wal_sha256"))
 
-    def rooted(self, path):
-        """Stock rootify: an absolute path as is, a relative one under the Comet home."""
-        return Path(path) if os.path.isabs(path) else self.home / path
-
     def __init__(self):
         self.home = Path(os.environ["ETNA_COMET_HOME"]).resolve()
         self.store = Path(os.environ["ETNA_APP_STORE"]).resolve()
@@ -628,13 +607,13 @@ class Supervisor:
         """Read and check the effective Comet configuration before every Comet start.
         A failure raises before any child runs; an unusable log observer sets observer_reason."""
         config = tomllib.loads((self.home / "config/config.toml").read_text())
-        self.config_settings = self.config_values(config)
+        self.config_settings = GUARD.config_values(config)
         self.check_effective_settings()
         if self.read_setting("db_backend") not in COMET_DB_BACKENDS:
             raise ValueError(f"validator startup requires CometBFT db_backend in {COMET_DB_BACKENDS}")
-        self.db_dir = self.rooted(self.read_setting("db_dir"))
+        self.db_dir = GUARD.rooted(self.home, self.read_setting("db_dir"))
         self.evidence_store = self.db_dir / "evidence.db"
-        self.wal_file = self.rooted(self.read_setting("consensus.wal_file"))
+        self.wal_file = GUARD.rooted(self.home, self.read_setting("consensus.wal_file"))
         self.observer_reason = self.observer_refusal()
         identity = self.comet_identity()
         address = config.get("priv_validator_laddr", "")
@@ -681,7 +660,7 @@ class Supervisor:
 
     def comet_peer_id(self):
         """The peer ID of Comet's node key; a missing key is refused (stock would generate one)."""
-        return ed25519_peer_id(self.rooted(self.read_setting("node_key_file")), "Comet node key")
+        return ed25519_peer_id(GUARD.rooted(self.home, self.read_setting("node_key_file")), "Comet node key")
 
     def comet_executable(self):
         """A sealed fd copy of the manifest-pinned Comet executable; caller closes."""
@@ -862,7 +841,8 @@ class Supervisor:
         executable = self.comet_executable()
         try:
             self.remove_pending_evidence()
-            GUARD.mark_state_sync_height(self.home, self.config_settings, "etna_supervisor", self.comet_identity_options())
+            self.create_data_directory()
+            GUARD.bootstrap_comet(self.home, self.trust_root, "etna_supervisor", self.comet_identity_options())
             instance = self.store_instance()
             self.preflight = self.replay_preflight()
             previous = self.read_observation(self.events)
@@ -887,11 +867,10 @@ class Supervisor:
         published = GUARD.await_published_start(self.store, "etna_supervisor", lambda: self.running)
         if published is None:
             return False
-        genesis, self.state_sync = published
+        genesis, self.trust_root = published
         document = json.loads(genesis)
         if not isinstance(document, dict) or document.get("chain_id") != self.chain:
             raise ValueError("signer chain ID differs from Comet genesis")
-        GUARD.require_state_sync_keys(self.home, self.config_settings, self.state_sync)
         GUARD.install_genesis(self.home, self.config_settings, genesis, "etna_supervisor")
         self.initial_height = int(document.get("initial_height") or 1)
         return True
@@ -906,10 +885,9 @@ class Supervisor:
             raise ValueError("ETNA_COMET_UID and ETNA_COMET_GID must be set together")
         return int(uid), int(gid)
 
-    def store_instance(self):
-        """The Comet home's store instance ID; a home without one gets a fresh one."""
-        path = self.home / STORE_INSTANCE
-        data = path.parent
+    def create_data_directory(self):
+        """Create an absent directory of the store instance ID, owned by the Comet identity."""
+        data = (self.home / STORE_INSTANCE).parent
         if not data.exists():
             data.mkdir(mode=0o700)
             identity = self.comet_identity()
@@ -921,6 +899,10 @@ class Supervisor:
                     raise ValueError(f"create {data} owned by the Comet UID before the first start; "
                                      "the supervisor has no CAP_CHOWN") from error
             self.sync_directory(self.home)
+
+    def store_instance(self):
+        """The Comet home's store instance ID; a home without one gets a fresh one."""
+        path = self.home / STORE_INSTANCE
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
@@ -1075,7 +1057,6 @@ class Supervisor:
         command = self.comet_command + ["--priv_validator_laddr", self.comet_listener]
         options = self.child_options()
         options["pass_fds"] += (executable,)
-        options["env"] = GUARD.comet_environment(options["env"], self.state_sync)
         streams, write_end = {}, None
         if self.observer_reason is None:
             read_end, write_end = os.pipe()
