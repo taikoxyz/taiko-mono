@@ -359,11 +359,29 @@ Proposal0030 is split.
 gas at the measured rate). A change to the token lists that moves a payload fails that test, and
 the Aragon flow must be measured again.
 
-If Ethereum activates EIP-8037 (draft) before these transactions, every fresh storage slot also
-costs about 98,000 state gas. State gas does not count against the per-transaction cap, so the
-parts still fit it, but part C's `createProposal` and `Multisig.execute`, which each write about
-300 non-zero words, would then cost on the order of 35,000,000 gas in total and need a
-correspondingly high transaction gas limit. Measure again if that fork is scheduled.
+#### After Glamsterdam
+
+Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037), which Glamsterdam brings to Ethereum,
+every fresh storage slot also costs 97,920 state gas. The same flow was replayed with
+`--hardfork amsterdam` (anvil 1.11.0) at Ethereum block 26,683,600. An Osaka replay at that block
+gives the same `Multisig.execute` and plugin `execute` figures as the table above, and
+`createProposal` figures about 1% lower.
+
+| Part | `createProposal` | `Multisig.execute` | Plugin `execute` |
+| ---- | ---------------: | -----------------: | ---------------: |
+| A    |       31,569,420 |         32,360,442 |        3,139,498 |
+| B    |       25,856,987 |         26,576,299 |        1,536,642 |
+| C    |       38,133,755 |         39,150,857 |        2,084,171 |
+
+- **Plugin `execute`** still succeeds with a gas limit of 16,777,216. Proposals that are created
+  and handed to the plugin before the fork can be executed after it.
+- **`createProposal` and `Multisig.execute`** run out of gas with a limit of 16,777,216 and
+  succeed with 59,000,000. EIP-7825's cap then covers execution gas only, so a transaction may set
+  a higher limit, up to the block gas limit (60,000,000 at that block). The approval that reaches
+  the threshold with `_tryExecution = true` pays for `Multisig.execute` and needs the higher limit
+  too.
+- **Deploying** an Ethereum forwarder costs 4,898,419 gas instead of 711,519, and Part D's
+  Ethereum Bridge implementation 24,648,275 instead of 3,480,473.
 
 ### Taiko: the L2 messages
 
@@ -420,6 +438,7 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
 4. **Re-enumerate.** A bridged token deployed after the snapshot and before Proposal0029 is a
    legacy proxy that the snapshot inventory does not cover. The L1 endpoint must serve logs back
    to the snapshot block.
+
    - [x] Rescanned the vaults on each chain through the block in which Proposal0029 took effect
          there, inclusive: Ethereum 26,677,009 and Taiko 15,595,306. One proxy was missing and
          is now listed: TBCD `0x573DE408BF57511dF1c15A53e29C81d6e9232BE5`, which the Taiko
