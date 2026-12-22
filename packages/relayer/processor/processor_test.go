@@ -635,6 +635,79 @@ func TestCloseWaitsForInFlightMessageWorkers(t *testing.T) {
 	}
 }
 
+func TestEventLoopHandlesDeliveriesDuringInFlightMessage(t *testing.T) {
+	inFlight := common.HexToHash("0x01")
+
+	tests := []struct {
+		name          string
+		msgHash       common.Hash
+		wantProcessed bool
+	}{
+		{name: "duplicate of the same message", msgHash: inFlight, wantProcessed: false},
+		{name: "another message from the same transaction", msgHash: common.HexToHash("0x02"), wantProcessed: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := &recordingQueue{}
+			parked := newParkedBridge()
+
+			p := newTestProcessor(false)
+			p.queue = q
+			p.destBridge = parked
+			p.msgCh = make(chan queue.Message, 1)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			go p.eventLoop(ctx)
+
+			deliver := func(msgHash common.Hash) {
+				body, err := json.Marshal(queue.QueueMessageSentBody{
+					Event: &bridge.BridgeMessageSent{
+						MsgHash: msgHash,
+						Raw:     types.Log{TxHash: common.HexToHash("0xaa"), Topics: []common.Hash{}},
+					},
+				})
+				require.NoError(t, err)
+
+				p.msgCh <- queue.Message{Body: body}
+			}
+
+			deliver(inFlight)
+			<-parked.entered
+
+			deliver(tt.msgHash)
+
+			if tt.wantProcessed {
+				select {
+				case <-parked.entered:
+				case <-time.After(5 * time.Second):
+					t.Error("the second message was not processed")
+				}
+			} else {
+				require.Eventually(t, func() bool {
+					acked, nacked := q.counts()
+
+					return acked+nacked == 1
+				}, 5*time.Second, 10*time.Millisecond, "the duplicate was not settled")
+				assert.Empty(t, parked.entered, "the duplicate was processed")
+			}
+
+			close(parked.release)
+
+			require.Eventually(t, func() bool {
+				acked, nacked := q.counts()
+
+				return acked+nacked == 2
+			}, 5*time.Second, 10*time.Millisecond, "both deliveries should be settled")
+
+			_, nacked := q.counts()
+			assert.Zero(t, nacked)
+		})
+	}
+}
+
 func TestCloseCancelsAndDrains(t *testing.T) {
 	p := newTestProcessor(false)
 
