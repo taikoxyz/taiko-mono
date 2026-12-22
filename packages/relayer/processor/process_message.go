@@ -110,7 +110,7 @@ func (p *Processor) processMessage(
 		}
 
 		// A redelivery can be the only copy after a channel closes.
-		// Requeueing it immediately would hit the same guard again.
+		// Requeuing it immediately would hit the same guard again.
 		select {
 		case <-done:
 		case <-ctx.Done():
