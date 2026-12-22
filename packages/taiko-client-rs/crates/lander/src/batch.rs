@@ -283,6 +283,15 @@ pub trait BatchSource: Send + Sync {
     /// Build the largest complete publishable prefix above this coherent checkpoint, or the
     /// batch ending exactly at [`BatchSource::land_to`].
     async fn prepare(&self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>>;
+    /// Rebuild at most `max_blocks` complete blocks after a backend capacity refusal.
+    /// A source that cannot rebuild under a lower cap must never return the same job.
+    async fn prepare_limited(
+        &self,
+        _snapshot: LandingSnapshot,
+        _max_blocks: usize,
+    ) -> Result<Option<ProofRequest>> {
+        Err(LanderError::Capacity("batch source cannot shorten a proof request".into()))
+    }
     /// Consume same-iteration observation work when supported; other sources prepare afresh.
     async fn prepare_observed(
         &self,
@@ -1169,9 +1178,14 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         &self,
         snapshot: LandingSnapshot,
         selected: Option<ObservedPrefix>,
+        max_blocks: usize,
     ) -> Result<Option<ProofRequest>> {
         self.check_snapshot(&snapshot)?;
         let end = self.exact_end(snapshot.checkpoint_height)?;
+        let ceiling = snapshot.checkpoint_height.saturating_add(max_blocks as u64);
+        if max_blocks == 0 || end.is_some_and(|end| end > ceiling) {
+            return Err(LanderError::Capacity("requested range exceeds the proof limit".into()));
+        }
         let status = self.status(&snapshot).await?;
         if status.height == snapshot.checkpoint_height || end.is_some_and(|end| status.height < end)
         {
@@ -1199,7 +1213,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             start_staking_witness.as_ref(),
         )?;
         let selected = selected.filter(|selected| {
-            selected.snapshot == snapshot &&
+            selected.prefix.blocks.len() <= max_blocks &&
+                selected.snapshot == snapshot &&
                 selected.decided_height == status.height &&
                 selected.limits == self.selection_limits() &&
                 selected.max_batch_blocks == self.max_batch_blocks &&
@@ -1207,7 +1222,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         });
         let prefix = match selected {
             Some(selected) => selected.prefix,
-            None => self.publishable_prefix(&snapshot, status.height).await?,
+            None => self.publishable_prefix(&snapshot, status.height.min(ceiling)).await?,
         };
         let AuthenticatedBlocks {
             anchors,
@@ -1364,7 +1379,15 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBu
 
     /// Authenticate the selected prefix and construct its immutable statement and sidecar.
     async fn prepare(&self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>> {
-        self.prepare_inner(snapshot, None).await
+        self.prepare_limited(snapshot, self.limits.max_blocks).await
+    }
+
+    async fn prepare_limited(
+        &self,
+        snapshot: LandingSnapshot,
+        max_blocks: usize,
+    ) -> Result<Option<ProofRequest>> {
+        self.prepare_inner(snapshot, None, max_blocks).await
     }
 
     /// Authenticate a preview with fresh context, discarding changed selection inputs.
@@ -1373,7 +1396,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBu
         snapshot: LandingSnapshot,
         preview: BatchPreview,
     ) -> Result<Option<ProofRequest>> {
-        self.prepare_inner(snapshot, preview.selected).await
+        self.prepare_inner(snapshot, preview.selected, self.limits.max_blocks).await
     }
 
     /// The exact end set by [`BatchBuilder::with_land_to`].
@@ -1800,6 +1823,71 @@ mod tests {
             } else {
                 assert!(matches!(result, Err(LanderError::Configuration(_))), "{case}: {result:?}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_exact_or_single_block() {
+        use crate::{
+            proof::{ProofError, ProofProvider},
+            runner::{Runner, RunnerConfig, StepOutcome},
+            tx::{LandingReceipt, LandingSender},
+        };
+        use std::time::Duration;
+
+        #[derive(Default)]
+        struct RefusingBackend(std::sync::Mutex<Vec<usize>>);
+
+        #[async_trait]
+        impl ProofProvider for RefusingBackend {
+            async fn prove(
+                &self,
+                request: &ProofRequest,
+            ) -> std::result::Result<Bytes, ProofError> {
+                self.0.lock().unwrap().push(request.batch.blocks.len());
+                Err(ProofError::ResourceLimit)
+            }
+        }
+
+        #[async_trait]
+        impl LandingSender for RefusingBackend {
+            fn sender(&self) -> Address {
+                Address::ZERO
+            }
+            async fn land(&self, _: &PreparedBatch, _: &Bytes) -> Result<LandingReceipt> {
+                panic!("no proof is available to land")
+            }
+        }
+
+        for end in [None, Some(5)] {
+            let source = TrackingSource::new(Fixture::new(0, 12));
+            let backend = Arc::new(RefusingBackend::default());
+            let mut runner = Runner::new(
+                Arc::new(source.builder(5).with_land_to(end)),
+                source.clone(),
+                backend.clone(),
+                backend.clone(),
+                RunnerConfig {
+                    batch_policy: crate::config::BatchPolicy::default(),
+                    poll_interval: Duration::from_millis(10),
+                    proof_timeout: Duration::from_secs(10),
+                    retry_max_delay: Duration::from_secs(1),
+                    confirmations: 1,
+                },
+            )
+            .unwrap();
+            assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+            if end.is_none() {
+                assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+                // Another lander advances to 6. The old 2-block refusal must not constrain 7..12.
+                *source.fixture.write().unwrap() = Arc::new(Fixture::new(6, 12));
+                for _ in 0..3 {
+                    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+                }
+            }
+            assert!(matches!(runner.step().await, Err(LanderError::Capacity(_))));
+            let attempts = backend.0.lock().unwrap();
+            assert_eq!(*attempts, if end.is_none() { vec![5, 2, 5, 2, 1] } else { vec![5] });
         }
     }
 

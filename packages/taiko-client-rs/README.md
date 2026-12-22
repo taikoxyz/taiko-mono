@@ -388,8 +388,8 @@ the main Raiko2 service (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-k
 requires one) and polls `GET /v4/tasks/{id}` until the task ends, within `--proof.timeout`. The
 job carries the batch's statement, original blobs and digest; Raiko2 fetches every witness and
 checks the range natively before the SGX enclave signs it. Reposting the same job reattaches to
-its task, so a restart or a failed task retries the same work. Raiko2 limits the blocks it proves
-in one range, by the host's `[prover.etna].max_blocks` and the SGX backend's
+its task. Raiko2 limits the blocks it proves in one range through the host's
+`[prover.etna].max_blocks` and the SGX backend's
 `--etna-max-blocks`, both 64 by default; `--raiko2.max-blocks` (default 64) must be at most the
 lower of the two and caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The
 lander does not follow redirects, so `x-api-key` never leaves the configured origin.
@@ -400,14 +400,25 @@ proof (instance id, instance address, signature) is signed by that instance over
 `--raiko2.sgx-verifier`, the SGX child verifier rather than the Inbox's outer verifier. It lands
 the proof as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH` (4); whether the instance
 is registered is checked by L1, at gas estimation. An admission refusal or a proof that fails
-these checks stops the lander. A failed task is retried, since Raiko2 also fails a task on an
-RPC or witness outage and its error does not say which. A cancelled request is never
-resubmitted, since Raiko2 answers it with the cancelled task: from that checkpoint the lander
-rebuilds at most once per 32 L1 blocks and proves only a batch whose statement none of its
-cancelled requests had, as after the finalized reference moves.
+these checks stops the lander.
+
+The lander recognizes a backend capacity limit when a task poll returns HTTP 200,
+`data.status = "failed"`, `data.etna.error_code = "resource_limit"`, and the expected task ID
+and statement hash. If a poll times out or its response is lost, reposting the identical job
+preserves that result on Raiko2 so the lander can still read it. The lander rebuilds from the
+checkpoint with at most half as many blocks and requests a new proof over the new blobs and digest.
+The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
+A new checkpoint or recovery generation restores the configured limits. If a single block
+exceeds capacity, or `--land-to` requires the exact end, the lander stops with a capacity error
+unless the checkpoint has moved. Other failed tasks, including failures from older Raiko2
+versions without this field, retain the ordinary retry behavior.
+
+A cancelled request is never resubmitted, since Raiko2 answers it with the cancelled task.
+From that checkpoint the lander rebuilds at most once per 32 L1 blocks and proves only a batch
+whose statement none of its cancelled requests had, as after the finalized reference moves.
 
 The lander's SGX profile requires S = 0 for a first batch. A nonzero S needs a switching
-profile. The prover must support the 17-word landing statement and current envelope format.
+profile. The prover must support the 15-word landing statement and current envelope format.
 
 An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
 log reports `software upgrade required`, and

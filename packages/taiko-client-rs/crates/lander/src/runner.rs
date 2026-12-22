@@ -124,6 +124,8 @@ pub struct Runner {
     cancelled: Option<Cancelled>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
+    /// Latest refusal at this checkpoint. Rebuild only a shorter authenticated prefix.
+    oversized: Option<(CheckpointId, usize)>,
     /// Terminal height of the last landing this process settled.
     landed: Option<u64>,
     /// Time bounds.
@@ -149,6 +151,7 @@ impl Runner {
             landed_at: None,
             cancelled: None,
             waiting: None,
+            oversized: None,
             landed: None,
             config,
         })
@@ -203,7 +206,7 @@ impl Runner {
     /// failure, so a retry neither rebuilds nor reproves it.
     pub async fn step(&mut self) -> Result<StepOutcome> {
         let snapshot = self.l1.snapshot().await?;
-        self.reconcile_wait_checkpoint(&snapshot);
+        self.reconcile_checkpoint(&snapshot);
         self.batches.validate_checkpoint(&snapshot).await?;
         let l1_block = snapshot.l1_block_number;
         tracing::debug!(
@@ -318,6 +321,27 @@ impl Runner {
     async fn prepare(&mut self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>> {
         // An exact end (`--land-to`) ignores the collection threshold and wait.
         let exact = self.batches.land_to().is_some();
+        // The initial request already satisfied the collection policy. Waiting for more
+        // blocks cannot help it fit. Confirm competing progress before declaring failure.
+        if let Some((checkpoint, rejected)) = self.oversized {
+            if exact || rejected <= 1 {
+                let constraint = if exact { "--land-to fixes the end" } else { "single block" };
+                return Err(LanderError::Capacity(format!(
+                    "prover refused {rejected} blocks above checkpoint {} ({constraint})",
+                    checkpoint.height
+                )));
+            }
+            let limit = rejected / 2;
+            let Some(request) = self.batches.prepare_limited(snapshot, limit).await? else {
+                return Ok(None);
+            };
+            if request.batch.blocks.is_empty() || request.batch.blocks.len() > limit {
+                return Err(LanderError::Capacity(
+                    "batch source did not honor the proof cap".into(),
+                ));
+            }
+            return Ok(Some(self.ready(request, "proof-capacity")));
+        }
         let preview = self.batches.observe(&snapshot).await?;
         let observation = preview.observation;
         if observation.decided_height <= snapshot.checkpoint_height {
@@ -364,13 +388,18 @@ impl Runner {
         } else {
             "timeout"
         };
+        Ok(Some(self.ready(request, trigger)))
+    }
+
+    /// Record the complete batch selected for submission, including capacity retries.
+    fn ready(&mut self, request: ProofRequest, trigger: &'static str) -> ProofRequest {
         let batch = &request.batch;
         tracing::info!(
             trigger,
             statement = %batch.statement_hash,
             batch_blocks = batch.blocks.len(),
             blob_count = batch.blobs.versioned_hashes.len(),
-            wait_seconds = elapsed.as_secs_f64(),
+            wait_seconds = self.wait_elapsed().as_secs_f64(),
             "lander batch collection threshold reached; requesting a proof"
         );
         LanderMetrics::batch(
@@ -379,7 +408,7 @@ impl Runner {
             batch.blobs.payload_bytes,
         );
         self.clear_wait();
-        Ok(Some(request))
+        request
     }
 
     /// Prove the job unless it holds its proof, then land it; later steps confirm the landing.
@@ -414,7 +443,22 @@ impl Runner {
                         }
                         return Ok(StepOutcome::Rebuild);
                     }
-                    Err(error) => return Err(proof_error(error)),
+                    Err(ProofError::ResourceLimit) => {
+                        let batch = &job.request.batch;
+                        let blocks = batch.blocks.len();
+                        tracing::warn!(statement = %batch.statement_hash, blocks,
+                            "prover refused the batch due to a resource limit");
+                        self.oversized = Some((CheckpointId::of(&batch.snapshot), blocks));
+                        return Ok(StepOutcome::Rebuild);
+                    }
+                    Err(ProofError::Temporary(reason)) => {
+                        return Err(LanderError::Temporary(reason))
+                    }
+                    Err(ProofError::Rejected(reason)) => {
+                        return Err(LanderError::Safety(format!(
+                            "proof provider rejected immutable job: {reason}"
+                        )));
+                    }
                 };
                 job.proof = Some(proof.clone());
                 // Proving takes time: recheck the checkpoint and reference before paying.
@@ -468,10 +512,14 @@ impl Runner {
         }
     }
 
-    /// Discard an old timer before subsequent checkpoint/observation reads can fail transiently.
-    fn reconcile_wait_checkpoint(&mut self, snapshot: &LandingSnapshot) {
-        if self.waiting.is_some_and(|(checkpoint, _)| checkpoint != CheckpointId::of(snapshot)) {
+    /// Do not transfer waits or backend limitations to a different checkpoint.
+    fn reconcile_checkpoint(&mut self, snapshot: &LandingSnapshot) {
+        let current = CheckpointId::of(snapshot);
+        if self.waiting.is_some_and(|(checkpoint, _)| checkpoint != current) {
             self.clear_wait();
+        }
+        if self.oversized.is_some_and(|(checkpoint, _)| checkpoint != current) {
+            self.oversized = None;
         }
     }
 
@@ -538,18 +586,6 @@ fn overlapping_frontier(
         }
     }
     Ok(true)
-}
-
-/// Preserve backend retryability without treating rejected proofs as temporary transport failures.
-fn proof_error(error: ProofError) -> LanderError {
-    match error {
-        ProofError::Temporary(reason) | ProofError::Cancelled(reason) => {
-            LanderError::Temporary(reason)
-        }
-        ProofError::Rejected(reason) => {
-            LanderError::Safety(format!("proof provider rejected immutable job: {reason}"))
-        }
-    }
 }
 
 #[cfg(test)]

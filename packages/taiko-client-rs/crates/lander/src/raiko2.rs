@@ -8,7 +8,7 @@ use alloy_eips::eip4844::Blob;
 use alloy_primitives::{Address, B256, Bytes, Signature, U256, keccak256};
 use async_trait::async_trait;
 use reqwest::{Method, StatusCode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
@@ -73,13 +73,13 @@ impl Raiko2ProofProvider {
         Ok(Self { client, config })
     }
 
-    /// One Raiko2 call returning the `data` of its `{"status":"ok","data":...}` envelope.
-    async fn call<T: DeserializeOwned>(
+    /// Return the HTTP status and the task in Raiko2's success envelope.
+    async fn call(
         &self,
         method: Method,
         path: &str,
         body: Option<&serde_json::Value>,
-    ) -> Result<T, ProofError> {
+    ) -> Result<(StatusCode, Task), ProofError> {
         let url = self.config.url.join(path).map_err(|e| ProofError::Rejected(e.to_string()))?;
         let mut request = self.client.request(method.clone(), url);
         if let Some(key) = &self.config.api_key {
@@ -98,8 +98,10 @@ impl Raiko2ProofProvider {
             ProofError::Temporary(format!("Raiko2 {path}: HTTP {status}: {}", e.without_url()))
         })?;
         if status.is_success() {
-            return match serde_json::from_slice::<Envelope<T>>(&body) {
-                Ok(Envelope { status, data: Some(data), .. }) if status == "ok" => Ok(data),
+            return match serde_json::from_slice::<Envelope<Task>>(&body) {
+                Ok(Envelope { status: reply, data: Some(data), .. }) if reply == "ok" => {
+                    Ok((status, data))
+                }
                 _ => Err(ProofError::Temporary(format!("Raiko2 {path}: malformed reply"))),
             };
         }
@@ -124,14 +126,14 @@ impl Raiko2ProofProvider {
 #[async_trait]
 impl ProofProvider for Raiko2ProofProvider {
     /// Submit (a repost reattaches to the same task) and poll until the task ends. A failed task
-    /// is retried: Raiko2 also fails tasks on outages, indistinguishably.
+    /// is retried unless its structured error identifies this job as too large.
     async fn prove(&self, request: &ProofRequest) -> Result<Bytes, ProofError> {
         let batch = &request.batch;
         let job = serde_json::json!({ "proof_type": "sgx", "job": host_request(batch)? });
-        let submitted: Task = self.call(Method::POST, "v4/proof/etna", Some(&job)).await?;
+        let (_, submitted) = self.call(Method::POST, "v4/proof/etna", Some(&job)).await?;
         let path = format!("v4/tasks/{}", submitted.task_id);
         loop {
-            let task: Task = self.call(Method::GET, &path, None).await?;
+            let (status, task) = self.call(Method::GET, &path, None).await?;
             let reason = || {
                 format!(
                     "Raiko2 task {} {}: {}",
@@ -143,6 +145,16 @@ impl ProofProvider for Raiko2ProofProvider {
             match task.status.as_str() {
                 "completed" => return verify(batch, self.config.sgx_verifier, task),
                 "cancelled" => return Err(ProofError::Cancelled(reason())),
+                "failed"
+                    if status == StatusCode::OK &&
+                        task.task_id == submitted.task_id &&
+                        task.etna.as_ref().is_some_and(|etna| {
+                            etna.expected_statement_hash == batch.statement_hash &&
+                                etna.error_code.as_deref() == Some("resource_limit")
+                        }) =>
+                {
+                    return Err(ProofError::ResourceLimit)
+                }
                 "failed" => return Err(ProofError::Temporary(reason())),
                 _ => tokio::time::sleep(self.config.poll_interval).await,
             }
@@ -183,6 +195,8 @@ struct Task {
 struct TaskEtna {
     /// The bare landing digest the proof signs.
     expected_statement_hash: B256,
+    /// The backend failure code, absent on older Raiko2 versions.
+    error_code: Option<String>,
 }
 
 /// Raiko2's `EtnaHostRequest`.
@@ -342,7 +356,10 @@ mod tests {
             status: "completed".into(),
             proof: Some(proof),
             error: None,
-            etna: Some(TaskEtna { expected_statement_hash: batch.statement_hash }),
+            etna: Some(TaskEtna {
+                expected_statement_hash: batch.statement_hash,
+                error_code: None,
+            }),
         }
     }
 
@@ -359,7 +376,8 @@ mod tests {
         assert_eq!(U256::from_be_slice(&composed[..32]), U256::from(32));
 
         let mut task = completed(&batch, raw.clone());
-        task.etna = Some(TaskEtna { expected_statement_hash: B256::repeat_byte(1) });
+        task.etna =
+            Some(TaskEtna { expected_statement_hash: B256::repeat_byte(1), error_code: None });
         assert!(matches!(verify(&batch, VERIFIER, task), Err(ProofError::Rejected(_))));
         for bad in [
             sgx_proof(&key, &batch, B256::repeat_byte(1)),
@@ -552,6 +570,137 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&seen[0].3).unwrap();
         assert_eq!(body["proof_type"], "sgx");
         assert_eq!(body["job"]["schema"], SCHEMA);
+    }
+
+    /// A failed range must be rebuilt, including its blobs and statement, before signing.
+    #[tokio::test]
+    async fn resource_limit_rebuilds_a_shorter_authenticated_prefix() {
+        use crate::{
+            batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
+            config::BatchPolicy,
+            runner::{Runner, RunnerConfig, StepOutcome},
+            test_utils::{
+                consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
+                runtime::limits,
+            },
+            tx::{LandingReceipt, LandingSender},
+            types::{Limits, SidecarMode},
+        };
+
+        struct Sender(PreparedBatch);
+        #[async_trait]
+        impl LandingSender for Sender {
+            fn sender(&self) -> Address {
+                Address::ZERO
+            }
+
+            async fn land(
+                &self,
+                batch: &PreparedBatch,
+                proof: &Bytes,
+            ) -> crate::Result<LandingReceipt> {
+                assert_eq!(batch, &self.0);
+                assert!(!proof.is_empty());
+                Ok(LandingReceipt {
+                    transaction_hash: B256::repeat_byte(7),
+                    block_number: 42,
+                    block_hash: B256::repeat_byte(8),
+                    success: true,
+                })
+            }
+        }
+
+        let source = Arc::new(Fixture::new(0, 12));
+        let builder = |max_blocks| {
+            BatchBuilder::new(
+                source.clone(),
+                source.clone(),
+                BatchBuilderConfig {
+                    params: source.params.clone(),
+                    limits: Limits { max_blocks, ..limits() },
+                    mode: SidecarMode::Eip4844,
+                    max_batch_blocks: MAX_BATCH_BLOCKS,
+                },
+            )
+            .unwrap()
+        };
+        let full = builder(12).prepare(source.snapshot.clone()).await.unwrap().unwrap().batch;
+        let half = builder(6).prepare(source.snapshot.clone()).await.unwrap().unwrap().batch;
+        let (first, second) = (full.statement_hash, half.statement_hash);
+        assert_ne!(first, second);
+        let proof = sgx_proof(&PrivateKeySigner::random(), &half, second);
+        let task = Mutex::new(0);
+        let (url, seen) = serve(move |method, path| {
+            let data = match (method, path) {
+                ("POST", "/v4/proof/etna") => {
+                    let mut id = task.lock().unwrap();
+                    *id += 1;
+                    serde_json::json!({"task_id":id.to_string(),"status":"registered"})
+                }
+                ("GET", "/v4/tasks/1") => serde_json::json!({
+                    "task_id":"1", "status":"failed", "error":"backend limit",
+                    "etna":{"expected_statement_hash":first,"error_code":"resource_limit"},
+                }),
+                ("GET", "/v4/tasks/2") => serde_json::json!({
+                    "task_id":"2", "status":"completed", "proof":proof,
+                    "etna":{"expected_statement_hash":second},
+                }),
+                other => panic!("unexpected request {other:?}"),
+            };
+            (200, serde_json::json!({"status":"ok","data":data}))
+        })
+        .await;
+        let mut runner = Runner::new(
+            Arc::new(builder(12)),
+            source.clone(),
+            Arc::new(Sender(half)),
+            Arc::new(provider(url)),
+            RunnerConfig {
+                batch_policy: BatchPolicy { min_blocks: 12, max_wait: Duration::from_secs(300) },
+                poll_interval: Duration::from_millis(10),
+                proof_timeout: Duration::from_secs(10),
+                retry_max_delay: Duration::from_secs(1),
+                confirmations: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+        assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        for (index, digest) in [(0, first), (2, second)] {
+            let body: serde_json::Value = serde_json::from_slice(&seen[index].3).unwrap();
+            assert_eq!(body["job"]["expected_statement_hash"], serde_json::json!(digest));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_matching_typed_failure_can_shorten_the_range() {
+        let request = request();
+        let digest = request.batch.statement_hash;
+        for (status, task, hash, code) in [
+            (200, "expected", digest, None),
+            (200, "expected", digest, Some("other")),
+            (200, "different", digest, Some("resource_limit")),
+            (200, "expected", B256::ZERO, Some("resource_limit")),
+            (202, "expected", digest, Some("resource_limit")),
+            (503, "expected", digest, Some("resource_limit")),
+        ] {
+            let (url, _) = serve(move |method, _| {
+                let data = if method == "POST" {
+                    serde_json::json!({"task_id":"expected","status":"registered"})
+                } else {
+                    serde_json::json!({"task_id":task, "status":"failed", "error":"resource_limit",
+                        "etna":{"expected_statement_hash":hash, "error_code":code}})
+                };
+                (
+                    if method == "POST" { 200 } else { status },
+                    serde_json::json!({"status":"ok","data":data}),
+                )
+            })
+            .await;
+            assert!(matches!(provider(url).prove(&request).await, Err(ProofError::Temporary(_))));
+        }
     }
 
     #[tokio::test]
