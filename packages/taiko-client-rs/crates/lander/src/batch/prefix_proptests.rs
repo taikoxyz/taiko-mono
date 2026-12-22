@@ -1,235 +1,68 @@
-//! Property test of complete-prefix selection ([`BatchBuilder::publishable_prefix`]).
+//! Property test of whole-block selection ([`BatchBuilder::select`]).
 
 use std::sync::Arc;
 
-use abci::{
-    AccountWitness, AnchorState, AnchorWitness, ChainParams, ChainParamsExt, RawL1Header,
-    fallback::FallbackKeys, key::ConsensusKey,
-};
-use alloy_primitives::B256;
-use async_trait::async_trait;
+use alloy_primitives::Bytes;
 use proptest::{collection::vec, prelude::*};
 
-use super::{BatchBuilder, BatchBuilderConfig, MAX_BATCH_LIST_BYTES};
+use super::{BatchBuilder, Budgets};
 use crate::{
-    blob::{self, PAYLOAD_BYTES_PER_BLOB},
-    codec,
-    comet::{CometSource, CometStatus},
-    config::COMET_BLOCK_MAX_BYTES,
-    error::{LanderError, Result},
-    l1::{LandingSource, ParentContext},
-    proptests::strategies::{bytes, envelope_with, payload},
-    test_utils::{consensus, payload::published, protocol},
-    types::{CertifiedBlock, LandingSnapshot, Limits},
+    LanderError, codec,
+    test_utils::{
+        chain::{Chain, noise},
+        payload::published,
+    },
 };
 
-/// A decided chain served from memory; every read but blocks fails.
-struct Decided(Vec<CertifiedBlock>);
-
-/// The error of a read prefix selection never makes.
-fn unread(what: &str) -> LanderError {
-    LanderError::Unavailable(format!("prefix selection does not read {what}"))
-}
-
-#[async_trait]
-impl CometSource for Decided {
-    async fn status(&self) -> Result<CometStatus> {
-        Err(unread("the CometBFT status"))
-    }
-
-    async fn block(&self, height: u64) -> Result<CertifiedBlock> {
-        let index = usize::try_from(height).ok().and_then(|height| height.checked_sub(1));
-        index
-            .and_then(|index| self.0.get(index))
-            .cloned()
-            .ok_or_else(|| LanderError::Unavailable(format!("no decided block at height {height}")))
-    }
-
-    async fn archive_validators(&self, _: u64) -> Result<Vec<(ConsensusKey, u64)>> {
-        Err(unread("a validator set"))
-    }
-}
-
-#[async_trait]
-impl LandingSource for Decided {
-    async fn snapshot(&self) -> Result<LandingSnapshot> {
-        Err(unread("L1"))
-    }
-
-    async fn parent_header(&self, _: &LandingSnapshot) -> Result<ParentContext> {
-        Err(unread("L1"))
-    }
-
-    async fn start_anchor(&self, _: &LandingSnapshot) -> Result<AnchorState> {
-        Err(unread("L1"))
-    }
-
-    async fn starting_inbox_witness(
-        &self,
-        _: &RawL1Header,
-        _: u64,
-        _: u64,
-    ) -> Result<AnchorWitness> {
-        Err(unread("L1"))
-    }
-
-    async fn fallback_keys(&self, _: B256, _: B256, _: u64, _: u64) -> Result<FallbackKeys> {
-        Err(unread("L1"))
-    }
-
-    async fn staking_witness(&self, _: B256, _: &[B256]) -> Result<AccountWitness> {
-        Err(unread("L2"))
-    }
-
-    async fn reference(&self, _: &LandingSnapshot, _: &[AnchorState]) -> Result<Vec<RawL1Header>> {
-        Err(unread("L1"))
-    }
-
-    async fn deployment(&self, _: &LandingSnapshot) -> Result<crate::l1::Deployment> {
-        Err(unread("L1"))
-    }
-    async fn canonical_hash(&self, _: u64) -> Result<B256> {
-        Err(unread("L1"))
-    }
-    async fn landing_witness(&self, _: &LandingSnapshot, _: u64) -> Result<AccountWitness> {
-        Err(unread("L1"))
-    }
-
-    async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {
-        Err(unread("L1"))
-    }
-}
-
-/// The payload bytes `limits` admit.
-fn capacity(limits: &Limits) -> usize {
-    limits.max_payload_bytes.min(limits.max_blobs * PAYLOAD_BYTES_PER_BLOB)
-}
-
-/// Limits under which any one decided block encodes alone.
-fn unbounded() -> Limits {
-    Limits {
-        max_blocks: 1,
-        max_blobs: blob::MAX_LANDING_BLOBS,
-        max_payload_bytes: blob::MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
-        max_message_bytes: COMET_BLOCK_MAX_BYTES,
-        max_decompressed_bytes: COMET_BLOCK_MAX_BYTES,
-    }
-}
-
-/// Six to twelve decided blocks from height 1, each under the 124,000-byte block bound.
-fn decided_chain() -> impl Strategy<Value = Vec<CertifiedBlock>> {
-    let sized = prop_oneof![payload(60_000), payload(30_000), payload(15_000)];
-    vec((envelope_with(vec(bytes(100), 1..=2)), sized), 6..=12).prop_map(|blocks| {
-        let (_, committee, keys) = consensus::committee(&[1]);
-        let mut chain: Vec<CertifiedBlock> = Vec::new();
-        for (height, (mut envelope, payload)) in (1..).zip(blocks) {
-            envelope.block.header.number = height;
-            if let Some(previous) = chain.last() {
-                envelope.block.header.parent_hash =
-                    abci::EtnaEnvelope::decode(&previous.block.data[0])
-                        .unwrap()
-                        .block
-                        .header
-                        .hash_slow();
-            }
-            payload.fill(&mut envelope);
-            chain.push(consensus::pair_with_envelope(envelope, &committee, &keys, chain.last()));
-        }
-        chain
-    })
-}
-
-/// Where a payload bound sits against the first block's own payload size `g`.
-#[derive(Clone, Copy, Debug)]
-enum Room {
-    /// `g - n` bytes: too few for the first block.
-    Below(usize),
-    /// `g + n` bytes, `n` at most 64: just room for the first block.
-    At(usize),
-    /// `g` times the factor: room for further blocks.
-    Above(f64),
-}
-
-impl Room {
-    /// The payload bound for a first block whose own payload is `measure` bytes.
-    fn bound(self, measure: usize) -> usize {
-        match self {
-            Self::Below(n) => measure.saturating_sub(n).max(1),
-            Self::At(n) => measure + n,
-            Self::Above(factor) => (measure as f64 * factor) as usize,
-        }
-    }
-}
-
-/// A [`Room`], most often above.
-fn room() -> impl Strategy<Value = Room> {
+/// Transaction bytes that deflate cannot shrink, or shrinks to almost nothing.
+fn transaction() -> impl Strategy<Value = Bytes> {
     prop_oneof![
-        1 => (1usize..=2_048).prop_map(Room::Below),
-        1 => (0usize..=64).prop_map(Room::At),
-        2 => (1.01..=3.0f64).prop_map(Room::Above),
+        (0usize..=60_000, any::<u64>()).prop_map(|(len, seed)| noise(len, seed).into()),
+        (0usize..=60_000, any::<u8>()).prop_map(|(len, byte)| vec![byte; len].into()),
     ]
-}
-
-/// A builder selecting from `chain` under the given limits and budgets.
-fn builder(
-    chain: Vec<CertifiedBlock>,
-    limits: Limits,
-    max_batch_blocks: u64,
-    deflate_bytes: usize,
-) -> BatchBuilder<Decided, Decided> {
-    let decided = Arc::new(Decided(chain));
-    let config = BatchBuilderConfig {
-        params: ChainParams::builtin(167_001).expect("a built-in chain"),
-        limits,
-        max_batch_blocks,
-    };
-    BatchBuilder::new(decided.clone(), decided, config)
-        .expect("valid limits")
-        .with_selection_budgets(MAX_BATCH_LIST_BYTES, deflate_bytes)
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// A nonempty consecutive prefix within every bound, ending at any height.
+    /// Selection returns a nonempty prefix of the decided blocks whose payload fits, and refuses
+    /// only a first block that does not fit alone.
     #[test]
-    fn selected_prefix_is_a_bounded_prefix_and_publishes_an_admitted_block(
-        chain in decided_chain(),
-        room in room(),
-        blob_bound in any::<bool>(),
-        spare_blob in any::<bool>(),
+    fn selects_a_prefix_within_every_budget(
+        transactions in vec(transaction(), 1..=12),
+        room in 0.5..=4.0f64,
         max_blocks in 1usize..=12,
-        max_batch_blocks in prop_oneof![Just(u64::MAX), 1u64..=18],
-        deflate_bytes in 0usize..=2 << 20,
+        deflate in 0usize..=2 << 20,
     ) {
-        let measure = codec::encode(&chain[..1], &unbounded()).expect("one block encodes").len();
-        let bound = room.bound(measure);
-        let limits = Limits {
-            max_blocks,
-            max_blobs: blob::required_blobs(bound) + usize::from(spare_blob),
-            max_payload_bytes: if blob_bound { 2 * bound } else { bound },
-            max_message_bytes: COMET_BLOCK_MAX_BYTES,
-            max_decompressed_bytes: COMET_BLOCK_MAX_BYTES * max_blocks,
-        };
-        let admitted = measure <= capacity(&limits);
-        let cap = max_blocks.min(usize::try_from(max_batch_blocks).unwrap_or(usize::MAX));
-        let decided = chain.len();
-        let builder = builder(chain.clone(), limits, max_batch_blocks, deflate_bytes);
+        let decided = transactions.len();
+        let chain = Arc::new(Chain::new(0, decided as u64));
+        let mut executions = vec![];
+        {
+            let mut state = chain.state();
+            let mut parent = state.snapshot.checkpoint_hash;
+            for (height, transaction) in (1..).zip(transactions) {
+                let execution = &mut state.blocks.get_mut(&height).unwrap().execution;
+                execution.header.parent_hash = parent;
+                execution.transactions = vec![transaction];
+                parent = execution.header.hash_slow();
+                executions.push(execution.clone());
+            }
+        }
+        let first = codec::compress(&alloy_rlp::encode(&executions[0])).len();
+        let payload = (first as f64 * room) as usize;
+        let mut builder = BatchBuilder::new(chain.clone(), chain.clone(), max_blocks);
+        builder.budgets = Budgets { payload, deflate, ..Budgets::default() };
         let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-        let snapshot = protocol::request().batch.snapshot;
-        match runtime.block_on(builder.publishable_prefix(&snapshot, decided as u64)) {
-            Ok(prefix) => {
-                let selected = prefix.blocks.len();
-                prop_assert!(selected <= cap.min(decided));
-                prop_assert!(selected >= 1);
-                prop_assert_eq!(&prefix.blocks[..], &chain[..selected]);
-                let (blocks, payload) = runtime.block_on(builder.payload(prefix))?;
-                prop_assert!(payload.len() <= limits.max_payload_bytes);
-                prop_assert!(blob::required_blobs(payload.len()) <= limits.max_blobs);
-                prop_assert_eq!(published(&payload), consensus::executions(&blocks));
+        let end = max_blocks.min(decided);
+        match runtime.block_on(builder.select(&chain.inbox(), end as u64)) {
+            Ok(selection) => {
+                let selected = selection.blocks.len();
+                prop_assert!((1..=end).contains(&selected));
+                prop_assert!(selection.payload.len() <= payload);
+                prop_assert_eq!(published(&selection.payload), &executions[..selected]);
             }
             Err(LanderError::Capacity(reason)) => {
-                prop_assert!(!admitted, "measure {} admitted, yet: {}", measure, reason);
+                prop_assert!(first > payload, "{} fits {}, yet: {}", first, payload, reason);
             }
             Err(error) => return Err(TestCaseError::fail(format!("unexpected error: {error}"))),
         }

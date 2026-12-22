@@ -1,10 +1,5 @@
-pub(crate) mod consensus;
-pub(crate) mod protocol;
-
-pub(crate) mod runtime;
-
-pub(crate) mod consensus_mpt;
-
+pub(crate) mod chain;
+pub(crate) mod http;
 pub(crate) mod vectors;
 
 #[path = "../../tests/support/payload.rs"]

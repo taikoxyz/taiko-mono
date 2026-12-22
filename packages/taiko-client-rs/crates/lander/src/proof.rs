@@ -1,15 +1,9 @@
 //! The external proof boundary: a dummy proof, or Raiko2 SGX proofs ([`crate::raiko2`]).
 
-use crate::types::PreparedBatch;
 use alloy_primitives::Bytes;
 use async_trait::async_trait;
 
-/// Immutable prepared inputs passed to a proof backend.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProofRequest {
-    /// Batch and statement bound before any provider invocation.
-    pub batch: PreparedBatch,
-}
+use crate::types::PreparedBatch;
 
 /// A proof backend's failure, separate from consensus or transport errors.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -31,8 +25,8 @@ pub enum ProofError {
 /// Asynchronous boundary that a real prover can implement without changing landing public inputs.
 #[async_trait]
 pub trait ProofProvider: Send + Sync {
-    /// Produce bytes for this exact request; the provider cannot modify its statement or blobs.
-    async fn prove(&self, request: &ProofRequest) -> std::result::Result<Bytes, ProofError>;
+    /// Produce bytes for this exact batch; the provider cannot modify its statement or blobs.
+    async fn prove(&self, batch: &PreparedBatch) -> std::result::Result<Bytes, ProofError>;
 }
 
 /// Explicit dummy mode: always emits one zero byte, with no cryptographic proof computation.
@@ -41,7 +35,7 @@ pub struct DummyProofProvider;
 
 #[async_trait]
 impl ProofProvider for DummyProofProvider {
-    async fn prove(&self, _request: &ProofRequest) -> std::result::Result<Bytes, ProofError> {
+    async fn prove(&self, _batch: &PreparedBatch) -> std::result::Result<Bytes, ProofError> {
         Ok(Bytes::from_static(&[0]))
     }
 }
@@ -49,30 +43,10 @@ impl ProofProvider for DummyProofProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::protocol::request;
+    use crate::test_utils::chain::batch;
 
     #[tokio::test]
-    async fn dummy_proof_is_exactly_one_zero_byte_through_trait() {
-        let provider: &dyn ProofProvider = &DummyProofProvider;
-        let proof = provider.prove(&request()).await.unwrap();
-        assert_eq!(proof.as_ref(), &[0]);
-        assert_eq!(format!("{proof}"), "0x00");
-    }
-
-    struct Reject;
-    #[async_trait]
-    impl ProofProvider for Reject {
-        async fn prove(&self, _request: &ProofRequest) -> Result<Bytes, ProofError> {
-            Err(ProofError::Rejected("bad witness".into()))
-        }
-    }
-
-    #[tokio::test]
-    async fn alternative_backend_error_survives_trait_boundary() {
-        let provider: &dyn ProofProvider = &Reject;
-        assert_eq!(
-            provider.prove(&request()).await,
-            Err(ProofError::Rejected("bad witness".into()))
-        );
+    async fn dummy_proof_is_exactly_one_zero_byte() {
+        assert_eq!(DummyProofProvider.prove(&batch().await).await.unwrap().as_ref(), &[0]);
     }
 }

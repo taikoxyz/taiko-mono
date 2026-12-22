@@ -4,7 +4,7 @@
 use alloy::sol;
 
 sol!(
-    #[sol(all_derives)]
+    #[sol(all_derives, rpc)]
     IEtnaInbox,
     "tests/fixtures/contracts/EtnaInbox.json"
 );

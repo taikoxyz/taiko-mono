@@ -47,14 +47,11 @@ url = { workspace = true }
 alloy = { workspace = true, features = ["std", "sol-types", "contract", "providers", "rpc-types", "json-abi"] }
 alloy-consensus = { workspace = true }
 alloy-eips = { workspace = true }
-alloy-rlp = { workspace = true }
 anyhow = { workspace = true }
-etna-core = { path = "../../crates/etna-core" }
+base64 = { workspace = true }
 http-body-util = { workspace = true }
-sha2 = { workspace = true }
 tempfile = { workspace = true }
 tendermint = { workspace = true }
-tendermint-proto = { workspace = true }
 test-harness = { path = "../../crates/test-harness" }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }

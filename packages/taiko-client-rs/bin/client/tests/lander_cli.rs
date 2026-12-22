@@ -1,4 +1,4 @@
-//! Execute the actual lander command against pinned deployed contracts and genuine certificates.
+//! Execute the actual lander command against pinned deployed contracts.
 
 #[path = "../../../crates/lander/tests/support/mod.rs"]
 mod contracts_support;
@@ -19,12 +19,7 @@ use test_harness::{DEV_KEY, anvil_request, dev_signer, mine_l1_blocks};
 const CLIENT: &str = env!("CARGO_BIN_EXE_taiko-client");
 
 fn rpc_data(chain: &FixtureChain) -> RpcData {
-    RpcData {
-        chain_id: chain.chain_id.clone(),
-        blocks: chain.blocks.clone(),
-        headers: chain.headers.clone(),
-        validators: chain.validators.validators().iter().map(|v| (v.pub_key, v.power())).collect(),
-    }
+    RpcData { chain_id: chain.chain_id.clone(), blocks: chain.blocks.clone() }
 }
 
 fn inputs(fixture: &ContractFixture, rpc: &FixtureRpc, root: &TempDir) -> Result<CliInputs> {
@@ -100,7 +95,7 @@ fn assert_key_absent(process: &CliProcess) {
 async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let result = async {
-        let mut chain = FixtureChain::new(&fixture).await?;
+        let mut chain = FixtureChain::new(&fixture)?;
         chain.extend(&fixture, 6).await?;
         let rpc = FixtureRpc::start(rpc_data(&chain)).await?;
         let directory = TempDir::new()?;
@@ -147,7 +142,7 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
         wait_checkpoint(&fixture, &mut second, 6).await?;
         ensure!(
             fixture.checkpoint().await? == (6, chain.headers[6].hash_slow()),
-            "recovered CLI checkpoint differs from genuine decided chain"
+            "recovered CLI checkpoint differs from the decided chain"
         );
         ensure!(
             fixture.anvil.provider.get_transaction_count(sender).await? == nonce + 1,

@@ -8,8 +8,8 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
-    ProofRequest,
-    batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
+    PreparedBatch,
+    batch::BatchBuilder,
     comet::HttpCometSource,
     l1::{LandingSource, RpcLandingSource},
 };
@@ -17,51 +17,40 @@ use std::{sync::Arc, time::Duration};
 use support::{
     ContractFixture,
     contracts::{EtnaInbox, receipt, view},
-    fixtures::limits,
 };
 use test_harness::{
     ContractConsensus, Registration, Staking, dev_signer, mine_l1_blocks, set_interval_mining,
     staker, wait_until,
 };
 
-async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(ProofRequest, B256)> {
-    let source = Arc::new(RpcLandingSource::new(
-        f.anvil.provider.clone(),
-        f.l2.provider.clone(),
-        f.params.clone(),
-    ));
+async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(PreparedBatch, B256)> {
+    let source = Arc::new(RpcLandingSource::new(f.anvil.provider.clone(), f.params.clone()));
     let snapshot = source.snapshot().await?;
-    let builder = BatchBuilder::new(
-        Arc::new(HttpCometSource::new(c.cmt.url(), Duration::from_secs(10), 16 * 1024 * 1024)?),
-        source.clone(),
-        BatchBuilderConfig {
-            params: f.params.clone(),
-            limits: limits(),
-            max_batch_blocks: source.deployment(&snapshot).await?.max_batch_blocks,
-        },
-    )?;
-    let request = builder.prepare(snapshot).await?.context("nonempty batch")?;
-    f.expect_statement(request.batch.statement_hash).await?;
-    let landed = support::contracts::land(&f.anvil.provider, &request).await?;
+    let comet = Arc::new(HttpCometSource::new(c.cmt.url(), Duration::from_secs(10))?);
+    let builder = BatchBuilder::new(comet, source, 300);
+    let tip = builder.tip(&snapshot).await?;
+    let batch = builder.prepare(snapshot, tip, usize::MAX).await?.context("nonempty batch")?;
+    f.expect_statement(batch.statement_hash).await?;
+    let landed = support::contracts::land(&f.anvil.provider, &batch).await?;
     ensure!(landed.status(), "dummy landing reverted");
     let event = landed.decoded_log::<EtnaInbox::Landed>().context("real Landed event")?;
-    assert_eq!(event.data.lastHeight, request.batch.input.lastHeight);
-    let height = request.batch.input.lastHeight.to::<u64>();
+    assert_eq!(event.data.lastHeight, batch.input.lastHeight);
+    let height = batch.input.lastHeight.to::<u64>();
     assert_eq!(f.checkpoint().await?.0, height);
     // The record holds the terminal EL and Comet hashes.
     let record = view(
         &f.anvil.provider,
         f.inbox,
-        EtnaInbox::landingsCall { _height: request.batch.input.lastHeight },
+        EtnaInbox::landingsCall { _height: batch.input.lastHeight },
         None,
     )
     .await?;
     assert_eq!(
         (record.elHash, record.cometHash),
-        (request.batch.input.lastBlockHash, request.batch.input.lastCometHash),
+        (batch.input.lastBlockHash, batch.input.lastCometHash),
         "landing record at {height}"
     );
-    Ok((request, landed.transaction_hash))
+    Ok((batch, landed.transaction_hash))
 }
 
 async fn recover_landed_execution(
@@ -130,10 +119,10 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
     assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
     let (first, _) = land(&f, &c).await?;
-    assert!(first.batch.input.lastHeight >= U256::from(h));
+    assert!(first.input.lastHeight >= U256::from(h));
     mine_l1_blocks(p, 3).await?;
     // The other three can decide a block before peer 3 executes it: take its own baseline first.
-    let first_height = first.batch.input.lastHeight.to::<u64>();
+    let first_height = first.input.lastHeight.to::<u64>();
     let history = abci::Store::new(c.app_dir(3));
     let state_path = c.signing_state_path(3);
     let (peer_head, signed_height) = wait_until(
@@ -160,9 +149,9 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
         .load_comet_hash(first_height)?
         .with_context(|| format!("peer 3 holds no Comet block ID at {first_height}"))?;
     ensure!(
-        local_hash == first.batch.input.lastCometHash,
+        local_hash == first.input.lastCometHash,
         "peer 3 holds {local_hash} at {first_height}, landing commits {}",
-        first.batch.input.lastCometHash
+        first.input.lastCometHash
     );
     eprintln!(
         "peer 3 before stop: head={peer_head} signed={signed_height} first_landing={first_height} comet={local_hash}"
@@ -179,7 +168,7 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     c.wait_for_height(old_height + 8).await?;
     let (second, _) = land(&f, &c).await?;
     mine_l1_blocks(p, 3).await?;
-    assert!(second.batch.input.lastHeight > U256::from(old_height));
+    assert!(second.input.lastHeight > U256::from(old_height));
     assert_eq!(c.signing_state(3)?, old_state, "a stopped validator signs nothing");
     c.restart_node(3).await?;
     wait_until(
@@ -187,7 +176,7 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
         Duration::from_secs(120),
         Duration::from_millis(100),
         || async {
-            Ok((c.peers[3].latest_height().await? >= second.batch.input.lastHeight.to::<u64>() + 2)
+            Ok((c.peers[3].latest_height().await? >= second.input.lastHeight.to::<u64>() + 2)
                 .then_some(()))
         },
     )
@@ -207,16 +196,16 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
                 c.app_dir(3).join(abci::store::STATE_FILE),
             )?)?;
             let floor = state.comet_history_floor();
-            ensure!(floor > first.batch.input.lastHeight.to::<u64>(), "pruned at floor {floor}");
+            ensure!(floor > first.input.lastHeight.to::<u64>(), "pruned at floor {floor}");
         }
     }
     ensure!(
-        history.load_comet_hash(second.batch.input.lastHeight.to::<u64>())?.is_some(),
+        history.load_comet_hash(second.input.lastHeight.to::<u64>())?.is_some(),
         "the latest landed checkpoint keeps its Comet block ID"
     );
     assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
     c.stop().await?;
-    recover_landed_execution(&f, &first.batch.blobs.sidecar.blobs, &first.batch.input).await?;
+    recover_landed_execution(&f, &first.blobs.sidecar.blobs, &first.input).await?;
     f.l2.stop().await?;
     f.anvil.stop().await
 }
@@ -256,7 +245,7 @@ async fn four_validator_landing_across_candidate_and_fallback_switches() -> Resu
         assert_eq!(c.cmt.signing_set(joined).await?, candidate);
 
         let (first, _) = land(&f, &c).await?;
-        let first_height = first.batch.input.lastHeight.to::<u64>();
+        let first_height = first.input.lastHeight.to::<u64>();
         ensure!(first_height >= joined, "the first batch ends before the candidate takes over");
         mine_l1_blocks(p, 3).await?;
 
@@ -265,8 +254,8 @@ async fn four_validator_landing_across_candidate_and_fallback_switches() -> Resu
         assert_eq!(c.cmt.signing_set(exited - 1).await?, candidate);
         assert_eq!(c.cmt.signing_set(exited).await?, fallback);
         let (second, _) = land(&f, &c).await?;
-        assert_eq!(second.batch.input.parentHeight, first.batch.input.lastHeight);
-        let second_height = second.batch.input.lastHeight.to::<u64>();
+        assert_eq!(second.input.parentHeight, first.input.lastHeight);
+        let second_height = second.input.lastHeight.to::<u64>();
         ensure!(second_height >= exited, "the second batch ends before the fallback takes over");
         eprintln!("landed (0, {first_height}] across the switch at {joined} and ({first_height}, {second_height}] across the switch back at {exited}"
         );

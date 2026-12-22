@@ -34,8 +34,6 @@ sol!(MockUnzenInbox, "../../crates/lander/tests/fixtures/contracts/MockUnzenInbo
 pub const L2_CHAIN_ID: u64 = 167001;
 /// Seconds.
 pub const MAX_ANCHOR_AGE: u64 = 7_200;
-/// Anvil's third development key: neither the lander nor the admin.
-pub const USER_KEY: &str = "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a";
 /// Anvil's fifth development account: the only account that may send `setEtnaGenesis`.
 pub const GENESIS_SETTER: Address =
     alloy_primitives::address!("15d34AAf54267DB7D7c367839AAf71A00a2C6A65");
@@ -308,45 +306,6 @@ impl ContractFixture {
     }
 }
 
-/// Mines `calls`, `(sender, to, input)`, in one L1 block, as one governance proposal does;
-/// returns it. Gas is estimated against the state before any call; mining resumes at 1 block/s.
-pub async fn transact_in_one_block(
-    provider: &RootProvider,
-    calls: &[(Address, Address, Vec<u8>)],
-) -> Result<u64> {
-    let mut requests = Vec::with_capacity(calls.len());
-    for (sender, to, input) in calls {
-        let mut request =
-            TransactionRequest::default().from(*sender).to(*to).input(input.clone().into());
-        let estimate = provider.estimate_gas(request.clone()).await?;
-        request.gas = Some(estimate.saturating_add(estimate / 5));
-        requests.push(request);
-    }
-    test_harness::set_interval_mining(provider, 0).await?;
-    let sent = async {
-        let mut hashes = Vec::with_capacity(requests.len());
-        for request in requests {
-            hashes.push(*provider.send_transaction(request).await?.tx_hash());
-        }
-        mine_l1_blocks(provider, 1).await?;
-        Ok::<_, anyhow::Error>(hashes)
-    }
-    .await;
-    test_harness::set_interval_mining(provider, 1).await?;
-    let mut block = None;
-    for hash in sent? {
-        let mined = receipt(provider, hash).await?;
-        ensure!(mined.status(), "proposal action {hash} reverted");
-        let number = mined.block_number.context("proposal action receipt without a block")?;
-        ensure!(
-            block.is_none_or(|b| b == number),
-            "proposal actions span blocks {block:?}, {number}"
-        );
-        block = Some(number);
-    }
-    block.context("an empty proposal")
-}
-
 /// Submit one call from an unlocked anvil account.
 pub async fn transact(
     provider: &RootProvider,
@@ -452,26 +411,26 @@ pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionR
     .await
 }
 
-/// Lands `request` with the dummy proof as `signer`; returns the receipt, even a reverted one.
+/// Lands `batch` with the dummy proof as `signer`; returns the receipt, even a reverted one.
 pub async fn land_as(
     provider: &RootProvider,
     signer: PrivateKeySigner,
-    request: &lander::ProofRequest,
+    batch: &lander::PreparedBatch,
 ) -> Result<TransactionReceipt> {
     use lander::tx::LandingSender;
-    let config = lander::config::TxManagerConfig {
+    let config = lander::tx::TxManagerConfig {
         receipt_query_interval: std::time::Duration::from_millis(50),
         ..Default::default()
     };
     let chain_id = provider.get_chain_id().await?;
     let sender = lander::tx::TxSender::new(provider.clone(), signer, config, chain_id).await?;
-    let landed = sender.land(&request.batch, &Bytes::from_static(&[0])).await?;
+    let landed = sender.land(batch, &Bytes::from_static(&[0])).await?;
     receipt(provider, landed.transaction_hash).await
 }
 
 pub async fn land(
     provider: &RootProvider,
-    request: &lander::ProofRequest,
+    batch: &lander::PreparedBatch,
 ) -> Result<TransactionReceipt> {
-    land_as(provider, dev_signer(), request).await
+    land_as(provider, dev_signer(), batch).await
 }

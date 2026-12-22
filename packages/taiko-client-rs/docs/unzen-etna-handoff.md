@@ -60,19 +60,16 @@ execution engine contradiction does.
 ### S's state until the first landing
 
 While the Inbox's latest checkpoint is S, the app reads the L2 SignalService and `EtnaStaking`
-proxies' implementation slots at S before it trusts the chain (SYNC-9-5a), and the lander proves
-both for the first proof (PROOF-6.2-46a). Both use their `--l2.http` endpoint, pinned to S's hash:
-the app with `eth_getStorageAt`, the lander with `eth_getProof` (SYNC-9-16). An endpoint without
-S's state keeps the app's signing closed and the lander waiting, both retrying. reth answers
-historical proofs only within `--rpc.eth-proof-window` blocks of its head, 0 by default, so the
-lander's read fails once the L2 head passes S. Until the first landing is final in own L1, keep
-S's state in each such EL, and give the lander's a proof window of at least `unsettled_limit` (U)
-blocks plus a margin or an archive endpoint. Back-pressure
+proxies' implementation slots at S before it trusts the chain (SYNC-9-5a), with
+`eth_getStorageAt` pinned to S's hash from its `--l2.http` endpoint (SYNC-9-16). An endpoint
+without S's state keeps the app's signing closed, and the app retries. The prover of the first
+landing opens both slots at S with `eth_getProof` (PROOF-6.2-46a); reth answers historical proofs
+only within `--rpc.eth-proof-window` blocks of its head, 0 by default. Until the first landing is
+final in own L1, keep S's state in each such EL, and give the prover's a proof window of at least
+`unsettled_limit` (U) blocks plus a margin or an archive endpoint. Back-pressure
 keeps the head within U blocks of the checkpoint its anchors show, but the head can pass S + U
 once the first landing executes, before it is final. After the first landing no node needs S's
-state. The lander's endpoint needs a proof window of at least `unsettled_limit` +
-`maxBatchBlocks` blocks on every network anyway, for the `EtnaStaking` proofs of each batch (see
-the README's lander section).
+state.
 
 ## Moving a node to Etna
 
@@ -170,7 +167,7 @@ cast call --rpc-url "$L1_RPC" "$ETNA_INBOX" 'landings(uint256)((uint48,uint48,by
 | Before the fork time, before the Unzen cutoff, or while an Unzen proposal is not finalized | Reverts. The multisig sends the same S again later.                                                                                                                                                                                                                   |
 | Any sender other than the multisig                                                         | Reverts (`NotGenesisSetter`).                                                                                                                                                                                                                                         |
 | No checkpoint at S, a zero finalized hash or a zero checkpoint root                        | Reverts. The start remains unset.                                                                                                                                                                                                                                     |
-| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: `abci` refuses to start because its EL holds another block at that height, the lander refuses S's header, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
+| Another checkpointed height than Unzen's finalized tip                                     | The write succeeds and is final once its block is: `abci` refuses to start because its EL holds another block at that height, and the guests reject the start. The multisig cannot retry (`StartAlreadyWritten`); escalate to the DAO. |
 
 A second successful write is impossible (`StartAlreadyWritten`), and from the start write on the
 Unzen checkpoint forwarder reverts at every height (`ForwardingClosed`). Neither a landing nor
@@ -185,21 +182,16 @@ landing may end at any height above S. Generation 0's generation keys, the Comet
 validators, sign S + 1 and S + 2; from then on every block H decides the set that signs H + 2
 under the staking rules, as on a new network.
 
-If the candidate is usable at S + 1, expect it to sign S + 3. If a handover stalls at H + 2,
-the lander can use the signed H + 1 tip commit that CometBFT returns with `canonical: false`.
-The commit still has to certify H + 1 with more than 2/3 of the fallback signing power.
+If the candidate is usable at S + 1, expect it to sign S + 3.
 
 The lander reads no Unzen state: the start write already required closed, fully proven Unzen
 proposals, so the first landing is built from S like any other once blocks above it are decided.
-It checks its EL header of S against the recorded height and hash, so a wrong height stops it as it
-stops the nodes.
 
-The first proof request retains and host-verifies EIP-1186 proofs of the L2 SignalService and
+The first landing's proof must also verify EIP-1186 proofs of the L2 SignalService and
 `EtnaStaking` proxies' EIP-1967 implementation slots under S's state root (PROOF-6.2-46a), the
-latter at the staking address the configuration hash commits, read as
-[above](#ss-state-until-the-first-landing). The included DummyProofProvider remains suitable
-only for development deployments; a real backend must verify this witness as well as the
-remaining private inputs.
+latter at the staking address the configuration hash commits. The prover reads them itself, as
+[above](#ss-state-until-the-first-landing). Raiko2 needs the network's switching profile for that
+landing; without one it fails each request, and the lander keeps retrying.
 
 At nonzero S, a [start at a landed checkpoint](../README.md#start-decision) authenticates against the fixed
 Comet genesis, and `etna-el-import install` uses the original EL block-zero chainspec independently

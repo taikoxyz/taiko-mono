@@ -315,19 +315,8 @@ pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
+/// Sends the Inbox owner's `recover` at the landed checkpoint `c`.
 pub async fn recover_and_finalize(f: &ContractFixture, c: u64) -> Result<()> {
-    let p = &f.anvil.provider;
-    let (owner, call) = recover_call(f, c).await?;
-    transact(p, owner, f.inbox, call).await?;
-    mine_l1_blocks(p, 3).await?;
-    Ok(())
-}
-
-/// The Inbox owner and its `recover` calldata at the landed checkpoint `c`.
-pub async fn recover_call(
-    f: &ContractFixture,
-    c: u64,
-) -> Result<(alloy_primitives::Address, Vec<u8>)> {
     let p = &f.anvil.provider;
     let nonce = view(p, f.inbox, EtnaInbox::recoveryNonceCall {}, None).await?;
     let now =
@@ -338,9 +327,10 @@ pub async fn recover_call(
         _expectedRecoveryNonce: nonce,
         _validUntil: U256::from(now + 3600),
         _rules: U48::ZERO,
-    }
-    .abi_encode();
-    Ok((owner, call))
+    };
+    transact(p, owner, f.inbox, call.abi_encode()).await?;
+    mine_l1_blocks(p, 3).await?;
+    Ok(())
 }
 
 pub async fn wait_checkpoint(

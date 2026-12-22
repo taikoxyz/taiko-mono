@@ -1,21 +1,16 @@
-//! Bounded, read-only CometBFT JSON-RPC collection.
+//! Decided blocks from the operator's own CometBFT node, over JSON-RPC.
 
 use std::time::Duration;
 
-use abci::{config::MAX_SET_MEMBERS, key::ConsensusKey};
+use abci::{ExecutionBlock, envelope::single_envelope};
+use alloy_primitives::{B256, Bytes};
 use async_trait::async_trait;
-use etna_core::comet::native::{Commit, RawBlock};
-use futures::StreamExt;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tendermint::block::{Header, Id};
-use tendermint_proto::v0_38::types::Header as RawHeader;
 use url::Url;
 
-use crate::{
-    error::{LanderError, Result},
-    types::CertifiedBlock,
-};
+use crate::error::{LanderError, Result};
 
 /// Node identity and latest locally decided block height.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,28 +21,31 @@ pub struct CometStatus {
     pub height: u64,
 }
 
-/// Read-only block and certificate source.
+/// What a landing needs of one decided block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecidedBlock {
+    /// The CometBFT block hash.
+    pub comet_hash: B256,
+    /// The execution block it decided.
+    pub execution: ExecutionBlock,
+}
+
+/// Read-only source of decided blocks.
 #[async_trait]
 pub trait CometSource: Send + Sync {
     /// Reads chain identity and available decided progress.
     async fn status(&self) -> Result<CometStatus>;
-    /// Reads a complete block and its decision certificate at exactly `height`.
-    async fn block(&self, height: u64) -> Result<CertifiedBlock>;
-    /// Reads the unauthenticated keys and powers stored for `height` (`/validators`), in the
-    /// node's order; the caller checks them against a header. More than [`MAX_SET_MEMBERS`]
-    /// members or a malformed page is [`LanderError::Encoding`].
-    async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>>;
+    /// Reads the decided block at `height`.
+    async fn block(&self, height: u64) -> Result<DecidedBlock>;
 }
 
-/// HTTP JSON-RPC source with a bounded response body.
+/// HTTP JSON-RPC source.
 #[derive(Clone, Debug)]
 pub struct HttpCometSource {
     /// Endpoint; may hold credentials, so errors never include it.
     url: Url,
     /// Client whose timeout covers the whole request, body included.
     client: reqwest::Client,
-    /// Maximum accumulated JSON bytes of one RPC response.
-    max_response_bytes: usize,
 }
 
 /// JSON-RPC envelope.
@@ -89,144 +87,83 @@ struct SyncInfo {
     latest_block_height: String,
 }
 
-/// Result from `/block`.
+/// Fields used from `/block`.
 #[derive(Deserialize)]
 struct BlockResponse {
     /// Block ID.
-    block_id: Id,
-    /// The block, decoded losslessly.
-    #[serde(deserialize_with = "deserialize_block")]
-    block: RawBlock,
+    block_id: BlockId,
+    /// The block.
+    block: Block,
 }
 
-/// Decodes a block with `native::decode_block`.
-fn deserialize_block<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<RawBlock, D::Error> {
-    crate::native::decode_block(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-}
-
-/// Reads `/commit`'s header through its protobuf form, restoring a Unix-epoch time.
-fn deserialize_header<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Header, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    let timestamp = value
-        .get("time")
-        .cloned()
-        .ok_or_else(|| serde::de::Error::custom("missing header time"))?;
-    let time: tendermint_proto::google::protobuf::Timestamp =
-        serde_json::from_value(timestamp).map_err(serde::de::Error::custom)?;
-    let mut header: RawHeader = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-    header.time = Some(time);
-    header.try_into().map_err(serde::de::Error::custom)
-}
-
-/// Result from `/commit`.
+/// Fields used from `block_id`.
 #[derive(Deserialize)]
-struct CommitResponse {
-    /// Header and its certificate.
-    signed_header: SignedHeader,
+struct BlockId {
+    /// CometBFT block hash.
+    hash: B256,
 }
 
-/// The most validators stock CometBFT's `/validators` returns per page.
-const VALIDATORS_PER_PAGE: usize = 100;
-
-/// `/commit`'s header and certificate, checked against `/block`'s header.
+/// Fields used from `block`.
 #[derive(Deserialize)]
-struct SignedHeader {
-    /// Header the certificate signs.
-    #[serde(deserialize_with = "deserialize_header")]
-    header: Header,
-    /// Decision certificate for that header.
-    commit: Commit,
+struct Block {
+    /// Block data.
+    data: BlockData,
+}
+
+/// Fields used from `block.data`.
+#[derive(Deserialize)]
+struct BlockData {
+    /// Base64 transactions; an Etna block has one, its envelope.
+    txs: Vec<String>,
 }
 
 impl HttpCometSource {
-    /// Constructs a bounded HTTP(S) source with a nonzero end-to-end RPC deadline.
-    pub fn new(url: Url, timeout: Duration, max_response_bytes: usize) -> Result<Self> {
-        if !matches!(url.scheme(), "http" | "https") || timeout.is_zero() || max_response_bytes == 0
-        {
-            return Err(LanderError::Configuration(
-                "Comet RPC requires HTTP(S), nonzero timeout and response limit".into(),
-            ));
-        }
+    /// An HTTP(S) source with one deadline per request.
+    pub fn new(url: Url, timeout: Duration) -> Result<Self> {
         let client = reqwest::Client::builder()
             .timeout(timeout)
             .build()
             .map_err(|e| LanderError::Configuration(format!("Comet HTTP client: {e}")))?;
-        Ok(Self { url, client, max_response_bytes })
+        Ok(Self { url, client })
     }
 
-    /// Sends one RPC, reading at most `max_response_bytes` of body.
+    /// Sends one RPC. Errors never quote the URL or the reply, which may hold credentials.
     async fn rpc<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+        let transport =
+            |e: reqwest::Error| temporary(method, format!("transport: {}", e.without_url()));
         let response = self
             .client
             .post(self.url.clone())
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":&params}))
             .send()
             .await
-            .map_err(|e| {
-                LanderError::Temporary(format!("Comet {method} transport: {}", e.without_url()))
-            })?;
+            .map_err(transport)?;
         if !response.status().is_success() {
-            return Err(LanderError::Temporary(format!(
-                "Comet {method} HTTP status {}",
-                response.status()
-            )));
+            return Err(temporary(method, format!("HTTP status {}", response.status())));
         }
-        if response.content_length().is_some_and(|length| length > self.max_response_bytes as u64) {
-            return Err(LanderError::Capacity(format!(
-                "Comet {method} response exceeds {} bytes",
-                self.max_response_bytes
-            )));
-        }
-        let mut body = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| {
-                LanderError::Temporary(format!("Comet {method} body: {}", e.without_url()))
-            })?;
-            let length = body
-                .len()
-                .checked_add(chunk.len())
-                .filter(|length| *length <= self.max_response_bytes)
-                .ok_or_else(|| {
-                    LanderError::Capacity(format!(
-                        "Comet {method} response exceeds {} bytes",
-                        self.max_response_bytes
-                    ))
-                })?;
-            body.reserve(length - body.len());
-            body.extend_from_slice(&chunk);
-        }
-        let response: RpcResponse<T> = serde_json::from_slice(&body).map_err(|e| {
-            // JSON data errors can quote upstream string values, including provider credentials.
-            let message = format!(
-                "Comet {method} JSON response {:?} at line {} column {}",
-                e.classify(),
-                e.line(),
-                e.column()
-            );
-            if e.is_syntax() || e.is_eof() {
-                LanderError::Temporary(message)
-            } else {
-                LanderError::Encoding(message)
-            }
+        let body = response.bytes().await.map_err(transport)?;
+        let reply: RpcResponse<T> = serde_json::from_slice(&body).map_err(|e| {
+            temporary(method, format!("malformed reply at line {} column {}", e.line(), e.column()))
         })?;
-        if let Some(error) = response.error {
-            // Providers may echo the authenticated URL in error messages or data.
-            let detail = format!("Comet {method}: JSON-RPC code {}", error.code);
-            return Err(if matches!(method, "block" | "commit") {
-                LanderError::Unavailable(detail)
-            } else {
-                LanderError::Temporary(detail)
-            });
+        match reply {
+            RpcResponse { result: Some(result), error: None } => Ok(result),
+            RpcResponse { error: Some(error), .. } if method == "block" => {
+                Err(LanderError::Unavailable(format!(
+                    "Comet block {}: JSON-RPC code {}",
+                    params["height"], error.code
+                )))
+            }
+            RpcResponse { error, .. } => Err(temporary(
+                method,
+                format!("no result, JSON-RPC code {:?}", error.map(|error| error.code)),
+            )),
         }
-        response
-            .result
-            .ok_or_else(|| LanderError::Encoding(format!("Comet {method} response has no result")))
     }
+}
+
+/// A retryable failure of the Comet RPC `method`.
+fn temporary(method: &str, reason: String) -> LanderError {
+    LanderError::Temporary(format!("Comet {method}: {reason}"))
 }
 
 #[async_trait]
@@ -236,464 +173,82 @@ impl CometSource for HttpCometSource {
         let height = response
             .sync_info
             .latest_block_height
-            .parse::<u64>()
-            .map_err(|e| LanderError::Encoding(format!("Comet status height: {e}")))?;
-        if height > i64::MAX as u64 {
-            return Err(LanderError::Encoding("Comet status height exceeds int64".into()));
-        }
+            .parse()
+            .map_err(|e| temporary("status", format!("height: {e}")))?;
         Ok(CometStatus { chain_id: response.node_info.network, height })
     }
 
-    async fn block(&self, height: u64) -> Result<CertifiedBlock> {
-        if height == 0 || height > i64::MAX as u64 {
-            return Err(LanderError::Configuration(format!(
-                "Comet height {height} is outside 1..=int64::MAX"
-            )));
-        }
-        let params = json!({"height":height.to_string()});
+    async fn block(&self, height: u64) -> Result<DecidedBlock> {
         let response: BlockResponse =
-            self.rpc("block", params.clone()).await.map_err(|e| annotate_history(e, height))?;
-        let certificate: CommitResponse =
-            self.rpc("commit", params).await.map_err(|e| annotate_history(e, height))?;
-        let pair = CertifiedBlock::from_raw(response.block, certificate.signed_header.commit)
-            .map_err(|e| LanderError::Safety(format!("Comet block at height {height}: {e}")))?;
-        if pair.block.header.height.value() != height ||
-            pair.commit.height.value() != height ||
-            certificate.signed_header.header != pair.block.header ||
-            response.block_id != pair.commit.block_id ||
-            response.block_id.hash != pair.block.header.hash()
-        {
-            return Err(LanderError::Safety(format!(
-                "Comet block/commit/header identity disagrees at height {height}"
-            )));
-        }
-        Ok(pair)
-    }
-
-    /// Reads keys and powers only: the RPC rebuilds priorities and the proposer, which must
-    /// never be trusted.
-    async fn archive_validators(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
-        #[derive(Deserialize)]
-        struct Row {
-            /// Public key.
-            pub_key: abci::key::CometPublicKey,
-            /// Decimal string.
-            voting_power: String,
-        }
-        #[derive(Deserialize)]
-        struct Page {
-            /// Height served.
-            block_height: String,
-            /// Validators across all pages.
-            total: String,
-            /// This page's rows, in order.
-            validators: Vec<Row>,
-        }
-        let invalid = || LanderError::Encoding("invalid archive validators page".into());
-        let mut out = Vec::new();
-        let mut page = 1;
-        let mut expected = None;
-        let per_page = VALIDATORS_PER_PAGE.to_string();
-        loop {
-            let result: Page = self
-                .rpc(
-                    "validators",
-                    json!({"height":height.to_string(),"page":page.to_string(),"per_page":per_page}),
-                )
-                .await?;
-            let total = result.total.parse::<usize>().map_err(|_| invalid())?;
-            if result.block_height != height.to_string() ||
-                total == 0 ||
-                total > MAX_SET_MEMBERS ||
-                expected.replace(total).is_some_and(|v| v != total) ||
-                result.validators.len() !=
-                    VALIDATORS_PER_PAGE.min(total.saturating_sub(out.len()))
-            {
-                return Err(invalid())
-            }
-            for r in result.validators {
-                out.push((r.pub_key.0, r.voting_power.parse().map_err(|_| invalid())?))
-            }
-            if out.len() == total {
-                return Ok(out)
-            }
-            page += 1;
-        }
-    }
-}
-
-/// Adds the height to an [`LanderError::Unavailable`] error.
-fn annotate_history(error: LanderError, height: u64) -> LanderError {
-    match error {
-        LanderError::Unavailable(message) => {
-            LanderError::Unavailable(format!("height {height}: {message}"))
-        }
-        other => other,
+            self.rpc("block", json!({"height":height.to_string()})).await?;
+        let txs = response
+            .block
+            .data
+            .txs
+            .iter()
+            .map(|tx| BASE64_STANDARD.decode(tx).map(Bytes::from))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| temporary("block", format!("transaction at height {height}: {e}")))?;
+        let envelope = single_envelope(&txs)
+            .map_err(|e| LanderError::Safety(format!("Comet block {height}: {e}")))?;
+        Ok(DecidedBlock { comet_hash: response.block_id.hash, execution: envelope.block })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::consensus::{committee, pair};
-    use alloy_primitives::B256;
-    use etna_core::comet::verify::{verify_body_at_start, verify_native_commit};
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
+    use crate::test_utils::{chain, http::serve};
 
-    async fn source(
-        responses: Vec<(Value, Duration)>,
-        limit: usize,
-        timeout: Duration,
-    ) -> HttpCometSource {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
-        tokio::spawn(async move {
-            for (response, delay) in responses {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                loop {
-                    let mut chunk = [0; 4096];
-                    let read = stream.read(&mut chunk).await.unwrap();
-                    if read == 0 {
-                        break;
-                    }
-                    request.extend_from_slice(&chunk[..read]);
-                    if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
-                        let text = String::from_utf8_lossy(&request[..end]);
-                        let length = text
-                            .lines()
-                            .find_map(|line| {
-                                line.split_once(':')
-                                    .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                                    .map(|(_, value)| value.trim().parse::<usize>().unwrap())
-                            })
-                            .unwrap_or(0);
-                        if request.len() >= end + 4 + length {
-                            break;
-                        }
-                    }
-                }
-                tokio::time::sleep(delay).await;
-                let body = response.get("__body").and_then(Value::as_str).map_or_else(
-                    || serde_json::to_vec(&response).unwrap(),
-                    |raw| raw.as_bytes().to_vec(),
-                );
-                let chunked = response.get("__chunked").and_then(Value::as_bool).unwrap_or(false);
-                let header = if chunked {
-                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-                        .to_string()
-                } else {
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    )
-                };
-                let _ = stream.write_all(header.as_bytes()).await;
-                if chunked {
-                    let _ = stream.write_all(format!("{:x}\r\n", body.len()).as_bytes()).await;
-                }
-                let _ = stream.write_all(&body).await;
-                if chunked {
-                    let _ = stream.write_all(b"\r\n0\r\n\r\n").await;
-                }
-            }
-        });
-        HttpCometSource::new(url, timeout, limit).unwrap()
+    async fn source(reply: Value) -> HttpCometSource {
+        let (url, _) = serve(move |_| (200, reply.clone())).await;
+        HttpCometSource::new(url, Duration::from_secs(5)).unwrap()
     }
 
-    fn success(value: Value) -> (Value, Duration) {
-        (json!({"jsonrpc":"2.0","id":1,"result":value}), Duration::ZERO)
+    fn result(value: Value) -> Value {
+        json!({"jsonrpc":"2.0","id":1,"result":value})
     }
 
     #[tokio::test]
-    async fn rpc_errors_do_not_echo_credentials_from_upstream_messages_or_data() {
+    async fn rpc_errors_do_not_echo_credentials_from_upstream_replies() {
         let endpoint = "https://user-secret:pass-secret@provider/path-secret?key=query-secret";
-        let responses = [
+        for reply in [
             json!({"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":endpoint,"data":endpoint}}),
-            json!({"jsonrpc":"2.0","id":1,"result":endpoint}),
-        ];
-        for response in responses {
-            let rpc = source(vec![(response, Duration::ZERO)], 8192, Duration::from_secs(2)).await;
-            let error = rpc.status().await.unwrap_err();
-            let rendered = format!("{error} {error:?}");
-            for secret in ["user-secret", "pass-secret", "path-secret", "query-secret"] {
-                assert!(!rendered.contains(secret), "upstream error exposed {secret}");
-            }
+            result(json!(endpoint)),
+            json!("<html>gateway unavailable</html>"),
+        ] {
+            let error = source(reply).await.status().await.unwrap_err();
+            assert!(matches!(error, LanderError::Temporary(_)), "{error}");
+            assert!(!error.to_string().contains("secret"), "{error}");
         }
     }
 
     #[tokio::test]
-    async fn retries_gateway_html_empty_and_truncated_json_on_http_success() {
-        for body in ["<html>gateway unavailable</html>", "", "{\"result\":"] {
-            let rpc = source(
-                vec![(json!({"__body":body}), Duration::ZERO)],
-                8192,
-                Duration::from_secs(2),
-            )
-            .await;
-            assert!(matches!(rpc.block(1).await, Err(LanderError::Temporary(_))), "{body}");
-        }
-    }
-
-    #[tokio::test]
-    async fn authenticates_stock_go_duplicate_extended_nil_and_light_client_evidence() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../etna-core/testdata/cometbft-v0.40/vectors.json"
-        ))
-        .unwrap();
-        let (_, committee, _) = crate::test_utils::consensus::stock_go_committee(&[10, 30]);
-        for vector in fixture["vectors"].as_array().unwrap() {
-            let rpc = source(
-                vec![success(vector["block_rpc"].clone()), success(vector["commit_rpc"].clone())],
-                128 * 1024,
-                Duration::from_secs(2),
-            )
-            .await;
-            let pair = rpc.block(1).await.unwrap();
-            verify_native_commit(
-                &pair.commit,
-                &pair.block.header,
-                &committee.validators,
-                "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4",
-            )
-            .unwrap();
-            let result = verify_body_at_start(pair.view(), 1, 0);
-            assert!(result.is_ok(), "{}: {result:?}", vector["name"]);
-            let expected =
-                alloy_primitives::hex::decode(vector["block_proto"].as_str().unwrap()).unwrap();
-            assert_eq!(pair.raw_block.as_ref(), expected.as_slice(), "{}", vector["name"]);
-            assert_eq!(
-                pair.block.header.evidence_hash.unwrap().as_bytes(),
-                alloy_primitives::hex::decode(vector["evidence_hash"].as_str().unwrap()).unwrap(),
-            );
-            assert_eq!(
-                pair.commit.block_id.part_set_header.total,
-                vector["parts_total"].as_u64().unwrap() as u32
-            );
-            assert_eq!(
-                pair.commit.block_id.part_set_header.hash.as_bytes(),
-                alloy_primitives::hex::decode(vector["parts_hash"].as_str().unwrap()).unwrap(),
-            );
-            let mut changed = pair.clone();
-            changed.block.header.time = tendermint::Time::from_unix_timestamp(999, 0).unwrap();
-            assert!(verify_body_at_start(changed.view(), 1, 0).is_err());
-            let mut noncanonical = pair.clone();
-            let mut bytes = noncanonical.raw_block.to_vec();
-            bytes.extend_from_slice(&[0xf8, 0x07, 0x01]);
-            noncanonical.raw_block = bytes.into();
-            assert!(verify_body_at_start(noncanonical.view(), 1, 0).is_err());
-        }
-    }
-
-    #[tokio::test]
-    async fn reads_stock_go_blocks_and_commits_byte_for_byte() {
-        use prost::Message;
-        use tendermint_proto::v0_38::types::Commit as RawCommit;
-
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../etna-core/testdata/cometbft-v0.40/differential.json"
-        ))
-        .unwrap();
-        let hex = |value: &Value| alloy_primitives::hex::decode(value.as_str().unwrap()).unwrap();
-        for vector in fixture["vectors"].as_array().unwrap() {
-            let name = vector["name"].as_str().unwrap();
-            let height = vector["height"].as_u64().unwrap();
-            let powers: Vec<u64> = vector["powers"]
-                .as_str()
-                .unwrap()
-                .split(',')
-                .map(|power| power.parse().unwrap())
-                .collect();
-            let rpc = source(
-                vec![success(vector["block_rpc"].clone()), success(vector["commit_rpc"].clone())],
-                1 << 20,
-                Duration::from_secs(2),
-            )
-            .await;
-            let pair = rpc.block(height).await.unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(pair.raw_block.as_ref(), hex(&vector["block_proto"]), "{name}: block");
-            assert_eq!(
-                RawCommit::from(pair.commit.clone()).encode_to_vec(),
-                hex(&vector["commit_proto"]),
-                "{name}: commit"
-            );
-            let (_, committee, _) = crate::test_utils::consensus::stock_go_committee(&powers);
-            let certificate = verify_native_commit(
-                &pair.commit,
-                &pair.block.header,
-                &committee.validators,
-                "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4",
-            );
-            if pair.block.header.version.app == abci::app::APP_VERSION {
-                certificate.unwrap_or_else(|e| panic!("{name}: {e}"));
-            } else {
-                assert!(
-                    certificate.is_err(),
-                    "foreign app version is lossless wire, not Etna authorization"
-                );
-            }
-            assert_eq!(
-                pair.block.header.evidence_hash.unwrap().as_bytes(),
-                hex(&vector["evidence_hash"]),
-                "{name}"
-            );
-            assert_eq!(
-                pair.commit.block_id.part_set_header.hash.as_bytes(),
-                hex(&vector["parts_hash"]),
-                "{name}"
-            );
-            assert_eq!(
-                u64::from(pair.commit.block_id.part_set_header.total),
-                vector["parts_total"].as_u64().unwrap(),
-                "{name}"
-            );
-            verify_body_at_start(pair.view(), height, 0).unwrap_or_else(|e| panic!("{name}: {e}"));
-        }
-    }
-
-    #[tokio::test]
-    async fn decodes_string_height_and_preserves_typed_block_commit() {
-        let status=source(vec![success(json!({"node_info":{"network":"etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4"},"sync_info":{"latest_block_height":"27"}}))],8192,Duration::from_secs(2)).await;
+    async fn reads_the_decided_height_and_block() {
+        let status = json!({"node_info":{"network":"etna-x"},
+            "sync_info":{"latest_block_height":"27"}});
         assert_eq!(
-            status.status().await.unwrap(),
-            CometStatus {
-                chain_id: "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4".into(),
-                height: 27
-            }
+            source(result(status)).await.status().await.unwrap(),
+            CometStatus { chain_id: "etna-x".into(), height: 27 }
         );
-        let (_, committee, keys) = committee(&[1]);
-        let block = pair(1, B256::ZERO, &committee, &keys, None);
-        let rpc=source(vec![success(json!({"block_id":block.commit.block_id,"block":block.block_proto().unwrap()})),success(json!({"signed_header":{"header":block.block.header,"commit":block.commit},"canonical":true}))],128*1024,Duration::from_secs(2)).await;
-        assert_eq!(rpc.block(1).await.unwrap(), block);
-    }
-
-    /// At the tip, stock `/commit` marks the node's seen commit `canonical: false`. A handover
-    /// stalled at H + 2 leaves it as H + 1's only commit, so it reads like a canonical one;
-    /// `verify_native_commit` still checks its signers.
-    #[tokio::test]
-    async fn reads_the_tip_commit_marked_noncanonical() {
-        let (_, committee, keys) = committee(&[1]);
-        let block = pair(1, B256::ZERO, &committee, &keys, None);
-        let rpc = source(
-            vec![
-                success(
-                    json!({"block_id":block.commit.block_id,"block":block.block_proto().unwrap()}),
-                ),
-                success(
-                    json!({"signed_header":{"header":block.block.header,"commit":block.commit},"canonical":false}),
-                ),
-            ],
-            128 * 1024,
-            Duration::from_secs(2),
-        )
-        .await;
-        assert_eq!(rpc.block(1).await.unwrap(), block);
-    }
-
-    #[tokio::test]
-    async fn rejects_requested_height_disagreement_and_reports_pruned_history() {
-        let (_, committee, keys) = committee(&[1]);
-        let block = pair(1, B256::ZERO, &committee, &keys, None);
-        let rpc = source(
-            vec![
-                success(
-                    json!({"block_id":block.commit.block_id,"block":block.block_proto().unwrap()}),
-                ),
-                success(
-                    json!({"signed_header":{"header":block.block.header,"commit":block.commit}}),
-                ),
-            ],
-            128 * 1024,
-            Duration::from_secs(2),
-        )
-        .await;
-        assert!(matches!(rpc.block(2).await, Err(LanderError::Safety(_))));
-        let rpc=source(vec![(json!({"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"height below base","data":"pruned"}}),Duration::ZERO)],8192,Duration::from_secs(2)).await;
-        let error = rpc.block(7).await.unwrap_err();
-        assert!(matches!(error, LanderError::Unavailable(_)));
-        assert!(error.to_string().contains("height 7"));
-    }
-
-    fn validator_pages(height: u64, total: usize, members: &[(ConsensusKey, u64)]) -> Vec<Value> {
-        members
-            .chunks(VALIDATORS_PER_PAGE)
-            .map(|page| {
-                json!({
-                    "block_height": height.to_string(),
-                    "total": total.to_string(),
-                    "count": page.len().to_string(),
-                    "validators": page.iter().map(|(key, power)| json!({
-                        "address": key.address(),
-                        "pub_key": abci::key::CometPublicKey(*key),
-                        "voting_power": power.to_string(),
-                        "proposer_priority": "0",
-                    })).collect::<Vec<_>>(),
-                })
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn validators_answer_above_128_is_refused() {
-        let (_, set, _) = committee(&[1; MAX_SET_MEMBERS]);
-        let full = &set.members[..];
-        let (_, extra, _) = crate::test_utils::consensus::stock_go_committee(&[1]);
-        let members = [full, &extra.members].concat();
-        let pages = validator_pages(12, full.len(), full);
-        let rpc =
-            source(pages.into_iter().map(success).collect(), 1 << 20, Duration::from_secs(2)).await;
-        assert_eq!(rpc.archive_validators(12).await.unwrap(), full);
-        let pages = validator_pages(12, members.len(), &members);
-        let rpc =
-            source(pages.into_iter().map(success).collect(), 1 << 20, Duration::from_secs(2)).await;
-        let error = rpc.archive_validators(12).await.unwrap_err();
-        assert!(matches!(error, LanderError::Encoding(_)), "{error}");
-        let mut changed = validator_pages(12, full.len(), full);
-        changed[1]["total"] = json!("129");
-        let mut short = validator_pages(12, full.len(), full);
-        short[1]["validators"].as_array_mut().unwrap().pop();
-        let mut wrong_height = validator_pages(12, full.len(), full);
-        wrong_height[0]["block_height"] = json!("11");
-        for pages in [changed, short, wrong_height] {
-            let rpc =
-                source(pages.into_iter().map(success).collect(), 1 << 20, Duration::from_secs(2))
-                    .await;
-            let error = rpc.archive_validators(12).await.unwrap_err();
-            assert!(matches!(error, LanderError::Encoding(_)), "{error}");
+        let decided = chain::decided(7, B256::repeat_byte(1), 10);
+        let envelope = abci::EtnaEnvelope { block: decided.execution.clone(), anchor: None };
+        let tx = BASE64_STANDARD.encode(envelope.encode());
+        let hash = alloy_primitives::hex::encode_upper(decided.comet_hash);
+        let block = |txs: Value| {
+            result(json!({"block_id":{"hash":hash},"block":{"header":{},"data":{"txs":txs}}}))
+        };
+        assert_eq!(source(block(json!([tx]))).await.block(7).await.unwrap(), decided);
+        for txs in [json!([]), json!([tx, tx]), json!(["AAAA"])] {
+            let error = source(block(txs)).await.block(7).await.unwrap_err();
+            assert!(matches!(error, LanderError::Safety(_)), "{error}");
         }
     }
 
     #[tokio::test]
-    async fn bounds_response_size_and_rpc_deadline() {
-        let rpc =
-            source(vec![success(json!({"padding":"x".repeat(4096)}))], 64, Duration::from_secs(2))
-                .await;
-        assert!(matches!(rpc.status().await, Err(LanderError::Capacity(_))));
-        let rpc = source(
-            vec![(json!({"__chunked":true,"result":{"padding":"x".repeat(4096)}}), Duration::ZERO)],
-            64,
-            Duration::from_secs(2),
-        )
-        .await;
-        assert!(matches!(rpc.status().await, Err(LanderError::Capacity(_))));
-        let rpc = source(
-            vec![(json!({"result":{}}), Duration::from_millis(200))],
-            8192,
-            Duration::from_millis(20),
-        )
-        .await;
-        assert!(matches!(rpc.status().await, Err(LanderError::Temporary(_))));
-        let rpc = source(
-            vec![success(
-                json!({"node_info":{"network":"etna"},"sync_info":{"latest_block_height":27}}),
-            )],
-            8192,
-            Duration::from_secs(2),
-        )
-        .await;
-        assert!(matches!(rpc.status().await, Err(LanderError::Encoding(_))));
+    async fn a_pruned_block_names_its_height() {
+        let pruned = json!({"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"pruned"}});
+        let error = source(pruned).await.block(7).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Unavailable(m) if m.contains("\"7\"")), "{error}");
     }
 }

@@ -10,15 +10,15 @@ use alloy::{
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::RootProvider;
 use async_trait::async_trait;
-use base_tx_manager::{
-    NoopTxMetrics, SimpleTxManager, TxCandidate, TxManager, TxManagerConfig, TxManagerError,
-};
+use base_tx_manager::{NoopTxMetrics, SimpleTxManager, TxCandidate, TxManager, TxManagerError};
 
 use crate::{
     contracts::IEtnaInbox::{AlreadySettled, landCall},
     error::{LanderError, Result},
     types::PreparedBatch,
 };
+
+pub use base_tx_manager::TxManagerConfig;
 
 /// V1 `land(input, leaves, proof)` calldata.
 pub fn land_calldata(batch: &PreparedBatch, proof: &Bytes) -> Vec<u8> {
@@ -165,15 +165,15 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::runtime::request;
+    use crate::test_utils::chain::batch;
 
-    #[test]
-    fn calldata_binds_the_job_input_leaves_and_proof() {
-        let request = request();
+    #[tokio::test]
+    async fn calldata_binds_the_job_input_leaves_and_proof() {
+        let batch = batch().await;
         let proof = Bytes::from_static(&[0]);
-        let call = landCall::abi_decode(&land_calldata(&request.batch, &proof)).unwrap();
-        assert_eq!(call._input, request.batch.input);
-        assert_eq!(call._leaves, request.batch.leaves);
+        let call = landCall::abi_decode(&land_calldata(&batch, &proof)).unwrap();
+        assert_eq!(call._input, batch.input);
+        assert_eq!(call._leaves, batch.leaves);
         assert_eq!(call._proof, proof);
     }
 

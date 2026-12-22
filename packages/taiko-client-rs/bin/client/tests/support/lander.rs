@@ -8,10 +8,10 @@ use std::{
     time::Duration,
 };
 
-use alloy_consensus::Header;
 use anyhow::{Context, Result, bail, ensure};
 use axum::{Json, Router, extract::State, routing::post};
-use lander::CertifiedBlock;
+use base64::{Engine, prelude::BASE64_STANDARD};
+use lander::comet::DecidedBlock;
 use serde_json::{Value, json};
 use tokio::{
     process::{Child, Command},
@@ -21,17 +21,14 @@ use tokio::{
 };
 use url::Url;
 
-/// Decided source data from the shared fixture generator.
+/// Decided blocks from height 1.
 #[derive(Clone)]
 pub struct RpcData {
     pub chain_id: String,
-    pub blocks: Vec<CertifiedBlock>,
-    pub headers: Vec<Header>,
-    /// The one set that signs every height.
-    pub validators: Vec<(abci::key::ConsensusKey, u64)>,
+    pub blocks: Vec<DecidedBlock>,
 }
 
-/// One local endpoint serving both the L2 and the CometBFT read APIs.
+/// One local endpoint serving both the L2 chain id and the CometBFT read APIs.
 pub struct FixtureRpc {
     pub url: Url,
     pub data: Arc<RwLock<RpcData>>,
@@ -68,57 +65,18 @@ async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Valu
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let result = match method {
         "eth_chainId" => Some(json!(format!("0x{:x}", 167001))),
-        "eth_getBlockByNumber" => {
-            let value = params[0].as_str().unwrap_or_default();
-            let height = if value == "latest" {
-                data.headers.len().checked_sub(1)
-            } else {
-                value.strip_prefix("0x").and_then(|n| usize::from_str_radix(n, 16).ok())
-            };
-            Some(height.and_then(|height| data.headers.get(height)).map_or(Value::Null, |header| {
-                let mut header_json = serde_json::to_value(header).expect("header serialization");
-                header_json["hash"] = json!(header.hash_slow());
-                header_json
-            }))
-        }
         "status" => Some(json!({"node_info":{"network":data.chain_id},
             "sync_info":{"latest_block_height":data.blocks.len().to_string()}})),
-        "block" | "commit" => {
-            let index = params["height"]
-                .as_str()
-                .and_then(|height| height.parse::<usize>().ok())
-                .and_then(|height| height.checked_sub(1));
-            index.and_then(|index| data.blocks.get(index)).map(|pair| {
-                if method == "block" {
-                    json!({"block_id":pair.commit.block_id,"block":pair.block_proto().expect("fixture canonical original block")})
-                } else {
-                    json!({"signed_header":{"header":pair.block.header,"commit":pair.commit},"canonical":true})
-                }
-            })
-        }
-        // Every block keeps the genesis state root, so each read gets the genesis proof.
-        "eth_getProof" => match proof(params) {
-            Ok(proof) => Some(proof),
-            Err(error) => {
-                let message = format!("fixture eth_getProof: {error:#}");
-                return Json(
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}}),
-                );
-            }
-        },
-        "validators" => {
-            let height = params["height"].as_str().and_then(|h| h.parse::<usize>().ok());
-            height.filter(|h| (1..=data.blocks.len() + 1).contains(h)).map(|height| {
-                let validators: Vec<_> = data
-                    .validators
-                    .iter()
-                    .map(|(key, power)| {
-                        json!({"pub_key": abci::key::CometPublicKey(*key), "voting_power": power.to_string()})
-                    })
-                    .collect();
-                json!({"block_height": height.to_string(), "total": validators.len().to_string(), "validators": validators})
-            })
-        }
+        "block" => params["height"]
+            .as_str()
+            .and_then(|height| height.parse::<usize>().ok()?.checked_sub(1))
+            .and_then(|index| data.blocks.get(index))
+            .map(|block| {
+                let envelope =
+                    abci::EtnaEnvelope { block: block.execution.clone(), anchor: None }.encode();
+                json!({"block_id":{"hash":alloy_primitives::hex::encode_upper(block.comet_hash)},
+                    "block":{"data":{"txs":[BASE64_STANDARD.encode(envelope)]}}})
+            }),
         _ => None,
     };
     Json(match result {
@@ -127,35 +85,6 @@ async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Valu
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"fixture method or history unavailable"}})
         }
     })
-}
-
-/// `eth_getProof` under the genesis state root, whatever the block.
-fn proof(params: &Value) -> Result<Value> {
-    let address: alloy_primitives::Address =
-        params[0].as_str().context("eth_getProof address")?.parse()?;
-    let slots = params[1]
-        .as_array()
-        .context("eth_getProof slots")?
-        .iter()
-        .map(|slot| Ok(slot.as_str().context("slot")?.parse()?))
-        .collect::<Result<Vec<alloy_primitives::B256>>>()?;
-    static GENESIS: std::sync::OnceLock<test_harness::EtnaGenesis> = std::sync::OnceLock::new();
-    let genesis =
-        GENESIS.get_or_init(|| test_harness::EtnaGenesis::build().expect("the harness genesis"));
-    let witness = genesis.account_witness(address, &slots)?;
-    Ok(json!({
-        "address": witness.address,
-        "balance": format!("{:#x}", witness.balance),
-        "codeHash": witness.code_hash,
-        "nonce": format!("{:#x}", witness.nonce),
-        "storageHash": witness.storage_root,
-        "accountProof": witness.account_proof,
-        "storageProof": witness.storage.iter().map(|proof| json!({
-            "key": proof.slot,
-            "value": format!("{:#x}", proof.value),
-            "proof": proof.proof,
-        })).collect::<Vec<_>>(),
-    }))
 }
 
 /// Paths and endpoints supplied to the actual compiled client executable.

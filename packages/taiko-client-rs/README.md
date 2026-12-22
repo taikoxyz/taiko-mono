@@ -67,7 +67,7 @@ asks the app's private control socket before every signature (see
 | `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)                        |
 | `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands                                   |
 | `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                               |
-| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes, the lander and the Raiko2 guests                                              |
+| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes and the Raiko2 guests                                                          |
 | `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                             |
 | `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                                      |
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
@@ -163,7 +163,7 @@ on replay. The signer's side is in
 The ABCI app, its [start decision](#start-decision) included, and the standalone lander support
 Etna start S = 0 and an authenticated nonzero start after
 [the Unzen to Etna handoff](docs/unzen-etna-handoff.md); its
-[First landing](docs/unzen-etna-handoff.md#first-landing) section covers the lander's switch checks.
+[First landing](docs/unzen-etna-handoff.md#first-landing) section covers the first batch above S.
 
 ## Prerequisites
 
@@ -274,15 +274,13 @@ leaves the previous height in storage and selects the fallback keys for H + 2.
 
 ### `lander`
 
-The permissionless lander collects native Comet blocks/certificates, derives the signing set of
-every height under the staking rules as nodes do (the generation keys for a generation's
-first two blocks, the sets of p and p + 1 from its Comet node's archived `/validators` checked
-against header(p), and each later set from the verified `EtnaStaking` proof of the deciding
-block's post-state and its anchor's `minTotalStake` and fallback key list), checks every block's
-validator hashes, commit and `missBitmap` against them, checks execution headers, and
-submits `land(input, leaves, proof)` blob transactions. Proofs come from Raiko2 SGX
-([below](#raiko2-sgx-proofs)) or, without `--raiko2.url`, from `DummyProofProvider`, which
-returns exactly `0x00` for a disposable devnet with an explicitly compatible dummy verifier.
+The permissionless lander reads decided blocks from its own CometBFT node (`/status` and `/block`)
+and the checkpoint from its own L1 node, and submits `land(input, leaves, proof)` blob transactions.
+It trusts these nodes: it checks only that each block extends the checkpoint by height and parent
+hash and that the finalized L1 reference reached the last block's anchor. The proof and the Inbox
+verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or, without
+`--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
+an explicitly compatible dummy verifier.
 
 Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key` and
 `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
@@ -293,21 +291,17 @@ taiko-client lander --l1.http http://l1-node:8545 \
   --comet.http http://localhost:26657 --chain-config ./chain.toml \
   --signing-key ./lander.key \
   --min-blocks 32 --max-blocks 64 --max-batch-wait 300 \
-  --raiko2.url http://raiko2:8080 --raiko2.sgx-verifier "$ETNA_SGX_VERIFIER" \
-  --raiko2.max-blocks 64
+  --raiko2.url http://raiko2:8080 --raiko2.max-blocks 64
 ```
 
-A landing may end at any height, so a batch holds one or more complete blocks. At startup the
-lander reads the Inbox's `maxBatchBlocks` and caps every batch at the lower of `--max-blocks`
-and `maxBatchBlocks` (logging when the Inbox lowers it). Each landing carries at most six
-blobs, a fixed constant (LAND-6.1 step 5).
-`--min-blocks` defaults to 1 and `--max-batch-wait` to 30 seconds. The minimum is 1 through
-that batch cap: the lander refuses to start with a higher one, which no batch could reach. Wait
-expiry or consensus pressure can flush an available complete prefix below it. The wait is kept
-in memory from the first backlog this process sees at the current checkpoint; a restart starts
-it again. Batches can cross signing-set changes and switches between the candidate and the
-fallback keys; batch timing and back-pressure follow spec sections 6.3 (Batches) and 6.4
-(Back-pressure).
+A landing may end at any height, so a batch holds one or more complete blocks. The lower of
+`--max-blocks` and the Inbox's `maxBatchBlocks`, read for each batch, caps it. Each landing carries
+at most six blobs, a fixed constant (LAND-6.1 step 5).
+A batch starts once `--min-blocks` blocks (default 1) are decided above the checkpoint, or
+`--max-batch-wait` seconds (default 30) after this process first sees a backlog at the current
+checkpoint; a restart starts the wait again. The lander refuses to start with a minimum above the
+batch cap, which no batch could reach. A batch that fills its blobs lands with fewer blocks.
+Batches can cross signing-set changes and switches between the candidate and the fallback keys.
 
 `--land-to HEIGHT` runs the lander once: it lands at most one batch, from the latest checkpoint p
 to HEIGHT, with the same selection and leaves as any batch. It exits 0 once a confirmed landing
@@ -318,29 +312,20 @@ a rollback left off it does not count. It waits while the decided tip is below H
 with no landing ending there on that chain, when HEIGHT − p exceeds the batch cap, when the blocks
 do not fit one batch, or on a signal. It has no environment variable.
 
-On every network the lander reads `eth_getProof` of the `EtnaStaking` proxy from `--l2.http`,
-pinned to the exact L2 block hash, at p and at every height in (p, h). Those heights lie up to
-`unsettled_limit` + `maxBatchBlocks` blocks below the L2 head, so give that endpoint a proof
-window (reth's `--rpc.eth-proof-window`, 0 by default) of at least `unsettled_limit` +
-`maxBatchBlocks` blocks plus a margin, or point it at an archive endpoint. A failed read is
-retried, so with a short window the lander waits and retries without landing; a proof that does
-not verify stops it. On a switching network, the first landing from S also reads `eth_getProof` of
-the L2 SignalService and `EtnaStaking` proxies' implementation slots at S from the same endpoint.
-
 `--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
 uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
 rejected, never truncated. `--rpc.timeout` and `--proof.timeout` accept
 1–3600 seconds and default to 30 and 300 seconds. `--poll.interval` is in milliseconds
 (default 1000); it also paces receipt and Raiko2 task polling.
 
-Temporary endpoint failures retry with bounded backoff. Malformed replies stop the lander.
+Failed reads retry with bounded backoff. A CometBFT node on another chain, or a decided block that
+does not extend the checkpoint, stops the lander.
 Logs identify failed endpoints without exposing credentials or upstream response bodies.
 
 The public blob payload carries execution blocks only (spec section 5.2, Blob payload). The
-`land` input and statement are spec section 6.1 (land). At startup and for each batch the lander
-reads the Inbox's `maxBatchBlocks`. Each Inbox snapshot proves the configuration hash, which must
-match the lander's own and also shows the Inbox is initialized. After proving and before sending it
-rechecks the checkpoint frontier and the reference block.
+`land` input and statement are spec section 6.1 (land). The lander reads the Inbox's views at one
+canonical L1 block hash and stops when the configuration hash is not its own. After proving and
+before sending it rechecks the checkpoint frontier and the reference block.
 
 Landings go through the base transaction manager (`base-tx-manager`): it estimates gas, prices a
 blob transaction with its blob fee policy, attaches an EIP-7594 sidecar, resubmits with bumped fees
@@ -381,42 +366,21 @@ its task. Raiko2 limits the blocks it proves in one range through the host's
 lower of the two and caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The
 lander does not follow redirects, so `x-api-key` never leaves the configured origin.
 
-The lander checks that the completed task proves the batch's digest and that its 89-byte SGX
-proof (instance id, instance address, signature) is signed by that instance over
-`keccak256("VERIFY_PROOF", l2ChainId, sgxVerifier, digest, instance)`, where `sgxVerifier` is
-`--raiko2.sgx-verifier`, the SGX child verifier rather than the Inbox's outer verifier. It lands
-the proof as a one-element `ComposeVerifier.SubProof[]` with `SGX_RETH` (4); whether the instance
-is registered is checked by L1, at gas estimation. An admission refusal or a proof that fails
-these checks stops the lander.
+The lander lands the completed task's proof as a one-element `ComposeVerifier.SubProof[]` with
+`SGX_RETH` (4). L1 checks the proof at gas estimation, so a proof that the Inbox refuses costs no
+gas and stops the lander, and so does a job that Raiko2 refuses to accept.
 
-The lander recognizes a backend capacity limit when a task poll returns HTTP 200,
-`data.status = "failed"`, `data.etna.error_code = "resource_limit"`, and the expected task ID
-and statement hash. If a poll times out or its response is lost, reposting the identical job
-preserves that result on Raiko2 so the lander can still read it. The lander rebuilds from the
+When a task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
 checkpoint with at most half as many blocks and requests a new proof over the new blobs and digest.
 The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
 A new checkpoint or recovery generation restores the configured limits. If a single block
 exceeds capacity, or `--land-to` requires the exact end, the lander stops with a capacity error
-unless the checkpoint has moved. Other failed tasks, including failures from older Raiko2
-versions without this field, retain the ordinary retry behavior.
+unless the checkpoint has moved. After any other failure the lander posts the same job again. A
+cancelled task stays cancelled, so the lander rebuilds the batch, which becomes a new job once the
+finalized reference moves.
 
-A cancelled request is never resubmitted, since Raiko2 answers it with the cancelled task.
-From that checkpoint the lander rebuilds at most once per 32 L1 blocks and proves only a batch
-whose statement none of its cancelled requests had, as after the finalized reference moves.
-
-The lander's SGX profile requires S = 0 for a first batch. A nonzero S needs a switching
-profile. The prover must support the 15-word landing statement and current envelope format.
-
-An authenticated unsupported ruleset pauses preparation until the software is upgraded. The
-log reports `software upgrade required`, and
-`lander_retries_total{reason="unsupported_ruleset"}` records this separately from RPC or
-finality waits.
-Use one active lander per signing account. Keep unpruned
-Comet blocks, commits and validator sets: the lander reads the archived `/validators` of p and
-p + 1, and the blocks from the one carrying p's anchor witness up to p, at most as many blocks
-below p as `maxAnchorAge` has seconds (the app never asks CometBFT to prune). Keep EL ancestry/execution state, the `EtnaStaking` proofs above, and
-L1 headers, proofs and the fallback key lists the anchors prove (`getFallbackKeys()` at the
-anchor's hash or the list's `FallbackKeysUpdated` log; see L1 node requirements). Governance recovery and old-generation nonce reconciliation are covered in the
+Use one active lander per signing account, and keep unpruned Comet blocks above the checkpoint (the
+app never asks CometBFT to prune). Governance recovery is covered in the
 [recovery runbook](docs/governance-recovery.md#5-start-the-new-services).
 
 ### Start decision
@@ -862,7 +826,7 @@ committing those values to the Inbox.
   (about 26 minutes) by default, and these blocks are usually older: the start decision then logs
   the failed read and retries until `--l1.http` serves a node with that state. Once the node has
   committed a block above its start, it no longer needs them.
-- **Fallback key lists.** Every node (its start decision included), the lander and `abci-genesis`
+- **Fallback key lists.** Every node (its start decision included) and `abci-genesis`
   obtain each fallback key list that an anchor or a generation record proves by
   its hash (spec SYNC-9-16): first `getFallbackKeys()` by `eth_call` at the anchor's L1 block
   hash, which needs that block's state, and failing that the Inbox's `FallbackKeysUpdated` log
@@ -1010,8 +974,8 @@ CONS-3.4.
   tag, so the EL must serve the state of its head and the block below it. An EL error or an
   unknown block is a liveness pause (`el_state_unavailable`); a malformed reply is a safety halt.
   A staking address that holds no account reads as zero words, so the fallback keys sign.
-- Keep the state needed for replay and the lander's historical staking proofs. Leave
-  `--engine.allow-unwind-canonical-header` disabled to protect the canonical head.
+- Keep the state needed for replay. Leave `--engine.allow-unwind-canonical-header` disabled to
+  protect the canonical head.
 
 ## Development
 
@@ -1036,9 +1000,9 @@ just clippy     # doc lints on library code, then every target with -D warnings
   IDs at or above the committed anchor's checkpoint,
   execution-DA replay, permissionless overlap races,
   verifier rejection, an L1 reference past the BLOCKHASH window, stock CometBFT collection, and
-  actual-CLI SIGKILL/SIGTERM restarts, minimum/timeout batching, and pressure flushes; runner unit
-  tests cover competing progress and reverts, and the Raiko2 job, polling and SGX signature
-  checks run against a stub service.
+  actual-CLI SIGKILL/SIGTERM restarts; runner unit tests cover minimum and timeout batching,
+  competing progress and reverts, and the Raiko2 job, polling and SGX signature checks run
+  against a stub service.
   The test-harness devnets plant a `minTotalStake` of 2^256 − 1, and the contract-backed fixtures
   initialize the real Inbox with it, so their generation keys sign every height unless a
   scenario lowers it. The staking scenarios do: they register bonds on the L2 `EtnaStaking`

@@ -14,34 +14,26 @@ alloy-consensus = { workspace = true, features = ["k256"] }
 alloy-eips = { workspace = true, features = ["std", "serde", "kzg"] }
 alloy-primitives = { workspace = true, features = ["std", "serde", "rlp"] }
 alloy-provider = { workspace = true }
-alloy-rlp = { workspace = true, features = ["std", "derive"] }
+alloy-rlp = { workspace = true }
 alloy-rpc-types = { workspace = true }
 async-trait = { workspace = true }
 base-tx-manager = { workspace = true }
 base64 = { workspace = true }
-etna-core = { path = "../etna-core" }
 flate2 = { workspace = true }
-futures = { workspace = true }
 libz-sys = { workspace = true }
 prometheus = { workspace = true }
-prost = { workspace = true }
 protocol = { path = "../protocol" }
-reqwest = { workspace = true, features = ["stream"] }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tendermint = { workspace = true }
-tendermint-proto = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-alloy-trie = { workspace = true, features = ["std", "ethereum"] }
 anyhow = { workspace = true }
 proptest = { workspace = true }
-rpc = { path = "../rpc" }
-sha2 = { workspace = true }
 tempfile = { workspace = true }
 test-harness = { path = "../test-harness" }
 tokio = { workspace = true, features = ["test-util"] }

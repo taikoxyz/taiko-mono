@@ -1,276 +1,273 @@
-//! Consecutive, authenticated batch assembly and immutable proof-job construction.
+//! Selects decided blocks above the checkpoint and builds their landing.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
-use abci::{AnchorState, ChainParams, ParentInfo, fallback::FallbackKeys, rules};
-use alloy_primitives::{Address, B256, U256};
-use async_trait::async_trait;
-use etna_core::comet::{
-    validators::Validators,
-    verify::{verify_body_at_start, verify_native_commit, verify_structure_at_start},
-};
-use tokio::sync::Mutex;
+use alloy_consensus::{Header, Sealable, Sealed};
+use alloy_primitives::{B256, U256};
+use alloy_rlp::Encodable;
 
 use crate::{
-    blob,
-    codec::{self, PayloadList},
-    comet::{CometSource, CometStatus},
-    config::COMET_BLOCK_MAX_BYTES,
+    blob::{self, MAX_LANDING_BLOBS, PAYLOAD_BYTES_PER_BLOB},
+    codec,
+    comet::CometSource,
     contracts::IEtnaInbox::LandInput,
     error::{LanderError, Result},
-    l1::{LandingSource, ParentContext},
-    proof::ProofRequest,
+    l1::LandingSource,
+    metrics::LanderMetrics,
     statement,
-    types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch},
-    validate::{
-        EnvelopeContext, linked_envelope, missing_validators, select_envelope_rules,
-        verify_selected_envelope,
-    },
+    types::{LandingSnapshot, PreparedBatch},
 };
 
-/// Uncompressed published DA bytes prefix selection admits into one batch.
-pub const MAX_BATCH_LIST_BYTES: usize = codec::MAX_DECOMPRESSED_BYTES;
-
-/// Uncompressed bytes one prefix selection may deflate; the first block is always sized.
-pub const MAX_SELECTION_DEFLATE_BYTES: usize = 32 * 1024 * 1024;
-
-const _: () = assert!(COMET_BLOCK_MAX_BYTES <= MAX_BATCH_LIST_BYTES / 2);
-
-/// Decided backlog and complete-prefix facts used by the runner's publication policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BatchObservation {
-    /// Highest certified CometBFT height reported by the configured chain.
-    pub decided_height: u64,
-    /// Complete blocks fitting every configured bound and selection budget.
-    pub publishable_blocks: usize,
-    /// The decided tip's authenticated anchor puts its unsettled depth at `U - 1` or more.
-    pub force_back_pressure: bool,
+/// Byte budgets of one selection.
+#[derive(Clone, Copy, Debug)]
+struct Budgets {
+    /// Compressed payload bytes one landing carries.
+    payload: usize,
+    /// Uncompressed RLP list bytes one payload holds.
+    list: usize,
+    /// List bytes one selection may deflate in trials; the first block is always tried.
+    deflate: usize,
 }
 
-/// One observation and its optional, unauthenticated selection work, consumed by preparation.
-#[derive(Debug)]
-pub struct BatchPreview {
-    /// Copyable publication-policy facts, independent of the retained selection.
-    pub observation: BatchObservation,
-    /// Private selection bound to the snapshot, tip and producing capacity budgets.
-    selected: Option<ObservedPrefix>,
-}
-
-impl BatchPreview {
-    /// Wrap facts from a source that prepares independently, without retained selection work.
-    pub fn from_observation(observation: BatchObservation) -> Self {
-        Self { observation, selected: None }
-    }
-}
-
-/// Selection work that is reusable only under its original snapshot, tip and capacity limits.
-#[derive(Debug)]
-struct ObservedPrefix {
-    /// Complete coherent inputs used to select the prefix.
-    snapshot: LandingSnapshot,
-    /// Fresh decided height required before consuming this selection.
-    decided_height: u64,
-    /// Producing public/private codec bounds, including the list budget.
-    limits: Limits,
-    /// Producing deployment block cap.
-    max_batch_blocks: u64,
-    /// Producing per-selection deflate work budget.
-    deflate_budget: usize,
-    /// Already checked and encoded complete prefix, still awaiting full authentication.
-    prefix: PublishablePrefix,
-}
-
-/// Canonical complete-block prefix shared by readiness preview and authenticated preparation.
-#[derive(Debug)]
-struct PublishablePrefix {
-    /// Exact complete pairs selected without computing signatures, witnesses or KZG proofs.
-    blocks: Vec<CertifiedBlock>,
-    /// The selected blocks' RLP list.
-    list: PayloadList,
-    /// The selected blocks' V6 payload, when sizing already compressed it.
-    payload: Option<Vec<u8>>,
-}
-
-/// Fully authenticated starting checkpoint p and the sets that sign p and p + 1.
-struct BatchStart {
-    /// Parent header and ancestry-derived base-fee timestamp.
-    parent: ParentContext,
-    /// The checkpoint's anchor; the start anchor at the generation's start.
-    anchor: AnchorState,
-    /// Certified checkpoint block, absent at the fixed generation start.
-    previous: Option<CertifiedBlock>,
-    /// The set that signs p; absent at the generation's start o.
-    parent_signers: Option<Validators>,
-    /// The set that signs p + 1: the generation key list while p + 1 is at most o + 2.
-    signers: Validators,
-    /// The generation key list, each key at power 1: the set that signs o + 1 and o + 2.
-    generation_set: Validators,
-}
-
-/// Immutable checkpoint identity; advancing the operational L1 head does not change it.
-#[derive(Clone, PartialEq, Eq)]
-struct CheckpointIdentity {
-    /// L1 chain whose canonical roots authenticate the stored proofs.
-    l1_chain_id: U256,
-    /// L2 chain whose execution history and certificates are authenticated.
-    l2_chain_id: u64,
-    /// Inbox proxy authenticating the checkpoint and deployment commitments.
-    inbox: Address,
-    /// Recovery generation carried by the execution history and BFT chain id.
-    generation: u64,
-    /// Fixed start facts verified independently of current checkpoint progress.
-    recovery: Option<abci::recovery::RecoveryStart>,
-    /// Exact settled execution height.
-    height: u64,
-    /// Exact settled execution hash binding every ancestry header.
-    hash: B256,
-    /// Certified BFT checkpoint hash binding the private parent certificate.
-    comet_hash: B256,
-    /// The deployment's genesis record: the configuration hash and the start write.
-    genesis: abci::GenesisRecord,
-    /// The deployment's authenticated configuration hash.
-    config_hash: B256,
-}
-
-impl CheckpointIdentity {
-    /// Bind every snapshot input used to authenticate an immutable starting context.
-    fn from_snapshot(snapshot: &LandingSnapshot) -> Self {
+impl Default for Budgets {
+    /// The protocol's payload bounds and 32 MiB of trials.
+    fn default() -> Self {
         Self {
-            l1_chain_id: snapshot.l1_chain_id,
-            l2_chain_id: snapshot.l2_chain_id,
-            inbox: snapshot.inbox,
-            generation: snapshot.generation,
-            recovery: snapshot.recovery.clone(),
-            height: snapshot.checkpoint_height,
-            hash: snapshot.checkpoint_hash,
-            comet_hash: snapshot.checkpoint_comet_hash,
-            genesis: snapshot.genesis.clone(),
-            config_hash: snapshot.config_hash,
+            payload: MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
+            list: codec::MAX_DECOMPRESSED_BYTES,
+            deflate: 32 * 1024 * 1024,
         }
     }
 }
 
-/// One fully verified starting context; forward descendants are never retained.
-struct CachedCheckpoint {
-    /// Checkpoint and complete configuration for which the proofs were verified.
-    identity: CheckpointIdentity,
-    /// Shared ancestry, proofs and signing set.
-    start: Arc<BatchStart>,
+/// Consecutive decided blocks above a checkpoint and their payload.
+#[derive(Debug)]
+struct Selection {
+    /// Each block's EL header and Comet hash; never empty.
+    blocks: Vec<(Sealed<Header>, B256)>,
+    /// The blocks' V6 payload.
+    payload: Vec<u8>,
 }
 
-/// A decided tip an observation resolved, and the authenticated anchor it consumes.
-#[derive(Clone)]
-struct TipAnchor {
-    /// The tip's height.
-    height: u64,
-    /// The tip's CometBFT block hash, pinning the chain the anchor was found on.
-    comet_hash: B256,
-    /// The anchor the tip consumes.
-    anchor: AnchorState,
-}
-
-/// Constant-space forward authentication state of proof preparation, after the parent x.
+/// Builds landings from the operator's own CometBFT and L1 nodes.
 ///
-/// The set that signs x + 2 is decided while x + 1 is authenticated
-/// ([`BatchBuilder::decide_at_parent`]), so x's one staking read also proves the missing seats.
-struct ForwardState {
-    /// Exact authenticated committed parent inputs.
-    parent: ParentInfo,
-    /// The parent's EL state root, under which its staking words are proven.
-    parent_state_root: B256,
-    /// The set that signs the parent x; absent at the generation's start o.
-    parent_signers: Option<Validators>,
-    /// The set that signs x + 1.
-    signers: Validators,
-    /// The generation key list's set, which signs o + 2 whatever o's state holds.
-    generation_set: Validators,
-    /// Current authenticated L1 anchor: the parent's.
-    anchor: AnchorState,
-    /// Previous certified block used to check last_commit and BFT parent links.
-    previous: Option<CertifiedBlock>,
-    /// Maximum anchor age in seconds, fixed at the generation start.
-    max_anchor_age: u64,
+/// Those nodes are trusted: the proof and the Inbox verify every batch, so a block is checked only
+/// for extending the checkpoint.
+pub struct BatchBuilder {
+    /// Decided blocks.
+    comet: Arc<dyn CometSource>,
+    /// L1 reference blocks.
+    l1: Arc<dyn LandingSource>,
+    /// The most blocks one batch holds, below the Inbox's own `maxBatchBlocks`.
+    max_blocks: usize,
+    /// The exact end of every batch ([`BatchBuilder::with_land_to`]).
+    land_to: Option<u64>,
+    /// Payload bounds, which tests lower to reach them with small blocks.
+    budgets: Budgets,
 }
 
-impl ForwardState {
-    /// Initialize from a contract-bound checkpoint after its history and certificate verify.
-    fn new(start: &BatchStart, snapshot: &LandingSnapshot) -> Result<Self> {
-        Ok(Self {
-            parent: parent_info(&start.parent)?,
-            parent_state_root: start.parent.header.state_root,
-            parent_signers: start.parent_signers.clone(),
-            signers: start.signers.clone(),
-            generation_set: start.generation_set.clone(),
-            anchor: start.anchor.clone(),
-            previous: start.previous.clone(),
-            max_anchor_age: crate::l1::snapshot_generation(snapshot)?.max_anchor_age,
+impl BatchBuilder {
+    /// A builder of batches of at most `max_blocks` blocks.
+    pub fn new(comet: Arc<dyn CometSource>, l1: Arc<dyn LandingSource>, max_blocks: usize) -> Self {
+        Self { comet, l1, max_blocks, land_to: None, budgets: Budgets::default() }
+    }
+
+    /// Ends every batch exactly at `height` (`lander --land-to`); `None` keeps normal selection.
+    pub fn with_land_to(mut self, height: Option<u64>) -> Self {
+        self.land_to = height;
+        self
+    }
+
+    /// The height every batch ends at exactly, if any.
+    pub fn land_to(&self) -> Option<u64> {
+        self.land_to
+    }
+
+    /// The decided height of the snapshot's generation.
+    pub async fn tip(&self, snapshot: &LandingSnapshot) -> Result<u64> {
+        let status = self.comet.status().await?;
+        LanderMetrics::progress(snapshot.checkpoint_height, status.height);
+        let expected = abci::domain::chain_id(&abci::domain::DeploymentDomain {
+            l1_chain_id: snapshot.l1_chain_id,
+            l2_chain_id: U256::from(snapshot.l2_chain_id),
+            inbox: snapshot.inbox,
+            generation: snapshot.generation,
         })
+        .map_err(|e| LanderError::Configuration(e.to_string()))?;
+        if status.chain_id != expected {
+            return Err(LanderError::Safety(format!(
+                "Comet serves chain {}, but the Inbox is at generation {} of {expected}",
+                status.chain_id, snapshot.generation
+            )));
+        }
+        Ok(status.height)
     }
-}
 
-/// Boundary used by the runner to prepare jobs and authenticate competing checkpoint progress.
-#[async_trait]
-pub trait BatchSource: Send + Sync {
-    /// Preview complete-prefix capacity and authenticated urgency without building a proof job.
-    async fn observe(&self, snapshot: &LandingSnapshot) -> Result<BatchPreview>;
-    /// Build the largest complete publishable prefix above this coherent checkpoint, or the
-    /// batch ending exactly at [`BatchSource::land_to`].
-    async fn prepare(&self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>>;
-    /// Rebuild at most `max_blocks` complete blocks after a backend capacity refusal.
-    /// A source that cannot rebuild under a lower cap must never return the same job.
-    async fn prepare_limited(
-        &self,
-        _snapshot: LandingSnapshot,
-        _max_blocks: usize,
-    ) -> Result<Option<ProofRequest>> {
-        Err(LanderError::Capacity("batch source cannot shorten a proof request".into()))
-    }
-    /// Consume same-iteration observation work when supported; other sources prepare afresh.
-    async fn prepare_observed(
+    /// Builds the largest batch of at most `max_blocks` blocks from the checkpoint towards `tip`,
+    /// or the one ending exactly at [`Self::land_to`]. `None` while no such block is decided.
+    pub async fn prepare(
         &self,
         snapshot: LandingSnapshot,
-        preview: BatchPreview,
-    ) -> Result<Option<ProofRequest>> {
-        drop(preview);
-        self.prepare(snapshot).await
+        tip: u64,
+        max_blocks: usize,
+    ) -> Result<Option<PreparedBatch>> {
+        let Some(end) = self.range_end(&snapshot, tip, max_blocks)? else {
+            return Ok(None);
+        };
+        let selection = self.select(&snapshot, end).await?;
+        self.build(snapshot, selection).await.map(Some)
     }
-    /// Ensure the current L1 checkpoint identifies this node's certified execution chain.
-    async fn validate_checkpoint(&self, snapshot: &LandingSnapshot) -> Result<()>;
-    /// The height every batch ends at exactly (`lander --land-to`), if any.
-    fn land_to(&self) -> Option<u64> {
-        None
+
+    /// The last height a batch may reach, or `None` when it would be empty or `--land-to` is not
+    /// decided yet.
+    fn range_end(
+        &self,
+        snapshot: &LandingSnapshot,
+        tip: u64,
+        max_blocks: usize,
+    ) -> Result<Option<u64>> {
+        let checkpoint = snapshot.checkpoint_height;
+        let cap = (self.max_blocks.min(max_blocks) as u64).min(snapshot.max_batch_blocks);
+        let Some(end) = self.land_to else {
+            let end = tip.min(checkpoint.saturating_add(cap));
+            return Ok((end > checkpoint).then_some(end));
+        };
+        if checkpoint >= end {
+            return Err(LanderError::Configuration(format!(
+                "the latest checkpoint {checkpoint} is already at or above --land-to {end}, so \
+                 no landing can end there"
+            )));
+        }
+        if end - checkpoint > cap {
+            return Err(LanderError::Configuration(format!(
+                "--land-to {end} is {} blocks above the latest checkpoint {checkpoint}, beyond \
+                 the {cap}-block batch cap, the lower of --max-blocks and the Inbox \
+                 maxBatchBlocks",
+                end - checkpoint
+            )));
+        }
+        Ok((tip >= end).then_some(end))
+    }
+
+    /// Selects whole blocks from the checkpoint up to `end` while they fit one landing.
+    ///
+    /// A first block that does not fit is a capacity error, and so is any other before an exact
+    /// end. A list whose worst-case compressed size fits is not deflated until the end.
+    async fn select(&self, snapshot: &LandingSnapshot, end: u64) -> Result<Selection> {
+        let mut blocks: Vec<(Sealed<Header>, B256)> = Vec::new();
+        let mut items = Vec::new();
+        let mut payload = None;
+        let mut deflated = 0;
+        for height in snapshot.checkpoint_height + 1..=end {
+            let block = self.comet.block(height).await?;
+            let parent = blocks.last().map_or(snapshot.checkpoint_hash, |(last, _)| last.hash());
+            let header = &block.execution.header;
+            if header.number != height || header.parent_hash != parent {
+                return Err(LanderError::Safety(format!(
+                    "decided block {height} (EL height {}, parent {}) does not extend {parent}",
+                    header.number, header.parent_hash
+                )));
+            }
+            let accepted = items.len();
+            block.execution.encode(&mut items);
+            let list_len = codec::list_len(items.len());
+            let within_bound = codec::payload_bound(list_len) <= self.budgets.payload;
+            let refusal = if list_len > self.budgets.list {
+                Some(format!("the list needs {list_len} bytes, above {}", self.budgets.list))
+            } else if within_bound {
+                None
+            } else if !blocks.is_empty() && deflated + list_len > self.budgets.deflate {
+                Some("the selection's deflate budget is spent".into())
+            } else {
+                deflated += list_len;
+                let encoded;
+                (items, encoded) = compress(items).await?;
+                let needed = encoded.len();
+                if needed <= self.budgets.payload {
+                    payload = Some(encoded);
+                    None
+                } else {
+                    Some(format!(
+                        "the payload needs {needed} bytes, above {}",
+                        self.budgets.payload
+                    ))
+                }
+            };
+            if let Some(reason) = refusal {
+                if blocks.is_empty() || self.land_to.is_some() {
+                    return Err(LanderError::Capacity(format!(
+                        "blocks {}..={height} do not fit one landing: {reason}",
+                        snapshot.checkpoint_height + 1
+                    )));
+                }
+                items.truncate(accepted);
+                break;
+            }
+            blocks.push((block.execution.header.seal_slow(), block.comet_hash));
+        }
+        let payload = match payload {
+            Some(payload) => payload,
+            None => compress(items).await?.1,
+        };
+        Ok(Selection { blocks, payload })
+    }
+
+    /// Binds the selection to a finalized L1 reference and its blobs.
+    async fn build(
+        &self,
+        snapshot: LandingSnapshot,
+        Selection { blocks, payload }: Selection,
+    ) -> Result<PreparedBatch> {
+        let ((last, last_comet_hash), inner) = blocks.split_last().expect("a nonempty selection");
+        // Anchors never regress, so the last block's is the newest.
+        let anchor = abci::rules::decode_extra_data_prefix(&last.extra_data)
+            .map_err(|e| LanderError::Safety(format!("decided block {}: {e}", last.number)))?
+            .anchor;
+        let reference =
+            self.l1.finalized_number().await?.min(snapshot.l1_block_number.saturating_sub(1));
+        if reference < anchor {
+            return Err(LanderError::Temporary(format!(
+                "finalized L1 reference {reference} has not reached the batch's anchor {anchor}"
+            )));
+        }
+        let reference_hash = self.l1.canonical_hash(reference).await?;
+        self.l1.validate_reference(&snapshot, reference, reference_hash).await?;
+        let input = LandInput {
+            parentHeight: U256::from(snapshot.checkpoint_height),
+            lastHeight: U256::from(last.number),
+            lastBlockHash: last.hash(),
+            lastCometHash: *last_comet_hash,
+            lastStateRoot: last.state_root,
+            l1ReferenceBlockNumber: U256::from(reference),
+        };
+        let leaves: Vec<_> = inner
+            .iter()
+            .map(|(header, comet_hash)| {
+                statement::cut_leaf(header.number, header.hash(), *comet_hash)
+            })
+            .collect();
+        let blobs = blob::build(&payload)?;
+        let statement_hash =
+            statement::hash(&snapshot, &input, reference_hash, &blobs.versioned_hashes, &leaves);
+        Ok(PreparedBatch { snapshot, reference_hash, input, leaves, blobs, statement_hash })
     }
 }
 
-/// Validated runtime dependencies and limits for authenticated batch construction.
-pub struct BatchBuilderConfig {
-    /// Shared consensus parameters.
-    pub params: ChainParams,
-    /// Complete-block and codec capacity limits.
-    pub limits: Limits,
-    /// The executing Inbox's `maxBatchBlocks`, read at startup.
-    pub max_batch_blocks: u64,
+/// Compresses `items` on the blocking pool and returns them with their V6 payload.
+async fn compress(items: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || {
+        let payload = codec::compress(&items);
+        (items, payload)
+    })
+    .await
+    .map_err(|e| LanderError::Temporary(format!("payload compression did not finish: {e}")))
 }
 
-/// The most blocks one batch selects: the lower of `max_blocks` and `max_batch_blocks`.
-///
-/// A zero cap is a configuration error.
-pub fn batch_cap(max_blocks: usize, max_batch_blocks: u64) -> Result<usize> {
-    let deployed = usize::try_from(max_batch_blocks).unwrap_or(usize::MAX);
-    let cap = max_blocks.min(deployed);
-    if cap == 0 {
-        return Err(LanderError::Configuration(format!(
-            "batches of at most {max_blocks} configured and {max_batch_blocks} deployed \
-             (maxBatchBlocks) blocks cannot hold one block"
-        )));
-    }
-    Ok(cap)
-}
-
-/// Refuses a `min_blocks` collection threshold above `cap` ([`batch_cap`]), which no batch could
-/// reach. Checked at startup, once the Inbox's `maxBatchBlocks` is known.
-pub fn check_min_blocks(min_blocks: usize, cap: usize) -> Result<()> {
-    if min_blocks > cap {
+/// Refuses a `min_blocks` threshold above the batch cap, the lower of `max_blocks` and the
+/// Inbox's `max_batch_blocks`: no batch could reach it.
+pub fn check_min_blocks(min_blocks: usize, max_blocks: usize, max_batch_blocks: u64) -> Result<()> {
+    let cap = (max_blocks as u64).min(max_batch_blocks);
+    if min_blocks as u64 > cap {
         return Err(LanderError::Configuration(format!(
             "minimum batch blocks {min_blocks} exceed the {cap}-block batch cap, the lower of \
              the configured maximum and the Inbox maxBatchBlocks: no batch reaches it, so every \
@@ -280,1777 +277,144 @@ pub fn check_min_blocks(min_blocks: usize, cap: usize) -> Result<()> {
     Ok(())
 }
 
-/// Collector-backed builder; no proof computation or transaction mutation occurs here.
-pub struct BatchBuilder<C: ?Sized, L: ?Sized> {
-    /// Read-only CometBFT block/certificate source.
-    comet: Arc<C>,
-    /// Coherent L1 reads and public L2 checkpoint headers.
-    l1: Arc<L>,
-    /// Shared Etna constants.
-    params: ChainParams,
-    /// Explicit codec, complete-block and transaction blob bounds.
-    limits: Limits,
-    /// The Inbox's `maxBatchBlocks`, read at startup: no batch selects more blocks.
-    max_batch_blocks: u64,
-    /// Uncompressed list bytes one batch may select ([`MAX_BATCH_LIST_BYTES`]).
-    list_budget: usize,
-    /// Bytes one prefix selection may deflate ([`MAX_SELECTION_DEFLATE_BYTES`]).
-    deflate_budget: usize,
-    /// Retain at most one authenticated starting context and serialize concurrent misses.
-    checkpoint_cache: Mutex<Option<CachedCheckpoint>>,
-    /// The last tip whose anchor was authenticated, so later observations read only newer blocks.
-    tip_anchor: Mutex<Option<TipAnchor>>,
-    /// The fallback key lists obtained from the L1, by their hash, so each is read once.
-    fallback_lists: Mutex<BTreeMap<B256, FallbackKeys>>,
-    /// The exact end of every batch ([`BatchBuilder::with_land_to`]).
-    land_to: Option<u64>,
-}
-
-impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
-    /// Create a builder after validating operator and consensus limits.
-    pub fn new(comet: Arc<C>, l1: Arc<L>, config: BatchBuilderConfig) -> Result<Self> {
-        let BatchBuilderConfig { params, limits, max_batch_blocks } = config;
-        params.validate().map_err(|e| LanderError::Configuration(e.to_string()))?;
-        limits.validate()?;
-        Ok(Self {
-            comet,
-            l1,
-            params,
-            limits,
-            max_batch_blocks,
-            list_budget: MAX_BATCH_LIST_BYTES,
-            deflate_budget: MAX_SELECTION_DEFLATE_BYTES,
-            checkpoint_cache: Mutex::new(None),
-            tip_anchor: Mutex::new(None),
-            fallback_lists: Mutex::new(BTreeMap::new()),
-            land_to: None,
-        })
-    }
-
-    /// Ends every batch exactly at `height` (`lander --land-to`); `None` keeps normal selection.
-    ///
-    /// Selection waits while the tip is below `height` and refuses a `height` at or below the
-    /// checkpoint, or beyond the batch cap above it.
-    pub fn with_land_to(mut self, height: Option<u64>) -> Self {
-        self.land_to = height;
-        self
-    }
-
-    /// Replaces the selection budgets, so tests reach them with small blocks.
-    #[cfg(test)]
-    pub(crate) fn with_selection_budgets(
-        mut self,
-        list_bytes: usize,
-        deflate_bytes: usize,
-    ) -> Self {
-        self.list_budget = list_bytes;
-        self.deflate_budget = deflate_bytes;
-        self
-    }
-
-    /// Ensure one coherent Inbox context matches the configured chain and genesis record.
-    fn check_snapshot(&self, snapshot: &LandingSnapshot) -> Result<()> {
-        crate::l1::authenticate_snapshot(snapshot, &self.params)?;
-        if snapshot.l2_chain_id != self.params.l2_chain_id ||
-            snapshot.inbox != self.params.inbox ||
-            snapshot.genesis.genesis_hash.is_zero() ||
-            snapshot.config_hash != self.params.config_hash() ||
-            snapshot.checkpoint_hash.is_zero()
-        {
-            return Err(LanderError::Configuration(
-                "landing snapshot identity/genesis contradicts chain parameters".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// The exact end ([`BatchBuilder::with_land_to`]), refused when not above `checkpoint` or
-    /// beyond the batch cap.
-    fn exact_end(&self, checkpoint: u64) -> Result<Option<u64>> {
-        let Some(end) = self.land_to else {
-            return Ok(None);
-        };
-        if checkpoint >= end {
-            return Err(LanderError::Configuration(format!(
-                "the latest checkpoint {checkpoint} is already at or above --land-to {end}, so \
-                 no landing can end there"
-            )));
-        }
-        let cap = batch_cap(self.limits.max_blocks, self.max_batch_blocks)?;
-        if end - checkpoint > cap as u64 {
-            return Err(LanderError::Configuration(format!(
-                "--land-to {end} is {} blocks above the latest checkpoint {checkpoint}, beyond \
-                 the {cap}-block batch cap, the lower of --max-blocks and the Inbox \
-                 maxBatchBlocks",
-                end - checkpoint
-            )));
-        }
-        Ok(Some(end))
-    }
-
-    /// Read a decided tip from the configured generation and reject a lagging endpoint.
-    async fn status(&self, snapshot: &LandingSnapshot) -> Result<CometStatus> {
-        let status = self.comet.status().await?;
-        crate::metrics::LanderMetrics::progress(snapshot.checkpoint_height, status.height);
-        if status.chain_id !=
-            rules::chain_id_for(&self.params, snapshot.generation)
-                .map_err(|e| LanderError::Configuration(e.to_string()))?
-        {
-            return Err(LanderError::Safety("Comet endpoint chain/generation mismatch".into()));
-        }
-        if status.height < snapshot.checkpoint_height {
-            return Err(LanderError::Unavailable(format!(
-                "Comet decided tip {} is below checkpoint {}",
-                status.height, snapshot.checkpoint_height
-            )));
-        }
-        if status.height - snapshot.checkpoint_height > self.params.unsettled_limit {
-            return Err(LanderError::Temporary(
-                "Comet tip exceeds this operational checkpoint's unsettled-block limit; refresh coherent Inbox snapshot".into(),
-            ));
-        }
-        Ok(status)
-    }
-
-    /// Select complete-block boundaries under codec and blob capacity, without signature, MPT or
-    /// KZG work.
-    ///
-    /// An oversized first block is a capacity error; a later one ends the prefix. With an exact
-    /// end the prefix runs to it, and ending earlier is a capacity error. A prefix whose
-    /// worst-case compressed size fits is not deflated; otherwise deflation runs off the async
-    /// workers within the deflate budget.
-    async fn publishable_prefix(
-        &self,
-        snapshot: &LandingSnapshot,
-        decided_height: u64,
-    ) -> Result<PublishablePrefix> {
-        let limits = self.selection_limits();
-        let capacity = limits
-            .max_payload_bytes
-            .min(limits.max_blobs.saturating_mul(blob::PAYLOAD_BYTES_PER_BLOB));
-        let mut list = PayloadList::new(&limits)?;
-        let mut blocks = Vec::new();
-        let mut payload = None;
-        let mut deflated = 0usize;
-        let most = self.max_batch_blocks.min(self.limits.max_blocks as u64);
-        let mut stop = decided_height.min(snapshot.checkpoint_height.saturating_add(most));
-        if let Some(end) = self.land_to {
-            stop = stop.min(end);
-        }
-        for height in snapshot.checkpoint_height + 1..=stop {
-            let pair = self.comet.block(height).await?;
-            if pair.block.header.height.value() != height {
-                return Err(LanderError::Safety(format!(
-                    "Comet response at requested height {height} identifies {}",
-                    pair.block.header.height
-                )));
-            }
-            match list.push(&pair) {
-                Ok(()) => {}
-                Err(LanderError::Capacity(_)) if !blocks.is_empty() => break,
-                Err(LanderError::Capacity(reason)) => {
-                    return Err(LanderError::Capacity(format!("block {height}: {reason}")))
-                }
-                Err(error) => return Err(error),
-            }
-            let list_len = list.list_len();
-            if codec::payload_bound(list_len) <= capacity {
-                blocks.push(pair);
-                payload = None;
-                continue;
-            }
-            if !blocks.is_empty() && deflated.saturating_add(list_len) > self.deflate_budget {
-                list.pop();
-                break;
-            }
-            deflated = deflated.saturating_add(list_len);
-            match compress(list.to_list(), limits).await {
-                Ok(encoded) if blob::required_blobs(encoded.len()) <= limits.max_blobs => {
-                    blocks.push(pair);
-                    payload = Some(encoded);
-                }
-                Ok(_) | Err(LanderError::Capacity(_)) if !blocks.is_empty() => {
-                    list.pop();
-                    break;
-                }
-                Ok(encoded) => {
-                    return Err(LanderError::Capacity(format!(
-                        "block {height} needs {} blobs, configured {}",
-                        blob::required_blobs(encoded.len()),
-                        limits.max_blobs
-                    )));
-                }
-                Err(LanderError::Capacity(reason)) => {
-                    return Err(LanderError::Capacity(format!("block {height}: {reason}")))
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let last = snapshot.checkpoint_height + blocks.len() as u64;
-        if let Some(end) = self.land_to &&
-            last != end
-        {
-            return Err(LanderError::Capacity(format!(
-                "blocks {}..={end} do not fit one batch, whose payload, blob and selection \
-                 limits end it at {last}, so --land-to {end} cannot land",
-                snapshot.checkpoint_height + 1
-            )));
-        }
-        Ok(PublishablePrefix { blocks, list, payload })
-    }
-
-    /// The configured limits with the list budget applied to the decompressed bound.
-    fn selection_limits(&self) -> Limits {
-        Limits {
-            max_decompressed_bytes: self.limits.max_decompressed_bytes.min(self.list_budget),
-            ..self.limits
-        }
-    }
-
-    /// The selected prefix's V6 payload, compressing its list unless sizing already did.
-    async fn payload(&self, prefix: PublishablePrefix) -> Result<(Vec<CertifiedBlock>, Vec<u8>)> {
-        let payload = match prefix.payload {
-            Some(payload) => payload,
-            None => compress(prefix.list.to_list(), self.selection_limits()).await?,
-        };
-        Ok((prefix.blocks, payload))
-    }
-
-    /// The set that signs o + 1 and o + 2: the generation record's fallback key list, each key at
-    /// power 1. The list is read at R for a recovery generation, else at `anchor`.
-    async fn generation_set(
-        &self,
-        snapshot: &LandingSnapshot,
-        anchor: &AnchorState,
-    ) -> Result<Validators> {
-        let generation_keys_hash = crate::l1::snapshot_generation(snapshot)?.fallback_keys_hash;
-        let (at, at_number) = match &snapshot.recovery {
-            Some(_) => {
-                let r = recovery_anchor(snapshot)?;
-                (r.hash, r.number)
-            }
-            None => (anchor.hash, anchor.number),
-        };
-        let keys = self.fallback_list(generation_keys_hash, at, at_number).await?;
-        Validators::from_members(&keys.validator_set())
-            .map_err(|e| LanderError::Safety(e.to_string()))
-    }
-
-    /// The fallback key list whose hash is `hash`, cached or read from the L1 at block `at`.
-    async fn fallback_list(&self, hash: B256, at: B256, at_number: u64) -> Result<FallbackKeys> {
-        if let Some(keys) = self.fallback_lists.lock().await.get(&hash) {
-            return Ok(keys.clone());
-        }
-        let keys = crate::l1::obtain_fallback_list(self.l1.as_ref(), hash, at, at_number).await?;
-        self.fallback_lists.lock().await.insert(hash, keys.clone());
-        Ok(keys)
-    }
-
-    /// Refuses, as `Safety`, a `reference` whose proven genesis and generation records differ from
-    /// the snapshot's.
-    async fn check_starting_inbox(
-        &self,
-        snapshot: &LandingSnapshot,
-        reference: &abci::RawL1Header,
-    ) -> Result<()> {
-        let witness = self
-            .l1
-            .starting_inbox_witness(reference, snapshot.genesis.genesis_height, snapshot.generation)
-            .await?;
-        let (genesis, generation_record) = crate::l1::verify_starting_inbox(
-            &witness,
-            reference,
-            snapshot.generation,
-            self.params.inbox,
-        )?;
-        if genesis != snapshot.genesis ||
-            genesis.config_hash != snapshot.config_hash ||
-            generation_record != crate::l1::snapshot_generation(snapshot)?
-        {
-            return Err(LanderError::Safety(
-                "starting Inbox proof under the reference header contradicts the snapshot".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Reuse only a fully authenticated checkpoint whose source parent and proving root remain
-    /// current. A failed refresh removes the entry.
-    async fn checkpoint(&self, snapshot: &LandingSnapshot) -> Result<Arc<BatchStart>> {
-        if snapshot.checkpoint_height < snapshot.start_height() {
-            return Err(LanderError::Safety("checkpoint predates generation start".into()));
-        }
-        let identity = CheckpointIdentity::from_snapshot(snapshot);
-        if snapshot.recovery.is_some() {
-            self.check_proving_anchor_canonicality(&recovery_anchor(snapshot)?).await?;
-        }
-        let mut retained = self.checkpoint_cache.lock().await;
-        let cached = retained.take();
-        let parent = self.l1.parent_header(snapshot).await?;
-        if parent.header.number != snapshot.checkpoint_height ||
-            parent.header.hash_slow() != snapshot.checkpoint_hash
-        {
-            return Err(LanderError::Safety(format!(
-                "EL parent disagrees with checkpoint {}",
-                snapshot.checkpoint_height
-            )));
-        }
-        if let Some(cached) = cached.filter(|cached| cached.identity == identity) {
-            if cached.start.parent != parent {
-                return Err(LanderError::Safety("cached checkpoint parent changed".into()));
-            }
-            if self.l1.canonical_hash(snapshot.l1_block_number).await? != snapshot.l1_block_hash {
-                return Err(LanderError::Stale(
-                    "coherent Inbox snapshot is no longer canonical".into(),
-                ));
-            }
-            self.check_proving_anchor_canonicality(&cached.start.anchor).await?;
-            let start = cached.start.clone();
-            *retained = Some(cached);
-            return Ok(start);
-        }
-        let start = Arc::new(self.reconstruct_checkpoint(snapshot, parent).await?);
-        *retained = Some(CachedCheckpoint { identity, start: start.clone() });
-        Ok(start)
-    }
-
-    /// Reject a moved historical proving root after either acquiring or reusing its proofs.
-    async fn check_proving_anchor_canonicality(&self, anchor: &AnchorState) -> Result<()> {
-        if self.l1.canonical_hash(anchor.number).await? != anchor.hash {
-            return Err(LanderError::Safety(
-                "checkpoint proving anchor is no longer canonical".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Check the checkpoint's EL header, its anchor, the sets that sign p and p + 1 and the
-    /// checkpoint BFT certificate.
-    ///
-    /// Above the generation's start, p's anchor witness is checked against p's EL header, not L1
-    /// ancestry. The archived sets are accepted only when they hash to header(p)'s
-    /// `validators_hash` / `next_validators_hash`.
-    async fn reconstruct_checkpoint(
-        &self,
-        snapshot: &LandingSnapshot,
-        parent: ParentContext,
-    ) -> Result<BatchStart> {
-        if snapshot.recovery.as_ref().is_some_and(|recovery| {
-            parent.header.number == recovery.height && parent.header.hash_slow() != recovery.el_hash
-        }) {
-            return Err(LanderError::Safety("execution history contradicts recovery start".into()));
-        }
-        if parent.header.number == snapshot.start_height() {
-            let hash =
-                snapshot.recovery.as_ref().map_or(snapshot.genesis.genesis_hash, |r| r.el_hash);
-            if snapshot.checkpoint_hash != hash || parent.header.hash_slow() != hash {
-                return Err(LanderError::Safety("genesis checkpoint hash mismatch".into()));
-            }
-            let anchor = self.l1.start_anchor(snapshot).await?;
-            let l1_start =
-                snapshot.recovery.as_ref().map_or(snapshot.genesis.l1_0, |r| r.l1_number);
-            if anchor.number != l1_start || anchor.inbox.recovery_generation != snapshot.generation
-            {
-                return Err(LanderError::Safety(
-                    "start anchor differs from the generation's L1 start block".into(),
-                ));
-            }
-            self.check_proving_anchor_canonicality(&anchor).await?;
-            let generation_set = self.generation_set(snapshot, &anchor).await?;
-            return Ok(BatchStart {
-                parent,
-                anchor,
-                previous: None,
-                parent_signers: None,
-                signers: generation_set.clone(),
-                generation_set,
-            });
-        }
-        let pair = self.comet.block(snapshot.checkpoint_height).await?;
-        let transaction =
-            verify_body_at_start(pair.view(), snapshot.checkpoint_height, snapshot.start_height())
-                .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let envelope =
-            linked_envelope(transaction, snapshot.checkpoint_height, parent.header.parent_hash)?;
-        if B256::from_slice(pair.block.header.hash().as_bytes()) != snapshot.checkpoint_comet_hash {
-            return Err(LanderError::Safety(
-                "checkpoint Comet hash contradicts retained landing".into(),
-            ));
-        }
-        if envelope.block.header != parent.header {
-            return Err(LanderError::Safety(format!(
-                "decided EL block contradicts checkpoint {}",
-                snapshot.checkpoint_height
-            )));
-        }
-        let witness = self.checkpoint_anchor_witness(snapshot, &envelope).await?;
-        let anchor = crate::l1::verify_checkpoint_anchor(
-            &witness,
-            &parent.header,
-            snapshot.generation,
-            self.params.inbox,
-        )?;
-        self.check_proving_anchor_canonicality(&anchor).await?;
-        let generation_set = self.generation_set(snapshot, &anchor).await?;
-        let p = snapshot.checkpoint_height;
-        let header = &pair.block.header;
-        let parent_signers = self.archived_set(p, header.validators_hash, "validator", p).await?;
-        verify_native_commit(
-            &pair.commit,
-            header,
-            &parent_signers,
-            &rules::chain_id_for(&self.params, snapshot.generation)
-                .map_err(|e| LanderError::Configuration(e.to_string()))?,
-        )
-        .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let signers = if p < snapshot.start_height() + 2 {
-            generation_set.clone()
-        } else {
-            self.archived_set(p + 1, header.next_validators_hash, "next validator", p).await?
-        };
-        if header.next_validators_hash != signers.hash() {
-            return Err(LanderError::Safety("checkpoint next validator hash disagrees".into()));
-        }
-        Ok(BatchStart {
-            parent,
-            anchor,
-            previous: Some(pair),
-            parent_signers: Some(parent_signers),
-            signers,
-            generation_set,
-        })
-    }
-
-    /// The set that signs `height` from the Comet `/validators` answer, accepted only when it
-    /// hashes to `expected`; otherwise `Safety`.
-    async fn archived_set(
-        &self,
-        height: u64,
-        expected: tendermint::Hash,
-        what: &str,
-        checkpoint: u64,
-    ) -> Result<Validators> {
-        let members = self.comet.archive_validators(height).await?;
-        let contradicts = |found: String| {
-            LanderError::Safety(format!(
-                "the Comet node's validators of height {height} ({found}) disagree with the {what} \
-                 hash {expected} of checkpoint {checkpoint}"
-            ))
-        };
-        let set =
-            Validators::from_members(&members).map_err(|_| contradicts("no valid set".into()))?;
-        if set.hash() != expected {
-            return Err(contradicts(format!("hash {}", set.hash())));
-        }
-        Ok(set)
-    }
-
-    /// The anchor witness p uses: its own, or the newest one below p when p inherits its anchor.
-    ///
-    /// Blocks below p are not authenticated here; the caller checks the witness against p's EL
-    /// header.
-    async fn checkpoint_anchor_witness(
-        &self,
-        snapshot: &LandingSnapshot,
-        envelope: &abci::EtnaEnvelope,
-    ) -> Result<abci::AnchorWitness> {
-        if let Some(witness) = &envelope.anchor {
-            return Ok(witness.clone());
-        }
-        for height in (snapshot.start_height() + 1..snapshot.checkpoint_height).rev() {
-            let pair = self.comet.block(height).await?;
-            let envelope = match pair.block.data.as_slice() {
-                [tx] => abci::EtnaEnvelope::decode(tx).map_err(|e| {
-                    LanderError::Safety(format!("block {height} below the checkpoint: {e}"))
-                })?,
-                _ => {
-                    return Err(LanderError::Safety(format!(
-                        "block {height} below the checkpoint holds no single envelope"
-                    )));
-                }
-            };
-            if let Some(witness) = envelope.anchor {
-                return Ok(witness);
-            }
-        }
-        Err(LanderError::Safety(format!(
-            "no block of generation {} up to the checkpoint carries an anchor witness",
-            snapshot.generation
-        )))
-    }
-
-    /// Verify the successor x + 1 of the parent x in `state`, then advance `state`.
-    ///
-    /// Both commits verify before any read the block's contents select.
-    async fn authenticate_block(
-        &self,
-        snapshot: &LandingSnapshot,
-        state: &mut ForwardState,
-        pair: &CertifiedBlock,
-    ) -> Result<()> {
-        let chain_id = rules::chain_id_for(&self.params, snapshot.generation)
-            .map_err(|e| LanderError::Configuration(e.to_string()))?;
-        let expected = state
-            .parent
-            .number
-            .checked_add(1)
-            .ok_or_else(|| LanderError::Safety("forward height overflow".into()))?;
-        if pair.block.header.height.value() != expected {
-            return Err(LanderError::Safety(format!(
-                "Comet successor requires height {expected}, got {}",
-                pair.block.header.height
-            )));
-        }
-        codec::check_message_limits(pair, &self.limits)?;
-        let height = pair.block.header.height.value();
-        let transaction = verify_structure_at_start(
-            pair.view(),
-            state.previous.as_ref().map(CertifiedBlock::view),
-            height,
-            snapshot.start_height(),
-        )
-        .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let envelope = linked_envelope(transaction, height, state.parent.hash)?;
-        // The structure check admits no LastCommit only at the generation's first block, and
-        // every later parent has its signing set.
-        let missing = match (&pair.block.last_commit, &state.previous, &state.parent_signers) {
-            (None, None, _) => Vec::new(),
-            (Some(last), Some(previous), Some(parent_signers)) => {
-                verify_native_commit(last, &previous.block.header, parent_signers, &chain_id)
-                    .and_then(|()| missing_validators(last, parent_signers))
-                    .map_err(|e| LanderError::Safety(e.to_string()))?
-            }
-            _ => {
-                return Err(LanderError::Safety(format!(
-                    "block {height}'s LastCommit has no set that signs its parent"
-                )));
-            }
-        };
-        verify_native_commit(&pair.commit, &pair.block.header, &state.signers, &chain_id)
-            .map_err(|e| LanderError::Safety(e.to_string()))?;
-        let bft_secs = u64::try_from(pair.block.header.time.unix_timestamp())
-            .map_err(|_| LanderError::Safety("negative BFT block timestamp".into()))?;
-        let context = EnvelopeContext {
-            bft_time_secs: bft_secs,
-            miss_bitmap: 0,
-            parent: &state.parent,
-            parent_anchor: &state.anchor,
-            generation: snapshot.generation,
-            recovery: snapshot.recovery.as_ref(),
-            genesis: &snapshot.genesis,
-            max_anchor_age: state.max_anchor_age,
-            params: &self.params,
-        };
-        let lander_error = |e| match e {
-            crate::validate::ValidationError::UnsupportedRuleset { rules } => {
-                LanderError::UnsupportedRuleset { rules }
-            }
-            other => LanderError::Safety(other.to_string()),
-        };
-        // Select the ruleset before reading staking words, so an unknown ruleset pauses rather
-        // than fails on a ruleset-0 read.
-        let anchor = select_envelope_rules(&envelope, context).map_err(lander_error)?;
-        let (miss_bitmap, next_signers) = self.decide_at_parent(snapshot, state, &missing).await?;
-        let facts =
-            verify_selected_envelope(envelope, EnvelopeContext { miss_bitmap, ..context }, anchor)
-                .map_err(lander_error)?;
-        if pair.block.header.next_validators_hash != next_signers.hash() {
-            return Err(LanderError::Safety(format!(
-                "next validator hash disagrees at height {height}"
-            )));
-        }
-        state.parent = facts.parent;
-        state.parent_state_root = facts.envelope.block.header.state_root;
-        state.anchor = facts.anchor;
-        state.previous = Some(pair.clone());
-        state.parent_signers = Some(std::mem::replace(&mut state.signers, next_signers));
-        Ok(())
-    }
-
-    /// The `missBitmap` of x + 1 and the set that signs x + 2, decided at the parent x.
-    ///
-    /// At the generation's start nothing is read. Above it, one staking read of x's post-state
-    /// proves both the candidate snapshot and the missing validators' seat words.
-    async fn decide_at_parent(
-        &self,
-        snapshot: &LandingSnapshot,
-        state: &ForwardState,
-        missing: &[Address],
-    ) -> Result<(u128, Validators)> {
-        let x = state.parent.number;
-        if x == snapshot.start_height() {
-            return Ok((0, state.generation_set.clone()));
-        }
-        let slots = crate::l1::staking_slots(missing);
-        let witness = self.l1.staking_witness(state.parent.hash, &slots).await?;
-        let (words, seats) = crate::l1::verify_staking_witness(
-            state.parent_state_root,
-            self.params.staking,
-            &witness,
-            x,
-            missing,
-        )?;
-        // The verified witness holds the key-to-seat word of every missing validator.
-        let miss_bitmap = abci::miss::miss_bitmap(missing, |address| seats[&address]);
-        let anchor = &state.anchor;
-        let fallback =
-            self.fallback_list(anchor.inbox.fallback_keys_hash, anchor.hash, anchor.number).await?;
-        let decided = abci::committee::decide(x, &words, anchor.inbox.min_total_stake, &fallback);
-        let next = Validators::from_members(&decided.members).map_err(|_| {
-            LanderError::Safety(format!("the set decided at {x} is not a valid validator set"))
-        })?;
-        Ok((miss_bitmap, next))
-    }
-
-    /// Authenticate the prefix. Returns each block's own anchor, in block order, and one cut leaf
-    /// for every height strictly inside (p, h).
-    async fn authenticate_blocks(
-        &self,
-        snapshot: &LandingSnapshot,
-        start: &BatchStart,
-        blocks: &[CertifiedBlock],
-    ) -> Result<(Vec<AnchorState>, Vec<B256>)> {
-        let mut state = ForwardState::new(start, snapshot)?;
-        let mut anchors = Vec::new();
-        let mut leaves = Vec::new();
-        for (index, pair) in blocks.iter().enumerate() {
-            self.authenticate_block(snapshot, &mut state, pair).await?;
-            anchors.push(state.anchor.clone());
-            if index + 1 < blocks.len() {
-                leaves.push(statement::cut_leaf(
-                    state.parent.number,
-                    state.parent.hash,
-                    B256::from_slice(pair.block.header.hash().as_bytes()),
-                ));
-            }
-        }
-        Ok((anchors, leaves))
-    }
-
-    /// The authenticated anchor the decided `tip` consumes, used only for back-pressure urgency.
-    ///
-    /// Blocks are not certificate-checked. Any failure to authenticate the newest witness falls
-    /// back to `start`, which never undercounts depth, and is not remembered.
-    async fn tip_anchor(
-        &self,
-        start: &AnchorState,
-        checkpoint: u64,
-        tip: u64,
-    ) -> Result<AnchorState> {
-        let mut retained = self.tip_anchor.lock().await;
-        let known = retained.clone().filter(|known| {
-            known.height > checkpoint && known.height <= tip && known.anchor.number >= start.number
-        });
-        let mut tip_hash = None;
-        for height in (checkpoint + 1..=tip).rev() {
-            let pair = self.comet.block(height).await?;
-            let hash = B256::from_slice(pair.block.header.hash().as_bytes());
-            let comet_hash = *tip_hash.get_or_insert(hash);
-            let resolved = match &known {
-                Some(known) if (known.height, known.comet_hash) == (height, hash) => {
-                    Ok(Some(known.anchor.clone()))
-                }
-                _ => match pair.block.data.as_slice() {
-                    [tx] => match abci::EtnaEnvelope::decode(tx) {
-                        // The block inherits its parent's anchor.
-                        Ok(envelope) if envelope.anchor.is_none() => continue,
-                        Ok(envelope) => {
-                            let witness = envelope.anchor.expect("checked above");
-                            self.authenticated_anchor(&witness, start).await
-                        }
-                        Err(_) => Ok(None),
-                    },
-                    _ => Ok(None),
-                },
-            };
-            let anchor = match resolved {
-                Ok(Some(anchor)) => anchor,
-                Ok(None) => {
-                    tracing::warn!(
-                        height,
-                        "decided block's anchor does not authenticate; counting back-pressure from the checkpoint's anchor"
-                    );
-                    return Ok(start.clone());
-                }
-                Err(error) if error.is_retryable() => {
-                    tracing::debug!(
-                        height, %error,
-                        "own L1 anchor lookup is unavailable; counting back-pressure from the checkpoint's anchor"
-                    );
-                    return Ok(start.clone());
-                }
-                Err(error) => return Err(error),
-            };
-            *retained = Some(TipAnchor { height: tip, comet_hash, anchor: anchor.clone() });
-            return Ok(anchor);
-        }
-        if let Some(comet_hash) = tip_hash {
-            *retained = Some(TipAnchor { height: tip, comet_hash, anchor: start.clone() });
-        }
-        Ok(start.clone())
-    }
-
-    /// The anchor `witness` proves when it is canonical on the own L1 and not before `start`.
-    async fn authenticated_anchor(
-        &self,
-        witness: &abci::AnchorWitness,
-        start: &AnchorState,
-    ) -> Result<Option<AnchorState>> {
-        let Ok(anchor) = abci::l1::verify_anchor_witness(witness, self.params.inbox) else {
-            return Ok(None);
-        };
-        if anchor.number < start.number {
-            return Ok(None);
-        }
-        let canonical = self.l1.canonical_hash(anchor.number).await?;
-        Ok((canonical == anchor.hash).then_some(anchor))
-    }
-    /// Prepare with fresh chain context, consuming selection only when all inputs still match.
-    async fn prepare_inner(
-        &self,
-        snapshot: LandingSnapshot,
-        selected: Option<ObservedPrefix>,
-        max_blocks: usize,
-    ) -> Result<Option<ProofRequest>> {
-        self.check_snapshot(&snapshot)?;
-        let end = self.exact_end(snapshot.checkpoint_height)?;
-        let ceiling = snapshot.checkpoint_height.saturating_add(max_blocks as u64);
-        if max_blocks == 0 || end.is_some_and(|end| end > ceiling) {
-            return Err(LanderError::Capacity("requested range exceeds the proof limit".into()));
-        }
-        let status = self.status(&snapshot).await?;
-        if status.height == snapshot.checkpoint_height || end.is_some_and(|end| status.height < end)
-        {
-            return Ok(None);
-        }
-        let start = self.checkpoint(&snapshot).await?;
-        // The first proof from S on a switching network carries both proxies' implementation
-        // proofs at S.
-        let from_switch_start = self.params.switch.is_some() &&
-            snapshot.checkpoint_height == snapshot.genesis.genesis_height;
-        let (start_signal_service_witness, start_staking_witness) = if from_switch_start {
-            let signal_service = abci::l2_signal_service_address(self.params.l2_chain_id);
-            (
-                self.l1.start_proxy_witness(&snapshot, signal_service).await?,
-                self.l1.start_proxy_witness(&snapshot, self.params.staking).await?,
-            )
-        } else {
-            (None, None)
-        };
-        crate::types::verify_start_witness(
-            &snapshot,
-            &start.parent.header,
-            &self.params,
-            start_signal_service_witness.as_ref(),
-            start_staking_witness.as_ref(),
-        )?;
-        let selected = selected.filter(|selected| {
-            selected.prefix.blocks.len() <= max_blocks &&
-                selected.snapshot == snapshot &&
-                selected.decided_height == status.height &&
-                selected.limits == self.selection_limits() &&
-                selected.max_batch_blocks == self.max_batch_blocks &&
-                selected.deflate_budget == self.deflate_budget
-        });
-        let prefix = match selected {
-            Some(selected) => selected.prefix,
-            None => self.publishable_prefix(&snapshot, status.height.min(ceiling)).await?,
-        };
-        let (anchors, leaves) = self.authenticate_blocks(&snapshot, &start, &prefix.blocks).await?;
-        if prefix.blocks.is_empty() {
-            return Ok(None);
-        }
-        let (blocks, payload) = self.payload(prefix).await?;
-        let Some(terminal) = blocks.last() else {
-            return Ok(None);
-        };
-        let last = abci::EtnaEnvelope::decode(&terminal.block.data[0])
-            .map_err(|e| LanderError::Safety(e.to_string()))?
-            .block
-            .header;
-        // The reference chain reaches exactly the anchors the batch's blocks use.
-        let headers = self.l1.reference(&snapshot, &anchors).await?;
-        verify_reference_chain(&headers, &anchors)?;
-        let reference = &headers[0];
-        self.l1.validate_reference(&snapshot, reference.number(), reference.hash()).await?;
-        self.check_starting_inbox(&snapshot, reference).await?;
-        let input = LandInput {
-            parentHeight: U256::from(snapshot.checkpoint_height),
-            lastHeight: U256::from(last.number),
-            lastBlockHash: last.hash_slow(),
-            lastCometHash: B256::from_slice(terminal.block.header.hash().as_bytes()),
-            lastStateRoot: last.state_root,
-            l1ReferenceBlockNumber: U256::from(reference.number()),
-        };
-        let blobs = blob::build(&payload, &self.limits)?;
-        let hash =
-            statement::hash(&snapshot, &input, reference.hash(), &blobs.versioned_hashes, &leaves);
-        let deployment = self.l1.deployment(&snapshot).await?;
-        if blocks.len() as u64 > deployment.max_batch_blocks {
-            // The Inbox changed since startup; the next start selects under the new value.
-            return Err(LanderError::Configuration(format!(
-                "the Inbox maxBatchBlocks is now {}, below this {}-block batch; restart to apply it",
-                deployment.max_batch_blocks,
-                blocks.len()
-            )));
-        }
-        Ok(Some(ProofRequest {
-            batch: PreparedBatch {
-                snapshot,
-                from_switch_start,
-                blocks,
-                reference_hash: reference.hash(),
-                input,
-                leaves,
-                blobs,
-                statement_hash: hash,
-            },
-        }))
-    }
-}
-
-#[async_trait]
-impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchSource for BatchBuilder<C, L> {
-    /// Authenticate the coherent checkpoint against this source's certified chain. Never reads
-    /// the app, so landing reconciliation never waits on it.
-    async fn validate_checkpoint(&self, snapshot: &LandingSnapshot) -> Result<()> {
-        self.check_snapshot(snapshot)?;
-        self.status(snapshot).await?;
-        self.checkpoint(snapshot).await?;
-        Ok(())
-    }
-
-    /// Preview capacity and the tip's anchor for urgency, without verifying the decided blocks.
-    async fn observe(&self, snapshot: &LandingSnapshot) -> Result<BatchPreview> {
-        self.check_snapshot(snapshot)?;
-        let end = self.exact_end(snapshot.checkpoint_height)?;
-        let status = self.status(snapshot).await?;
-        if status.height == snapshot.checkpoint_height || end.is_some_and(|end| status.height < end)
-        {
-            return Ok(BatchPreview::from_observation(BatchObservation {
-                decided_height: status.height,
-                publishable_blocks: 0,
-                force_back_pressure: false,
-            }));
-        }
-        let prefix = self.publishable_prefix(snapshot, status.height).await?;
-        let start = self.checkpoint(snapshot).await?;
-        let anchor =
-            self.tip_anchor(&start.anchor, snapshot.checkpoint_height, status.height).await?;
-        let observation = BatchObservation {
-            decided_height: status.height,
-            publishable_blocks: prefix.blocks.len(),
-            force_back_pressure: status.height.saturating_sub(anchor.inbox.last_checkpoint_height) >=
-                self.params.unsettled_limit.saturating_sub(1),
-        };
-        Ok(BatchPreview {
-            observation,
-            selected: Some(ObservedPrefix {
-                snapshot: snapshot.clone(),
-                decided_height: status.height,
-                limits: self.selection_limits(),
-                max_batch_blocks: self.max_batch_blocks,
-                deflate_budget: self.deflate_budget,
-                prefix,
-            }),
-        })
-    }
-
-    /// Authenticate the selected prefix and construct its immutable statement and sidecar.
-    async fn prepare(&self, snapshot: LandingSnapshot) -> Result<Option<ProofRequest>> {
-        self.prepare_limited(snapshot, self.limits.max_blocks).await
-    }
-
-    async fn prepare_limited(
-        &self,
-        snapshot: LandingSnapshot,
-        max_blocks: usize,
-    ) -> Result<Option<ProofRequest>> {
-        self.prepare_inner(snapshot, None, max_blocks).await
-    }
-
-    /// Authenticate a preview with fresh context, discarding changed selection inputs.
-    async fn prepare_observed(
-        &self,
-        snapshot: LandingSnapshot,
-        preview: BatchPreview,
-    ) -> Result<Option<ProofRequest>> {
-        self.prepare_inner(snapshot, preview.selected, self.limits.max_blocks).await
-    }
-
-    /// The exact end set by [`BatchBuilder::with_land_to`].
-    fn land_to(&self) -> Option<u64> {
-        self.land_to
-    }
-}
-
-/// Reconstructs R's proof-bound anchor, whose canonicality a recovery generation's checkpoint
-/// rechecks and at which its generation key list is obtained.
-pub(crate) fn recovery_anchor(snapshot: &LandingSnapshot) -> Result<AnchorState> {
-    use alloy_rlp::Decodable;
-    let bytes = snapshot
-        .recovery_witness
-        .as_ref()
-        .ok_or_else(|| LanderError::Safety("missing recovery evidence".into()))?;
-    let witness = abci::recovery::RecoveryWitness::decode(&mut bytes.as_ref())
-        .map_err(|e| LanderError::Safety(format!("recovery evidence: {e}")))?;
-    let mut inbox = witness.recovery_inbox;
-    let slots = abci::l1::layout::inbox::anchor_slots();
-    inbox.storage = slots
-        .iter()
-        .map(|slot| {
-            inbox
-                .storage
-                .iter()
-                .find(|p| p.slot == *slot)
-                .cloned()
-                .ok_or_else(|| LanderError::Safety("recovery anchor slot missing".into()))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    abci::l1::verify_anchor_witness(
-        &abci::AnchorWitness { l1_header: witness.recovery_header, inbox },
-        snapshot.inbox,
-    )
-    .map_err(|e| LanderError::Safety(format!("recovery anchor: {e}")))
-}
-
-/// Compresses `list` into a V6 payload on the blocking pool.
-async fn compress(list: Vec<u8>, limits: Limits) -> Result<Vec<u8>> {
-    match tokio::task::spawn_blocking(move || codec::compress(&list, &limits)).await {
-        Ok(payload) => payload,
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        Err(error) => {
-            Err(LanderError::Temporary(format!("payload compression did not finish: {error}")))
-        }
-    }
-}
-
-/// Converts an authenticated public EL parent into existing ABCI derivation inputs.
-fn parent_info(context: &ParentContext) -> Result<ParentInfo> {
-    let header = &context.header;
-    Ok(ParentInfo {
-        number: header.number,
-        hash: header.hash_slow(),
-        timestamp: header.timestamp,
-        gas_limit: header.gas_limit,
-        gas_used: header.gas_used,
-        difficulty: header.difficulty,
-        base_fee: header
-            .base_fee_per_gas
-            .ok_or_else(|| LanderError::Safety("EL parent has no base fee".into()))?,
-        grandparent_timestamp: context.grandparent_timestamp,
-    })
-}
-
-/// Checks the exact descending header chain and every consumed anchor.
-///
-/// The tip's canonicality is checked separately by `validate_reference`.
-pub fn verify_reference_chain(
-    headers: &[abci::RawL1Header],
-    anchors: &[AnchorState],
-) -> Result<()> {
-    if headers.is_empty() || anchors.is_empty() {
-        return Err(LanderError::Safety("empty reference header/anchor context".into()));
-    }
-    let oldest = anchors.iter().map(|anchor| anchor.number).min().expect("nonempty anchors");
-    if headers.last().expect("nonempty headers").number() != oldest {
-        return Err(LanderError::Safety(
-            "reference chain does not terminate at oldest consumed anchor".into(),
-        ));
-    }
-    for pair in headers.windows(2) {
-        if pair[0].number().checked_sub(1) != Some(pair[1].number()) ||
-            pair[0].parent_hash() != pair[1].hash()
-        {
-            return Err(LanderError::Safety("reference header ancestry is discontinuous".into()));
-        }
-    }
-    let by_number =
-        headers.iter().map(|header| (header.number(), header)).collect::<BTreeMap<_, _>>();
-    for anchor in anchors {
-        let header = by_number.get(&anchor.number).ok_or_else(|| {
-            LanderError::Safety(format!("reference chain omits anchor {}", anchor.number))
-        })?;
-        if header.hash() != anchor.hash ||
-            header.state_root() != anchor.state_root ||
-            header.timestamp() != anchor.timestamp
-        {
-            return Err(LanderError::Safety(format!(
-                "reference chain contradicts anchor {}",
-                anchor.number
-            )));
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod prefix_proptests;
 
 #[cfg(test)]
 mod tests {
+    use alloy::sol_types::SolValue;
+    use alloy_primitives::keccak256;
+
     use super::*;
     use crate::test_utils::{
-        consensus::executions,
-        consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
+        chain::Chain,
         payload::{payload_in, published},
     };
-    use alloy_primitives::Bytes;
-    use std::sync::{
-        RwLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    };
 
-    struct TrackingSource {
-        fixture: RwLock<Arc<Fixture>>,
-        /// The `maxBatchBlocks` the Inbox reports now, which a builder read at startup.
-        max_batch_blocks: AtomicU64,
-        /// Two for each checkpoint built above the generation's first blocks.
-        validator_reads: AtomicUsize,
-        inbox_reads: AtomicUsize,
-        list_reads: AtomicUsize,
-        parent_reads: AtomicUsize,
-        status_reads: AtomicUsize,
-        block_reads: AtomicUsize,
-        anchor_reorg: AtomicBool,
-        canonical_unavailable: AtomicBool,
-        canonical_failure: AtomicBool,
-        snapshot_reorg: AtomicBool,
-        parent_changed: AtomicBool,
-        /// The L2 block hashes of the staking reads, in order.
-        staking_reads: std::sync::Mutex<Vec<alloy_primitives::B256>>,
+    fn builder(chain: &Arc<Chain>, max_blocks: usize) -> BatchBuilder {
+        BatchBuilder::new(chain.clone(), chain.clone(), max_blocks)
     }
 
-    impl TrackingSource {
-        fn new(fixture: Fixture) -> Arc<Self> {
-            Arc::new(Self {
-                fixture: RwLock::new(Arc::new(fixture)),
-                max_batch_blocks: AtomicU64::new(MAX_BATCH_BLOCKS),
-                validator_reads: AtomicUsize::new(0),
-                inbox_reads: AtomicUsize::new(0),
-                list_reads: AtomicUsize::new(0),
-                parent_reads: AtomicUsize::new(0),
-                status_reads: AtomicUsize::new(0),
-                block_reads: AtomicUsize::new(0),
-                anchor_reorg: AtomicBool::new(false),
-                canonical_unavailable: AtomicBool::new(false),
-                canonical_failure: AtomicBool::new(false),
-                snapshot_reorg: AtomicBool::new(false),
-                parent_changed: AtomicBool::new(false),
-                staking_reads: std::sync::Mutex::new(Vec::new()),
-            })
-        }
-
-        fn fixture(&self) -> Arc<Fixture> {
-            self.fixture.read().unwrap().clone()
-        }
-
-        fn builder(self: &Arc<Self>, max_blocks: usize) -> BatchBuilder<Self, Self> {
-            BatchBuilder::new(
-                self.clone(),
-                self.clone(),
-                crate::batch::BatchBuilderConfig {
-                    params: self.fixture().params.clone(),
-                    limits: limits(max_blocks),
-                    max_batch_blocks: MAX_BATCH_BLOCKS,
-                },
-            )
-            .unwrap()
-        }
+    /// A batch from the current checkpoint towards the current tip.
+    async fn prepare(chain: &Arc<Chain>, builder: &BatchBuilder) -> Result<Option<PreparedBatch>> {
+        let tip = chain.state().tip;
+        builder.prepare(chain.inbox(), tip, usize::MAX).await
     }
 
-    #[async_trait]
-    impl CometSource for TrackingSource {
-        async fn status(&self) -> Result<CometStatus> {
-            self.status_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().status().await
-        }
-
-        async fn block(&self, height: u64) -> Result<CertifiedBlock> {
-            self.block_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().block(height).await
-        }
-
-        async fn archive_validators(
-            &self,
-            height: u64,
-        ) -> Result<Vec<(abci::key::ConsensusKey, u64)>> {
-            self.validator_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().archive_validators(height).await
-        }
-    }
-
-    #[async_trait]
-    impl LandingSource for TrackingSource {
-        async fn snapshot(&self) -> Result<LandingSnapshot> {
-            self.fixture().snapshot().await
-        }
-
-        async fn landing_witness(
-            &self,
-            snapshot: &LandingSnapshot,
-            height: u64,
-        ) -> Result<abci::AccountWitness> {
-            self.fixture().landing_witness(snapshot, height).await
-        }
-
-        async fn parent_header(&self, snapshot: &LandingSnapshot) -> Result<ParentContext> {
-            self.parent_reads.fetch_add(1, Ordering::Relaxed);
-            let mut parent = self.fixture().parent_header(snapshot).await?;
-            if self.parent_changed.load(Ordering::Relaxed) {
-                parent.header.timestamp += 1;
-            }
-            Ok(parent)
-        }
-
-        async fn start_anchor(&self, snapshot: &LandingSnapshot) -> Result<AnchorState> {
-            self.fixture().start_anchor(snapshot).await
-        }
-
-        async fn starting_inbox_witness(
-            &self,
-            reference: &abci::RawL1Header,
-            start_height: u64,
-            generation: u64,
-        ) -> Result<abci::AnchorWitness> {
-            self.inbox_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().starting_inbox_witness(reference, start_height, generation).await
-        }
-
-        async fn fallback_keys(
-            &self,
-            hash: B256,
-            at: B256,
-            at_number: u64,
-            from_block: u64,
-        ) -> Result<abci::fallback::FallbackKeys> {
-            self.list_reads.fetch_add(1, Ordering::Relaxed);
-            self.fixture().fallback_keys(hash, at, at_number, from_block).await
-        }
-
-        async fn staking_witness(
-            &self,
-            block_hash: B256,
-            slots: &[B256],
-        ) -> Result<abci::AccountWitness> {
-            self.staking_reads.lock().unwrap().push(block_hash);
-            self.fixture().staking_witness(block_hash, slots).await
-        }
-
-        async fn reference(
-            &self,
-            snapshot: &LandingSnapshot,
-            anchors: &[AnchorState],
-        ) -> Result<Vec<abci::RawL1Header>> {
-            self.fixture().reference(snapshot, anchors).await
-        }
-
-        async fn deployment(&self, snapshot: &LandingSnapshot) -> Result<crate::l1::Deployment> {
-            self.fixture().deployment(snapshot).await?;
-            let max_batch_blocks = self.max_batch_blocks.load(Ordering::Relaxed);
-            Ok(crate::l1::Deployment { max_batch_blocks })
-        }
-        async fn canonical_hash(&self, number: u64) -> Result<alloy_primitives::B256> {
-            if self.canonical_unavailable.load(Ordering::Relaxed) {
-                return Err(LanderError::Temporary("L1 unavailable".into()));
-            }
-            if self.canonical_failure.load(Ordering::Relaxed) {
-                return Err(LanderError::Safety("malformed own-L1 reply".into()));
-            }
-            let fixture = self.fixture();
-            if self.snapshot_reorg.load(Ordering::Relaxed) &&
-                number == fixture.snapshot.l1_block_number
-            {
-                return Ok(alloy_primitives::B256::repeat_byte(0xff));
-            }
-            if self.anchor_reorg.load(Ordering::Relaxed) &&
-                number < fixture.snapshot.l1_block_number
-            {
-                return Ok(alloy_primitives::B256::repeat_byte(0xff));
-            }
-            fixture.canonical_hash(number).await
-        }
-
-        async fn validate_reference(
-            &self,
-            snapshot: &LandingSnapshot,
-            number: u64,
-            hash: alloy_primitives::B256,
-        ) -> Result<()> {
-            self.fixture().validate_reference(snapshot, number, hash).await
-        }
-    }
-
-    /// Landings `(height, parent, recovery nonce)` in order. An entry below the checkpoint with a
-    /// new nonce is a rollback to it, which leaves the voided records in place.
-    type Landings = &'static [(u64, u64, u64)];
-
-    fn landed_fixture(tip: u64, landings: Landings) -> Fixture {
-        let mut fixture = Fixture::new(0, tip);
-        for &(height, parent, nonce) in landings {
-            fixture.advance_import_frontier(height, parent, nonce);
-        }
-        fixture
-    }
-
-    /// Another lander, whose landings appear while the run proves; the run itself never sends.
-    struct Competitor {
-        source: Arc<TrackingSource>,
-        proving: Landings,
-        cancel: bool,
-    }
-
-    #[async_trait]
-    impl crate::proof::ProofProvider for Competitor {
-        async fn prove(
-            &self,
-            request: &ProofRequest,
-        ) -> std::result::Result<Bytes, crate::proof::ProofError> {
-            assert_eq!(request.batch.input.lastHeight.to::<u64>(), 6);
-            assert!(!self.proving.is_empty(), "this run never proves");
-            *self.source.fixture.write().unwrap() = Arc::new(landed_fixture(7, self.proving));
-            if self.cancel {
-                return Err(crate::proof::ProofError::Cancelled("task cancelled".into()));
-            }
-            Ok(Bytes::from_static(&[0]))
-        }
-    }
-
-    #[async_trait]
-    impl crate::tx::LandingSender for Competitor {
-        fn sender(&self) -> Address {
-            Address::ZERO
-        }
-        async fn land(&self, _: &PreparedBatch, _: &Bytes) -> Result<crate::tx::LandingReceipt> {
-            panic!("another lander reaches the target first")
-        }
-    }
-
-    /// `--land-to 6` exits 0 once a landing ended at 6 on the settled history, whenever it landed
-    /// and even after a next one passed it. It fails once the checkpoint passes 6 without one,
-    /// a record that a rollback stranded or voided included.
+    /// The statement and native bytes of SPEC section 6, computed here from the decided blocks,
+    /// for a first batch from a nonzero start S and for one from a recovery's start.
     #[tokio::test]
-    async fn land_to_settles_any_landing_that_ended_there() {
-        use crate::runner::{Runner, RunnerConfig, StepOutcome};
-        use std::time::Duration;
-        const NONE: Landings = &[];
-        const SIX: Landings = &[(6, 0, 0)];
-        const SKIP: Landings = &[(7, 0, 0)];
-        const PAST: Landings = &[(6, 0, 0), (7, 6, 0)];
-        const VIA_3: Landings = &[(3, 0, 0), (6, 3, 0)];
-        const ROLLBACK: Landings = &[(3, 0, 0), (6, 3, 0), (3, 0, 1), (7, 3, 1)];
-        // Tip, confirmations, landings before the run, after its first (waiting) step and while
-        // it proves, whether the prover cancels, and whether the run exits 0.
-        for (tip, confirmations, before, waiting, proving, cancel, ok) in [
-            (7, 1, SIX, NONE, NONE, false, true),
-            (7, 1, SKIP, NONE, NONE, false, false),
-            (7, 1, ROLLBACK, NONE, NONE, false, false),
-            (5, 1, NONE, SIX, NONE, false, true),
-            (7, 3, VIA_3, ROLLBACK, NONE, false, false),
-            (7, 1, NONE, NONE, SIX, false, true),
-            (7, 1, NONE, NONE, SIX, true, true),
-            (7, 1, NONE, NONE, PAST, false, true),
-            (7, 1, NONE, NONE, SKIP, false, false),
-        ] {
-            let case = format!("{before:?} {waiting:?} {proving:?} cancel={cancel}");
-            let source = TrackingSource::new(landed_fixture(tip, before));
-            let competitor = Arc::new(Competitor { source: source.clone(), proving, cancel });
-            let mut runner = Runner::new(
-                Arc::new(source.builder(6).with_land_to(Some(6))),
-                source.clone(),
-                competitor.clone(),
-                competitor,
-                RunnerConfig {
-                    batch_policy: crate::config::BatchPolicy::default(),
-                    poll_interval: Duration::from_millis(10),
-                    proof_timeout: Duration::from_secs(10),
-                    retry_max_delay: Duration::from_secs(1),
-                    confirmations,
-                },
-            )
-            .unwrap();
-            if !waiting.is_empty() {
-                assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting, "{case}");
-                *source.fixture.write().unwrap() = Arc::new(landed_fixture(7, waiting));
-            }
-            let result = tokio::time::timeout(Duration::from_secs(30), runner.run()).await.unwrap();
-            if ok {
-                result.unwrap_or_else(|error| panic!("{case}: {error}"));
-            } else {
-                assert!(matches!(result, Err(LanderError::Configuration(_))), "{case}: {result:?}");
-            }
-        }
-    }
+    async fn binds_every_block_from_a_switch_start_and_a_recovery_start() {
+        for (chain, generation) in [(Chain::new(7, 12), 0u64), (Chain::recovered(7, 12, 2), 2)] {
+            let chain = Arc::new(chain);
+            let snapshot = chain.inbox();
+            assert_eq!(snapshot.checkpoint_comet_hash.is_zero(), generation == 0);
+            let batch = prepare(&chain, &builder(&chain, 12)).await.unwrap().unwrap();
+            let decided: Vec<_> = (8..=12).map(|h| chain.state().blocks[&h].clone()).collect();
 
-    #[tokio::test]
-    async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_exact_or_single_block() {
-        use crate::{
-            proof::{ProofError, ProofProvider},
-            runner::{Runner, RunnerConfig, StepOutcome},
-            tx::{LandingReceipt, LandingSender},
-        };
-        use std::time::Duration;
-
-        #[derive(Default)]
-        struct RefusingBackend(std::sync::Mutex<Vec<usize>>);
-
-        #[async_trait]
-        impl ProofProvider for RefusingBackend {
-            async fn prove(
-                &self,
-                request: &ProofRequest,
-            ) -> std::result::Result<Bytes, ProofError> {
-                self.0.lock().unwrap().push(request.batch.blocks.len());
-                Err(ProofError::ResourceLimit)
-            }
-        }
-
-        #[async_trait]
-        impl LandingSender for RefusingBackend {
-            fn sender(&self) -> Address {
-                Address::ZERO
-            }
-            async fn land(&self, _: &PreparedBatch, _: &Bytes) -> Result<LandingReceipt> {
-                panic!("no proof is available to land")
-            }
-        }
-
-        for end in [None, Some(5)] {
-            let source = TrackingSource::new(Fixture::new(0, 12));
-            let backend = Arc::new(RefusingBackend::default());
-            let mut runner = Runner::new(
-                Arc::new(source.builder(5).with_land_to(end)),
-                source.clone(),
-                backend.clone(),
-                backend.clone(),
-                RunnerConfig {
-                    batch_policy: crate::config::BatchPolicy::default(),
-                    poll_interval: Duration::from_millis(10),
-                    proof_timeout: Duration::from_secs(10),
-                    retry_max_delay: Duration::from_secs(1),
-                    confirmations: 1,
-                },
-            )
-            .unwrap();
-            assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-            if end.is_none() {
-                assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-                // Another lander advances to 6. The old 2-block refusal must not constrain 7..12.
-                *source.fixture.write().unwrap() = Arc::new(Fixture::new(6, 12));
-                for _ in 0..3 {
-                    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-                }
-            }
-            assert!(matches!(runner.step().await, Err(LanderError::Capacity(_))));
-            let attempts = backend.0.lock().unwrap();
-            assert_eq!(*attempts, if end.is_none() { vec![5, 2, 5, 2, 1] } else { vec![5] });
-        }
-    }
-
-    /// A parent link that names a height whose own record is empty is inconsistent state, as
-    /// export finds; it never counts as landed.
-    #[tokio::test]
-    async fn landed_checks_the_target_record_a_parent_link_names() {
-        use alloy_primitives::B256;
-        let mut fixture = landed_fixture(7, &[(6, 0, 0), (7, 6, 0)]);
-        assert!(crate::l1::landed(&fixture, &fixture.snapshot, 6).await.unwrap());
-        fixture.import_landings(&[(6, B256::ZERO, B256::ZERO)]);
-        let result = crate::l1::landed(&fixture, &fixture.snapshot, 6).await;
-        assert!(matches!(result, Err(LanderError::Safety(_))), "{result:?}");
-    }
-
-    /// A batch may end at any height and carries one cut leaf per interior height.
-    #[tokio::test]
-    async fn prefix_ends_at_any_height_with_one_leaf_per_interior_height() {
-        let fixture = Arc::new(Fixture::new(0, 8));
-        let batch = builder(fixture.clone(), limits(8))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap()
-            .batch;
-        assert_eq!(batch.input.parentHeight, U256::ZERO);
-        assert_eq!(batch.input.lastHeight, U256::from(8));
-        assert_eq!(batch.blocks.len(), 8);
-        assert_eq!(batch.leaves.len(), 7);
-    }
-
-    #[tokio::test]
-    async fn observed_prefix_is_consumed_without_repeating_block_reads() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        let snapshot = source.fixture().snapshot.clone();
-        let preview = b.observe(&snapshot).await.unwrap();
-        source.block_reads.store(0, Ordering::Relaxed);
-        let parent_reads = source.parent_reads.load(Ordering::Relaxed);
-        let status_reads = source.status_reads.load(Ordering::Relaxed);
-        let request = b.prepare_observed(snapshot.clone(), preview).await.unwrap().unwrap();
-        assert_eq!(request.batch.blocks.len(), 6);
-        assert_eq!(source.block_reads.load(Ordering::Relaxed), 0);
-        assert_eq!(source.parent_reads.load(Ordering::Relaxed), parent_reads + 1);
-        assert_eq!(source.status_reads.load(Ordering::Relaxed), status_reads + 1);
-    }
-
-    #[tokio::test]
-    async fn observed_prefix_reselects_when_the_fresh_tip_changes() {
-        for fresh_tip in [0, 6, 18] {
-            let mut fixture = Fixture::new(0, 18);
-            fixture.headers.retain(|height, _| *height <= 12);
-            let source = TrackingSource::new(fixture);
-            let b = source.builder(18);
-            let snapshot = source.fixture().snapshot.clone();
-            let preview = b.observe(&snapshot).await.unwrap();
-            assert_eq!(preview.observation.publishable_blocks, 12);
-            let mut fresh = Fixture::new(0, 18);
-            fresh.headers.retain(|height, _| *height <= fresh_tip);
-            *source.fixture.write().unwrap() = Arc::new(fresh);
-            source.block_reads.store(0, Ordering::Relaxed);
-            let result = b.prepare_observed(snapshot, preview).await.unwrap();
-            assert_eq!(
-                result.as_ref().map(|r| r.batch.blocks.len()),
-                (fresh_tip != 0).then_some(fresh_tip as usize)
-            );
-            assert_eq!(source.block_reads.load(Ordering::Relaxed), fresh_tip as usize);
-        }
-    }
-
-    #[tokio::test]
-    async fn observed_prefix_from_different_selection_inputs_is_reselected() {
-        for changed in 0..5 {
-            let source = TrackingSource::new(Fixture::new(0, 12));
-            let snapshot = source.fixture().snapshot.clone();
-            let mut preview = source.builder(12).observe(&snapshot).await.unwrap();
-            let mut other = source.builder(12);
-            match changed {
-                0 => other.limits.max_blocks = 6,
-                1 => other.max_batch_blocks = 6,
-                2 => other.list_budget = 1,
-                3 => other.deflate_budget = 0,
-                4 => preview.selected.as_mut().unwrap().snapshot.checkpoint_height += 1,
-                _ => unreachable!(),
-            }
-            source.block_reads.store(0, Ordering::Relaxed);
-            let result = other.prepare_observed(snapshot, preview).await;
-            if changed == 2 {
-                assert!(matches!(result, Err(LanderError::Capacity(_))));
-            } else {
-                let expected = if changed < 2 { 6 } else { 12 };
-                assert_eq!(result.unwrap().unwrap().batch.blocks.len(), expected);
-            }
-            assert!(source.block_reads.load(Ordering::Relaxed) > 0, "input {changed}");
-        }
-    }
-
-    #[tokio::test]
-    async fn observed_prefix_keeps_fresh_checkpoint_checks() {
-        for changed in 0..4 {
-            let source = TrackingSource::new(Fixture::new(24, 30));
-            let b = source.builder(6);
-            let snapshot = source.fixture().snapshot.clone();
-            let preview = b.observe(&snapshot).await.unwrap();
-            match changed {
-                0 => source.parent_changed.store(true, Ordering::Relaxed),
-                1 => source.anchor_reorg.store(true, Ordering::Relaxed),
-                2 => source.snapshot_reorg.store(true, Ordering::Relaxed),
-                3 => source.canonical_unavailable.store(true, Ordering::Relaxed),
-                _ => unreachable!(),
-            }
-            let error = b.prepare_observed(snapshot, preview).await.unwrap_err();
-            match changed {
-                0 | 1 => assert!(matches!(error, LanderError::Safety(_)), "{error}"),
-                2 => assert!(matches!(error, LanderError::Stale(_)), "{error}"),
-                3 => assert!(matches!(error, LanderError::Temporary(_)), "{error}"),
-                _ => unreachable!(),
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn observed_prefix_still_authenticates_private_blocks_and_certificates() {
-        for corrupt_certificate in [false, true] {
-            let source = TrackingSource::new(Fixture::new(24, 30));
-            let b = source.builder(6);
-            let snapshot = source.fixture().snapshot.clone();
-            let mut preview = b.observe(&snapshot).await.unwrap();
-            let pair = &mut preview.selected.as_mut().unwrap().prefix.blocks[0];
-            if corrupt_certificate {
-                pair.commit.signatures.clear();
-            } else {
-                pair.block.data[0].push(0);
-            }
-            source.block_reads.store(0, Ordering::Relaxed);
-            assert!(matches!(
-                b.prepare_observed(snapshot, preview).await,
-                Err(LanderError::Safety(_))
-            ));
-            assert_eq!(source.block_reads.load(Ordering::Relaxed), 0);
-        }
-    }
-
-    #[tokio::test]
-    async fn unchanged_checkpoint_reuses_history_across_validation_observation_and_preparation() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        let snapshot = source.fixture().snapshot.clone();
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        b.observe(&snapshot).await.unwrap();
-        b.prepare(snapshot.clone()).await.unwrap().unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
-        assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 1);
-        assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
-        assert_eq!(source.parent_reads.load(Ordering::Relaxed), 3);
-        assert_eq!(source.status_reads.load(Ordering::Relaxed), 3);
-
-        let mut advanced = Fixture::new(24, 30);
-        let mut header: alloy_consensus::Header =
-            alloy_rlp::decode_exact(advanced.snapshot.l1_header.raw()).unwrap();
-        header.parent_hash = advanced.snapshot.l1_block_hash;
-        header.number += 1;
-        header.timestamp += 1;
-        advanced.snapshot.l1_header = abci::RawL1Header::from(&header);
-        advanced.snapshot.l1_block_number = header.number;
-        advanced.snapshot.l1_block_hash = header.hash_slow();
-        advanced.l1_headers.insert(header.number, advanced.snapshot.l1_header.clone());
-        *source.fixture.write().unwrap() = Arc::new(advanced);
-        b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
-        assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 1);
-        assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
-    }
-
-    #[tokio::test]
-    async fn cached_checkpoint_rechecks_parent_and_l1_anchor_canonicality() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        let snapshot = source.fixture().snapshot.clone();
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        source.parent_changed.store(true, Ordering::Relaxed);
-        assert!(matches!(b.observe(&snapshot).await, Err(LanderError::Safety(_))));
-        source.parent_changed.store(false, Ordering::Relaxed);
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        source.anchor_reorg.store(true, Ordering::Relaxed);
-        assert!(b.observe(&snapshot).await.is_err(), "a reorged proving anchor cannot be reused");
-        source.anchor_reorg.store(false, Ordering::Relaxed);
-        let reads = source.validator_reads.load(Ordering::Relaxed);
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), reads + 2);
-    }
-
-    #[tokio::test]
-    async fn checkpoint_progress_replaces_the_retained_context() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        *source.fixture.write().unwrap() = Arc::new(Fixture::new(30, 30));
-        b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
-        assert_eq!(source.inbox_reads.load(Ordering::Relaxed), 0);
-        assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
-        b.validate_checkpoint(&source.fixture().snapshot).await.unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
-    }
-
-    #[tokio::test]
-    async fn cached_checkpoint_rejects_a_reorganized_operational_snapshot_and_rebuilds() {
-        let source = TrackingSource::new(Fixture::new(24, 30));
-        let b = source.builder(6);
-        let snapshot = source.fixture().snapshot.clone();
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        source.snapshot_reorg.store(true, Ordering::Relaxed);
-        assert!(matches!(b.validate_checkpoint(&snapshot).await, Err(LanderError::Stale(_))));
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 2);
-        source.snapshot_reorg.store(false, Ordering::Relaxed);
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        assert_eq!(source.validator_reads.load(Ordering::Relaxed), 4);
-    }
-
-    #[tokio::test]
-    async fn the_retained_start_holds_the_initial_set() {
-        let source = TrackingSource::new(Fixture::new(18, 30));
-        let b = source.builder(1);
-        let snapshot = source.fixture().snapshot.clone();
-        b.validate_checkpoint(&snapshot).await.unwrap();
-        b.observe(&snapshot).await.unwrap();
-        let start = b.checkpoint(&snapshot).await.unwrap();
-        let generation_set = &source.fixture().committees[&0].validators;
-        assert_eq!(&start.generation_set, generation_set);
-        assert_eq!(start.parent_signers.as_ref(), Some(generation_set));
-        assert_eq!(&start.signers, generation_set);
-        assert_eq!(source.list_reads.load(Ordering::Relaxed), 1);
-    }
-
-    /// The initial set comes from the generation record's hash, not slot 255.
-    #[tokio::test]
-    async fn initial_set_is_the_generation_key_list_at_power_one() {
-        let fixture = Fixture::new(18, 30);
-        let expected = Validators::from_members(&fixture.generation_keys.validator_set()).unwrap();
-        assert!(fixture.generation_keys.validator_set().iter().all(|(_, power)| *power == 1));
-        let source = TrackingSource::new(fixture);
-        let snapshot = source.fixture().snapshot.clone();
-        let start = source.builder(1).checkpoint(&snapshot).await.unwrap();
-        assert_eq!(start.generation_set.hash(), expected.hash());
-        assert_eq!(start.generation_set.total_voting_power(), 2);
-    }
-
-    /// The generation keys hash comes from generation record word 4, even after `setFallbackKeys`
-    /// moved slot 255.
-    #[tokio::test]
-    async fn snapshot_takes_the_keys_hash_from_generation_word_4() {
-        use abci::l1::layout::inbox;
-        let other = crate::test_utils::consensus::fallback_keys(&[
-            crate::test_utils::consensus::SigningKey::from_slice(&[7; 32]).unwrap(),
-        ]);
-        let mut fixture = Fixture::new(18, 30);
-        fixture.fallback_lists.insert(other.hash(), other.clone());
-        let generation_keys = fixture.generation_keys.clone();
-        let moved = [(inbox::slot(255), other.hash().into())];
-        let number = fixture.anchors[&18].number;
-        let witness = fixture.starting_witness_with_inbox_words(number, moved);
-        let (_, record) =
-            crate::l1::verify_starting_inbox(&witness, &witness.l1_header, 0, fixture.params.inbox)
+            // 0x06 || zlib(rlp([ExecutionBlock, ...])), split over blobs.
+            let executions: Vec<_> = decided.iter().map(|b| b.execution.clone()).collect();
+            let payload = payload_in(&batch.blobs.sidecar.blobs);
+            let mut zlib = flate2::write::ZlibEncoder::new(vec![6], flate2::Compression::default());
+            std::io::Write::write_all(&mut zlib, &alloy_rlp::encode(&executions)).unwrap();
+            assert_eq!(payload, zlib.finish().unwrap());
+            assert_eq!(published(&payload), executions);
+            assert_eq!(batch.blobs.payload_bytes, payload.len());
+            batch
+                .blobs
+                .sidecar
+                .validate(
+                    &batch.blobs.versioned_hashes,
+                    alloy_eips::eip4844::env_settings::EnvKzgSettings::Default.get(),
+                )
                 .unwrap();
-        assert_eq!(record.fallback_keys_hash, generation_keys.hash());
 
-        let snapshot = fixture.snapshot_with_inbox_words(moved);
-        crate::l1::authenticate_snapshot(&snapshot, &fixture.params).unwrap();
-        assert_eq!(
-            crate::l1::snapshot_generation(&snapshot).unwrap().fallback_keys_hash,
-            generation_keys.hash()
-        );
-        let anchor = fixture.anchors[&18].clone();
-        let source = TrackingSource::new(fixture);
-        let validators = source.builder(1).generation_set(&snapshot, &anchor).await.unwrap();
-        let expected = Validators::from_members(&generation_keys.validator_set()).unwrap();
-        assert_eq!(validators.hash(), expected.hash());
-    }
+            // The leaves of the heights strictly inside (7, 12).
+            let hash = |i: usize| decided[i].execution.header.hash_slow();
+            let leaves: Vec<_> = (0..4)
+                .map(|i| keccak256((i as u64 + 8, hash(i), decided[i].comet_hash).abi_encode()))
+                .collect();
+            assert_eq!(batch.leaves, leaves);
 
-    #[tokio::test]
-    async fn generation_key_list_is_read_once_by_its_hash() {
-        let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
-        let source = TrackingSource::new(recovered);
-        let b = source.builder(18);
-        let snapshot = source.fixture().snapshot.clone();
-        let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
-        let expected = Validators::from_members(&keys.validator_set()).unwrap();
-        let start = b.checkpoint(&snapshot).await.unwrap();
-        assert_eq!(start.generation_set.hash(), expected.hash());
-        *b.checkpoint_cache.lock().await = None;
-        let rebuilt = b.checkpoint(&snapshot).await.unwrap();
-        assert_eq!(rebuilt.generation_set.hash(), expected.hash());
-        assert_eq!(source.fixture().fallback_reads.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn the_snapshot_binds_the_generation_key_list_hash() {
-        let recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
-        let source = TrackingSource::new(recovered);
-        let mut snapshot = source.fixture().snapshot.clone();
-        snapshot.recovery.as_mut().unwrap().fallback_keys_hash = B256::repeat_byte(0x99);
-        let result = source.builder(18).validate_checkpoint(&snapshot).await;
-        assert!(
-            matches!(&result, Err(LanderError::Safety(message)) if message.contains("recovery start")),
-            "{:?}",
-            result.err()
-        );
-        assert_eq!(source.fixture().fallback_reads.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn an_unavailable_generation_key_list_leaves_the_start_temporary() {
-        let mut recovered = crate::test_utils::consensus_mpt::recovery::fixture(8, 12, 18).await;
-        recovered.fallback_lists.clear();
-        let source = TrackingSource::new(recovered);
-        let snapshot = source.fixture().snapshot.clone();
-        let result = source.builder(18).checkpoint(&snapshot).await;
-        assert!(matches!(result, Err(LanderError::Temporary(_))), "{:?}", result.err());
-    }
-
-    #[tokio::test]
-    async fn a_repeated_observation_reuses_the_resolved_tip_anchor() {
-        let source = TrackingSource::new(Fixture::new(18, 30));
-        let b = source.builder(1);
-        let snapshot = source.fixture().snapshot.clone();
-        let first = b.observe(&snapshot).await.unwrap();
-        // The walk back from block 30 to the anchor move at block 23.
-        assert!(source.block_reads.swap(0, Ordering::Relaxed) > 8);
-        assert_eq!(b.observe(&snapshot).await.unwrap().observation, first.observation);
-        // The one-block prefix and the remembered tip.
-        assert_eq!(source.block_reads.load(Ordering::Relaxed), 2);
-    }
-
-    #[tokio::test]
-    async fn cached_context_cannot_outlive_generation_genesis_or_bootstrap_identity() {
-        for mutation in 0..3 {
-            let source = TrackingSource::new(Fixture::new(24, 30));
-            let b = source.builder(6);
-            let snapshot = source.fixture().snapshot.clone();
-            b.validate_checkpoint(&snapshot).await.unwrap();
-            let mut changed = snapshot.clone();
-            match mutation {
-                0 => changed.generation += 1,
-                1 => changed.genesis.genesis_hash = alloy_primitives::B256::repeat_byte(0xee),
-                2 => changed.config_hash = alloy_primitives::B256::ZERO,
-                _ => unreachable!(),
-            }
-            assert!(matches!(b.validate_checkpoint(&changed).await, Err(LanderError::Safety(_))));
-            let reads = source.validator_reads.load(Ordering::Relaxed);
-            b.validate_checkpoint(&snapshot).await.unwrap();
-            assert_eq!(
-                source.validator_reads.load(Ordering::Relaxed),
-                reads,
-                "mutation {mutation}"
-            );
-            // The checkpoint's extraData names generation zero, so no start is built either.
-            if mutation == 0 {
-                assert!(matches!(b.checkpoint(&changed).await, Err(LanderError::Safety(_))));
-            }
-        }
-    }
-
-    fn limits(blocks: usize) -> Limits {
-        Limits {
-            max_blocks: blocks,
-            max_blobs: 2,
-            max_payload_bytes: 240_000,
-            max_message_bytes: 200_000,
-            max_decompressed_bytes: 2_000_000,
-        }
-    }
-    fn builder(fixture: Arc<Fixture>, limits: Limits) -> BatchBuilder<Fixture, Fixture> {
-        builder_with(fixture, limits, MAX_BATCH_BLOCKS)
-    }
-
-    /// A builder over `fixture` that read `max_batch_blocks` from the Inbox at startup.
-    fn builder_with(
-        fixture: Arc<Fixture>,
-        limits: Limits,
-        max_batch_blocks: u64,
-    ) -> BatchBuilder<Fixture, Fixture> {
-        BatchBuilder::new(
-            fixture.clone(),
-            fixture.clone(),
-            crate::batch::BatchBuilderConfig {
-                params: fixture.params.clone(),
-                limits,
-                max_batch_blocks,
-            },
-        )
-        .unwrap()
-    }
-
-    /// No rounding, down to one block.
-    #[test]
-    fn batch_cap_is_the_lower_limit() {
-        assert_eq!(batch_cap(16, u64::MAX).unwrap(), 16);
-        assert_eq!(batch_cap(100, 120).unwrap(), 100);
-        assert_eq!(batch_cap(100, 13).unwrap(), 13);
-        assert_eq!(batch_cap(7, 120).unwrap(), 7);
-        assert_eq!(batch_cap(1, 1).unwrap(), 1);
-        for (max_blocks, max_batch_blocks) in [(0, 120), (100, 0), (0, 0)] {
-            assert!(
-                matches!(
-                    batch_cap(max_blocks, max_batch_blocks),
-                    Err(LanderError::Configuration(_))
+            // The finalized block 15 is below the snapshot and past the last anchor.
+            let reference_hash = chain.state().l1_hash(15);
+            assert_eq!(batch.reference_hash, reference_hash);
+            let state_root = decided[4].execution.header.state_root;
+            let statement = (
+                (
+                    B256::right_padding_from(b"TAIKO_ETNA_LAND_V1"),
+                    snapshot.l1_chain_id,
+                    snapshot.inbox,
+                    generation,
+                    7u64,
+                    snapshot.checkpoint_hash,
+                    snapshot.checkpoint_comet_hash,
+                    snapshot.config_hash,
                 ),
-                "{max_blocks} configured, {max_batch_blocks} deployed"
+                (
+                    12u64,
+                    hash(4),
+                    decided[4].comet_hash,
+                    state_root,
+                    reference_hash,
+                    keccak256(batch.blobs.versioned_hashes.concat()),
+                    keccak256(leaves.concat()),
+                ),
+            )
+                .abi_encode();
+            assert_eq!(statement.len(), 15 * 32);
+            assert_eq!(batch.statement_hash, keccak256(statement));
+            assert_eq!(
+                batch.input,
+                LandInput {
+                    parentHeight: U256::from(7),
+                    lastHeight: U256::from(12),
+                    lastBlockHash: hash(4),
+                    lastCometHash: decided[4].comet_hash,
+                    lastStateRoot: state_root,
+                    l1ReferenceBlockNumber: U256::from(15),
+                }
             );
+            assert_eq!(batch.snapshot, snapshot);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_single_block_has_no_leaves() {
+        let chain = Arc::new(Chain::new(0, 1));
+        let batch = prepare(&chain, &builder(&chain, 12)).await.unwrap().unwrap();
+        assert_eq!((batch.last_height(), batch.block_count()), (1, 1));
+        assert!(batch.leaves.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_lowest_cap_ends_the_batch() {
+        let chain = Arc::new(Chain::new(0, 18));
+        for (configured, deployed, requested, expected) in [
+            (18, 120, usize::MAX, 18),
+            (100, 120, usize::MAX, 18),
+            (12, 120, usize::MAX, 12),
+            (18, 7, usize::MAX, 7),
+            (18, 120, 5, 5),
+            (1, 1, 1, 1),
+        ] {
+            chain.state().snapshot.max_batch_blocks = deployed;
+            let batch = builder(&chain, configured)
+                .prepare(chain.inbox(), 18, requested)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(batch.last_height(), expected, "{configured} {deployed} {requested}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_due_at_or_behind_the_checkpoint() {
+        let chain = Arc::new(Chain::new(3, 9));
+        chain.state().land(6);
+        for tip in [2, 6] {
+            chain.state().tip = tip;
+            assert!(prepare(&chain, &builder(&chain, 12)).await.unwrap().is_none(), "{tip}");
         }
     }
 
@@ -2059,1444 +423,131 @@ mod tests {
         for (min_blocks, max_blocks, max_batch_blocks) in
             [(12, 12, u64::MAX), (1, 1, 1), (13, 100, 13), (100, 100, 120)]
         {
-            let cap = batch_cap(max_blocks, max_batch_blocks).unwrap();
-            assert!(check_min_blocks(min_blocks, cap).is_ok(), "{min_blocks} below cap {cap}");
+            check_min_blocks(min_blocks, max_blocks, max_batch_blocks).unwrap();
         }
-        for (min_blocks, max_blocks, max_batch_blocks) in
-            [(2, 2, 1), (14, 100, 13), (24, 24, 18), (101, 120, 100)]
+        for (min_blocks, max_blocks, max_batch_blocks, cap) in
+            [(2, 2, 1, 1), (14, 100, 13, 13), (13, 12, 120, 12), (101, 120, 100, 100)]
         {
-            assert!(min_blocks <= max_blocks, "the configuration check alone allows it");
-            let cap = batch_cap(max_blocks, max_batch_blocks).unwrap();
+            let error = check_min_blocks(min_blocks, max_blocks, max_batch_blocks).unwrap_err();
+            let reason = format!("{min_blocks} exceed the {cap}-block batch cap");
             assert!(
-                matches!(
-                    check_min_blocks(min_blocks, cap),
-                    Err(LanderError::Configuration(reason))
-                        if reason.contains(&format!("{min_blocks} exceed the {cap}-block batch cap"))
-                ),
-                "{min_blocks} above cap {cap}"
+                matches!(&error, LanderError::Configuration(m) if m.contains(&reason)),
+                "{error}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn selection_never_exceeds_the_deployed_max_batch_blocks() {
-        let fixture = Arc::new(Fixture::new(0, 18));
-        for (max_batch_blocks, expected) in [(120, 18), (17, 17), (12, 12), (7, 7), (1, 1)] {
-            let builder = builder_with(fixture.clone(), limits(18), max_batch_blocks);
-            let observed = builder.observe(&fixture.snapshot).await.unwrap();
-            assert_eq!(
-                observed.observation.publishable_blocks, expected,
-                "maxBatchBlocks {max_batch_blocks}"
-            );
-            let batch = builder.prepare(fixture.snapshot.clone()).await.unwrap().unwrap().batch;
-            assert_eq!(batch.blocks.len(), expected, "maxBatchBlocks {max_batch_blocks}");
-            assert_eq!(batch.input.lastHeight, U256::from(expected));
-        }
-    }
-
-    #[tokio::test]
-    async fn a_lowered_max_batch_blocks_refuses_the_batch_before_proving() {
-        let source = TrackingSource::new(Fixture::new(0, 18));
-        let builder = source.builder(18);
-        let snapshot = source.fixture().snapshot.clone();
-        source.max_batch_blocks.store(12, Ordering::Relaxed);
-        assert!(matches!(
-            builder.prepare(snapshot).await,
-            Err(LanderError::Configuration(reason)) if reason.contains("maxBatchBlocks")
-        ));
     }
 
     /// `--land-to` ends the batch exactly at its height, or the batch is refused.
     #[tokio::test]
     async fn land_to_ends_the_batch_exactly_at_its_height_or_refuses() {
-        let fixture = Arc::new(Fixture::new(18, 30));
-        let snapshot = &fixture.snapshot;
+        let chain = Arc::new(Chain::new(0, 30));
+        chain.state().land(18);
         for end in [19, 23, 30] {
-            let exact = builder(fixture.clone(), limits(12)).with_land_to(Some(end));
+            let exact = builder(&chain, 12).with_land_to(Some(end));
             assert_eq!(exact.land_to(), Some(end));
-            let preview = exact.observe(snapshot).await.unwrap();
-            assert_eq!(preview.observation.publishable_blocks as u64, end - 18, "end {end}");
-            let batch =
-                exact.prepare_observed(snapshot.clone(), preview).await.unwrap().unwrap().batch;
+            let batch = prepare(&chain, &exact).await.unwrap().unwrap();
             assert_eq!(batch.input.parentHeight, U256::from(18));
-            assert_eq!(batch.input.lastHeight, U256::from(end));
-            assert_eq!(batch.blocks.len() as u64, end - 18);
-            assert_eq!(batch.leaves.len() as u64, end - 19);
-            let last = batch.blocks.last().unwrap();
-            assert_eq!(last.block.header.height.value(), end);
+            assert_eq!((batch.last_height(), batch.block_count() as u64), (end, end - 18));
         }
-        let waiting = builder(fixture.clone(), limits(13)).with_land_to(Some(31));
-        let preview = waiting.observe(snapshot).await.unwrap();
-        assert_eq!(preview.observation.publishable_blocks, 0);
-        assert!(waiting.prepare(snapshot.clone()).await.unwrap().is_none());
+        let undecided = builder(&chain, 13).with_land_to(Some(31));
+        assert!(prepare(&chain, &undecided).await.unwrap().is_none());
         for (end, max_blocks, max_batch_blocks, reason) in [
-            (18, 12, MAX_BATCH_BLOCKS, "already at or above --land-to 18"),
-            (17, 12, MAX_BATCH_BLOCKS, "already at or above --land-to 17"),
-            (31, 12, MAX_BATCH_BLOCKS, "13 blocks above the latest checkpoint 18, beyond the 12"),
+            (18, 12, 120, "already at or above --land-to 18"),
+            (17, 12, 120, "already at or above --land-to 17"),
+            (31, 12, 120, "13 blocks above the latest checkpoint 18, beyond the 12"),
             (26, 18, 7, "8 blocks above the latest checkpoint 18, beyond the 7"),
         ] {
-            let refused = builder_with(fixture.clone(), limits(max_blocks), max_batch_blocks)
-                .with_land_to(Some(end));
-            for error in [
-                refused.observe(snapshot).await.unwrap_err(),
-                refused.prepare(snapshot.clone()).await.unwrap_err(),
-            ] {
-                assert!(
-                    matches!(&error, LanderError::Configuration(r) if r.contains(reason)),
-                    "--land-to {end}: {error}"
-                );
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn land_to_beyond_the_payload_capacity_is_refused() {
-        let fixture = Arc::new(Fixture::new(0, 6));
-        let first = codec::encode(&[fixture.blocks[&1].clone()], &limits(6)).unwrap();
-        let mut bound = limits(6);
-        bound.max_payload_bytes = first.len();
-        let one = builder(fixture.clone(), bound).with_land_to(Some(1));
-        let batch = one.prepare(fixture.snapshot.clone()).await.unwrap().unwrap().batch;
-        assert_eq!(batch.input.lastHeight, U256::from(1));
-        let three = builder(fixture.clone(), bound).with_land_to(Some(3));
-        let error = three.observe(&fixture.snapshot).await.unwrap_err();
-        assert!(
-            matches!(&error, LanderError::Capacity(r) if r.contains("blocks 1..=3 do not fit")),
-            "{error}"
-        );
-        assert!(matches!(
-            three.prepare(fixture.snapshot.clone()).await,
-            Err(LanderError::Capacity(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn a_complete_prefix_is_published_whole() {
-        for checkpoint in [18, 24, 30] {
-            let fixture = Arc::new(Fixture::new(checkpoint, 36));
-            let builder = builder(fixture.clone(), limits(20));
-            let prefix = builder.publishable_prefix(&fixture.snapshot, 36).await.unwrap();
-            assert_eq!(prefix.blocks.len(), (36 - checkpoint) as usize, "{checkpoint}");
-        }
-    }
-
-    #[tokio::test]
-    async fn no_freeze_only_publication_urgency() {
-        for checkpoint in [24] {
-            let fixture = Arc::new(Fixture::new(checkpoint, 30));
-            let observed =
-                builder(fixture.clone(), limits(20)).observe(&fixture.snapshot).await.unwrap();
-            assert!(!observed.observation.force_back_pressure, "{checkpoint}");
-        }
-    }
-
-    #[tokio::test]
-    async fn observe_does_not_verify_blocks_beyond_its_prefix() {
-        let fixture = Arc::new(Fixture::new(18, 30));
-        let observed =
-            builder(fixture.clone(), limits(1)).observe(&fixture.snapshot).await.unwrap();
-        assert_eq!(observed.observation.publishable_blocks, 1);
-        assert_eq!(observed.observation.decided_height, 30);
-        // Block 21 carries block 23's anchor witness, which its header does not name.
-        let mut forged = Fixture::new(18, 30);
-        let moved = abci::EtnaEnvelope::decode(&forged.blocks[&23].block.data[0]).unwrap().anchor;
-        assert!(moved.is_some());
-        alter_envelope(&mut forged, 21, |e| e.anchor = moved);
-        let mut unsigned = Fixture::new(18, 30);
-        unsigned.blocks.get_mut(&21).unwrap().commit.signatures.clear();
-        for fixture in [forged, unsigned] {
-            let fixture = Arc::new(fixture);
-            assert_eq!(
-                builder(fixture.clone(), limits(1))
-                    .observe(&fixture.snapshot)
-                    .await
-                    .unwrap()
-                    .observation,
-                observed.observation
-            );
-            let prepared =
-                builder(fixture.clone(), limits(12)).prepare(fixture.snapshot.clone()).await;
-            assert!(matches!(prepared, Err(LanderError::Safety(_))), "{:?}", prepared.map(|_| ()));
-        }
-    }
-
-    /// A forged witness at 23 gives depth 30 − 6 = 24, not 30 − 18 = 12.
-    #[tokio::test]
-    async fn an_unauthenticated_tip_anchor_counts_pressure_from_the_checkpoint_anchor() {
-        let mut fixture = Fixture::new(18, 30);
-        alter_envelope(&mut fixture, 23, |e| {
-            let witness = e.anchor.as_mut().expect("block 23 moves its anchor");
-            witness.inbox.storage[0].value += U256::from(1);
-        });
-        let fixture = Arc::new(fixture);
-        let observed =
-            builder(fixture.clone(), limits(1)).observe(&fixture.snapshot).await.unwrap();
-        assert_eq!(observed.observation.publishable_blocks, 1);
-        assert!(observed.observation.force_back_pressure);
-    }
-
-    #[tokio::test]
-    async fn an_unavailable_lookup_keeps_the_remembered_tip() {
-        let source = TrackingSource::new(Fixture::new(18, 30));
-        let start = source.fixture().anchors[&18].clone();
-        let b = source.builder(1);
-        b.tip_anchor(&start, 18, 22).await.unwrap();
-        assert_eq!(b.tip_anchor.lock().await.as_ref().map(|memo| memo.height), Some(22));
-        source.canonical_unavailable.store(true, Ordering::Relaxed);
-        assert_eq!(b.tip_anchor(&start, 18, 30).await.unwrap(), start);
-        assert_eq!(b.tip_anchor.lock().await.as_ref().map(|memo| memo.height), Some(22));
-        source.canonical_unavailable.store(false, Ordering::Relaxed);
-        let moved = b.tip_anchor(&start, 18, 30).await.unwrap();
-        assert!(moved.inbox.last_checkpoint_height > start.inbox.last_checkpoint_height);
-        assert_eq!(b.tip_anchor.lock().await.as_ref().map(|memo| memo.height), Some(30));
-    }
-
-    #[tokio::test]
-    async fn advisory_anchor_keeps_l1_errors_distinct_from_invalid_witnesses() {
-        let source = TrackingSource::new(Fixture::new(18, 30));
-        let fixture = source.fixture();
-        let start = fixture.anchors[&18].clone();
-        let envelope = abci::EtnaEnvelope::decode(&fixture.blocks[&23].block.data[0]).unwrap();
-        let witness = envelope.anchor.unwrap();
-        let b = source.builder(1);
-        source.canonical_unavailable.store(true, Ordering::Relaxed);
-        assert!(matches!(
-            b.authenticated_anchor(&witness, &start).await,
-            Err(LanderError::Temporary(_))
-        ));
-        assert_eq!(b.tip_anchor(&start, 18, 30).await.unwrap(), start);
-        assert!(b.tip_anchor.lock().await.is_none(), "unavailable observations are not cached");
-        source.canonical_unavailable.store(false, Ordering::Relaxed);
-        source.canonical_failure.store(true, Ordering::Relaxed);
-        assert!(matches!(b.tip_anchor(&start, 18, 30).await, Err(LanderError::Safety(_))));
-        source.canonical_failure.store(false, Ordering::Relaxed);
-        let recovered = b.tip_anchor(&start, 18, 30).await.unwrap();
-        assert!(recovered.inbox.last_checkpoint_height > start.inbox.last_checkpoint_height);
-    }
-
-    /// Block 1 at 1262 s uses anchor 10 at 10 s.
-    #[tokio::test]
-    async fn a_block_with_an_anchor_older_than_the_genesis_maximum_age_is_rejected() {
-        let fixture = Arc::new(Fixture::with_max_anchor_age(0, 6, 2000));
-        builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-
-        let fixture = Arc::new(Fixture::with_max_anchor_age(0, 6, 1251));
-        let violation = abci::rules::RuleViolation::AnchorTooOld { age: 1252, max: 1251 };
-        let b = builder(fixture.clone(), limits(6));
-        assert_eq!(b.observe(&fixture.snapshot).await.unwrap().observation.publishable_blocks, 6);
-        let error = b.prepare(fixture.snapshot.clone()).await.unwrap_err();
-        assert!(matches!(error, LanderError::Safety(_)), "{error}");
-        assert!(error.to_string().contains(&violation.to_string()), "{error}");
-    }
-
-    /// The anchors the builder authenticates for the six blocks above `fixture`'s checkpoint.
-    async fn batch_anchors(fixture: &Arc<Fixture>) -> Vec<AnchorState> {
-        let b = builder(fixture.clone(), limits(6));
-        let start = b.checkpoint(&fixture.snapshot).await.unwrap();
-        let above = fixture.snapshot.checkpoint_height + 1;
-        let blocks =
-            (above..above + 6).map(|height| fixture.blocks[&height].clone()).collect::<Vec<_>>();
-        b.authenticate_blocks(&fixture.snapshot, &start, &blocks).await.unwrap().0
-    }
-
-    /// The reference chain ends at the oldest anchor, which is never below the generation's L1
-    /// start block (`L1_0`, or R after recovery).
-    #[tokio::test]
-    async fn no_reference_header_is_below_the_generations_l1_start_block() {
-        let oldest = |anchors: Vec<AnchorState>| anchors.iter().map(|a| a.number).min().unwrap();
-        // Generation two, recovered at R = 20 from c = 6, from its start and from above it.
-        for checkpoint in [6, 12] {
-            let fixture = Arc::new(
-                crate::test_utils::consensus_mpt::recovery::fixture(8, checkpoint, 18).await,
-            );
-            assert_eq!(fixture.snapshot.recovery.as_ref().unwrap().l1_number, 20);
-            let oldest = oldest(batch_anchors(&fixture).await);
-            assert!(oldest >= 20, "p {checkpoint}: {oldest}");
-            assert_eq!(oldest == 20, checkpoint == 6, "p {checkpoint}");
-        }
-        for (checkpoint, tip) in [(0, 6), (22, 30)] {
-            let fixture = Arc::new(Fixture::new(checkpoint, tip));
-            let oldest = oldest(batch_anchors(&fixture).await);
-            assert!(oldest >= fixture.snapshot.genesis.l1_0, "p {checkpoint}: {oldest}");
-        }
-    }
-
-    /// The anchor witness the fixture's block `height` carries.
-    fn carried_witness(fixture: &Fixture, height: u64) -> abci::AnchorWitness {
-        abci::EtnaEnvelope::decode(&fixture.blocks[&height].block.data[0])
-            .unwrap()
-            .anchor
-            .expect("the block carries its anchor witness")
-    }
-
-    /// p = 22 uses anchor 11 (carried by block 7) and p + 1 moves to 12, so the reference chain
-    /// need not reach 11.
-    #[tokio::test]
-    async fn p_anchor_beyond_the_reference_bound_succeeds_when_p_plus_1_moves_the_anchor() {
-        let mut fixture = Fixture::new(22, 30);
-        assert_eq!((fixture.anchors[&22].number, fixture.anchors[&23].number), (11, 12));
-        let tip = fixture.snapshot.l1_block_number - 1;
-        fixture.reference_bound = tip - 11;
-        let p_anchor = fixture.anchors[&22].clone();
-        assert!(matches!(
-            crate::l1::reference_floor(
-                std::slice::from_ref(&p_anchor),
-                tip,
-                fixture.reference_bound
-            ),
-            Err(LanderError::Capacity(_))
-        ));
-        let fixture = Arc::new(fixture);
-        let b = builder(fixture.clone(), limits(6));
-        assert_eq!(b.checkpoint(&fixture.snapshot).await.unwrap().anchor, p_anchor);
-        assert!(batch_anchors(&fixture).await.iter().all(|anchor| anchor.number == 12));
-        assert!(b.prepare(fixture.snapshot.clone()).await.unwrap().is_some());
-    }
-
-    /// p = 21 uses anchor 11 and p + 1 inherits it, so the reference chain must reach 11.
-    #[tokio::test]
-    async fn inherited_p_anchor_beyond_the_bound_is_capacity() {
-        let mut fixture = Fixture::new(21, 30);
-        assert_eq!((fixture.anchors[&21].number, fixture.anchors[&22].number), (11, 11));
-        let tip = fixture.snapshot.l1_block_number - 1;
-        fixture.reference_bound = tip - 11;
-        let capped = Arc::new(fixture);
-        let error = builder(capped.clone(), limits(6))
-            .prepare(capped.snapshot.clone())
-            .await
-            .expect_err("the inherited anchor lies beyond the bound");
-        assert!(matches!(error, LanderError::Capacity(_)), "{error}");
-
-        let mut fixture = Fixture::new(21, 30);
-        fixture.reference_bound = tip - 11 + 1;
-        let fixture = Arc::new(fixture);
-        assert_eq!(batch_anchors(&fixture).await[0], fixture.anchors[&21]);
-        let b = builder(fixture.clone(), limits(6));
-        assert!(b.prepare(fixture.snapshot.clone()).await.unwrap().is_some());
-    }
-
-    /// p = 24 inherits anchor 12; a block 23 served with block 7's witness of 11 stops the lander.
-    #[tokio::test]
-    async fn p_anchor_number_must_match_p_extra_data() {
-        let fixture = Fixture::new(24, 30);
-        let header = &fixture.headers[&24];
-        let witness = carried_witness(&fixture, 23);
-        let inbox = fixture.params.inbox;
-        assert_eq!(
-            crate::l1::verify_checkpoint_anchor(&witness, header, 0, inbox).unwrap(),
-            fixture.anchors[&24]
-        );
-        let other = carried_witness(&fixture, 7);
-        let mut moved = header.clone();
-        let mut extra = rules::decode_extra_data(&header.extra_data).unwrap();
-        extra.anchor = 11;
-        moved.extra_data = rules::encode_extra_data(&extra).unwrap();
-        let mut rooted = header.clone();
-        rooted.parent_beacon_block_root = Some(fixture.anchors[&7].state_root);
-        let mut regenerated = header.clone();
-        let mut extra = rules::decode_extra_data(&header.extra_data).unwrap();
-        extra.generation = 1;
-        regenerated.extra_data = rules::encode_extra_data(&extra).unwrap();
-        for (witness, header, why) in [
-            (&other, header, "extraData names L1 12"),
-            (&witness, &moved, "extraData names L1 11"),
-            (&witness, &rooted, "parentBeaconBlockRoot"),
-            (&witness, &regenerated, "another generation"),
-        ] {
-            let error = crate::l1::verify_checkpoint_anchor(witness, header, 0, inbox).unwrap_err();
-            assert!(
-                matches!(&error, LanderError::Safety(message) if message.contains(why)),
-                "{why}: {error}"
-            );
-        }
-
-        let mut served = fixture;
-        let pair = served.blocks.get_mut(&23).unwrap();
-        let mut envelope = abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap();
-        envelope.anchor = Some(other);
-        pair.block.data[0] = envelope.encode().to_vec();
-        let served = Arc::new(served);
-        let error = builder(served.clone(), limits(6))
-            .validate_checkpoint(&served.snapshot)
-            .await
-            .expect_err("block 23 serves another anchor's witness");
-        assert!(
-            matches!(&error, LanderError::Safety(message) if message.contains("extraData names L1 12")),
-            "{error}"
-        );
-    }
-
-    /// p + 1 inherits p's anchor, so p's witness is also checked against p + 1's header.
-    #[tokio::test]
-    async fn inherited_witness_is_checked_against_p_plus_1() {
-        let fixture = Arc::new(Fixture::new(24, 30));
-        assert!(
-            abci::EtnaEnvelope::decode(&fixture.blocks[&25].block.data[0])
-                .unwrap()
-                .anchor
-                .is_none()
-        );
-        assert_eq!(batch_anchors(&fixture).await[0], fixture.anchors[&24]);
-
-        let other_root = fixture.anchors[&7].state_root;
-        for (change, why) in [(0, "parent_beacon_block_root"), (1, "anchor witness")] {
-            let mut fixture = Fixture::new(24, 30);
-            alter_envelope(&mut fixture, 25, |envelope| {
-                let header = &mut envelope.block.header;
-                if change == 0 {
-                    header.parent_beacon_block_root = Some(other_root);
-                } else {
-                    let mut extra = rules::decode_extra_data(&header.extra_data).unwrap();
-                    extra.anchor = 11;
-                    header.extra_data = rules::encode_extra_data(&extra).unwrap();
-                }
-            });
-            // Block 26 no longer links to the altered block 25.
-            let fixture = Arc::new(fixture);
-            let error = builder(fixture.clone(), limits(1))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .expect_err("p + 1 contradicts the anchor it inherits");
-            assert!(
-                matches!(&error, LanderError::Safety(message) if message.contains(why)),
-                "{why}: {error}"
-            );
-        }
-    }
-
-    /// The starting slots are proven under the reference header, not p's anchor.
-    #[tokio::test]
-    async fn generation_and_config_are_read_under_the_reference_root() {
-        use abci::l1::layout::inbox;
-        let fixture = Arc::new(Fixture::new(22, 30));
-        let request = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        let reference =
-            fixture.l1_headers[&request.batch.input.l1ReferenceBlockNumber.to::<u64>()].clone();
-        assert_eq!(request.batch.reference_hash, reference.hash());
-        let witness = &fixture.starting_inbox_witness(&reference, 0, 0).await.unwrap();
-        let slots = witness.inbox.storage.iter().map(|proof| proof.slot).collect::<Vec<_>>();
-        assert_eq!(slots, crate::l1::starting_slots(0, 0));
-        for slot in [
-            inbox::LAST_CHECKPOINT_HEIGHT,
-            inbox::LAST_CHECKPOINT_HASH,
-            inbox::FALLBACK_KEYS_HASH,
-            inbox::MIN_TOTAL_STAKE,
-            inbox::RULES_SCHEDULE,
-        ] {
-            assert!(!slots.contains(&inbox::slot(slot)), "anchor slot {slot}");
-        }
-        let (genesis, generation_record) =
-            crate::l1::verify_starting_inbox(witness, &reference, 0, fixture.params.inbox).unwrap();
-        assert_eq!(genesis, fixture.snapshot.genesis);
-        assert_eq!(generation_record, crate::l1::snapshot_generation(&fixture.snapshot).unwrap());
-        // The same slots proven under p's anchor root do not stand in for the reference's.
-        let p_anchor = fixture.l1_headers[&11].clone();
-        let under_p = abci::AnchorWitness {
-            inbox: fixture.import_witness(fixture.params.inbox, &slots, 11),
-            l1_header: p_anchor.clone(),
-        };
-        crate::l1::verify_starting_inbox(&under_p, &p_anchor, 0, fixture.params.inbox).unwrap();
-        assert!(
-            crate::l1::verify_starting_inbox(&under_p, &reference, 0, fixture.params.inbox)
-                .is_err()
-        );
-
-        let [_, _, _, generation_keys_hash, generation_max_age] = inbox::generation_slots(0);
-        let contradicts = "contradicts the snapshot";
-        for (slot, value, why) in [
-            (inbox::slot(inbox::CONFIG_HASH), U256::from(7), contradicts),
-            (inbox::landing_record_slots(0)[1], U256::from(7), contradicts),
-            (generation_max_age, U256::from(7_201), contradicts),
-            (generation_keys_hash, U256::from(7), contradicts),
-            (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1), "in generation 1, not 0"),
-        ] {
-            let mut fixture = Fixture::new(22, 30);
-            fixture.rewrite_inbox_at(reference.number(), [(slot, value)]);
-            let fixture = Arc::new(fixture);
-            let error = builder(fixture.clone(), limits(6))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .expect_err("the reference's Inbox contradicts the snapshot");
-            assert!(
-                matches!(&error, LanderError::Safety(message) if message.contains(why)),
-                "slot {slot}: {error}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn stale_operational_checkpoint_retries_before_any_decided_block_reads() {
-        let mut fixture = Fixture::new(18, 41);
-        fixture.blocks.clear();
-        let fixture = Arc::new(fixture);
-        for observe in [true, false] {
-            let b = builder(fixture.clone(), limits(1));
-            let error = if observe {
-                b.observe(&fixture.snapshot).await.unwrap_err()
-            } else {
-                b.prepare(fixture.snapshot.clone()).await.unwrap_err()
-            };
-            assert!(
-                matches!(error, LanderError::Temporary(_)),
-                "stale coherent snapshot must retry: {error}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn unsupported_inherited_ruleset_pauses_batch_authentication() {
-        let source = TrackingSource::new(Fixture::new(0, 6));
-        let fixture = source.fixture();
-        let b = source.builder(6);
-        let snapshot = &fixture.snapshot;
-        b.check_snapshot(snapshot).unwrap();
-        let start = b.checkpoint(snapshot).await.unwrap();
-        let mut state = ForwardState::new(&start, snapshot).unwrap();
-        b.authenticate_block(snapshot, &mut state, &fixture.blocks[&1]).await.unwrap();
-        state.anchor.inbox.rules_schedule = U256::from(1) << 48;
-        let reads = source.staking_reads.lock().unwrap().len();
-        let error =
-            b.authenticate_block(snapshot, &mut state, &fixture.blocks[&2]).await.unwrap_err();
-        assert_eq!(
-            source.staking_reads.lock().unwrap().len(),
-            reads,
-            "no staking word of the parent is read before the ruleset is refused"
-        );
-        assert!(matches!(error, LanderError::UnsupportedRuleset { rules: 1 }), "{error}");
-        assert!(
-            error.to_string().contains("ruleset 1") && error.to_string().contains("upgrade"),
-            "{error}"
-        );
-        assert_eq!(state.parent.number, 1, "refusal never advances the authenticated state");
-        let upgrade_retries = || {
-            prometheus::gather()
-                .into_iter()
-                .find(|family| family.get_name() == "lander_retries_total")
-                .and_then(|family| {
-                    family
-                        .get_metric()
-                        .iter()
-                        .find(|metric| {
-                            metric.get_label().iter().any(|label| {
-                                label.get_name() == "reason" &&
-                                    label.get_value() == "unsupported_ruleset"
-                            })
-                        })
-                        .map(|metric| metric.get_counter().get_value())
-                })
-                .unwrap_or(0.0)
-        };
-        let before = upgrade_retries();
-        crate::metrics::LanderMetrics::retry(&error);
-        assert!(
-            upgrade_retries() >= before + 1.0,
-            "upgrade waits have a distinct operational signal"
-        );
-    }
-
-    /// Prepares the one batch `fixture` offers in batches of `blocks` blocks.
-    async fn prepared(fixture: Fixture, blocks: usize) -> Result<Option<ProofRequest>> {
-        let fixture = Arc::new(fixture);
-        builder(fixture.clone(), limits(blocks)).prepare(fixture.snapshot.clone()).await
-    }
-
-    #[tokio::test]
-    async fn leaves_cover_every_interior_height() {
-        let fixture = Fixture::new(18, 30);
-        let leaves: Vec<_> = (19..30)
-            .map(|height| {
-                statement::cut_leaf(
-                    height,
-                    fixture.headers[&height].hash_slow(),
-                    B256::from_slice(fixture.blocks[&height].block.header.hash().as_bytes()),
-                )
-            })
-            .collect();
-        let batch = prepared(fixture, 12).await.unwrap().unwrap().batch;
-        assert_eq!(batch.input.lastHeight, U256::from(30));
-        assert_eq!(batch.leaves, leaves);
-    }
-
-    #[tokio::test]
-    async fn prepared_batch_binds_execution_at_any_checkpoint() {
-        for (checkpoint, tip) in [(0, 6), (18, 24), (24, 30)] {
-            let fixture = Arc::new(Fixture::new(checkpoint, tip));
-            let batch = builder(fixture.clone(), limits(6))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .unwrap()
-                .unwrap()
-                .batch;
-            assert_eq!(batch.input.lastHeight, tip);
-            assert_eq!(batch.blocks.len(), (tip - checkpoint) as usize);
-            assert!(
-                batch.blocks.iter().all(|pair| abci::EtnaEnvelope::decode(&pair.block.data[0])
-                    .unwrap()
-                    .block
-                    .header
-                    .extra_data[0] ==
-                    100)
-            );
-            assert_eq!(
-                published(&payload_in(&batch.blobs.sidecar.blobs)),
-                executions(&batch.blocks)
-            );
-        }
-    }
-
-    /// `/commit` may hold precommits `last_commit` lacks; each must reach quorum on its own.
-    #[tokio::test]
-    async fn canonical_last_commit_is_verified_independently_of_the_seen_commit() {
-        let mut fixture = Fixture::new(24, 30);
-        let key = crate::test_utils::consensus::SigningKey::from_slice(&[2; 32]).unwrap();
-        let pubkey = crate::test_utils::consensus::public_key(&key);
-        let slot = fixture.committees[&0]
-            .validators
-            .validators()
-            .iter()
-            .position(|validator| validator.pub_key == pubkey)
-            .unwrap();
-        let seen = &fixture.blocks[&25].commit;
-        assert!(matches!(
-            seen.signatures[slot],
-            etna_core::comet::native::CommitSig::BlockIdFlagCommit { .. }
-        ));
-        let pair = fixture.blocks.get_mut(&26).unwrap();
-        let last_commit = pair.block.last_commit.as_mut().unwrap();
-        last_commit.signatures[slot] = etna_core::comet::native::CommitSig::BlockIdFlagAbsent;
-        pair.block.header.last_commit_hash =
-            Some(etna_core::comet::verify::commit_hash(last_commit));
-        reseal_from(&mut fixture, 26);
-        assert!(matches!(
-            fixture.blocks[&25].commit.signatures[slot],
-            etna_core::comet::native::CommitSig::BlockIdFlagCommit { .. }
-        ));
-
-        let fixture = Arc::new(fixture);
-        let error = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .expect_err("a canonical last_commit without quorum");
-        assert!(
-            matches!(&error, LanderError::Safety(message) if message.contains("insufficient commit power 1/2")),
-            "{error}"
-        );
-    }
-
-    #[tokio::test]
-    async fn chooses_whole_block_prefix_and_reports_oversized_first_height() {
-        let fixture = Arc::new(Fixture::new(0, 6));
-        let first = codec::encode(&[fixture.blocks[&1].clone()], &limits(6)).unwrap();
-        let mut bound = limits(6);
-        bound.max_payload_bytes = first.len();
-        let request = builder(fixture.clone(), bound)
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap()
-            .expect("block 1 alone fits");
-        assert_eq!(request.batch.blocks.len(), 1);
-        bound.max_payload_bytes = first.len() - 1;
-        let error =
-            builder(fixture.clone(), bound).prepare(fixture.snapshot.clone()).await.unwrap_err();
-        assert!(matches!(error, LanderError::Capacity(_)));
-        assert!(error.to_string().contains("block 1"));
-    }
-
-    #[tokio::test]
-    async fn pruned_history_and_contract_statement_disagreement_never_yield_jobs() {
-        let mut fixture = Fixture::new(18, 30);
-        fixture.blocks.remove(&22);
-        let fixture = Arc::new(fixture);
-        let error = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap_err();
-        assert!(matches!(error, LanderError::Unavailable(_)));
-        assert!(error.to_string().contains("height 22"));
-        let fixture = Arc::new(Fixture::new(0, 6));
-        fixture.mismatch_statement.store(true, Ordering::Relaxed);
-        let error = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap_err();
-        assert!(matches!(error, LanderError::Configuration(_)), "{error}");
-        assert!(error.to_string().contains("deployment configuration mismatch"), "{error}");
-    }
-
-    #[test]
-    fn reference_chain_preserves_per_block_anchor_roots_and_requires_complete_ancestry() {
-        let fixture = Fixture::new(18, 30);
-        let anchors = vec![fixture.anchors[&20].clone(), fixture.anchors[&22].clone()];
-        let headers =
-            (11..=14).rev().map(|number| fixture.l1_headers[&number].clone()).collect::<Vec<_>>();
-        verify_reference_chain(&headers, &anchors).unwrap();
-        assert!(verify_reference_chain(&headers[..3], &anchors).is_err());
-        let mut wrong = anchors.clone();
-        wrong[1].state_root = alloy_primitives::B256::ZERO;
-        assert!(verify_reference_chain(&headers, &wrong).is_err());
-        let mut wrong = headers.clone();
-        wrong.swap(0, 1);
-        assert!(verify_reference_chain(&wrong, &anchors).is_err());
-    }
-
-    #[tokio::test]
-    async fn prepare_refuses_a_fetched_reference_chain_that_breaks_ancestry() {
-        // `prepare` is the one place fetched links are checked.
-        let mut fixture = Fixture::new(24, 30);
-        let tip = fixture.snapshot.l1_block_number - 1;
-        assert!(fixture.anchors.values().all(|anchor| anchor.number != tip));
-        let mut header: alloy_consensus::Header =
-            alloy_rlp::decode_exact(fixture.l1_headers[&tip].raw()).unwrap();
-        header.parent_hash = alloy_primitives::B256::ZERO;
-        fixture.l1_headers.insert(tip, abci::RawL1Header::from(&header));
-        let fixture = Arc::new(fixture);
-        let error = builder(fixture.clone(), limits(6))
-            .prepare(fixture.snapshot.clone())
-            .await
-            .unwrap_err();
-        assert!(matches!(error, LanderError::Safety(_)), "{error}");
-        assert!(
-            error.to_string().contains("reference header ancestry is discontinuous"),
-            "{error}"
-        );
-    }
-    /// Rewrites one block's envelope and reseals the chain from it, keeping the state root.
-    fn alter_envelope(
-        fixture: &mut Fixture,
-        height: u64,
-        change: impl FnOnce(&mut abci::EtnaEnvelope),
-    ) {
-        let pair = fixture.blocks.get_mut(&height).unwrap();
-        let mut envelope = abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap();
-        change(&mut envelope);
-        pair.block.header.app_hash = envelope.block.header.parent_hash.to_vec().try_into().unwrap();
-        pair.block.data[0] = envelope.encode().to_vec();
-        pair.block.header.data_hash = Some(etna_core::comet::verify::data_hash(&pair.block.data));
-        fixture.headers.insert(height, envelope.block.header);
-        reseal_from(fixture, height);
-    }
-
-    /// Re-signs block `height` and relinks and re-signs every later block.
-    fn reseal_from(fixture: &mut Fixture, height: u64) {
-        let last = *fixture.blocks.keys().next_back().unwrap();
-        for h in height..=last {
-            if h > height {
-                let previous = fixture.blocks[&(h - 1)].commit.clone();
-                let pair = fixture.blocks.get_mut(&h).unwrap();
-                pair.block.header.last_block_id = Some(previous.block_id);
-                pair.block.header.last_commit_hash =
-                    Some(etna_core::comet::verify::commit_hash(&previous));
-                pair.block.last_commit = Some(previous);
-            }
-            let pair = fixture.blocks.get_mut(&h).unwrap();
-            crate::test_utils::consensus::resign(
-                pair,
-                &fixture.signing_sets[&h],
-                &fixture.signing_keys,
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn starting_inbox_proofs_are_required_and_cannot_be_mutated() {
-        for mutation in [0, 1] {
-            let mut fixture = Fixture::new(24, 30);
-            fixture.starting_proof_mutation = Some(mutation);
-            let fixture = Arc::new(fixture);
-            assert!(
-                matches!(
-                    builder(fixture.clone(), limits(6)).prepare(fixture.snapshot.clone()).await,
-                    Err(LanderError::Safety(_))
-                ),
-                "starting checkpoint proof mutation {mutation} was accepted"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn checkpoint_next_validator_hash_must_name_the_initial_set() {
-        let mut fixture = Fixture::with_epoch(24, 30, 0, 24);
-        let (_, other, _) = crate::test_utils::consensus::committee(&[1]);
-        assert_ne!(fixture.committees[&0].validators.hash(), other.validators.hash());
-        let pair = fixture.blocks.get_mut(&24).unwrap();
-        pair.block.header.next_validators_hash = other.validators.hash();
-        let keys = vec![
-            crate::test_utils::consensus::SigningKey::from_slice(&[1; 32]).unwrap(),
-            crate::test_utils::consensus::SigningKey::from_slice(&[2; 32]).unwrap(),
-        ];
-        crate::test_utils::consensus::resign(pair, &fixture.committees[&0], &keys);
-        let comet_hash = B256::from_slice(pair.block.header.hash().as_bytes());
-        fixture.import_landings(&[(24, fixture.snapshot.checkpoint_hash, comet_hash)]);
-        let fixture = Arc::new(fixture);
-        let error = builder(fixture.clone(), limits(6))
-            .validate_checkpoint(&fixture.snapshot)
-            .await
-            .expect_err("the checkpoint's next hash names another set");
-        assert!(error.to_string().contains("next validator hash"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn arbitrary_batch_cuts_reauthenticate_the_start_without_hints() {
-        for (checkpoint, tip, last) in
-            [(18, 30, 30), (24, 30, 30), (30, 35, 35), (18, 36, 36), (24, 36, 36)]
-        {
-            let fixture = Arc::new(Fixture::new(checkpoint, tip));
-            let request = builder(fixture.clone(), limits(20))
-                .prepare(fixture.snapshot.clone())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(request.batch.input.lastHeight, last);
-            let number = request.batch.input.l1ReferenceBlockNumber.to::<u64>();
-            assert!(number < request.batch.snapshot.l1_block_number);
-            assert_eq!(request.batch.reference_hash, fixture.l1_headers[&number].hash());
-        }
-    }
-
-    #[tokio::test]
-    async fn snapshot_config_mutations_are_rejected() {
-        for mutation in 0..4 {
-            let fixture = Arc::new(Fixture::new(24, 30));
-            let mut snapshot = fixture.snapshot.clone();
-            match mutation {
-                0 => snapshot.config_hash = alloy_primitives::B256::ZERO,
-                1 => snapshot.genesis.config_hash = alloy_primitives::B256::ZERO,
-                2 => snapshot.genesis.l1_0 += 1,
-                3 => snapshot.inbox_witness.address = alloy_primitives::Address::ZERO,
-                _ => unreachable!(),
-            }
-            assert!(
-                builder(fixture.clone(), limits(6)).prepare(snapshot).await.is_err(),
-                "Inbox binding mutation {mutation}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn checkpoint_certificate_authenticates_its_complete_envelope_body() {
-        let mut fixture = Fixture::new(18, 30);
-        let pair = fixture.blocks.get_mut(&18).unwrap();
-        let mut envelope = abci::EtnaEnvelope::decode(&pair.block.data[0]).unwrap();
-        envelope
-            .block
-            .transactions
-            .push(alloy_primitives::Bytes::from_static(b"forged checkpoint body"));
-        pair.block.data[0] = envelope.encode().to_vec();
-        verify_native_commit(
-            &pair.commit,
-            &pair.block.header,
-            &fixture.committees[&0].validators,
-            "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4",
-        )
-        .unwrap();
-        let fixture = Arc::new(fixture);
-        assert!(matches!(
-            builder(fixture.clone(), limits(6)).validate_checkpoint(&fixture.snapshot).await,
-            Err(LanderError::Safety(_))
-        ));
-    }
-    /// Per-height signing sets and `missBitmap`.
-    mod signing_sets {
-        use super::*;
-        use crate::test_utils::{
-            consensus::{fallback_keys, public_key},
-            consensus_mpt::{
-                Missing, PlannedAnchorWords, SigningPlan, candidate_words, recovery, seed_key,
-                staking_words,
-            },
-        };
-        use abci::{fallback::FallbackKeys, key::ConsensusKey, staking};
-
-        fn key(seed: u8) -> ConsensusKey {
-            public_key(&seed_key(seed))
-        }
-
-        /// Slots 255 (generation key list hash) and 256 (`minimum` of the block number) of every L1
-        /// state.
-        fn anchor_minimum(minimum: impl Fn(u64) -> U256 + 'static) -> PlannedAnchorWords {
-            Box::new(move |number, generation_keys| (generation_keys.hash(), minimum(number)))
-        }
-
-        /// A minimum total stake of 1000 at L1 11 (heights 7 to 22), 2^256 − 1 elsewhere.
-        fn usable_at_11(number: u64) -> U256 {
-            if number == 11 { U256::from(1000) } else { U256::MAX }
-        }
-
-        fn set(members: &[(ConsensusKey, u64)]) -> Validators {
-            Validators::from_members(members).unwrap()
-        }
-
-        /// The default candidate: generation key `i` at power `i + 1`.
-        fn default_candidate(generation_keys: &FallbackKeys) -> Vec<(ConsensusKey, u64)> {
-            (1..).zip(generation_keys.keys()).map(|(power, key)| (*key, power)).collect()
-        }
-
-        /// The candidate after `height`: generation key `i` at power `i + 1 + height`.
-        fn growing_members(
-            height: u64,
-            generation_keys: &FallbackKeys,
-        ) -> Vec<(ConsensusKey, u64)> {
-            (1..).zip(generation_keys.keys()).map(|(power, key)| (*key, power + height)).collect()
-        }
-
-        fn growing_candidate(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
-            let members = growing_members(height, generation_keys);
-            candidate_words(U256::from(height), U256::from(1000 + height), &members)
-        }
-
-        fn snapshot_of(words: &[(B256, U256)]) -> staking::StakingWords {
-            let words = words.iter().copied().collect::<BTreeMap<_, _>>();
-            let values =
-                staking::snapshot_slots().map(|slot| words.get(&slot).copied().unwrap_or_default());
-            staking::StakingWords::from_snapshot_values(&values).unwrap()
-        }
-
-        async fn batch(fixture: &Arc<Fixture>, blocks: usize) -> Result<PreparedBatch> {
-            let request =
-                builder(fixture.clone(), limits(blocks)).prepare(fixture.snapshot.clone()).await?;
-            Ok(request.expect("blocks above the checkpoint").batch)
-        }
-
-        async fn forward_to(fixture: &Arc<Fixture>, to: u64) -> Result<ForwardState> {
-            let b = builder(fixture.clone(), limits(20));
-            let snapshot = &fixture.snapshot;
-            let start = b.checkpoint(snapshot).await?;
-            let mut state = ForwardState::new(&start, snapshot)?;
-            for height in snapshot.checkpoint_height + 1..=to {
-                b.authenticate_block(snapshot, &mut state, &fixture.blocks[&height]).await?;
-            }
-            Ok(state)
-        }
-
-        fn header_bitmap(fixture: &Fixture, height: u64) -> u128 {
-            rules::decode_extra_data(&fixture.headers[&height].extra_data).unwrap().miss_bitmap
-        }
-
-        /// The candidate signs 9 to 24.
-        #[tokio::test]
-        async fn mode_switch_inside_a_batch_and_at_its_end() {
-            let plan = || SigningPlan {
-                anchor_words: anchor_minimum(usable_at_11),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(6, 24, plan());
-            let generation_set = fixture.committees[&0].validators.clone();
-            let candidate = set(&default_candidate(&fixture.generation_keys));
-            assert_ne!(generation_set, candidate);
-            for (height, expected) in
-                [(8, &generation_set), (9, &candidate), (24, &candidate), (25, &generation_set)]
-            {
-                assert_eq!(&fixture.signing_sets[&height].validators, expected, "height {height}");
-            }
-            let fixture = Arc::new(fixture);
-            let whole = batch(&fixture, 18).await.unwrap();
-            assert_eq!(whole.input.lastHeight, U256::from(24));
-            let first = batch(&fixture, 2).await.unwrap();
-            assert_eq!(first.input.lastHeight, U256::from(8));
-
-            for height in [8, 24] {
-                let mut forged = Fixture::with_plan(6, 24, plan());
-                let unswitched = forged.signing_sets[&height].validators.hash();
-                forged.blocks.get_mut(&height).unwrap().block.header.next_validators_hash =
-                    unswitched;
-                reseal_from(&mut forged, height);
-                let error = batch(&Arc::new(forged), 18).await.unwrap_err();
-                let reason = format!("next validator hash disagrees at height {height}");
-                assert!(
-                    matches!(&error, LanderError::Safety(message) if message.contains(&reason)),
-                    "{error}"
-                );
-            }
-        }
-
-        /// Another set signs each height from 3 on.
-        #[tokio::test]
-        async fn power_change_at_every_height() {
-            let plan = || SigningPlan {
-                anchor_words: anchor_minimum(|_| U256::ZERO),
-                staking: Box::new(growing_candidate),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(18, 24, plan());
-            for height in 3..=26 {
-                let expected = growing_members(height - 2, &fixture.generation_keys);
-                assert_eq!(fixture.signing_sets[&height].members, expected, "height {height}");
-            }
-            let deep = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(deep.input.lastHeight, U256::from(24));
-            let first = batch(&Arc::new(Fixture::with_plan(0, 6, plan())), 6).await.unwrap();
-            assert_eq!(first.input.lastHeight, U256::from(6));
-        }
-
-        /// The decider's candidate cases, each deciding at 19 the set that signs 21.
-        #[tokio::test]
-        async fn candidate_cases_table() {
-            /// One candidate at 19 under `minimum`, and the members that sign 21 if usable.
-            struct Case {
-                name: &'static str,
-                minimum: U256,
-                snapshot_height: U256,
-                total: U256,
-                records: Vec<(u8, [U256; 2])>,
-                signs: Option<Vec<(ConsensusKey, u64)>>,
-            }
-            let m = U256::from(1_000_000);
-            let max = abci::committee::MAX_TOTAL_POWER;
-            let (k1, k2) = (key(1), key(2));
-            let record = |key: ConsensusKey, power: u64| {
-                [U256::from_be_bytes(key.x().0), U256::from(key.prefix()) | U256::from(power) << 8]
-            };
-            // A snapshot of 19 with a total stake of M, under M.
-            let case = |name, records, signs| Case {
-                name,
-                minimum: m,
-                snapshot_height: U256::from(19),
-                total: m,
-                records,
-                signs,
-            };
-            let k1_at_5 = || vec![(0, record(k1, 5))];
-            let cases = [
-                case("usable at the minimum", k1_at_5(), Some(vec![(k1, 5)])),
-                Case {
-                    total: m - U256::from(1),
-                    ..case("total below the minimum", k1_at_5(), None)
-                },
-                Case {
-                    snapshot_height: U256::from(18),
-                    ..case("snapshot of the height below", k1_at_5(), None)
-                },
-                Case {
-                    snapshot_height: U256::from((1u64 << 48) | 19),
-                    ..case("snapshot height with bit 48 set", k1_at_5(), None)
-                },
-                Case {
-                    minimum: U256::MAX,
-                    total: U256::MAX,
-                    ..case("maximal minimum, maximal total", k1_at_5(), None)
-                },
-                Case {
-                    minimum: U256::MAX - U256::from(1),
-                    total: U256::MAX,
-                    ..case(
-                        "minimum below the maximum, maximal total",
-                        k1_at_5(),
-                        Some(vec![(k1, 5)]),
-                    )
-                },
-                case("record in seat 70", vec![(70, record(k1, 5))], Some(vec![(k1, 5)])),
-                case("power 250,000", vec![(0, record(k1, 250_000))], Some(vec![(k1, 250_000)])),
-                case(
-                    "unused bit 72 in the second word",
-                    vec![(0, {
-                        let [x, packed] = record(k1, 250_000);
-                        [x, packed | U256::from(1) << 72]
-                    })],
-                    None,
-                ),
-                case(
-                    "key word without prefix or power",
-                    vec![(0, [record(k1, 5)[0], U256::ZERO])],
-                    None,
-                ),
-                case("zero power", vec![(0, record(k1, 0))], None),
-                case("repeated key", vec![(0, record(k1, 5)), (1, record(k1, 6))], None),
-                case(
-                    "prefix 4",
-                    vec![(0, [record(k1, 5)[0], U256::from(4) | U256::from(5) << 8])],
-                    None,
-                ),
-                case("no member", vec![], None),
-                case(
-                    "powers summing to the maximum",
-                    vec![(0, record(k1, max - 1)), (1, record(k2, 1))],
-                    Some(vec![(k1, max - 1), (k2, 1)]),
-                ),
-                case(
-                    "powers summing above the maximum",
-                    vec![(0, record(k1, max)), (1, record(k2, 1))],
-                    None,
-                ),
-            ];
-            for Case { name, minimum, snapshot_height, total, records, signs } in cases {
-                let mut words = vec![
-                    (staking::snapshot_height_slot(), snapshot_height),
-                    (staking::snapshot_total_stake_slot(), total),
-                ];
-                for (seat, pair) in records {
-                    words.extend(staking::record_slots(seat).into_iter().zip(pair));
-                }
-                let plan =
-                    SigningPlan {
-                        anchor_words: anchor_minimum(move |number| {
-                            if number == 11 { minimum } else { U256::MAX }
-                        }),
-                        staking: Box::new(move |height, generation_keys| {
-                            if height == 19 {
-                                words.clone()
-                            } else {
-                                staking_words(height, generation_keys)
-                            }
-                        }),
-                        ..SigningPlan::default()
-                    };
-                let fixture = Fixture::with_plan(18, 24, plan);
-                let generation_set = fixture.committees[&0].validators.clone();
-                let decided = signs.as_deref().map_or(generation_set, set);
-                assert_eq!(fixture.signing_sets[&21].validators, decided, "{name}");
-                let fixture = Arc::new(fixture);
-                let state = forward_to(&fixture, 20).await.unwrap();
-                assert_eq!(state.signers, decided, "{name}");
-                let last = batch(&fixture, 6).await.unwrap().input.lastHeight;
-                assert_eq!(last, U256::from(24), "{name}");
-            }
-        }
-
-        /// At p = o the generation key list signs o + 1 and o + 2 even if o's snapshot is usable.
-        #[tokio::test]
-        async fn p_equal_o_uses_the_generation_key_list() {
-            let plan = SigningPlan {
-                anchor_words: anchor_minimum(|_| U256::ZERO),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(0, 6, plan);
-            let generation_set = fixture.committees[&0].validators.clone();
-            let at_o = snapshot_of(&staking_words(0, &fixture.generation_keys));
-            assert!(abci::committee::usable_candidate(0, &at_o, U256::ZERO).is_some());
-            assert_eq!(fixture.signing_sets[&2].validators, generation_set);
-            let candidate = set(&default_candidate(&fixture.generation_keys));
-            assert_eq!(fixture.signing_sets[&3].validators, candidate);
-            let source = TrackingSource::new(fixture);
-            let b = source.builder(6);
-            let snapshot = source.fixture().snapshot.clone();
-            let start = b.checkpoint(&snapshot).await.unwrap();
-            assert!(start.parent_signers.is_none());
-            assert_eq!(start.signers, generation_set);
-            assert!(b.prepare(snapshot).await.unwrap().is_some());
-            let fixture = source.fixture();
-            let reads =
-                (1..=5).map(|height| fixture.headers[&height].hash_slow()).collect::<Vec<_>>();
-            assert_eq!(*source.staking_reads.lock().unwrap(), reads);
-
-            let source = TrackingSource::new(recovery::fixture(8, 6, 12).await);
-            let b = source.builder(12);
-            let snapshot = source.fixture().snapshot.clone();
-            let start = b.checkpoint(&snapshot).await.unwrap();
-            assert!(start.parent_signers.is_none());
-            assert_eq!(start.signers, set(&recovery::generation_keys().validator_set()));
-            let request = b.prepare(snapshot).await.unwrap().unwrap();
-            assert_eq!(request.batch.input.lastHeight, U256::from(12));
-            let fixture = source.fixture();
-            let reads =
-                (7..=11).map(|height| fixture.headers[&height].hash_slow()).collect::<Vec<_>>();
-            assert_eq!(*source.staking_reads.lock().unwrap(), reads);
-        }
-
-        /// At p = o + 1 the node's answer at p + 1 is never read: the generation key list signs o +
-        /// 2.
-        #[tokio::test]
-        async fn p_equal_o_plus_1_takes_p_plus_1_from_the_generation_keys() {
-            let generation_set = set(&recovery::generation_keys().validator_set());
-            let other = vec![(key(9), 1)];
-            let mut recovered = recovery::fixture(8, 7, 12).await;
-            recovered.validator_answers.insert(8, other.clone());
-            let recovered = Arc::new(recovered);
-            let b = builder(recovered.clone(), limits(12));
-            let start = b.checkpoint(&recovered.snapshot).await.unwrap();
-            assert_eq!(start.parent_signers.as_ref(), Some(&generation_set));
-            assert_eq!(start.signers, generation_set);
-            assert!(b.prepare(recovered.snapshot.clone()).await.unwrap().is_some());
-
-            let mut recovered = recovery::fixture(8, 7, 12).await;
-            recovered.validator_answers.insert(7, other);
-            let recovered = Arc::new(recovered);
-            let error = builder(recovered.clone(), limits(12))
-                .validate_checkpoint(&recovered.snapshot)
+            chain.state().snapshot.max_batch_blocks = max_batch_blocks;
+            let error = prepare(&chain, &builder(&chain, max_blocks).with_land_to(Some(end)))
                 .await
                 .unwrap_err();
             assert!(
-                matches!(&error, LanderError::Safety(message) if message.contains("validators of height 7")),
-                "{error}"
+                matches!(&error, LanderError::Configuration(r) if r.contains(reason)),
+                "--land-to {end}: {error}"
             );
-        }
-
-        #[tokio::test]
-        async fn p_deep_in_a_generation_uses_validators_of_p_and_p_plus_1() {
-            let plan = SigningPlan {
-                anchor_words: anchor_minimum(|_| U256::ZERO),
-                staking: Box::new(growing_candidate),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(18, 24, plan);
-            let at_p = set(&growing_members(16, &fixture.generation_keys));
-            let at_p1 = set(&growing_members(17, &fixture.generation_keys));
-            let at_p2 = set(&growing_members(18, &fixture.generation_keys));
-            let generation_set = fixture.committees[&0].validators.clone();
-            assert!(at_p != generation_set && at_p1 != generation_set && at_p != at_p1);
-            let fixture = Arc::new(fixture);
-            let start =
-                builder(fixture.clone(), limits(6)).checkpoint(&fixture.snapshot).await.unwrap();
-            assert_eq!(start.parent_signers.as_ref(), Some(&at_p));
-            assert_eq!(start.signers, at_p1);
-            assert_eq!(start.generation_set, generation_set);
-            let state = forward_to(&fixture, 19).await.unwrap();
-            assert_eq!(state.parent_signers, Some(at_p1));
-            assert_eq!(state.signers, at_p2);
-        }
-
-        /// Includes powers that each fit int64 but together overflow a u64.
-        #[tokio::test]
-        async fn validators_answer_with_another_hash_is_safety() {
-            let mut repowered = Fixture::new(18, 24).signing_sets[&18].members.clone();
-            repowered[0].1 += 1;
-            let overflowing = [9, 10, 11].map(|seed| (key(seed), i64::MAX as u64)).to_vec();
-            for (height, what) in
-                [(18, "with the validator hash"), (19, "with the next validator hash")]
-            {
-                for answer in [vec![(key(9), 1)], repowered.clone(), vec![], overflowing.clone()] {
-                    let mut fixture = Fixture::new(18, 24);
-                    fixture.validator_answers.insert(height, answer);
-                    let fixture = Arc::new(fixture);
-                    let error = builder(fixture.clone(), limits(6))
-                        .validate_checkpoint(&fixture.snapshot)
-                        .await
-                        .unwrap_err();
-                    let named = format!("validators of height {height}");
-                    assert!(
-                        matches!(&error, LanderError::Safety(message) if message.contains(&named) && message.contains(what)),
-                        "{error}"
-                    );
-                }
-            }
-        }
-
-        #[tokio::test]
-        async fn p_staking_usable_candidate_fallback_and_stale_snapshot() {
-            #[derive(Clone, Copy, Debug)]
-            enum Signs {
-                Candidate,
-                GenerationKeys,
-                Later,
-            }
-            let later = fallback_keys(&[0x41, 0x42, 0x43].map(seed_key));
-            let plan = |minimum: u64, list: Option<B256>, stale: bool| SigningPlan {
-                extra_keys: vec![0x41, 0x42, 0x43],
-                lists: vec![later.clone()],
-                anchor_words: Box::new(move |number, generation_keys| {
-                    if number == 11 {
-                        (list.unwrap_or_else(|| generation_keys.hash()), U256::from(minimum))
-                    } else {
-                        (generation_keys.hash(), U256::MAX)
-                    }
-                }),
-                staking: Box::new(move |height, generation_keys| {
-                    let taken = if stale && height == 18 { 17 } else { height };
-                    let members = default_candidate(generation_keys);
-                    candidate_words(U256::from(taken), U256::from(1000 + height), &members)
-                }),
-                ..SigningPlan::default()
-            };
-            for (minimum, list, stale, signs) in [
-                (1000, None, false, Signs::Candidate),
-                (1_000_000, None, false, Signs::GenerationKeys),
-                (1000, None, true, Signs::GenerationKeys),
-                (1_000_000, Some(later.hash()), false, Signs::Later),
-            ] {
-                let source =
-                    TrackingSource::new(Fixture::with_plan(18, 24, plan(minimum, list, stale)));
-                let fixture = source.fixture();
-                let expected = match signs {
-                    Signs::Candidate => set(&default_candidate(&fixture.generation_keys)),
-                    Signs::GenerationKeys => fixture.committees[&0].validators.clone(),
-                    Signs::Later => set(&later.validator_set()),
-                };
-                assert_eq!(fixture.signing_sets[&20].validators, expected, "{signs:?}");
-                let b = source.builder(6);
-                let snapshot = fixture.snapshot.clone();
-                let start = b.checkpoint(&snapshot).await.unwrap();
-                let mut state = ForwardState::new(&start, &snapshot).unwrap();
-                b.authenticate_block(&snapshot, &mut state, &fixture.blocks[&19]).await.unwrap();
-                assert_eq!(state.signers, expected, "{signs:?}");
-                assert_eq!(
-                    *source.staking_reads.lock().unwrap(),
-                    [fixture.headers[&18].hash_slow()],
-                    "{signs:?}"
-                );
-                assert!(b.prepare(snapshot).await.unwrap().is_some(), "{signs:?}");
-            }
-
-            let mut fixture = Fixture::with_plan(18, 24, plan(1000, None, false));
-            let below = fixture.l2_states[&17].clone();
-            fixture.l2_states.insert(18, below);
-            let fixture = Arc::new(fixture);
-            let error = batch(&fixture, 6).await.unwrap_err();
-            assert!(
-                matches!(&error, LanderError::Safety(message) if message.contains("staking proof at L2 18")),
-                "{error}"
-            );
-        }
-
-        /// Absent (21) and nil (22) precommits both set the seat's bit.
-        #[tokio::test]
-        async fn wrong_miss_bitmap_is_a_safety_error() {
-            let plan = || SigningPlan {
-                generation_keys: 4,
-                missing: Box::new(|height| match height {
-                    21 => vec![Missing::Absent(1)],
-                    22 => vec![Missing::Nil(2)],
-                    _ => vec![],
-                }),
-                ..SigningPlan::default()
-            };
-            let fixture = Fixture::with_plan(18, 22, plan());
-            let seat = |height: u64, index: usize| {
-                let validator = &fixture.signing_sets[&(height - 1)].validators.validators()[index];
-                fixture
-                    .generation_keys
-                    .keys()
-                    .iter()
-                    .position(|key| *key == validator.pub_key)
-                    .unwrap()
-            };
-            let (at_21, at_22) = (1u128 << seat(21, 1), 1u128 << seat(22, 2));
-            assert_eq!(header_bitmap(&fixture, 21), at_21);
-            assert_eq!(header_bitmap(&fixture, 22), at_22);
-            let last = fixture.blocks[&22].block.last_commit.as_ref().unwrap();
-            assert!(matches!(
-                last.signatures[2],
-                etna_core::comet::native::CommitSig::BlockIdFlagNil { .. }
-            ));
-            assert!(batch(&Arc::new(fixture), 4).await.is_ok());
-
-            for (height, expected, wrong) in
-                [(21, at_21, 0), (22, at_22, 0), (22, at_22, at_22 | 1 << 127)]
-            {
-                let mut forged = Fixture::with_plan(18, 22, plan());
-                alter_envelope(&mut forged, height, |envelope| {
-                    let header = &mut envelope.block.header;
-                    let mut extra = rules::decode_extra_data(&header.extra_data).unwrap();
-                    extra.miss_bitmap = wrong;
-                    header.extra_data = rules::encode_extra_data(&extra).unwrap();
-                });
-                let error = batch(&Arc::new(forged), (height - 18) as usize).await.unwrap_err();
-                let violation =
-                    rules::RuleViolation::MissBitmap { expected, got: wrong }.to_string();
-                assert!(
-                    matches!(&error, LanderError::Safety(message) if message.contains(&violation)),
-                    "{error}"
-                );
-            }
-        }
-
-        /// p + 1's `missBitmap` is over the set that signs p, with the seats of p's post-state.
-        #[tokio::test]
-        async fn miss_bitmap_of_p_plus_1_uses_the_set_of_p() {
-            /// Total stake 0 at 17; generation key `i` in seat `(i + height) mod 4`.
-            fn rotating(height: u64, generation_keys: &FallbackKeys) -> Vec<(B256, U256)> {
-                let total = if height == 17 { 0 } else { 1000 + height };
-                let members = default_candidate(generation_keys);
-                let mut words = candidate_words(U256::from(height), U256::from(total), &members);
-                for (i, key) in (0u64..).zip(generation_keys.keys()) {
-                    let seat = U256::from((i + height) % 4);
-                    words.push((
-                        staking::key_to_seat_slot(key.address()),
-                        U256::from(1) | seat << 8,
-                    ));
-                }
-                words
-            }
-            let plan_fixture = || {
-                Fixture::with_plan(
-                    18,
-                    24,
-                    SigningPlan {
-                        generation_keys: 4,
-                        anchor_words: anchor_minimum(usable_at_11),
-                        staking: Box::new(rotating),
-                        missing: Box::new(|height| {
-                            if height == 19 { vec![Missing::Absent(1)] } else { vec![] }
-                        }),
-                        ..SigningPlan::default()
-                    },
-                )
-            };
-            let fixture = plan_fixture();
-            let candidate = set(&default_candidate(&fixture.generation_keys));
-            assert_eq!(fixture.signing_sets[&18].validators, candidate);
-            assert_eq!(fixture.signing_sets[&19].validators, fixture.committees[&0].validators);
-            let absent = &candidate.validators()[1];
-            assert_eq!(absent.power(), 3);
-            let index = (0u64..)
-                .zip(fixture.generation_keys.keys())
-                .find_map(|(i, key)| (*key == absent.pub_key).then_some(i))
-                .unwrap();
-            let at_p = 1u128 << ((index + 18) % 4);
-            assert_eq!(header_bitmap(&fixture, 19), at_p);
-            // The second validator of 19's own set, the generation keys in address order.
-            let second = &fixture.committees[&0].validators.validators()[1];
-            let second = (0u64..)
-                .zip(fixture.generation_keys.keys())
-                .find_map(|(i, key)| (*key == second.pub_key).then_some(i))
-                .unwrap();
-            let whole = batch(&Arc::new(fixture), 6).await.unwrap();
-            assert_eq!(whole.input.lastHeight, U256::from(24));
-
-            for wrong in [1u128 << ((index + 19) % 4), 1u128 << ((second + 18) % 4)] {
-                assert_ne!(wrong, at_p);
-                let mut forged = plan_fixture();
-                alter_envelope(&mut forged, 19, |envelope| {
-                    let header = &mut envelope.block.header;
-                    let mut extra = rules::decode_extra_data(&header.extra_data).unwrap();
-                    extra.miss_bitmap = wrong;
-                    header.extra_data = rules::encode_extra_data(&extra).unwrap();
-                });
-                let error = batch(&Arc::new(forged), 1).await.unwrap_err();
-                let violation =
-                    rules::RuleViolation::MissBitmap { expected: at_p, got: wrong }.to_string();
-                assert!(
-                    matches!(&error, LanderError::Safety(message) if message.contains(&violation)),
-                    "{error}"
-                );
-            }
-        }
-
-        /// The precommits each LastCommit lacks, among seven generation keys.
-        fn missing_precommits(height: u64) -> Vec<Missing> {
-            match height {
-                2 | 21 => vec![Missing::Absent(1)],
-                19 => vec![Missing::Nil(0)],
-                22 => vec![Missing::Nil(2), Missing::Absent(5)],
-                _ => vec![],
-            }
-        }
-
-        #[tokio::test]
-        async fn every_missing_precommit_sets_its_seat_bit() {
-            for (checkpoint, tip) in [(0, 6), (18, 22)] {
-                let plan = SigningPlan {
-                    generation_keys: 7,
-                    missing: Box::new(missing_precommits),
-                    ..SigningPlan::default()
-                };
-                let fixture = Fixture::with_plan(checkpoint, tip, plan);
-                for height in checkpoint + 2..=tip {
-                    let missing = missing_precommits(height).len() as u32;
-                    assert_eq!(header_bitmap(&fixture, height).count_ones(), missing, "{height}");
-                }
-                let last = batch(&Arc::new(fixture), 6).await.unwrap().input.lastHeight;
-                assert_eq!(last, U256::from(tip));
-            }
         }
     }
-}
 
-#[cfg(test)]
-mod prefix_proptests;
+    /// Whole blocks fill the payload budget; a first block or an exact range above it is refused.
+    #[tokio::test]
+    async fn selection_stops_at_the_payload_and_list_budgets() {
+        let chain = Arc::new(Chain::new(0, 6));
+        let first = alloy_rlp::encode(&chain.state().blocks[&1].execution);
+        let (payload, list) = (codec::compress(&first).len(), codec::list_len(first.len()));
+        let unbounded = Budgets::default();
+        for (fits, tight) in [
+            (Budgets { payload, ..unbounded }, Budgets { payload: payload - 1, ..unbounded }),
+            (Budgets { list, ..unbounded }, Budgets { list: list - 1, ..unbounded }),
+        ] {
+            let mut builder = builder(&chain, 6);
+            builder.budgets = fits;
+            let batch = prepare(&chain, &builder).await.unwrap().unwrap();
+            assert_eq!(batch.last_height(), 1);
+            let builder = builder.with_land_to(Some(3));
+            let error = prepare(&chain, &builder).await.unwrap_err();
+            assert!(
+                matches!(&error, LanderError::Capacity(r) if r.contains("blocks 1..=2 do not fit")),
+                "{error}"
+            );
+            let mut builder = builder.with_land_to(None);
+            builder.budgets = tight;
+            let error = prepare(&chain, &builder).await.unwrap_err();
+            assert!(
+                matches!(&error, LanderError::Capacity(r) if r.contains("blocks 1..=1 do not fit")),
+                "{error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pruned_block_is_retried_by_its_height() {
+        let chain = Arc::new(Chain::new(18, 30));
+        chain.state().blocks.remove(&22);
+        let error = prepare(&chain, &builder(&chain, 6)).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Unavailable(m) if m.contains("22")), "{error}");
+    }
+
+    /// Blocks of another history than the checkpoint's never become a batch.
+    #[tokio::test]
+    async fn blocks_that_do_not_extend_the_checkpoint_stop_the_lander() {
+        let chain = Arc::new(Chain::new(0, 6));
+        chain.state().blocks.get_mut(&3).unwrap().execution.header.gas_used += 1;
+        let error = prepare(&chain, &builder(&chain, 6)).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Safety(m) if m.contains("block 4 ")), "{error}");
+        let mut snapshot = chain.inbox();
+        snapshot.checkpoint_hash = B256::repeat_byte(1);
+        let error = builder(&chain, 6).prepare(snapshot, 6, usize::MAX).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Safety(m) if m.contains("block 1 ")), "{error}");
+        chain.state().blocks.get_mut(&1).unwrap().execution.header.number = 2;
+        let error = prepare(&chain, &builder(&chain, 6)).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Safety(m) if m.contains("block 1 ")), "{error}");
+    }
+
+    #[tokio::test]
+    async fn another_generations_comet_stops_the_lander() {
+        let chain = Arc::new(Chain::recovered(6, 12, 1));
+        assert_eq!(builder(&chain, 6).tip(&chain.inbox()).await.unwrap(), 12);
+        chain.state().snapshot.generation = 2;
+        let error = builder(&chain, 6).tip(&chain.inbox()).await.unwrap_err();
+        assert!(matches!(error, LanderError::Safety(_)), "{error}");
+    }
+
+    /// The reference is the newest finalized block below the snapshot, once it reached the last
+    /// block's anchor.
+    #[tokio::test]
+    async fn the_reference_is_finalized_and_covers_the_last_anchor() {
+        let chain = Arc::new(Chain::new(0, 12));
+        let builder = builder(&chain, 12);
+        for (finalized, reference) in [(12, 12), (19, 19), (25, 19)] {
+            chain.state().finalized = finalized;
+            let batch = prepare(&chain, &builder).await.unwrap().unwrap();
+            assert_eq!(batch.input.l1ReferenceBlockNumber, U256::from(reference), "{finalized}");
+        }
+        chain.state().finalized = 11;
+        let error = prepare(&chain, &builder).await.unwrap_err();
+        assert!(matches!(&error, LanderError::Temporary(m) if m.contains("anchor 12")), "{error}");
+        chain.state().finalized = 15;
+        chain.state().reference_current = false;
+        assert!(matches!(prepare(&chain, &builder).await, Err(LanderError::Stale(_))));
+    }
+}

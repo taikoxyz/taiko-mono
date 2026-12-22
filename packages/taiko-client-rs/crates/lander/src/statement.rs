@@ -4,11 +4,11 @@ use crate::{contracts::IEtnaInbox::LandInput, types::LandingSnapshot};
 use alloy_primitives::{B256, U256, keccak256};
 
 /// Byte length of the static fifteen-word public statement preimage.
-pub(crate) const PREIMAGE_BYTES: usize = 15 * 32;
+const PREIMAGE_BYTES: usize = 15 * 32;
 
 /// Hash Solidity's packed ordered bytes32 list, with no array offset or length words. The blob
 /// hashes and the cut leaves of a statement are both hashed this way.
-pub fn packed_hash(hashes: &[B256]) -> B256 {
+fn packed_hash(hashes: &[B256]) -> B256 {
     keccak256(hashes.iter().flat_map(|h| h.as_slice()).copied().collect::<Vec<_>>())
 }
 
@@ -19,7 +19,7 @@ pub fn cut_leaf(height: u64, el_hash: B256, comet_hash: B256) -> B256 {
 
 /// Encode the fifteen static ABI words of the Inbox V1 statement. The parent words are the
 /// stored record of parent p: `snapshot` is the batch's, not the latest checkpoint's.
-pub fn preimage(
+fn preimage(
     snapshot: &LandingSnapshot,
     input: &LandInput,
     reference_hash: B256,
@@ -68,13 +68,13 @@ pub fn hash(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{protocol::request, vectors};
+    use crate::test_utils::{chain::Chain, vectors};
     use alloy::sol_types::SolCall;
 
     /// The pinned statement `index`'s snapshot, input, reference hash and blob hashes.
     fn vector(index: usize) -> (LandingSnapshot, LandInput, B256, Vec<B256>) {
         let path = |key: &str| format!("/land_statements/{index}/inputs/{key}");
-        let mut snapshot = request().batch.snapshot;
+        let mut snapshot = Chain::new(0, 0).inbox();
         snapshot.l1_chain_id = vectors::u256_at(&path("l1_chain_id"));
         snapshot.inbox = vectors::address_at(&path("inbox"));
         snapshot.generation = vectors::u64_at(&path("generation"));
@@ -170,107 +170,6 @@ mod tests {
         }
     }
 
-    /// A one-block landing has no leaves and cut hash keccak256("").
-    #[tokio::test]
-    async fn single_block_batch_has_no_leaves() {
-        use crate::{
-            batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
-            test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
-            types::Limits,
-        };
-        use std::sync::Arc;
-        let single = (0..vectors::len_at("/cuts/cut_hashes"))
-            .find(|index| {
-                let at =
-                    |field: &str| vectors::u64_at(&format!("/cuts/cut_hashes/{index}/{field}"));
-                at("last_height") == at("parent_height") + 1
-            })
-            .expect("a single-block cut hash vector");
-        let path = |field: &str| format!("/cuts/cut_hashes/{single}/{field}");
-        assert!(vectors::b256s_at(&path("leaves")).is_empty());
-        assert_eq!(vectors::b256_at(&path("cut_hash")), keccak256([]));
-        let fixture = Arc::new(Fixture::new(7, 8));
-        let builder = BatchBuilder::new(
-            fixture.clone(),
-            fixture.clone(),
-            BatchBuilderConfig {
-                params: fixture.params.clone(),
-                limits: Limits {
-                    max_blocks: 8,
-                    max_blobs: 2,
-                    max_payload_bytes: 240_000,
-                    max_message_bytes: 200_000,
-                    max_decompressed_bytes: 2_000_000,
-                },
-                max_batch_blocks: MAX_BATCH_BLOCKS,
-            },
-        )
-        .unwrap();
-        let batch =
-            builder.prepare(fixture.snapshot.clone()).await.unwrap().expect("one block").batch;
-        assert_eq!(batch.input.parentHeight, U256::from(7));
-        assert_eq!(batch.input.lastHeight, U256::from(8));
-        assert_eq!(batch.blocks.len(), 1);
-        assert!(batch.leaves.is_empty());
-        let encoded = preimage(
-            &batch.snapshot,
-            &batch.input,
-            batch.reference_hash,
-            &batch.blobs.versioned_hashes,
-            &batch.leaves,
-        );
-        assert_eq!(&encoded[PREIMAGE_BYTES - 32..], keccak256([]).as_slice());
-        assert_eq!(keccak256(encoded), batch.statement_hash);
-    }
-
-    /// A competing landing at c = p+1 is checked against leaf index 0.
-    #[tokio::test]
-    async fn leaf_index_after_competitor_at_p_plus_1() {
-        use crate::{
-            batch::{BatchBuilder, BatchBuilderConfig, BatchSource},
-            test_utils::consensus_mpt::{Fixture, MAX_BATCH_BLOCKS},
-            types::Limits,
-        };
-        use std::sync::Arc;
-        let fixture = Arc::new(Fixture::new(0, 12));
-        let builder = BatchBuilder::new(
-            fixture.clone(),
-            fixture.clone(),
-            BatchBuilderConfig {
-                params: fixture.params.clone(),
-                limits: Limits {
-                    max_blocks: 12,
-                    max_blobs: 2,
-                    max_payload_bytes: 240_000,
-                    max_message_bytes: 200_000,
-                    max_decompressed_bytes: 2_000_000,
-                },
-                max_batch_blocks: MAX_BATCH_BLOCKS,
-            },
-        )
-        .unwrap();
-        let batch = builder.prepare(fixture.snapshot.clone()).await.unwrap().unwrap().batch;
-        let (p, h) = (0u64, 12u64);
-        assert_eq!(batch.input.parentHeight, U256::from(p));
-        assert_eq!(batch.input.lastHeight, U256::from(h));
-        assert_eq!(batch.leaves.len() as u64, h - p - 1);
-        let c = p + 1;
-        let leaf = |x: u64| {
-            keccak256(
-                [
-                    U256::from(x).to_be_bytes::<32>(),
-                    fixture.headers[&x].hash_slow().0,
-                    fixture.blocks[&x].block.header.hash().as_bytes().try_into().unwrap(),
-                ]
-                .concat(),
-            )
-        };
-        assert_eq!(batch.leaves[(c - p - 1) as usize], leaf(c));
-        for (index, x) in (p + 1..h).enumerate() {
-            assert_eq!(batch.leaves[index], leaf(x), "leaf of height {x}");
-        }
-    }
-
     #[test]
     fn cut_leaves_match_all_independent_three_word_vectors() {
         for index in 0..vectors::len_at("/cuts/table") {
@@ -286,6 +185,7 @@ mod tests {
             assert_eq!(vectors::bytes_at(&path("preimage")).len(), 3 * 32);
         }
     }
+
     #[test]
     fn cut_hashes_match_independent_empty_long_and_nonzero_start_vectors() {
         for index in 0..vectors::len_at("/cuts/cut_hashes") {

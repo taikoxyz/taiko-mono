@@ -5,92 +5,80 @@ use alloy::{consensus::Transaction, rpc::types::TransactionReceipt, sol_types::S
 use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
-use lander::{ProofRequest, contracts::IEtnaInbox::landCall};
+use lander::{PreparedBatch, contracts::IEtnaInbox::landCall};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, EtnaSignalService, land, land_as, transact, view},
+    contracts::{EtnaInbox, EtnaSignalService, land, land_as, view},
     fixtures::FixtureChain,
 };
 use test_harness::{dev_signer, mine_l1_blocks};
 
 async fn assert_landed(
     fixture: &ContractFixture,
-    request: &ProofRequest,
+    batch: &PreparedBatch,
 ) -> Result<TransactionReceipt> {
     let p = &fixture.anvil.provider;
-    let receipt = land(p, request).await?;
+    let receipt = land(p, batch).await?;
     let hash = receipt.transaction_hash;
     assert!(receipt.status());
     assert_eq!(receipt.to, Some(fixture.inbox));
     assert_eq!(
         receipt.blob_gas_used,
-        Some(131_072 * u64::try_from(request.batch.blobs.versioned_hashes.len())?)
+        Some(131_072 * u64::try_from(batch.blobs.versioned_hashes.len())?)
     );
     let event = receipt.decoded_log::<EtnaInbox::Landed>().context("Landed event")?;
-    assert_eq!(event.data.parentHeight, request.batch.input.parentHeight);
-    assert_eq!(event.data.checkpointHeight, U256::from(request.batch.snapshot.checkpoint_height));
-    assert_eq!(event.data.lastHeight, request.batch.input.lastHeight);
+    assert_eq!(event.data.parentHeight, batch.input.parentHeight);
+    assert_eq!(event.data.checkpointHeight, U256::from(batch.snapshot.checkpoint_height));
+    assert_eq!(event.data.lastHeight, batch.input.lastHeight);
     let tx = p.get_transaction_by_hash(hash).await?.context("landing transaction")?;
-    assert_eq!(
-        tx.inner.blob_versioned_hashes(),
-        Some(request.batch.blobs.versioned_hashes.as_slice())
-    );
+    assert_eq!(tx.inner.blob_versioned_hashes(), Some(batch.blobs.versioned_hashes.as_slice()));
     let decoded = landCall::abi_decode(tx.inner.input())?;
     assert_eq!(decoded._proof.as_ref(), &[0]);
-    assert_eq!(decoded._input, request.batch.input);
-    assert_eq!(decoded._leaves, request.batch.leaves);
+    assert_eq!(decoded._input, batch.input);
+    assert_eq!(decoded._leaves, batch.leaves);
     assert_eq!(
         fixture.checkpoint().await?,
-        (request.batch.input.lastHeight.to(), request.batch.input.lastBlockHash)
+        (batch.input.lastHeight.to(), batch.input.lastBlockHash)
     );
     // The landed record holds the terminal EL and Comet hashes.
-    let record = view(
-        p,
-        fixture.inbox,
-        EtnaInbox::landingsCall { _height: request.batch.input.lastHeight },
-        None,
-    )
-    .await?;
+    let record =
+        view(p, fixture.inbox, EtnaInbox::landingsCall { _height: batch.input.lastHeight }, None)
+            .await?;
     assert_eq!(
         (record.parentHeight, record.elHash, record.cometHash),
-        (
-            request.batch.input.parentHeight.to(),
-            request.batch.input.lastBlockHash,
-            request.batch.input.lastCometHash
-        )
+        (batch.input.parentHeight.to(), batch.input.lastBlockHash, batch.input.lastCometHash)
     );
     let saved = view(
         p,
         fixture.signal,
         EtnaSignalService::getCheckpointCall {
-            _blockNumber: request.batch.input.lastHeight.to::<u64>().try_into()?,
+            _blockNumber: batch.input.lastHeight.to::<u64>().try_into()?,
         },
         None,
     )
     .await?;
     // The root-only SignalService keeps the state root alone and answers a zero hash.
     assert_eq!(saved.blockHash, B256::ZERO);
-    assert_eq!(saved.stateRoot, request.batch.input.lastStateRoot);
+    assert_eq!(saved.stateRoot, batch.input.lastStateRoot);
     Ok(receipt)
 }
 
-/// With `minTotalStake` at 2^256 − 1 and no bond, every batch's sets stay the fallback keys'.
 #[tokio::test]
 #[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
 async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
     let p = &fixture.anvil.provider;
-    let mut chain = FixtureChain::new(&fixture).await?;
+    let mut chain = FixtureChain::new(&fixture)?;
     chain.extend(&fixture, 6).await?;
     let first = chain.prepare(&fixture, 6).await?;
-    fixture.expect_statement(first.batch.statement_hash).await?;
+    fixture.expect_statement(first.statement_hash).await?;
     assert_landed(&fixture, &first).await?;
     for last in [12, 18, 24] {
         mine_l1_blocks(p, 3).await?;
         chain.extend(&fixture, last).await?;
         let next = chain.prepare(&fixture, last).await?;
-        assert_eq!(next.batch.input.lastHeight, last);
-        fixture.expect_statement(next.batch.statement_hash).await?;
+        assert_eq!(next.input.lastHeight, last);
+        fixture.expect_statement(next.statement_hash).await?;
         assert_landed(&fixture, &next).await?;
     }
     fixture.anvil.stop().await
@@ -102,26 +90,26 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
     let c = 5u64;
     let fixture = ContractFixture::deploy().await?;
     let p = &fixture.anvil.provider;
-    let mut chain = FixtureChain::new(&fixture).await?;
+    let mut chain = FixtureChain::new(&fixture)?;
     chain.extend(&fixture, 12).await?;
     let original = chain.prepare(&fixture, 12).await?;
     let prefix = chain.prepare(&fixture, c).await?;
     let other = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;
-    fixture.expect_statement(prefix.batch.statement_hash).await?;
+    fixture.expect_statement(prefix.statement_hash).await?;
     assert!(land_as(p, other, &prefix).await?.status());
     assert_eq!(fixture.checkpoint().await?.0, c);
     let at_c =
         view(p, fixture.inbox, EtnaInbox::landingsCall { _height: U256::from(c) }, None).await?;
-    assert_eq!(original.batch.leaves.len(), 11);
+    assert_eq!(original.leaves.len(), 11);
     assert_eq!(
         (at_c.elHash, at_c.cometHash),
-        (prefix.batch.input.lastBlockHash, prefix.batch.input.lastCometHash)
+        (prefix.input.lastBlockHash, prefix.input.lastCometHash)
     );
     assert_eq!(
-        original.batch.leaves[usize::try_from(c - 1)?],
+        original.leaves[usize::try_from(c - 1)?],
         lander::statement::cut_leaf(c, at_c.elHash, at_c.cometHash)
     );
-    fixture.expect_statement(original.batch.statement_hash).await?;
+    fixture.expect_statement(original.statement_hash).await?;
     let landed = land(p, &original).await?;
     assert!(landed.status());
     let event = landed.decoded_log::<EtnaInbox::Landed>().context("overlap landed")?;
@@ -137,13 +125,13 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
 #[ignore = "requires Docker: actual statement-bound verifier"]
 async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
     let fixture = ContractFixture::deploy().await?;
-    let mut chain = FixtureChain::new(&fixture).await?;
+    let mut chain = FixtureChain::new(&fixture)?;
     chain.extend(&fixture, 6).await?;
-    let request = chain.prepare(&fixture, 6).await?;
+    let batch = chain.prepare(&fixture, 6).await?;
     fixture.expect_statement(B256::repeat_byte(0xee)).await?;
     let p = &fixture.anvil.provider;
     let before = p.get_transaction_count(dev_signer().address()).pending().await?;
-    let error = land(p, &request).await.unwrap_err();
+    let error = land(p, &batch).await.unwrap_err();
     assert!(matches!(error.downcast_ref(), Some(lander::LanderError::Reverted(_))), "{error:#}");
     assert_eq!(p.get_transaction_count(dev_signer().address()).pending().await?, before);
     assert_eq!(fixture.checkpoint().await?, (0, fixture.genesis.genesis_hash));
@@ -153,62 +141,4 @@ async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
         fixture.fallback_keys.hash()
     );
     fixture.anvil.stop().await
-}
-
-#[tokio::test]
-#[ignore = "docker"]
-async fn authenticated_planned_stop_ends_real_consensus_after_the_first_late_block() -> Result<()> {
-    use abci::{RpcL1Source, l1::source::L1Source};
-    use test_harness::{ContractConsensus, anvil_request};
-    let f = ContractFixture::deploy_config(1, 120).await?;
-    let p = &f.anvil.provider;
-    let owner = dev_signer().address();
-    let now = p
-        .get_block_by_number(alloy_eips::BlockNumberOrTag::Latest)
-        .await?
-        .context("L1 head")?
-        .header
-        .timestamp;
-    let stop_time = now + support::contracts::MAX_ANCHOR_AGE + 10;
-    transact(
-        p,
-        owner,
-        f.inbox,
-        EtnaInbox::scheduleStopCall {
-            _expectedGeneration: Default::default(),
-            _time: stop_time.try_into()?,
-        }
-        .abi_encode(),
-    )
-    .await?;
-    anvil_request::<serde_json::Value>(
-        p,
-        "evm_setNextBlockTimestamp",
-        serde_json::json!([stop_time]),
-    )
-    .await?;
-    mine_l1_blocks(p, 4).await?;
-    let source = RpcL1Source::new(p.clone());
-    let number = source.finalized_number().await?;
-    let anchor = abci::l1::verify_anchor_witness(
-        &abci::AnchorWitness {
-            l1_header: source.header(number).await?,
-            inbox: source
-                .account_witness(f.inbox, &abci::l1::layout::inbox::anchor_slots(), number)
-                .await?,
-        },
-        f.inbox,
-    )?;
-    assert_eq!(abci::l1::layout::word_u48(anchor.inbox.rules_schedule, 144), stop_time);
-    let dirs = vec![f.key_storage.path().join("0")];
-    let consensus =
-        ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
-    // Block 1's anchor is mined at or after `stopTime`, so its timestamp is too.
-    consensus.wait_for_height(1).await?;
-    let first = f.l2.provider.get_block_by_number(1.into()).await?.context("L2 block 1")?;
-    assert!(first.header.timestamp >= stop_time);
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    assert_eq!(consensus.cmt.latest_height().await?, 1);
-    consensus.stop().await?;
-    Ok(())
 }

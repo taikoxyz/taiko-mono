@@ -6,19 +6,17 @@ mod support {
     pub mod recovery;
 }
 use abci::{app::trust::TrustPhase, fallback::FallbackKeys};
-use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_primitives::U256;
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use contracts_support::{
     ContractFixture,
-    contracts::{EtnaInbox, transact_in_one_block, view},
+    contracts::{EtnaInbox, view},
 };
 use std::fs;
 use support::recovery::{
-    Commands, Liveness, recover_and_finalize, recover_call, snapshot, wait_checkpoint,
-    wait_committed,
+    Commands, Liveness, recover_and_finalize, snapshot, wait_checkpoint, wait_committed,
 };
 use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mining, staker};
 
@@ -97,16 +95,13 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             );
             wait_checkpoint(&f, &mut node, 12).await?;
             mine_l1_blocks(&f.anvil.provider, 3).await?;
-            let source = lander::l1::RpcLandingSource::new(
-                f.anvil.provider.clone(),
-                f.l2.provider.clone(),
-                f.params.clone(),
-            );
+            let source =
+                lander::l1::RpcLandingSource::new(f.anvil.provider.clone(), f.params.clone());
             use lander::l1::LandingSource;
             let landed = source.snapshot().await?;
             assert_eq!(landed.generation, 1);
             assert!(landed.checkpoint_height > 6);
-            let recovery = landed.recovery.as_ref().context("authenticated recovery start")?;
+            let recovery = generation_record(&f, 1).await?;
             assert_eq!(recovery.fallback_keys_hash, f.fallback_keys.hash());
             let mut signers: Vec<_> = c
                 .cmt
@@ -261,82 +256,6 @@ async fn recovery_generation_starts_on_generation_keys() -> Result<()> {
     result
 }
 
-/// `setMinTotalStake(2^256 − 1)` and `recover` in one L1 block: the snapshot still holds the bond,
-/// but no candidate is usable, so the generation key signs every height.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "docker"]
-async fn recovery_with_maximum_min_total_stake_stays_on_generation_keys() -> Result<()> {
-    test_harness::init_tracing();
-    let f = ContractFixture::deploy_config(1, 160).await?;
-    let p = &f.anvil.provider;
-    set_interval_mining(p, 1).await?;
-    let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
-    let params = staking.params().await?;
-    let stake = params.min_stake * U256::from(2);
-    // Before consensus starts, so every anchor proves the minimum.
-    f.set_min_total_stake(stake).await?;
-    mine_l1_blocks(p, 3).await?;
-    let mut c = ContractConsensus::start(
-        f.anvil.http.clone(),
-        &f.l2,
-        f.params.clone(),
-        vec![f.key_storage.path().join("0")],
-    )
-    .await?;
-    let mut commands = Commands::new(&f, &c)?;
-    let result: Result<()> = async {
-        let fallback = f.fallback_keys.validator_set();
-        let bond = staking.register(&staker(1), &f.keys[0], params.min_stake).await?;
-        c.wait_for_height(bond.block + 4).await?;
-        assert_eq!(
-            c.cmt.signing_set(bond.block + 3).await?,
-            fallback,
-            "a bond below the minimum leaves the fallback key signing"
-        );
-        let t = staking.top_up(&staker(1), bond.id, params.min_stake).await?;
-        let joined = test_harness::next_full_store(t) + 2;
-        c.wait_for_height(joined + 1).await?;
-        let candidate = vec![(f.keys[0].pubkey(), params.power(stake)?)];
-        assert_eq!(c.cmt.signing_set(joined - 1).await?, fallback);
-        assert_eq!(c.cmt.signing_set(joined).await?, candidate);
-        let start = joined;
-        commands.land_to(&c.cmt, start).await?;
-        mine_l1_blocks(p, 3).await?;
-        c.stop_node(0).await;
-        let (owner, recover) = recover_call(&f, start).await?;
-        let maximum = EtnaInbox::setMinTotalStakeCall { _value: U256::MAX }.abi_encode();
-        transact_in_one_block(p, &[(owner, f.inbox, maximum), (owner, f.inbox, recover)]).await?;
-
-        mine_l1_blocks(p, 3).await?;
-        commands.start_height = start;
-        commands.lander = false;
-        let installed = commands.fresh_stores("maximum")?;
-        let mut node = commands.start_recovered(&installed, "maximum").await?;
-        wait_committed(&c.cmt, start + 5, &mut node).await?;
-        assert_eq!(c.cmt.abci_status().await?.generation, 1);
-        for height in start + 1..=start + 4 {
-            assert_eq!(
-                c.cmt.signing_set(height).await?,
-                fallback,
-                "the fallback key signs {height}"
-            );
-        }
-        let (height, total, _) = staking.snapshot(BlockId::number(start + 1)).await?;
-        assert_eq!(height, U256::from(start + 1), "the snapshot of c + 1");
-        assert_eq!(total, stake, "the snapshot of c + 1 still holds the bond");
-        let signers = c.cmt.abci_signers().await?;
-        assert_eq!(signers.after.fallback_reason, Some(abci::FallbackReason::MinTotalStakeMax));
-        node.stop().await?;
-        Ok(())
-    }
-    .await;
-    if result.is_err() {
-        commands.diagnostics();
-    }
-    c.stop().await?;
-    result
-}
-
 /// `setFallbackKeys` with validator 1's key alone, then `recover`: validator 1 signs every height
 /// of generation one alone while validator 0 stays stopped.
 #[tokio::test(flavor = "multi_thread")]
@@ -354,12 +273,9 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         c.wait_for_height(6).await?;
         let original = f.fallback_keys.validator_set();
         assert_eq!(c.cmt.signing_set(6).await?, original, "both fallback keys sign 6");
-        let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
-        wait_checkpoint(&f, &mut lander, 6).await?;
-        lander.stop().await?;
-        // A landing broadcast before the stop is mined before c is read.
+        let start = 6;
+        commands.land_to(&c.cmt, start).await?;
         mine_l1_blocks(p, 3).await?;
-        let (start, _) = f.checkpoint().await?;
         c.stop_node(0).await;
         c.stop_node(1).await;
         let replacement = FallbackKeys::new(vec![f.keys[1].pubkey()])?;
@@ -440,16 +356,13 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
         wait_checkpoint(&f, &mut second, 6).await?;
         mine_l1_blocks(&f.anvil.provider, 3).await?;
         use lander::l1::LandingSource;
-        let snapshot = lander::l1::RpcLandingSource::new(
-            f.anvil.provider.clone(),
-            f.l2.provider.clone(),
-            f.params.clone(),
-        )
-        .snapshot()
-        .await?;
+        let snapshot =
+            lander::l1::RpcLandingSource::new(f.anvil.provider.clone(), f.params.clone())
+                .snapshot()
+                .await?;
         assert_eq!(snapshot.generation, 2);
         assert!(snapshot.checkpoint_height > 0);
-        assert_eq!(snapshot.recovery.as_ref().unwrap().height, 0);
+        assert_eq!(generation_record(&f, 2).await?.start_height, 0);
         second.stop().await?;
         assert_eq!(fs::read(&old_state)?, old_signing_state);
         assert_eq!(fs::read(c.comet_home(0).join("data/cs.wal/wal"))?, old_wal);
@@ -469,4 +382,17 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     }
     c.stop().await?;
     result
+}
+
+/// The Inbox's record of `generation`.
+async fn generation_record(
+    f: &ContractFixture,
+    generation: u64,
+) -> Result<abci::types::GenerationRecord> {
+    use abci::l1::layout::inbox::{decode_generation_record, generation_slots};
+    let mut words = [U256::ZERO; 5];
+    for (word, slot) in words.iter_mut().zip(generation_slots(generation)) {
+        *word = f.anvil.provider.get_storage_at(f.inbox, slot.into()).await?;
+    }
+    decode_generation_record(words).context("a generation record sets a reserved bit")
 }
