@@ -210,8 +210,7 @@ pub fn timed_pair(
         validators_hash: committee.validators.hash(),
         next_validators_hash: committee.validators.hash(),
         consensus_hash: Hash::Sha256(CONSENSUS_HASH.0),
-        // Zero validator-state placeholder; fixtures that need the real one replace it.
-        app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
+        app_hash: AppHash::try_from(parent.to_vec()).unwrap(),
         last_results_hash,
         evidence_hash: Some(merkle(&[])),
         proposer_address: committee.validators.validators()[0].address,

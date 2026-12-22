@@ -14,7 +14,6 @@ use crate::{
     rules::{self, ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation},
     store::AppState,
     types::{AnchorState, GenesisRecord, ParentInfo},
-    valstate::ValEntry,
 };
 
 /// The committed chain a block is validated on top of, filled by the app or the lander.
@@ -32,8 +31,6 @@ pub struct ChainContext<'a> {
     pub parent: &'a ParentInfo,
     /// The parent's anchor and the Inbox facts proven at it.
     pub anchor: &'a AnchorState,
-    /// The set that signs this block, in CometBFT order.
-    pub signers: &'a [ValEntry],
 }
 
 impl ChainContext<'_> {
@@ -58,7 +55,6 @@ impl AppState {
             recovery: self.recovery.as_ref(),
             parent: &self.parent,
             anchor: &self.anchor,
-            signers: &self.val_state.current.entries,
         }
     }
 }
@@ -110,9 +106,6 @@ pub enum Rejection {
     /// The height must not carry an anchor witness, and the block has one.
     #[error("the block carries an unexpected anchor witness")]
     UnexpectedAnchorWitness,
-    /// The certified proposer is outside the set that signs the block.
-    #[error("unknown certified proposer {0}")]
-    ProposerUnknown(tendermint::account::Id),
     /// ¹ The anchor L1 header is not final and canonical in the own L1 view.
     #[error("anchor L1 block {number} is not final and canonical in the own L1 view")]
     AnchorNotFinal {
@@ -231,7 +224,6 @@ impl Rejection {
             Self::Superseded { .. } | Self::ChainSuperseded => "superseded",
             Self::MissingAnchorWitness => "missing_anchor_witness",
             Self::UnexpectedAnchorWitness => "unexpected_anchor_witness",
-            Self::ProposerUnknown(_) => "proposer_unknown",
             Self::AnchorNotFinal { .. } => "anchor_not_final",
             Self::AnchorOffChain { .. } => "anchor_off_chain",
             Self::L1(_) => "l1_error",
@@ -282,11 +274,10 @@ pub fn validate_block(
     env: EtnaEnvelope,
     height: u64,
     bft_secs: u64,
-    proposer: tendermint::account::Id,
     miss_bitmap: u128,
 ) -> Result<Validated, Rejection> {
     let anchor = select_block_rules(chain, params, &env, height, bft_secs)?;
-    validate_selected_block(chain, params, &env, bft_secs, proposer, miss_bitmap, &anchor)?;
+    validate_selected_block(chain, params, &env, bft_secs, miss_bitmap, &anchor)?;
     Ok(Validated { block: env.block, anchor })
 }
 
@@ -323,13 +314,12 @@ pub fn select_block_rules(
 }
 
 /// The ruleset 0 checks of [`validate_block`] after [`select_block_rules`]: `extraData` and
-/// its `missBitmap`, the proposer and derived header.
+/// its `missBitmap`, and the derived header.
 pub fn validate_selected_block(
     chain: &ChainContext<'_>,
     params: &ChainParams,
     env: &EtnaEnvelope,
     bft_secs: u64,
-    proposer: tendermint::account::Id,
     miss_bitmap: u128,
     anchor: &AnchorState,
 ) -> Result<(), Rejection> {
@@ -342,26 +332,22 @@ pub fn validate_selected_block(
     }
 
     let mut expected =
-        expected_header(chain, params, header.number, anchor, bft_secs, proposer, miss_bitmap)?;
+        expected_header(chain, params, header.number, anchor, bft_secs, miss_bitmap)?;
     expected.beneficiary = header.beneficiary;
     rules::check_anchor_freshness(expected.timestamp, anchor.timestamp, chain.max_anchor_age)?;
     rules::check_header(header, &expected)?;
     Ok(())
 }
 
-/// The derived header fields of the block at `height`, after checking the proposer is a signer.
+/// The derived header fields of the block at `height`.
 pub(crate) fn expected_header(
     chain: &ChainContext<'_>,
     params: &ChainParams,
     height: u64,
     anchor: &AnchorState,
     bft_secs: u64,
-    proposer: tendermint::account::Id,
     miss_bitmap: u128,
 ) -> Result<ExpectedHeader, Rejection> {
-    if !rules::is_validator(chain.signers, proposer) {
-        return Err(Rejection::ProposerUnknown(proposer));
-    }
     rules::expected_header(&HeaderInputs {
         height,
         parent: chain.parent,

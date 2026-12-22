@@ -173,16 +173,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         let miss_bitmap = self.decided_miss_bitmap(state, height, &signers, &committed).await?;
-        validate_selected_block(
-            &chain,
-            &self.params,
-            &env,
-            bft_secs,
-            req.proposer_address,
-            miss_bitmap,
-            &anchor,
-        )
-        .map_err(|error| invalid_block(height, &error))?;
+        validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)
+            .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
             self.confirm_anchor(height, &witness.l1_header).await?;
             self.confirm_checkpoint(state, height, &anchor).await?;

@@ -192,11 +192,6 @@ async fn usable_candidate_signs_h_plus_2() {
     commit(&mut app).await.unwrap();
 
     let env = propose(&mut app).await;
-    let mut refused = process_request(&app, &env);
-    refused.proposer_address = address(test_key(1));
-    refused.hash = tendermint::Hash::Sha256([0x77; 32]);
-    assert_eq!(process(&mut app, refused).await, response::ProcessProposal::Reject);
-    assert_eq!(app.halt.as_deref(), Some("proposer_unknown"));
     let words = snapshot(h + 2, MIN_STAKE, &members);
     app.engine().set_staking_words(env.block.header.hash_slow(), app.params.staking, &words);
     let req = process_request(&app, &env);

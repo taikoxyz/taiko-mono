@@ -1,9 +1,6 @@
 //! Authenticated CometBFT validator sets: the signature slots a certificate is verified against.
 
-use abci::{
-    key::{ConsensusKey, KeyError},
-    valstate::ValEntry,
-};
+use abci::key::{ConsensusKey, KeyError};
 use tendermint::{Hash, account::Id};
 
 /// Why keys with powers form no validator set.
@@ -81,17 +78,6 @@ impl Validators {
     pub(crate) fn members(&self) -> Vec<(ConsensusKey, u64)> {
         self.members.iter().map(|v| (v.pub_key, v.voting_power)).collect()
     }
-    /// The set as CometBFT entries in order at proposer priority 0, for proposer lookup.
-    pub fn entries(&self) -> Vec<ValEntry> {
-        self.members
-            .iter()
-            .map(|v| ValEntry {
-                key: v.pub_key,
-                power: i64::try_from(v.voting_power).expect("a set's power fits CometBFT's int64"),
-                priority: 0,
-            })
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -125,17 +111,5 @@ mod tests {
             assert_eq!(error, super::SetError::TotalPower);
             assert!(error.to_string().contains("total voting power"), "{error}");
         }
-    }
-
-    /// The entries keep the slot order and are the set `comet_order` builds from the members.
-    #[test]
-    fn entries_are_the_comet_order_of_the_members() {
-        let (_, valid, _) = committee(&[1, 5, 3]);
-        assert_eq!(
-            valid.validators.entries(),
-            abci::valstate::comet_order(&valid.members).unwrap()
-        );
-        let keys = valid.validators.validators().iter().map(|v| v.pub_key).collect::<Vec<_>>();
-        assert_eq!(valid.validators.entries().iter().map(|e| e.key).collect::<Vec<_>>(), keys);
     }
 }

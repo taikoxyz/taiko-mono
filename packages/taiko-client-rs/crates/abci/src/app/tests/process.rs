@@ -18,7 +18,7 @@ use crate::{
     envelope::{EnvelopeError, EtnaEnvelope},
     l1::L1Error,
     rules::RuleViolation,
-    test_utils::{edit_l1_header, test_key},
+    test_utils::edit_l1_header,
 };
 
 /// One in-place header mutation.
@@ -419,50 +419,6 @@ async fn unexpected_witnesses_are_rejected() {
     bad.anchor = Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0));
     assert_eq!(validate(&app, &bad).map(|_| ()), Err(Rejection::UnexpectedAnchorWitness));
     assert_eq!(rejected(&mut app, &bad).await, "unexpected_anchor_witness");
-}
-
-/// The proposer is looked up in the replica's current set, the set that signs the block.
-#[tokio::test]
-async fn proposer_outside_the_replica_set_is_unknown() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let (mut app, env) = plain(&fx, dir.path()).await;
-    let outsider = test_key(3);
-    let id = tendermint::account::Id::new(outsider.address().into_array());
-    let state = app.state().unwrap().clone();
-    assert!(state.val_state.current.entries.iter().all(|entry| entry.key != outsider));
-    let bft = bft_time(&app);
-    let check = |state: &crate::store::AppState| {
-        crate::app::validate_block(
-            &state.chain_context(),
-            &fx.params,
-            env.clone(),
-            state.last_height + 1,
-            bft,
-            id,
-            0,
-        )
-        .map(|_| ())
-    };
-    assert_eq!(check(&state), Err(Rejection::ProposerUnknown(id)));
-    let mut req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    req.proposer_address = id;
-    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Reject);
-    assert_eq!(app.halt.as_deref(), Some("proposer_unknown"));
-
-    let mut admitted = state.clone();
-    let members = [(outsider, 1), (test_key(1), 1)];
-    admitted.val_state = crate::valstate::ValState::genesis(state.last_height, &members).unwrap();
-    assert_eq!(check(&admitted), Ok(()));
-    app.state = Some(admitted);
-    let mut req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    req.proposer_address = id;
-    assert_eq!(
-        process(&mut app, req).await,
-        response::ProcessProposal::Accept,
-        "halt = {:?}",
-        app.halt
-    );
 }
 
 /// Back-pressure: `H − lastCheckpoint.height ≤ U`, the unsettled limit, inclusive.

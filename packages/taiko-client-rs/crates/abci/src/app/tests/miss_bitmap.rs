@@ -174,7 +174,6 @@ async fn refused(
             env.clone(),
             next_height(&validator),
             bft_time(&validator),
-            super::proposal::proposer(),
             expected,
         )
         .unwrap_err(),

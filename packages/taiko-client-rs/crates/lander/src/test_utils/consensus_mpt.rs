@@ -18,7 +18,6 @@ use abci::{
     key::ConsensusKey,
     l1::layout::inbox,
     rules::{self, HeaderInputs},
-    valstate::ValState,
 };
 use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
@@ -167,8 +166,6 @@ pub struct Fixture {
     pub starting_proof_mutation: Option<u8>,
     /// Mirrors the RPC source's `MAX_REFERENCE_HEADERS`.
     pub reference_bound: u64,
-    /// Validator state after each height, replayed independently of the lander ([`decide_at`]).
-    pub val_states: BTreeMap<u64, ValState>,
     /// Fallback key lists the L1 serves, by hash.
     pub fallback_lists: BTreeMap<B256, abci::fallback::FallbackKeys>,
     pub fallback_reads: AtomicUsize,
@@ -267,21 +264,13 @@ pub(crate) fn l2_state(params: &ChainParams, words: Vec<(B256, U256)>) -> State 
     State::new(vec![(params.staking, words)])
 }
 
-/// The appHash of `block_hash` and `state` as a header field.
-pub fn app_hash(block_hash: B256, state: &ValState) -> tendermint::AppHash {
-    let hash = abci::valstate::app_hash(block_hash, state.hash());
-    tendermint::AppHash::try_from(hash.to_vec()).unwrap()
-}
-
-/// Independent replay of FinalizeBlock(`height`): decides the set that signs `height + 2` and
-/// the validator state after `height`.
+/// Independent replay of FinalizeBlock(`height`): decides the set that signs `height + 2`.
 fn decide_at(
     height: u64,
     words: &BTreeMap<B256, U256>,
     anchor: &AnchorState,
     list: &FallbackKeys,
     signing_sets: &mut BTreeMap<u64, FixtureCommittee>,
-    val_states: &mut BTreeMap<u64, ValState>,
 ) {
     assert_eq!(list.hash(), anchor.inbox.fallback_keys_hash, "the list the anchor proves");
     let snapshot =
@@ -292,9 +281,6 @@ fn decide_at(
         anchor.inbox.min_total_stake,
         list,
     );
-    let updates =
-        abci::committee::validator_updates(&signing_sets[&(height + 1)].members, &decided.members);
-    val_states.insert(height, val_states[&(height - 1)].advance(&updates).unwrap());
     signing_sets.insert(height + 2, FixtureCommittee::new(decided.members));
 }
 
@@ -676,8 +662,6 @@ impl Fixture {
         let committees = BTreeMap::from([(0, FixtureCommittee::fallback(&generation_keys))]);
         let mut signing_sets =
             BTreeMap::from([(1, committees[&0].clone()), (2, committees[&0].clone())]);
-        let mut val_states =
-            BTreeMap::from([(0, ValState::genesis(0, &committees[&0].members).unwrap())]);
         let words = |number: u64| (signing.anchor_words)(number, &generation_keys);
         let genesis_state = state_with_words(
             &params,
@@ -839,8 +823,6 @@ impl Fixture {
             pair.block.header.time =
                 tendermint::Time::from_unix_timestamp(bft_time_secs as i64, 0).unwrap();
             pair.block.header.next_validators_hash = signing_sets[&(height + 1)].validators.hash();
-            // The parent's app_hash.
-            pair.block.header.app_hash = app_hash(parent.hash, &val_states[&(height - 1)]);
             super::consensus::resign(&mut pair, &signing_sets[&height], &keys);
             decide_at(
                 height,
@@ -848,7 +830,6 @@ impl Fixture {
                 &a,
                 &lists[&a.inbox.fallback_keys_hash],
                 &mut signing_sets,
-                &mut val_states,
             );
             parent = ParentInfo {
                 number: height,
@@ -924,7 +905,6 @@ impl Fixture {
             mismatch_statement: AtomicBool::new(false),
             starting_proof_mutation: None,
             reference_bound: crate::l1::MAX_REFERENCE_HEADERS,
-            val_states,
             fallback_reads: AtomicUsize::new(0),
             states,
             l2_states,

@@ -1,43 +1,9 @@
 # Etna client conformance fixtures
 
-Four vector families follow the Etna specification at
+Two vector families follow the Etna specification at
 [`54994dc92`](https://github.com/taikoxyz/taiko-mono/tree/54994dc92ba3367fd98820ab2b5334936438dfca/packages/protocol/docs/etna),
 each file's `provenance.specCommit`. `../../etna_conformance.rs` runs every vector through the
 client's validation, its `missBitmap` derivation and its signing-set decision.
-
-## Regressions from the formal model
-
-`block_rules.json` (92) and `block_size.json` (14) were
-generated from [the formal model at `4f38cfcc8`](https://github.com/taikoxyz/taiko-mono/tree/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/formal/etna),
-their `provenance.formalCommit`. They are **historical model regressions**, as the formal
-source's
-[vector documentation](https://github.com/taikoxyz/taiko-mono/blob/4f38cfcc8cbcfad10ec159110f5a8f74ca3e7ea5/testdata/etna_conformance/README.md)
-explains: their authority is the archived pre-2026-11-03 decoded machine, and they establish no
-conformance to the current specification.
-
-They are adapted by hand for the current specification:
-
-- the files add `provenance.specCommit`, and the block rules vectors drop the model's
-  `epochLen` input, since the client has no epochs, committees or registry;
-- the harness gives every block the 29-byte `extraData`, a parent LastCommit in which every
-  signer committed (so the derived `missBitmap` is 0), and the fallback keys `F1` to `F4` as the
-  set that signs it, proven by its anchor with a `minTotalStake` of 2^256 − 1.
-
-Their inputs and expected decisions are otherwise the model's. The harness lists one divergence,
-`block_rules.hw.height-2pow48`: the model rejects an L2 height of 2^48, while the client accepts
-it. The suite requires that recorded divergence to continue differing until deliberately
-resolved.
-
-When the formal model generates current families, copy them byte for byte in place of these, generated
-twice to check reproducibility:
-
-```sh
-lake exe etna-vectors --write <client checkout>/packages/taiko-client-rs/crates/abci/tests/fixtures/etna_conformance \
-  --families block_rules,block_size \
-  --provenance <formal commit>
-```
-
-## Client-owned families
 
 `miss_bitmap.json` and `candidate.json` are written by hand from the specification's
 accept/reject vectors. Each vector's `row` names the file and row it transcribes; `id`s

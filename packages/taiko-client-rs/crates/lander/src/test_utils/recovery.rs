@@ -83,7 +83,6 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
     }
     f.signing_sets.insert(7, generation_set.clone());
     f.signing_sets.insert(8, generation_set.clone());
-    f.val_states = BTreeMap::from([(6, ValState::genesis(6, &generation_set.members).unwrap())]);
     f.fallback_lists.insert(keys.hash(), keys.clone());
     let fallback = (keys.hash(), minimum);
     let state_at = |height: u64, hash: B256, comet: B256| {
@@ -144,7 +143,7 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
         let words = staking_words(height, &keys);
         let a = if height == 7 { &r_anchor } else { &next_anchor };
         let values = words.iter().copied().collect();
-        decide_at(height, &values, a, &keys, &mut f.signing_sets, &mut f.val_states);
+        decide_at(height, &values, a, &keys, &mut f.signing_sets);
         f.l2_states.insert(height, l2_state(&f.params, words));
     }
     let keys =
@@ -208,8 +207,6 @@ fn recovered(mut f: Fixture, length: u64, checkpoint: u64, tip: u64, minimum: U2
         let mut pair = pair_with_envelope(envelope, set, &keys, f.blocks.get(&(height - 1)));
         pair.block.header.chain_id = rules::chain_id_for(&f.params, 2).unwrap().parse().unwrap();
         pair.block.header.next_validators_hash = f.signing_sets[&(height + 1)].validators.hash();
-        // At c + 1 the parent state is generation two's genesis state.
-        pair.block.header.app_hash = app_hash(parent.hash_slow(), &f.val_states[&(height - 1)]);
         super::super::consensus::resign(&mut pair, set, &keys);
         f.blocks.insert(height, pair);
         f.headers.insert(height, el);

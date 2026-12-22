@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use abci::{
     AnchorState, ChainParams, EtnaEnvelope, GenesisRecord, ParentInfo, app::ChainContext, rules,
-    valstate::ValEntry,
 };
 use alloy_primitives::{Address, B256};
 use prost::Message;
@@ -298,10 +297,6 @@ pub fn verify_structure_at_start(
 pub struct EnvelopeContext<'a> {
     /// Whole seconds of the CometBFT block timestamp.
     pub bft_time_secs: u64,
-    /// Proposer from the block header.
-    pub proposer: tendermint::account::Id,
-    /// The set that signs the block, in CometBFT order.
-    pub signers: &'a [ValEntry],
     /// The block's `missBitmap`; 0 at a generation's first block.
     pub miss_bitmap: u128,
     /// Execution facts of the parent.
@@ -322,7 +317,7 @@ pub struct EnvelopeContext<'a> {
 
 /// The ruleset-selecting checks of [`verify_envelope`], which read no staking state; returns the
 /// block's anchor. Run before reading staking words so an unsupported ruleset is reported first.
-/// Ignores `context.miss_bitmap` and `context.proposer`.
+/// Ignores `context.miss_bitmap`.
 pub fn select_envelope_rules(
     envelope: &EtnaEnvelope,
     context: EnvelopeContext<'_>,
@@ -346,7 +341,6 @@ fn chain_context<'a>(context: &EnvelopeContext<'a>) -> ChainContext<'a> {
         generation: context.generation,
         parent: context.parent,
         anchor: context.parent_anchor,
-        signers: context.signers,
     }
 }
 
@@ -406,7 +400,6 @@ pub fn verify_selected_envelope(
         context.params,
         &envelope,
         context.bft_time_secs,
-        context.proposer,
         context.miss_bitmap,
         &anchor,
     )
@@ -772,12 +765,9 @@ mod tests {
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
         let (fresh, stale) = (91, 90);
-        let signers = fixture.committees[&0].validators.entries();
         let context = |max_anchor_age| EnvelopeContext {
             recovery: None,
             bft_time_secs: 101,
-            proposer: fixture.blocks[&1].block.header.proposer_address,
-            signers: &signers,
             miss_bitmap: 0,
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
@@ -798,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_certified_proposer_payout_and_unknown_proposer() {
+    fn any_beneficiary_is_accepted() {
         let fixture = crate::test_utils::consensus_mpt::Fixture::new(0, 1);
         let genesis = &fixture.headers[&0];
         let parent = ParentInfo {
@@ -812,13 +802,9 @@ mod tests {
             grandparent_timestamp: 0,
         };
         let envelope = EtnaEnvelope::decode(&fixture.blocks[&1].block.data[0]).unwrap();
-        let original = fixture.blocks[&1].block.header.proposer_address;
-        let signers = fixture.committees[&0].validators.entries();
-        let context = |proposer| EnvelopeContext {
+        let context = EnvelopeContext {
             recovery: None,
             bft_time_secs: 101,
-            proposer,
-            signers: &signers,
             miss_bitmap: 0,
             parent: &parent,
             parent_anchor: &fixture.anchors[&0],
@@ -827,14 +813,10 @@ mod tests {
             max_anchor_age: 7200,
             params: &fixture.params,
         };
-        verify_envelope(envelope.clone(), context(original)).unwrap();
-        let mut changed = envelope.clone();
+        verify_envelope(envelope.clone(), context).unwrap();
+        let mut changed = envelope;
         changed.block.header.beneficiary = alloy_primitives::Address::repeat_byte(0x88);
-        verify_envelope(changed, context(original)).unwrap();
-        let unknown = tendermint::account::Id::new([0xff; 20]);
-        assert!(
-            matches!(verify_envelope(envelope, context(unknown)), Err(ValidationError::Etna(m)) if m.contains("unknown certified proposer"))
-        );
+        verify_envelope(changed, context).unwrap();
     }
 
     #[test]

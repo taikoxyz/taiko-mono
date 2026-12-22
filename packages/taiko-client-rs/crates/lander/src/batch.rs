@@ -959,11 +959,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             .map_err(|e| LanderError::Safety(e.to_string()))?;
         let bft_secs = u64::try_from(pair.block.header.time.unix_timestamp())
             .map_err(|_| LanderError::Safety("negative BFT block timestamp".into()))?;
-        let signers = state.signers.entries();
         let context = EnvelopeContext {
             bft_time_secs: bft_secs,
-            proposer: pair.block.header.proposer_address,
-            signers: &signers,
             miss_bitmap: 0,
             parent: &state.parent,
             parent_anchor: &state.anchor,

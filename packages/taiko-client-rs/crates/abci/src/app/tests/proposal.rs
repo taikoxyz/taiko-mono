@@ -142,7 +142,6 @@ pub(super) fn validate(
         env.clone(),
         next_height(app),
         bft_time(app),
-        proposer(),
         0,
     )
 }
@@ -296,7 +295,6 @@ pub(super) fn hand_built(
         height,
         &anchor_state,
         bft_time(app),
-        proposer(),
         miss_bitmap,
     )
     .expect("derivable header");
@@ -453,30 +451,4 @@ fn stored_state_with_another_config_hash_is_refused() {
         );
         assert_eq!(std::fs::read(file).unwrap(), before);
     }
-}
-
-/// No handler may accept a proposer outside the set that signs the block.
-#[tokio::test]
-async fn proposal_unknown_certified_proposer_fails_closed() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    let env = propose(&mut app).await;
-    let mut prepare_request = prepare_req(&app, next_height(&app), bft_time(&app));
-    prepare_request.proposer_address = account::Id::new([0xff; 20]);
-    let engine_before = app.engine().calls();
-    assert!(prepare(&mut app, prepare_request).await.is_empty());
-    let mut expected = engine_before;
-    expected.push(EngineCall::HeaderByNumber(app.state().unwrap().last_height));
-    assert_eq!(
-        app.engine().calls(),
-        expected,
-        "unknown proposer performs only the committed-parent presence check"
-    );
-    assert_eq!(app.halt.as_deref(), Some("proposer_unknown"));
-    let mut req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    req.proposer_address = account::Id::new([0xff; 20]);
-    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Reject);
-    assert_eq!(app.halt.as_deref(), Some("proposer_unknown"));
-    assert!(finalize(&mut app, finalize_req(&req)).await.is_err());
 }

@@ -334,14 +334,6 @@ pub fn decode_extra_data(bytes: &[u8]) -> Result<ExtraData, RuleViolation> {
     Ok(extra)
 }
 
-/// Whether the certified `proposer` is a member of `signers`, the set that signs the block.
-pub fn is_validator(
-    signers: &[crate::valstate::ValEntry],
-    proposer: tendermint::account::Id,
-) -> bool {
-    signers.iter().any(|entry| entry.key.address().as_slice() == proposer.as_bytes())
-}
-
 /// Derives the consensus-chosen header fields of height `i.height`.
 pub fn expected_header(i: &HeaderInputs<'_>) -> Result<ExpectedHeader, RuleViolation> {
     let parent = i.parent;

@@ -125,7 +125,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             height,
             &anchor_state,
             unix_secs(req.time),
-            req.proposer_address,
             miss_bitmap,
         )?;
         rules::check_anchor_freshness(

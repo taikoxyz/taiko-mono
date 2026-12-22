@@ -124,15 +124,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             other => other?,
         };
         let miss_bitmap = self.miss_bitmap(state, &signers, &committed).await?;
-        validate_selected_block(
-            &chain,
-            &self.params,
-            &env,
-            bft_secs,
-            req.proposer_address,
-            miss_bitmap,
-            &anchor,
-        )?;
+        validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)?;
         if let Some(w) = &env.anchor {
             self.check_anchor_final(w).await?;
             if let Err(rejection) = self.check_anchor_checkpoint(state, &anchor).await {

@@ -15,7 +15,6 @@ use abci::{
         witness::verify_anchor_witness,
     },
     rules::{HeaderInputs, expected_header},
-    valstate::ValState,
 };
 use alloy_consensus::{EMPTY_ROOT_HASH, Header};
 use alloy_eips::{BlockId, eip7685::EMPTY_REQUESTS_HASH};
@@ -54,7 +53,7 @@ pub fn limits() -> Limits {
 }
 
 /// The decided chain from the generation's start o: `blocks[i]` is height o + 1 + i, and
-/// `headers[i]`, `anchors[i]` and `val_states[i]` belong to height o + i.
+/// `headers[i]` and `anchors[i]` belong to height o + i.
 #[derive(Clone)]
 pub struct FixtureChain {
     pub chain_id: String,
@@ -66,8 +65,6 @@ pub struct FixtureChain {
     pub headers: Vec<Header>,
     pub anchors: Vec<AnchorState>,
     pub validators: Validators,
-    /// The validator state after each height from o on.
-    pub val_states: Vec<ValState>,
 }
 
 impl FixtureChain {
@@ -84,7 +81,6 @@ impl FixtureChain {
         let validators = Validators::from_powers(&members)?;
         let start = fixture.genesis.genesis_height;
         ensure!(fixture.parent_header.number == start, "the base header is not the start {start}");
-        let genesis = ValState::genesis(start, &members)?;
         let start_parent_timestamp = match start.checked_sub(1) {
             Some(below) => {
                 fixture
@@ -112,7 +108,6 @@ impl FixtureChain {
             headers: vec![fixture.parent_header.clone()],
             anchors: vec![anchor],
             validators,
-            val_states: vec![genesis],
         })
     }
 
@@ -214,14 +209,11 @@ impl FixtureChain {
                 parent.hash_slow(),
                 self.start,
             )?;
-            let signers = self.validators.entries();
             let facts = verify_envelope(
                 envelope,
                 EnvelopeContext {
                     recovery: None,
                     bft_time_secs: time,
-                    proposer: pair.block.header.proposer_address,
-                    signers: &signers,
                     // The same set signs every height, and every LastCommit is complete.
                     miss_bitmap: 0,
                     parent: &parent_info,
@@ -232,8 +224,6 @@ impl FixtureChain {
                     params: &fixture.params,
                 },
             )?;
-            let val_state = self.val_states.last().expect("genesis state").advance(&[])?;
-            self.val_states.push(val_state);
             self.blocks.push(pair);
             self.headers.push(header);
             self.anchors.push(facts.anchor);
@@ -300,7 +290,6 @@ impl FixtureChain {
             headers: self.headers[..=end].to_vec(),
             anchors: self.anchors[..=end].to_vec(),
             validators: self.validators.clone(),
-            val_states: self.val_states[..=end].to_vec(),
         });
         let adapter = Arc::new(FixtureLanding {
             chain: chain.clone(),
@@ -360,8 +349,7 @@ pub fn signed_pair(
         validators_hash: committee.hash(),
         next_validators_hash: next.hash(),
         consensus_hash: Hash::Sha256([2; 32]),
-        // The lander leaves app_hash unchecked, so a zero state hash stands in.
-        app_hash: AppHash::try_from(abci::valstate::app_hash(parent, B256::ZERO).to_vec()).unwrap(),
+        app_hash: AppHash::try_from(parent.to_vec()).unwrap(),
         last_results_hash: None,
         evidence_hash: Some(merkle(&[])),
         proposer_address: committee.validators()[0].address,
