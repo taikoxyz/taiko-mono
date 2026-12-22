@@ -28,7 +28,7 @@ import (
 
 var (
 	errUnprocessable                = errors.New("message is unprocessable")
-	errAlreadyProcessing            = errors.New("already processing txHash")
+	errAlreadyProcessing            = errors.New("already processing msgHash")
 	errEstimateExceedsBlockGasLimit = errors.New("processMessage estimate exceeds latest block gas limit")
 )
 
@@ -81,30 +81,30 @@ func (p *Processor) processMessage(
 
 	// check if we already processing this hash
 	checkHash := func(hash common.Hash) error {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
+		p.processingMsgHashMu.Lock()
+		defer p.processingMsgHashMu.Unlock()
 
-		if _, ok := p.processingTxHashes[hash]; ok {
-			slog.Warn("already processing txHash", "txhash", hash.Hex())
+		if _, ok := p.processingMsgHashes[hash]; ok {
+			slog.Debug("already processing msgHash", "msgHash", hash.Hex())
 			return errAlreadyProcessing
 		}
 
-		p.processingTxHashes[hash] = true
+		p.processingMsgHashes[hash] = true
 
 		return nil
 	}
 
 	// if we are, we don't need to continue
-	if err := checkHash(msgBody.Event.Raw.TxHash); err != nil {
+	if err := checkHash(msgBody.Event.MsgHash); err != nil {
 		return false, 0, err
 	}
 
 	// otherwise, make sure when we exit, we remove this hash from being checked
 	defer func(hash common.Hash) {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
-		delete(p.processingTxHashes, hash)
-	}(msgBody.Event.Raw.TxHash)
+		p.processingMsgHashMu.Lock()
+		defer p.processingMsgHashMu.Unlock()
+		delete(p.processingMsgHashes, hash)
+	}(msgBody.Event.MsgHash)
 
 	if msgBody.TimesRetried >= p.maxMessageRetries {
 		slog.Warn("max retries reached", "timesRetried", msgBody.TimesRetried)
