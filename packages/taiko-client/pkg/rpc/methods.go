@@ -96,7 +96,7 @@ func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 
 // LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header,
 // if we can't find the L1Origin data, we will use the L1 genesis header instead. If the L1 node
-// has not reached the latest known L1 header yet, we will use the L1 header of the last proposal that the
+// has not reached the latest known L1 header yet, we will use the L1 header before the last proposal that the
 // L1 node has.
 func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
@@ -130,13 +130,13 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 		switch err.Error() {
 		case ethereum.NotFound.Error():
 			if !headL1Origin.IsPreconfBlock() && l1Head.Number.Cmp(headL1Origin.L1BlockHeight) < 0 {
-				header, err := c.lastProposalL1Header(ctx, l1Head)
+				header, err := c.l1HeaderBeforeLastProposal(ctx, l1Head)
 				if err != nil {
 					log.Warn("Failed to check the last proposal up to the L1 head", "l1Head", l1Head.Number, "error", err)
 				}
 				if header != nil {
 					log.Warn(
-						"L1 node is behind the latest L2 known L1 header, use the last proposal it has instead",
+						"L1 node is behind the latest L2 known L1 header, start before the last proposal it has instead",
 						"l1Head", l1Head.Number,
 						"knownHeight", headL1Origin.L1BlockHeight,
 						"knownHash", headL1Origin.L1BlockHash,
@@ -158,21 +158,21 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 	return header, nil
 }
 
-// lastProposalL1Header fetches the L1 header of the last proposal up to the given L1 head, from its L1Origin. It
-// returns nil if that proposal has been reorged, or if it has no L1Origin. The L1Origin can be stale and belong to
-// an earlier proposal, or the L2 chain can have only a part of the proposal. So the driver must start at this
-// header and derive the proposal again, not skip to the L1 head.
-func (c *Client) lastProposalL1Header(ctx context.Context, l1Head *types.Header) (*types.Header, error) {
+// l1HeaderBeforeLastProposal fetches the L1 header before the last proposal up to the given L1 head. It returns nil
+// if that proposal has been reorged, or if it has no L1Origin. The L1Origin can be stale and belong to an earlier
+// proposal, or the L2 chain can have only a part of the proposal, so the driver must derive the proposal again. A
+// driver that starts at the block of the proposal does not do that while this block is the L1 head.
+func (c *Client) l1HeaderBeforeLastProposal(ctx context.Context, l1Head *types.Header) (*types.Header, error) {
 	coreState, err := c.GetCoreState(&bind.CallOpts{Context: ctx, BlockNumber: l1Head.Number})
 	if err != nil {
 		return nil, err
 	}
 	result, err := c.CheckL1Reorg(ctx, new(big.Int).Sub(coreState.NextProposalId, common.Big1))
-	if err != nil || result.IsReorged {
+	if err != nil || result.IsReorged || result.L1CurrentToReset == nil {
 		return nil, err
 	}
 
-	return result.L1CurrentToReset, nil
+	return c.L1.HeaderByNumber(ctx, new(big.Int).Sub(result.L1CurrentToReset.Number, common.Big1))
 }
 
 // GetGenesisL1Header fetches the L1 header that including L2 genesis block.
