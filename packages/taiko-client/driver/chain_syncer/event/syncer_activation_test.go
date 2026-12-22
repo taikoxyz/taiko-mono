@@ -41,17 +41,18 @@ func TestProcessProposalSkipsActivationProposal(t *testing.T) {
 	require.Zero(t, syncer.lastInsertedProposalID.Sign())
 }
 
-// The driver derived proposal 1 from an orphaned L1 block, and the canonical proposal 1 is already
-// finalized when proposal 2 arrives. The driver must derive both canonical proposals and stop.
+// Proposal 1 was synced through P2P and has no L1Origin. The driver derived proposal 2 from an orphaned
+// L1 block, and the canonical proposal 2 is already finalized when proposal 3 arrives. The driver must
+// derive all three canonical proposals and stop.
 func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	orphaned := &types.Header{Number: common.Big2, Difficulty: common.Big0, Extra: []byte("orphaned")}
+	orphaned := &types.Header{Number: common.Big3, Difficulty: common.Big0, Extra: []byte("orphaned")}
 	chain := &reorgedChain{origins: map[string]*rawdb.L1Origin{
-		"0x1": {BlockID: common.Big1, L2BlockHash: common.Hash{1}, L1BlockHeight: common.Big1, L1BlockHash: common.Hash{1}},
+		"0x2": {BlockID: common.Big2, L2BlockHash: common.Hash{1}, L1BlockHeight: common.Big3, L1BlockHash: common.Hash{1}},
 	}}
-	for number := range int64(5) {
+	for number := range int64(7) {
 		chain.l1 = append(chain.l1, &types.Header{Number: big.NewInt(number), Difficulty: common.Big0})
 	}
 
@@ -85,16 +86,16 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 		progressTracker:         beaconsync.NewSyncProgressTracker(client),
 		blocksInserter:          chain,
 		derivationSourceFetcher: derivation.NewDerivationSourceFetcher(cli, nil),
-		lastInsertedProposalID:  common.Big1,
+		lastInsertedProposalID:  common.Big2,
 	}
 
 	require.NoError(t, syncer.ProcessL1Blocks(ctx))
-	require.Equal(t, []string{"0x1", "0x2"}, chain.inserted)
-	require.Equal(t, chain.l1[4].Hash(), driverState.GetL1Current().Hash())
+	require.Equal(t, []string{"0x1", "0x2", "0x3"}, chain.inserted)
+	require.Equal(t, chain.l1[6].Hash(), driverState.GetL1Current().Hash())
 }
 
-// reorgedChain serves the canonical L1 chain, with proposal 1 in block 1 and proposal 2 in block 3,
-// and an L2 execution engine in which each proposal has one block.
+// reorgedChain serves the canonical L1 chain, with proposals 1, 2, and 3 in blocks 1, 3, and 5, and an
+// L2 execution engine in which each proposal has one block.
 type reorgedChain struct {
 	l1       []*types.Header
 	origins  map[string]*rawdb.L1Origin
@@ -107,9 +108,9 @@ func (c *reorgedChain) Call(args map[string]any, _ gethrpc.BlockNumberOrHash) (h
 	switch input := args["input"].(string); input[:10] {
 	case hexutil.Encode(encoding.ShastaInboxABI.Methods["getCoreState"].ID):
 		return encoding.ShastaInboxABI.Methods["getCoreState"].Outputs.Pack(shastaBindings.IInboxCoreState{
-			NextProposalId:          common.Big3,
-			LastProposalBlockId:     common.Big3,
-			LastFinalizedProposalId: common.Big1,
+			NextProposalId:          big.NewInt(4),
+			LastProposalBlockId:     big.NewInt(5),
+			LastFinalizedProposalId: common.Big2,
 			LastFinalizedTimestamp:  common.Big1,
 			LastCheckpointTimestamp: common.Big1,
 			LastFinalizedBlockHash:  common.Hash{2},
@@ -126,7 +127,7 @@ func (c *reorgedChain) Call(args map[string]any, _ gethrpc.BlockNumberOrHash) (h
 func (c *reorgedChain) GetLogs(query struct{ FromBlock, ToBlock gethrpc.BlockNumber }) ([]types.Log, error) {
 	event := encoding.ShastaInboxABI.Events["Proposed"]
 	logs := []types.Log{}
-	for id, height := range map[int64]int64{1: 1, 2: 3} {
+	for id, height := range map[int64]int64{1: 1, 2: 3, 3: 5} {
 		if height < query.FromBlock.Int64() || height > query.ToBlock.Int64() {
 			continue
 		}
@@ -171,7 +172,7 @@ func (c *reorgedChain) GetBlockByHash(hash common.Hash, full bool) (any, error) 
 	return nil, nil
 }
 
-func (c *reorgedChain) HeadL1Origin() *rawdb.L1Origin { return c.origins["0x1"] }
+func (c *reorgedChain) HeadL1Origin() *rawdb.L1Origin { return c.origins["0x2"] }
 
 func (c *reorgedChain) LastL1OriginByBatchID(id string) *rawdb.L1Origin { return c.origins[id] }
 
