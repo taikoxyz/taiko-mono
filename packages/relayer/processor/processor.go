@@ -127,8 +127,8 @@ type Processor struct {
 
 	maxMessageRetries uint64
 
-	processingTxHashes map[common.Hash]bool
-	processingTxHashMu sync.Mutex
+	inFlight   map[messageKey]chan struct{}
+	inFlightMu sync.Mutex
 
 	// messageKey -> *uint64. Each publication owns its retry count until delivery or expiry.
 	parkedMessages sync.Map
@@ -390,7 +390,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 
 	p.maxMessageRetries = cfg.MaxMessageRetries
 
-	p.processingTxHashes = make(map[common.Hash]bool, 0)
+	p.inFlight = make(map[messageKey]chan struct{})
 
 	p.minFeeToProcess = p.cfg.MinFeeToProcess
 

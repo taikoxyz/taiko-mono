@@ -41,8 +41,9 @@ func TestForwardDeliveryHandsTheDeliveryToTheConsumer(t *testing.T) {
 	msgChan := make(chan queue.Message)
 
 	delivery := amqp.Delivery{
-		Body:      []byte(`{"id":1}`),
-		MessageId: "msg-1",
+		Body:        []byte(`{"id":1}`),
+		MessageId:   "msg-1",
+		Redelivered: true,
 	}
 
 	taken := make(chan queue.Message, 1)
@@ -58,6 +59,7 @@ func TestForwardDeliveryHandsTheDeliveryToTheConsumer(t *testing.T) {
 
 	msg := <-taken
 	assert.Equal(t, delivery.Body, msg.Body)
+	assert.True(t, msg.Redelivered)
 
 	internal, ok := msg.Internal.(amqp.Delivery)
 	require.True(t, ok, "Ack and Nack need the delivery back to acknowledge it")

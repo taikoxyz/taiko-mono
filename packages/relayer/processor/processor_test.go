@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
@@ -62,9 +63,9 @@ func newTestProcessor(profitableOnly bool) *Processor {
 		cfg: &Config{
 			DestBridgeAddress: common.HexToAddress("0xC4279588B8dA563D264e286E2ee7CE8c244444d6"),
 		},
-		maxMessageRetries:  5,
-		destQuotaManager:   &mock.QuotaManager{},
-		processingTxHashes: make(map[common.Hash]bool, 0),
+		maxMessageRetries: 5,
+		destQuotaManager:  &mock.QuotaManager{},
+		inFlight:          make(map[messageKey]chan struct{}),
 	}
 }
 
@@ -637,6 +638,78 @@ func TestCloseWaitsForInFlightMessageWorkers(t *testing.T) {
 	case <-loopDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("eventLoop did not return on a cancelled context")
+	}
+}
+
+func TestEventLoopHandlesDeliveriesDuringInFlightMessage(t *testing.T) {
+	msgHash := common.HexToHash("0x01")
+	txHash := common.HexToHash("0xaa")
+
+	tests := []struct {
+		name          string
+		msgHash       common.Hash
+		txHash        common.Hash
+		redelivered   bool
+		wantStarted   int
+		wantEarlyAcks int
+	}{
+		{name: "crawler duplicate", msgHash: msgHash, txHash: txHash, wantEarlyAcks: 1},
+		{name: "broker redelivery", msgHash: msgHash, txHash: txHash, redelivered: true},
+		{name: "same transaction, different message", msgHash: common.HexToHash("0x02"), txHash: txHash, wantStarted: 1},
+		{name: "replacement after reorg", msgHash: msgHash, txHash: common.HexToHash("0xbb"), wantStarted: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := &recordingQueue{}
+				parked := newParkedBridge()
+
+				p := newTestProcessor(false)
+				p.queue = q
+				p.destBridge = parked
+				p.msgCh = make(chan queue.Message)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				go p.eventLoop(ctx)
+
+				deliver := func(msg, tx common.Hash, redelivered bool) {
+					body, err := json.Marshal(queue.QueueMessageSentBody{
+						Event: &bridge.BridgeMessageSent{
+							MsgHash: msg,
+							Raw:     types.Log{TxHash: tx, Topics: []common.Hash{}},
+						},
+					})
+					require.NoError(t, err)
+
+					p.msgCh <- queue.Message{Body: body, Redelivered: redelivered}
+
+					synctest.Wait()
+				}
+
+				deliver(msgHash, txHash, false)
+				<-parked.entered
+
+				deliver(tt.msgHash, tt.txHash, tt.redelivered)
+				assert.Len(t, parked.entered, tt.wantStarted)
+				assert.Equal(t, tt.wantEarlyAcks, q.acked)
+				assert.Zero(t, q.nacked)
+
+				close(parked.release)
+				synctest.Wait()
+
+				if tt.redelivered {
+					assert.Equal(t, 1, q.acked)
+					assert.Equal(t, 1, q.nacked)
+					assert.True(t, q.requeued)
+				} else {
+					assert.Equal(t, 2, q.acked)
+					assert.Zero(t, q.nacked)
+				}
+			})
+		})
 	}
 }
 
