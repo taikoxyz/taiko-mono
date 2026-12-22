@@ -6,8 +6,8 @@
 //!
 //! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
 //! sees a misaligned app. A safety halt runs the [`HaltHook`] and stops the worker.
-//! The pinned CometBFT socket client can hang if a request races with EOF, so process
-//! supervision must bound CometBFT's stop separately.
+//! The pinned CometBFT socket client can hang if a request races with EOF, so `etna-comet start`
+//! stops CometBFT itself when this server closes its connection.
 
 use std::{
     future::Future,
@@ -174,7 +174,6 @@ impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
         Some(self.connections().clone())
     }
 
-    /// Forwards to the app's method of the same name.
     fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         App::refresh_trust(self)
     }

@@ -591,9 +591,13 @@ Each start does the following, in order:
 - It waits for the start that the app published and installs it ([Start decision](#start-decision)).
 - It deletes the pending-evidence store, `<db_dir>/evidence.db` (CONS-3.1-10). No block commits
   evidence, so only a restart empties that store under pressure (LIMIT-12-22).
-- For a full node, it becomes CometBFT with an unregistered local identity.
+- For a full node, it runs CometBFT with an unregistered local identity.
 - For a validator, it first runs CometBFT without the validator key. When the app trusts the chain
-  and signing can resume, it stops that process and becomes CometBFT with the key (SYNC-9-10).
+  and signing can resume, it stops that process and runs CometBFT with the key (SYNC-9-10).
+
+`etna-comet start` stays CometBFT's parent. It holds its own connection to the app. When the app
+exits, it stops CometBFT, with SIGKILL after 15 seconds, and exits with an error, so that the process
+manager starts it again. CometBFT alone can hang when the app exits during a request.
 
 When the height H of the key's last signature is still undecided, the key resumes only in the home it
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
@@ -679,10 +683,9 @@ well.
 - Stop CometBFT first while `taiko-client abci` can still answer in-flight requests, then stop
   the app. Start in the opposite order. CometBFT retries its ABCI dial every 3 s, and the app
   opens its ABCI socket only once alethia-reth serves its committed head (below).
-- Bound CometBFT's termination in the process manager: a disconnected app does not guarantee that
-  CometBFT exits. After an app crash, stop CometBFT before restarting the pair, with SIGKILL when its
-  graceful stop expires. Keep the CometBFT home, the signing state and the app store, so that the
-  normal handshake can recover.
+- After an app crash, `etna-comet start` ends CometBFT and exits. Give it at least 20 seconds to stop
+  before the process manager kills it. Keep the CometBFT home, the signing state and the app store,
+  so that the normal handshake can recover.
 - The normal handshake cannot resume one case: a crash inside the first block of a generation
   whose `initial_height` is above 1. Repair it offline with `etna-comet repair-first-block`,
   as [First-block repair](docs/first-block-repair.md) describes.

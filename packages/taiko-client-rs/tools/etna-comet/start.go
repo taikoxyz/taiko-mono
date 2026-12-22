@@ -21,6 +21,7 @@ import (
 
 	cfg "github.com/cometbft/cometbft/config"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
+	cmtnet "github.com/cometbft/cometbft/libs/net"
 	"github.com/cometbft/cometbft/libs/tempfile"
 	"github.com/cometbft/cometbft/privval"
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
@@ -32,17 +33,20 @@ import (
 )
 
 const (
-	// pollInterval is the pause between looks at the published start and at the app's trust.
-	pollInterval = 500 * time.Millisecond
-	// queryTimeout bounds one trust query, in seconds.
-	queryTimeout = 5
-	// bootstrapTimeout bounds stock's light client at a landed checkpoint.
+	pollInterval     = 500 * time.Millisecond
+	queryTimeout     = 5
 	bootstrapTimeout = 2 * time.Minute
-	// stopGrace is how long CometBFT has to stop after SIGTERM.
-	stopGrace = 15 * time.Second
 )
 
-// manifest is the part of comet-manifest.json that a start needs.
+// stopGrace is how long CometBFT may take to stop. It never stops by itself when the app exits
+// during a request, because its socket client then waits for the answer forever.
+var stopGrace = 15 * time.Second
+
+var (
+	errAppStopped = errors.New("the app closed its connection, so CometBFT was stopped")
+	errMayResume  = errors.New("the validator key may sign")
+)
+
 type manifest struct {
 	Platforms map[string]struct {
 		SHA256 string `json:"sha256"`
@@ -51,7 +55,6 @@ type manifest struct {
 	Configuration map[string]any    `json:"configuration"`
 }
 
-// settings are values one CometBFT start fixes over config.toml, by configuration path.
 type settings map[string]any
 
 // observer is the identity that signs for nobody: CometBFT generates its key on first use.
@@ -61,8 +64,6 @@ var observer = settings{
 	"priv_validator_state_file": "data/observer_state.json",
 }
 
-// start replaces this process with stock CometBFT. A validator first runs CometBFT without its
-// key until the app trusts the chain and signing can resume.
 func start(args []string) (err error) {
 	flags := flag.NewFlagSet("start", flag.ContinueOnError)
 	home := flags.String("home", "", "CometBFT home, with the config.toml that `cometbft init` wrote")
@@ -80,7 +81,6 @@ func start(args []string) (err error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer func() {
-		// A signal before CometBFT has the key ends the start cleanly, as it ends CometBFT.
 		if ctx.Err() != nil {
 			err = nil
 		}
@@ -132,7 +132,7 @@ func start(args []string) (err error) {
 		}
 	}
 	if *key == "" {
-		return node.become(config, observer)
+		return node.run(ctx, config, observer, nil)
 	}
 	signer, err := loadNativeKey(*key)
 	if err != nil {
@@ -156,7 +156,7 @@ func start(args []string) (err error) {
 		return err
 	}
 	record := filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
-	if err = node.observe(ctx, config, func(app appStatus) string {
+	err = node.run(ctx, config, observer, func(app appStatus) string {
 		switch resume := mayResume(record, address, last.Height, app.Head); {
 		case app.Trust != "ready":
 			return "the app does not trust the chain yet"
@@ -164,22 +164,22 @@ func start(args []string) (err error) {
 			return fmt.Sprintf("the key signed height %d with other stores, and this node has not committed it", last.Height)
 		}
 		return ""
-	}); err != nil {
+	})
+	if !errors.Is(err, errMayResume) {
 		return err
 	}
+	fmt.Println("etna-comet: starting CometBFT with the validator key")
 	if err = os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return err
 	}
 	if err = tempfile.WriteFileAtomic(record, []byte(address), 0o600); err != nil {
 		return err
 	}
-	return node.become(config, validator)
+	return node.run(ctx, config, validator, nil)
 }
 
-// mayResume reports whether the key at address, whose last signature is at height last, can sign on
-// a node that committed head. While last is undecided, the key needs the stores that it signed last
-// with: stock CometBFT replays their WAL, which restores the round and the lock. record, a file
-// beside the WAL, names the key that the stores belong to.
+// While last is undecided, the key can sign only with the stores that it signed last with: stock
+// CometBFT replays their WAL, which restores the round and the lock.
 func mayResume(record, address string, last, head int64) bool {
 	if head < last-1 {
 		// The stores are older than the signature, as after a restore.
@@ -189,13 +189,11 @@ func mayResume(record, address string, last, head int64) bool {
 	return head >= last || head == last-1 && err == nil && string(owner) == address
 }
 
-// appStatus is the part of the app's /status that decides when the key may sign.
 type appStatus struct {
 	Head  int64  `json:"head"`
 	Trust string `json:"trust_phase"`
 }
 
-// queryStatus reads the app's /status through CometBFT's own RPC.
 func queryStatus(ctx context.Context, config *cfg.Config) (status appStatus, err error) {
 	client, err := rpchttp.NewWithTimeout(config.RPC.ListenAddress, "/websocket", queryTimeout)
 	if err != nil {
@@ -208,18 +206,13 @@ func queryStatus(ctx context.Context, config *cfg.Config) (status appStatus, err
 	return status, json.Unmarshal(answer.Response.Value, &status)
 }
 
-// launch runs one home's CometBFT.
 type launch struct {
-	// binary is the checked executable.
 	binary string
-	// home is the absolute CometBFT home.
-	home string
-	// fixed are the settings of every start of this home.
-	fixed settings
+	home   string
+	fixed  settings
 }
 
-// command is the argv and environment that fix identity and the launch's settings: a flag for an
-// empty or list value, which CometBFT's environment cannot set, else a CMT_* variable.
+// CometBFT's environment cannot set an empty or list value, so command passes those as flags.
 func (l *launch) command(identity settings) (argv, environment []string) {
 	argv = []string{l.binary, "start", "--home", l.home}
 	variables := map[string]string{}
@@ -247,8 +240,8 @@ func (l *launch) command(identity settings) (argv, environment []string) {
 	return argv, environment
 }
 
-// config is the configuration CometBFT gets from identity's command. CometBFT ignores a CMT_*
-// variable whose setting config.toml lacks, so every fixed setting must be there.
+// CometBFT ignores a CMT_* variable whose setting config.toml lacks, so every fixed setting must be
+// there.
 func (l *launch) config(identity settings) (*cfg.Config, error) {
 	v := viper.New()
 	v.SetConfigFile(filepath.Join(l.home, "config", "config.toml"))
@@ -274,59 +267,73 @@ func (l *launch) config(identity settings) (*cfg.Config, error) {
 	return config, config.ValidateBasic()
 }
 
-// become replaces this process with CometBFT under identity.
-func (l *launch) become(config *cfg.Config, identity settings) error {
+// run keeps CometBFT running as identity until it exits, ctx or the app ends, or blocked gives no
+// reason to go on without the validator key.
+func (l *launch) run(ctx context.Context, config *cfg.Config, identity settings, blocked func(appStatus) string) error {
 	if err := removeEvidence(config); err != nil {
 		return err
 	}
+	running, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	argv, environment := l.command(identity)
-	return syscall.Exec(l.binary, argv, environment)
-}
-
-// observe runs CometBFT without the validator key until blocked finds nothing in the app's status
-// that keeps the key from signing, then stops it. CometBFT exiting first is an error.
-func (l *launch) observe(ctx context.Context, config *cfg.Config, blocked func(appStatus) string) error {
-	if err := removeEvidence(config); err != nil {
-		return err
-	}
-	running, stop := context.WithCancel(ctx)
-	defer stop()
-	argv, environment := l.command(observer)
 	command := exec.CommandContext(running, l.binary, argv[1:]...)
 	command.Env, command.Stdout, command.Stderr = environment, os.Stdout, os.Stderr
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
 	command.WaitDelay = stopGrace
-	if err := command.Start(); err != nil {
-		return err
+	go func() {
+		awaitAppExit(running, config.ProxyApp)
+		stop(errAppStopped)
+	}()
+	if blocked != nil {
+		go func() {
+			awaitUnblocked(running, config, blocked)
+			stop(errMayResume)
+		}()
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- command.Wait() }()
-	for reason := ""; ; {
-		select {
-		case err := <-exited:
-			return fmt.Errorf("CometBFT stopped before it could use the validator key: %w", errors.Join(ctx.Err(), err))
-		case <-time.After(pollInterval):
+	err := command.Run()
+	if cause := context.Cause(running); cause != nil {
+		return cause
+	}
+	return fmt.Errorf("CometBFT stopped: %v", err)
+}
+
+// awaitAppExit holds an idle connection to the app, which ends when the app does.
+func awaitAppExit(ctx context.Context, address string) {
+	for ctx.Err() == nil {
+		connection, err := cmtnet.Connect(address)
+		if err == nil {
+			defer context.AfterFunc(ctx, func() { connection.Close() })()
+			_, _ = io.Copy(io.Discard, connection)
+			return
 		}
-		status, err := queryStatus(running, config)
+		pause(ctx)
+	}
+}
+
+func awaitUnblocked(ctx context.Context, config *cfg.Config, blocked func(appStatus) string) {
+	for last := ""; ctx.Err() == nil; pause(ctx) {
+		status, err := queryStatus(ctx, config)
 		if err != nil {
 			continue
 		}
-		now := blocked(status)
-		if now == "" {
-			break
+		reason := blocked(status)
+		if reason == "" {
+			return
 		}
-		if now != reason {
-			reason = now
+		if reason != last {
+			last = reason
 			fmt.Printf("etna-comet: CometBFT runs without the validator key: %s\n", reason)
 		}
 	}
-	stop()
-	<-exited
-	fmt.Println("etna-comet: starting CometBFT with the validator key")
-	return ctx.Err()
 }
 
-// loadManifest reads the deployment manifest.
+func pause(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(pollInterval):
+	}
+}
+
 func loadManifest(path string) (m manifest, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -335,7 +342,6 @@ func loadManifest(path string) (m manifest, err error) {
 	return m, json.Unmarshal(raw, &m)
 }
 
-// executable resolves name and requires the digest the manifest pins for this platform.
 func (m manifest) executable(name string) (string, error) {
 	platform := runtime.GOOS + "/" + runtime.GOARCH
 	pinned, ok := m.Platforms[platform]
@@ -361,8 +367,8 @@ func (m manifest) executable(name string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// lock takes directory's etna.lock for as long as this process, and the CometBFT it becomes or
-// starts, lives: one CometBFT per home and per signing state.
+// lock takes directory's etna.lock for as long as this process or the CometBFT it starts lives: one
+// CometBFT per home and per signing state.
 func lock(directory string) error {
 	path := filepath.Join(directory, "etna.lock")
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT, 0o600)
@@ -375,9 +381,8 @@ func lock(directory string) error {
 	return nil
 }
 
-// publishedStart waits for the start the app authenticated: its genesis document and, for a start
-// at a landed checkpoint, its trust root. The app replaces the directory by rename, so two reads
-// of one directory belong to one start.
+// publishedStart waits for the app's start. The app replaces the whole directory, so two files that
+// it read from one directory belong to one start.
 func publishedStart(ctx context.Context, store string) (genesis, trustRoot []byte, err error) {
 	directory := filepath.Join(store, "comet")
 	for waiting := false; ; {
@@ -403,16 +408,12 @@ func publishedStart(ctx context.Context, store string) (genesis, trustRoot []byt
 			fmt.Printf("etna-comet: waiting for the app's start in %s\n", directory)
 			waiting = true
 		}
-		select {
-		case <-ctx.Done():
+		if pause(ctx); ctx.Err() != nil {
 			return nil, nil, ctx.Err()
-		case <-time.After(pollInterval):
 		}
 	}
 }
 
-// installGenesis makes the published document CometBFT's genesis file. A different document is
-// replaced only while the home holds no chain, as after `cometbft init`.
 func installGenesis(config *cfg.Config, genesis []byte) (*types.GenesisDoc, error) {
 	document, err := types.GenesisDocFromJSON(genesis)
 	if err != nil {
@@ -436,15 +437,12 @@ func installGenesis(config *cfg.Config, genesis []byte) (*types.GenesisDoc, erro
 	return document, tempfile.WriteFileAtomic(path, genesis, 0o644)
 }
 
-// removeEvidence deletes the pending-evidence store of a stopped CometBFT.
 func removeEvidence(config *cfg.Config) error {
 	return os.RemoveAll(filepath.Join(config.DBDir(), "evidence.db"))
 }
 
-// statePath is the signing state of one key on chain.
 func statePath(directory, chain string) string { return filepath.Join(directory, chain+".json") }
 
-// loadSignState reads the last signature FilePV recorded.
 func loadSignState(path string) (last privval.FilePVLastSignState, err error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

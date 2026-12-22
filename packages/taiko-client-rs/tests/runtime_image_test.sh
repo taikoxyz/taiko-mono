@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs inside the runtime image, as `just runtime-image-test` and the image workflow start it: the
-# executables are native, and `etna-comet start` runs the official CometBFT on the app's genesis.
 set -euo pipefail
 platform=${ETNA_EXPECTED_PLATFORM:?}
 
@@ -36,7 +34,6 @@ node=$!
 trap 'kill "$node" 2> /dev/null || true' EXIT
 for _ in {1..100}; do
   if [[ "$(curl -s 127.0.0.1:26657/status | jq -r .result.node_info.network)" == etna-image ]]; then
-    test "$(readlink "/proc/$node/exe")" = /usr/bin/cometbft
     kill "$node"
     wait "$node"
     exit 0

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -32,7 +33,6 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// refused requires an error that names want.
 func refused(t *testing.T, err error, want string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), want) {
@@ -46,7 +46,6 @@ func write(t *testing.T, path string, content []byte) {
 	check(t, os.WriteFile(path, content, 0o600))
 }
 
-// genesisJSON is a valid genesis document of chain.
 func genesisJSON(t *testing.T, chain string) []byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "genesis.json")
@@ -58,7 +57,6 @@ func genesisJSON(t *testing.T, chain string) []byte {
 	return raw
 }
 
-// A stock CometBFT started by a launch reads every setting of the launch over its config.toml.
 func TestStockCometBFTReadsTheFixedSettings(t *testing.T) {
 	pinned, err := loadManifest("../../comet-manifest.json")
 	check(t, err)
@@ -235,7 +233,6 @@ func TestTheKeyResumesAtAnUndecidedHeightOnlyWithTheStoresItSignedWith(t *testin
 	resumes(5, 4, false)
 	write(t, record, []byte("key"))
 	resumes(5, 4, true)
-	// Restored stores are older than the signature, and stay foreign to it as they catch up.
 	resumes(5, 3, false)
 	resumes(5, 4, false)
 	resumes(5, 5, true)
@@ -269,6 +266,33 @@ func TestASignalEndsAWaitingStartCleanly(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func TestCometBFTThatHangsWhenTheAppStopsIsKilled(t *testing.T) {
+	defer func(grace time.Duration) { stopGrace = grace }(stopGrace)
+	stopGrace = 10 * time.Millisecond
+	home := t.TempDir()
+	comet, started := filepath.Join(home, "cometbft"), filepath.Join(home, "started")
+	check(t, os.WriteFile(comet, fmt.Appendf(nil, "#!/bin/sh\ntrap '' TERM\ntouch %s\nexec sleep 600\n", started), 0o700))
+	app, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	defer app.Close()
+	config := cfg.DefaultConfig().SetRoot(home)
+	config.ProxyApp = "tcp://" + app.Addr().String()
+	done := make(chan error, 1)
+	go func() { done <- (&launch{binary: comet, home: home}).run(t.Context(), config, observer, nil) }()
+	connection, err := app.Accept()
+	check(t, err)
+	for _, err = os.Stat(started); err != nil; _, err = os.Stat(started) {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err = <-done:
+		t.Fatalf("CometBFT ended while the app ran: %v", err)
+	default:
+	}
+	check(t, connection.Close())
+	refused(t, <-done, "the app closed its connection")
 }
 
 func TestFirstBlockCommandsRequireTheirFlags(t *testing.T) {
