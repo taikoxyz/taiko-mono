@@ -42,8 +42,9 @@ type QueueMessageSentBody struct {
 }
 
 type Message struct {
-	Body     []byte
-	Internal interface{}
+	Body        []byte
+	Internal    interface{}
+	Redelivered bool
 }
 
 type NewQueueOpts struct {
