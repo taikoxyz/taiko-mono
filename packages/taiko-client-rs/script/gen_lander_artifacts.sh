@@ -24,7 +24,6 @@ if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
     --build-info)
 
 python3 - "$REPO_ROOT" "$CLIENT_DIR" <<'PYTHON'
-import hashlib
 import json
 import pathlib
 import subprocess
@@ -55,7 +54,6 @@ for stale in output.glob("*.json"):
     if stale.stem not in artifacts and stale.name != "manifest.json":
         stale.unlink()
 manifest = {
-    "generator": "script/gen_lander_artifacts.sh",
     # The commit only: build timestamps differ between platforms' binaries, and release channels
     # print different version lines for the same commit (`1.5.1-stable`, `1.5.1-v1.5.1`).
     "foundryVersion": [
@@ -63,7 +61,6 @@ manifest = {
         for line in subprocess.check_output(["forge", "--version"], text=True).splitlines()
         if line.startswith("Commit SHA:")
     ],
-    "artifacts": {},
 }
 for name, (profile, relative) in artifacts.items():
     source = protocol / f"out/{profile}" / relative
@@ -74,13 +71,11 @@ for name, (profile, relative) in artifacts.items():
     settings = metadata["settings"]
     if settings["evmVersion"] != "osaka" or settings["optimizer"] != {"enabled": True, "runs": 200}:
         raise SystemExit(f"unexpected compiler settings for {name}")
-    sources = {}
     for source_path, info in metadata["sources"].items():
         contents = (protocol / source_path).read_bytes()
         digest = subprocess.check_output(["cast", "keccak"], input="0x" + contents.hex(), text=True).strip()
         if digest.lower() != info["keccak256"].lower():
             raise SystemExit(f"stale compiled source: {source_path}")
-        sources[source_path] = {"keccak256": digest, "sha256": hashlib.sha256(contents).hexdigest()}
     for bytecode in [artifact["bytecode"], artifact["deployedBytecode"]]:
         if bytecode.get("linkReferences"):
             raise SystemExit(f"unresolved library links in {name}")
@@ -90,15 +85,7 @@ for name, (profile, relative) in artifacts.items():
         "bytecode": {"object": artifact["bytecode"]["object"]},
         "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
     }
-    destination = output / f"{name}.json"
-    write_fixture(destination, exported)
-    manifest["artifacts"][name] = {
-        "sourceArtifact": f"packages/protocol/out/{profile}/{relative}",
-        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
-        "compiler": metadata["compiler"],
-        "settings": settings,
-        "sources": sources,
-    }
+    write_fixture(output / f"{name}.json", exported)
 write_fixture(output / "manifest.json", manifest)
 print(f"exported {len(artifacts)} artifacts")
 PYTHON

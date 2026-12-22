@@ -1106,7 +1106,7 @@ Regenerate lander ABI/deployment fixtures from `packages/protocol` when their in
 `script/gen_lander_artifacts.sh`. The script installs pnpm dependencies before Foundry, builds the
 Inbox and the root-only `EtnaSignalService` with their test fixtures and the L2 `EtnaStaking`, its
 proxy and the L2 TAIKO token, verifies compiler source hashes, formats generated JSON, and records
-ABI/bytecode/compiler provenance. Run it twice and require identical generated output. The export
+the Foundry commit. Run it twice and require identical generated output. The export
 includes the `EtnaSignalService` that L1 runs. Test adapter updates and execution are separate from
 this artifact refresh. The client's unit tests also read the Etna vectors shared with the contracts
 (`testdata/etna_vectors/vectors.json`), which the protocol package generates.
