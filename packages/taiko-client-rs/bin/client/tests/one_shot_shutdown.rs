@@ -3,7 +3,6 @@ use std::{process::Stdio, time::Duration};
 use anyhow::{Context, Result, ensure};
 use tokio::{io::AsyncReadExt, net::TcpListener};
 
-/// A cancelled `abci-genesis` must not look like a successful empty report.
 #[tokio::test]
 async fn interrupted_genesis_exits_unsuccessfully() -> Result<()> {
     for signal in ["-INT", "-TERM"] {

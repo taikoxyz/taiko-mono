@@ -69,14 +69,12 @@ impl HeightLog {
 
 #[cfg(test)]
 impl HeightLog {
-    /// Deletes the record of `height` and returns its body.
     pub(crate) fn remove(&self, height: u64) -> Option<Vec<u8>> {
         let body = self.read(height).unwrap()?;
         fs::remove_file(self.dir.join(height.to_string())).unwrap();
         Some(body)
     }
 
-    /// Replaces the record of `height`.
     pub(crate) fn replace(&self, height: u64, body: &[u8]) {
         assert!(self.remove(height).is_some(), "the record exists");
         self.append(height, body).unwrap();

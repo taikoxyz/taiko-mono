@@ -1,5 +1,4 @@
-//! The V6 execution-only DA payload, `0x06 || zlib(rlp([ExecutionBlock, ...]))`. Anchor witnesses,
-//! Comet headers and certificates are not published.
+//! The V6 execution-only DA payload, `0x06 || zlib(rlp([ExecutionBlock, ...]))`.
 
 use std::io::Write;
 

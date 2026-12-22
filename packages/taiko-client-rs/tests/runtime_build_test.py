@@ -1,5 +1,3 @@
-"""Keep the alethia-reth and CometBFT pins in agreement, and exercise script/build_execution_runtime.sh with a
-disposable Docker executable."""
 import json
 import os
 from pathlib import Path

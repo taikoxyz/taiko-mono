@@ -64,7 +64,6 @@ pub(crate) struct Booted {
     pub lander: Lander,
     /// The apps, by validator index.
     pub apps: Vec<AppNode>,
-    /// The CometBFT nodes, by validator index.
     pub comets: Vec<CometNode>,
     /// The CometBFT RPC clients, by validator index.
     pub cmt: Vec<CmtClient>,

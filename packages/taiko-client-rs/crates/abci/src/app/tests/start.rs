@@ -121,7 +121,6 @@ async fn an_unwritten_etna_start_waits() {
     assert!(waits(&app).await.contains("the Etna start is not written"));
 }
 
-/// A fresh node whose store holds the genesis document of [`Fixture::genesis`].
 async fn holding_genesis(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, GenesisDoc) {
     let app = at_genesis(fx, dir);
     let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
@@ -129,8 +128,6 @@ async fn holding_genesis(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, 
     (app, doc)
 }
 
-/// The Inbox of the own finalized L1 block holds the start before the `L1_0` that the stored
-/// document names is final there.
 #[tokio::test]
 async fn a_stored_genesis_document_waits_until_its_l1_0_is_final() {
     let fx = Fixture::genesis(3);

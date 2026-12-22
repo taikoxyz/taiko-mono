@@ -1,4 +1,3 @@
-"""Exercise the real entrypoint with disposable Cargo, Docker and helper-build executables."""
 import json
 import os
 from pathlib import Path

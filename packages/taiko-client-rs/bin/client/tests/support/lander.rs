@@ -21,14 +21,12 @@ use tokio::{
 };
 use url::Url;
 
-/// Decided blocks from height 1.
 #[derive(Clone)]
 pub struct RpcData {
     pub chain_id: String,
     pub blocks: Vec<DecidedBlock>,
 }
 
-/// One local endpoint serving both the L2 chain id and the CometBFT read APIs.
 pub struct FixtureRpc {
     pub url: Url,
     pub data: Arc<RwLock<RpcData>>,

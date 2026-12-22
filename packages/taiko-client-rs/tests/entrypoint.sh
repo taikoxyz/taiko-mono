@@ -52,7 +52,6 @@ run_args=(-p abci -p lander -p taiko-client -p test-harness --all-features --pro
 for arg in "$@"; do
     case "$arg" in
         --) break ;;
-        # These run no scenario, so they need no docker.
         --help|-h|--no-run) exec cargo nextest run "${run_args[@]}" "$@" ;;
     esac
 done

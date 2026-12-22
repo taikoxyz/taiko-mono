@@ -1,5 +1,3 @@
-//! A decided chain and the L1 it lands on, in memory.
-
 use std::{
     collections::BTreeMap,
     sync::{Mutex, MutexGuard},
@@ -22,7 +20,6 @@ use crate::{
     types::{LandingSnapshot, PreparedBatch},
 };
 
-/// Pseudo-random bytes, which deflate cannot shrink.
 pub(crate) fn noise(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed | 1;
     (0..len)
@@ -35,7 +32,6 @@ pub(crate) fn noise(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// An execution block of generation 0 with one transaction.
 pub(crate) fn block(number: u64, parent_hash: B256, anchor: u64) -> ExecutionBlock {
     let extra_data = encode_extra_data(&ExtraData {
         basefee_sharing_pctg: 100,
@@ -56,7 +52,6 @@ pub(crate) fn block(number: u64, parent_hash: B256, anchor: u64) -> ExecutionBlo
     }
 }
 
-/// [`block`], decided under a made-up Comet hash.
 pub(crate) fn decided(height: u64, parent: B256, anchor: u64) -> DecidedBlock {
     DecidedBlock {
         comet_hash: keccak256([b"comet".as_slice(), &height.to_be_bytes()].concat()),
@@ -64,52 +59,35 @@ pub(crate) fn decided(height: u64, parent: B256, anchor: u64) -> DecidedBlock {
     }
 }
 
-/// The canonical hash of L1 block `number` on `branch`.
 fn l1_hash(number: u64, branch: u64) -> B256 {
     B256::from(U256::from(number) | (U256::from(branch) << 128))
 }
 
-/// The nodes' state, which tests change between and during steps.
 pub(crate) struct State {
-    /// What the Inbox reports at the L1 head.
     pub(crate) snapshot: LandingSnapshot,
-    /// The Inbox's landing records.
     pub(crate) landings: BTreeMap<u64, LandingRecord>,
-    /// The decided blocks and the start they extend.
     pub(crate) blocks: BTreeMap<u64, DecidedBlock>,
-    /// The height `/status` reports.
     pub(crate) tip: u64,
-    /// The chain id `/status` reports.
     pub(crate) chain_id: String,
-    /// The heights read from `/block`.
     pub(crate) block_reads: Vec<u64>,
-    /// Whether every Comet read fails.
     pub(crate) comet_down: bool,
-    /// The finalized L1 block.
     pub(crate) finalized: u64,
-    /// Whether references are still usable.
     pub(crate) reference_current: bool,
-    /// The canonical L1 branch; each branch rehashes every block above `fork`.
     pub(crate) branch: u64,
-    /// The highest block every branch shares.
     pub(crate) fork: u64,
-    /// Whether the next snapshot is reorganized out right after its read.
     pub(crate) reorg_after_snapshot: bool,
 }
 
 impl State {
-    /// The canonical hash of L1 block `number`.
     pub(crate) fn l1_hash(&self, number: u64) -> B256 {
         l1_hash(number, if number <= self.fork { 0 } else { self.branch })
     }
 
-    /// Moves the L1 head to `number`.
     pub(crate) fn at_l1(&mut self, number: u64) {
         self.snapshot.l1_block_number = number;
         self.snapshot.l1_block_hash = self.l1_hash(number);
     }
 
-    /// Lands the decided blocks up to `height`.
     pub(crate) fn land(&mut self, height: u64) {
         let block = &self.blocks[&height];
         let record = LandingRecord {
@@ -122,7 +100,6 @@ impl State {
         self.checkpoint(height);
     }
 
-    /// Moves the checkpoint to `height`'s record, leaving later records behind.
     pub(crate) fn checkpoint(&mut self, height: u64) {
         let record = self.landings[&height];
         self.snapshot.checkpoint_height = height;
@@ -131,12 +108,9 @@ impl State {
     }
 }
 
-/// The operator's Comet and L1 nodes.
 pub(crate) struct Chain(Mutex<State>);
 
 impl Chain {
-    /// An Inbox at L1 20 whose only record is the start write of `start`, with blocks decided up
-    /// to `tip`. Anchors rise from L1 10 by one every six blocks, and L1 15 is finalized.
     pub(crate) fn new(start: u64, tip: u64) -> Self {
         let params = ChainParams::builtin(167_001).unwrap();
         let mut blocks = BTreeMap::new();
@@ -178,7 +152,6 @@ impl Chain {
         }))
     }
 
-    /// [`Self::new`] from S = 0, landed up to `checkpoint` and then recovered into `generation`.
     pub(crate) fn recovered(checkpoint: u64, tip: u64, generation: u64) -> Self {
         let chain = Self::new(0, tip);
         {
@@ -190,18 +163,15 @@ impl Chain {
         chain
     }
 
-    /// The nodes' state.
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap()
     }
 
-    /// The Inbox at the L1 head.
     pub(crate) fn inbox(&self) -> LandingSnapshot {
         self.state().snapshot.clone()
     }
 }
 
-/// The Comet chain id of the snapshot's generation.
 fn comet_chain_id(snapshot: &LandingSnapshot) -> String {
     chain_id(&DeploymentDomain {
         l1_chain_id: snapshot.l1_chain_id,
@@ -258,7 +228,6 @@ impl LandingSource for Chain {
         Ok(self.state().finalized)
     }
 
-    /// As the RPC does, a block above the head is not found.
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
         let state = self.state();
         if number > state.snapshot.l1_block_number {
@@ -276,7 +245,6 @@ impl LandingSource for Chain {
     }
 }
 
-/// The batch of blocks 1 to 12 from the start S = 0.
 pub(crate) async fn batch() -> PreparedBatch {
     let chain = std::sync::Arc::new(Chain::new(0, 12));
     crate::batch::BatchBuilder::new(chain.clone(), chain.clone(), 12)

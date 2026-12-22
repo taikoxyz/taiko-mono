@@ -60,13 +60,11 @@ impl Installed {
         let published = self.app.join(abci::store::START_DIR).join(abci::app::start::GENESIS_FILE);
         Ok(serde_json::from_slice(&fs::read(published)?)?)
     }
-    /// The published genesis chain ID.
     pub fn chain_id(&self) -> Result<String> {
         Ok(self.genesis()?.chain_id)
     }
 }
 
-/// A recovered node: the app, CometBFT and the optional lander.
 pub struct RecoveredNode {
     app: Process,
     consensus: Process,
@@ -116,7 +114,6 @@ pub struct Commands {
     pub jwt: PathBuf,
     /// The stopped node's Comet home, source of its config and node key.
     pub old_home: PathBuf,
-    /// The validator's key directory; `None` for a full node.
     pub key_dir: Option<PathBuf>,
     pub lander: bool,
 }
@@ -221,9 +218,6 @@ impl Commands {
         )?;
         Ok(Installed { home, app })
     }
-    /// The operator's start on the stores: the app decides and publishes the start, whose genesis
-    /// begins right above `start_height`, then a validator's signing state for a new chain_id, then
-    /// `etna-comet start`, which installs the published genesis.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -315,7 +309,6 @@ pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
-/// Sends the Inbox owner's `recover` at the landed checkpoint `c`.
 pub async fn recover_and_finalize(f: &ContractFixture, c: u64) -> Result<()> {
     let p = &f.anvil.provider;
     let nonce = view(p, f.inbox, EtnaInbox::recoveryNonceCall {}, None).await?;

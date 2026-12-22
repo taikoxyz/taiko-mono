@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Builds target/etna-comet/etna-comet and puts stock CometBFT beside it, for this host.
-#
-# On linux/amd64 with a Docker daemon of that architecture, CometBFT is the official executable that
-# comet-manifest.json pins. Upstream published none for another platform, so elsewhere it is a build of
-# the unmodified source, which that manifest refuses and only the tests run.
+# Upstream published an official CometBFT executable for linux/amd64 only (comet-manifest.json), so
+# other hosts build the unmodified source.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 output="$PWD/target/etna-comet"

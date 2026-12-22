@@ -1,6 +1,3 @@
-//! Process-owned Docker resources and child processes, and their signal cleanup, independent of a
-//! test's tokio runtime.
-
 use std::{
     collections::BTreeMap,
     process::{Child, Command},
@@ -18,13 +15,11 @@ pub(crate) fn resources() -> &'static Mutex<BTreeMap<String, Vec<String>>> {
     RESOURCES.get_or_init(Mutex::default)
 }
 
-/// Child processes owned by this process, by PID.
 pub(crate) fn processes() -> &'static Mutex<BTreeMap<u32, Child>> {
     static PROCESSES: OnceLock<Mutex<BTreeMap<u32, Child>>> = OnceLock::new();
     PROCESSES.get_or_init(Mutex::default)
 }
 
-/// Kills `child`, the leader of its process group, with that group.
 pub(crate) fn kill_group(child: &mut Child) {
     let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
     let _ = child.wait();

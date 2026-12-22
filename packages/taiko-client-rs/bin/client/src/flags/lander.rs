@@ -33,9 +33,8 @@ pub struct LanderArgs {
     /// Maximum blocks per batch; batches also stay within the Inbox's `maxBatchBlocks`.
     #[clap(long = "max-blocks", env = "LANDER_MAX_BLOCKS", required = true, value_parser = positive_usize)]
     pub max_blocks: usize,
-    /// Decided blocks above the checkpoint that start a batch before `--max-batch-wait` expires.
-    /// At most the batch cap: `--max-blocks` and the Inbox's `maxBatchBlocks`, whichever is
-    /// lower, checked at startup.
+    /// Decided blocks above the checkpoint that start a batch before `--max-batch-wait` expires;
+    /// at most `--max-blocks` and the Inbox's `maxBatchBlocks`.
     #[clap(long = "min-blocks", env = "LANDER_MIN_BLOCKS", default_value_t = 1, value_parser = positive_usize)]
     pub min_blocks: usize,
     /// Maximum wait for a below-threshold batch, in seconds; positive and at most one hour.
@@ -168,8 +167,6 @@ mod tests {
     #[test]
     fn flags_map_onto_the_runner_and_transaction_configs() {
         let secs = Duration::from_secs;
-        // Extra flags, then the threshold, batch wait, poll interval, proof deadline,
-        // confirmations, resubmission and send timeouts and RPC deadline.
         for (extra, expected) in [
             (&[][..], (1, secs(30), secs(1), secs(300), 1, secs(48), secs(600), secs(30))),
             (

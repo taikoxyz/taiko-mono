@@ -30,7 +30,6 @@ struct Budgets {
 }
 
 impl Default for Budgets {
-    /// The protocol's payload bounds and 32 MiB of trials.
     fn default() -> Self {
         Self {
             payload: MAX_LANDING_BLOBS * PAYLOAD_BYTES_PER_BLOB,
@@ -295,14 +294,11 @@ mod tests {
         BatchBuilder::new(chain.clone(), chain.clone(), max_blocks)
     }
 
-    /// A batch from the current checkpoint towards the current tip.
     async fn prepare(chain: &Arc<Chain>, builder: &BatchBuilder) -> Result<Option<PreparedBatch>> {
         let tip = chain.state().tip;
         builder.prepare(chain.inbox(), tip, usize::MAX).await
     }
 
-    /// The statement and native bytes of SPEC section 6, computed here from the decided blocks,
-    /// for a first batch from a nonzero start S and for one from a recovery's start.
     #[tokio::test]
     async fn binds_every_block_from_a_switch_start_and_a_recovery_start() {
         for (chain, generation) in [(Chain::new(7, 12), 0u64), (Chain::recovered(7, 12, 2), 2)] {
@@ -312,7 +308,6 @@ mod tests {
             let batch = prepare(&chain, &builder(&chain, 12)).await.unwrap().unwrap();
             let decided: Vec<_> = (8..=12).map(|h| chain.state().blocks[&h].clone()).collect();
 
-            // 0x06 || zlib(rlp([ExecutionBlock, ...])), split over blobs.
             let executions: Vec<_> = decided.iter().map(|b| b.execution.clone()).collect();
             let payload = payload_in(&batch.blobs.sidecar.blobs);
             let mut zlib = flate2::write::ZlibEncoder::new(vec![6], flate2::Compression::default());
@@ -329,14 +324,12 @@ mod tests {
                 )
                 .unwrap();
 
-            // The leaves of the heights strictly inside (7, 12).
             let hash = |i: usize| decided[i].execution.header.hash_slow();
             let leaves: Vec<_> = (0..4)
                 .map(|i| keccak256((i as u64 + 8, hash(i), decided[i].comet_hash).abi_encode()))
                 .collect();
             assert_eq!(batch.leaves, leaves);
 
-            // The finalized block 15 is below the snapshot and past the last anchor.
             let reference_hash = chain.state().l1_hash(15);
             assert_eq!(batch.reference_hash, reference_hash);
             let state_root = decided[4].execution.header.state_root;
@@ -468,7 +461,6 @@ mod tests {
         }
     }
 
-    /// Whole blocks fill the payload budget; a first block or an exact range above it is refused.
     #[tokio::test]
     async fn selection_stops_at_the_payload_and_list_budgets() {
         let chain = Arc::new(Chain::new(0, 6));
@@ -507,7 +499,6 @@ mod tests {
         assert!(matches!(&error, LanderError::Unavailable(m) if m.contains("22")), "{error}");
     }
 
-    /// Blocks of another history than the checkpoint's never become a batch.
     #[tokio::test]
     async fn blocks_that_do_not_extend_the_checkpoint_stop_the_lander() {
         let chain = Arc::new(Chain::new(0, 6));
@@ -532,8 +523,6 @@ mod tests {
         assert!(matches!(error, LanderError::Safety(_)), "{error}");
     }
 
-    /// The reference is the newest finalized block below the snapshot, once it reached the last
-    /// block's anchor.
     #[tokio::test]
     async fn the_reference_is_finalized_and_covers_the_last_anchor() {
         let chain = Arc::new(Chain::new(0, 12));

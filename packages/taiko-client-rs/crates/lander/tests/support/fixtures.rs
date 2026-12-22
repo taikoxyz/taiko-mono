@@ -23,8 +23,6 @@ use lander::{
 
 use super::contracts::{ContractFixture, L2_CHAIN_ID};
 
-/// The decided chain of generation 0 from the start S: `headers[i]` is height S + i and
-/// `blocks[i]` is height S + 1 + i.
 #[derive(Clone)]
 pub struct FixtureChain {
     pub chain_id: String,
@@ -33,7 +31,6 @@ pub struct FixtureChain {
 }
 
 impl FixtureChain {
-    /// The empty chain above `fixture.parent_header`.
     pub fn new(fixture: &ContractFixture) -> Result<Self> {
         Ok(Self {
             chain_id: abci::domain::chain_id(&abci::domain::DeploymentDomain {
@@ -51,7 +48,6 @@ impl FixtureChain {
         self.headers.last().expect("the start header").number
     }
 
-    /// Decides empty blocks up to `last`, anchored to the finalized L1 block.
     pub async fn extend(&mut self, fixture: &ContractFixture, last: u64) -> Result<()> {
         let anchor = RpcL1Source::new(fixture.anvil.provider.clone()).finalized_number().await?;
         while self.head() < last {
@@ -78,7 +74,6 @@ impl FixtureChain {
         Ok(())
     }
 
-    /// The batch from the Inbox's checkpoint to `last`.
     pub async fn prepare(&self, fixture: &ContractFixture, last: u64) -> Result<PreparedBatch> {
         ensure!(last <= self.head(), "height {last} is not decided");
         let l1 =

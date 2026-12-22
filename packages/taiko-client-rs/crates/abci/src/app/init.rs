@@ -37,7 +37,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.install(genesis, state)
     }
 
-    /// Saves the genesis document, then `state`, and serves it. The EL holds its head.
+    /// Saves the genesis document, then `state`, and serves it.
     pub(super) fn install(
         &mut self,
         genesis: &GenesisDoc,
@@ -164,7 +164,6 @@ fn names(req: &request::InitChain, genesis: &GenesisDoc, state: &AppState) -> bo
 
 #[cfg(test)]
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Starts an app without state from the document `req` names, then handles `req`.
     pub(crate) async fn start_and_init(
         &mut self,
         req: request::InitChain,

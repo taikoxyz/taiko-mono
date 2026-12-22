@@ -1,5 +1,3 @@
-//! Real CometBFT runs: the validator key signs only once the app trusts the chain.
-
 use std::{fs, time::Duration};
 
 use abci::app::trust::TrustPhase;
@@ -14,7 +12,6 @@ fn signed_height(devnet: &Devnet, node: usize) -> Result<u64> {
     Ok(devnet.signing_state(node)?["height"].as_str().context("signed height")?.parse()?)
 }
 
-/// Waits until `node`'s key signs above `height`.
 async fn signs_above(devnet: &Devnet, node: usize, height: u64) -> Result<()> {
     wait_until("validator signature", WAIT, POLL, || async {
         Ok((signed_height(devnet, node)? > height).then_some(()))
@@ -127,8 +124,6 @@ async fn a_validator_that_fell_behind_catches_up_before_it_signs() -> Result<()>
     devnet.stop().await
 }
 
-/// Leaves validator 0 with a signature at a height that validator 1, once stopped, keeps
-/// undecided, then kills validator 0; returns that height.
 async fn kill_at_an_undecided_height(devnet: &mut Devnet) -> Result<u64> {
     devnet.wait_for_height(0, 3, WAIT).await?;
     devnet.node_stop(1).await;
@@ -157,7 +152,6 @@ async fn a_killed_validator_signs_again_at_its_undecided_height() -> Result<()> 
     devnet.stop().await
 }
 
-/// A key moved, with its signing state, to another home at the undecided height.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn a_moved_key_never_signs_at_its_undecided_height() -> Result<()> {
@@ -177,7 +171,6 @@ async fn a_moved_key_never_signs_at_its_undecided_height() -> Result<()> {
     assert_eq!(before, devnet.signing_state(2)?);
     assert_eq!(devnet.cmt(2).latest_height().await?, signed - 1);
 
-    // Back in the home that it signed with, the key signs on.
     devnet.swap_keys(0, 2);
     devnet.cmt_restart(0).await?;
     devnet.wait_for_height(0, signed + 2, WAIT).await?;

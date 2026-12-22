@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Build the production Dockerfile's execution-runtime stage, the pinned alethia-reth, for the Docker
-# daemon's architecture. Usage: build_execution_runtime.sh <image tag>
-#
-# A set CARGO_BUILD_JOBS is passed on; the Dockerfile's release builds default to 2 jobs.
 set -euo pipefail
 image=${1:?usage: build_execution_runtime.sh <image tag>}
 case "$(docker info --format '{{.Architecture}}')" in

@@ -1,5 +1,3 @@
-//! Execute the actual lander command against pinned deployed contracts.
-
 #[path = "../../../crates/lander/tests/support/mod.rs"]
 mod contracts_support;
 mod support {

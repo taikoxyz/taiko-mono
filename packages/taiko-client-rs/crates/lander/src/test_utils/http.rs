@@ -1,5 +1,3 @@
-//! A recording HTTP/1.1 JSON server.
-
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -9,24 +7,20 @@ use tokio::{
 };
 use url::Url;
 
-/// One request a client sent.
 #[derive(Clone, Debug)]
 pub(crate) struct Request {
     pub(crate) method: String,
     pub(crate) path: String,
-    /// The `x-api-key` header.
     pub(crate) key: Option<String>,
     pub(crate) body: Vec<u8>,
 }
 
 impl Request {
-    /// The JSON body.
     pub(crate) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap()
     }
 }
 
-/// Serves `respond`'s status and JSON body on a loopback port and records every request.
 pub(crate) async fn serve(
     respond: impl Fn(&Request) -> (u16, Value) + Send + Sync + 'static,
 ) -> (Url, Arc<Mutex<Vec<Request>>>) {
@@ -79,7 +73,6 @@ pub(crate) async fn serve(
     (url, seen)
 }
 
-/// The value of header `name` in a request head.
 fn header(head: &str, name: &str) -> Option<String> {
     head.lines().find_map(|line| {
         let (key, value) = line.split_once(':')?;

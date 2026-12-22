@@ -201,7 +201,6 @@ mod tests {
     /// The built-in `EtnaStaking` implementation of [`switching_app`].
     const STAKING_IMPLEMENTATION: Address = Address::with_last_byte(0x56);
 
-    /// Stores `implementation` in `proxy`'s implementation slot at the start of `genesis`.
     fn implement(
         app: &App<MockL1, MockEngine>,
         genesis: &GenesisRecord,
@@ -217,11 +216,8 @@ mod tests {
     /// The L1 SignalService of [`switching_app`]'s Inbox.
     const L1_SIGNAL_SERVICE: Address = Address::with_last_byte(0x57);
 
-    /// The Unzen Inbox of [`switching_app`].
     const UNZEN_INBOX: Address = Address::with_last_byte(1);
 
-    /// A switching app at S = 1 with the start header in its EL and the start's hash finalized in
-    /// the Unzen Inbox.
     fn switching_app(
         fx: &Fixture,
         implementation: Address,
@@ -287,7 +283,6 @@ mod tests {
         halted(verify().await);
         implement(signal_service, implementation);
         verify().await.unwrap();
-        // The slot holds the built-in address and nothing above it.
         let padded = U256::from_be_bytes(implementation.into_word().0) | (U256::ONE << 160);
         let slot = (signal_service, IMPLEMENTATION_SLOT);
         app.engine().state().storage.get_mut(&genesis.genesis_hash).unwrap().insert(slot, padded);

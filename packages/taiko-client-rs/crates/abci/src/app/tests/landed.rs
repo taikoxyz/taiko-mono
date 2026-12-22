@@ -199,7 +199,6 @@ async fn a_landed_start_proposes_and_accepts_the_first_block() {
     }
 }
 
-/// An unavailable own L1 leaves the start waiting.
 #[tokio::test(start_paused = true)]
 async fn a_landed_start_waits_for_an_unavailable_l1() {
     let fx = short_limit();

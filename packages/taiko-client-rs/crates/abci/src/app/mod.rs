@@ -498,8 +498,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.dispatch(req).await.inspect_err(|error| self.record_fatal_failure(error))
     }
 
-    /// Records fatal evidence when `error` is a safety halt or store failure. A failure to persist
-    /// the evidence is only logged.
+    /// Records fatal evidence when `error` is a safety halt or store failure.
     fn record_fatal_failure(&self, error: &AbciError) {
         if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) {
             return;

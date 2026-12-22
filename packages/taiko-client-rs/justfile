@@ -79,11 +79,9 @@ el-import-verify:
 check-lander-artifacts:
   ./script/check_lander_artifacts.sh
 
-# The Comet launcher and stock CometBFT for this host, which the docker scenarios run.
 comet:
   bash ./script/build_comet.sh
 
-# The Comet launcher's tests and the test scripts' own.
 tools-test:
   cd tools/etna-comet && go vet ./... && go test -mod=readonly -race ./...
   PYTHONDONTWRITEBYTECODE=1 python3 tests/entrypoint_test.py

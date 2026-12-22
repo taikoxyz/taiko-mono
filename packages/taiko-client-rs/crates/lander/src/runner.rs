@@ -104,7 +104,7 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// A runner with no batch; nothing is read or sent here.
+    /// A runner with no batch.
     pub fn new(
         batches: BatchBuilder,
         l1: Arc<dyn LandingSource>,
@@ -271,7 +271,6 @@ impl Runner {
         let exact = self.batches.land_to().is_some();
         let mut max_blocks = usize::MAX;
         let trigger = if let Some((checkpoint, rejected)) = self.oversized {
-            // More blocks cannot help the batch fit.
             if exact || rejected <= 1 {
                 let constraint = if exact { "--land-to fixes the end" } else { "single block" };
                 return Err(LanderError::Capacity(format!(

@@ -253,8 +253,6 @@ mod tests {
         params
     }
 
-    /// An L1 at [`HEAD`] with block 280 finalized, whose calls `call(to, input)` answers. Every
-    /// call must be pinned to the head's canonical hash.
     async fn l1(
         call: impl Fn(Address, &[u8]) -> Vec<u8> + Send + Sync + 'static,
     ) -> (RpcLandingSource, Arc<Mutex<Vec<Request>>>) {
@@ -285,8 +283,6 @@ mod tests {
         (RpcLandingSource::new(RootProvider::new_http(url), params()), seen)
     }
 
-    /// The views of an Inbox at checkpoint 7, landed from 6, which landed from 2; `config_hash` and
-    /// `checkpoint_hash` as given.
     fn inbox(config_hash: B256, checkpoint_hash: B256) -> impl Fn(Address, &[u8]) -> Vec<u8> {
         move |to, input| {
             assert_eq!(to, params().inbox);
@@ -351,7 +347,6 @@ mod tests {
         assert!(matches!(l1.snapshot().await, Err(LanderError::Configuration(_))));
     }
 
-    /// Only the checkpoint and its ancestors through the parent links count.
     #[tokio::test]
     async fn landed_walks_the_parent_links() {
         let (l1, seen) = l1(inbox(params().config_hash(), B256::repeat_byte(7))).await;

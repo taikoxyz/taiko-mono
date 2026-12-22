@@ -48,8 +48,6 @@ pub struct ContractFixture {
     pub params: ChainParams,
     pub genesis: GenesisRecord,
     pub parent_header: Header,
-    /// Keys from `etna-comet keygen`; they sign every block while `minTotalStake` stays at its
-    /// maximum.
     pub fallback_keys: FallbackKeys,
     pub keys: Vec<ValidatorKey>,
     pub key_storage: tempfile::TempDir,
@@ -72,7 +70,6 @@ impl ContractFixture {
         Self::deploy_validators(1).await
     }
 
-    /// `count` fallback keys, made with `etna-comet keygen`.
     pub async fn deploy_validators(count: usize) -> Result<Self> {
         Self::deploy_config(count, 120).await
     }
@@ -411,7 +408,6 @@ pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionR
     .await
 }
 
-/// Lands `batch` with the dummy proof as `signer`; returns the receipt, even a reverted one.
 pub async fn land_as(
     provider: &RootProvider,
     signer: PrivateKeySigner,

@@ -1,4 +1,3 @@
-//! Checkpoint trust in a recovery generation (g ≥ 1).
 use std::{path::Path, time::Duration};
 
 use alloy_primitives::B256;
@@ -29,7 +28,6 @@ async fn recovered(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEng
     (fx, w, app)
 }
 
-/// [`recovered`], trusted at c.
 async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
     let (fx, w, mut app) = recovered(dir).await;
     app.refresh_trust().await.unwrap();
@@ -37,7 +35,6 @@ async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngin
     (fx, w, app)
 }
 
-/// Asserts that `app` is ready at c.
 fn assert_trusted_at_start(app: &App<MockL1, MockEngine>, when: &str) {
     assert!(app.trust.is_ready(), "{when}: {:?}", app.trust.reason);
     assert_eq!(app.trust.target.as_ref().unwrap().height, C, "{when}");
@@ -130,8 +127,6 @@ async fn an_acquiring_recovery_generation_waits_through_l1_flaps() {
     assert_trusted_at_start(&app, "back at 120");
 }
 
-/// From R on the Inbox generation never decreases; below R see
-/// [`an_acquiring_recovery_generation_waits_through_l1_flaps`].
 #[tokio::test]
 async fn a_smaller_generation_at_or_after_r_halts() {
     let dir = tempfile::tempdir().unwrap();
@@ -158,7 +153,6 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
 }
 
-/// Acquiring, ready, or catching up, also after a failed read.
 #[tokio::test(start_paused = true)]
 async fn a_larger_generation_halts_and_refuses_a_restart() {
     for phase in [TrustPhase::Acquiring, TrustPhase::Ready, TrustPhase::CatchingUp] {

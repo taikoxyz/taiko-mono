@@ -9,14 +9,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use url::Url;
 
-/// What differs between the harness's CometBFT homes.
 #[derive(Clone, Debug)]
 pub(crate) struct HomeConfig<'a> {
-    /// The ABCI app's port.
     pub app_port: u16,
-    /// The RPC port.
     pub rpc_port: u16,
-    /// The P2P port.
     pub p2p_port: u16,
     /// `[consensus] timeout_commit`, in milliseconds.
     pub timeout_commit_ms: u64,
@@ -27,8 +23,6 @@ pub(crate) struct HomeConfig<'a> {
     pub node: &'a crate::keys::NodeKey,
 }
 
-/// Writes a CometBFT home into `dir`, all of its addresses on 127.0.0.1. Like the file `cometbft
-/// init` writes, `config.toml` has every setting that `etna-comet start` fixes.
 pub(crate) fn write_home(dir: &Path, c: &HomeConfig<'_>) -> Result<()> {
     let config = dir.join("config");
     fs::create_dir_all(&config)?;

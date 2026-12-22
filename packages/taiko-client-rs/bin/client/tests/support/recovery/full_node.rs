@@ -12,8 +12,6 @@ fn port() -> Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
 
-/// A full node before its first start: its EL holds only `blocks`, and its Comet has no
-/// validator key and the node key every validator lists as an inbound peer.
 struct FullNode {
     el: StandaloneReth,
     commands: Commands,

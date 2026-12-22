@@ -11,13 +11,10 @@ use crate::{
     tx::LandingReceipt,
 };
 
-/// The height the default fixture's batch ends at.
 const END: u64 = 12;
 
-/// The L1 block that mines every landing.
 const LANDED_AT: u64 = 30;
 
-/// A change the test applies to the chain while a proof or a landing is in flight.
 type Hook = Box<dyn FnOnce(&mut State) + Send>;
 
 /// How the mock sender answers a landing.
@@ -36,20 +33,16 @@ enum Landing {
     Temporary,
 }
 
-/// The prover's and the sender's behavior and what they were given.
 struct Control {
     landing: Landing,
     on_prove: Option<Hook>,
     on_land: Option<Hook>,
-    /// The next proof request's failure.
     refuse: Option<ProofError>,
-    /// The block count of every batch to prove.
     proofs: Vec<usize>,
     /// Statement and proof of every landing sent.
     lands: Vec<(B256, Bytes)>,
 }
 
-/// A prover and a sender over a [`Chain`].
 struct Backend {
     chain: Arc<Chain>,
     control: Mutex<Control>,
@@ -120,7 +113,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Blocks 1 to `tip` are decided above the start 0, and any backlog starts a batch.
     fn new(tip: u64) -> Self {
         let chain = Arc::new(Chain::new(0, tip));
         let control = Control {
@@ -146,7 +138,6 @@ impl Fixture {
         }
     }
 
-    /// As [`Self::new`], but fewer than `min_blocks` decided blocks wait for 30 seconds.
     fn waiting_for(min_blocks: usize, tip: u64) -> Self {
         let mut fixture = Self::new(END);
         fixture.config.min_blocks = min_blocks;
@@ -169,7 +160,6 @@ impl Fixture {
         self.backend.control.lock().unwrap()
     }
 
-    /// How many batches were built, proved and sent.
     fn counts(&self) -> (usize, usize, usize) {
         let built = self.chain.state().block_reads.iter().filter(|height| **height == 1).count();
         let control = self.control();
@@ -377,7 +367,6 @@ async fn an_identical_landing_by_another_lander_ends_an_exact_run() {
 /// a record that a rollback stranded or voided included.
 #[tokio::test(start_paused = true)]
 async fn land_to_settles_any_landing_that_ended_there() {
-    /// Heights landed in order; 0 rolls the checkpoint back to the start.
     type Landings = &'static [u64];
     const NONE: Landings = &[];
     const SIX: Landings = &[6];

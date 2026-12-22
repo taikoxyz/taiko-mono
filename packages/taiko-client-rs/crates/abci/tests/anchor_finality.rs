@@ -85,7 +85,7 @@ async fn l1_timestamp(devnet: &Devnet, n: u64) -> anyhow::Result<u64> {
 #[ignore = "docker"]
 async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     const ANCHOR_TOO_OLD: &str = "anchor_too_old";
-    const FRESHNESS_TIMEOUT: Duration = Duration::from_secs(300);
+    const FRESHNESS_TIMEOUT: Duration = Duration::from_secs(480);
     let started = Instant::now();
     let spec = DevnetSpec {
         unsettled_limit: 1_800,

@@ -73,7 +73,6 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             let installed = commands.fresh_stores("first")?;
             // The EL keeps the old canonical suffix above c: the start decision takes it as c.
             let mut node = commands.start_recovered(&installed, "first").await?;
-            // A new signing state; the old chain's keeps its bytes.
             let new_chain = installed.chain_id()?;
             assert_ne!(new_chain, old_chain);
             assert_eq!(fs::read(&old_signing_path)?, old_signing_state);
@@ -384,7 +383,6 @@ async fn governance_recovery_zero_start_and_second_generation_preserve_archives(
     result
 }
 
-/// The Inbox's record of `generation`.
 async fn generation_record(
     f: &ContractFixture,
     generation: u64,

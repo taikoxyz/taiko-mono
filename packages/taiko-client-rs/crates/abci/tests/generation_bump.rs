@@ -1,6 +1,3 @@
-//! Docker scenario: planting `recoveryGeneration = 1` supersedes the generation-0 chain: its app
-//! halts and its validator signs nothing more. The fake lander never overwrites the generation.
-
 use std::time::{Duration, Instant};
 
 use abci::{l1::layout::inbox, rules::ExtraData};

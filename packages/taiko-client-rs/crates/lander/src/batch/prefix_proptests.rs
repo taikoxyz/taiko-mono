@@ -1,5 +1,3 @@
-//! Property test of whole-block selection ([`BatchBuilder::select`]).
-
 use std::sync::Arc;
 
 use alloy_primitives::Bytes;
@@ -14,7 +12,6 @@ use crate::{
     },
 };
 
-/// Transaction bytes that deflate cannot shrink, or shrinks to almost nothing.
 fn transaction() -> impl Strategy<Value = Bytes> {
     prop_oneof![
         (0usize..=60_000, any::<u64>()).prop_map(|(len, seed)| noise(len, seed).into()),
@@ -25,8 +22,6 @@ fn transaction() -> impl Strategy<Value = Bytes> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
 
-    /// Selection returns a nonempty prefix of the decided blocks whose payload fits, and refuses
-    /// only a first block that does not fit alone.
     #[test]
     fn selects_a_prefix_within_every_budget(
         transactions in vec(transaction(), 1..=12),

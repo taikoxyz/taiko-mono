@@ -23,7 +23,6 @@ pub struct ContractConsensus {
     pub genesis_json: String,
     /// The ABCI apps.
     apps: Vec<AppNode>,
-    /// The CometBFT nodes, over caller-owned key directories.
     comets: Vec<CometNode>,
     /// The ELs of every validator after the first.
     extra_el: Vec<StandaloneReth>,
@@ -33,7 +32,6 @@ pub struct ContractConsensus {
     stopped: bool,
 }
 impl ContractConsensus {
-    /// Starts one validator, with its own EL, per key directory.
     pub async fn start(
         l1_http: Url,
         l2: &StandaloneReth,
@@ -108,12 +106,10 @@ impl ContractConsensus {
         let el = if i == 0 { first } else { &self.extra_el[i - 1] };
         (el.http.clone(), el.auth.clone())
     }
-    /// The last signature validator `i` recorded.
     pub fn signing_state(&self, i: usize) -> Result<serde_json::Value> {
         self.comets[i].state()
     }
 
-    /// The path of validator `i`'s last signature.
     pub fn signing_state_path(&self, i: usize) -> PathBuf {
         self.comets[i].state_path()
     }
@@ -124,12 +120,10 @@ impl ContractConsensus {
         Ok(genesis["chain_id"].as_str().context("genesis chain_id")?.to_owned())
     }
 
-    /// Stops validator `i`, keeping its state.
     pub async fn stop_node(&mut self, i: usize) {
         self.comets[i].stop();
         self.apps[i].stop().await;
     }
-    /// Restarts validator `i`.
     pub async fn restart_node(&mut self, i: usize) -> Result<()> {
         self.apps[i].launch().await?;
         self.comets[i].start()
@@ -154,7 +148,6 @@ impl ContractConsensus {
         )
         .await
     }
-    /// Stops every node.
     pub async fn stop(mut self) -> Result<()> {
         for i in 0..self.apps.len() {
             self.stop_node(i).await;
@@ -167,7 +160,6 @@ impl ContractConsensus {
     }
 }
 impl Drop for ContractConsensus {
-    /// Prints diagnostics unless stopped.
     fn drop(&mut self) {
         if !self.stopped {
             for (app, comet) in self.apps.iter().zip(&self.comets) {

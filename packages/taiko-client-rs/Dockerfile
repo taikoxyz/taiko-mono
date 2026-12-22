@@ -27,9 +27,7 @@ COPY --from=execution-build /alethia-reth ./alethia-reth
 
 FROM ${ALETHIA_RETH_IMAGE} AS execution-runtime
 
-# CONS-3.1-1: validators run the official upstream executable. On linux/amd64 it is
-# /usr/bin/cometbft of the official v0.40.1 image, pinned by its platform manifest digest and by
-# the executable digest comet-manifest.json records, which `etna-comet start` checks again.
+# CONS-3.1-1: validators run the official upstream executable.
 FROM --platform=linux/amd64 cometbft/cometbft:v0.40.1@sha256:58bdcbd31707e85ed61719da3954a5bff7c5344e489a20ca27f79b738baae435 AS comet-amd64
 RUN echo "a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81  /usr/bin/cometbft" | sha256sum -c -
 

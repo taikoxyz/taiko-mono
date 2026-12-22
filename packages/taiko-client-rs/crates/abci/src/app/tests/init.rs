@@ -84,7 +84,6 @@ async fn init_chain_validators_are_the_generation_keys_at_power_one() {
     );
 }
 
-/// Every field `InitChain` represents must be the installed document's.
 #[tokio::test]
 async fn init_chain_refuses_a_request_that_names_another_genesis() {
     let fx = Fixture::genesis(3);

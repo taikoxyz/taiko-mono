@@ -67,7 +67,6 @@ func keygen(args []string, out io.Writer) error {
 	return json.NewEncoder(out).Encode(publicIdentity{"0x" + hex.EncodeToString(pv.Key.PubKey.Bytes()), "0x" + hex.EncodeToString(pv.Key.Address)})
 }
 
-// createFile exclusively and durably creates a private file; a failure removes only this file.
 func createFile(path string, content []byte) (err error) {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -94,7 +93,6 @@ func createFile(path string, content []byte) (err error) {
 	return errors.Join(directory.Sync(), directory.Close())
 }
 
-// initState creates the empty signing state of a chain that the key never signed.
 func initState(args []string) error {
 	flags := flag.NewFlagSet("init-state", flag.ContinueOnError)
 	states := flags.String("sign-state-dir", "", "existing directory of the key's signing states")
@@ -158,7 +156,6 @@ func registrationPreimage(owner, staking, chain string) ([]byte, error) {
 	return append(preimage, keccak(structure)...), nil
 }
 
-// pop signs an offline registration proof; it never touches a signing state.
 func pop(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("pop", flag.ContinueOnError)
 	keyPath := flags.String("priv-key", "", "existing native FilePV key")

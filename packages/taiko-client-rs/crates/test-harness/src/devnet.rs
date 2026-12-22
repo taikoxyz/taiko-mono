@@ -1,6 +1,3 @@
-//! The Etna PoS devnet: anvil and alethia-reth containers, host CometBFT processes and in-process
-//! `abci` apps.
-
 use std::{
     fs,
     path::PathBuf,
@@ -93,7 +90,6 @@ pub struct Devnet {
     lander: Lander,
     /// The apps, by validator index.
     apps: Vec<AppNode>,
-    /// The CometBFT nodes, by validator index.
     comets: Vec<CometNode>,
     /// The CometBFT RPC clients, by validator index.
     cmt: Vec<CmtClient>,
@@ -222,7 +218,6 @@ impl Devnet {
         Ok(hashes)
     }
 
-    /// CometBFT node `i`'s home.
     pub fn comet_home(&self, i: usize) -> PathBuf {
         self._tmp.path().join(format!("comet-{i}"))
     }
@@ -233,7 +228,6 @@ impl Devnet {
         self.app_stop(i).await;
     }
 
-    /// Kills CometBFT node `i` at once, leaving its app running.
     pub fn cmt_kill(&self, i: usize) {
         self.comets[i].kill();
     }
@@ -249,18 +243,14 @@ impl Devnet {
         .map(drop)
     }
 
-    /// Starts a CometBFT restart without waiting for the handshake, so failure-path tests can
-    /// observe a safety halt.
     pub fn cmt_restart_begin(&self, i: usize) -> Result<()> {
         self.comets[i].start()
     }
 
-    /// The last signature validator `i` recorded.
     pub fn signing_state(&self, i: usize) -> Result<serde_json::Value> {
         self.comets[i].state()
     }
 
-    /// Swaps two validators' keys with their signing states; each home keeps its WAL.
     pub fn swap_keys(&self, a: usize, b: usize) {
         assert_ne!(a, b);
         self.comets[a].swap_keys(&self.comets[b]);
@@ -403,7 +393,6 @@ impl Devnet {
         Ok(())
     }
 
-    /// Prints CometBFT's logs and each app's halt reason.
     fn print_statuses(&self) {
         for comet in &self.comets {
             comet.dump_logs();

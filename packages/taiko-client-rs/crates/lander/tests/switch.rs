@@ -1,5 +1,3 @@
-//! The switch's start write and first landing on the contract fixtures, against a mock live Unzen
-//! Inbox.
 mod support;
 
 use alloy::{rpc::types::TransactionReceipt, sol_types::SolCall};
@@ -19,7 +17,6 @@ use test_harness::{anvil_request, mine_l1_blocks};
 /// The Etna start S, the last Unzen block.
 const S: u64 = 1;
 
-/// Sends `saveCheckpoint` as the impersonated and funded Unzen Inbox.
 async fn forward(
     f: &ContractFixture,
     unzen: Address,

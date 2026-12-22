@@ -418,7 +418,6 @@ async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     assert_eq!(stored.anchor, anchor);
 }
 
-/// A foreign config hash is refused at startup and the file left untouched.
 #[test]
 fn stored_state_with_another_config_hash_is_refused() {
     let fx = Fixture::genesis(2);

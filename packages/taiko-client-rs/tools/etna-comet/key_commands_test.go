@@ -20,7 +20,6 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-// commandJSON runs a key command and decodes its output.
 func commandJSON(t *testing.T, command func([]string, io.Writer) error, args ...string) map[string]string {
 	t.Helper()
 	var out bytes.Buffer
@@ -88,7 +87,6 @@ type popDomain struct{ name, version, chain, contract string }
 
 var testStakingDomain = popDomain{"EtnaStaking", "1", "167001", "0x1670010000000000000000000000000000010003"}
 
-// registrationDigest recomputes the EIP-712 digest independently of the command's code.
 func registrationDigest(t *testing.T, d popDomain, owner string) []byte {
 	t.Helper()
 	id, ok := new(big.Int).SetString(d.chain, 10)
@@ -209,7 +207,6 @@ func TestPopRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
-// newKey generates a key file.
 func newKey(t *testing.T) string {
 	t.Helper()
 	key := filepath.Join(t.TempDir(), "key.json")
