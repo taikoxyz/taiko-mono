@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -268,31 +273,122 @@ func TestASignalEndsAWaitingStartCleanly(t *testing.T) {
 	}
 }
 
+// fakeNode is what start needs, with a shell script as CometBFT, a listener as the app and a CometBFT
+// RPC that reports a ready app once the script has written the file launches.
+type fakeNode struct {
+	directory string
+	app       net.Listener
+	args      []string
+}
+
+// newFakeNode runs script, which finds the node's directory in $1, as CometBFT.
+func newFakeNode(t *testing.T, script string) *fakeNode {
+	t.Helper()
+	directory := t.TempDir()
+	app, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	t.Cleanup(func() { app.Close() })
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ ID json.RawMessage }
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		phase := "catching_up"
+		if _, err := os.Stat(filepath.Join(directory, "launches")); err == nil {
+			phase = "ready"
+		}
+		status := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, `{"head":0,"trust_phase":%q}`, phase))
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"response":{"value":%q}}}`, request.ID, status)
+	}))
+	t.Cleanup(rpc.Close)
+	config := cfg.DefaultConfig()
+	config.ProxyApp = "tcp://" + app.Addr().String()
+	config.RPC.ListenAddress = "tcp://" + rpc.Listener.Addr().String()
+	home, store := filepath.Join(directory, "home"), filepath.Join(directory, "app")
+	check(t, os.MkdirAll(filepath.Join(home, "config"), 0o700))
+	cfg.WriteConfigFile(filepath.Join(home, "config/config.toml"), config)
+	write(t, filepath.Join(store, "comet/genesis.json"), genesisJSON(t, "etna"))
+	comet, manifest := filepath.Join(directory, "cometbft"), filepath.Join(directory, "manifest.json")
+	binary := fmt.Appendf(nil, "#!/bin/sh\nset -- %s\n%s", directory, script)
+	check(t, os.WriteFile(comet, binary, 0o700))
+	write(t, manifest, fmt.Appendf(nil, `{"platforms":{"%s/%s":{"sha256":"%x"}}}`, runtime.GOOS, runtime.GOARCH, sha256.Sum256(binary)))
+	return &fakeNode{directory: directory, app: app,
+		args: []string{"--home", home, "--app-store", store, "--comet", comet, "--manifest", manifest}}
+}
+
+func (n *fakeNode) start(arguments ...string) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- start(append(n.args, arguments...)) }()
+	return done
+}
+
+// await returns the named file of the node's directory once it holds content for ready.
+func (n *fakeNode) await(t *testing.T, done <-chan error, name string, ready func(string) bool) string {
+	t.Helper()
+	for {
+		raw, err := os.ReadFile(filepath.Join(n.directory, name))
+		if err == nil && ready(string(raw)) {
+			return string(raw)
+		}
+		select {
+		case err = <-done:
+			t.Fatalf("start ended before %s: %v", name, err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func exists(string) bool { return true }
+
 func TestCometBFTThatHangsWhenTheAppStopsIsKilled(t *testing.T) {
 	defer func(grace time.Duration) { stopGrace = grace }(stopGrace)
 	stopGrace = 10 * time.Millisecond
-	home := t.TempDir()
-	comet, started := filepath.Join(home, "cometbft"), filepath.Join(home, "started")
-	check(t, os.WriteFile(comet, fmt.Appendf(nil, "#!/bin/sh\ntrap '' TERM\ntouch %s\nexec sleep 600\n", started), 0o700))
-	app, err := net.Listen("tcp", "127.0.0.1:0")
+	node := newFakeNode(t, "trap '' TERM\ntouch $1/started\nexec sleep 600\n")
+	done := node.start()
+	connection, err := node.app.Accept()
 	check(t, err)
-	defer app.Close()
-	config := cfg.DefaultConfig().SetRoot(home)
-	config.ProxyApp = "tcp://" + app.Addr().String()
-	done := make(chan error, 1)
-	go func() { done <- (&launch{binary: comet, home: home}).run(t.Context(), config, observer, nil) }()
-	connection, err := app.Accept()
-	check(t, err)
-	for _, err = os.Stat(started); err != nil; _, err = os.Stat(started) {
-		time.Sleep(time.Millisecond)
-	}
-	select {
-	case err = <-done:
-		t.Fatalf("CometBFT ended while the app ran: %v", err)
-	default:
-	}
+	node.await(t, done, "started", exists)
 	check(t, connection.Close())
 	refused(t, <-done, "the app closed its connection")
+}
+
+func TestTheKeyRunsOnlyWithTheAppThatWasReady(t *testing.T) {
+	for name, restarts := range map[string]bool{"the app keeps running": false, "another app takes over": true} {
+		t.Run(name, func(t *testing.T) {
+			node := newFakeNode(t, `trap 'touch $1/stopping; while [ -e $1 ] && [ ! -e $1/stop ]; do sleep 0.01; done; exit 0' TERM
+echo "$CMT_PRIV_VALIDATOR_KEY_FILE" >> $1/launches
+while [ -e $1 ]; do sleep 0.01; done
+`)
+			key := newKey(t)
+			states := t.TempDir()
+			check(t, initState([]string{"--sign-state-dir", states, "--chain-id", "etna"}))
+			done := node.start("--priv-key", key, "--sign-state-dir", states)
+			connection, err := node.app.Accept()
+			check(t, err)
+			node.await(t, done, "stopping", exists)
+			if restarts {
+				check(t, connection.Close())
+				time.Sleep(100 * time.Millisecond)
+			}
+			write(t, filepath.Join(node.directory, "stop"), nil)
+			if !restarts {
+				launches := node.await(t, done, "launches", func(all string) bool { return strings.Count(all, "\n") == 2 })
+				if !strings.HasSuffix(launches, key+"\n") {
+					t.Fatalf("CometBFT ran with %s", launches)
+				}
+				check(t, errors.Join(node.app.Close(), connection.Close()))
+			}
+			select {
+			case err = <-done:
+				refused(t, err, "the app closed its connection")
+			case <-time.After(5 * time.Second):
+				t.Fatal("start outlived the app")
+			}
+			launches, err := os.ReadFile(filepath.Join(node.directory, "launches"))
+			check(t, err)
+			if restarts && strings.Contains(string(launches), key) {
+				t.Fatalf("the key ran with another app: %s", launches)
+			}
+		})
+	}
 }
 
 func TestRunRequiresACommand(t *testing.T) {
