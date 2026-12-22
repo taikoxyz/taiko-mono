@@ -164,7 +164,7 @@ pub fn verify_native_commit(
 }
 
 /// Tendermint's simple Merkle root.
-fn merkle(items: &[Vec<u8>]) -> Hash {
+fn merkle<T: AsRef<[u8]>>(items: &[T]) -> Hash {
     Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<sha2::Sha256>(items))
 }
 
@@ -188,16 +188,37 @@ pub fn commit_hash(commit: &Commit) -> Hash {
 /// The 64-KiB part-set header of the original block protobuf. Never rebuild the block through
 /// the SDK domain types, which rewrite evidence. Callers must bound untrusted input size.
 pub fn block_parts(block: &RawBlock) -> Result<tendermint::block::parts::Header, BftError> {
-    let bytes = block.encode_to_vec();
+    block_parts_from_bytes(&block.encode_to_vec())
+}
+
+/// Hash borrowed parts of the exact canonical protobuf, including any original evidence.
+fn block_parts_from_bytes(bytes: &[u8]) -> Result<tendermint::block::parts::Header, BftError> {
     if bytes.is_empty() {
         return Err(BftError::PartSetLength);
     }
-    let parts = bytes.chunks(65_536).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let parts = bytes.chunks(65_536).collect::<Vec<_>>();
     tendermint::block::parts::Header::new(
         u32::try_from(parts.len()).map_err(|_| BftError::PartSetLength)?,
         merkle(&parts),
     )
     .map_err(|_| BftError::PartSetLength)
+}
+
+/// Decode canonical block bytes once and perform the same body checks as
+/// [`verify_body_at_origin`]. Both returned views come from the supplied bytes.
+/// Callers must bound the input size and verify the certificate separately with
+/// [`verify_native_commit`] against the authorized validator set.
+pub fn decode_and_verify_body_at_origin(
+    raw_block: &[u8],
+    commit: &Commit,
+    expected_height: u64,
+    origin_height: u64,
+) -> Result<(RawBlock, Block), BftError> {
+    let (raw, block) = super::codec::decode_canonical_block(raw_block)?;
+    let (first_height, _) = check_body_header(&block, expected_height, origin_height)?;
+    let pair = CertifiedBlockRef { block: &block, raw_block, commit };
+    verify_canonical_body(pair, &raw, first_height)?;
+    Ok((raw, block))
 }
 
 /// Checks the body against the header's commitments and returns its one transaction. The last
@@ -208,7 +229,20 @@ pub fn verify_body_at_origin<'a>(
     expected_height: u64,
     origin_height: u64,
 ) -> Result<&'a [u8], BftError> {
-    let block = &pair.block;
+    let (first_height, transaction) =
+        check_body_header(pair.block, expected_height, origin_height)?;
+    let raw = super::codec::checked_block_proto(pair.raw_block, pair.block)?;
+    verify_canonical_body(pair, &raw, first_height)?;
+    Ok(transaction)
+}
+
+/// Check the height and sole transaction before hashing an untrusted list.
+/// Return the first height of the generation and the committed envelope.
+fn check_body_header(
+    block: &Block,
+    expected_height: u64,
+    origin_height: u64,
+) -> Result<(u64, &[u8]), BftError> {
     if block.header.height.value() != expected_height {
         return Err(BftError::Certificate("requested block height mismatch".into()));
     }
@@ -216,13 +250,26 @@ pub fn verify_body_at_origin<'a>(
         .checked_add(1)
         .filter(|height| *height <= expected_height)
         .ok_or(BftError::Commitment("generation origin"))?;
+    let [transaction] = block.data.as_slice() else {
+        return Err(BftError::TransactionCount(block.data.len()));
+    };
     if block.header.data_hash != Some(data_hash(&block.data)) {
         return Err(BftError::Commitment("data"));
     }
     if block.header.evidence_hash.is_none() {
         return Err(BftError::Commitment("evidence"));
     }
-    let raw = super::codec::checked_block_proto(pair.raw_block, block)?;
+    Ok((first_height, transaction))
+}
+
+/// Check the remaining commitments once both views are bound to the same canonical bytes.
+fn verify_canonical_body(
+    pair: CertifiedBlockRef<'_>,
+    raw: &RawBlock,
+    first_height: u64,
+) -> Result<(), BftError> {
+    let block = pair.block;
+    let expected_height = block.header.height.value();
     let evidence = raw
         .evidence
         .as_ref()
@@ -240,12 +287,12 @@ pub fn verify_body_at_origin<'a>(
     if block.header.evidence_hash != Some(merkle(&evidence)) {
         return Err(BftError::Commitment("evidence"));
     }
-    if pair.commit.block_id.part_set_header != block_parts(&raw)? {
+    if pair.commit.block_id.part_set_header != block_parts_from_bytes(pair.raw_block)? {
         return Err(BftError::Commitment("block part set"));
     }
     match &block.last_commit {
         None if expected_height == first_height => {
-            if block.header.last_commit_hash != Some(merkle(&[])) ||
+            if block.header.last_commit_hash != Some(merkle::<&[u8]>(&[])) ||
                 block.header.last_block_id.is_some()
             {
                 return Err(BftError::Commitment("genesis last commit"));
@@ -261,14 +308,11 @@ pub fn verify_body_at_origin<'a>(
         }
         None => return Err(BftError::Commitment("missing last commit")),
     }
-    let [transaction] = block.data.as_slice() else {
-        return Err(BftError::TransactionCount(block.data.len()));
-    };
     // Check the committed body before reporting forbidden generation-start ancestry.
     if expected_height == first_height && block.last_commit.is_some() {
         return Err(BftError::Commitment("missing or conflicting previous block/commit"));
     }
-    Ok(transaction)
+    Ok(())
 }
 
 /// [`verify_structure_at_origin`] with origin 0. Does not verify the certificate.
