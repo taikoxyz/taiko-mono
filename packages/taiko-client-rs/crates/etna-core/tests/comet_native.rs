@@ -19,9 +19,12 @@ fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
 
 use alloy_primitives::keccak256;
 use etna_core::comet::{
-    codec::{checked_block_proto, decode_canonical_block, decode_canonical_commit},
+    codec::{CodecError, checked_block_proto, decode_canonical_block, decode_canonical_commit},
     native::{Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature},
-    verify::{BftError, commit_hash, verify_body_at_start, verify_native_commit},
+    verify::{
+        BftError, commit_hash, decode_and_verify_body_at_start, verify_body_at_start,
+        verify_native_commit,
+    },
 };
 use k256::ecdsa::SigningKey;
 use prost::Message;
@@ -163,6 +166,9 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
         let tx = verify_body_at_start(&raw, &block, block.header.height.value(), 0)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(tx, block.data[0], "{name}");
+        let decoded = decode_and_verify_body_at_start(&raw, block.header.height.value(), 0)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(decoded, (proto, block), "{name}");
     }
 }
 
@@ -174,6 +180,10 @@ fn canonical_codecs_reject_unknown_fields_mutated_projection_and_absent_shape() 
     let mut noncanonical = raw;
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_block(&noncanonical).is_err());
+    assert!(matches!(
+        decode_and_verify_body_at_start(&noncanonical, 1, 0),
+        Err(BftError::Codec(CodecError::NoncanonicalBlock))
+    ));
     let mut noncanonical = RawCommit::from(commit.clone()).encode_to_vec();
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_commit(&noncanonical).is_err());
@@ -264,17 +274,19 @@ fn a_last_commit_is_accepted_only_after_the_first_block() {
     let raw = encode(&raw, &block);
 
     assert!(verify_body_at_start(&raw, &block, 43, 41).is_ok());
+    assert_eq!(decode_and_verify_body_at_start(&raw, 43, 41).unwrap().1, block);
 
     let mut changed = block.clone();
     changed.last_commit.as_mut().unwrap().signatures[0] = CommitSig::BlockIdFlagAbsent;
     assert!(matches!(
-        verify_body_at_start(&encode(&raw, &changed), &changed, 43, 41),
+        decode_and_verify_body_at_start(&encode(&raw, &changed), 43, 41),
         Err(BftError::Commitment("last commit"))
     ));
 
     for wrong_start in [42, 43, u64::MAX] {
         assert!(
-            verify_body_at_start(&raw, &block, 43, wrong_start).is_err(),
+            verify_body_at_start(&raw, &block, 43, wrong_start).is_err() &&
+                decode_and_verify_body_at_start(&raw, 43, wrong_start).is_err(),
             "start {wrong_start}"
         );
     }
@@ -304,7 +316,7 @@ fn a_certified_first_block_verifies_whatever_its_uncommitted_bytes_hold() {
         .unwrap();
 
     let canonical = RawBlock::decode(certified.as_slice()).unwrap().encode_to_vec();
-    let (_, decoded) = decode_canonical_block(&canonical).unwrap();
+    let (_, decoded) = decode_and_verify_body_at_start(&canonical, 1, 0).unwrap();
     assert_eq!(decoded, block);
     assert_eq!(verify_body_at_start(&canonical, &decoded, 1, 0).unwrap(), block.data[0]);
 }
@@ -353,7 +365,22 @@ fn body_enforces_single_transaction_before_any_envelope_interpretation() {
             verify_body_at_start(&raw, &block, 1, 0),
             Err(BftError::TransactionCount(_))
         ));
+        assert!(matches!(
+            decode_and_verify_body_at_start(&raw, 1, 0),
+            Err(BftError::TransactionCount(_))
+        ));
     }
+}
+
+#[test]
+fn multiple_transactions_fail_before_checking_the_stale_data_hash() {
+    let (raw, ..) = fixture(&fixtures()[0]);
+    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
+    proto.data.as_mut().unwrap().txs.push(vec![2]);
+    assert!(matches!(
+        decode_and_verify_body_at_start(&proto.encode_to_vec(), 1, 0),
+        Err(BftError::TransactionCount(2))
+    ));
 }
 
 #[test]
