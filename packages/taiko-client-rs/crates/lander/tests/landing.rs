@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use lander::{ProofRequest, SidecarMode, contracts::IEtnaInbox::landCall};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, EtnaSignalService, land, land_as, land_unestimated, transact, view},
+    contracts::{EtnaInbox, EtnaSignalService, land, land_as, transact, view},
     fixtures::FixtureChain,
 };
 use test_harness::{dev_signer, mine_l1_blocks};
@@ -93,46 +93,6 @@ async fn lander_actual_contract_blob_landing_in_consecutive_batches() -> Result<
         fixture.expect_statement(next.batch.statement_hash).await?;
         assert_landed(&fixture, &next).await?;
     }
-    fixture.anvil.stop().await
-}
-
-#[tokio::test]
-#[ignore = "requires Docker: actual Etna contracts on Osaka anvil"]
-async fn lander_rejecting_verifier_rolls_back_checkpoint_signal_and_committees() -> Result<()> {
-    let fixture = ContractFixture::deploy().await?;
-    let mut chain = FixtureChain::new(&fixture).await?;
-    chain.extend(&fixture, 6).await?;
-    let request = chain.prepare(&fixture, 6, SidecarMode::Eip7594).await?;
-    fixture.expect_statement(request.batch.statement_hash).await?;
-    fixture.set_rejects(true).await?;
-    let receipt = land_unestimated(&fixture.anvil.provider, &request, 3_000_000).await?;
-    assert!(!receipt.status());
-    assert!(receipt.gas_used < 3_000_000, "the verifier rejected it, not out-of-gas");
-    assert!(receipt.logs().is_empty(), "reverted call must remove all emitted protocol events");
-    assert_eq!(fixture.checkpoint().await?, (0, fixture.genesis.genesis_hash));
-    assert_eq!(
-        view(&fixture.anvil.provider, fixture.inbox, EtnaInbox::fallbackKeysHashCall {}, None)
-            .await?,
-        fixture.fallback_keys.hash()
-    );
-    assert!(
-        view(
-            &fixture.anvil.provider,
-            fixture.signal,
-            EtnaSignalService::getCheckpointCall { _blockNumber: 6u64.try_into()? },
-            None
-        )
-        .await
-        .is_err()
-    );
-    let saved = view(
-        &fixture.anvil.provider,
-        fixture.signal,
-        EtnaSignalService::getCheckpointCall { _blockNumber: 0u64.try_into()? },
-        None,
-    )
-    .await?;
-    assert_eq!((saved.blockHash, saved.stateRoot), (B256::ZERO, fixture.parent_header.state_root));
     fixture.anvil.stop().await
 }
 

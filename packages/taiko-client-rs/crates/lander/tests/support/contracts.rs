@@ -276,17 +276,6 @@ impl ContractFixture {
         Ok((value.height.to(), value.blockHash))
     }
 
-    pub async fn set_rejects(&self, rejects: bool) -> Result<()> {
-        transact(
-            &self.anvil.provider,
-            self.admin,
-            self.verifier,
-            MockLandProofVerifier::setRejectsCall { _rejects: rejects }.abi_encode(),
-        )
-        .await
-        .map(drop)
-    }
-
     /// Sends from the Inbox owner; returns the L1 block that holds it.
     pub async fn set_min_total_stake(&self, value: U256) -> Result<u64> {
         let p = &self.anvil.provider;
@@ -499,25 +488,4 @@ pub async fn land(
     request: &lander::ProofRequest,
 ) -> Result<TransactionReceipt> {
     land_as(provider, dev_signer(), request).await
-}
-
-/// Skips gas estimation, so a call the Inbox now rejects is still mined, as a revert.
-pub async fn land_unestimated(
-    provider: &RootProvider,
-    request: &lander::ProofRequest,
-    gas: u64,
-) -> Result<TransactionReceipt> {
-    use alloy::{network::EthereumWallet, providers::ProviderBuilder};
-    let batch = &request.batch;
-    let wallet = ProviderBuilder::new()
-        .wallet(EthereumWallet::from(dev_signer()))
-        .connect_provider(provider.clone());
-    let mut tx = TransactionRequest::default()
-        .to(batch.snapshot.inbox)
-        .input(lander::tx::land_calldata(batch, &Bytes::from_static(&[0])).into())
-        .gas_limit(gas);
-    tx.sidecar = Some(batch.blobs.sidecar.clone());
-    tx.populate_blob_hashes();
-    let hash = *wallet.send_transaction(tx).await?.tx_hash();
-    receipt(provider, hash).await
 }

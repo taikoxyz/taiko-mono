@@ -168,8 +168,8 @@ pub struct CliInputs {
 }
 
 impl CliInputs {
-    pub fn args(&self, overrides: &[(&str, &str)]) -> Vec<String> {
-        let mut args = vec![
+    pub fn args(&self) -> Vec<String> {
+        vec![
             "lander".into(),
             "--l1.http".into(),
             self.l1.to_string(),
@@ -193,15 +193,7 @@ impl CliInputs {
             "1".into(),
             "--confirmations".into(),
             "1".into(),
-        ];
-        for (flag, value) in overrides {
-            if let Some(index) = args.iter().position(|arg| arg == flag) {
-                args[index + 1] = (*value).into();
-            } else {
-                args.extend([(*flag).into(), (*value).into()]);
-            }
-        }
-        args
+        ]
     }
 }
 
@@ -212,16 +204,11 @@ pub struct CliProcess {
 }
 
 impl CliProcess {
-    pub fn spawn(
-        binary: &Path,
-        inputs: &CliInputs,
-        log: PathBuf,
-        overrides: &[(&str, &str)],
-    ) -> Result<Self> {
+    pub fn spawn(binary: &Path, inputs: &CliInputs, log: PathBuf) -> Result<Self> {
         let stdout = File::create(&log)?;
         let stderr = stdout.try_clone()?;
         let child = Command::new(binary)
-            .args(inputs.args(overrides))
+            .args(inputs.args())
             .env_remove("L1_HTTP")
             .env_remove("L2_HTTP")
             .env_remove("LANDER_MIN_BLOCKS")
@@ -250,20 +237,16 @@ impl CliProcess {
         Ok(())
     }
 
-    pub async fn wait_exit(&mut self) -> Result<ExitStatus> {
-        timeout(Duration::from_secs(20), self.child.wait())
-            .await
-            .context("lander child did not stop within 20 seconds")?
-            .context("wait for lander child")
-    }
-
     pub async fn signal(&mut self, signal: libc::c_int) -> Result<ExitStatus> {
         let id = self.child.id().context("lander child already exited")?;
         // SAFETY: kill takes no pointers; this PID is the owned child and the signal is supplied
         // by a test as SIGTERM or SIGKILL. We wait for that child immediately afterward.
         let result = unsafe { libc::kill(i32::try_from(id)?, signal) };
         ensure!(result == 0, "send child signal: {}", std::io::Error::last_os_error());
-        self.wait_exit().await
+        timeout(Duration::from_secs(20), self.child.wait())
+            .await
+            .context("lander child did not stop within 20 seconds")?
+            .context("wait for lander child")
     }
 }
 
