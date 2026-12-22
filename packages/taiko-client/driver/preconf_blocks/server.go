@@ -902,6 +902,14 @@ func (s *PreconfBlockAPIServer) ImportMissingAncientsFromCache(
 		break
 	}
 
+	if len(payloadsToImport) == 0 {
+		return fmt.Errorf(
+			"no missing ancients to import: block %d builds on the head L1 origin block %d",
+			currentPayload.Payload.BlockNumber,
+			headL1OriginBlockId,
+		)
+	}
+
 	log.Info(
 		"Found all missing ancient envelopes in the cache, start importing",
 		"count", len(payloadsToImport),
@@ -1416,7 +1424,15 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 			parentID  *big.Int
 		)
 
-		if cachedParent != nil {
+		switch {
+		case headL1Origin != nil && uint64(msg.ExecutionPayload.BlockNumber-1) <= headL1Origin.BlockID.Uint64():
+			log.Warn("Orphan parent is at or below the head L1 origin; skipping L1Origin update",
+				"peer", from,
+				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
+				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
+				"headL1OriginBlockID", headL1Origin.BlockID,
+			)
+		case cachedParent != nil:
 			if len(cachedParent.Payload.Transactions) == 0 {
 				return false, fmt.Errorf("cached parent envelope has empty transactions: %s", msg.ExecutionPayload.ParentHash.Hex())
 			}
@@ -1460,7 +1476,7 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
 				"signature", common.Bytes2Hex(sig[:]),
 			)
-		} else {
+		default:
 			log.Warn("Orphan parent detected but not found in cache; skipping L1Origin update",
 				"peer", from,
 				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
