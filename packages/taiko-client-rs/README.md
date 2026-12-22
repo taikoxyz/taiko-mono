@@ -487,6 +487,9 @@ and `trust_hash`, with any values, as `cometbft init` writes them. It never edit
 
 #### Join at a landed checkpoint
 
+The pinned version of CometBFT (v0.40.1) cannot start state sync with the `nop` mempool
+Etna requires ([CometBFT #6238](https://github.com/cometbft/cometbft/pull/6238)).
+
 1. Install the EL at a landed checkpoint s from a published EL snapshot with
    `etna-el-import install` (`tools/etna-el-import`): `--source` the stopped datadir, `--manifest`
    the published header manifest, `--trusted-el-hash` and `--trusted-state-root` the published
