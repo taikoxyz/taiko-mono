@@ -52,8 +52,84 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	chain := &reorgedChain{origins: map[string]*rawdb.L1Origin{
 		"0x2": {BlockID: common.Big2, L2BlockHash: common.Hash{1}, L1BlockHeight: common.Big3, L1BlockHash: common.Hash{1}},
 	}}
-	for number := range int64(7) {
-		chain.l1 = append(chain.l1, &types.Header{Number: big.NewInt(number), Difficulty: common.Big0})
+	syncer := newReorgedChainSyncer(ctx, t, chain, 6)
+	syncer.state.SetL1Current(orphaned)
+	syncer.lastInsertedProposalID = common.Big2
+
+	require.NoError(t, syncer.ProcessL1Blocks(ctx))
+	require.Equal(t, []string{"0x1", "0x2", "0x3"}, chain.inserted)
+	require.Equal(t, chain.l1[6].Hash(), syncer.state.GetL1Current().Hash())
+}
+
+// The driver restarts, and its L1 node does not have the L1 block of the head L1Origin. The head of the L1
+// node is block 4, so it has proposals 1 and 2.
+func TestProcessL1BlocksAfterRestart(t *testing.T) {
+	l1Origin := func(id, height int64, l1Hash common.Hash) *rawdb.L1Origin {
+		return &rawdb.L1Origin{
+			BlockID: big.NewInt(id), L2BlockHash: common.Hash{1}, L1BlockHeight: big.NewInt(height), L1BlockHash: l1Hash,
+		}
+	}
+	for _, tt := range []struct {
+		name        string
+		origins     map[string]*rawdb.L1Origin
+		lostL2Block int64
+		want        []string
+	}{
+		{
+			name: "L1 node is behind",
+			origins: map[string]*rawdb.L1Origin{
+				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
+				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
+				"0x3": l1Origin(3, 5, l1Header(5).Hash()),
+			},
+		},
+		{
+			name: "L1 node is behind on another fork",
+			origins: map[string]*rawdb.L1Origin{
+				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
+				"0x2": l1Origin(2, 3, common.Hash{1}),
+				"0x3": l1Origin(3, 5, common.Hash{1}),
+			},
+			want: []string{"0x1", "0x2"},
+		},
+		{
+			name:    "L1 node is behind on another fork with more proposals",
+			origins: map[string]*rawdb.L1Origin{"0x1": l1Origin(1, 5, common.Hash{1})},
+			want:    []string{"0x1", "0x2"},
+		},
+		{
+			name: "L1 node is behind, L2 lost the block of proposal 2 in a crash",
+			origins: map[string]*rawdb.L1Origin{
+				"0x1": l1Origin(1, 1, l1Header(1).Hash()),
+				"0x2": l1Origin(2, 3, l1Header(3).Hash()),
+				"0x3": l1Origin(3, 5, l1Header(5).Hash()),
+			},
+			lostL2Block: 2,
+			want:        []string{"0x1", "0x2"},
+		},
+		{
+			name:    "preconfirmation block without an L1 height",
+			origins: map[string]*rawdb.L1Origin{"0x1": {BlockID: common.Big1, L2BlockHash: common.Hash{1}}},
+			want:    []string{"0x1", "0x2"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			chain := &reorgedChain{origins: tt.origins, lostL2Block: tt.lostL2Block}
+			syncer := newReorgedChainSyncer(ctx, t, chain, 4)
+
+			require.NoError(t, syncer.ProcessL1Blocks(ctx))
+			require.Equal(t, tt.want, chain.inserted)
+			require.Equal(t, chain.l1[4].Hash(), syncer.state.GetL1Current().Hash())
+		})
+	}
+}
+
+// newReorgedChainSyncer starts a syncer like a driver process does, with the L1 node at the given head.
+func newReorgedChainSyncer(ctx context.Context, t *testing.T, chain *reorgedChain, l1Head int64) *Syncer {
+	for number := range l1Head + 1 {
+		chain.l1 = append(chain.l1, l1Header(number))
 	}
 
 	server := gethrpc.NewServer()
@@ -79,36 +155,48 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	}
 	driverState, err := state.New(ctx, cli)
 	require.NoError(t, err)
-	driverState.SetL1Current(orphaned)
-	syncer := &Syncer{
+	return &Syncer{
 		rpc:                     cli,
 		state:                   driverState,
 		progressTracker:         beaconsync.NewSyncProgressTracker(client),
 		blocksInserter:          chain,
 		derivationSourceFetcher: derivation.NewDerivationSourceFetcher(cli, nil),
-		lastInsertedProposalID:  common.Big2,
 	}
-
-	require.NoError(t, syncer.ProcessL1Blocks(ctx))
-	require.Equal(t, []string{"0x1", "0x2", "0x3"}, chain.inserted)
-	require.Equal(t, chain.l1[6].Hash(), driverState.GetL1Current().Hash())
 }
 
-// reorgedChain serves the canonical L1 chain, with proposals 1, 2, and 3 in blocks 1, 3, and 5, and an
-// L2 execution engine in which each proposal has one block.
+func l1Header(number int64) *types.Header {
+	return &types.Header{Number: big.NewInt(number), Difficulty: common.Big0}
+}
+
+// proposalL1Blocks maps the proposals on the canonical L1 chain to their L1 blocks.
+var proposalL1Blocks = map[int64]int64{1: 1, 2: 3, 3: 5}
+
+// reorgedChain serves the canonical L1 chain up to the head of the L1 node, and an L2 execution engine in
+// which each proposal has one block.
 type reorgedChain struct {
-	l1       []*types.Header
-	origins  map[string]*rawdb.L1Origin
-	inserted []string
+	l1          []*types.Header
+	origins     map[string]*rawdb.L1Origin
+	lostL2Block int64 // has an L1Origin, but the block is missing until it is inserted again
+	inserted    []string
 }
 
 func (*reorgedChain) ChainId() hexutil.Uint64 { return 1 }
 
-func (c *reorgedChain) Call(args map[string]any, _ gethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
+func (c *reorgedChain) Call(args map[string]any, at gethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
 	switch input := args["input"].(string); input[:10] {
 	case hexutil.Encode(encoding.ShastaInboxABI.Methods["getCoreState"].ID):
+		l1Block := int64(len(c.l1) - 1)
+		if number, ok := at.Number(); ok && number >= 0 {
+			l1Block = number.Int64()
+		}
+		nextProposalID := int64(1)
+		for _, height := range proposalL1Blocks {
+			if height <= l1Block {
+				nextProposalID++
+			}
+		}
 		return encoding.ShastaInboxABI.Methods["getCoreState"].Outputs.Pack(shastaBindings.IInboxCoreState{
-			NextProposalId:          big.NewInt(4),
+			NextProposalId:          big.NewInt(nextProposalID),
 			LastProposalBlockId:     big.NewInt(5),
 			LastFinalizedProposalId: common.Big2,
 			LastFinalizedTimestamp:  common.Big1,
@@ -127,7 +215,7 @@ func (c *reorgedChain) Call(args map[string]any, _ gethrpc.BlockNumberOrHash) (h
 func (c *reorgedChain) GetLogs(query struct{ FromBlock, ToBlock gethrpc.BlockNumber }) ([]types.Log, error) {
 	event := encoding.ShastaInboxABI.Events["Proposed"]
 	logs := []types.Log{}
-	for id, height := range map[int64]int64{1: 1, 2: 3, 3: 5} {
+	for id, height := range proposalL1Blocks {
 		if height < query.FromBlock.Int64() || height > query.ToBlock.Int64() {
 			continue
 		}
@@ -152,10 +240,16 @@ func (c *reorgedChain) GetLogs(query struct{ FromBlock, ToBlock gethrpc.BlockNum
 
 func (c *reorgedChain) GetBlockByNumber(number gethrpc.BlockNumber, full bool) (any, error) {
 	if full {
+		if c.lostL2Block != 0 && number.Int64() == c.lostL2Block {
+			return nil, nil
+		}
 		return l2Block(number.Int64())
 	}
 	if number < 0 {
 		return c.l1[len(c.l1)-1], nil
+	}
+	if number.Int64() >= int64(len(c.l1)) {
+		return nil, nil
 	}
 	return c.l1[number], nil
 }
@@ -172,7 +266,14 @@ func (c *reorgedChain) GetBlockByHash(hash common.Hash, full bool) (any, error) 
 	return nil, nil
 }
 
-func (c *reorgedChain) HeadL1Origin() *rawdb.L1Origin { return c.origins["0x2"] }
+func (c *reorgedChain) HeadL1Origin() (head *rawdb.L1Origin) {
+	for _, origin := range c.origins {
+		if head == nil || origin.BlockID.Cmp(head.BlockID) > 0 {
+			head = origin
+		}
+	}
+	return head
+}
 
 func (c *reorgedChain) LastL1OriginByBatchID(id string) *rawdb.L1Origin { return c.origins[id] }
 
@@ -186,6 +287,9 @@ func (c *reorgedChain) InsertBlocksWithManifest(
 ) (*big.Int, error) {
 	id := hexutil.EncodeBig(meta.GetProposalID())
 	c.inserted = append(c.inserted, id)
+	if meta.GetProposalID().Int64() == c.lostL2Block {
+		c.lostL2Block = 0
+	}
 	c.origins[id] = &rawdb.L1Origin{
 		BlockID:       meta.GetProposalID(),
 		L2BlockHash:   common.Hash{2},
