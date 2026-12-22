@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -120,8 +121,15 @@ func start(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	app, stopped := context.WithCancelCause(ctx)
+	defer stopped(nil)
+	connected := make(chan struct{})
+	go func() {
+		awaitAppExit(app, config.ProxyApp, connected)
+		stopped(errAppStopped)
+	}()
 	if *key == "" {
-		return node.run(ctx, config, observer, nil)
+		return node.run(app, config, observer, nil)
 	}
 	signer, err := loadNativeKey(*key)
 	if err != nil {
@@ -145,9 +153,16 @@ func start(args []string) (err error) {
 		return err
 	}
 	record := filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
-	err = node.run(ctx, config, observer, func(app appStatus) string {
-		switch resume := mayResume(record, address, last.Height, app.Head); {
-		case app.Trust != "ready":
+	// Connect before the first readiness query, so that the exit of the app that reports ready always
+	// stops the key.
+	select {
+	case <-connected:
+	case <-app.Done():
+		return context.Cause(app)
+	}
+	err = node.run(app, config, observer, func(status appStatus) string {
+		switch resume := mayResume(record, address, last.Height, status.Head); {
+		case status.Trust != "ready":
 			return "the app does not trust the chain yet"
 		case !resume:
 			return fmt.Sprintf("the key signed height %d with other stores, and this node has not committed it", last.Height)
@@ -164,7 +179,7 @@ func start(args []string) (err error) {
 	if err = tempfile.WriteFileAtomic(record, []byte(address), 0o600); err != nil {
 		return err
 	}
-	return node.run(ctx, config, validator, nil)
+	return node.run(app, config, validator, nil)
 }
 
 // While last is undecided, the key can sign only with the stores that it signed last with: stock
@@ -264,11 +279,11 @@ func (l *launch) bootstrap(ctx context.Context, config *cfg.Config) error {
 	if l.trustRoot == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, bootstrapTimeout)
+	bounded, cancel := context.WithTimeout(ctx, bootstrapTimeout)
 	defer cancel()
-	done, err := checkpoint.Bootstrap(ctx, config, l.trustRoot)
+	done, err := checkpoint.Bootstrap(bounded, config, l.trustRoot)
 	if err != nil {
-		return fmt.Errorf("bootstrap CometBFT at the published checkpoint: %w", err)
+		return fmt.Errorf("bootstrap CometBFT at the published checkpoint: %w", cmp.Or(context.Cause(ctx), err))
 	}
 	if done {
 		fmt.Printf("etna-comet: bootstrapped CometBFT at %s\n", l.trustRoot)
@@ -276,8 +291,8 @@ func (l *launch) bootstrap(ctx context.Context, config *cfg.Config) error {
 	return nil
 }
 
-// run keeps CometBFT running as identity until it exits, ctx or the app ends, or blocked gives no
-// reason to go on without the validator key.
+// run keeps CometBFT running as identity until it exits, ctx ends, or blocked gives no reason to go
+// on without the validator key.
 func (l *launch) run(ctx context.Context, config *cfg.Config, identity settings, blocked func(appStatus) string) error {
 	if err := removeEvidence(config); err != nil {
 		return err
@@ -292,10 +307,6 @@ func (l *launch) run(ctx context.Context, config *cfg.Config, identity settings,
 	command.Env, command.Stdout, command.Stderr = environment, os.Stdout, os.Stderr
 	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
 	command.WaitDelay = stopGrace
-	go func() {
-		awaitAppExit(running, config.ProxyApp)
-		stop(errAppStopped)
-	}()
 	if blocked != nil {
 		go func() {
 			awaitUnblocked(running, config, blocked)
@@ -310,10 +321,11 @@ func (l *launch) run(ctx context.Context, config *cfg.Config, identity settings,
 }
 
 // awaitAppExit holds an idle connection to the app, which ends when the app does.
-func awaitAppExit(ctx context.Context, address string) {
+func awaitAppExit(ctx context.Context, address string, connected chan<- struct{}) {
 	for ctx.Err() == nil {
 		connection, err := cmtnet.Connect(address)
 		if err == nil {
+			close(connected)
 			defer context.AfterFunc(ctx, func() { connection.Close() })()
 			_, _ = io.Copy(io.Discard, connection)
 			return

@@ -595,9 +595,11 @@ Each start does the following, in order:
 - For a validator, it first runs CometBFT without the validator key. When the app trusts the chain
   and signing can resume, it stops that process and runs CometBFT with the key (SYNC-9-10).
 
-`etna-comet start` stays CometBFT's parent. It holds its own connection to the app. When the app
-exits, it stops CometBFT, with SIGKILL after 15 seconds, and exits with an error, so that the process
-manager starts it again. CometBFT alone can hang when the app exits during a request.
+`etna-comet start` stays CometBFT's parent and holds one connection of its own to the app. When the
+app exits, it stops CometBFT, with SIGKILL after 15 seconds, and exits with an error, so that the
+process manager starts it again. CometBFT alone can hang when the app exits during a request. A
+validator's connection also spans both CometBFT runs, so the key never runs on the trust of an
+earlier app process.
 
 When the height H of the key's last signature is still undecided, the key resumes only in the home it
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
