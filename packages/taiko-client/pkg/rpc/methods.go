@@ -96,7 +96,8 @@ func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 
 // LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header,
 // if we can't find the L1Origin data, we will use the L1 genesis header instead. If the L1 node
-// has not reached the latest known L1 header yet, we will use the head of the L1 node.
+// has not reached the latest known L1 header yet, and the L2 chain has all proposals that the L1 node
+// has, we will use the head of the L1 node.
 func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -128,19 +129,23 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 	if err != nil {
 		switch err.Error() {
 		case ethereum.NotFound.Error():
-			// The proposals up to the L1 head are already in the L2 chain, so there is no need to rescan them.
-			// If one of them has been reorged, `CheckL1Reorg` finds it when the next proposal is processed.
 			if !headL1Origin.IsPreconfBlock() && l1Head.Number.Cmp(headL1Origin.L1BlockHeight) < 0 {
-				log.Warn(
-					"L1 node is behind the latest L2 known L1 header, use the L1 head instead",
-					"l1Head", l1Head.Number,
-					"height", headL1Origin.L1BlockHeight,
-					"hash", headL1Origin.L1BlockHash,
-				)
-				return l1Head, nil
+				derived, err := c.derivedAllProposals(ctx, l1Head)
+				if err != nil {
+					log.Warn("Failed to check the proposals up to the L1 head", "l1Head", l1Head.Number, "error", err)
+				}
+				if derived {
+					log.Warn(
+						"L1 node is behind the latest L2 known L1 header, use the L1 head instead",
+						"l1Head", l1Head.Number,
+						"height", headL1Origin.L1BlockHeight,
+						"hash", headL1Origin.L1BlockHash,
+					)
+					return l1Head, nil
+				}
 			}
 			log.Warn("Latest L2 known L1 header not found, use genesis instead", "hash", headL1Origin.L1BlockHash)
-			return c.GetGenesisL1Header(ctxWithTimeout)
+			return c.GetGenesisL1Header(ctx)
 		default:
 			return nil, err
 		}
@@ -149,6 +154,22 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 	log.Info("Latest L2 known L1 header", "height", header.Number, "hash", header.Hash())
 
 	return header, nil
+}
+
+// derivedAllProposals checks whether the L2 chain has all proposals up to the given L1 head. An L1 node can be
+// on another fork, so the last of them must come from a canonical L1 block. Then the earlier ones do too.
+func (c *Client) derivedAllProposals(ctx context.Context, l1Head *types.Header) (bool, error) {
+	coreState, err := c.GetCoreState(&bind.CallOpts{Context: ctx, BlockNumber: l1Head.Number})
+	if err != nil {
+		return false, err
+	}
+	result, err := c.CheckL1Reorg(ctx, new(big.Int).Sub(coreState.NextProposalId, common.Big1))
+	if err != nil {
+		return false, err
+	}
+
+	// Without an L1Origin for that proposal, there is no reorg and no header to reset to.
+	return !result.IsReorged && result.L1CurrentToReset != nil, nil
 }
 
 // GetGenesisL1Header fetches the L1 header that including L2 genesis block.
