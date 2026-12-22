@@ -575,15 +575,22 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 
 		// 1. Check whether the last L2 block's corresponding L1 block which in L1Origin has been reorged.
 		l1Origin, err := c.L2Engine.LastL1OriginByBatchID(ctxWithTimeout, proposalID)
-		if err != nil {
-			// If the L2 EE is just synced through P2P, so there is no L1Origin information recorded in
-			// its local database, we skip this check.
-			if err.Error() == ethereum.NotFound.Error() || err.Error() == eth.ErrProposalLastBlockUncertain.Error() {
-				log.Info("L1Origin not found, the L2 execution engine has just synced from P2P network", "proposalID", proposalID)
-				return result, nil
-			}
-
+		if err != nil &&
+			err.Error() != ethereum.NotFound.Error() &&
+			err.Error() != eth.ErrProposalLastBlockUncertain.Error() {
 			return nil, err
+		}
+		// If the L2 EE is just synced through P2P, so there is no L1Origin information recorded in
+		// its local database, we skip this check.
+		if l1Origin == nil {
+			log.Info("L1Origin not found, the L2 execution engine has just synced from P2P network", "proposalID", proposalID)
+			// If a later proposal has been reorged, derive again from the L1 block this proposal is anchored to.
+			if result.IsReorged {
+				if result.L1CurrentToReset, err = c.GetAnchorL1HeaderByBatchID(ctxWithTimeout, proposalID); err != nil {
+					return nil, err
+				}
+			}
+			return result, nil
 		}
 
 		// Compare the L1 header hash in the L1Origin with the current L1 header hash in the L1 chain.
@@ -640,6 +647,36 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 	)
 
 	return result, nil
+}
+
+// GetAnchorL1HeaderByBatchID fetches the L1 header that the last L2 block of the given batch is anchored to.
+func (c *Client) GetAnchorL1HeaderByBatchID(ctx context.Context, batchID *big.Int) (*types.Header, error) {
+	blockID, err := c.L2Engine.LastBlockIDByBatchID(ctx, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get last block ID for proposal %d: %w", batchID, err)
+	}
+	if blockID == nil {
+		return nil, fmt.Errorf("no last block ID found for proposal %d", batchID)
+	}
+
+	block, err := c.L2.BlockByNumber(ctx, blockID.ToInt())
+	if err != nil {
+		return nil, fmt.Errorf("failed to get L2 block by number (%d): %w", blockID.ToInt(), err)
+	}
+	if block.Transactions().Len() == 0 {
+		return nil, fmt.Errorf("no transactions found in block %d", blockID.ToInt())
+	}
+	// Fetch the anchor block number from the anchorV4 transaction for blocks.
+	_, anchorBlockNumber, _, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode anchorV4 block params: %w", err)
+	}
+
+	header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(anchorBlockNumber))
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch L1 header by number (%d): %w", anchorBlockNumber, err)
+	}
+	return header, nil
 }
 
 // checkSyncedL1SnippetFromAnchor checks whether the L1 snippet synced from the anchor transaction is valid.
