@@ -19,11 +19,11 @@ fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
 
 use alloy_primitives::keccak256;
 use etna_core::comet::{
-    codec::{checked_block_proto, decode_canonical_block, decode_canonical_commit},
+    codec::{CodecError, checked_block_proto, decode_canonical_block, decode_canonical_commit},
     native::{Block, Commit, CommitSig, RawBlock, RawCommit, RawCommitSig},
     verify::{
-        CertifiedBlockRef, block_parts, commit_hash, verify_body_at_origin, verify_native_commit,
-        verify_structure_at_origin,
+        BftError, CertifiedBlockRef, block_parts, commit_hash, decode_and_verify_body_at_origin,
+        verify_body_at_origin, verify_native_commit, verify_structure_at_origin,
     },
 };
 use k256::ecdsa::SigningKey;
@@ -153,17 +153,31 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
         let tx = verify_body_at_origin(view(&raw, &block, &commit), block.header.height.value(), 0)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(tx, block.data[0], "{name}");
+        let decoded =
+            decode_and_verify_body_at_origin(&raw, &commit, block.header.height.value(), 0)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(decoded, (proto, block), "{name}");
     }
 }
 
 #[test]
 fn canonical_codecs_reject_unknown_fields_mutated_projection_and_absent_shape() {
     let (raw, mut block, commit, _, _) = fixture(&fixtures()[0]);
+    let mut changed = block.clone();
+    changed.header.validators_hash = Hash::Sha256([9; 32]);
+    assert!(matches!(
+        verify_body_at_origin(view(&raw, &changed, &commit), 1, 0),
+        Err(BftError::Codec(CodecError::ProjectionMismatch))
+    ));
     block.data[0].push(1);
     assert!(checked_block_proto(&raw, &block).is_err());
     let mut noncanonical = raw;
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_block(&noncanonical).is_err());
+    assert!(matches!(
+        decode_and_verify_body_at_origin(&noncanonical, &commit, 1, 0),
+        Err(BftError::Codec(CodecError::NoncanonicalBlock))
+    ));
     let mut noncanonical = RawCommit::from(commit.clone()).encode_to_vec();
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_commit(&noncanonical).is_err());
@@ -193,6 +207,10 @@ fn native_qc_checks_full_parts_validator_hash_and_late_nil_signatures() {
             .is_err()
         );
         assert!(verify_body_at_origin(view(&raw, &block, &changed), 1, 0).is_err());
+        assert!(matches!(
+            decode_and_verify_body_at_origin(&raw, &changed, 1, 0),
+            Err(BftError::Commitment("block part set"))
+        ));
     }
     let mut header = block.header.clone();
     header.validators_hash = Hash::Sha256([9; 32]);
@@ -275,6 +293,7 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
     let successor = view(&raw, &block, &commit);
 
     assert!(verify_body_at_origin(successor, 43, 41).is_ok());
+    assert_eq!(decode_and_verify_body_at_origin(&raw, &commit, 43, 41).unwrap().1, block);
     assert!(verify_structure_at_origin(successor, Some(previous), 43, 41).is_ok());
     assert!(verify_structure_at_origin(successor, None, 43, 41).is_err());
 
@@ -285,6 +304,7 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
 
     for wrong_origin in [42, 43, u64::MAX] {
         let body = verify_body_at_origin(successor, 43, wrong_origin);
+        assert!(decode_and_verify_body_at_origin(&raw, &commit, 43, wrong_origin).is_err());
         let structure = verify_structure_at_origin(successor, Some(previous), 43, wrong_origin);
         assert!(
             body.is_err() && structure.is_err(),
@@ -298,7 +318,7 @@ fn nonempty_ancestry_requires_a_successor_after_generation_start() {
 #[test]
 fn part_sets_use_exact_65536_byte_boundary_and_empty_input_is_typed_error() {
     assert!(block_parts(&RawBlock::default()).is_err());
-    for (length, count) in [(65535, 1), (65536, 1), (65537, 2)] {
+    for (length, count) in [(65535, 1), (65536, 1), (65537, 2), (131073, 3)] {
         let mut raw = RawBlock {
             data: Some(tendermint_proto::v0_38::types::Data { txs: vec![vec![1; length - 8]] }),
             ..Default::default()
@@ -363,7 +383,22 @@ fn body_enforces_single_transaction_before_any_envelope_interpretation() {
         commit.block_id.part_set_header = block_parts(&proto).unwrap();
         assert!(matches!(
             verify_body_at_origin(view(&raw, &block, &commit), 1, 0),
-            Err(etna_core::comet::verify::BftError::TransactionCount(_))
+            Err(BftError::TransactionCount(_))
+        ));
+        assert!(matches!(
+            decode_and_verify_body_at_origin(&raw, &commit, 1, 0),
+            Err(BftError::TransactionCount(_))
         ));
     }
+}
+
+#[test]
+fn multiple_transactions_fail_before_checking_the_stale_data_hash() {
+    let (raw, _, commit, _, _) = fixture(&fixtures()[0]);
+    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
+    proto.data.as_mut().unwrap().txs.push(vec![2]);
+    assert!(matches!(
+        decode_and_verify_body_at_origin(&proto.encode_to_vec(), &commit, 1, 0),
+        Err(BftError::TransactionCount(2))
+    ));
 }
