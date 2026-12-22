@@ -510,6 +510,12 @@ authenticated contradiction halts it with `fatal-evidence.txt`. A rerun after an
 accepts the same s again. The join grants no signing readiness: a validator resumes with its
 registered or fallback key and the same chain_id's HRS after matching its own finalized target.
 
+Stock CometBFT does not state sync a node whose own key is the only validator in the genesis
+document. When the generation's fallback key list has one key, its holder therefore rejoins in two
+steps: start CometBFT on the empty home through `script/start_etna_full_node.py`, with
+`priv_validator_laddr` empty, until it follows the chain; then stop it, set `priv_validator_laddr`
+and start the validator supervisor on the same home.
+
 Every app node serves snapshots, without `[statesync]` settings, of the landed checkpoints its
 anchors prove that a joining node can use: those with another landing at least 17 blocks above
 them, newest first and at most 10, because stock CometBFT offers peers only the 10 newest
