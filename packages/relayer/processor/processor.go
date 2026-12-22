@@ -65,6 +65,11 @@ type ethClient interface {
 	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
 }
 
+type messageKey struct {
+	msgHash common.Hash
+	txHash  common.Hash
+}
+
 // Processor is the main struct which handles message processing and queue
 // instantiation
 type Processor struct {
@@ -125,8 +130,8 @@ type Processor struct {
 	processingTxHashes map[common.Hash]bool
 	processingTxHashMu sync.Mutex
 
-	// MsgHash -> *uint64. Each publication owns its retry count until delivery or expiry.
-	parkedMsgHashes sync.Map
+	// messageKey -> *uint64. Each publication owns its retry count until delivery or expiry.
+	parkedMessages sync.Map
 
 	minFeeToProcess uint64
 
@@ -551,7 +556,7 @@ func (p *Processor) subscribe(ctx context.Context) error {
 
 		// A lost connection can take a parked message with it. The broker then delivers the original
 		// again, which must not pass for a copy.
-		p.parkedMsgHashes.Clear()
+		p.parkedMessages.Clear()
 
 		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
 			slog.Error("processor queue subscription error", "err", err.Error())
@@ -770,10 +775,10 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 	unpark := func() {}
 
 	if msgBody.Event != nil {
-		hash := msgBody.Event.MsgHash
+		key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
 		retry := new(msgBody.TimesRequeued)
 
-		if _, parked := p.parkedMsgHashes.LoadOrStore(hash, retry); parked {
+		if _, parked := p.parkedMessages.LoadOrStore(key, retry); parked {
 			if err := p.queue.Ack(ctx, m); err != nil {
 				slog.Error("Err acking message", "err", err.Error())
 			}
@@ -781,7 +786,7 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 			return
 		}
 
-		unpark = func() { p.parkedMsgHashes.CompareAndDelete(hash, retry) }
+		unpark = func() { p.parkedMessages.CompareAndDelete(key, retry) }
 	}
 
 	if err := p.queue.Publish(

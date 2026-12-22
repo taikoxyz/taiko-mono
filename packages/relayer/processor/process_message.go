@@ -79,13 +79,14 @@ func (p *Processor) processMessage(
 	slog.Info("message received", "srcTxHash", msgBody.Event.Raw.TxHash.Hex())
 
 	// Ignore crawler copies and stale retries while waiting for the next delivery.
-	hash := msgBody.Event.MsgHash
-	if retry, parked := p.parkedMsgHashes.Load(hash); parked {
+	// A replacement transaction can emit the same message after a reorg.
+	key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
+	if retry, parked := p.parkedMessages.Load(key); parked {
 		if msgBody.TimesRequeued != *retry.(*uint64) {
 			return false, msgBody.TimesRetried, nil
 		}
 
-		p.parkedMsgHashes.CompareAndDelete(hash, retry)
+		p.parkedMessages.CompareAndDelete(key, retry)
 	}
 
 	// check if we already processing this hash

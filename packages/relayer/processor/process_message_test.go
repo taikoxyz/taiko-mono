@@ -933,6 +933,16 @@ func TestProcessMessageDropsCopiesOnlyWhileTheMessageIsParked(t *testing.T) {
 		require.NoError(t, p.subscribe(t.Context()))
 		assert.True(t, deliver(queuedCopy(t, event)))
 	})
+
+	t.Run("after a reorg replaced the source transaction", func(t *testing.T) {
+		_, _, deliver := park(t, nil)
+
+		replacement := *event
+		replacement.Raw.TxHash = common.HexToHash("0xa2")
+
+		assert.True(t, deliver(queuedCopy(t, &replacement)))
+		assert.False(t, deliver(queuedCopy(t, event)))
+	})
 }
 
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
