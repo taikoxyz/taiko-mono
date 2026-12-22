@@ -105,7 +105,7 @@ func start(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	node := &launch{binary: binary, home: root, fixed: settings{}}
+	node := &launch{binary: binary, home: root, fixed: settings{}, trustRoot: trustRoot}
 	if *key != "" {
 		for path, value := range pinned.Configuration {
 			node.fixed[path] = value
@@ -119,17 +119,6 @@ func start(args []string) (err error) {
 	chain, err := installGenesis(config, genesis)
 	if err != nil {
 		return err
-	}
-	if trustRoot != nil {
-		bounded, cancel := context.WithTimeout(ctx, bootstrapTimeout)
-		defer cancel()
-		done, err := checkpoint.Bootstrap(bounded, config, trustRoot)
-		if err != nil {
-			return fmt.Errorf("bootstrap CometBFT at the published checkpoint: %w", err)
-		}
-		if done {
-			fmt.Printf("etna-comet: bootstrapped CometBFT at %s\n", trustRoot)
-		}
 	}
 	if *key == "" {
 		return node.run(ctx, config, observer, nil)
@@ -210,6 +199,8 @@ type launch struct {
 	binary string
 	home   string
 	fixed  settings
+	// trustRoot is nil when the generation starts from its genesis.
+	trustRoot []byte
 }
 
 // CometBFT's environment cannot set an empty or list value, so command passes those as flags.
@@ -267,10 +258,31 @@ func (l *launch) config(identity settings) (*cfg.Config, error) {
 	return config, config.ValidateBasic()
 }
 
+// bootstrap comes before every start, because stock CometBFT starts from bootstrapped stores only
+// once until they hold a block.
+func (l *launch) bootstrap(ctx context.Context, config *cfg.Config) error {
+	if l.trustRoot == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, bootstrapTimeout)
+	defer cancel()
+	done, err := checkpoint.Bootstrap(ctx, config, l.trustRoot)
+	if err != nil {
+		return fmt.Errorf("bootstrap CometBFT at the published checkpoint: %w", err)
+	}
+	if done {
+		fmt.Printf("etna-comet: bootstrapped CometBFT at %s\n", l.trustRoot)
+	}
+	return nil
+}
+
 // run keeps CometBFT running as identity until it exits, ctx or the app ends, or blocked gives no
 // reason to go on without the validator key.
 func (l *launch) run(ctx context.Context, config *cfg.Config, identity settings, blocked func(appStatus) string) error {
 	if err := removeEvidence(config); err != nil {
+		return err
+	}
+	if err := l.bootstrap(ctx, config); err != nil {
 		return err
 	}
 	running, stop := context.WithCancelCause(ctx)

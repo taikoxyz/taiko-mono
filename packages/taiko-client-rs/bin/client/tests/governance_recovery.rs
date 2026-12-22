@@ -16,7 +16,9 @@ use contracts_support::{
 };
 use std::fs;
 use support::recovery::{
-    Commands, Liveness, recover_and_finalize, snapshot, wait_checkpoint, wait_committed,
+    Commands, Liveness,
+    full_node::{join_after_landing, join_at_landed_checkpoint},
+    recover_and_finalize, snapshot, wait_checkpoint, wait_committed,
 };
 use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mining, staker};
 
@@ -133,7 +135,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
                     );
                 }
             }
-            support::recovery::full_node::join_after_landing(&f, &c, &old_blocks).await?;
+            join_after_landing(&f, &c, &old_blocks).await?;
             node.stop().await?;
             assert_eq!(fs::read(old_signing_path)?, old_signing_state);
             assert_eq!(fs::read(old_key_path)?, old_key);
@@ -162,7 +164,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn full_node_joins_at_a_landed_checkpoint() -> Result<()> {
+async fn nodes_join_at_a_landed_checkpoint() -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(4, 600).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
@@ -173,8 +175,12 @@ async fn full_node_joins_at_a_landed_checkpoint() -> Result<()> {
     let result: Result<()> = async {
         let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
         wait_checkpoint(&f, &mut lander, 12).await?;
-        support::recovery::full_node::join_at_landed_checkpoint(&f, &c).await?;
-        lander.stop().await
+        join_at_landed_checkpoint(&f, &c, "landed-full-node", None).await?;
+        // No later landing, so the app trusts the chain before the validator holds a block.
+        lander.stop().await?;
+        mine_l1_blocks(&f.anvil.provider, 3).await?;
+        let key_dir = f.key_storage.path().join("joiner");
+        join_at_landed_checkpoint(&f, &c, "landed-validator", Some(key_dir)).await
     }
     .await;
     if result.is_err() {

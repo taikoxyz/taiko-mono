@@ -1,11 +1,11 @@
-//! Full nodes that join a running generation, each with its own EL imported through the normal
-//! Engine API.
+//! Nodes that join a running generation, each with its own EL imported through the normal Engine
+//! API.
 use super::{Commands, Liveness, RecoveredNode, write_private};
 use crate::contracts_support::ContractFixture;
 use abci::{Engine, PayloadVerdict, app::trust::TrustPhase, envelope::ExecutionBlock};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{fs, net::TcpListener, time::Duration};
+use std::{fs, net::TcpListener, path::PathBuf, time::Duration};
 use test_harness::{CmtClient, ContractConsensus, StandaloneReth};
 
 fn port() -> Result<u16> {
@@ -97,6 +97,23 @@ impl FullNode {
         .with_context(|| format!("full node never became ready\n{}", node.output()))?
     }
 
+    /// Waits until CometBFT runs with the validator key of `address`.
+    async fn wait_identity(&self, address: &str, node: &mut RecoveredNode) -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(90), async {
+            loop {
+                node.running()?;
+                if let Ok(status) = self.comet.call("status", &[]).await &&
+                    status["validator_info"]["address"] == address
+                {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("CometBFT never ran with the key\n{}", node.output()))?
+    }
+
     async fn finish(self, result: Result<()>) -> Result<()> {
         if result.is_err() {
             self.commands.diagnostics();
@@ -130,10 +147,15 @@ pub async fn join_after_landing(
     full.finish(result).await
 }
 
-/// A full node whose EL holds the running generation up to the landed checkpoint s starts
-/// CometBFT there, without the blocks at or below s, and follows with the validators' own
-/// proposer priorities. A restart keeps its stores.
-pub async fn join_at_landed_checkpoint(f: &ContractFixture, c: &ContractConsensus) -> Result<()> {
+/// A node whose EL holds the running generation up to the landed checkpoint s starts CometBFT
+/// there, without the blocks at or below s, and follows with the validators' own proposer
+/// priorities. A restart keeps its stores. With `key_dir`, the node is a validator with a new key.
+pub async fn join_at_landed_checkpoint(
+    f: &ContractFixture,
+    c: &ContractConsensus,
+    name: &str,
+    key_dir: Option<PathBuf>,
+) -> Result<()> {
     let s = f.checkpoint().await?.0;
     let mut blocks = vec![];
     for height in 1..=s {
@@ -141,12 +163,17 @@ pub async fn join_at_landed_checkpoint(f: &ContractFixture, c: &ContractConsensu
     }
     let mut full = FullNode::prepare(f, c, &blocks).await?;
     full.commands.start_height = 0;
+    let key = key_dir.as_deref().map(test_harness::create_validator_key).transpose()?;
+    full.commands.key_dir = key_dir;
     let result = async {
-        let installed = full.commands.fresh_stores("landed-full-node")?;
-        for name in ["landed-full-node", "landed-full-node-restart"] {
+        let installed = full.commands.fresh_stores(name)?;
+        for name in [name.to_owned(), format!("{name}-restart")] {
             let tip = c.cmt.latest_height().await?;
             ensure!(tip > s + 1, "the chain runs past the landed checkpoint {s}: {tip}");
-            let mut node = full.commands.start_recovered(&installed, name).await?;
+            let mut node = full.commands.start_recovered(&installed, &name).await?;
+            if let Some(key) = &key {
+                full.wait_identity(&key.address(), &mut node).await?;
+            }
             super::wait_committed(&full.comet, tip + 3, &mut node).await?;
             full.wait_ready(&mut node).await?;
             let status = full.comet.call("status", &[]).await?;
