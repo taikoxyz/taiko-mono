@@ -125,6 +125,9 @@ type Processor struct {
 	processingTxHashes map[common.Hash]bool
 	processingTxHashMu sync.Mutex
 
+	// parkedMsgHashes holds the hash of each message that waits on the transient queue.
+	parkedMsgHashes sync.Map
+
 	minFeeToProcess uint64
 
 	// minTipCap is the minimum tip cap (in wei) the tx manager enforces when
@@ -546,6 +549,10 @@ func (p *Processor) subscribe(ctx context.Context) error {
 	return backoff.Retry(func() error {
 		slog.Info("attempting backoff queue subscription")
 
+		// A lost connection can take a parked message with it. The broker then delivers the original
+		// again, which must not pass for a copy.
+		p.parkedMsgHashes.Clear()
+
 		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
 			slog.Error("processor queue subscription error", "err", err.Error())
 
@@ -777,6 +784,10 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		return
 	}
 
+	if msgBody.Event != nil {
+		p.parkedMsgHashes.Store(msgBody.Event.MsgHash, struct{}{})
+	}
+
 	relayer.MessageSentEventsRequeuedTransient.Inc()
 
 	slog.Info("message parked after a transient failure",
@@ -788,6 +799,10 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 	// original unacknowledged and the broker redelivers it.
 	if err := p.queue.Ack(ctx, m); err != nil {
 		slog.Error("Err acking message", "err", err.Error())
+
+		if msgBody.Event != nil {
+			p.parkedMsgHashes.Delete(msgBody.Event.MsgHash)
+		}
 	}
 }
 
@@ -797,6 +812,7 @@ func isTransientProcessMessageError(err error) bool {
 		// below, and without this the queue would drop the claim.
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, errEstimateExceedsBlockGasLimit) ||
+		errors.Is(err, errOutOfQuota) ||
 		// The claim lost a race for its nonce and has to be signed again, which is the one thing
 		// this error means. The transaction manager gives up on a nonce after
 		// SafeAbortNonceTooLowCount refusals and returns "aborted tx send due to critical error:

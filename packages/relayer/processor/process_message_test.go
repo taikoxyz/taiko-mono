@@ -828,6 +828,97 @@ func TestProcessMessageParksAClaimUntilTheQuotaRefills(t *testing.T) {
 	})
 }
 
+func TestProcessMessageDropsCopiesOnlyWhileTheMessageIsParked(t *testing.T) {
+	event := newProcessMessageEvent(1)
+	event.Message.Value = big.NewInt(2000)
+
+	// park returns a processor that has just parked the event, and a function that delivers a
+	// message and reports whether it was parked.
+	park := func(t *testing.T, ackErr error) (*Processor, *recordingQueue, func(queue.Message) bool) {
+		t.Helper()
+
+		p := newTestProcessor(false)
+		p.destQuotaManager = &stubQuotaManager{
+			available: big.NewInt(1000),
+			full:      big.NewInt(5000),
+			period:    big.NewInt(86_400),
+		}
+		q := &recordingQueue{ackErr: ackErr}
+		p.queue = q
+
+		deliver := func(msg queue.Message) bool {
+			q.publishedBody = nil
+			requeue, retries, err := p.processMessage(t.Context(), msg)
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retries, err)
+
+			return q.publishedBody != nil
+		}
+
+		require.True(t, deliver(queuedCopy(t, event)))
+
+		return p, q, deliver
+	}
+
+	t.Run("while the message is parked", func(t *testing.T) {
+		_, q, deliver := park(t, nil)
+		parked := queue.Message{Body: q.publishedBody}
+
+		assert.False(t, deliver(queuedCopy(t, event)))
+		assert.True(t, deliver(parked), "the parked message itself must be checked again")
+		assert.False(t, deliver(queuedCopy(t, event)))
+		assert.Equal(t, 4, q.acked)
+	})
+
+	t.Run("after the parked message returned and failed", func(t *testing.T) {
+		p, q, deliver := park(t, nil)
+		parked := queue.Message{Body: q.publishedBody}
+
+		quota := p.destQuotaManager
+		p.destQuotaManager = &stubQuotaManager{availableErr: errors.New("execution reverted")}
+
+		assert.False(t, deliver(parked))
+
+		p.destQuotaManager = quota
+
+		assert.True(t, deliver(queuedCopy(t, event)))
+	})
+
+	// The broker delivers the original again in both cases, and the parked message may be lost.
+	t.Run("after the ack failed", func(t *testing.T) {
+		_, _, deliver := park(t, errors.New("channel closed"))
+
+		assert.True(t, deliver(queuedCopy(t, event)))
+	})
+
+	t.Run("after a new subscription", func(t *testing.T) {
+		p, _, deliver := park(t, nil)
+
+		require.NoError(t, p.subscribe(t.Context()))
+		assert.True(t, deliver(queuedCopy(t, event)))
+	})
+}
+
+func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
+	p := newTestProcessor(false)
+	p.destQuotaManager = &stubQuotaManager{
+		available: big.NewInt(1000),
+		full:      big.NewInt(1000),
+		period:    big.NewInt(86_400),
+	}
+	q := &recordingQueue{}
+	p.queue = q
+
+	event := newProcessMessageEvent(1)
+	event.Message.Value = big.NewInt(2000)
+
+	msg := queuedCopy(t, event)
+	requeue, retries, err := p.processMessage(t.Context(), msg)
+	p.handleProcessMessageResult(t.Context(), msg, requeue, retries, err)
+
+	assert.Equal(t, 1, q.acked)
+	assert.Empty(t, q.publishedQueue)
+}
+
 func TestGenerateEncodedSignalProofUsesDestChainCheckpoint(t *testing.T) {
 	const (
 		srcChainID  = uint64(1)

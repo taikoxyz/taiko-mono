@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"strings"
-	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
@@ -78,6 +77,14 @@ func (p *Processor) processMessage(
 	}
 
 	slog.Info("message received", "srcTxHash", msgBody.Event.Raw.TxHash.Hex())
+
+	// The crawling indexer publishes an unclaimed message again on every pass. Ack those copies
+	// while the message waits on the transient queue, or each of them would be parked there too.
+	if msgBody.TimesRequeued > 0 {
+		p.parkedMsgHashes.Delete(msgBody.Event.MsgHash)
+	} else if _, parked := p.parkedMsgHashes.Load(msgBody.Event.MsgHash); parked {
+		return false, msgBody.TimesRetried, nil
+	}
 
 	// check if we already processing this hash
 	checkHash := func(hash common.Hash) error {
@@ -160,41 +167,8 @@ func (p *Processor) processMessage(
 	// destQuotaManager is optional, it will not be set for L1-L2 bridging
 	// but will be set for L2-L1 bridging.
 	if p.destQuotaManager != nil {
-		eventType, canonicalToken, amount, err := relayer.DecodeMessageData(
-			msgBody.Event.Message.Data,
-			msgBody.Event.Message.Value,
-		)
-		if err != nil {
+		if err := p.checkQuota(ctx, &msgBody.Event.Message); err != nil {
 			return false, msgBody.TimesRetried, err
-		}
-
-		// don't check quota for NFTs
-		if eventType == relayer.EventTypeSendERC20 || eventType == relayer.EventTypeSendETH {
-			// default to ETH (zero address) and msg value, overwrite if ERC20
-			var tokenAddress = relayer.ZeroAddress
-
-			var value = msgBody.Event.Message.Value
-
-			if eventType == relayer.EventTypeSendERC20 {
-				tokenAddress = canonicalToken.Address()
-				value = amount
-			}
-
-			hasQuota, waitUntil, err := p.hasQuotaAvailable(ctx, tokenAddress, value)
-			if err != nil {
-				return false, msgBody.TimesRetried, err
-			}
-
-			if !hasQuota {
-				// wait until quota available
-				slog.Info("quota not available for token", "waitUntil", waitUntil)
-
-				select {
-				case <-ctx.Done():
-					return false, msgBody.TimesRetried, ctx.Err()
-				case <-time.After(time.Duration(int64(waitUntil)) * time.Second):
-				}
-			}
 		}
 	}
 
@@ -400,6 +374,11 @@ func (p *Processor) sendProcessMessageCall(
 		Data: data,
 	})
 	if err != nil {
+		// Other claims can use up the quota while this one waits for its proof.
+		if p.destQuotaManager != nil && revertData(err) == outOfQuota {
+			return nil, errOutOfQuota
+		}
+
 		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 

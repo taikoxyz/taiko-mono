@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/cmd/flags"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/db"
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/relayer/pkg/flags"
@@ -29,6 +30,7 @@ import (
 type Config struct {
 	// address configs
 	SrcSignalServiceAddress common.Address
+	SrcERC20VaultAddress    common.Address
 	DestBridgeAddress       common.Address
 	DestERC721VaultAddress  common.Address
 	DestERC20VaultAddress   common.Address
@@ -133,6 +135,11 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		destQuotaManagerAddress = common.HexToAddress(c.String(flags.DestQuotaManagerAddress.Name))
 	}
 
+	srcERC20VaultAddress := common.HexToAddress(c.String(flags.SrcERC20VaultAddress.Name))
+	if destQuotaManagerAddress != relayer.ZeroAddress && srcERC20VaultAddress == relayer.ZeroAddress {
+		return nil, fmt.Errorf("%s requires %s", flags.DestQuotaManagerAddress.Name, flags.SrcERC20VaultAddress.Name)
+	}
+
 	// Order is preserved: sends are offered to these in the order they were given.
 	privateRPCUrls, err := parsePrivateRPCUrls(c.StringSlice(flags.DestPrivateRPCUrls.Name))
 	if err != nil {
@@ -142,6 +149,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	return &Config{
 		ProcessorPrivateKey:                processorPrivateKey,
 		SrcSignalServiceAddress:            common.HexToAddress(c.String(flags.SrcSignalServiceAddress.Name)),
+		SrcERC20VaultAddress:               srcERC20VaultAddress,
 		DestTaikoAddress:                   common.HexToAddress(c.String(flags.DestTaikoAddress.Name)),
 		DestBridgeAddress:                  common.HexToAddress(c.String(flags.DestBridgeAddress.Name)),
 		DestERC721VaultAddress:             common.HexToAddress(c.String(flags.DestERC721VaultAddress.Name)),

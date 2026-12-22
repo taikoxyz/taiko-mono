@@ -120,6 +120,13 @@ var (
 		Value:    5,
 		EnvVars:  []string{"MAX_MESSAGE_RETRIES"},
 	}
+	SrcERC20VaultAddress = &cli.StringFlag{
+		Name:     "srcERC20VaultAddress",
+		Usage:    "ERC20Vault address for the source chain, required with destQuotaManagerAddress",
+		Category: processorCategory,
+		Required: false,
+		EnvVars:  []string{"SRC_ERC20_VAULT_ADDRESS"},
+	}
 	DestQuotaManagerAddress = &cli.StringFlag{
 		Name:     "destQuotaManagerAddress",
 		Usage:    "QuotaManager address for the destination chain",
@@ -173,6 +180,7 @@ var ProcessorFlags = MergeFlags(CommonFlags, QueueFlags, TxmgrFlags, []cli.Flag{
 	TransientErrorQueueExpiration,
 	MaxMessageRetries,
 	MinFeeToProcess,
+	SrcERC20VaultAddress,
 	DestQuotaManagerAddress,
 	DestPrivateRPCUrls,
 	PrivateRPCRetryInterval,

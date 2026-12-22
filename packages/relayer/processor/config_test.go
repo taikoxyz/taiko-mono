@@ -19,6 +19,7 @@ var (
 	srcSignalServiceAddr    = "0x63FaC9201494f0bd17B9892B9fae4d52fe3BD399"
 	destBridgeAddr          = "0x63FaC9201494f0bd17B9892B9fae4d52fe3BD377"
 	destQuotaManagerAddr    = "0x63FaC9201494f0bd17B9892B9fae4d52fe3BD357"
+	srcERC20VaultAddr       = "0x63FaC9201494f0bd17B9892B9fae4d52fe3BD347"
 	headerSyncInterval      = "30"
 	confirmations           = "10"
 	confirmationTimeout     = "30"
@@ -59,6 +60,8 @@ func TestNewConfigFromCliContext(t *testing.T) {
 		assert.Equal(t, "destRpcUrl", c.DestRPCUrl)
 		assert.Equal(t, common.HexToAddress(srcSignalServiceAddr), c.SrcSignalServiceAddress)
 		assert.Equal(t, common.HexToAddress(destBridgeAddr), c.DestBridgeAddress)
+		assert.Equal(t, common.HexToAddress(destQuotaManagerAddr), c.DestQuotaManagerAddress)
+		assert.Equal(t, common.HexToAddress(srcERC20VaultAddr), c.SrcERC20VaultAddress)
 		assert.Equal(t, common.HexToAddress(destBridgeAddr), c.DestERC20VaultAddress)
 		assert.Equal(t, common.HexToAddress(destBridgeAddr), c.DestERC721VaultAddress)
 		assert.Equal(t, common.HexToAddress(destBridgeAddr), c.DestERC1155VaultAddress)
@@ -123,6 +126,7 @@ func TestNewConfigFromCliContext(t *testing.T) {
 		"--" + flags.ProfitableOnly.Name,
 		"--" + flags.EnableTaikoL2.Name,
 		"--" + flags.DestQuotaManagerAddress.Name, destQuotaManagerAddr,
+		"--" + flags.SrcERC20VaultAddress.Name, srcERC20VaultAddr,
 	}))
 }
 
@@ -174,6 +178,14 @@ func baseProcessorArgs(name string) []string {
 		"--" + flags.DestTaikoAddress.Name, destBridgeAddr,
 		"--" + flags.ProcessorPrivateKey.Name, dummyEcdsaKey,
 	}
+}
+
+func TestNewConfigFromCliContext_QuotaManagerRequiresSrcERC20Vault(t *testing.T) {
+	args := append(baseProcessorArgs(t.Name()), "--"+flags.DestQuotaManagerAddress.Name, destQuotaManagerAddr)
+	wantErr := "destQuotaManagerAddress requires srcERC20VaultAddress"
+
+	assert.EqualError(t, setupApp().Run(args), wantErr)
+	assert.EqualError(t, setupApp().Run(append(args, "--"+flags.SrcERC20VaultAddress.Name, "")), wantErr)
 }
 
 func TestNewConfigFromCliContext_NoPrivateRPCUrls(t *testing.T) {
