@@ -1035,7 +1035,8 @@ signing-set decision; the fixture README records their provenance. Staking contr
 belong to the contract harness.
 
 - `just unit` runs all unit tests, the Docker-free CLI startup/shutdown and entrypoint cleanup
-  process tests and abci's Etna conformance vectors, then the workspace doctests. No Docker needed.
+  process tests, abci's Etna conformance vectors and etna-core's CometBFT vectors, then the
+  workspace doctests. No Docker needed.
   By default, it runs lander's library test binary in one process to load the KZG trusted setup
   once. With extra arguments, nextest also runs lander's library tests and applies the filters.
 - `just test` runs the serial Docker integration scenarios in `crates/abci/tests`,

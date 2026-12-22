@@ -4,7 +4,7 @@ use alloc::{collections::BTreeSet, vec::Vec};
 use tendermint::{Hash, account::Id};
 
 /// One validator, in its certificate slot.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Validator {
     /// Address of the key.
     pub address: Id,
@@ -20,7 +20,7 @@ impl Validator {
     }
 }
 /// A structurally valid set; the caller decides and authenticates it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Validators {
     /// Validators in CometBFT order.
     members: Vec<Validator>,
@@ -89,5 +89,20 @@ mod tests {
         assert_eq!(full.validators().len(), 128);
         assert_eq!(full.total_voting_power(), 128);
         assert_eq!(Validators::from_members(&members(1)).unwrap().total_voting_power(), 1);
+    }
+
+    #[test]
+    fn from_members_orders_by_power_and_bounds_the_total() {
+        let with = |powers: [u64; 3]| {
+            members(3).iter().zip(powers).map(|(m, power)| (m.0, power)).collect::<Vec<_>>()
+        };
+        let set = Validators::from_members(&with([1, 5, 3])).unwrap();
+        assert_eq!(set.validators().iter().map(Validator::power).collect::<Vec<_>>(), [5, 3, 1]);
+        let max = crate::committee::MAX_TOTAL_POWER;
+        let full = Validators::from_members(&with([max - 2, 1, 1])).unwrap();
+        assert_eq!(full.total_voting_power(), max);
+        for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3]] {
+            assert_eq!(Validators::from_members(&with(powers)).unwrap_err(), KeyError);
+        }
     }
 }

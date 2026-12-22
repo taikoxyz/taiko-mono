@@ -49,6 +49,7 @@ alloy-consensus = { workspace = true }
 alloy-eips = { workspace = true }
 alloy-rlp = { workspace = true }
 anyhow = { workspace = true }
+etna-core = { path = "../../crates/etna-core" }
 http-body-util = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }

@@ -4,7 +4,6 @@
 use crate::{
     error::{LanderError, Result},
     types::{CertifiedBlock, Limits},
-    validate::data_hash,
 };
 
 /// Version prefix of `0x06 || zlib(rlp([ExecutionBlock, ...]))`.
@@ -14,6 +13,7 @@ pub const VERSION: u8 = 6;
 pub const MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 
 use alloy_rlp::Header;
+use etna_core::comet::verify::data_hash;
 use flate2::{Compression, write::ZlibEncoder};
 use prost::Message;
 use std::io::Write;
@@ -221,11 +221,9 @@ pub(crate) fn validate_pair(pair: &CertifiedBlock) -> Result<abci::EtnaEnvelope>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        native::CommitSig,
-        test_utils::{consensus, payload::published},
-    };
+    use crate::test_utils::{consensus, payload::published};
     use alloy_primitives::B256;
+    use etna_core::comet::native::CommitSig;
     use tendermint_proto::v0_38::types::{
         BlockId as RawBlockId, Header as RawHeader, PartSetHeader as RawPartSetHeader,
     };

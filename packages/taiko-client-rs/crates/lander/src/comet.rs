@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use crate::native::{Commit, RawBlock};
 use abci::{config::MAX_SET_MEMBERS, key::ConsensusKey};
 use async_trait::async_trait;
+use etna_core::comet::native::{Commit, RawBlock};
 use futures::StreamExt;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -122,14 +122,6 @@ fn deserialize_header<'de, D: serde::Deserializer<'de>>(
     header.try_into().map_err(serde::de::Error::custom)
 }
 
-/// Reads `/commit`'s certificate through its protobuf form, restoring Unix-epoch vote times.
-fn deserialize_commit<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Commit, D::Error> {
-    crate::native::decode_commit(Value::deserialize(deserializer)?)
-        .map_err(serde::de::Error::custom)
-}
-
 /// Result from `/commit`.
 #[derive(Deserialize)]
 struct CommitResponse {
@@ -147,7 +139,6 @@ struct SignedHeader {
     #[serde(deserialize_with = "deserialize_header")]
     header: Header,
     /// Decision certificate for that header.
-    #[serde(deserialize_with = "deserialize_commit")]
     commit: Commit,
 }
 
@@ -346,6 +337,7 @@ mod tests {
     use super::*;
     use crate::test_utils::consensus::{committee, pair};
     use alloy_primitives::B256;
+    use etna_core::comet::verify::{verify_body_at_start, verify_native_commit};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -461,14 +453,14 @@ mod tests {
             )
             .await;
             let pair = rpc.block(1).await.unwrap();
-            crate::validate::verify_commit(
+            verify_native_commit(
                 &pair.commit,
                 &pair.block.header,
                 &committee.validators,
                 "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4",
             )
             .unwrap();
-            let result = crate::validate::verify_body_at_start(&pair, 1, B256::ZERO, 0);
+            let result = verify_body_at_start(pair.view(), 1, 0);
             assert!(result.is_ok(), "{}: {result:?}", vector["name"]);
             let expected =
                 alloy_primitives::hex::decode(vector["block_proto"].as_str().unwrap()).unwrap();
@@ -487,20 +479,17 @@ mod tests {
             );
             let mut changed = pair.clone();
             changed.block.header.time = tendermint::Time::from_unix_timestamp(999, 0).unwrap();
-            assert!(crate::validate::verify_body_at_start(&changed, 1, B256::ZERO, 0).is_err());
+            assert!(verify_body_at_start(changed.view(), 1, 0).is_err());
             let mut noncanonical = pair.clone();
             let mut bytes = noncanonical.raw_block.to_vec();
             bytes.extend_from_slice(&[0xf8, 0x07, 0x01]);
             noncanonical.raw_block = bytes.into();
-            assert!(
-                crate::validate::verify_body_at_start(&noncanonical, 1, B256::ZERO, 0).is_err()
-            );
+            assert!(verify_body_at_start(noncanonical.view(), 1, 0).is_err());
         }
     }
 
     #[tokio::test]
     async fn reads_stock_go_blocks_and_commits_byte_for_byte() {
-        use crate::validate::{ValidationError, verify_body_at_start, verify_commit};
         use prost::Message;
         use tendermint_proto::v0_38::types::Commit as RawCommit;
 
@@ -532,7 +521,7 @@ mod tests {
                 "{name}: commit"
             );
             let (_, committee, _) = crate::test_utils::consensus::stock_go_committee(&powers);
-            let certificate = verify_commit(
+            let certificate = verify_native_commit(
                 &pair.commit,
                 &pair.block.header,
                 &committee.validators,
@@ -561,14 +550,7 @@ mod tests {
                 vector["parts_total"].as_u64().unwrap(),
                 "{name}"
             );
-            // The shared fixture envelope only matches height 1.
-            match verify_body_at_start(&pair, height, B256::ZERO, 0) {
-                Ok(_) => assert_eq!(height, 1, "{name}"),
-                Err(ValidationError::Etna(reason)) if height > 1 => {
-                    assert_eq!(reason, "execution height / parent hash mismatch", "{name}")
-                }
-                Err(e) => panic!("{name}: {e}"),
-            }
+            verify_body_at_start(pair.view(), height, 0).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 
@@ -590,7 +572,7 @@ mod tests {
 
     /// At the tip, stock `/commit` marks the node's seen commit `canonical: false`. A handover
     /// stalled at H + 2 leaves it as H + 1's only commit, so it reads like a canonical one;
-    /// `verify_commit` still checks its signers.
+    /// `verify_native_commit` still checks its signers.
     #[tokio::test]
     async fn reads_the_tip_commit_marked_noncanonical() {
         let (_, committee, keys) = committee(&[1]);
@@ -656,9 +638,10 @@ mod tests {
 
     #[tokio::test]
     async fn validators_answer_above_128_is_refused() {
-        let (_, set, _) = committee(&[1; 129]);
-        let members = set.members;
-        let full = &members[..MAX_SET_MEMBERS];
+        let (_, set, _) = committee(&[1; MAX_SET_MEMBERS]);
+        let full = &set.members[..];
+        let (_, extra, _) = crate::test_utils::consensus::stock_go_committee(&[1]);
+        let members = [full, &extra.members].concat();
         let pages = validator_pages(12, full.len(), full);
         let rpc =
             source(pages.into_iter().map(success).collect(), 1 << 20, Duration::from_secs(2)).await;

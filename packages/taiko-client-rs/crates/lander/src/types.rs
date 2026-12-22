@@ -1,9 +1,13 @@
 //! Immutable contexts. Contract-independent facts remain separate from ABI types.
 
-use crate::native::{Block, Commit, RawBlock};
 use abci::{AccountWitness, GenesisRecord, RawL1Header};
 use alloy_consensus::Header;
 use alloy_primitives::{Address, B256, Bytes, U256};
+use etna_core::comet::{
+    codec::checked_block_proto,
+    native::{Block, Commit, RawBlock},
+    verify::CertifiedBlockRef,
+};
 use prost::Message;
 
 use crate::{
@@ -194,34 +198,21 @@ impl CertifiedBlock {
     /// Builds a pair from the original protobuf, keeping its exact bytes.
     pub fn from_raw(raw: RawBlock, commit: Commit) -> Result<Self> {
         let raw_block = Bytes::from(raw.encode_to_vec());
-        let block = domain_block(raw)
+        let block = Block::try_from(raw)
             .map_err(|e| LanderError::Encoding(format!("invalid CometBFT block protobuf: {e}")))?;
         Ok(Self { block, raw_block, commit })
     }
 
     /// Decodes the canonical witness and rejects any disagreement with its domain projection.
     pub fn block_proto(&self) -> Result<RawBlock> {
-        let raw = RawBlock::decode(self.raw_block.as_ref()).map_err(|e| {
-            LanderError::Encoding(format!("invalid original CometBFT block protobuf: {e}"))
-        })?;
-        if raw.encode_to_vec().as_slice() != self.raw_block.as_ref() {
-            return Err(LanderError::Encoding("noncanonical original block protobuf".into()));
-        }
-        let projection = domain_block(raw.clone())
-            .map_err(|e| LanderError::Encoding(format!("invalid original CometBFT block: {e}")))?;
-        if projection != self.block {
-            return Err(LanderError::Safety("original block differs from domain projection".into()));
-        }
-        Ok(raw)
+        checked_block_proto(&self.raw_block, &self.block)
+            .map_err(|e| LanderError::Safety(e.to_string()))
     }
-}
 
-/// The domain projection of `raw`.
-///
-/// Nothing reads the projection's evidence; body verification hashes the original evidence
-/// bytes, which may hold forms CometBFT commits but the domain conversion would reject.
-fn domain_block(raw: RawBlock) -> std::result::Result<Block, String> {
-    raw.try_into()
+    /// The pair as the CometBFT checks take it.
+    pub fn view(&self) -> CertifiedBlockRef<'_> {
+        CertifiedBlockRef { block: &self.block, raw_block: &self.raw_block, commit: &self.commit }
+    }
 }
 
 /// Immutable public inputs and authenticated host context of a prepared landing job.

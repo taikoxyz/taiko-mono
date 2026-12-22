@@ -7,6 +7,11 @@ use abci::{
 pub use alloy::signers::k256::ecdsa::SigningKey;
 use alloy_consensus::Header;
 use alloy_primitives::{B256, b256};
+use etna_core::comet::{
+    native::{Block, Commit, CommitSig, EvidenceList, RawBlock, Signature},
+    validators::Validators,
+    verify::{block_parts, commit_hash},
+};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use tendermint::{
@@ -16,12 +21,7 @@ use tendermint::{
 };
 use tendermint_proto::{Protobuf, v0_38::types::CanonicalVote as RawVote};
 
-use crate::{
-    committee::Validators,
-    native::{Block, Commit, CommitSig, RawBlock},
-    types::CertifiedBlock,
-    validate::{block_parts, commit_hash},
-};
+use crate::types::CertifiedBlock;
 
 /// CometBFT's `ConsensusParams.Hash` of the fixed Etna consensus parameters.
 const CONSENSUS_HASH: B256 =
@@ -54,7 +54,7 @@ pub struct FixtureCommittee {
 impl FixtureCommittee {
     /// The keys `members` with their powers and the validator set they sign as.
     pub fn new(members: Vec<(ConsensusKey, u64)>) -> Self {
-        let validators = Validators::from_powers(&members).unwrap();
+        let validators = Validators::from_members(&members).unwrap();
         Self { members, validators }
     }
 
@@ -113,7 +113,7 @@ pub fn public_key(key: &SigningKey) -> ConsensusKey {
     ConsensusKey::from_slice(key.verifying_key().to_encoded_point(true).as_bytes()).unwrap()
 }
 /// Stock low-S recoverable signature; no Ethereum personal-message prefix is applied.
-pub fn sign(key: &SigningKey, bytes: &[u8]) -> crate::native::Signature {
+pub fn sign(key: &SigningKey, bytes: &[u8]) -> Signature {
     let (signature, recovery) =
         key.sign_prehash_recoverable(alloy_primitives::keccak256(bytes).as_slice()).unwrap();
     let mut bytes = signature.to_bytes().to_vec();
@@ -132,7 +132,7 @@ pub fn raw_block(block: &Block) -> RawBlock {
     let mut raw = RawBlock {
         header: Some(block.header.clone().into()),
         data: Some(tendermint_proto::v0_38::types::Data { txs: block.data.clone() }),
-        evidence: Some(crate::native::EvidenceList { evidence: vec![] }),
+        evidence: Some(EvidenceList { evidence: vec![] }),
         last_commit: block.last_commit.clone().map(Into::into),
     };
     if block.last_commit.is_none() {
@@ -222,7 +222,7 @@ pub fn timed_pair(
     };
     let block = Block { header, data, last_commit: previous.cloned() };
     let raw = raw_block(&block);
-    let parts = block_parts(&raw);
+    let parts = block_parts(&raw).unwrap();
     let commit = Commit {
         height: block.header.height,
         round: 0u16.into(),
@@ -246,7 +246,7 @@ pub fn resign_at(
 ) {
     let raw = raw_block(&pair.block);
     pair.raw_block = raw.encode_to_vec().into();
-    pair.commit.block_id.part_set_header = block_parts(&raw);
+    pair.commit.block_id.part_set_header = block_parts(&raw).unwrap();
     pair.commit.block_id.hash = pair.block.header.hash();
     sign_commit(&mut pair.commit, &pair.block.header.chain_id, committee, keys, timestamp);
 }

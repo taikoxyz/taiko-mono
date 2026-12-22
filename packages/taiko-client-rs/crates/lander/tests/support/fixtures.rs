@@ -21,14 +21,15 @@ use alloy_eips::{BlockId, eip7685::EMPTY_REQUESTS_HASH};
 use alloy_primitives::{B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
+use etna_core::comet::{
+    native::{Block, Commit, CommitSig, EvidenceList, RawBlock},
+    validators::Validators,
+    verify::{block_parts, commit_hash, verify_native_commit, verify_structure_at_start},
+};
 use lander::{
     CertifiedBlock, LandingSnapshot, Limits, ProofRequest,
-    committee::Validators,
     l1::{LandingSource, RpcLandingSource},
-    validate::{
-        EnvelopeContext, commit_hash, select_envelope_rules, verify_commit,
-        verify_selected_envelope, verify_structure_at_start,
-    },
+    validate::{EnvelopeContext, linked_envelope, select_envelope_rules, verify_selected_envelope},
 };
 use sha2::{Digest, Sha256};
 use tendermint::{
@@ -39,8 +40,6 @@ use tendermint::{
 use tendermint_proto::{Protobuf, v0_38::types::CanonicalVote as RawVote};
 
 use super::contracts::{ContractFixture, EtnaInbox, L2_CHAIN_ID, view};
-
-use lander::native::{Block, Commit, CommitSig, EvidenceList, RawBlock};
 
 /// Generous limits; no block is truncated to fit a blob.
 pub fn limits() -> Limits {
@@ -79,7 +78,7 @@ impl FixtureChain {
             fixture.inbox,
         )?;
         let members = fixture.fallback_keys.validator_set();
-        let validators = Validators::from_powers(&members)?;
+        let validators = Validators::from_members(&members)?;
         let start = fixture.genesis.genesis_height;
         ensure!(fixture.parent_header.number == start, "the base header is not the start {start}");
         let start_parent_timestamp = match start.checked_sub(1) {
@@ -202,14 +201,19 @@ impl FixtureChain {
                 &self.chain_id,
                 &self.keys,
             );
-            verify_commit(&pair.commit, &pair.block.header, &self.validators, &self.chain_id)?;
-            verify_structure_at_start(
-                &pair,
-                self.blocks.last(),
+            verify_native_commit(
+                &pair.commit,
+                &pair.block.header,
+                &self.validators,
+                &self.chain_id,
+            )?;
+            let transaction = verify_structure_at_start(
+                pair.view(),
+                self.blocks.last().map(CertifiedBlock::view),
                 height,
-                parent.hash_slow(),
                 self.start,
             )?;
+            linked_envelope(transaction, height, parent.hash_slow())?;
             let context = EnvelopeContext {
                 recovery: None,
                 bft_time_secs: time,
@@ -363,7 +367,7 @@ pub fn signed_pair(
                 part_set_header: Some(Default::default()),
             });
     }
-    let parts = lander::validate::block_parts(&raw);
+    let parts = block_parts(&raw).unwrap();
     let mut commit = Commit {
         height: block.header.height,
         round: 0u16.into(),

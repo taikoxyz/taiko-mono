@@ -8,7 +8,6 @@ use crate::{
     comet::{CometSource, CometStatus},
     error::{LanderError, Result},
     l1::{Deployment, LandingSource, ParentContext},
-    native::CommitSig,
     types::{CertifiedBlock, LandingSnapshot},
 };
 use abci::{
@@ -27,6 +26,7 @@ use alloy_trie::{
     proof::{ProofNodes, ProofRetainer},
 };
 use async_trait::async_trait;
+use etna_core::comet::native::CommitSig;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -1349,13 +1349,7 @@ mod readiness {
         let mut malformed = Fixture::new(18, 30);
         malformed.blocks.get_mut(&26).unwrap().block.data[0].push(0);
         let mut unsigned = Fixture::new(18, 30);
-        unsigned
-            .blocks
-            .get_mut(&26)
-            .unwrap()
-            .commit
-            .signatures
-            .fill(crate::native::CommitSig::BlockIdFlagAbsent);
+        unsigned.blocks.get_mut(&26).unwrap().commit.signatures.fill(CommitSig::BlockIdFlagAbsent);
         for (fixture, pressure) in [(malformed, true), (unsigned, false)] {
             let fixture = Arc::new(fixture);
             let observed =
@@ -1397,47 +1391,6 @@ mod readiness {
             Err(LanderError::Safety(_))
         ));
     }
-}
-
-#[test]
-fn authenticates_301_unit_power_members_through_comet_certificate() {
-    use super::consensus::{committee, pair};
-    use crate::{
-        native::CommitSig,
-        validate::{ValidationError, verify_commit},
-    };
-    use std::collections::BTreeSet;
-
-    const COUNT: usize = 301;
-    const CHAIN_ID: &str = "etna-rFfVfgyjbP1zElufI3Hsqar8zT_q-s2n_fB74bWyvP4";
-    let (_, authenticated, keys) = committee(&[1; COUNT]);
-    assert_eq!(keys.len(), COUNT);
-    assert_eq!(authenticated.validators.validators().len(), COUNT);
-    assert_eq!(authenticated.validators.total_voting_power(), 301);
-
-    let mut block = pair(1, B256::ZERO, &authenticated, &keys, None);
-    assert_eq!(block.commit.signatures.len(), COUNT);
-    let signer_addresses = block
-        .commit
-        .signatures
-        .iter()
-        .map(|signature| match signature {
-            CommitSig::BlockIdFlagCommit { validator_address, signature: Some(_), .. } => {
-                *validator_address
-            }
-            _ => panic!("every member must supply a real commit signature"),
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(signer_addresses.len(), COUNT);
-    verify_commit(&block.commit, &block.block.header, &authenticated.validators, CHAIN_ID).unwrap();
-    // With unit power, 201/301 is just above 2/3; 200/301 is below it.
-    block.commit.signatures[201..].fill(CommitSig::BlockIdFlagAbsent);
-    verify_commit(&block.commit, &block.block.header, &authenticated.validators, CHAIN_ID).unwrap();
-    block.commit.signatures[200] = CommitSig::BlockIdFlagAbsent;
-    assert!(matches!(
-        verify_commit(&block.commit, &block.block.header, &authenticated.validators, CHAIN_ID),
-        Err(ValidationError::Certificate(message)) if message.contains("insufficient commit power 200/301")
-    ));
 }
 
 #[path = "recovery.rs"]

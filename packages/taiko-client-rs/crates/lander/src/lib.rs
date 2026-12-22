@@ -40,9 +40,7 @@ pub mod tx;
 pub mod batch;
 /// Bounded HTTP CometBFT source and read-only collector trait.
 pub mod comet;
-/// Authenticated CometBFT validator sets for certificate verification.
-pub mod committee;
-/// CometBFT certificate and exact block consistency validation.
+/// Etna envelope validation of certified blocks.
 pub mod validate;
 
 /// Prometheus gauges for progress, batches and retries.
@@ -51,5 +49,5 @@ pub mod metrics;
 /// The collect, prove and land loop.
 pub mod runner;
 
-/// Lossless native stock-Comet certificates and key-bearing block evidence.
+/// Lossless decoding of stock block RPC JSON.
 pub mod native;

@@ -283,8 +283,10 @@ async fn recovery_start_uses_retained_boundary_and_the_generation_keys() {
             generation_keys().hash()
         );
         let prepared = builder(f.clone()).prepare(snapshot.clone()).await.unwrap().unwrap();
-        let generation_set =
-            crate::committee::Validators::from_powers(&generation_keys().validator_set()).unwrap();
+        let generation_set = etna_core::comet::validators::Validators::from_members(
+            &generation_keys().validator_set(),
+        )
+        .unwrap();
         assert!(
             prepared
                 .batch
@@ -424,33 +426,4 @@ async fn recovery_requires_start_evidence_pair_and_rejects_tampering() {
         }
         assert!(crate::l1::authenticate_snapshot(&bad, &f.params).is_err(), "mutation {mutation}");
     }
-}
-
-#[tokio::test]
-async fn recovery_empty_last_commit_only_authenticates_at_first_generation_height() {
-    let f = fixture(8, 6, 12).await;
-    let first = &f.blocks[&7];
-    let parent = f.headers[&6].hash_slow();
-    crate::validate::verify_structure_at_start(first, None, 7, parent, 6).unwrap();
-    assert!(crate::validate::verify_structure_at_start(first, None, 7, parent, 0).is_err());
-    assert!(crate::validate::verify_structure_at_start(first, None, 7, parent, 5).is_err());
-    let mut bad = first.clone();
-    bad.block.header.last_block_id = Some(first.commit.block_id);
-    let keys =
-        vec![SigningKey::from_slice(&[1; 32]).unwrap(), SigningKey::from_slice(&[2; 32]).unwrap()];
-    super::super::consensus::resign(&mut bad, &f.committees[&0], &keys);
-    assert!(crate::validate::verify_structure_at_start(&bad, None, 7, parent, 6).is_err());
-    let mut second = f.blocks[&8].clone();
-    second.block.last_commit = None;
-    second.block.header.last_block_id = None;
-    second.block.header.last_commit_hash = Some(super::super::consensus::merkle(&[]));
-    super::super::consensus::resign(&mut second, &f.committees[&0], &keys);
-    assert!(
-        crate::validate::verify_structure_at_start(&second, None, 8, f.headers[&7].hash_slow(), 6)
-            .is_err()
-    );
-    let mut raw = first.block_proto().unwrap();
-    raw.last_commit.as_mut().unwrap().height = 1;
-    let malformed = CertifiedBlock::from_raw(raw, first.commit.clone()).unwrap();
-    assert!(crate::validate::verify_structure_at_start(&malformed, None, 7, parent, 6).is_err());
 }

@@ -5,13 +5,16 @@ use std::{collections::BTreeMap, sync::Arc};
 use abci::{AnchorState, ChainParams, ParentInfo, fallback::FallbackKeys, rules};
 use alloy_primitives::{Address, B256, U256};
 use async_trait::async_trait;
+use etna_core::comet::{
+    validators::Validators,
+    verify::{verify_body_at_start, verify_native_commit, verify_structure_at_start},
+};
 use tokio::sync::Mutex;
 
 use crate::{
     blob,
     codec::{self, PayloadList},
     comet::{CometSource, CometStatus},
-    committee::Validators,
     config::COMET_BLOCK_MAX_BYTES,
     contracts::IEtnaInbox::LandInput,
     error::{LanderError, Result},
@@ -19,7 +22,10 @@ use crate::{
     proof::ProofRequest,
     statement,
     types::{CertifiedBlock, LandingSnapshot, Limits, PreparedBatch},
-    validate::{EnvelopeContext, select_envelope_rules, verify_commit, verify_selected_envelope},
+    validate::{
+        EnvelopeContext, linked_envelope, missing_validators, select_envelope_rules,
+        verify_selected_envelope,
+    },
 };
 
 /// Uncompressed published DA bytes prefix selection admits into one batch.
@@ -526,7 +532,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             None => (anchor.hash, anchor.number),
         };
         let keys = self.fallback_list(generation_keys_hash, at, at_number).await?;
-        Validators::from_powers(&keys.validator_set())
+        Validators::from_members(&keys.validator_set())
             .map_err(|e| LanderError::Safety(e.to_string()))
     }
 
@@ -661,13 +667,11 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             });
         }
         let pair = self.comet.block(snapshot.checkpoint_height).await?;
-        let envelope = crate::validate::verify_body_at_start(
-            &pair,
-            snapshot.checkpoint_height,
-            parent.header.parent_hash,
-            snapshot.start_height(),
-        )
-        .map_err(|e| LanderError::Safety(e.to_string()))?;
+        let transaction =
+            verify_body_at_start(pair.view(), snapshot.checkpoint_height, snapshot.start_height())
+                .map_err(|e| LanderError::Safety(e.to_string()))?;
+        let envelope =
+            linked_envelope(transaction, snapshot.checkpoint_height, parent.header.parent_hash)?;
         if B256::from_slice(pair.block.header.hash().as_bytes()) != snapshot.checkpoint_comet_hash {
             return Err(LanderError::Safety(
                 "checkpoint Comet hash contradicts retained landing".into(),
@@ -691,7 +695,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let p = snapshot.checkpoint_height;
         let header = &pair.block.header;
         let parent_signers = self.archived_set(p, header.validators_hash, "validator", p).await?;
-        verify_commit(
+        verify_native_commit(
             &pair.commit,
             header,
             &parent_signers,
@@ -734,7 +738,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
             ))
         };
         let set =
-            Validators::from_powers(&members).map_err(|error| contradicts(error.to_string()))?;
+            Validators::from_members(&members).map_err(|_| contradicts("no valid set".into()))?;
         if set.hash() != expected {
             return Err(contradicts(format!("hash {}", set.hash())));
         }
@@ -799,21 +803,21 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         }
         codec::check_message_limits(pair, &self.limits)?;
         let height = pair.block.header.height.value();
-        let envelope = crate::validate::verify_structure_at_start(
-            pair,
-            state.previous.as_ref(),
+        let transaction = verify_structure_at_start(
+            pair.view(),
+            state.previous.as_ref().map(CertifiedBlock::view),
             height,
-            state.parent.hash,
             snapshot.start_height(),
         )
         .map_err(|e| LanderError::Safety(e.to_string()))?;
+        let envelope = linked_envelope(transaction, height, state.parent.hash)?;
         // The structure check admits no LastCommit only at the generation's first block, and
         // every later parent has its signing set.
         let missing = match (&pair.block.last_commit, &state.previous, &state.parent_signers) {
             (None, None, _) => Vec::new(),
             (Some(last), Some(previous), Some(parent_signers)) => {
-                verify_commit(last, &previous.block.header, parent_signers, &chain_id)
-                    .and_then(|()| crate::validate::missing_validators(last, parent_signers))
+                verify_native_commit(last, &previous.block.header, parent_signers, &chain_id)
+                    .and_then(|()| missing_validators(last, parent_signers))
                     .map_err(|e| LanderError::Safety(e.to_string()))?
             }
             _ => {
@@ -822,7 +826,7 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
                 )));
             }
         };
-        verify_commit(&pair.commit, &pair.block.header, &state.signers, &chain_id)
+        verify_native_commit(&pair.commit, &pair.block.header, &state.signers, &chain_id)
             .map_err(|e| LanderError::Safety(e.to_string()))?;
         let bft_secs = u64::try_from(pair.block.header.time.unix_timestamp())
             .map_err(|_| LanderError::Safety("negative BFT block timestamp".into()))?;
@@ -892,8 +896,8 @@ impl<C: CometSource + ?Sized, L: LandingSource + ?Sized> BatchBuilder<C, L> {
         let fallback =
             self.fallback_list(anchor.inbox.fallback_keys_hash, anchor.hash, anchor.number).await?;
         let decided = abci::committee::decide(x, &words, anchor.inbox.min_total_stake, &fallback);
-        let next = Validators::from_powers(&decided.members).map_err(|error| {
-            LanderError::Safety(format!("the set decided at {x} has no validator set: {error}"))
+        let next = Validators::from_members(&decided.members).map_err(|_| {
+            LanderError::Safety(format!("the set decided at {x} is not a valid validator set"))
         })?;
         Ok((miss_bitmap, next))
     }
@@ -1876,7 +1880,7 @@ mod tests {
     #[tokio::test]
     async fn initial_set_is_the_generation_key_list_at_power_one() {
         let fixture = Fixture::new(18, 30);
-        let expected = Validators::from_powers(&fixture.generation_keys.validator_set()).unwrap();
+        let expected = Validators::from_members(&fixture.generation_keys.validator_set()).unwrap();
         assert!(fixture.generation_keys.validator_set().iter().all(|(_, power)| *power == 1));
         let source = TrackingSource::new(fixture);
         let snapshot = source.fixture().snapshot.clone();
@@ -1913,7 +1917,7 @@ mod tests {
         let anchor = fixture.anchors[&18].clone();
         let source = TrackingSource::new(fixture);
         let validators = source.builder(1).generation_set(&snapshot, &anchor).await.unwrap();
-        let expected = Validators::from_powers(&generation_keys.validator_set()).unwrap();
+        let expected = Validators::from_members(&generation_keys.validator_set()).unwrap();
         assert_eq!(validators.hash(), expected.hash());
     }
 
@@ -1924,7 +1928,7 @@ mod tests {
         let b = source.builder(18);
         let snapshot = source.fixture().snapshot.clone();
         let keys = crate::test_utils::consensus_mpt::recovery::generation_keys();
-        let expected = Validators::from_powers(&keys.validator_set()).unwrap();
+        let expected = Validators::from_members(&keys.validator_set()).unwrap();
         let start = b.checkpoint(&snapshot).await.unwrap();
         assert_eq!(start.generation_set.hash(), expected.hash());
         *b.checkpoint_cache.lock().await = None;
@@ -2663,16 +2667,17 @@ mod tests {
         let seen = &fixture.blocks[&25].commit;
         assert!(matches!(
             seen.signatures[slot],
-            crate::native::CommitSig::BlockIdFlagCommit { .. }
+            etna_core::comet::native::CommitSig::BlockIdFlagCommit { .. }
         ));
         let pair = fixture.blocks.get_mut(&26).unwrap();
         let last_commit = pair.block.last_commit.as_mut().unwrap();
-        last_commit.signatures[slot] = crate::native::CommitSig::BlockIdFlagAbsent;
-        pair.block.header.last_commit_hash = Some(crate::validate::commit_hash(last_commit));
+        last_commit.signatures[slot] = etna_core::comet::native::CommitSig::BlockIdFlagAbsent;
+        pair.block.header.last_commit_hash =
+            Some(etna_core::comet::verify::commit_hash(last_commit));
         reseal_from(&mut fixture, 26);
         assert!(matches!(
             fixture.blocks[&25].commit.signatures[slot],
-            crate::native::CommitSig::BlockIdFlagCommit { .. }
+            etna_core::comet::native::CommitSig::BlockIdFlagCommit { .. }
         ));
 
         let fixture = Arc::new(fixture);
@@ -2774,7 +2779,7 @@ mod tests {
         change(&mut envelope);
         pair.block.header.app_hash = envelope.block.header.parent_hash.to_vec().try_into().unwrap();
         pair.block.data[0] = envelope.encode().to_vec();
-        pair.block.header.data_hash = Some(crate::validate::data_hash(&pair.block.data));
+        pair.block.header.data_hash = Some(etna_core::comet::verify::data_hash(&pair.block.data));
         fixture.headers.insert(height, envelope.block.header);
         reseal_from(fixture, height);
     }
@@ -2787,7 +2792,8 @@ mod tests {
                 let previous = fixture.blocks[&(h - 1)].commit.clone();
                 let pair = fixture.blocks.get_mut(&h).unwrap();
                 pair.block.header.last_block_id = Some(previous.block_id);
-                pair.block.header.last_commit_hash = Some(crate::validate::commit_hash(&previous));
+                pair.block.header.last_commit_hash =
+                    Some(etna_core::comet::verify::commit_hash(&previous));
                 pair.block.last_commit = Some(previous);
             }
             let pair = fixture.blocks.get_mut(&h).unwrap();
@@ -2884,7 +2890,7 @@ mod tests {
             .transactions
             .push(alloy_primitives::Bytes::from_static(b"forged checkpoint body"));
         pair.block.data[0] = envelope.encode().to_vec();
-        crate::validate::verify_commit(
+        verify_native_commit(
             &pair.commit,
             &pair.block.header,
             &fixture.committees[&0].validators,
@@ -2925,7 +2931,7 @@ mod tests {
         }
 
         fn set(members: &[(ConsensusKey, u64)]) -> Validators {
-            Validators::from_powers(members).unwrap()
+            Validators::from_members(members).unwrap()
         }
 
         /// The default candidate: generation key `i` at power `i + 1`.
@@ -3364,7 +3370,10 @@ mod tests {
             assert_eq!(header_bitmap(&fixture, 21), at_21);
             assert_eq!(header_bitmap(&fixture, 22), at_22);
             let last = fixture.blocks[&22].block.last_commit.as_ref().unwrap();
-            assert!(matches!(last.signatures[2], crate::native::CommitSig::BlockIdFlagNil { .. }));
+            assert!(matches!(
+                last.signatures[2],
+                etna_core::comet::native::CommitSig::BlockIdFlagNil { .. }
+            ));
             assert!(batch(&Arc::new(fixture), 4).await.is_ok());
 
             for (height, expected, wrong) in
