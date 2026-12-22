@@ -250,20 +250,27 @@ type launch struct {
 // empty or list value, which CometBFT's environment cannot set, else a CMT_* variable.
 func (l *launch) command(identity settings) (argv, environment []string) {
 	argv = []string{l.binary, "start", "--home", l.home}
-	for _, entry := range os.Environ() {
-		// CometBFT also reads CMTP2P_PEX for CMT_P2P_PEX, and prefers it.
-		if !strings.HasPrefix(entry, "CMT") || strings.HasPrefix(entry, "CMT_") {
-			environment = append(environment, entry)
-		}
-	}
+	variables := map[string]string{}
 	for _, group := range []settings{l.fixed, identity} {
 		for path, value := range group {
 			if text := fmt.Sprint(value); text == "" || path == "p2p.unconditional_peer_ids" {
 				argv = append(argv, "--"+path+"="+text)
 			} else {
-				environment = append(environment, "CMT_"+strings.ToUpper(strings.ReplaceAll(path, ".", "_"))+"="+text)
+				variables["CMT_"+strings.ToUpper(strings.ReplaceAll(path, ".", "_"))] = text
 			}
 		}
+	}
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		// CometBFT prefers TMHOME to --home and CMTP2P_PEX to CMT_P2P_PEX.
+		if _, fixed := variables[name]; fixed || name == "TMHOME" ||
+			strings.HasPrefix(name, "CMT") && !strings.HasPrefix(name, "CMT_") {
+			continue
+		}
+		environment = append(environment, entry)
+	}
+	for name, value := range variables {
+		environment = append(environment, name+"="+value)
 	}
 	return argv, environment
 }

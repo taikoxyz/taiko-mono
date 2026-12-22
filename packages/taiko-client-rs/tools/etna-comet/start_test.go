@@ -89,6 +89,8 @@ func TestStockCometBFTReadsTheFixedSettings(t *testing.T) {
 		"priv_validator_state_file": "/keys/states/chain.json",
 	}
 	t.Setenv("CMTP2P_PEX", "true")
+	t.Setenv("CMT_P2P_PEX", "true")
+	t.Setenv("TMHOME", t.TempDir())
 	want, err := node.config(validator)
 	check(t, err)
 	argv, environment := node.command(validator)
@@ -96,6 +98,9 @@ func TestStockCometBFTReadsTheFixedSettings(t *testing.T) {
 	os.Clearenv()
 	for _, entry := range environment {
 		name, value, _ := strings.Cut(entry, "=")
+		if _, twice := os.LookupEnv(name); twice {
+			t.Fatalf("CometBFT gets %s twice and reads the first", name)
+		}
 		t.Setenv(name, value)
 	}
 	var got *cfg.Config
