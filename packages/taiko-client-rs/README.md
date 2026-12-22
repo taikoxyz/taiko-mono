@@ -61,21 +61,21 @@ app trusts the chain (see [Run a validator](#run-a-validator)).
 
 ## Project structure
 
-| Path                   | Description                                                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)              |
-| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands                         |
-| `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                                     |
-| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes and the Raiko2 guests                                                |
-| `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                                   |
-| `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                            |
-| `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                               |
-| `crates/rpc/`          | Engine API and JWT helpers                                                                                              |
-| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                           |
-| `docs/`                | Etna handoff, first-block repair and recovery                                                                           |
-| `tools/`               | `etna-comet` (the CometBFT launcher and its key and repair commands, in Go) and `etna-el-import` (the EL import helper) |
-| `script/`              | Maintenance scripts (artifact generation, launcher build)                                                               |
-| `tests/`               | The integration test entrypoint and the test JWT secret                                                                 |
+| Path                   | Description                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `bin/client/`          | The `taiko-client` binary (`driver`, `whitelist-preconfirmation-driver`, `abci`, `abci-genesis`, `lander`)   |
+| `crates/driver/`       | The Unzen derivation driver behind the `driver` and `whitelist-preconfirmation-driver` commands              |
+| `crates/bindings/`     | Generated legacy Inbox and Anchor contract bindings                                                          |
+| `crates/etna-core/`    | Portable Etna consensus primitives shared by nodes and the Raiko2 guests                                     |
+| `crates/lander/`       | Permissionless batch/blob construction, proof trait and L1 submission                                        |
+| `crates/abci/`         | The ABCI++ application of the Etna PoS chain                                                                 |
+| `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                    |
+| `crates/rpc/`          | Engine API and JWT helpers                                                                                   |
+| `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                |
+| `docs/`                | Etna handoff and recovery                                                                                    |
+| `tools/`               | `etna-comet` (the CometBFT launcher and its key commands, in Go) and `etna-el-import` (the EL import helper) |
+| `script/`              | Maintenance scripts (artifact generation, launcher build)                                                    |
+| `tests/`               | The integration test entrypoint and the test JWT secret                                                      |
 
 ## Fresh deployment
 
@@ -687,9 +687,6 @@ well.
 - After an app crash, `etna-comet start` ends CometBFT and exits. Give it at least 20 seconds to stop
   before the process manager kills it. Keep the CometBFT home, the signing state and the app store,
   so that the normal handshake can recover.
-- The normal handshake cannot resume one case: a crash inside the first block of a generation
-  whose `initial_height` is above 1. Repair it offline with `etna-comet repair-first-block`,
-  as [First-block repair](docs/first-block-repair.md) describes.
 - After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
   blocks is bootstrapped anew ([Start decision](#start-decision)).
 - Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),

@@ -295,12 +295,6 @@ func TestCometBFTThatHangsWhenTheAppStopsIsKilled(t *testing.T) {
 	refused(t, <-done, "the app closed its connection")
 }
 
-func TestFirstBlockCommandsRequireTheirFlags(t *testing.T) {
-	full := []string{"--home", "comet", "--backup", "backup", "--app", "tcp://127.0.0.1:1"}
-	for drop := 0; drop < len(full); drop += 2 {
-		args := append([]string{"repair-first-block"}, full[:drop]...)
-		refused(t, run(append(args, full[drop+2:]...)), "repair-first-block requires --home, --backup and --app")
-	}
-	refused(t, run([]string{"export-first-block"}), "export-first-block requires only --home")
+func TestRunRequiresACommand(t *testing.T) {
 	refused(t, run(nil), "expected start")
 }

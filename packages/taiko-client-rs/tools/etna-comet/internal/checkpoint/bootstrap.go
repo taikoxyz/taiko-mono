@@ -1,3 +1,5 @@
+// Package checkpoint writes the CometBFT stores that a node joining at a landed checkpoint starts
+// from.
 package checkpoint
 
 import (

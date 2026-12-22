@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -110,6 +111,41 @@ func (j *joining) stockStart(t *testing.T) (err error) {
 		err = errors.Join(n.EventBus().Stop(), n.ProxyApp().Stop())
 	}
 	return err
+}
+
+// withStores opens home's stock state and block stores read-write for visit.
+func withStores(t *testing.T, home string, visit func(sm.Store, *bs.BlockStore)) {
+	t.Helper()
+	data := filepath.Join(home, "data")
+	stateDB, err := dbm.NewGoLevelDB("state", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stateDB.Close()
+	blockDB, err := dbm.NewGoLevelDB("blockstore", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockDB.Close()
+	visit(sm.NewStore(stateDB, sm.StoreOptions{}), bs.NewBlockStore(blockDB))
+}
+
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(root, path)
+		files[rel] = string(raw)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 func TestStockStartsFromTheBootstrappedState(t *testing.T) {

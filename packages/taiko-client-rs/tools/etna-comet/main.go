@@ -1,17 +1,10 @@
-// etna-comet runs stock CometBFT for an Etna node and holds the offline commands its operator needs:
-// validator keys and signing states, and the repair of a generation's first block.
+// etna-comet runs stock CometBFT for an Etna node and creates validator keys and signing states.
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
-
-	"github.com/cometbft/cometbft/libs/log"
-
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client-rs/tools/etna-comet/internal/checkpoint"
 )
 
 func run(args []string) error {
@@ -25,62 +18,14 @@ func run(args []string) error {
 			return pop(args[1:], os.Stdout)
 		case "init-state":
 			return initState(args[1:])
-		case "export-first-block":
-			return exportFirstBlock(args[1:])
-		case "repair-first-block":
-			return repairFirstBlock(args[1:])
 		}
 	}
-	return errors.New("expected start, keygen, pop, init-state, export-first-block or repair-first-block")
-}
-
-// exportFirstBlock prints a stopped node's certified first generation block as a blocks.jsonl line.
-func exportFirstBlock(args []string) error {
-	flags := flag.NewFlagSet("export-first-block", flag.ContinueOnError)
-	home := flags.String("home", "", "stopped stock home holding the generation's first block")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 || *home == "" {
-		return errors.New("export-first-block requires only --home")
-	}
-	item, err := checkpoint.ExportFirstBlock(*home)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(item)
-}
-
-// repairFirstBlock repairs a stopped home whose stock handshake stops on the generation's first
-// block, printing one JSON report line.
-func repairFirstBlock(args []string) error {
-	flags := flag.NewFlagSet("repair-first-block", flag.ContinueOnError)
-	home := flags.String("home", "", "stopped stock home whose handshake stops on the first block")
-	backup := flags.String("backup", "", "absent directory, outside <home>/data, receiving a copy of <home>/data")
-	app := flags.String("app", "", "the running app's ABCI address (tcp://host:port or unix://path)")
-	peer := flags.String("peer-export", "", "optional export-first-block output of a peer of the same genesis")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 || *home == "" || *backup == "" || *app == "" {
-		return errors.New("repair-first-block requires --home, --backup and --app")
-	}
-	report, err := checkpoint.RepairFirstBlock(checkpoint.RepairOptions{
-		Home: *home, Backup: *backup, App: *app, PeerExport: *peer,
-		Logger: log.NewTMLogger(log.NewSyncWriter(os.Stderr)),
-	})
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(report)
+	return errors.New("expected start, keygen, pop or init-state")
 }
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "etna-comet:", err)
-		if errors.Is(err, checkpoint.ErrFirstBlockContradiction) {
-			os.Exit(2)
-		}
 		os.Exit(1)
 	}
 }

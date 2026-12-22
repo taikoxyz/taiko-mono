@@ -196,10 +196,3 @@ landing; without one it fails each request, and the lander keeps retrying.
 At nonzero S, a [start at a landed checkpoint](../README.md#start-decision) authenticates against the fixed
 Comet genesis, and `etna-el-import install` uses the original EL block-zero chainspec independently
 of the Etna start hash at S.
-
-## Restart behavior
-
-`abci` resumes from its app store. Generation 0 starts at S + 1, so a crash between CometBFT saving
-that first block and saving its state stops the stock handshake (CONS-3.1-9). `abci` does not
-repair Comet stores. `etna-comet repair-first-block` installs the certified block offline
-(see [First-block repair](first-block-repair.md)).

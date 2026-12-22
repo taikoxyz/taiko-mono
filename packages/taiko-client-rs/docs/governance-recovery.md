@@ -244,13 +244,6 @@ The lander keeps no state across the recovery: it builds the new generation's fi
 L1. An old-generation landing still pending either reverts under the new generation or is
 replaced at its nonce by the transaction manager.
 
-## A crash inside the first block
-
-A recovery generation with c above 0 starts at `initial_height = c+1`. A crash between CometBFT
-saving its first block and saving that block's state stops the stock handshake (CONS-3.1-9).
-Never wipe the stores or let the validators propose that height again; follow
-[First-block repair](first-block-repair.md).
-
 ## Take the settled EL state at c
 
 Honest nodes can hold another block than the one L1 settled at a height at or below c, or no
