@@ -865,8 +865,9 @@ func TestProcessMessageDropsCopiesOnlyWhileTheMessageIsParked(t *testing.T) {
 
 		assert.False(t, deliver(queuedCopy(t, event)))
 		assert.True(t, deliver(parked), "the parked message itself must be checked again")
+		assert.False(t, deliver(parked), "an older retry must not displace the next one")
 		assert.False(t, deliver(queuedCopy(t, event)))
-		assert.Equal(t, 4, q.acked)
+		assert.Equal(t, 5, q.acked)
 	})
 
 	t.Run("after the parked message returned and failed", func(t *testing.T) {
@@ -883,7 +884,43 @@ func TestProcessMessageDropsCopiesOnlyWhileTheMessageIsParked(t *testing.T) {
 		assert.True(t, deliver(queuedCopy(t, event)))
 	})
 
-	// The broker delivers the original again in both cases, and the parked message may be lost.
+	t.Run("while publishing the retry", func(t *testing.T) {
+		_, q, deliver := park(t, nil)
+		q.beforePublish = func() {
+			q.beforePublish = nil
+
+			assert.False(t, deliver(queuedCopy(t, event)))
+		}
+
+		assert.True(t, deliver(queue.Message{Body: q.publishedBody}))
+		assert.Equal(t, 3, q.acked)
+	})
+
+	t.Run("after the retry was lost", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, q, deliver := park(t, nil)
+
+			time.Sleep(30 * time.Second)
+			require.True(t, deliver(queue.Message{Body: q.publishedBody}))
+
+			time.Sleep(31 * time.Second)
+			assert.False(t, deliver(queuedCopy(t, event)))
+			time.Sleep(30 * time.Second)
+			assert.True(t, deliver(queuedCopy(t, event)))
+		})
+	})
+
+	t.Run("after publish failed", func(t *testing.T) {
+		_, q, deliver := park(t, nil)
+		q.publishErr = errors.New("channel closed")
+		deliver(queue.Message{Body: q.publishedBody})
+		require.True(t, q.requeued)
+
+		q.publishErr = nil
+
+		assert.True(t, deliver(queuedCopy(t, event)))
+	})
+
 	t.Run("after the ack failed", func(t *testing.T) {
 		_, _, deliver := park(t, errors.New("channel closed"))
 

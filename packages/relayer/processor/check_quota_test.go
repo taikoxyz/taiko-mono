@@ -112,6 +112,15 @@ func Test_checkQuota(t *testing.T) {
 			wantTokens: []common.Address{relayer.ZeroAddress, token, token},
 		},
 		{
+			name:       "token exceeds full quota while Ether refills",
+			quota:      &stubQuotaManager{available: big.NewInt(0), full: big.NewInt(1000), period: period},
+			from:       srcVault,
+			to:         destVault,
+			data:       erc20MessageData(t, token, big.NewInt(1001)),
+			wantErr:    errUnprocessable,
+			wantTokens: []common.Address{relayer.ZeroAddress, relayer.ZeroAddress, token, token},
+		},
+		{
 			name:       "token payload from another sender",
 			quota:      &stubQuotaManager{available: big.NewInt(1000), period: period},
 			from:       other,
@@ -149,11 +158,13 @@ func Test_checkQuota(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newTestProcessor(false)
+			p.destChainId = common.Big1
 			p.cfg.SrcERC20VaultAddress = srcVault
 			p.cfg.DestERC20VaultAddress = destVault
 			p.destQuotaManager = tt.quota
 
 			message := newProcessMessageEvent(1).Message
+			message.DestChainId = p.destChainId.Uint64()
 			message.From = tt.from
 			message.To = tt.to
 			message.Value = big.NewInt(tt.value)
@@ -170,4 +181,39 @@ func Test_checkQuota(t *testing.T) {
 			assert.Equal(t, tt.wantTokens, tt.quota.tokens)
 		})
 	}
+}
+
+type quotaVault struct {
+	bridged common.Address
+	err     error
+}
+
+func (v quotaVault) CanonicalToBridged(*bind.CallOpts, *big.Int, common.Address) (common.Address, error) {
+	return v.bridged, v.err
+}
+
+func TestCheckQuotaBridgedToken(t *testing.T) {
+	p := newTestProcessor(false)
+	message := newProcessMessageEvent(1).Message
+	message.SrcChainId = 1
+	message.Data = erc20MessageData(t, common.HexToAddress("0x30"), big.NewInt(1001))
+	p.cfg.SrcERC20VaultAddress = message.From
+	p.cfg.DestERC20VaultAddress = message.To
+	quota := &stubQuotaManager{available: big.NewInt(1000), full: big.NewInt(5000), period: big.NewInt(3600)}
+	p.destQuotaManager = quota
+
+	require.NoError(t, p.checkQuota(t.Context(), &message))
+	require.Equal(t, []common.Address{relayer.ZeroAddress}, quota.tokens)
+
+	bridged := common.HexToAddress("0x50")
+	p.destERC20Vault = quotaVault{bridged: bridged}
+	quota.tokens = nil
+
+	require.ErrorIs(t, p.checkQuota(t.Context(), &message), errOutOfQuota)
+	require.Equal(t, []common.Address{relayer.ZeroAddress, bridged, bridged}, quota.tokens)
+
+	err := errors.New("vault offline")
+	p.destERC20Vault = quotaVault{err: err}
+
+	require.ErrorIs(t, p.checkQuota(t.Context(), &message), err)
 }
