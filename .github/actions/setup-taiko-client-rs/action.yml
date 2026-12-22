@@ -5,7 +5,7 @@ inputs:
     description: Rust target cache shared key
     required: true
   save-cache:
-    description: Whether this main-branch job owns cache writes
+    description: Whether this job saves the Rust cache
     default: "false"
   nextest:
     description: Install the pinned test runner

@@ -1079,12 +1079,12 @@ belong to the contract harness.
   switch.
   Each scenario boots its own devnet through the docker CLI (anvil as L1, alethia-reth,
   CometBFT), with phases that need the same history sharing one, so they run one at a time.
-  CI runs two serial lanes: `native` (the `governance_recovery` binary: stock Comet and
-  the recovery test image) and `devnet` (all other scenarios); set
-  `TAIKO_CLIENT_RS_TEST_LANE` to run one locally. Extra arguments go to `cargo nextest run`,
-  e.g. `just test restart` runs one scenario. Pull requests
-  skip the L1 finality stall;
-  `just test-full` runs every scenario, as CI does on main and on manual dispatch.
+  CI runs two lanes in parallel. The `native` lane runs `taiko-client::governance_recovery`
+  and `abci::staking`. The `devnet` lane runs all other scenarios.
+  Set `TAIKO_CLIENT_RS_TEST_LANE` to `native` or `devnet` to run one lane locally.
+  Extra arguments go to `cargo nextest run`. Use `just test --test staking` for the staking suite.
+  Pull requests skip the L1 finality stall. `just test-full` runs every scenario, as CI does
+  on main and on manual dispatch.
   `tests/entrypoint.sh` lists selected cases before Docker checks and prepares their images and
   native helpers. For example, `just test --test cleanup` only needs the Foundry 1.8.5 image.
   The recovery image is built for its Linux consumer. On an ubuntu or

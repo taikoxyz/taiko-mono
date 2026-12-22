@@ -222,9 +222,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `native` is the governance_recovery binary, the only suite that needs
-        # stock Comet and the recovery test image; `devnet` is every other
-        # scenario, so only the native runner builds those helpers.
         lane: [devnet, native]
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
@@ -255,9 +252,8 @@ jobs:
       - uses: ./.github/actions/setup-taiko-client-rs
         with:
           cache-key: taiko-client-rs-docker
-          # Both lanes build the same packages, so the native lane's target
-          # directory is a superset of the devnet lane's.
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.lane == 'native' }}
+          # GitHub scopes a pull request's cache to its merge ref.
+          save-cache: ${{ matrix.lane == 'native' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
           nextest: "true"
           go: "true"
       - name: Run serial Docker lane

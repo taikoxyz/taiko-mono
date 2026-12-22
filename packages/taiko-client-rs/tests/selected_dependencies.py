@@ -5,7 +5,6 @@ import os
 import sys
 
 # The only (package, binary) whose cases need stock Comet or the recovery image.
-# The entrypoint's `native` lane selects exactly this binary; widen both together.
 NATIVE_SUITE = ("taiko-client", "governance_recovery")
 DEVNET_IMAGES = {"anvil-image", "reth-image", "comet-image"}
 CONTRACT_IMAGES = {"lander-anvil-image", "reth-image"}

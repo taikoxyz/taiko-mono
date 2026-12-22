@@ -14,8 +14,8 @@
 #   PULL_POLICY=missing  reuse images already present on the daemon instead of
 #                        pulling them on every run.
 #   TAIKO_CLIENT_RS_TEST_LANE=native|devnet  run one of CI's two lanes within the selected
-#                        tier: `native` is the governance_recovery binary (stock Comet and the
-#                        recovery test image), `devnet` every other scenario. Unset runs both.
+#                        tier. `native` runs governance_recovery and staking. `devnet` runs
+#                        the remaining scenarios. Unset runs both.
 
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,14 +34,12 @@ if [[ "${1:-}" == "--full" ]]; then
     shift
     filter='kind(test)'
 fi
-# The lane term joins the listing too, so helper preparation follows the lane. Only the
-# governance_recovery binary (NATIVE_SUITE in selected_dependencies.py) needs stock Comet or the
-# recovery image; splitting on it keeps those builds out of the devnet lane.
-# Parenthesize the tier filter so the lane term binds to all of it, even across a top-level `|`.
+# Group the union so nextest applies the tier and the devnet exclusion to both binaries.
+native_lane='(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))'
 case "${TAIKO_CLIENT_RS_TEST_LANE:-}" in
     '') ;;
-    native) filter="($filter) & binary_id(taiko-client::governance_recovery)" ;;
-    devnet) filter="($filter) & !binary_id(taiko-client::governance_recovery)" ;;
+    native) filter="($filter) & $native_lane" ;;
+    devnet) filter="($filter) & !$native_lane" ;;
     *)
         echo "ERROR: TAIKO_CLIENT_RS_TEST_LANE must be native or devnet, not '$TAIKO_CLIENT_RS_TEST_LANE'" >&2
         exit 2

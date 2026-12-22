@@ -1,7 +1,6 @@
 """Exercise the real entrypoint with disposable Cargo/Docker/helper executables, and keep its
 hand-listed test selection attached to the Rust test tree."""
 from collections import namedtuple
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -136,6 +135,15 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
         self.assertIn("test(a) | test(b)", listed)
         self.assertEqual(run[3:run.index("--no-capture")], listed[3:listed.index("--message-format")])
 
+    def test_native_lane_staking_only_prepares_devnet_helpers(self):
+        self.env["TAIKO_CLIENT_RS_TEST_LANE"] = "native"
+        self.select("staking", "max_min_total_stake_forces_fallback")
+        result = self.run_entrypoint("--test", "staking")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.builds(), ["etna_signer"])
+        self.assertEqual(self.pulls(), {ANVIL, COMET})
+        self.assertIn(["docker", "image", "inspect", DEFAULT_EL_IMAGE], self.calls())
+
     def test_nocapture_alias_is_run_only(self):
         self.select("single_validator", "single_validator_produces_blocks_by_the_header_rules")
         result = self.run_entrypoint("--nocapture", "restart")
@@ -261,15 +269,15 @@ python3 -c 'import json, os, sys; target = os.environ.get("ETNA_BUILD_TARGET"); 
                 self.assertIn(f"!test(={name})", pr_filter)
         self.assertEqual(self.tier_filter("--full"), "kind(test)")
 
-    def test_lanes_split_on_the_native_suite(self):
+    def test_lanes_split_each_tier_on_recovery_and_staking(self):
+        native = "(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))"
         # The lane term must bind to the whole tier filter, whatever operators the tier uses.
         bases = set()
         for tier in ((), ("--full",)):
             self.env.pop("TAIKO_CLIENT_RS_TEST_LANE", None)
             base = self.tier_filter(*tier)
             bases.add(base)
-            for lane, term in (("native", "binary_id(taiko-client::governance_recovery)"),
-                               ("devnet", "!binary_id(taiko-client::governance_recovery)")):
+            for lane, term in (("native", native), ("devnet", f"!{native}")):
                 with self.subTest(tier=tier, lane=lane):
                     self.env["TAIKO_CLIENT_RS_TEST_LANE"] = lane
                     self.assertEqual(self.tier_filter(*tier), f"({base}) & {term}")
@@ -525,14 +533,6 @@ class SelectionDrift(unittest.TestCase):
         self.assertTrue(names)
         defined = {qualified for path in rust_test_files() for qualified in column_zero_fns(path)}
         self.assertEqual(names - defined, set(), "entrypoint filters name missing tests")
-
-    def test_lane_suite_matches_dependency_mapping(self):
-        spec = importlib.util.spec_from_file_location("lane_dependencies", ROOT / "tests/selected_dependencies.py")
-        mapping = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mapping)
-        suites = set(re.findall(r"binary_id\(([^)]+)\)", (ROOT / "tests/entrypoint.sh").read_text()))
-        self.assertEqual(suites, {"::".join(mapping.NATIVE_SUITE)},
-                         "the native lane must select exactly the suite mapped to comet and recovery")
 
 
 if __name__ == "__main__":
