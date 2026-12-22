@@ -2,7 +2,6 @@ package preconfblocks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -207,8 +206,6 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
 }
 
-// A block whose parent is the head L1 origin block, but whose number skips a height, has no
-// ancestor to import and waits in the cache.
 func TestTryImportingPayloadCachesBlockThatSkipsAHeight(t *testing.T) {
 	head := &types.Header{Number: big.NewInt(100), Difficulty: common.Big1, Extra: []byte{}}
 	next := &types.Header{Number: big.NewInt(101), Difficulty: common.Big1, Extra: []byte{}, ParentHash: head.Hash()}
@@ -229,79 +226,55 @@ func TestTryImportingPayloadCachesBlockThatSkipsAHeight(t *testing.T) {
 	require.True(t, s.envelopesCache.hasExact(102, msg.ExecutionPayload.BlockHash))
 }
 
-// useL1OriginRecordingEngine points the server at an L2 engine that records the L1 origins
-// written to it.
-func useL1OriginRecordingEngine(t *testing.T, s *PreconfBlockAPIServer) chan *rawdb.L1Origin {
-	written := make(chan *rawdb.L1Origin, 1)
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			ID     int
-			Method string
-			Params []json.RawMessage
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Error(err)
-			return
-		}
-		if req.Method != "taikoAuth_updateL1Origin" {
-			t.Errorf("unexpected engine RPC: %s", req.Method)
-			return
-		}
-		l1Origin := new(rawdb.L1Origin)
-		if err := json.Unmarshal(req.Params[0], l1Origin); err != nil {
-			t.Error(err)
-			return
-		}
-		written <- l1Origin
-		if err := json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": l1Origin}); err != nil {
-			t.Error(err)
-		}
-	}))
-	t.Cleanup(engine.Close)
-	client, err := rpc.NewJWTEngineClient(engine.URL, common.Hash{1}.Hex())
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
-	s.rpc.L2Engine = client
-	return written
-}
-
-// A block that builds on a cached orphan writes the orphan's L1 origin only above the head L1
-// origin: a preconfirmation block never replaces an L1-derived block.
-func TestTryImportingPayloadOrphanParentL1Origin(t *testing.T) {
+func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
 	head := &types.Header{Number: big.NewInt(100), Difficulty: common.Big1, Extra: []byte{}}
 	next := &types.Header{Number: big.NewInt(101), Difficulty: common.Big1, Extra: []byte{}, ParentHash: head.Hash()}
 	txList, err := utils.Compress([]byte{0xc0})
 	require.NoError(t, err)
 
 	for _, tt := range []struct {
-		name        string
-		orphan      *eth.ExecutionPayload
-		wantWritten bool
+		name       string
+		orphan     *eth.ExecutionPayload
+		wantReplay bool
 	}{
 		{
 			name:   "at head L1 origin",
 			orphan: &eth.ExecutionPayload{BlockNumber: 100, BlockHash: common.Hash{0xa}, ParentHash: head.ParentHash},
 		},
 		{
-			name:        "above head L1 origin",
-			orphan:      &eth.ExecutionPayload{BlockNumber: 101, BlockHash: common.Hash{0xa}, ParentHash: head.Hash()},
-			wantWritten: true,
+			name:       "above head L1 origin",
+			orphan:     &eth.ExecutionPayload{BlockNumber: 101, BlockHash: common.Hash{0xa}, ParentHash: head.Hash()},
+			wantReplay: true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStatusTestServer(101)
 			useStatusTestEL(t, s, 100, head, next)
-			written := useL1OriginRecordingEngine(t, s)
+			engine := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("unexpected engine write before importing the cached parent")
+			}))
+			t.Cleanup(engine.Close)
+			client, err := rpc.NewJWTEngineClient(engine.URL, common.Hash{1}.Hex())
+			require.NoError(t, err)
+			t.Cleanup(client.Close)
+			s.rpc.L2Engine = client
+
 			requests, err := lru.New[common.Hash, struct{}](maxTrackedPayloads)
 			require.NoError(t, err)
 			s.blockRequestsCache = requests
-			s.chainSyncer = &stubPreconfBlockChainSyncer{err: errors.New("engine unavailable")}
+			var replayed []*preconf.Envelope
+			s.chainSyncer = insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
+				replayed = envelopes
+				return nil, errors.New("engine unavailable")
+			})
 			tt.orphan.Transactions = []eth.Data{txList}
-			s.envelopesCache.put(uint64(tt.orphan.BlockNumber), &preconf.Envelope{Payload: tt.orphan})
+			parent := &preconf.Envelope{Payload: tt.orphan}
+			s.envelopesCache.put(uint64(tt.orphan.BlockNumber), parent)
 			child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
 				BlockNumber: tt.orphan.BlockNumber + 1,
 				BlockHash:   common.Hash{0xb},
 				ParentHash:  tt.orphan.BlockHash,
+				ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
 			}}
 
 			cached, err := s.TryImportingPayload(
@@ -309,14 +282,14 @@ func TestTryImportingPayloadOrphanParentL1Origin(t *testing.T) {
 			)
 			require.NoError(t, err)
 			require.True(t, cached)
-			if !tt.wantWritten {
-				require.Len(t, written, 0)
-				return
+			require.True(t, s.envelopesCache.hasExact(
+				uint64(child.ExecutionPayload.BlockNumber), child.ExecutionPayload.BlockHash,
+			))
+			if tt.wantReplay {
+				require.Equal(t, []*preconf.Envelope{parent}, replayed)
+			} else {
+				require.Empty(t, replayed)
 			}
-			require.Len(t, written, 1)
-			l1Origin := <-written
-			require.Equal(t, uint64(tt.orphan.BlockNumber), l1Origin.BlockID.Uint64())
-			require.Equal(t, tt.orphan.BlockHash, l1Origin.L2BlockHash)
 		})
 	}
 }

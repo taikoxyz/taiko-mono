@@ -681,6 +681,22 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.Equal(l1Origin2.IsForcedInclusion, l1Origin3.IsForcedInclusion)
 	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
 
+	// A late child can trigger the same failed import through the cache.
+	s.d.preconfBlockServer.PutPayloadsCache(l2Head2.Number.Uint64(), &preconf.Envelope{
+		Payload:          mismatchEnvelope.ExecutionPayload,
+		Signature:        mismatchEnvelope.Signature,
+		HeaderDifficulty: mismatchEnvelope.HeaderDifficulty,
+	})
+	child := newEnvelope(testutils.RandomHash())
+	child.ExecutionPayload.BlockNumber++
+	child.ExecutionPayload.ParentHash = mismatchEnvelope.ExecutionPayload.BlockHash
+	s.Require().NoError(s.d.preconfBlockServer.OnUnsafeL2Payload(
+		context.Background(), peer.ID(testutils.RandomBytes(32)), child,
+	))
+	afterReplay, err := s.d.rpc.L2.L1OriginByID(context.Background(), l2Head2.Number)
+	s.Require().NoError(err)
+	s.Equal(l1Origin2, afterReplay)
+
 	// A batch that fails part way returns the headers of the blocks it inserted before the failure.
 	headers, err := s.d.ChainSyncer().EventSyncer().BlocksInserter().InsertPreconfBlocksFromEnvelopes(
 		context.Background(),
