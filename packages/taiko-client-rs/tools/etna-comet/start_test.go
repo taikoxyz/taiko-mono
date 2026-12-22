@@ -3,10 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -274,6 +279,30 @@ func TestTheKeyResumesOnlyWithItsLastHeightCommittedOrInTheWAL(t *testing.T) {
 func TestStartRequiresAKeyWithItsStates(t *testing.T) {
 	for _, args := range [][]string{{}, {"--home", "h"}, {"--home", "h", "--app-store", "a", "--priv-key", "k"}, {"--home", "h", "--app-store", "a", "--sign-state-dir", "s"}} {
 		refused(t, run(append([]string{"start"}, args...)), "start requires")
+	}
+}
+
+func TestASignalEndsAWaitingStartCleanly(t *testing.T) {
+	home := t.TempDir()
+	comet, manifest := filepath.Join(home, "cometbft"), filepath.Join(home, "manifest.json")
+	check(t, os.WriteFile(comet, nil, 0o700))
+	write(t, manifest, fmt.Appendf(nil, `{"platforms":{"%s/%s":{"sha256":"%x"}}}`, runtime.GOOS, runtime.GOARCH, sha256.Sum256(nil)))
+	// Keep a signal that arrives before start listens from ending the test.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	done := make(chan error, 1)
+	go func() {
+		done <- start([]string{"--home", home, "--app-store", t.TempDir(), "--comet", comet, "--manifest", manifest})
+	}()
+	for {
+		check(t, syscall.Kill(os.Getpid(), syscall.SIGTERM))
+		select {
+		case err := <-done:
+			check(t, err)
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 

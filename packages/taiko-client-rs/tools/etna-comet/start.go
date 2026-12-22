@@ -65,7 +65,7 @@ var observer = settings{
 
 // start replaces this process with stock CometBFT. A validator first runs CometBFT without its
 // key until the app trusts the chain and signing can resume.
-func start(args []string) error {
+func start(args []string) (err error) {
 	flags := flag.NewFlagSet("start", flag.ContinueOnError)
 	home := flags.String("home", "", "CometBFT home, with the config.toml that `cometbft init` wrote")
 	store := flags.String("app-store", "", "the app's --data-dir, which publishes the start")
@@ -74,14 +74,20 @@ func start(args []string) error {
 	key := flags.String("priv-key", "", "registered or fallback FilePV key; without it the node is a full node")
 	states := flags.String("sign-state-dir", "", "directory of the key's <chain_id>.json signing states")
 	inbound := flags.String("inbound-peers", "", "comma-separated node IDs that may connect to this validator")
-	if err := flags.Parse(args); err != nil {
+	if err = flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *home == "" || *store == "" || (*key == "") != (*states == "") {
 		return errors.New("start requires --home and --app-store; a validator also needs --priv-key with --sign-state-dir")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
+	defer func() {
+		// A signal before CometBFT has the key ends the start cleanly, as it ends CometBFT.
+		if ctx.Err() != nil {
+			err = nil
+		}
+		stop()
+	}()
 	root, err := filepath.Abs(*home)
 	if err != nil {
 		return err
