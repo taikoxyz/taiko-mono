@@ -179,6 +179,28 @@ pub fn init_signer_state(key_dir: &Path, chain_id: &str) -> Result<()> {
     ])
 }
 
+/// The manifest that pins the Comet under test: `ETNA_COMET_MANIFEST`, else the local test
+/// build's, else the shipped one.
+fn comet_manifest() -> PathBuf {
+    std::env::var_os("ETNA_COMET_MANIFEST").map(PathBuf::from).unwrap_or_else(|| {
+        let built = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/etna-signer/comet-manifest.test.json");
+        if built.is_file() { built } else { shipped_manifest() }
+    })
+}
+
+/// The full-node launcher command (`script/start_etna_full_node.py`); the caller adds
+/// `ETNA_SIGNER_BIN` and `ETNA_COMET_BIN`.
+pub fn full_node_command(home: &Path, app_store: &Path) -> Command {
+    let mut command = Command::new("python3");
+    command
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/start_etna_full_node.py"))
+        .env("ETNA_COMET_HOME", home)
+        .env("ETNA_APP_STORE", app_store)
+        .env("ETNA_COMET_MANIFEST", comet_manifest());
+    command
+}
+
 /// The guarded validator supervisor command (`script/etna_validator.py`); the caller adds
 /// `ETNA_SIGNER_BIN` and how Comet is run. When `home`'s config is readable, it also writes a
 /// [`test_comet_manifest`] beside `home`.
@@ -201,17 +223,9 @@ pub fn supervisor_command(
         command.env("ETNA_P2P_INBOUND_PEER_IDS", inbound);
     }
     if let Ok(config) = fs::read_to_string(home.join("config/config.toml")) {
-        let base =
-            std::env::var_os("ETNA_COMET_MANIFEST").map(PathBuf::from).unwrap_or_else(|| {
-                let built = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../target/etna-signer/comet-manifest.test.json");
-                if built.is_file() { built } else { shipped_manifest() }
-            });
         let manifest = home.with_extension("comet-manifest.json");
-        fs::write(
-            &manifest,
-            serde_json::to_vec_pretty(&test_comet_manifest(&fs::read(base)?, &config)?)?,
-        )?;
+        let base = fs::read(comet_manifest())?;
+        fs::write(&manifest, serde_json::to_vec_pretty(&test_comet_manifest(&base, &config)?)?)?;
         command.env("ETNA_COMET_MANIFEST", manifest);
     }
     Ok(command)

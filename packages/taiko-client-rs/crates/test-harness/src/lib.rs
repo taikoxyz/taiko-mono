@@ -41,8 +41,8 @@ pub use l2::{
 };
 pub use planter::{InboxValues, NextBlock, Planter};
 pub use signer::{
-    init_signer_domains_log, init_signer_state, signer_binary, signer_domains_log, signer_hrs,
-    supervisor_command, test_comet_manifest,
+    full_node_command, init_signer_domains_log, init_signer_state, signer_binary,
+    signer_domains_log, signer_hrs, supervisor_command, test_comet_manifest,
 };
 pub use staking::{
     Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, next_full_store,

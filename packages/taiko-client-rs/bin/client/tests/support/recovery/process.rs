@@ -90,7 +90,9 @@ impl Process {
         Ok(())
     }
     pub fn running(&mut self) -> Result<()> {
-        ensure!(self.child.try_wait()?.is_none(), "process exited: {}", self.output());
+        if let Some(status) = self.child.try_wait()? {
+            anyhow::bail!("process exited ({status}): {}", self.output());
+        }
         Ok(())
     }
     pub fn output(&self) -> String {

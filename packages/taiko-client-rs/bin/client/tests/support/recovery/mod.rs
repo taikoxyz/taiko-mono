@@ -237,9 +237,9 @@ impl Commands {
         )?;
         Ok(Installed { home, app })
     }
-    /// The operator's start on the stores: the app decides and publishes the start (here the
-    /// recovery start c, whose genesis begins at c + 1), the signer step for a new chain_id, then
-    /// the supervisor, which installs the published genesis, or stock Comet with it.
+    /// The operator's start on the stores: the app decides and publishes the start, whose genesis
+    /// begins right above `start_height`, the signer step for a new chain_id, then the supervisor
+    /// or the full-node launcher, which installs the published genesis.
     pub async fn start_recovered(
         &self,
         installed: &Installed,
@@ -285,32 +285,19 @@ impl Commands {
             init_signer_state(key_dir, &genesis.chain_id)?;
         }
         let comet = std::env::var_os("ETNA_COMET_BIN").context("native stock ETNA_COMET_BIN")?;
-        let consensus = match &self.signer {
-            Some(key_dir) => {
-                let mut supervisor = test_harness::supervisor_command(
-                    &installed.home,
-                    &installed.app,
-                    key_dir,
-                    &installed.chain_id()?,
-                )?;
-                supervisor
-                    .env("ETNA_SIGNER_BIN", helper("ETNA_SIGNER_BIN", "etna-signer"))
-                    .env("ETNA_COMET_BIN", &comet);
-                Process::spawn_command(supervisor, log("supervisor"))?
-            }
-            None => {
-                // The full-node launcher's genesis step.
-                fs::copy(
-                    installed.app.join(published_genesis()),
-                    installed.home.join("config/genesis.json"),
-                )?;
-                Process::spawn(
-                    Path::new(&comet),
-                    &["start".into(), "--home".into(), installed.home.display().to_string()],
-                    log("comet"),
-                )?
-            }
+        let mut launcher = match &self.signer {
+            Some(key_dir) => test_harness::supervisor_command(
+                &installed.home,
+                &installed.app,
+                key_dir,
+                &installed.chain_id()?,
+            )?,
+            None => test_harness::full_node_command(&installed.home, &installed.app),
         };
+        launcher
+            .env("ETNA_SIGNER_BIN", helper("ETNA_SIGNER_BIN", "etna-signer"))
+            .env("ETNA_COMET_BIN", &comet);
+        let consensus = Process::spawn_command(launcher, log("comet"))?;
         let lander = if self.lander {
             let rpc = config["rpc"]["laddr"].as_str().context("installed rpc.laddr")?;
             let args = self.lander_args(&rpc.replace("tcp://", "http://"), &self.l2_http, 6);

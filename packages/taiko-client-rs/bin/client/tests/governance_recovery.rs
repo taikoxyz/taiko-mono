@@ -1,4 +1,5 @@
-//! Actual governance recovery from a settled checkpoint with stock consensus and pinned EL.
+//! Actual governance recovery and full-node joins from a settled checkpoint with stock consensus
+//! and pinned EL.
 #[path = "../../../crates/lander/tests/support/mod.rs"]
 mod contracts_support;
 mod support {
@@ -174,6 +175,30 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
     if result.is_err() {
         commands.diagnostics();
         f.anvil.dump_logs();
+    }
+    c.stop().await?;
+    result
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn full_node_joins_at_a_landed_checkpoint() -> Result<()> {
+    test_harness::init_tracing();
+    let f = ContractFixture::deploy_config(4, 600).await?;
+    set_interval_mining(&f.anvil.provider, 1).await?;
+    let signers = (0..4).map(|i| f.signer_storage.path().join(i.to_string())).collect();
+    let c = ContractConsensus::start_native(f.anvil.http.clone(), &f.l2, f.params.clone(), signers)
+        .await?;
+    let commands = Commands::new(&f, &c)?;
+    let result: Result<()> = async {
+        let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
+        wait_checkpoint(&f, &mut lander, 12).await?;
+        support::recovery::full_node::join_at_landed_checkpoint(&f, &c).await?;
+        lander.stop().await
+    }
+    .await;
+    if result.is_err() {
+        commands.diagnostics();
     }
     c.stop().await?;
     result
