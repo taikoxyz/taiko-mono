@@ -1,10 +1,8 @@
-"""Exercise script/build_recovery_runtime.sh with disposable uname/Docker executables, keep the
-alethia-reth pins in agreement, and keep the test recovery image equal to the production runtime
-stages."""
+"""Keep the alethia-reth and CometBFT pins in agreement, and exercise script/build_execution_runtime.sh with a
+disposable Docker executable."""
 import json
 import os
 from pathlib import Path
-import posixpath
 import re
 import shutil
 import subprocess
@@ -16,40 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REVISION = re.search(r"^default_el_image=alethia-reth:etna-([0-9a-f]{40})$",
                      (ROOT / "tests/entrypoint.sh").read_text(), re.M).group(1)
 PINNED = f"alethia-reth:etna-{REVISION}"
-LOG = "with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')\n"
-
-
-class FakeHost:
-    """A temporary directory whose bin/ holds logging uname and docker fakes, first on PATH."""
-
-    def fake_host(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        (self.root / "bin").mkdir()
-        self.log = self.root / "calls"
-        self.env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", CALLS=str(self.log),
-                        UNAME_S="Linux", UNAME_M="x86_64", DOCKER_ARCH="x86_64",
-                        TAIKO_CLIENT_RS_TEST_RUN="fixture-run")
-        for key in ("ALETHIA_RETH_IMAGE", "CARGO_TARGET_DIR", "ETNA_RECOVERY_IMAGE",
-                    "ETNA_HOST_OS_RELEASE", "ETNA_BUILD_TARGET", "CARGO_BUILD_JOBS"):
-            self.env.pop(key, None)
-        self.executable("bin/uname", "#!/usr/bin/env python3\nimport json, os, sys\n" + LOG.format(name="uname") +
-                        "print(os.environ[{'-s': 'UNAME_S', '-m': 'UNAME_M'}[sys.argv[1]]])\n")
-        self.executable("bin/docker", "#!/usr/bin/env python3\nimport json, os, shutil, sys\n" + LOG.format(name="docker") + '''
-if sys.argv[1] == 'info': print(os.environ['DOCKER_ARCH'])
-if sys.argv[1] == 'build':  # keep the context, which the script removes on exit
-    shutil.copytree(sys.argv[-1], os.environ['CONTEXT_COPY'], symlinks=True)
-''')
-
-    def executable(self, name, contents):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(contents)
-        path.chmod(0o755)
-
-    def calls(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
 class AlethiaPins(unittest.TestCase):
@@ -90,6 +54,16 @@ class AlethiaPins(unittest.TestCase):
         self.assertEqual(pin(f"{workflows}test.yml", image), pin(f"{workflows}docker.yml", image))
 
 
+class CometPin(unittest.TestCase):
+    def test_the_image_holds_the_executable_the_manifest_pins(self):
+        manifest = json.loads((ROOT / "comet-manifest.json").read_text())
+        pinned = manifest["platforms"]["linux/amd64"]
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertIn(f"cometbft/cometbft:v0.40.1@{pinned['artifact']['platform_manifest']} AS comet-amd64", dockerfile)
+        self.assertIn(f'echo "{pinned["sha256"]}  /usr/bin/cometbft" | sha256sum -c -', dockerfile)
+        self.assertIn(manifest["source_commit"], dockerfile)
+
+
 def dockerfile_stages(path):
     """[(stage name or None, instructions)] with continuation lines joined; comments and blank lines dropped."""
     stages, parts = [], []
@@ -108,140 +82,40 @@ def dockerfile_stages(path):
     return stages
 
 
-class RecoveryImage(FakeHost, unittest.TestCase):
-    """build_recovery_runtime.sh stages host-built binaries for tests/docker/recovery-runtime.Dockerfile on
-    apt-based Linux hosts and builds the production Dockerfile everywhere else."""
-
-    def setUp(self):
-        self.fake_host()
-        self.package = self.root / "packages/taiko-client-rs"
-        shutil.copytree(ROOT / "script", self.package / "script", ignore=shutil.ignore_patterns("__pycache__"))
-        (self.package / "tests/docker").mkdir(parents=True)
-        shutil.copy(ROOT / "tests/docker/recovery-runtime.Dockerfile", self.package / "tests/docker")
-        shutil.copy(ROOT / "Dockerfile", self.package)
-        shutil.copy(ROOT / "comet-manifest.json", self.package)
-        for name in ("etna-signer", "etna-comet-import", "cometbft"):
-            self.executable(f"packages/taiko-client-rs/target/etna-signer/{name}", f"#!/bin/sh\necho {name}\n")
-        self.client = self.root / "cargo-target/debug/taiko-client"
-        self.executable("cargo-target/debug/taiko-client", "#!/bin/sh\necho host-built client\n")
-        os_release = self.root / "os-release"
-        os_release.write_text('PRETTY_NAME="Ubuntu 26.04 LTS"\nID_LIKE=debian\nID=ubuntu\nVERSION_ID="26.04"\n')
-        self.context = self.root / "context"
-        self.env.update(ETNA_HOST_OS_RELEASE=str(os_release), CONTEXT_COPY=str(self.context),
-                        ETNA_RECOVERY_IMAGE="etna-client-recovery-test:fixture-run", ALETHIA_RETH_IMAGE=PINNED)
-
-    def run_script(self, client=None, bash="bash", **env):
-        self.log.unlink(missing_ok=True)
-        shutil.rmtree(self.context, ignore_errors=True)
-        argv = [] if env.get("ETNA_BUILD_TARGET") else [str(client or self.client)]
-        return subprocess.run([bash, str(self.package / "script/build_recovery_runtime.sh"), *argv],
-                              env={**self.env, **env}, text=True, capture_output=True, timeout=30)
-
-    def build(self):
-        builds = [row for row in self.calls() if row[:2] == ["docker", "build"]]
-        self.assertEqual(len(builds), 1, self.calls())
-        return builds[0]
-
-    def assertOption(self, argv, flag, value):
-        self.assertIn([flag, value], [argv[index:index + 2] for index in range(len(argv) - 1)], argv)
-
-    def test_linux_stages_host_binaries_for_the_test_dockerfile(self):
-        for machine, platform in (("x86_64", "linux/amd64"), ("aarch64", "linux/arm64")):
-            with self.subTest(machine=machine):
-                result = self.run_script(UNAME_M=machine, DOCKER_ARCH=machine, CARGO_BUILD_JOBS="4")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                build = self.build()
-                self.assertEqual([arg for arg in build if arg.startswith("CARGO_BUILD_JOBS=")], [])
-                for flag, value in (("--platform", platform), ("--build-arg", "BASE_IMAGE=ubuntu:26.04"),
-                                    ("--build-arg", f"ALETHIA_RETH_IMAGE={PINNED}"),
-                                    ("--label", "taiko-client-rs.test-run=fixture-run"),
-                                    ("-t", "etna-client-recovery-test:fixture-run")):
-                    self.assertOption(build, flag, value)
-                self.assertNotIn("-f", build)
-                self.assertEqual((self.context / "Dockerfile").read_text(),
-                                 (ROOT / "tests/docker/recovery-runtime.Dockerfile").read_text())
-                staged_client = self.context / "rootfs/app/taiko-client"
-                self.assertEqual(staged_client.read_text(), self.client.read_text())
-                self.assertTrue(os.access(staged_client, os.X_OK))
-
-    def test_staged_layout_matches_production_runtime(self):
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        rootfs = self.context / "rootfs"
-        staged = {"/" + path.relative_to(rootfs).as_posix() for path in rootfs.rglob("*") if not path.is_dir()}
-        production = dockerfile_stages(ROOT / "Dockerfile")
-        runtime_tools, final = dict(production)["runtime-tools"], production[-1][1]
-        self.assertEqual(final[0], "FROM runtime-tools", "the final stage must inherit runtime-tools' WORKDIR")
-        workdir, copied = "/", {}
-        for instruction in runtime_tools + final:
-            keyword, _, arguments = instruction.partition(" ")
-            if keyword == "WORKDIR":
-                workdir = posixpath.join(workdir, arguments)
-            elif keyword == "COPY":
-                copied[posixpath.normpath(posixpath.join(workdir, arguments.split()[-1]))] = instruction
-        # The production-image job covers the importer.
-        self.assertEqual(set(copied) - {"/app/etna-el-import"}, staged | {"/app/alethia-reth"})
-        test_image = dockerfile_stages(ROOT / "tests/docker/recovery-runtime.Dockerfile")[-1][1]
-        expected = [instruction for instruction in runtime_tools if instruction.split()[0] in ("RUN", "WORKDIR", "ENV")]
-        expected += [copied["/app/alethia-reth"], "COPY rootfs/ /",
-                     [instruction for instruction in final if instruction.startswith("ENTRYPOINT ")][-1]]
-        for instruction in expected:
-            self.assertIn(instruction, test_image)
-
-    def test_missing_host_binary_fails_before_docker_build(self):
-        def assert_fails_before_build(result, named):
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(named, result.stderr)
-            self.assertNotIn(["docker", "build"], [row[:2] for row in self.calls()])
-
-        cometbft = self.package / "target/etna-signer/cometbft"
-        cometbft.rename(self.root / "cometbft")
-        assert_fails_before_build(self.run_script(), "target/etna-signer/cometbft")
-        (self.root / "cometbft").rename(cometbft)
-        missing_client = self.root / "nowhere/taiko-client"
-        assert_fails_before_build(self.run_script(client=missing_client), str(missing_client))
-        # Bash 3.2 (macOS /bin/bash) exits 0 through the EXIT trap after a failed ${…:?}.
-        assert_fails_before_build(self.run_script(bash="/bin/bash", ALETHIA_RETH_IMAGE=""), "ALETHIA_RETH_IMAGE")
-
-    def test_other_hosts_build_the_production_dockerfile(self):
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
-        fedora = self.root / "fedora-os-release"
-        fedora.write_text("ID=fedora\nVERSION_ID=43\n")
-        # /bin/bash is Bash 3.2 on macOS.
-        for bash, env in (("bash", {"UNAME_S": "Darwin"}), ("bash", {"ETNA_HOST_OS_RELEASE": str(fedora)}),
-                          ("bash", {"DOCKER_ARCH": "aarch64"}),
-                          ("/bin/bash", {"UNAME_S": "Darwin", "ETNA_BUILD_TARGET": ""}),
-                          ("/bin/bash", {"UNAME_S": "Darwin", "CARGO_BUILD_JOBS": "4"})):
-            with self.subTest(bash=bash, **env):
-                result = self.run_script(bash=bash, **env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                build = self.build()
-                self.assertEqual(build[build.index("-f") + 1], f"{build[-1]}/packages/taiko-client-rs/Dockerfile")
-                self.assertTrue((self.context / "packages/taiko-client-rs/Dockerfile").is_file())
-                self.assertEqual([arg for arg in build if arg.startswith("BASE_IMAGE=")], [])
-                self.assertOption(build, "--label", "taiko-client-rs.test-run=fixture-run")
-                self.assertOption(build, "-t", "etna-client-recovery-test:fixture-run")
-                self.assertNotIn("--target", build)
-                jobs = [arg for arg in build if arg.startswith("CARGO_BUILD_JOBS=")]
-                self.assertEqual(jobs, ["CARGO_BUILD_JOBS=4"] if "CARGO_BUILD_JOBS" in env else [])
-                if jobs:
-                    self.assertOption(build, "--build-arg", "CARGO_BUILD_JOBS=4")
-
-    def test_build_target_builds_only_that_production_stage(self):
-        # Even on a host that would stage host binaries.
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
-        result = self.run_script(bash="/bin/bash", ETNA_BUILD_TARGET="execution-runtime", ETNA_RECOVERY_IMAGE=PINNED,
-                                 CARGO_BUILD_JOBS="4")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        build = self.build()
-        self.assertEqual(build[:4], ["docker", "build", "--platform", "linux/amd64"])
-        self.assertEqual(build[build.index("-f") + 1], f"{build[-1]}/packages/taiko-client-rs/Dockerfile")
-        self.assertOption(build, "--target", "execution-runtime")
-        self.assertOption(build, "--build-arg", "CARGO_BUILD_JOBS=4")
-        self.assertOption(build, "-t", PINNED)
-        self.assertEqual([arg for arg in build if arg.startswith(("BASE_IMAGE=", "ALETHIA_RETH_IMAGE="))], [])
+class ExecutionRuntime(unittest.TestCase):
+    def test_builds_only_the_execution_stage_from_worktree_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / "packages/taiko-client-rs"
+            (package / "script").mkdir(parents=True)
+            shutil.copy(ROOT / "script/build_execution_runtime.sh", package / "script")
+            (package / "Dockerfile").write_text("committed\n")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            (package / "Dockerfile").write_text("uncommitted\n")
+            (root / "bin").mkdir()
+            docker = root / "bin/docker"
+            docker.write_text('''#!/usr/bin/env python3
+import json, os, pathlib, sys
+if sys.argv[1] == 'info':
+    print(os.environ['DOCKER_ARCH'])
+else:
+    dockerfile = pathlib.Path(sys.argv[sys.argv.index('-f') + 1])
+    assert dockerfile == pathlib.Path(sys.argv[-1]) / 'packages/taiko-client-rs/Dockerfile'
+    pathlib.Path(os.environ['CALL']).write_text(json.dumps([dockerfile.read_text()] + sys.argv[1:]))
+''')
+            docker.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}", CALL=str(root / "call"))
+            for machine, platform, jobs in (("x86_64", "linux/amd64", ""), ("aarch64", "linux/arm64", "4")):
+                with self.subTest(machine=machine):
+                    # /bin/bash is Bash 3.2 on macOS.
+                    subprocess.run(["/bin/bash", str(package / "script/build_execution_runtime.sh"), PINNED], check=True,
+                                   env=dict(env, DOCKER_ARCH=machine, CARGO_BUILD_JOBS=jobs), timeout=30)
+                    dockerfile, *build = json.loads((root / "call").read_text())
+                    self.assertEqual(dockerfile, "uncommitted\n")
+                    self.assertEqual(build[:3], ["build", "--platform", platform])
+                    self.assertEqual(build[5:-1], ["--target", "execution-runtime"] +
+                                     (["--build-arg", f"CARGO_BUILD_JOBS={jobs}"] if jobs else []) + ["-t", PINNED])
 
 
 if __name__ == "__main__":

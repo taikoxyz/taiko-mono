@@ -23,7 +23,7 @@ use crate::{
     types::{AnchorState, GenesisRecord, ParentInfo},
 };
 
-/// Checksummed execution payloads retained for local EL crash recovery.
+/// Execution blocks retained for local EL crash recovery.
 mod execution;
 /// The per-height records.
 mod height_log;
@@ -320,8 +320,7 @@ pub enum StoreError {
     /// Replaying a finalized height produced a different execution block.
     #[error("conflicting durable execution block at height {0}")]
     ExecutionConflict(u64),
-    /// An immutable bootstrap record (the recovery bootstrap or the original genesis document)
-    /// already exists with different contents.
+    /// The original genesis document already exists with different contents.
     #[error("conflicting immutable bootstrap record")]
     BootstrapConflict,
     /// The state could not be serialized to JSON.
@@ -467,8 +466,7 @@ impl Store {
         self.comet_hashes().append(height, hash.as_slice())
     }
 
-    /// Deletes the Comet block ID segments wholly below `floor` and returns how many files it
-    /// removed ([`HeightLog::prune_below`]).
+    /// Deletes the Comet block IDs below `floor` and returns how many.
     pub fn prune_comet_hashes(&self, floor: u64) -> Result<usize, StoreError> {
         self.comet_hashes().prune_below(floor)
     }

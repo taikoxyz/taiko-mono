@@ -34,10 +34,10 @@ Addresses and timestamp above are placeholders. `unzen_inbox` is the Inbox that 
 with `--shasta.inbox`; `signal_service_implementation` is the Etna L2 SignalService
 implementation, not the proxy, and `staking_implementation` the `EtnaStaking` implementation,
 not the proxy. The configuration file does not authenticate S. While S is the latest landing checkpoint, the app
-verifies the L2 SignalService proxy's implementation proof at S, then the `EtnaStaking` proxy's
-implementation proof at S against `staking_implementation`, S's header timestamp below the fork
+checks the implementation slots of the L2 SignalService proxy and of the `EtnaStaking` proxy in its
+own EL's state at S against the two configured addresses, S's header timestamp below the fork
 time and its state root against the L1 SignalService checkpoint at S, and that S is the last Unzen
-block (SYNC-9-5a). A proof the EL cannot serve yet keeps signing closed; another implementation
+block (SYNC-9-5a). A state the EL cannot serve keeps signing closed; another implementation
 halts the app. Before every trust grant, whatever the latest checkpoint, it also reads the switching
 EtnaInbox's immutable `etnaForkTime()` by `eth_call` at the hash of the own finalized L1 block
 that proved the checkpoint, so `--l1.http` must serve `eth_call` pinned to a block hash. Signing
@@ -59,14 +59,15 @@ execution engine contradiction does.
 
 ### S's state until the first landing
 
-While the Inbox's latest checkpoint is S, the app proves the L2 SignalService and `EtnaStaking`
+While the Inbox's latest checkpoint is S, the app reads the L2 SignalService and `EtnaStaking`
 proxies' implementation slots at S before it trusts the chain (SYNC-9-5a), and the lander proves
-both for the first proof (PROOF-6.2-46a). Both read them with `eth_getProof` pinned to S's hash
-from their `--l2.http` endpoint (SYNC-9-16). reth answers historical proofs only within
-`--rpc.eth-proof-window` blocks of its head, 0 by default, so once the L2 head passes S the read
-fails: the app keeps signing closed and the lander waits, both retrying. Until the first landing
-is final in own L1, give each such EL a proof window of at least `unsettled_limit` (U) blocks
-plus a margin and keep S's state, or point `--l2.http` at an archive endpoint. Back-pressure
+both for the first proof (PROOF-6.2-46a). Both use their `--l2.http` endpoint, pinned to S's hash:
+the app with `eth_getStorageAt`, the lander with `eth_getProof` (SYNC-9-16). An endpoint without
+S's state keeps the app's signing closed and the lander waiting, both retrying. reth answers
+historical proofs only within `--rpc.eth-proof-window` blocks of its head, 0 by default, so the
+lander's read fails once the L2 head passes S. Until the first landing is final in own L1, keep
+S's state in each such EL, and give the lander's a proof window of at least `unsettled_limit` (U)
+blocks plus a margin or an archive endpoint. Back-pressure
 keeps the head within U blocks of the checkpoint its anchors show, but the head can pass S + U
 once the first landing executes, before it is final. After the first landing no node needs S's
 state. The lander's endpoint needs a proof window of at least `unsettled_limit` +

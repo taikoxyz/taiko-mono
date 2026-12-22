@@ -189,19 +189,9 @@ async fn explicit_l1_domain_mismatch_refuses_bootstrap_before_contract_reads() {
 
 #[tokio::test]
 async fn recovery_app_refuses_external_owner_before_rpc() {
-    use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("app");
-    std::fs::create_dir(&directory).unwrap();
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(abci::ownership::ComponentPaths::new(&directory).unwrap().lock_path().unwrap())
-        .unwrap();
-    file.try_lock().unwrap();
+    let _owner = abci::ownership::ComponentLease::standalone(&directory).unwrap();
     let output = run(&[
         "abci",
         "--l1.http",

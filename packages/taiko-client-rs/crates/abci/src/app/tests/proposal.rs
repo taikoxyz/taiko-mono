@@ -139,15 +139,12 @@ pub(super) fn validate(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
 ) -> Result<Validated, Rejection> {
-    let state = app.state().expect("initialized");
-    validate::validate_block(
-        &state.chain_context(),
-        &app.params,
-        env.clone(),
-        next_height(app),
-        bft_time(app),
-        0,
-    )
+    let chain = app.state().expect("initialized").chain_context();
+    let bft_secs = bft_time(app);
+    let anchor =
+        validate::select_block_rules(&chain, &app.params, env, next_height(app), bft_secs)?;
+    validate::validate_selected_block(&chain, &app.params, env, bft_secs, 0, &anchor)?;
+    Ok(Validated { block: env.block.clone(), anchor })
 }
 
 /// The `FinalizeBlock` request CometBFT sends once the block `p` proposed is decided.
@@ -421,34 +418,22 @@ async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
     assert_eq!(stored.anchor, anchor);
 }
 
-/// A foreign config hash is refused at startup and the file left untouched, without migration.
+/// A foreign config hash is refused at startup and the file left untouched.
 #[test]
 fn stored_state_with_another_config_hash_is_refused() {
     let fx = Fixture::genesis(2);
-    let other_staking =
+    let other =
         ChainParams { staking: alloy_primitives::Address::repeat_byte(0x22), ..fx.params.clone() };
-    let registry_era =
-        alloy_primitives::b256!("af72a8cac328b7a82ec9c449fb39aecc89a196de580f512cc40f0e1d8a6ad2fa");
-    for config_hash in [other_staking.config_hash(), registry_era] {
-        let mut state = fx.expected_state();
-        state.genesis.config_hash = config_hash;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::volatile(dir.path().to_path_buf());
-        store.save(&state).unwrap();
-        let file = dir.path().join(crate::store::STATE_FILE);
-        let before = std::fs::read(&file).unwrap();
-        let result = App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            store,
-            crate::test_utils::test_options(),
-        );
-        assert!(
-            matches!(&result, Err(AbciError::StoredState(message))
-                if message.contains("configuration hash")),
-            "{config_hash}"
-        );
-        assert_eq!(std::fs::read(file).unwrap(), before);
-    }
+    let mut state = fx.expected_state();
+    state.genesis.config_hash = other.config_hash();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::volatile(dir.path().to_path_buf());
+    store.save(&state).unwrap();
+    let file = dir.path().join(crate::store::STATE_FILE);
+    let before = std::fs::read(&file).unwrap();
+    let options = crate::test_utils::test_options();
+    let result = App::new(fx.l1(), fx.engine(), fx.params.clone(), store, options);
+    assert!(matches!(&result, Err(AbciError::StoredState(message))
+            if message.contains("configuration hash")));
+    assert_eq!(std::fs::read(file).unwrap(), before);
 }

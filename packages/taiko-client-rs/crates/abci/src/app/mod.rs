@@ -68,7 +68,7 @@ pub(crate) use switch::etnaForkTimeCall;
 pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use own_l1::OwnL1;
 pub use validate::{
-    ChainContext, Rejection, Validated, check_execution_size, select_block_rules, validate_block,
+    ChainContext, Rejection, Validated, check_execution_size, select_block_rules,
     validate_selected_block,
 };
 
@@ -607,8 +607,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
 /// The latest `ProcessProposal` ACCEPT verdicts by CometBFT block hash, oldest first.
 ///
-/// Reuse is sound because the block hash commits to every request input [`validate_block`]
-/// reads and only `Commit` (which clears the cache) changes the committed state.
+/// Reuse is sound because the block hash commits to every request input the validation reads and
+/// only `Commit` (which clears the cache) changes the committed state.
 /// This trusts the local CometBFT to send the fields its block hash commits to.
 #[derive(Debug, Default)]
 struct Verdicts(VecDeque<(Hash, Validated)>);

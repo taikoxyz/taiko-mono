@@ -234,7 +234,7 @@ fn run(
             _ = stop => {}
         }
     });
-    // Drops every task still alive (the tower-abci connections), closing their sockets.
+    // Drops every task still alive (the ABCI connections), closing their sockets.
     runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
 }
 

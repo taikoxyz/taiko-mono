@@ -19,7 +19,6 @@ use super::{
     *,
 };
 use crate::{
-    app::validate::Rejection,
     engine::EngineError,
     envelope::EtnaEnvelope,
     key::ConsensusKey,
@@ -158,19 +157,6 @@ async fn refused(
     let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
     let mut validator = node(fx, dirs[0].path(), words).await;
     let env = hand_envelope_with_bitmap(&validator, bitmap);
-    let state = validator.state().unwrap();
-    assert_eq!(
-        crate::app::validate_block(
-            &state.chain_context(),
-            &validator.params,
-            env.clone(),
-            next_height(&validator),
-            bft_time(&validator),
-            expected,
-        )
-        .unwrap_err(),
-        Rejection::Rule(violation.clone())
-    );
     let commit = last_commit(&validator, flags);
     let req = process_with(&validator, &env, &commit);
     assert_eq!(process(&mut validator, req.clone()).await, response::ProcessProposal::Reject);

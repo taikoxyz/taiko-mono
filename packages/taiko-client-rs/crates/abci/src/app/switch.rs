@@ -1,7 +1,7 @@
 //! Authentication of the Etna start against own finalized L1 and the own EL.
 
 use alloy_consensus::Header;
-use alloy_primitives::B256;
+use alloy_primitives::{B256, U256};
 use alloy_sol_types::SolCall;
 
 use super::{AbciError, App, within};
@@ -9,7 +9,7 @@ use crate::{
     config::SwitchConfig,
     engine::Engine,
     l1::{L1Source, RawL1Header},
-    switch::{StartCheckpointError, l2_signal_service_address},
+    switch::{IMPLEMENTATION_SLOT, StartCheckpointError, l2_signal_service_address},
     types::GenesisRecord,
 };
 
@@ -63,30 +63,21 @@ impl<L: L1Source, E: Engine> App<L, E> {
         .await?
         .ok_or(AbciError::ElBlockMissing(genesis.genesis_height))?;
         self.check_switch_header(genesis, &header)?;
-        for (contract, what, proxy, built_in) in [
+        for (contract, proxy, built_in) in [
             (
                 "SignalService",
-                "Etna start SignalService proof",
                 l2_signal_service_address(self.params.l2_chain_id),
                 config.signal_service_implementation,
             ),
-            (
-                "EtnaStaking",
-                "Etna start EtnaStaking proof",
-                self.params.staking,
-                config.staking_implementation,
-            ),
+            ("EtnaStaking", self.params.staking, config.staking_implementation),
         ] {
             let implementation = within(
-                what,
+                "Etna start implementation slot",
                 self.opts.engine_timeout,
-                self.engine.proxy_implementation(proxy, genesis.genesis_hash, header.state_root),
+                self.engine.storage_at(proxy, &[IMPLEMENTATION_SLOT], genesis.genesis_hash),
             )
-            .await?
-            .ok_or_else(|| {
-                AbciError::Trust(format!("Etna start {contract} state is unavailable"))
-            })?;
-            if implementation != built_in {
+            .await?;
+            if implementation != [U256::from_be_bytes(built_in.into_word().0)] {
                 return Err(AbciError::SafetyHalt(format!(
                     "Etna start L2 {contract} implementation differs from the built-in one"
                 )));
@@ -210,6 +201,19 @@ mod tests {
     /// The built-in `EtnaStaking` implementation of [`switching_app`].
     const STAKING_IMPLEMENTATION: Address = Address::with_last_byte(0x56);
 
+    /// Stores `implementation` in `proxy`'s implementation slot at the start of `genesis`.
+    fn implement(
+        app: &App<MockL1, MockEngine>,
+        genesis: &GenesisRecord,
+        proxy: Address,
+        implementation: Address,
+    ) {
+        let word = U256::from_be_bytes(implementation.into_word().0);
+        let mut engine = app.engine().state();
+        let words = engine.storage.entry(genesis.genesis_hash).or_default();
+        words.insert((proxy, IMPLEMENTATION_SLOT), word);
+    }
+
     /// The L1 SignalService of [`switching_app`]'s Inbox.
     const L1_SIGNAL_SERVICE: Address = Address::with_last_byte(0x57);
 
@@ -265,24 +269,29 @@ mod tests {
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
         let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
-        let prove = |proxy, implementation| {
-            app.engine().state().proxy_implementations.insert(proxy, Ok(implementation));
+        let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
+        let halted = |result: Result<(), AbciError>| {
+            assert!(
+                matches!(result, Err(AbciError::SafetyHalt(ref reason))
+                if reason.contains("SignalService implementation")),
+                "{result:?}"
+            );
         };
-        prove(fx.params.staking, STAKING_IMPLEMENTATION);
+        implement(fx.params.staking, STAKING_IMPLEMENTATION);
 
-        assert!(matches!(verify().await, Err(AbciError::Trust(_))), "no proof yet");
+        halted(verify().await);
         // The Anchor proxy is not switch evidence.
-        prove(get_treasury_address(fx.params.l2_chain_id), implementation);
-        assert!(matches!(verify().await, Err(AbciError::Trust(_))));
-        prove(signal_service, Address::with_last_byte(3));
-        let result = verify().await;
-        assert!(
-            matches!(result, Err(AbciError::SafetyHalt(ref reason))
-            if reason.contains("SignalService implementation")),
-            "{result:?}"
-        );
-        prove(signal_service, implementation);
+        implement(get_treasury_address(fx.params.l2_chain_id), implementation);
+        halted(verify().await);
+        implement(signal_service, Address::with_last_byte(3));
+        halted(verify().await);
+        implement(signal_service, implementation);
         verify().await.unwrap();
+        // The slot holds the built-in address and nothing above it.
+        let padded = U256::from_be_bytes(implementation.into_word().0) | (U256::ONE << 160);
+        let slot = (signal_service, IMPLEMENTATION_SLOT);
+        app.engine().state().storage.get_mut(&genesis.genesis_hash).unwrap().insert(slot, padded);
+        halted(verify().await);
     }
 
     #[tokio::test]
@@ -293,50 +302,40 @@ mod tests {
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
         let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
-        let prove = |proxy, implementation| {
-            app.engine().state().proxy_implementations.insert(proxy, Ok(implementation));
-        };
+        let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
         let halted_on_staking = |result: &Result<(), AbciError>| {
             matches!(result, Err(AbciError::SafetyHalt(reason))
                 if reason.contains("EtnaStaking implementation"))
         };
 
-        prove(signal_service, Address::with_last_byte(3));
-        prove(fx.params.staking, Address::with_last_byte(4));
+        implement(signal_service, Address::with_last_byte(3));
+        implement(fx.params.staking, Address::with_last_byte(4));
         let result = verify().await;
         assert!(
             matches!(result, Err(AbciError::SafetyHalt(ref reason))
             if reason.contains("SignalService implementation")),
             "{result:?}"
         );
-        prove(signal_service, implementation);
-        let result = verify().await;
-        assert!(halted_on_staking(&result), "{result:?}");
-        prove(fx.params.staking, implementation);
-        let result = verify().await;
-        assert!(halted_on_staking(&result), "{result:?}");
-        app.engine().state().proxy_implementations.remove(&fx.params.staking);
-        prove(Address::with_last_byte(0x99), STAKING_IMPLEMENTATION);
-        let result = verify().await;
-        assert!(
-            matches!(result, Err(AbciError::Trust(ref reason))
-            if reason.contains("EtnaStaking")),
-            "{result:?}"
-        );
-        prove(fx.params.staking, STAKING_IMPLEMENTATION);
+        implement(signal_service, implementation);
+        for wrong in [Address::with_last_byte(4), implementation, Address::ZERO] {
+            implement(fx.params.staking, wrong);
+            implement(Address::with_last_byte(0x99), STAKING_IMPLEMENTATION);
+            let result = verify().await;
+            assert!(halted_on_staking(&result), "{result:?}");
+        }
+        implement(fx.params.staking, STAKING_IMPLEMENTATION);
         app.engine().state().calls.clear();
         verify().await.unwrap();
         let reads: Vec<_> = app
             .engine()
             .calls()
             .into_iter()
-            .filter(|call| matches!(call, EngineCall::ProxyImplementation { .. }))
+            .filter(|call| matches!(call, EngineCall::StorageAt { .. }))
             .collect();
-        let state_root = app.engine().state().chain[&genesis.genesis_height].state_root;
-        let at_s = |proxy| EngineCall::ProxyImplementation {
-            proxy,
+        let at_s = |address| EngineCall::StorageAt {
+            address,
+            slots: vec![IMPLEMENTATION_SLOT],
             hash: genesis.genesis_hash,
-            state_root,
         };
         assert_eq!(reads, [at_s(signal_service), at_s(fx.params.staking)]);
     }
@@ -349,12 +348,9 @@ mod tests {
         let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
-        {
-            let mut engine = app.engine().state();
-            let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-            engine.proxy_implementations.insert(signal_service, Ok(implementation));
-            engine.proxy_implementations.insert(fx.params.staking, Ok(STAKING_IMPLEMENTATION));
-        }
+        let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
+        implement(&app, &genesis, signal_service, implementation);
+        implement(&app, &genesis, fx.params.staking, STAKING_IMPLEMENTATION);
         let state_root = app.engine().state().chain[&genesis.genesis_height].state_root;
         let height = genesis.genesis_height;
         let plant = |signal_service, checkpoint| {
@@ -400,11 +396,8 @@ mod tests {
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, honest, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        {
-            let mut engine = app.engine().state();
-            engine.proxy_implementations.insert(signal_service, Ok(implementation));
-            engine.proxy_implementations.insert(fx.params.staking, Ok(STAKING_IMPLEMENTATION));
-        }
+        implement(&app, &honest, signal_service, implementation);
+        implement(&app, &honest, fx.params.staking, STAKING_IMPLEMENTATION);
         app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
 
         let start = app.engine().state().chain[&honest.genesis_height].clone();

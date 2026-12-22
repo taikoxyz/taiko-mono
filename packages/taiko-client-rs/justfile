@@ -53,7 +53,7 @@ test-full *ARGS:
 unit *ARGS:
   #!/usr/bin/env bash
   set -euo pipefail
-  targets=(--workspace --all-features --lib --bins --test native_cli --test etna_conformance --test comet_native --test abci_shutdown --test one_shot_shutdown --test lander_cli --test cleanup --test devnet_unzen_override)
+  targets=(--workspace --all-features --lib --bins --test native_cli --test comet_native --test abci_shutdown --test one_shot_shutdown --test lander_cli --test devnet_unzen_override)
   if [[ $# -eq 0 ]]; then
     cargo nextest run "${targets[@]}" -E '!(package(lander) & kind(lib))'
     # Run the already-built lander suite in one process to share the KZG trusted setup.

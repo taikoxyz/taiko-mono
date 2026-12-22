@@ -12,12 +12,10 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    task::{Context, Poll},
 };
 
 use crate::wire::{Request, Response};
@@ -25,8 +23,6 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
-use tower::Service;
-use tower_abci::BoxError;
 
 use crate::{
     app::{AbciError, App},
@@ -40,6 +36,9 @@ pub const SAFETY_HALT_EXIT_CODE: i32 = 2;
 
 /// The default ABCI listen address (CometBFT's default `proxy_app`).
 pub const DEFAULT_ADDR: &str = "tcp://127.0.0.1:26658";
+
+/// An error of the listener, a connection or the app, whatever its type.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// How long [`remove_stale_socket`] waits for its probe connection to an existing socket file.
 const SOCKET_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -197,7 +196,7 @@ impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
 /// One queued request and where its answer goes.
 type Job = (Request, oneshot::Sender<Result<Response, BoxError>>);
 
-/// A cloneable [`Service`] queueing requests for the single app worker, in call order.
+/// A cloneable handle queueing requests for the single app worker, in call order.
 #[derive(Clone, Debug)]
 pub struct AppService {
     /// The worker's request queue.
@@ -210,38 +209,19 @@ impl AppService {
         let (requests, queue) = mpsc::unbounded_channel();
         (Self { requests }, tokio::spawn(run_worker(handler, queue, halt)))
     }
+
+    /// Queues `req` and returns the app's answer or error, or [`WorkerGone`].
+    pub async fn call(&self, req: Request) -> Result<Response, BoxError> {
+        let (reply, answer) = oneshot::channel();
+        self.requests.send((req, reply)).map_err(|_| WorkerGone)?;
+        answer.await.map_err(|_| WorkerGone)?
+    }
 }
 
 /// The app worker is gone; requests can no longer be answered.
 #[derive(Debug, thiserror::Error)]
 #[error("the ABCI app worker has stopped")]
 struct WorkerGone;
-
-impl Service<Request> for AppService {
-    /// The app's answer.
-    type Response = Response;
-    /// The app's error, or [`WorkerGone`].
-    type Error = BoxError;
-    /// Resolves when the worker answered.
-    type Future = Pin<Box<dyn Future<Output = Result<Response, BoxError>> + Send>>;
-
-    /// Ready while the worker runs.
-    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), BoxError>> {
-        Poll::Ready(if self.requests.is_closed() { Err(WorkerGone.into()) } else { Ok(()) })
-    }
-
-    /// Queues `req` at once (fixing its place in the order) and returns the answer's future.
-    fn call(&mut self, req: Request) -> Self::Future {
-        let (reply, answer) = oneshot::channel();
-        let queued = self.requests.send((req, reply)).is_ok();
-        Box::pin(async move {
-            if !queued {
-                return Err(WorkerGone.into());
-            }
-            answer.await.map_err(|_| BoxError::from(WorkerGone))?
-        })
-    }
-}
 
 /// Serves `app` on `addr` until the listener fails; a safety halt exits the process.
 pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result<(), ServerError> {
@@ -448,7 +428,7 @@ async fn listen_native(
 }
 
 /// Serves stock unsigned-varint-delimited protobuf messages in connection order.
-async fn native_connection<S>(mut socket: S, mut service: AppService) -> Result<(), BoxError>
+async fn native_connection<S>(mut socket: S, service: AppService) -> Result<(), BoxError>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {

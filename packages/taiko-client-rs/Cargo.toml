@@ -83,7 +83,6 @@ alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", pa
 # consensus
 tendermint = "0.40"
 tendermint-proto = "0.40"
-tower-abci = "0.19"
 
 # networking
 arc-swap = "1.7"

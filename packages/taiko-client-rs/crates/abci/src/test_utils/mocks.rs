@@ -414,7 +414,6 @@ pub(crate) enum EngineCall {
     LatestHeader,
     HistoricalState(B256),
     StorageAt { address: Address, slots: Vec<B256>, hash: B256 },
-    ProxyImplementation { proxy: Address, hash: B256, state_root: B256 },
 }
 
 /// The scriptable state of a [`MockEngine`]: scripted queues first, then a simple EL.
@@ -434,8 +433,6 @@ pub(crate) struct MockEngineState {
     pub(crate) known: HashMap<B256, Header>,
     /// Blocks backfilled at once when an unscripted `forkchoice` names an unknown head.
     pub(crate) backfill: BTreeMap<u64, Header>,
-    /// Each proxy's proven EIP-1967 implementation or error; unlisted proxies have none.
-    pub(crate) proxy_implementations: BTreeMap<Address, Result<Address, EngineError>>,
     /// Storage words by block hash, then account and slot; unlisted slots read zero.
     pub(crate) storage: BTreeMap<B256, BTreeMap<(Address, B256), U256>>,
     /// Scripted `storage_at` answers (before falling back to `storage`).
@@ -591,17 +588,6 @@ impl MockEngine {
 
 #[async_trait]
 impl Engine for MockEngine {
-    async fn proxy_implementation(
-        &self,
-        proxy: Address,
-        hash: B256,
-        state_root: B256,
-    ) -> Result<Option<Address>, EngineError> {
-        let mut state = self.state();
-        state.calls.push(EngineCall::ProxyImplementation { proxy, hash, state_root });
-        state.proxy_implementations.get(&proxy).cloned().transpose()
-    }
-
     async fn check_capabilities(&self) -> Result<(), EngineError> {
         self.pause().await;
         let mut state = self.state();

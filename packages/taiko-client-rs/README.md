@@ -73,7 +73,7 @@ asks the app's private control socket before every signature (see
 | `crates/protocol/`     | Shared helpers: blob coder, mix hash, Etna `extraData`, EIP-4396 base fee                                                         |
 | `crates/rpc/`          | Engine API and JWT helpers                                                                                                        |
 | `crates/test-harness/` | Docker devnet (anvil, alethia-reth, CometBFT)                                                                                     |
-| `docs/`                | Etna handoff, first-block repair, recovery and conformance                                                                        |
+| `docs/`                | Etna handoff, first-block repair and recovery                                                                                     |
 | `tools/`               | `etna-signer` (the guarded signer, supervisor helpers and `etna-comet-import`, in Go) and `etna-el-import` (the EL import helper) |
 | `script/`              | Maintenance scripts (artifact generation, signer builds)                                                                          |
 | `tests/`               | The integration test entrypoint and the test JWT secret                                                                           |
@@ -101,17 +101,15 @@ Validators sign with stock CometBFT v0.40.1 `secp256k1eth` consensus keys; node 
 separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deployment domain that
 `abci-genesis` writes.
 
-Never reset signed state or Comet history to force a start. The app keeps its per-height records
-(`comet-hash-*.log`, `execution-block-*.log`) in the
-append-only segment logs `crates/abci/src/store/segments.rs` describes, fsynced on append; commits
-delete whole segments below the checkpoint the committed anchor proves. A crash during an append can
-leave only a cut or zero-filled last record, which the next append truncates. This assumes a
-filesystem that writes an append's data before it updates the file size, the ordered-data guarantee
-of ext4's default `data=ordered` mode; verify that the filesystem under the app store gives it.
-Without it, as with ext4's `data=writeback`, a crash can leave a last header that reads as damage. A
-damaged segment stops the node. Repair it by starting a fresh node at a landed checkpoint
-([Join at a landed checkpoint](#join-at-a-landed-checkpoint)); do not delete, truncate or edit these files by hand: without them
-trust stays closed. `abci-state.json` also holds
+Never reset signed state or Comet history to force a start. The app keeps two records of each
+height, each in a file named by the height: the Comet block hash in `comet-hash/` and the execution
+block's RLP in `execution-block/`, both under the app data directory. It writes each file under a
+temporary name, fsyncs and renames it, and fsyncs the directory, before it saves the app state of
+that height. When a commit raises the checkpoint that the committed anchor proves, the app deletes
+the files below that checkpoint. Do not delete or edit these files by hand: without the Comet hash
+of the checkpoint, trust stays closed, and a damaged Comet hash or an execution block that
+contradicts the committed chain stops the node. Repair a damaged record by starting a fresh node at
+a landed checkpoint ([Join at a landed checkpoint](#join-at-a-landed-checkpoint)). `abci-state.json` also holds
 the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
 set that signs the height after next (`next_validators`) and where the sets of the next two heights
 come from (`signers`).
@@ -120,13 +118,11 @@ unknown-execution-state Engine error (`-38100`); repair its cause before restart
 shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
 safety halt: upgrade the client.
 
-The app fsyncs a checksummed RLP execution body before acknowledging each finalized block,
-then publishes the committed AppState through the existing atomic barrier. After an EL restart,
+The app saves the execution block before it acknowledges `FinalizeBlock`. After an EL restart,
 startup and proposal retries can re-feed a lost suffix from these local bodies without peers.
 Recovery authenticates the chain backward from the committed EL hash and replays forward with
-bounded memory; it never makes an uncommitted proposal canonical. Keep `execution-block-*.log`
-alongside the app data. Bodies are retained from the segment of the checkpoint the committed
-anchor proves: an EL that lost blocks below it needs them from peers or a snapshot, since the
+bounded memory; it never makes an uncommitted proposal canonical. An EL that lost blocks below the
+checkpoint that the committed anchor proves needs them from peers or a snapshot, since the
 local bodies are gone. A recovery or a start at a landed checkpoint sets a new boundary in a fresh app
 directory; keep older directories under the existing recovery retention policy. Missing or corrupt
 auxiliary bodies keep the request pending; missing state at the generation start or at the
@@ -241,9 +237,9 @@ verifies its authenticated c/R start and generation genesis; see the
 On a network that switched from Unzen (a nonzero Etna start S and a `[switch]` table), run
 alethia-reth with exactly the client's `fork_timestamp`, and give the app an `--l1.http` that
 serves `eth_call` pinned to a block hash. Until the first landing is final in own L1,
-`--l2.http` must also serve proofs of S's state. The handoff runbook describes
+`--l2.http` must also serve S's state. The handoff runbook describes
 [these checks](docs/unzen-etna-handoff.md#required-deployment-inputs) and
-[the proof window they need](docs/unzen-etna-handoff.md#ss-state-until-the-first-landing).
+[the state they need](docs/unzen-etna-handoff.md#ss-state-until-the-first-landing).
 
 A safety halt (a committed block or the execution engine contradicting the app state) exits the
 process with status 2. Investigate before restarting. An expired anchor or back-pressure can
@@ -1027,16 +1023,8 @@ just clippy     # doc lints on library code, then every target with -D warnings
 
 ### Tests
 
-The [client conformance vectors](crates/abci/tests/fixtures/etna_conformance/README.md) hold
-model regressions (`block_rules`, `block_size`), which establish no conformance
-to the latest Etna specification, and two client-owned families transcribed from the
-specification, `miss_bitmap` and `candidate`, which run the client's `missBitmap` derivation and
-signing-set decision; the fixture README records their provenance. Staking contract vectors
-belong to the contract harness.
-
-- `just unit` runs all unit tests, the Docker-free CLI startup/shutdown and entrypoint cleanup
-  process tests, abci's Etna conformance vectors and etna-core's CometBFT vectors, then the
-  workspace doctests. No Docker needed.
+- `just unit` runs all unit tests, the Docker-free CLI startup/shutdown process tests
+  and etna-core's CometBFT vectors, then the workspace doctests. No Docker needed.
   By default, it runs lander's library test binary in one process to load the KZG trusted setup
   once. With extra arguments, nextest also runs lander's library tests and applies the filters.
 - `just test` runs the serial Docker integration scenarios in `crates/abci/tests`,
@@ -1066,18 +1054,12 @@ belong to the contract harness.
   Extra arguments go to `cargo nextest run`. Use `just test --test staking` for the staking suite.
   Pull requests skip the L1 finality stall. `just test-full` runs every scenario, as CI does
   on main and on manual dispatch.
-  `tests/entrypoint.sh` lists selected cases before Docker checks and prepares their images and
-  native helpers. For example, `just test --test cleanup` only needs the Foundry 1.8.5 image.
-  The recovery image is built for its Linux consumer. On an ubuntu or
-  debian Linux host, that image is the test-only `tests/docker/recovery-runtime.Dockerfile` on
-  the host's own distribution, holding the client binary the listing built and the host-built
-  signer and Comet helpers; other hosts build the production `Dockerfile`, which compiles the
-  release binaries. Without `ALETHIA_RETH_IMAGE`, the entrypoint builds the pinned EL source once
-  into the local `alethia-reth:etna-<revision>` image (the production `execution-runtime` target)
-  and reuses it while present; it never pulls that image. CI sets `ALETHIA_RETH_IMAGE` to the
-  published image of that revision instead.
-  Unsupported nextest run-only options conservatively prepare all images and helpers, after listing
-  without those options. Override images with `ANVIL_IMAGE`,
+  `tests/entrypoint.sh` checks Docker, prepares every image and native helper whatever the
+  selection, then runs the selected scenarios. Without `ALETHIA_RETH_IMAGE`, it builds the pinned
+  EL source once into the local `alethia-reth:etna-<revision>` image (the production
+  `execution-runtime` target) and reuses it while present; it never pulls that image. CI sets
+  `ALETHIA_RETH_IMAGE` to the published image of that revision instead.
+  Override images with `ANVIL_IMAGE`,
   `ALETHIA_RETH_IMAGE`, `COMETBFT_IMAGE` and `LANDER_ANVIL_IMAGE`, or set
   `PULL_POLICY=missing` to reuse local images. `just unit` also verifies the committed contract
   artifact hashes.

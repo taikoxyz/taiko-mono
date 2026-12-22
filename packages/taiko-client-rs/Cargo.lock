@@ -22,7 +22,6 @@ dependencies = [
  "async-trait",
  "etna-core",
  "k256",
- "libc",
  "once_cell",
  "prometheus",
  "proptest",
@@ -39,7 +38,6 @@ dependencies = [
  "tokio",
  "toml",
  "tower",
- "tower-abci",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -10263,25 +10261,6 @@ dependencies = [
  "tokio-util",
  "tower-layer",
  "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "tower-abci"
-version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f20500d25342b86338bc9e053694dd199e9dafbc1044126a54ce378bfbbcfa5"
-dependencies = [
- "bytes",
- "futures",
- "pin-project",
- "prost 0.13.5",
- "tendermint",
- "tendermint-proto",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tower",
  "tracing",
 ]
 

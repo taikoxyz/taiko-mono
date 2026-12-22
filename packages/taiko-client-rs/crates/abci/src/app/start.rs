@@ -13,8 +13,8 @@ use serde::Serialize;
 use tracing::info;
 
 use super::{
-    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff, landed::verified_genesis,
-    within,
+    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff, init::parent_info,
+    landed::verified_genesis, within,
 };
 use crate::{
     config::ChainParams,
@@ -27,7 +27,7 @@ use crate::{
     recovery::{RecoveryError, build_recovery_genesis},
     rules::decode_extra_data_prefix,
     store::{AppState, Store, StoreError},
-    types::AnchorState,
+    types::{AnchorState, ParentInfo},
 };
 
 /// The file of the published genesis document, under [`Store::start_dir`].
@@ -50,6 +50,10 @@ pub enum Start {
         genesis: GenesisDoc,
         /// The checkpoint.
         trust: TrustRoot,
+        /// The own-L1 anchor of its block.
+        anchor: Box<AnchorState>,
+        /// Its block as the parent of the next one.
+        parent: Box<ParentInfo>,
     },
     /// The store is empty and the EL head is the generation's start, or a superseded chain's
     /// block above it: CometBFT starts from genesis and `InitChain` verifies it.
@@ -201,8 +205,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
         let start = app.decide_start().await?;
         match &start {
-            Start::Landed { genesis, trust } if app.state.is_none() => {
-                app.install_landed(genesis, *trust).await.map_err(Box::new)?;
+            Start::Landed { genesis, trust, anchor, parent } if app.state.is_none() => {
+                app.install_landed(genesis, *trust, anchor, parent).await.map_err(Box::new)?;
             }
             Start::Genesis(genesis) if app.state.is_none() => {
                 app.install_start(genesis).await.map_err(Box::new)?;
@@ -468,6 +472,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut found =
             (q == s && q_hash == record.el_hash) || (q + 1 == s && head.parent_hash == q_hash);
         let mut child = head.clone();
+        let mut grandparent_timestamp = None;
         for number in (floor..s).rev() {
             let header =
                 self.required_header(number, floor, "a start at a landed checkpoint").await?;
@@ -480,6 +485,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
             found |= (number == q && header.hash_slow() == q_hash) ||
                 (number == q + 1 && header.parent_hash == q_hash);
+            grandparent_timestamp.get_or_insert(header.timestamp);
             child = header;
         }
         if !found {
@@ -489,7 +495,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         self.check_state(&head).await?;
         let trust = TrustRoot { height: s, hash: record.comet_hash, app_hash: record.el_hash };
-        Ok(Start::Landed { genesis, trust })
+        let grandparent_timestamp = grandparent_timestamp.expect("the floor is below s > start");
+        let parent = parent_info(&head, record.el_hash, grandparent_timestamp);
+        Ok(Start::Landed { genesis, trust, anchor: Box::new(anchor), parent: Box::new(parent) })
     }
 
     /// The slot 257 record of `height` proven at the frontier, if it is a landing of the

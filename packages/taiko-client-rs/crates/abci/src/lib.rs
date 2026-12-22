@@ -32,7 +32,7 @@ pub mod ownership;
 pub mod recovery;
 /// Header derivation and block-validity predicates.
 pub mod rules;
-/// The tower-abci socket server: one sequential app worker behind CometBFT's four connections.
+/// The socket server: one sequential app worker behind CometBFT's four connections.
 pub mod server;
 /// The persisted app state and its atomic file store.
 pub mod store;

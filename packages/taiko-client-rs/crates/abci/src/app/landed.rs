@@ -5,10 +5,7 @@
 //! ([`super::start`]).
 
 use super::{
-    AbciError, App, check_stored_state,
-    finalize::{Backoff, kept_fallback_keys},
-    start::TrustRoot,
-    within,
+    AbciError, App, check_stored_state, finalize::kept_fallback_keys, start::TrustRoot, within,
 };
 use crate::{
     ChainParams,
@@ -20,61 +17,35 @@ use crate::{
     },
     l1::{L1Source, OwnFinality, header_at, layout::inbox, own_finality, verify_anchor_witness},
     recovery::{RecoveryError, check_recovery_canonicality},
-    rules::decode_extra_data_prefix,
-    store::{AppState, ExecutionFloor, Signers},
-    types::AnchorState,
+    store::{ExecutionFloor, Signers},
+    types::{AnchorState, ParentInfo},
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Installs the state after the landed checkpoint `trust`, which the start decision
-    /// authenticated against the own EL and L1. Missing input is waited for. The state is saved
-    /// last, so after a crash an empty store starts over.
+    /// Installs the state after the landed checkpoint `trust`, whose own-L1 `anchor` and EL block
+    /// `parent` the start decision authenticated (DATA-5.4-2a). The state is saved last, so after a
+    /// crash an empty store starts over.
     pub(super) async fn install_landed(
         &mut self,
         genesis: &GenesisDoc,
         trust: TrustRoot,
+        anchor: &AnchorState,
+        parent: &ParentInfo,
     ) -> Result<(), AbciError> {
-        let mut backoff = Backoff::startup("the start at a landed checkpoint", trust.height);
-        let state = loop {
-            match self.landed_state(genesis, trust).await {
-                Ok(derived) => break derived,
-                Err(error) => {
-                    self.await_startup_input(&mut backoff, "the landed state", error).await?
-                }
-            }
-        };
-        // The latest finalized checkpoint may be s itself, whose Comet block ID trust compares.
-        self.store.save_comet_hash(trust.height, trust.hash)?;
-        self.install(genesis, state)
-    }
-
-    /// One attempt to derive the state after s from the own EL and the own finalized L1
-    /// (DATA-5.4-2a).
-    async fn landed_state(
-        &self,
-        genesis: &GenesisDoc,
-        trust: TrustRoot,
-    ) -> Result<AppState, AbciError> {
         let s = trust.height;
-        let floor = ExecutionFloor { number: s, hash: trust.app_hash };
         let fixed = verify_original_genesis(genesis, &self.params)?;
-        self.check_execution_floor(floor).await?;
-        let header = self.el_header(s).await?;
-        let extra = decode_extra_data_prefix(&header.extra_data).map_err(|error| {
-            AbciError::SafetyHalt(format!("block {s} carries no Etna extraData: {error}"))
-        })?;
-        let anchor = self.own_anchor(extra.anchor).await?;
-        let parent = self.parent_info(&header, floor.hash).await?;
-        let mut state = fixed.start_state(genesis.chain_id.clone(), parent, anchor);
+        let mut state = fixed.start_state(genesis.chain_id.clone(), parent.clone(), anchor.clone());
         state.last_height = s;
         state.last_comet_hash = trust.hash;
-        state.execution_floor = Some(floor);
+        state.execution_floor = Some(ExecutionFloor { number: s, hash: trust.app_hash });
         let (set, after, anchored) = self.decide_signers(&state, s).await?;
         state.next_validators = set.members;
         state.signers = Signers { next: None, after };
         state.fallback_keys = kept_fallback_keys(&state, anchored);
         check_stored_state(&state, &self.params)?;
-        Ok(state)
+        // The latest finalized checkpoint may be s itself, whose Comet block ID trust compares.
+        self.store.save_comet_hash(s, trust.hash)?;
+        self.install(genesis, state)
     }
 
     /// Checks the L1 evidence of a verified genesis document against the own finalized L1: its

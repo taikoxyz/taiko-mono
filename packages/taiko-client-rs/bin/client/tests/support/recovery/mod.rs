@@ -22,7 +22,7 @@ use test_harness::{CmtClient, ContractConsensus, DEV_KEY, mine_l1_blocks};
 use url::Url;
 
 pub const CLIENT: &str = env!("CARGO_BIN_EXE_taiko-client");
-pub fn package() -> PathBuf {
+fn package() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
@@ -44,11 +44,6 @@ impl Liveness for Process {
     }
 }
 
-/// The published start's genesis document, relative to the app directory.
-pub fn published_genesis() -> PathBuf {
-    Path::new(abci::store::START_DIR).join(abci::app::start::GENESIS_FILE)
-}
-
 /// The new generation's fresh stores: a Comet home holding only the stopped node's config and
 /// node key, and an app directory the app creates.
 pub struct Installed {
@@ -62,7 +57,8 @@ impl Installed {
     }
     /// The genesis document the app published at its start.
     pub fn genesis(&self) -> Result<abci::GenesisDoc> {
-        Ok(serde_json::from_slice(&fs::read(self.app.join(published_genesis()))?)?)
+        let published = self.app.join(abci::store::START_DIR).join(abci::app::start::GENESIS_FILE);
+        Ok(serde_json::from_slice(&fs::read(published)?)?)
     }
     /// The published genesis chain ID.
     pub fn chain_id(&self) -> Result<String> {
@@ -168,23 +164,6 @@ impl Commands {
             lander: true,
         })
     }
-    fn lander_prefix(key: &Path, max_blocks: u64) -> Vec<String> {
-        [
-            "lander",
-            "--signing-key",
-            &key.display().to_string(),
-            "--max-blocks",
-            &max_blocks.to_string(),
-            "--poll.interval",
-            "100",
-            "--confirmations",
-            "1",
-            "--tx.resubmission-timeout",
-            "1",
-        ]
-        .map(String::from)
-        .to_vec()
-    }
     pub fn start_lander(&self, c: &CmtClient, http: &url::Url) -> Result<Process> {
         let args = self.lander_args(c.url().as_str(), http, 6);
         Process::spawn(Path::new(CLIENT), &args, self.dir.path().join("original-lander.log"))
@@ -198,7 +177,21 @@ impl Commands {
         Ok(())
     }
     fn lander_args(&self, comet: &str, http: &Url, max_blocks: u64) -> Vec<String> {
-        let mut args = Self::lander_prefix(&self.key, max_blocks);
+        let mut args = [
+            "lander",
+            "--signing-key",
+            &self.key.display().to_string(),
+            "--max-blocks",
+            &max_blocks.to_string(),
+            "--poll.interval",
+            "100",
+            "--confirmations",
+            "1",
+            "--tx.resubmission-timeout",
+            "1",
+        ]
+        .map(String::from)
+        .to_vec();
         args.extend(self.public_endpoints(http));
         args.extend(["--comet.http", comet].map(String::from));
         args

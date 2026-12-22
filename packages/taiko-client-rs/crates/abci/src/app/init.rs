@@ -65,16 +65,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if fixed.recovery.is_none() {
             self.check_switch_header(&fixed.genesis, &header)?;
         }
-        self.parent_info(&header, hash).await
-    }
-
-    /// `header`, which must be the block `hash`, as the parent of the next block.
-    pub(super) async fn parent_info(
-        &self,
-        header: &Header,
-        hash: B256,
-    ) -> Result<ParentInfo, AbciError> {
-        let number = header.number;
         let found = header.hash_slow();
         if found != hash {
             return Err(AbciError::SafetyHalt(format!(
@@ -92,16 +82,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         } else {
             0
         };
-        Ok(ParentInfo {
-            number,
-            hash,
-            timestamp: header.timestamp,
-            gas_limit: header.gas_limit,
-            gas_used: header.gas_used,
-            base_fee: header.base_fee_per_gas.unwrap_or(0),
-            difficulty: header.difficulty,
-            grandparent_timestamp,
-        })
+        Ok(parent_info(&header, hash, grandparent_timestamp))
     }
 
     /// Handles `InitChain`, which CometBFT sends while the app reports height 0: the request must
@@ -148,6 +129,20 @@ impl<L: L1Source, E: Engine> App<L, E> {
         within("EL header read", self.opts.engine_timeout, self.engine.header_by_number(number))
             .await?
             .ok_or(AbciError::ElBlockMissing(number))
+    }
+}
+
+/// `header`, whose hash is `hash`, as the parent of the next block.
+pub(super) fn parent_info(header: &Header, hash: B256, grandparent_timestamp: u64) -> ParentInfo {
+    ParentInfo {
+        number: header.number,
+        hash,
+        timestamp: header.timestamp,
+        gas_limit: header.gas_limit,
+        gas_used: header.gas_used,
+        base_fee: header.base_fee_per_gas.unwrap_or(0),
+        difficulty: header.difficulty,
+        grandparent_timestamp,
     }
 }
 

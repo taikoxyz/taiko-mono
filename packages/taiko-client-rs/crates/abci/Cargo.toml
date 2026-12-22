@@ -28,7 +28,6 @@ prost = { workspace = true }
 tendermint = { workspace = true }
 tendermint-proto = { workspace = true }
 tower = { workspace = true }
-tower-abci = { workspace = true }
 
 # taiko
 alethia-reth-primitives = { workspace = true }
@@ -42,7 +41,6 @@ prometheus = { workspace = true }
 tracing = { workspace = true }
 
 # types
-libc = "0.2"
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }

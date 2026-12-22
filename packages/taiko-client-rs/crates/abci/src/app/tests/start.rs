@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
-    genesis::{build_genesis, verify_original_genesis},
+    genesis::{GenesisDoc, build_genesis, verify_original_genesis},
     l1::layout::inbox,
     rules::chain_id_for,
     test_utils::{
@@ -119,6 +119,43 @@ async fn an_unwritten_etna_start_waits() {
     inbox.genesis = None;
     fx.advance_l1(app.l1(), fx.genesis.l1_0 + 1, &inbox);
     assert!(waits(&app).await.contains("the Etna start is not written"));
+}
+
+/// A fresh node whose store holds the genesis document of [`Fixture::genesis`].
+async fn holding_genesis(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, GenesisDoc) {
+    let app = at_genesis(fx, dir);
+    let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
+    app.store.save_original_genesis(&doc).unwrap();
+    (app, doc)
+}
+
+/// The Inbox of the own finalized L1 block holds the start before the `L1_0` that the stored
+/// document names is final there.
+#[tokio::test]
+async fn a_stored_genesis_document_waits_until_its_l1_0_is_final() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let (app, doc) = holding_genesis(&fx, dir.path()).await;
+    let l1_0 = fx.genesis.l1_0;
+    fx.advance_l1(app.l1(), l1_0 - 1, &fx.inbox);
+    let reason = waits(&app).await;
+    assert!(reason.contains(&format!("L1 block {l1_0}")), "{reason}");
+    app.l1().set_finalized(l1_0);
+    assert_eq!(decided(&app).await, Start::Genesis(doc));
+}
+
+#[tokio::test]
+async fn a_stored_genesis_document_off_the_own_l1_is_refused() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _) = holding_genesis(&fx, dir.path()).await;
+    let l1_0 = fx.genesis.l1_0;
+    fx.advance_l1(app.l1(), l1_0 + 1, &fx.inbox);
+    let other = l1_header(l1_0, Fixture::l1_timestamp(l1_0) + 1);
+    app.l1().insert_block(other, TestState::new(filler_accounts()));
+    let reason = refused(&app).await;
+    assert!(reason.contains(&format!("genesis L1 block {l1_0} is not on the own L1")), "{reason}");
+    assert_eq!(app.store.fatal_evidence().unwrap(), None);
 }
 
 /// A store of the current generation resumes; one that a recovery superseded is refused with
@@ -276,8 +313,11 @@ async fn a_fresh_node_at_a_landed_checkpoint_starts_from_its_landing_record() {
         let (p, app, _dir) = landed_node(landings).await;
         let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
         let app_hash = app.engine().state().chain[&S].hash_slow();
+        let start = decided(&app).await;
+        assert!(matches!(start, Start::Landed { .. }), "{start:?}");
+        assert_eq!(start.genesis(), &genesis);
         let trust = TrustRoot { height: S, hash: S_COMET_HASH, app_hash };
-        assert_eq!(decided(&app).await, Start::Landed { genesis, trust });
+        assert_eq!(start.trust_root(), Some(trust));
     }
 }
 
@@ -338,7 +378,14 @@ async fn publication_replaces_the_earlier_start() {
     let store = Store::volatile(dir.path().into());
     let trust =
         TrustRoot { height: 27, hash: B256::repeat_byte(0xab), app_hash: B256::repeat_byte(0xcd) };
-    Start::Landed { genesis: doc.clone(), trust }.publish(&store).unwrap();
+    let state = fx.expected_state();
+    let landed = Start::Landed {
+        genesis: doc.clone(),
+        trust,
+        anchor: Box::new(state.anchor),
+        parent: Box::new(state.parent),
+    };
+    landed.publish(&store).unwrap();
     let published = store.start_dir();
     assert_eq!(
         std::fs::read_to_string(published.join(GENESIS_FILE)).unwrap(),

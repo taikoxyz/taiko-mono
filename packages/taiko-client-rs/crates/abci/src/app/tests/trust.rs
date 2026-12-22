@@ -10,7 +10,7 @@ use crate::{
     config::SwitchConfig,
     envelope::EtnaEnvelope,
     l1::{L1Error, layout::inbox},
-    switch::l2_signal_service_address,
+    switch::{IMPLEMENTATION_SLOT, l2_signal_service_address},
     test_utils::{
         GenesisSpec, InboxStorage, L1Call, TestState, filler_accounts, inbox_account, l1_header,
     },
@@ -673,9 +673,10 @@ async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
     assert!(!restarted.trust.is_ready());
 }
 
-/// At a nonzero start S trust also needs the `EtnaStaking` implementation proven; none waits.
+/// At a nonzero start S trust also needs the `EtnaStaking` implementation; an EL that cannot serve
+/// the state at S waits.
 #[tokio::test]
-async fn missing_staking_proof_keeps_trust_closed() {
+async fn unavailable_staking_implementation_keeps_trust_closed() {
     const S: u64 = 1;
     let signal_service_implementation = Address::with_last_byte(0x55);
     let staking_implementation = Address::with_last_byte(0x56);
@@ -695,30 +696,29 @@ async fn missing_staking_proof_keeps_trust_closed() {
     let record = inbox::landing_record_slots(S)[0];
     finalize_inbox_with_word(&app, &fx, &fx.inbox_with(S), record, U256::from(S));
     let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-    app.engine()
-        .state()
-        .proxy_implementations
-        .insert(signal_service, Ok(signal_service_implementation));
+    let word = |address: Address| U256::from_be_bytes(address.into_word().0);
+    app.engine().state().storage.insert(
+        fx.genesis_hash(),
+        [
+            ((signal_service, IMPLEMENTATION_SLOT), word(signal_service_implementation)),
+            ((fx.params.staking, IMPLEMENTATION_SLOT), word(staking_implementation)),
+        ]
+        .into(),
+    );
 
     let closed = |app: &App<MockL1, MockEngine>, needle: &str| {
         assert!(!app.trust.is_ready());
         let reason = app.trust.reason.as_deref().unwrap_or_default();
         assert!(reason.contains(needle), "{reason}");
     };
+    app.engine().state().storage_script.extend([
+        Ok(vec![word(signal_service_implementation)]),
+        Err(crate::EngineError::Transport("the EL pruned the state at S".into())),
+    ]);
     app.refresh_trust().await.unwrap();
-    closed(&app, "Etna start EtnaStaking state is unavailable");
-    app.engine().state().proxy_implementations.insert(
-        fx.params.staking,
-        Err(crate::EngineError::Transport("proof past the EL's proof window".into())),
-    );
-    app.refresh_trust().await.unwrap();
-    closed(&app, "proof past the EL's proof window");
+    closed(&app, "the EL pruned the state at S");
     assert!(app.store.fatal_evidence().unwrap().is_none());
 
-    app.engine()
-        .state()
-        .proxy_implementations
-        .insert(fx.params.staking, Ok(staking_implementation));
     let state_root = app.engine().state().chain[&S].state_root;
     app.l1().plant_start_checkpoint(
         fx.params.inbox,

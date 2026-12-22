@@ -10,11 +10,11 @@ use super::{
     finalize::{multi_height_run_of, short_limit},
     proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
     recovery_init::document,
-    start::{decided, landed_s, plant_landings, refused},
+    start::{landed_s, plant_landings, refused},
     *,
 };
 use crate::{
-    app::start::{GENESIS_FILE, Start, StartError, TRUST_ROOT_FILE, header_floor},
+    app::start::{GENESIS_FILE, StartError, TRUST_ROOT_FILE, header_floor},
     genesis::AppStateJson,
     l1::L1Error,
     recovery::RecoveryWitness,
@@ -199,18 +199,16 @@ async fn a_landed_start_proposes_and_accepts_the_first_block() {
     }
 }
 
-/// An unavailable own L1 leaves the install waiting.
+/// An unavailable own L1 leaves the start waiting.
 #[tokio::test(start_paused = true)]
-async fn a_landed_install_waits_for_an_unavailable_l1() {
+async fn a_landed_start_waits_for_an_unavailable_l1() {
     let fx = short_limit();
     let p = Producer::run(&fx).await;
     let dir = tempfile::tempdir().unwrap();
     let (l1, engine) = p.landed(&fx);
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    let Start::Landed { genesis, trust } = decided(&app).await else { panic!("no landed start") };
     let down = || Err(L1Error::Rpc("connection refused".into()));
-    app.l1().state().finalized_script.extend([down(), down(), down()]);
-    app.install_landed(&genesis, trust).await.unwrap();
+    l1.state().finalized_script.extend([down(), down(), down()]);
+    let app = open(&fx, (l1, engine), dir.path()).await.unwrap();
     assert!(app.l1().state().finalized_script.is_empty());
     assert_eq!(app.state().unwrap().last_height, S);
 }

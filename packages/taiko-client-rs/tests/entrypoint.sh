@@ -2,13 +2,14 @@
 #
 # Runs the selected ignored ABCI, lander, and CLI integration scenarios. Most
 # scenarios boot their own devnet through the Docker CLI
-# (`crates/test-harness`: anvil as L1, alethia-reth, CometBFT) and removes it
-# afterwards, so this script only checks docker, prepares the images and runs the
-# scenarios one at a time. Extra arguments are forwarded to `cargo nextest run`,
+# (`crates/test-harness`: anvil as L1, alethia-reth, CometBFT) and remove it
+# afterwards, so this script only checks docker, prepares every image and native
+# helper, whatever is selected, and runs the scenarios one at a time. Extra
+# arguments are forwarded to `cargo nextest run`,
 # e.g. `just test --no-capture` or `just test restart` (a test-name filter).
 #
 # Environment:
-#   ANVIL_IMAGE, LANDER_ANVIL_IMAGE, ALETHIA_RETH_IMAGE, COMETBFT_IMAGE override the images.
+#   ANVIL_IMAGE, LANDER_ANVIL_IMAGE, ALETHIA_RETH_IMAGE override the images.
 #                        Without ALETHIA_RETH_IMAGE the pinned EL source is built once into a
 #                        local image, which is reused and never pulled.
 #   PULL_POLICY=missing  reuse images already present on the daemon instead of
@@ -46,50 +47,41 @@ case "${TAIKO_CLIENT_RS_TEST_LANE:-}" in
         ;;
 esac
 
-# Use the same build/selection arguments for discovery and execution. Repeated -E expressions
-# retain nextest's OR semantics; never parse or reconstruct user filter expressions here.
-common=(-p abci -p lander -p taiko-client -p test-harness --all-features --profile integration
-        --run-ignored only -E "$filter")
-list_args=("${common[@]}" --message-format json)
-after_separator=0
-run_reporter=0
+run_args=(-p abci -p lander -p taiko-client -p test-harness --all-features --profile integration
+          --run-ignored only -E "$filter")
 for arg in "$@"; do
-    if [[ "$after_separator" == 0 ]]; then
-        case "$arg" in
-            --) after_separator=1 ;;
-            --no-capture|--nocapture) continue ;;
-            --message-format|--message-format=*) run_reporter=1 ;;
-            --help|-h|--no-run) exec cargo nextest run "${common[@]}" "$@" ;;
-        esac
-    fi
-    list_args+=("$arg")
+    case "$arg" in
+        --) break ;;
+        # These run no scenario, so they need no docker.
+        --help|-h|--no-run) exec cargo nextest run "${run_args[@]}" "$@" ;;
+    esac
 done
+
+if ! command -v docker > /dev/null 2>&1; then
+    echo "ERROR: required command 'docker' not found in PATH"
+    exit 1
+fi
+if ! docker info > /dev/null 2>&1; then
+    echo "ERROR: the docker daemon is not reachable"
+    exit 1
+fi
 
 # Every harness child inherits this label. Cleanup stays scoped to this invocation, including
 # lander fixtures, even when cancellation bypasses the harness's normal Drop cleanup.
 export TAIKO_CLIENT_RS_TEST_RUN=${TAIKO_CLIENT_RS_TEST_RUN:-local-$$-$RANDOM}
-selection_dir=$(mktemp -d)
-recovery_image_built=0
-docker_ready=0
 cleanup_devnets() {
     local status=$?
     trap - EXIT INT TERM
     local failed=0
     local containers networks
-    rm -rf "$selection_dir" || failed=1
-    if [[ "$docker_ready" == 1 ]]; then
-        containers=$(docker ps -aq --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN") || failed=1
-        networks=$(docker network ls -q --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN") || failed=1
-        if [[ -n "$containers" ]]; then
-            # Docker IDs contain no shell whitespace; xargs handles Linux and macOS empty input.
-            printf '%s\n' "$containers" | xargs docker rm -f -v || failed=1
-        fi
-        if [[ -n "$networks" ]]; then
-            printf '%s\n' "$networks" | xargs docker network rm || failed=1
-        fi
+    containers=$(docker ps -aq --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN") || failed=1
+    networks=$(docker network ls -q --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN") || failed=1
+    if [[ -n "$containers" ]]; then
+        # Docker IDs contain no shell whitespace; xargs handles Linux and macOS empty input.
+        printf '%s\n' "$containers" | xargs docker rm -f -v || failed=1
     fi
-    if [[ "$recovery_image_built" == 1 ]]; then
-        docker image rm "$ETNA_RECOVERY_IMAGE" > /dev/null || failed=1
+    if [[ -n "$networks" ]]; then
+        printf '%s\n' "$networks" | xargs docker network rm || failed=1
     fi
     if [[ "$status" == 0 && "$failed" != 0 ]]; then status=1; fi
     exit "$status"
@@ -122,55 +114,7 @@ trap cleanup_devnets EXIT
 trap 'stop_scenarios 130' INT
 trap 'stop_scenarios 143' TERM
 
-all_helpers=0
-if [[ "$run_reporter" == 1 ]]; then
-    # run's result reporter has a different format vocabulary and must not override list JSON.
-    echo "Preparing all helpers: preserving the requested nextest run reporter" >&2
-    all_helpers=1
-elif run_child cargo nextest list "${list_args[@]}" \
-    > "$selection_dir/tests.json" 2> "$selection_dir/list.err"; then
-    cat "$selection_dir/list.err" >&2
-    dependencies=$(python3 ./tests/selected_dependencies.py < "$selection_dir/tests.json")
-else
-    status=$?
-    cat "$selection_dir/list.err" >&2
-    # list deliberately lacks runner/reporter flags. Recognize only their clap error, then
-    # prepare every helper rather than maintain a second argv parser.
-    unsupported=$(sed -n "s/^error: unexpected argument '\([^']*\)' found$/\1/p" "$selection_dir/list.err")
-    case "$status:$unsupported" in
-        2:--retries|2:--test-threads|2:--jobs|2:-j|2:--fail-fast|2:--ff|2:--no-fail-fast|2:--nff|\
-        2:--max-fail|2:--no-tests|2:--failure-output|2:--success-output|2:--status-level|\
-        2:--final-status-level|2:--no-output-indent|2:--hide-progress-bar|2:--no-input-handler|\
-        2:--message-format-version|2:--stress-count|2:--stress-duration|2:--debugger|2:--tracer|\
-        2:--flaky-result|2:--max-progress-running|2:--rerun|2:-R)
-            echo "Preparing all helpers: nextest list does not support $unsupported" >&2
-            all_helpers=1
-            ;;
-        *) exit "$status" ;;
-    esac
-fi
-if [[ "$all_helpers" == 1 ]]; then
-    # Listing without the caller's arguments still builds every binary and records the client's path.
-    run_child cargo nextest list "${common[@]}" --message-format json > "$selection_dir/tests.json"
-    dependencies=$(python3 ./tests/selected_dependencies.py --all)
-fi
-
-# An empty selection keeps nextest's own no-tests result (including --no-tests/env overrides).
-if [[ -z "$dependencies" ]]; then
-    run_child cargo nextest run "${common[@]}" "$@"
-    exit 0
-fi
-if ! command -v docker > /dev/null 2>&1; then
-    echo "ERROR: required command 'docker' not found in PATH"
-    exit 1
-fi
-if ! docker info > /dev/null 2>&1; then
-    echo "ERROR: the docker daemon is not reachable"
-    exit 1
-fi
-docker_ready=1
-
-# Prepare selected images before the scenarios so downloads stay outside their readiness deadlines.
+# Prepare the images before the scenarios so downloads stay outside their readiness deadlines.
 prepare_image() {
     local image=$1
     if [[ "${PULL_POLICY:-always}" == "missing" ]] && docker image inspect "$image" > /dev/null 2>&1; then
@@ -181,53 +125,22 @@ prepare_image() {
     fi
 }
 
-if [[ " $dependencies " == *' anvil-image '* ]]; then
-    export ANVIL_IMAGE=${ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.5.1}
-    prepare_image "$ANVIL_IMAGE"
-fi
-if [[ " $dependencies " == *' lander-anvil-image '* ]]; then
-    # Contract fixtures require canonical zero-storage proofs and modern EIP-7594 wrappers.
-    export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
-    prepare_image "$LANDER_ANVIL_IMAGE"
-fi
+export ANVIL_IMAGE=${ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.5.1}
+prepare_image "$ANVIL_IMAGE"
+# Contract fixtures require canonical zero-storage proofs and modern EIP-7594 wrappers.
+export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
+prepare_image "$LANDER_ANVIL_IMAGE"
 default_el_image=alethia-reth:etna-f022efafb2517716c692f7c052f17d7e30f7d215
-if [[ " $dependencies " == *' reth-image '* ]]; then
-    if [[ -z "${ALETHIA_RETH_IMAGE:-}" ]]; then
-        export ALETHIA_RETH_IMAGE="$default_el_image"
-        if ! docker image inspect "$ALETHIA_RETH_IMAGE" > /dev/null 2>&1; then
-            ETNA_BUILD_TARGET=execution-runtime ETNA_RECOVERY_IMAGE="$ALETHIA_RETH_IMAGE" \
-                run_child bash ./script/build_recovery_runtime.sh
-        fi
-    fi
-    if [[ "$ALETHIA_RETH_IMAGE" == "$default_el_image" ]]; then
-        echo "Using local image $ALETHIA_RETH_IMAGE"
-    else
-        prepare_image "$ALETHIA_RETH_IMAGE"
-    fi
-fi
-if [[ " $dependencies " == *' comet-image '* ]]; then
-    export COMETBFT_IMAGE=${COMETBFT_IMAGE:-cometbft/cometbft:v0.40.1@sha256:3a12f4426315328824661e99eb85dc9e59ee03dd97f4d21b7604766e611146a5}
-    prepare_image "$COMETBFT_IMAGE"
+export ALETHIA_RETH_IMAGE=${ALETHIA_RETH_IMAGE:-$default_el_image}
+if [[ "$ALETHIA_RETH_IMAGE" != "$default_el_image" ]]; then
+    prepare_image "$ALETHIA_RETH_IMAGE"
+elif docker image inspect "$ALETHIA_RETH_IMAGE" > /dev/null 2>&1; then
+    echo "Using local image $ALETHIA_RETH_IMAGE"
+else
+    run_child bash ./script/build_execution_runtime.sh "$ALETHIA_RETH_IMAGE"
 fi
 
-if [[ " $dependencies " == *' signer '* ]]; then
-    run_child bash ./script/build_etna_signer.sh
-    export ETNA_SIGNER_BIN="$PWD/target/etna-signer/etna-signer"
-fi
-if [[ " $dependencies " == *' comet '* ]]; then
-    run_child bash ./script/build_stock_comet.sh
-    export ETNA_COMET_BIN="$PWD/target/etna-signer/cometbft"
-fi
-
-# Only these selected consumers need the complete Linux runtime. Never remove an explicit
-# caller-owned override; build before running so compilation does not consume test timeouts.
-# The image runs the client that the listing above built.
-if [[ " $dependencies " == *' recovery '* && -z "${ETNA_RECOVERY_IMAGE:-}" ]]; then
-    client_bin=$(python3 ./tests/selected_dependencies.py --client-bin < "$selection_dir/tests.json")
-    export ETNA_RECOVERY_IMAGE="etna-client-recovery-test:$TAIKO_CLIENT_RS_TEST_RUN"
-    run_child bash ./script/build_recovery_runtime.sh "$client_bin"
-    recovery_image_built=1
-fi
+run_child bash ./script/build_comet.sh
 
 echo "Running the ABCI, lander, and CLI docker scenarios"
-run_child cargo nextest run "${common[@]}" "$@"
+run_child cargo nextest run "${run_args[@]}" "$@"

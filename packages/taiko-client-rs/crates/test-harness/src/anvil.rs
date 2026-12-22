@@ -30,16 +30,6 @@ pub struct StandaloneAnvil {
 }
 
 impl StandaloneAnvil {
-    /// The private network another fixture container can join.
-    pub fn docker_network(&self) -> &str {
-        self.docker.network()
-    }
-
-    /// The anvil container's name.
-    pub fn docker_container(&self) -> String {
-        format!("{}-anvil", self.docker.network().strip_suffix("-net").unwrap())
-    }
-
     /// Starts an automining Osaka anvil with chain id 31337 (image override:
     /// `LANDER_ANVIL_IMAGE`); this version returns canonical zero-storage proofs.
     pub async fn start() -> Result<Self> {

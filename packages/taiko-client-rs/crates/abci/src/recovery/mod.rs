@@ -39,22 +39,18 @@ mod tests {
     }
 
     #[test]
-    fn recovery_witness_versions_1_and_2_are_refused() {
+    fn a_recovery_witness_of_another_version_is_refused() {
         let (fx, _, _, w) = fixture(1, 6, 1);
-        assert_eq!(w.version, RECOVERY_WITNESS_VERSION);
-        assert_eq!(RECOVERY_WITNESS_VERSION, 3);
-        for version in [1, 2] {
-            let old = RecoveryWitness { version, ..w.clone() };
-            assert!(matches!(
-                verify_recovery_witness(&old, &fx.params),
-                Err(RecoveryError::Invalid(message)) if message.contains("version")
-            ));
-            let app_state = serde_json::to_vec(&crate::AppStateJson::from(&old)).unwrap();
-            assert!(matches!(
-                crate::decode_bootstrap_state(&app_state),
-                Err(crate::GenesisError::UnsupportedRecovery(_))
-            ));
-        }
+        let other = RecoveryWitness { version: RECOVERY_WITNESS_VERSION + 1, ..w };
+        assert!(matches!(
+            verify_recovery_witness(&other, &fx.params),
+            Err(RecoveryError::Invalid(message)) if message.contains("version")
+        ));
+        let app_state = serde_json::to_vec(&crate::AppStateJson::from(&other)).unwrap();
+        assert!(matches!(
+            crate::decode_bootstrap_state(&app_state),
+            Err(crate::GenesisError::UnsupportedRecovery(_))
+        ));
     }
 
     /// A landing may end at any height.

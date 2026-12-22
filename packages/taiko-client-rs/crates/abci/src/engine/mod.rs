@@ -71,18 +71,6 @@ pub trait Engine: Send + Sync + 'static {
     /// The engine's hash-checked canonical head; `None` if it reports none.
     async fn latest_header(&self) -> Result<Option<Header>, EngineError>;
 
-    /// Proves `proxy`'s EIP-1967 implementation slot at EL block `hash`. An unservable proof is
-    /// a retryable [`EngineError::Transport`]. `None` (the default) keeps switch trust closed.
-    async fn proxy_implementation(
-        &self,
-        proxy: Address,
-        hash: B256,
-        state_root: B256,
-    ) -> Result<Option<Address>, EngineError> {
-        let _ = (proxy, hash, state_root);
-        Ok(None)
-    }
-
     /// The words at `slots` of `address` in the post-state of canonical EL block `hash`, in
     /// order. Pinned by hash so replays read the same state. Unproven; a missing block is a
     /// retryable [`EngineError::Transport`], a wrong-shaped answer [`EngineError::BadReply`].

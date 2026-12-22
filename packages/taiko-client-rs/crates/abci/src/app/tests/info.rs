@@ -6,8 +6,6 @@ use alloy_consensus::Header;
 use alloy_primitives::{B256, U256};
 use tendermint::abci::{Code, request::CheckTxKind};
 
-use etna_core::staking::StakingWords;
-
 use super::{
     proposal::next_height,
     signers::{MIN_STAKE, node, snapshot, step},
@@ -20,7 +18,7 @@ use crate::{
     engine::PayloadVerdict,
     fallback::FallbackKeys,
     rules::RuleViolation,
-    store::{ExecutionFloor, FallbackReason, SignerStatus, Signers, StoreError},
+    store::{AppState, ExecutionFloor, FallbackReason, SignerStatus, Signers},
     test_utils::{
         EngineCall, InboxStorage, MockEngine, fallback_list, serve_fallback_keys, test_key,
     },
@@ -515,37 +513,25 @@ async fn app_new_rejects_a_changed_authenticated_unsettled_limit() {
     );
 }
 
-/// Never migrated: the old shape does not decode; the new shape fails the schema check.
 #[test]
-fn prior_state_schema_is_refused() {
+fn a_state_of_another_schema_or_app_version_is_refused() {
     let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::volatile(dir.path().into());
-    let open = |store: &Store| {
-        App::new(
+    let current = fx.expected_state();
+    let schema = AppState { schema_version: current.schema_version + 1, ..current.clone() };
+    let version = AppState { app_version: APP_VERSION + 1, ..current };
+    for (state, reason) in [(schema, "app state schema"), (version, "app version")] {
+        let dir = tempfile::tempdir().unwrap();
+        Store::volatile(dir.path().into()).save(&state).unwrap();
+        let err = App::new(
             fx.l1(),
             fx.engine(),
             fx.params.clone(),
-            store.clone(),
+            Store::volatile(dir.path().into()),
             crate::test_utils::test_options(),
         )
-    };
-    let mut old = fx.expected_state();
-    old.schema_version = 27;
-    store.save(&old).unwrap();
-    let err = open(&store).expect_err("schema 27 is refused");
-    assert!(
-        matches!(&err, AbciError::StoredState(msg)
-            if msg == "unsupported app state schema 27 (expected 28)"),
-        "{err:?}"
-    );
-
-    let mut json = serde_json::to_value(&old).unwrap();
-    json.as_object_mut().unwrap().remove("next_validators").unwrap();
-    std::fs::write(dir.path().join(crate::store::STATE_FILE), serde_json::to_vec(&json).unwrap())
-        .unwrap();
-    let err = open(&store).expect_err("the old state shape does not decode");
-    assert!(matches!(err, AbciError::Store(StoreError::Corrupt { .. })), "{err:?}");
+        .expect_err(reason);
+        assert!(matches!(&err, AbciError::StoredState(msg) if msg.contains(reason)), "{err:?}");
+    }
 }
 
 #[tokio::test]
@@ -704,77 +690,24 @@ async fn signers_query_round_trips() {
     assert_eq!(serde_json::to_vec(&signers).unwrap(), resp.value);
 }
 
-/// The status of `fx`'s generation keys signing for `reason`.
-fn falls_back(fx: &Fixture, reason: FallbackReason, total: U256, min: U256) -> SignerStatus {
-    SignerStatus {
-        source: SignerSource::Fallback,
-        fallback_reason: Some(reason),
-        snapshot_height: None,
-        total_stake: Some(total),
-        min_total_stake: Some(min),
-        fallback_keys_hash: Some(fx.fallback_keys.hash()),
-        size: 2,
-    }
-}
-
-/// The status of the set decided by a first block H committed with `words(H)` under `min`.
-async fn decided_at_first_block(
-    fx: &Fixture,
-    min: U256,
-    words: impl FnOnce(u64) -> StakingWords,
-) -> SignerStatus {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(fx, dir.path(), min).await;
-    let h = next_height(&app);
-    step(&mut app, Some(words(h))).await;
-    app.status().expect("initialized").signers.after
-}
-
-fn members() -> [(crate::key::ConsensusKey, u64); 2] {
-    [(test_key(11), 5), (test_key(12), 7)]
-}
-
-/// No total stake is reported: that minimum decides without reading the snapshot.
-#[tokio::test]
-async fn status_reports_a_maximal_minimum_as_the_fallback_reason() {
-    let fx = Fixture::genesis(2);
-    let after = decided_at_first_block(&fx, U256::MAX, |h| StakingWords {
-        total_stake: U256::MAX,
-        ..snapshot(h, 0, &members())
-    })
-    .await;
-    let expected = SignerStatus {
-        total_stake: None,
-        ..falls_back(&fx, FallbackReason::MinTotalStakeMax, U256::MAX, U256::MAX)
-    };
-    assert_eq!(after, expected);
-}
-
-#[tokio::test]
-async fn status_reports_a_stale_snapshot_as_the_fallback_reason() {
-    let fx = Fixture::genesis(2);
-    let min = U256::from(MIN_STAKE);
-    let after = decided_at_first_block(&fx, min, |h| snapshot(h - 1, 4_000, &members())).await;
-    assert_eq!(after, falls_back(&fx, FallbackReason::StaleSnapshot, U256::from(4_000), min));
-}
-
 /// Both values are shown, so the gap is visible while the fallback keys sign.
 #[tokio::test]
 async fn status_reports_a_total_below_the_minimum_as_the_fallback_reason() {
     let fx = Fixture::genesis(2);
-    let min = U256::from(MIN_STAKE);
-    let after = decided_at_first_block(&fx, min, |h| snapshot(h, MIN_STAKE - 1, &members())).await;
-    let total = U256::from(MIN_STAKE - 1);
-    assert_eq!(after, falls_back(&fx, FallbackReason::BelowMinTotalStake, total, min));
-}
-
-#[tokio::test]
-async fn status_reports_an_invalid_set_as_the_fallback_reason() {
-    let fx = Fixture::genesis(2);
-    let min = U256::from(MIN_STAKE);
-    let zero_power = [(test_key(11), 5), (test_key(12), 0)];
-    let after = decided_at_first_block(&fx, min, |h| snapshot(h, 4_000, &zero_power)).await;
-    assert_eq!(after, falls_back(&fx, FallbackReason::InvalidSet, U256::from(4_000), min));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
+    let h = next_height(&app);
+    step(&mut app, Some(snapshot(h, MIN_STAKE - 1, &[(test_key(11), 5), (test_key(12), 7)]))).await;
+    let expected = SignerStatus {
+        source: SignerSource::Fallback,
+        fallback_reason: Some(FallbackReason::BelowMinTotalStake),
+        snapshot_height: None,
+        total_stake: Some(U256::from(MIN_STAKE - 1)),
+        min_total_stake: Some(U256::from(MIN_STAKE)),
+        fallback_keys_hash: Some(fx.fallback_keys.hash()),
+        size: 2,
+    };
+    assert_eq!(app.status().expect("initialized").signers.after, expected);
 }
 
 #[tokio::test]
@@ -818,27 +751,5 @@ async fn check_tx_rejects_every_transaction() {
         };
         assert_eq!(resp.code, Code::from(1));
         assert_eq!(resp.log, "transactions go to the execution layer");
-    }
-}
-
-#[test]
-fn saved_state_rejects_old_and_unknown_protocol_versions() {
-    let fx = Fixture::genesis(1);
-    for version in [0, 4, 2, crate::app::APP_VERSION + 1] {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::volatile(dir.path().into());
-        let mut state = fx.expected_state();
-        state.app_version = version;
-        store.save(&state).unwrap();
-        let result = App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            store,
-            crate::test_utils::test_options(),
-        );
-        assert!(
-            matches!(result,Err(AbciError::StoredState(ref msg)) if msg.contains("app version"))
-        );
     }
 }

@@ -1,6 +1,7 @@
 //! Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander:
 //! every check except the node-local ones, marked ¹ here, which affect liveness only.
-//! [`validate_block`] reads no L1 and no EL, only a [`ChainContext`].
+//! [`select_block_rules`], then [`validate_selected_block`], read no L1 and no EL, only a
+//! [`ChainContext`].
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -46,7 +47,7 @@ impl ChainContext<'_> {
 }
 
 impl AppState {
-    /// The committed chain the next block extends, for [`validate_block`].
+    /// The committed chain the next block extends.
     pub fn chain_context(&self) -> ChainContext<'_> {
         ChainContext {
             genesis: &self.genesis,
@@ -59,7 +60,8 @@ impl AppState {
     }
 }
 
-/// A block that passed [`validate_block`], with everything `FinalizeBlock` needs to commit it.
+/// A block that passed [`validate_selected_block`], with everything `FinalizeBlock` needs to commit
+/// it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Validated {
     /// The execution block the envelope carries.
@@ -258,23 +260,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) extra_anchor: u64,
 }
 
-/// Validates `env` as the block at `height` on top of `chain` (every check but the ¹ ones).
-/// `bft_secs` is BFT time in whole seconds. A caller that reads staking or EL state for
-/// `miss_bitmap` runs [`select_block_rules`] first, so an unknown ruleset stops before the read.
-pub fn validate_block(
-    chain: &ChainContext<'_>,
-    params: &ChainParams,
-    env: EtnaEnvelope,
-    height: u64,
-    bft_secs: u64,
-    miss_bitmap: u128,
-) -> Result<Validated, Rejection> {
-    let anchor = select_block_rules(chain, params, &env, height, bft_secs)?;
-    validate_selected_block(chain, params, &env, bft_secs, miss_bitmap, &anchor)?;
-    Ok(Validated { block: env.block, anchor })
-}
-
-/// Runs [`validate_block`] up to ruleset selection without reading staking or EL state.
+/// Validates `env` as the block at `height` on top of `chain` up to ruleset selection, before the
+/// caller reads staking or EL state for `missBitmap`. `bft_secs` is BFT time in whole seconds.
 /// Returns the proven anchor or the one inherited from the parent.
 pub fn select_block_rules(
     chain: &ChainContext<'_>,
@@ -306,7 +293,7 @@ pub fn select_block_rules(
     )
 }
 
-/// The ruleset 0 checks of [`validate_block`] after [`select_block_rules`]: `extraData` and
+/// The ruleset 0 checks after [`select_block_rules`], which returned `anchor`: `extraData` and
 /// its `missBitmap`, and the derived header.
 pub fn validate_selected_block(
     chain: &ChainContext<'_>,

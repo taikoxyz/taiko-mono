@@ -14,7 +14,6 @@ use tokio::{
     net::TcpStream,
     sync::mpsc::UnboundedReceiver,
 };
-use tower::ServiceExt;
 
 use super::*;
 use crate::{
@@ -430,12 +429,11 @@ fn echo(message: &str) -> Request {
 async fn requests_run_one_at_a_time_in_call_order() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let (hook, _halts) = recording_hook();
-    let (mut service, _worker) = AppService::spawn(Recorder { log: log.clone() }, hook);
+    let (service, _worker) = AppService::spawn(Recorder { log: log.clone() }, hook);
 
-    let slow = service.ready().await.unwrap().call(echo("slow"));
-    let fast = service.ready().await.unwrap().call(echo("fast"));
-    assert_eq!(fast.await.unwrap(), Response::Echo(response::Echo { message: "fast".into() }));
-    assert_eq!(slow.await.unwrap(), Response::Echo(response::Echo { message: "slow".into() }));
+    let (slow, fast) = tokio::join!(service.call(echo("slow")), service.call(echo("fast")));
+    assert_eq!(slow.unwrap(), Response::Echo(response::Echo { message: "slow".into() }));
+    assert_eq!(fast.unwrap(), Response::Echo(response::Echo { message: "fast".into() }));
     assert_eq!(*log.lock().unwrap(), ["start slow", "end slow", "start fast", "end fast"]);
 }
 
@@ -443,11 +441,11 @@ async fn requests_run_one_at_a_time_in_call_order() {
 async fn other_errors_are_answered_and_the_worker_keeps_serving() {
     let dir = tempfile::tempdir().unwrap();
     let (hook, mut halts) = recording_hook();
-    let (mut service, worker) = AppService::spawn(fixture_app(dir.path()), hook);
+    let (service, worker) = AppService::spawn(fixture_app(dir.path()), hook);
 
-    let err = service.ready().await.unwrap().call(Request::Commit).await.unwrap_err();
+    let err = service.call(Request::Commit).await.unwrap_err();
     assert_eq!(err.to_string(), AbciError::NothingToCommit.to_string());
-    let resp = service.ready().await.unwrap().call(echo("still here")).await.unwrap();
+    let resp = service.call(echo("still here")).await.unwrap();
     assert_eq!(resp, Response::Echo(response::Echo { message: "still here".into() }));
     assert!(halts.try_recv().is_err(), "an ordinary error is no safety halt");
     assert!(!worker.is_finished());
@@ -498,12 +496,11 @@ async fn a_stopped_worker_fails_further_calls() {
         return;
     }
     let (hook, _halts) = recording_hook();
-    let (mut service, worker) = AppService::spawn(Halting, hook);
-    let err = service.ready().await.unwrap().call(echo("boom")).await.unwrap_err();
+    let (service, worker) = AppService::spawn(Halting, hook);
+    let err = service.call(echo("boom")).await.unwrap_err();
     assert!(err.to_string().contains("boom"), "{err}");
     assert_eq!(tokio::time::timeout(WAIT, worker).await.unwrap().unwrap(), err.to_string());
     assert_eq!(AbciMetrics::halted().get(), 1, "a safety halt raises the halted gauge");
-    assert!(service.ready().await.is_err(), "a stopped worker is never ready again");
     let err = service.call(echo("late")).await.unwrap_err();
     assert_eq!(err.to_string(), WorkerGone.to_string());
 }
