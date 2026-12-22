@@ -25,10 +25,8 @@ type quotaDebit struct {
 	amount *big.Int
 }
 
-// quotaDebits returns what a claim takes from the quota. The Bridge debits the value and the fee
-// as Ether. The ERC20Vault also debits the token, and it accepts only messages from the source
-// ERC20Vault, so the same payload from any other sender debits no token.
-func (p *Processor) quotaDebits(message *bridge.IBridgeMessage) ([]quotaDebit, error) {
+// quotaDebits returns the Ether and destination token needed for a successful claim.
+func (p *Processor) quotaDebits(opts *bind.CallOpts, message *bridge.IBridgeMessage) ([]quotaDebit, error) {
 	debits := []quotaDebit{{
 		token:  relayer.ZeroAddress,
 		amount: new(big.Int).Add(message.Value, new(big.Int).SetUint64(message.Fee)),
@@ -43,22 +41,38 @@ func (p *Processor) quotaDebits(message *bridge.IBridgeMessage) ([]quotaDebit, e
 		return nil, err
 	}
 
-	if eventType == relayer.EventTypeSendERC20 {
-		debits = append(debits, quotaDebit{token: token.Address(), amount: amount})
+	if eventType != relayer.EventTypeSendERC20 {
+		return debits, nil
 	}
 
-	return debits, nil
+	addr := token.Address()
+
+	if chainID := token.ChainID(); chainID != p.destChainId.Uint64() {
+		addr, err = p.destERC20Vault.CanonicalToBridged(opts, new(big.Int).SetUint64(chainID), addr)
+		if err != nil {
+			return nil, err
+		}
+
+		// The vault deploys the token on first delivery. Zero is the Ether quota key.
+		if addr == relayer.ZeroAddress {
+			return debits, nil
+		}
+	}
+
+	return append(debits, quotaDebit{token: addr, amount: amount}), nil
 }
 
 // checkQuota returns errOutOfQuota when the claim has to wait for the quota to refill, and
 // errUnprocessable when it takes more than the full quota, which no wait can provide.
 func (p *Processor) checkQuota(ctx context.Context, message *bridge.IBridgeMessage) error {
-	debits, err := p.quotaDebits(message)
+	opts := &bind.CallOpts{Context: ctx}
+
+	debits, err := p.quotaDebits(opts, message)
 	if err != nil {
 		return err
 	}
 
-	opts := &bind.CallOpts{Context: ctx}
+	var waitErr error
 
 	for _, debit := range debits {
 		available, err := p.destQuotaManager.AvailableQuota(opts, debit.token, common.Big0)
@@ -93,8 +107,8 @@ func (p *Processor) checkQuota(ctx context.Context, message *bridge.IBridgeMessa
 			return errors.Wrap(errUnprocessable, "claim exceeds the full quota")
 		}
 
-		return errOutOfQuota
+		waitErr = errOutOfQuota
 	}
 
-	return nil
+	return waitErr
 }

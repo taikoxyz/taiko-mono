@@ -125,7 +125,7 @@ type Processor struct {
 	processingTxHashes map[common.Hash]bool
 	processingTxHashMu sync.Mutex
 
-	// parkedMsgHashes holds the hash of each message that waits on the transient queue.
+	// MsgHash -> *uint64. Each publication owns its retry count until delivery or expiry.
 	parkedMsgHashes sync.Map
 
 	minFeeToProcess uint64
@@ -767,6 +767,23 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		expiration = &fallback
 	}
 
+	unpark := func() {}
+
+	if msgBody.Event != nil {
+		hash := msgBody.Event.MsgHash
+		retry := new(msgBody.TimesRequeued)
+
+		if _, parked := p.parkedMsgHashes.LoadOrStore(hash, retry); parked {
+			if err := p.queue.Ack(ctx, m); err != nil {
+				slog.Error("Err acking message", "err", err.Error())
+			}
+
+			return
+		}
+
+		unpark = func() { p.parkedMsgHashes.CompareAndDelete(hash, retry) }
+	}
+
 	if err := p.queue.Publish(
 		ctx,
 		fmt.Sprintf("%v-transient", p.queueName()),
@@ -774,6 +791,7 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		headers,
 		expiration,
 	); err != nil {
+		unpark()
 		slog.Error("error publishing to transient queue", "error", err)
 
 		// The wait is an optimisation; not being able to take it is no reason to drop the claim.
@@ -782,10 +800,6 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		}
 
 		return
-	}
-
-	if msgBody.Event != nil {
-		p.parkedMsgHashes.Store(msgBody.Event.MsgHash, struct{}{})
 	}
 
 	relayer.MessageSentEventsRequeuedTransient.Inc()
@@ -798,12 +812,15 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 	// Acked only once the copy is safely on the transient queue, so a crash in between leaves the
 	// original unacknowledged and the broker redelivers it.
 	if err := p.queue.Ack(ctx, m); err != nil {
+		unpark()
 		slog.Error("Err acking message", "err", err.Error())
 
-		if msgBody.Event != nil {
-			p.parkedMsgHashes.Delete(msgBody.Event.MsgHash)
-		}
+		return
 	}
+
+	// Allow one extra interval for delivery, then let the crawler replace a lost retry.
+	delay, _ := time.ParseDuration(*expiration + "ms")
+	time.AfterFunc(2*delay, unpark)
 }
 
 func isTransientProcessMessageError(err error) bool {

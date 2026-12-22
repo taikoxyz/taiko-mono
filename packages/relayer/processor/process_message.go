@@ -78,12 +78,14 @@ func (p *Processor) processMessage(
 
 	slog.Info("message received", "srcTxHash", msgBody.Event.Raw.TxHash.Hex())
 
-	// The crawling indexer publishes an unclaimed message again on every pass. Ack those copies
-	// while the message waits on the transient queue, or each of them would be parked there too.
-	if msgBody.TimesRequeued > 0 {
-		p.parkedMsgHashes.Delete(msgBody.Event.MsgHash)
-	} else if _, parked := p.parkedMsgHashes.Load(msgBody.Event.MsgHash); parked {
-		return false, msgBody.TimesRetried, nil
+	// Ignore crawler copies and stale retries while waiting for the next delivery.
+	hash := msgBody.Event.MsgHash
+	if retry, parked := p.parkedMsgHashes.Load(hash); parked {
+		if msgBody.TimesRequeued != *retry.(*uint64) {
+			return false, msgBody.TimesRetried, nil
+		}
+
+		p.parkedMsgHashes.CompareAndDelete(hash, retry)
 	}
 
 	// check if we already processing this hash
