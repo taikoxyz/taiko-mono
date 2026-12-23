@@ -45,7 +45,10 @@ func TestGetGenesisL1Header(t *testing.T) {
 func TestLatestL2KnownL1Header(t *testing.T) {
 	client := newTestClient(t)
 
-	header, err := client.LatestL2KnownL1Header(context.Background())
+	l1Head, err := client.L1.HeaderByNumber(context.Background(), nil)
+	require.Nil(t, err)
+
+	header, err := client.LatestL2KnownL1Header(context.Background(), l1Head)
 	require.Nil(t, err)
 	require.NotNil(t, header)
 }

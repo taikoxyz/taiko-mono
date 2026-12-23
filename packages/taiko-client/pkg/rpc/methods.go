@@ -96,9 +96,9 @@ func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 
 // LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header,
 // if we can't find the L1Origin data, we will use the L1 genesis header instead. If the L1 node
-// has not reached the latest known L1 header yet, we will use the L1 header before the last proposal that the
-// L1 node has.
-func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, error) {
+// has not reached the latest known L1 header yet, we will use the L1 header before the last proposal up to the
+// given L1 head. The caller must sync up to the same L1 head, to derive that proposal again.
+func (c *Client) LatestL2KnownL1Header(ctx context.Context, l1Head *types.Header) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
 
@@ -115,13 +115,6 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 
 	if headL1Origin == nil {
 		return c.GetGenesisL1Header(ctxWithTimeout)
-	}
-
-	// Read the L1 head first, so that a block at or below its height that is not found has been reorged,
-	// even if the L1 node is catching up.
-	l1Head, err := c.L1.HeaderByNumber(ctxWithTimeout, nil)
-	if err != nil {
-		return nil, err
 	}
 
 	// Fetch the L1 header from the L1 chain.

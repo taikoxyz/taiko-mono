@@ -126,7 +126,7 @@ func (s *State) initL1Current(ctx context.Context, l2Head *types.Header) error {
 		)
 	}
 
-	latestL2KnownL1Header, err := s.rpc.LatestL2KnownL1Header(ctx)
+	latestL2KnownL1Header, err := s.rpc.LatestL2KnownL1Header(ctx, s.GetL1Head())
 	if err != nil {
 		return fmt.Errorf("failed to get latest L2 known L1 header: %w", err)
 	}
