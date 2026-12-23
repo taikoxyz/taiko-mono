@@ -1,4 +1,3 @@
-import EtnaVectors.ValidatorState
 import EtnaVectors.ExtraData
 import EtnaVectors.SnapshotSeats
 import EtnaVectors.MissBitmap
@@ -7,9 +6,9 @@ import EtnaVectors.ChainId
 import EtnaVectors.MinStake
 import EtnaVectors.KeyAllowed
 
-/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors: `validator_state.json`,
-`extra_data.json`, `snapshot_seats.json`, `miss_bitmap.json`, `fallback_keys.json`,
-`min_stake.json`, `key_allowed.json` and `chain_id.json`. The generator checks the model output before writing. -/
+/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors: `extra_data.json`,
+`snapshot_seats.json`, `miss_bitmap.json`, `fallback_keys.json`, `min_stake.json`,
+`key_allowed.json` and `chain_id.json`. The generator checks the model output before writing. -/
 namespace Etna.Vectors
 
 def usage : String := "usage: etna-vectors --write <dir>"
@@ -17,7 +16,6 @@ def usage : String := "usage: etna-vectors --write <dir>"
 /-- Every file's name and contents, or the first generator check that failed. -/
 def outputs : Except String (List (String × String)) := do
   pure [
-    ("validator_state.json", ValidatorState.file),
     ("extra_data.json", ← ExtraData.file),
     ("snapshot_seats.json", ← SnapshotSeats.file),
     ("miss_bitmap.json", ← MissBitmap.file),

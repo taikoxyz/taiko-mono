@@ -14,7 +14,7 @@ _spec.loader.exec_module(JUDGE)
 
 
 class ReviewSurfaceJudgeTests(unittest.TestCase):
-    def test_validator_state_arithmetic_is_a_lock_root(self):
+    def test_validator_state_theorem_is_a_lock_root(self):
         self.assertIn('Etna.Design.ValidatorState.hplus2', JUDGE.roots())
 
     def setUp(self):

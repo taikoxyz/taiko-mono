@@ -18,8 +18,8 @@ def lossless (rules : Rules) (identity : ValidatorIdentity) : Prop :=
       (identity.address key = identity.address other → key = other)
 
 /-- The keys and powers of a CometBFT validator set. -/
-def cometWeights (set : ValidatorState.ValSet) : List (Hash × Nat) :=
-  set.members.map fun v ↦ (v.key, v.power)
+def cometWeights (set : List ValidatorState.Validator) : List (Hash × Nat) :=
+  set.map fun v ↦ (v.key, v.power)
 
 /-- The keys and powers CometBFT receives for a 4.3 set. -/
 def weights (identity : ValidatorIdentity) (members : List Member) : List (Hash × Nat) :=

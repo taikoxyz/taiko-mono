@@ -29,7 +29,7 @@ MANIFEST = json.loads((ROOT/'manifests/design.json').read_text())
 ENTRIES = {e['declaration']: e for e in MANIFEST['theorems']}
 SOURCED = MANIFEST['theorems'][0]
 # A derived (induction) property and a closed constant.
-PROPERTY = 'Etna.Design.ValidatorState.replay_height'
+PROPERTY = 'Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length'
 CONSTANT = 'Etna.Design.L2StakingProtocol.target_unsettled_valid'
 
 
@@ -290,9 +290,8 @@ class ManifestTypeTests(unittest.TestCase):
             'genuine_exists': '∀ x : Nat, ∃ y : Nat, x < y ∧ y = x + 1',
             'genuine_hypothesis': '∀ (n : Nat) (_h : 0 < n), n - 1 < n ∨ n = 0',
             'genuine_iff': '∀ x : Nat, (x < 1 ↔ x = 0)',
-            'genuine_via_etna': '∀ (s : ValidatorState.CommitState) (as bs : List (List ValidatorState.Change)), '
-                                'ValidatorState.replay s (as ++ bs) = '
-                                '(ValidatorState.replay s as).bind (fun t => ValidatorState.replay t bs)',
+            'genuine_via_etna': '∀ keys : List Hash, (PerBlockCommittee.fallbackKeysPreimage keys).length = '
+                                '32 * (3 + 2 * keys.length)',
         }
         decl = ('namespace Etna.Design.AuditTest\n'
                 'theorem genuine_exists : ∀ x : Nat, ∃ y : Nat, x < y ∧ y = x + 1 := by\n'
@@ -305,9 +304,9 @@ class ManifestTypeTests(unittest.TestCase):
                 '  | succ m _ => exact .inl (Nat.sub_lt h Nat.one_pos)\n'
                 'theorem genuine_iff : ∀ x : Nat, (x < 1 ↔ x = 0) := by\n'
                 '  intro x; induction x <;> exact Nat.lt_one_iff\n'
-                'theorem genuine_via_etna : ∀ (s : ValidatorState.CommitState) (as bs : List (List ValidatorState.Change)),\n'
-                '    ValidatorState.replay s (as ++ bs) = (ValidatorState.replay s as).bind (fun t => ValidatorState.replay t bs) :=\n'
-                '  fun s as bs => ValidatorState.replay_append s as bs\n'
+                'theorem genuine_via_etna : ∀ keys : List Hash,\n'
+                '    (PerBlockCommittee.fallbackKeysPreimage keys).length = 32 * (3 + 2 * keys.length) :=\n'
+                '  fun keys => PerBlockCommittee.fallbackKeysPreimage_length keys\n'
                 'end Etna.Design.AuditTest')
         self.assertEqual(self.audit_many(cases, decl), '')
 
@@ -340,7 +339,7 @@ class DerivedRoleTests(unittest.TestCase):
     are property. One Lean run per direction, no package copy."""
 
     SHALLOW = ('Etna.Design.ValidatorState.commit_pipeline', 'Etna.Design.ValidatorState.hplus2')
-    INDUCTION = 'Etna.Design.ValidatorState.replay_height'
+    INDUCTION = 'Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length'
     USER = 'Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear'
     WRONG = {**{name: 'property' for name in SHALLOW}, INDUCTION: 'supporting', USER: 'supporting'}
 
@@ -415,7 +414,7 @@ theorem dead_inline_rec : {SHALLOW} := by
   have _ : True := Nat.rec (motive := fun _ => True) trivial (fun _ _ => trivial) 0
   exact {WITNESS}
 theorem dead_derived_property : {SHALLOW} := by
-  have _ := @ValidatorState.replay_height
+  have _ := @PerBlockCommittee.fallbackKeysPreimage_length
   exact {WITNESS}
 theorem dead_nested : {SHALLOW} :=
   have h := pad_zero

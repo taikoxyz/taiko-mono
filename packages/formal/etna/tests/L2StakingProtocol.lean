@@ -144,7 +144,7 @@ private def finalizeFirst (stakingCall : StakingCallOutcome) (bitmap : Nat) : Op
   advanceValidators identity validators result.target
 
 private def setKeys (validators : CommitState) : List Nat × List Nat :=
-  (validators.current.members.map (·.key), validators.next.members.map (·.key))
+  (validators.current.map (·.key), validators.next.map (·.key))
 
 -- At H=101 the first committee update leaves 102 on the fixed origin keys.
 -- The newly written candidate, or the anchor's fallback on failure, signs 103.
@@ -206,7 +206,7 @@ private def recoveryMissCounts (firstCall : StakingCallOutcome) (miss : Bool) :
   let first ← blockStart rules checkpoint origin validators 1
     ⟨extraData 1 0, settings.anchor, keys, [], firstCall⟩
   let validators ← advanceValidators identity validators first.target
-  let flags := validators.last.members.map fun member ↦
+  let flags := validators.last.map fun member ↦
     if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
   let second ← blockStart rules first.staking origin validators 1
     ⟨extraData 1 (if miss then 1 else 0), settings.anchor, keys, flags, .applied⟩
@@ -247,7 +247,7 @@ private def finalizeSecond (miss : Bool) (startHeight : Nat := 100)
   let first ← blockStart rules registered.state origin validators 0
     ⟨extraData 0 0, settings.anchor, settings.keys, [], .applied⟩
   let validators ← advanceValidators identity validators first.target
-  let flags := validators.last.members.map fun member ↦
+  let flags := validators.last.map fun member ↦
     if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
   let second ← blockStart rules first.staking origin validators 0
     ⟨extraData 0 (if miss then 1 else 0), settings.anchor, settings.keys, flags, .applied⟩
@@ -263,7 +263,7 @@ example : finalizeSecond false 126 = some (([3], [3]), some 0) := by decide +ker
 example : finalizeSecond true 126 candidateKey = some (([3], [3]), none) := by decide +kernel
 
 private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
-    Option (Nat × List ValidatorState.Change) := do
+    Option (Nat × List ValidatorState.Validator) := do
   let config := { stakeConfig with missLimit := 1 }
   let registered ← L2Staking.execute (L2Staking.State.empty config) adapters
     ⟨99, 199, 1, false⟩ (.register ⟨3, 2, candidateKey % limit256⟩ stake 0)
@@ -305,7 +305,7 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
       (bitmap : Nat) => do
     let (staking, validators) := prior
     let flags := if validators.height = origin.height then [] else
-      validators.last.members.map fun member ↦
+      validators.last.map fun member ↦
         if bitmap = 1 && member.key == 3 then 1 else PerBlockCommittee.commitFlag
     let result ← blockStart rules staking origin validators 0
       ⟨extraData 0 bitmap, settings.anchor, settings.keys, flags, call⟩
@@ -318,7 +318,7 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
   let h105 ← step h104 .applied 1
   let h106 ← step h105 childCall 0
   let h107 ← step h106 .applied 0
-  let signers := fun (validators : CommitState) ↦ validators.last.members.map (·.key)
+  let signers := fun (validators : CommitState) ↦ validators.last.map (·.key)
   return ([signers h105.2, signers h106.2, signers h107.2],
     [seatZeroMisses h105.1, seatZeroMisses h106.1, seatZeroMisses h107.1])
 

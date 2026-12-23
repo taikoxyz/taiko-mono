@@ -2,8 +2,9 @@
 
 The Lean generator computes every expectation from the model; this test reads the same inputs
 and recomputes them from SPEC.md's wording with Python's integers and `base64`, so a model or
-generator slip shows up as a disagreement. Freshness is test_validator_state.py's check."""
+generator slip shows up as a disagreement."""
 import base64
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,9 @@ DIRECTORY = ROOT.parents[2]/'testdata/etna_current_conformance'
 SPEC = ROOT.parents[2]/'packages/protocol/docs/etna/SPEC.md'
 P = 2**256 - 2**32 - 977
 MAX_POWER = (2**63 - 1)//8
+_spec = importlib.util.spec_from_file_location('current_vectors', ROOT/'scripts/check_current_vectors.py')
+VECTORS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(VECTORS)
 
 
 def load(name):
@@ -51,6 +55,9 @@ def valid_key(key):
 
 
 class EncodingVectorTests(unittest.TestCase):
+    def test_vectors_are_fresh(self):
+        self.assertEqual(VECTORS.check(), 7)
+
     def test_rule_ids_exist(self):
         spec = SPEC.read_text()
         for name in ['extra_data.json', 'snapshot_seats.json', 'miss_bitmap.json',

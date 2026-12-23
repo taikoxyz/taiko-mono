@@ -5,50 +5,26 @@
     {
       "module": "EtnaProofs.ValidatorState",
       "declaration": "Etna.Design.ValidatorState.commit_pipeline",
-      "type": "∀ {s t : CommitState} {changes : List Change}\n    (ok : commit s changes = some t), t.height = s.height+1 ∧ t.current = s.next ∧ t.last = s.current ∧\n      ∃ updated, update s.next changes = some updated ∧ increment updated 1 = some t.next",
+      "type": "∀ {s t : CommitState} {changes : List Validator}\n    (ok : commit s changes = some t), t.height = s.height+1 ∧ t.current = s.next ∧ t.last = s.current ∧\n      update s.next changes = some t.next",
       "assumptions": [
-        "Decoded authenticated key identities and secp256k1eth addresses; canonical snapshot hash/ABI binding remains external."
+        "Decoded authenticated key identities and secp256k1eth addresses. Proposer selection, set hashing and the ABCI transport are stock CometBFT."
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-d63dc67128f76ea3"],
-      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: commit_pipeline. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b"],
+      "scope": "A commit of FinalizeBlock(H)’s updates makes the set scheduled for H + 1 current unchanged, and applies the updates to it for H + 2, as CometBFT v0.40.1 does. No refinement of the Go implementation."
     },
     {
       "module": "EtnaProofs.ValidatorState",
       "declaration": "Etna.Design.ValidatorState.hplus2",
-      "type": "∀ {s t u : CommitState} {atH atNext : List Change}\n    (first : commit s atH = some t) (second : commit t atNext = some u), t.current = s.next ∧ u.current = t.next ∧\n      ∃ updated, update s.next atH = some updated ∧ increment updated 1 = some u.current",
+      "type": "∀ {s t u : CommitState} {atH atNext : List Validator}\n    (first : commit s atH = some t) (second : commit t atNext = some u), t.current = s.next ∧ u.current = t.next ∧\n      update s.next atH = some u.current",
       "assumptions": [
-        "Decoded authenticated key identities and secp256k1eth addresses; canonical snapshot hash/ABI binding remains external."
+        "Decoded authenticated key identities and secp256k1eth addresses. Proposer selection, set hashing and the ABCI transport are stock CometBFT."
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-2ccbaebc6cd5620b", "CURRENT_EN-d63dc67128f76ea3"],
-      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: hplus2. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
-    },
-    {
-      "module": "EtnaProofs.ValidatorState",
-      "declaration": "Etna.Design.ValidatorState.replay_append",
-      "type": "∀ (s : CommitState) (as bs : List (List Change)), replay s (as ++ bs) = (replay s as).bind (fun t => replay t bs)",
-      "assumptions": [
-        "Decoded authenticated key identities and secp256k1eth addresses; canonical snapshot hash/ABI binding remains external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-d63dc67128f76ea3"],
-      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_append. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
-    },
-    {
-      "module": "EtnaProofs.ValidatorState",
-      "declaration": "Etna.Design.ValidatorState.replay_height",
-      "type": "∀ {s t : CommitState} {steps : List (List Change)}\n    (ok : replay s steps = some t), t.height = s.height+steps.length",
-      "assumptions": [
-        "Decoded authenticated key identities and secp256k1eth addresses; canonical snapshot hash/ABI binding remains external."
-      ],
-      "bridge_level": "spec-proved",
-      "role": "property",
-      "sources": ["CURRENT_EN-d63dc67128f76ea3"],
-      "scope": "Concrete CometBFT v0.40.1 decoded validator-state arithmetic and per-height replay. Exact result: replay_height. No Go implementation refinement, raw ABI/Keccak or appHash proof, or durable store proof; validator state is outside settlement."
+      "sources": ["CURRENT_EN-2ccbaebc6cd5620b"],
+      "scope": "The updates returned at H first sign H + 2, and those returned at H + 1 cannot change that set. No refinement of the Go implementation."
     },
     {
       "module": "EtnaProofs.L2Staking",

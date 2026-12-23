@@ -168,16 +168,16 @@ def snapshotWords (snapshot : L2Staking.Snapshot) : PerBlockCommittee.Snapshot w
 def liveSeatWord (staking : L2Staking.State) (address : Nat) : Nat :=
   (L2Staking.seatForKey staking address).elim 0 (fun seat ↦ 1 + 256 * seat)
 
-/-- The stock arithmetic operates on decoded key identities and validator addresses.
-The adapter supplies a lossless 256-bit label for a compressed public key in this run. -/
+/-- CometBFT's sets hold decoded key identities and validator addresses. The adapter supplies a
+lossless 256-bit label for a compressed public key in this run. -/
 structure ValidatorIdentity where
   keyId : Hash → Hash
   address : Hash → Nat
 
-/-- The CometBFT validators for a 4.3 set, each with its power and a zero priority. -/
+/-- The CometBFT validators for a 4.3 set, each with its power. -/
 def ValidatorIdentity.validators (identity : ValidatorIdentity)
     (members : List PerBlockCommittee.Member) : List ValidatorState.Validator :=
-  members.map fun m ↦ ⟨identity.keyId m.key, identity.address m.key, m.power, 0⟩
+  members.map fun m ↦ ⟨identity.keyId m.key, identity.address m.key, m.power⟩
 
 def genesisValidators (rules : Rules) (identity : ValidatorIdentity)
     (origin : GenerationOrigin) (originKeys : List Hash) : Option ValidatorState.CommitState := do
@@ -218,7 +218,7 @@ def blockStart (rules : Rules) (staking : L2Staking.State) (origin : GenerationO
   if header.generation ≠ chainGeneration then none else do
     let height := validators.height + 1
     let bitmap ← PerBlockCommittee.missBitmap (height == origin.height + 1)
-      (validators.last.members.map ValidatorState.Validator.address) input.parentCommitFlags
+      (validators.last.map ValidatorState.Validator.address) input.parentCommitFlags
       (liveSeatWord staking)
     if bitmap != header.missBitmap then none else do
       let next ← match input.stakingCall with
@@ -236,6 +236,6 @@ in NextValidators for H+2 and retains the old NextValidators for H+1. -/
 def advanceValidators (identity : ValidatorIdentity) (validators : ValidatorState.CommitState)
     (target : List PerBlockCommittee.Member) : Option ValidatorState.CommitState :=
   ValidatorState.commit validators
-    (ValidatorState.changesFor validators.next.members (identity.validators target))
+    (ValidatorState.changesFor validators.next (identity.validators target))
 
 end Etna.Design.L2StakingProtocol

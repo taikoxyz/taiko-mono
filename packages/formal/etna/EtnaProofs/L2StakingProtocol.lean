@@ -149,7 +149,7 @@ theorem blockStart_reads_header {rules : PerBlockCommittee.Rules} {staking : L2S
     ∃ header, PerBlockCommittee.decodeExtraData input.extraData = some header ∧
       header.generation = chainGeneration ∧
       PerBlockCommittee.missBitmap (validators.height + 1 == origin.height + 1)
-        (validators.last.members.map ValidatorState.Validator.address) input.parentCommitFlags
+        (validators.last.map ValidatorState.Validator.address) input.parentCommitFlags
         (liveSeatWord staking) = some header.missBitmap ∧
       (input.stakingCall = .applied → result.staking = L2Staking.onBlockStart staking
         (validators.height + 1) L2Staking.systemCaller chainGeneration header.missBitmap true) := by

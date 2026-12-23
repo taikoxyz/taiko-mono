@@ -29,9 +29,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 - `EtnaProofs`: theorems about the model, each listed in
   [`manifests/design.json`](manifests/design.json) with its exact type, role and clause edges.
 - `EtnaVectors`: `lake exe etna-vectors` writes the conformance vectors in
-  `testdata/etna_current_conformance`: CometBFT validator state and the appendix A encodings
-  (extraData, snapshot seat records, miss bitmap, fallback-key preimage, chain_id,
-  minStake and key allowlist calls and events). The model computes every expectation. The
+  `testdata/etna_current_conformance`: the appendix A encodings (extraData, snapshot seat
+  records, miss bitmap, fallback-key preimage, chain_id, minStake and key allowlist calls and
+  events). The model computes every expectation. The
   generator checks each verdict against its own reading of the rule and writes nothing on a
   mismatch. [Python tests](tests/test_encoding_vectors.py) recompute the encoding vectors
   from the specification.
@@ -356,8 +356,11 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   [Recovery regressions](tests/Accountability.lean) compare two restarts that discard a slash
   above the checkpoint. Only the bond without a prior forfeiture can be forfeited on the new chain.
 
-- [`ValidatorState`](EtnaModel/ValidatorState.lean) is the CometBFT v0.40.1 validator-state
-  arithmetic the app commits in `app_hash`; see [the validator-state report](reports/validator-state.md).
+- [`ValidatorState`](EtnaModel/ValidatorState.lean) keeps the three validator sets of stock
+  CometBFT v0.40.1 over keys, addresses and powers. `update` applies FinalizeBlock's list. It
+  refuses two updates of one address, an unknown removal, an empty result, a total above MAX and
+  a value outside its width. The updates that H returns first sign H + 2. Proposer priorities
+  and the stored proposer belong to CometBFT and are outside the model.
 
 Cryptographic authentication, EVM execution, receipt encoding and refinement to the contracts,
 client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching
