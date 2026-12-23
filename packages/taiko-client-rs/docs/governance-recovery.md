@@ -261,27 +261,14 @@ The start decision on such a node refuses and publishes nothing:
 refusing to start: the execution engine does not hold the settled block 0x… at the recovery start 6: restore or roll the EL back to it
 ```
 
-The hash is c's EL hash in the retained landing, read from your own finalized L1. An EL without
-a block at c or c − 1 is refused the same way, naming the block it lacks. Behind a started app,
-InitChain treats such an EL as missing data (SYNC-9-7) and keeps trust closed until the EL serves
-the settled block at c, its authenticated parent and its state; an EL that rejects that hash, or
-accepts it and keeps serving another block at c, contradicts the settled chain: a safety halt.
+The hash is c's EL hash in the retained landing, read from your own finalized L1.
 
-Take the settled state at c in one of these ways, then start the app again:
-
-- **Replace the EL datadir.** Stop your EL and replace its datadir with a copy of a stopped EL
-  datadir from a node whose EL executed the settled chain through c. Copy only from a node you
-  trust as you trust your own EL: the start decision and InitChain check that the header at c
-  hashes to the landing and that its state is readable, but they do not recompute that state's
-  root.
-- **Install it with its state root checked.** `etna-el-import install` builds a fresh datadir
-  from a stopped EL whose state is exactly at c, and recomputes the state root. It takes c's EL
-  hash (`--trusted-el-hash`, the hash the refusal names), the stateRoot of the header with that
-  hash (`--trusted-state-root`), the original block-zero hash (`--trusted-genesis-hash`, from
-  `etna-el-import chain-identity`), the L2 chain id, the EL runtime genesis JSON and a
-  `--manifest` of headers through c with the EL finality fence, from c − 1 or below; whoever
-  publishes the stopped EL writes it. These flags check the copy's integrity; the start decision
-  authenticates c.
+Take the settled state at c, then start the app again: stop your EL, move its datadir aside and start
+it empty, with a peer that holds the settled chain. On a network that switched from Unzen, start it
+from a datadir at the switch height S instead, because peers need not serve older blocks. The app
+points the EL at the latest landed checkpoint, and the EL fetches the blocks from its peers and
+executes them. To save that time, copy the datadir of another EL that you run and trust instead. The
+app checks the block at c but not that the copied state is the state of c.
 
 ## Full nodes
 

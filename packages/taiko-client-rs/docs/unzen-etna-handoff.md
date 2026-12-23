@@ -93,9 +93,9 @@ state.
    switching `--chain-config`. Once Etna blocks are on the EL, do not run `driver` on it again: it
    could move the head back to an Unzen block.
 
-`--engine-control-dir` (or `ENGINE_CONTROL_DIR`) holds the lease of the one command that writes to
-the EL's Engine: `abci` exits with `component ownership is busy` while `driver` runs. Every command
-that controls the EL must share it, including the same mounted directory across containers.
+`--engine-control-dir` (or `ENGINE_CONTROL_DIR`) names the directory whose lock keeps two commands
+from writing to one EL: `abci` exits with `component ownership is busy` while `driver` runs. Set it
+on both, to the same mounted directory across containers. Without it neither takes a lock.
 Different paths do not coordinate, and external EL controllers must be stopped separately.
 
 `abci` runs its [start decision](../README.md#start-decision), which waits for the finalized
@@ -194,5 +194,4 @@ latter at the staking address the configuration hash commits. The prover reads t
 landing; without one it fails each request, and the lander keeps retrying.
 
 At nonzero S, a [start at a landed checkpoint](../README.md#start-decision) authenticates against the fixed
-Comet genesis, and `etna-el-import install` uses the original EL block-zero chainspec independently
-of the Etna start hash at S.
+Comet genesis.
