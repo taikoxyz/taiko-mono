@@ -432,10 +432,8 @@ async fn a_mined_revert_keeps_the_proved_batch_while_it_still_lands() {
     assert!(exported.contains("lander_landings_total{outcome=\"reverted\"} 1\n"));
     assert!(!exported.contains("lander_landings_total{outcome=\"settled\"} 0\n"));
     assert!(exported.contains("lander_l1_fees_eth_total 0.75\n"));
-}
 
-#[tokio::test]
-async fn a_mined_revert_drops_a_batch_that_a_competing_landing_covers() {
+    // A competing landing that covers the whole batch leaves nothing to send again.
     let fixture = Fixture::new(END);
     fixture.control().landing = Landing::Revert;
     fixture.control().on_land = Some(Box::new(|chain| chain.land(END)));
