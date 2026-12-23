@@ -61,7 +61,6 @@ func newJoining(t *testing.T) *joining {
 	if err := chain.ConsensusReactor().Stop(); err != nil {
 		t.Fatal(err)
 	}
-	landed := chain.BlockStore().Height()
 	config := cfg.DefaultConfig()
 	config.SetRoot(filepath.Join(t.TempDir(), "comet"))
 	cfg.EnsureRoot(config.RootDir)
@@ -69,13 +68,18 @@ func newJoining(t *testing.T) *joining {
 		t.Fatal(err)
 	}
 	config.StateSync.RPCServers = []string{chain.Config().RPC.ListenAddress, chain.Config().RPC.ListenAddress}
-	height, appHash := landed-2, chain.BlockStore().LoadBlockMeta(landed-1).Header.AppHash
-	return &joining{
-		chain: chain, config: config, app: &joinedApp{height: height, appHash: appHash},
-		start: Start{
-			Height: height, AppHash: fmt.Sprintf("%X", []byte(appHash)),
-			TrustHeight: landed, TrustHash: chain.BlockStore().LoadBlockMeta(landed).BlockID.Hash.String(),
-		},
+	j := &joining{chain: chain, config: config}
+	j.land(chain.BlockStore().Height())
+	return j
+}
+
+// land makes s the landed checkpoint that the home joins at.
+func (j *joining) land(s int64) {
+	height, appHash := s-2, j.chain.BlockStore().LoadBlockMeta(s-1).Header.AppHash
+	j.app = &joinedApp{height: height, appHash: appHash}
+	j.start = Start{
+		Height: height, AppHash: fmt.Sprintf("%X", []byte(appHash)),
+		TrustHeight: s, TrustHash: j.chain.BlockStore().LoadBlockMeta(s).BlockID.Hash.String(),
 	}
 }
 
@@ -172,10 +176,13 @@ func TestStockStartsFromTheBootstrappedState(t *testing.T) {
 	}
 }
 
-// A chain can halt for longer than any trust period in config.toml and still be joined.
+// Stock's test genesis dates block 1 to 2018, and a join at 3 verifies block 2 forward from it.
 func TestBootstrapJoinsAtACheckpointOlderThanTheTrustPeriod(t *testing.T) {
 	j := newJoining(t)
-	j.config.StateSync.TrustPeriod = time.Nanosecond
+	j.land(3)
+	if age := time.Since(j.chain.BlockStore().LoadBlockMeta(j.start.Height).Header.Time); age <= j.config.StateSync.TrustPeriod {
+		t.Fatalf("block %d is only %v old", j.start.Height, age)
+	}
 	if done, err := j.bootstrap(t, j.start); err != nil || !done {
 		t.Fatalf("bootstrap %v: %v", done, err)
 	}
