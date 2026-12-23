@@ -199,6 +199,20 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   halts on a repeated key, a zero power or a sum above MAX and accepts 129 members; 4.3's
   valid-set check rejects all four. EL execution of transactions, the ABCI transport, consensus
   and the hand-over at a recovery are outside the model.
+- [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
+  more than two blocks above the generation's start o. The light client opens the header at s by
+  its trusted Comet hash and follows last-block hashes to s − 1 and s − 2. It accepts three sets
+  whose hashes those headers carry. `start_sets_are_4_3` proves that they are the 4.3 sets that
+  sign s − 2, s − 1 and s, read over the landed post-states. The light client does not run 4.3's
+  valid-set check, so a stated premise says that the hash of a valid set differs from that of
+  every other list. `started_node_agrees` adds the premises of `node_signs_landed`. It proves that
+  the state built from the accepted sets is the full node's after s − 2. From the full node's
+  staking state there, the run over the following blocks is the rest of the full node's run.
+  `start_window_covers_checkpoint` proves that every checkpoint a block from s − 1 on may prove
+  under U lies at or above max(o, s − U − 1). Regressions start the `NodeRun` fixture at every
+  landed height above o + 2. They refuse sets one block late, altered sets, a wrong trusted hash
+  and any start at o + 2. Proposer priorities, stored proposers, the chain id and app_hash checks
+  and the bootstrap's own code are outside the model.
 - [`Land`](EtnaModel/Land.lean) adds the L1 `land` transition. The Inbox slice gains c's EL
   hash, the slot 257 landing records and the SignalService checkpoints.
   `reachable_parent_generation` proves that a retained parent above the generation start

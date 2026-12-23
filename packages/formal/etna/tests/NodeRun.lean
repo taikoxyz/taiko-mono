@@ -1,4 +1,4 @@
-import EtnaProofs.NodeRun
+import EtnaProofs.CheckpointStart
 
 namespace Etna.Design.NodeRun.Tests
 
@@ -9,6 +9,7 @@ open LandingSegment (Segment SegmentBlock acceptSegment consecutive)
 open L2StakingProtocol (BlockStartInput StakingCallOutcome ValidatorIdentity advanceValidators
   genesisValidators)
 open ValidatorState (CommitState)
+open CheckpointStart
 
 /-- Valid keys have prefix 2 and an x below 2^160, so x serves as key label and address. -/
 private def rules : Rules where
@@ -172,10 +173,16 @@ example : ∃ next, advanceValidators identity genesisState replacement = some n
     (cometWeights next.next).Perm (weights identity replacement) :=
   node_update_accepted identity_lossless started ran List.mem_cons_self (by decide)
 
-/-- An injective encoding of valid sets, standing in for the stock validator-set hash. -/
-private def setHash : List Member → Hash
+private def encodeSet : List Member → Hash
   | [] => 0
-  | member :: rest => member.key + 4 * 2^256 * (member.power + 2^61 * setHash rest)
+  | member :: rest => member.key + 4 * 2^256 * (member.power + 2^61 * encodeSet rest)
+
+/-- An injective encoding of the lists whose keys and powers fit it, standing in for the stock
+validator-set hash. Every valid set fits, and every other list hashes to 0. -/
+private def setHash (members : List Member) : Hash :=
+  if ∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61 then
+    1 + encodeSet members
+  else 0
 
 private theorem power_le_sum : ∀ {members : List Member} {member : Member},
     member ∈ members → member.power ≤ (members.map Member.power).sum
@@ -213,10 +220,10 @@ private theorem digits {low other high otherHigh base : Nat} (lowBound : low < b
     Nat.div_eq_of_lt otherBound, Nat.zero_add] at div
   exact ⟨mod, div⟩
 
-private theorem setHash_injective_bounded : ∀ {members others : List Member},
+private theorem encodeSet_injective : ∀ {members others : List Member},
     (∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
     (∀ member ∈ others, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
-    setHash members = setHash others → members = others
+    encodeSet members = encodeSet others → members = others
   | [], [], _, _, _ => rfl
   | [], other :: _, _, bounds, same => by
     have bound := bounds other List.mem_cons_self
@@ -236,16 +243,19 @@ private theorem setHash_injective_bounded : ∀ {members others : List Member},
     have parts := digits own.1 other.1 same
     have powers := digits own.2.2 other.2.2 parts.2
     dsimp only at parts powers
-    rw [parts.1, powers.1, setHash_injective_bounded
+    rw [parts.1, powers.1, encodeSet_injective
       (fun m listed ↦ bounds m (List.mem_cons_of_mem _ listed))
       (fun m listed ↦ otherBounds m (List.mem_cons_of_mem _ listed)) powers.2]
 
-/-- The fixture hash satisfies the guest's cryptographic premise. -/
-private theorem setHash_injective (members others : List Member)
-    (valid : validMembers rules members = true)
-    (otherValid : validMembers rules others = true)
-    (same : setHash members = setHash others) : members = others :=
-  setHash_injective_bounded (valid_bounded valid) (valid_bounded otherValid) same
+/-- The fixture hash satisfies the light client's cryptographic premise. -/
+private theorem setHash_binding (members others : List Member)
+    (valid : validMembers rules members = true) (same : setHash members = setHash others) :
+    members = others := by
+  unfold setHash at same
+  rw [ite_eq_left (valid_bounded valid)] at same
+  split at same
+  next bounded => exact encodeSet_injective (valid_bounded valid) bounded (Nat.add_left_cancel same)
+  next => exact absurd same (Nat.ne_of_gt (Nat.add_pos_left Nat.one_pos _))
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -282,7 +292,8 @@ private def guestRules : BoundaryRules :=
 private def landing : Segment := ⟨⟨100, 0, 0⟩, ⟨[], []⟩, landed⟩
 
 -- The guest accepts the landing of the node's own blocks.
-example : acceptSegment guestRules verify chainId origin originKeys landing = true := by
+private theorem landingAccepted : ∀ seg ∈ [landing],
+    acceptSegment guestRules verify chainId origin originKeys seg = true := by
   decide +kernel
 
 private theorem opensLanded : ∀ blk ∈ landed,
@@ -310,11 +321,67 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     ∃ s ∈ states, s.height + 1 = blk.header.height ∧
       (cometWeights s.current).Perm (weights identity members) :=
   fun _ listed ↦ node_signs_landed (verify := verify) (chainId := chainId)
-    identity_lossless started ran setHash_injective terminalOpens rfl (by decide)
-    (fun seg listed ↦ by
-      rw [List.mem_singleton] at listed
-      subst listed
-      decide +kernel)
-    sameExecution listed
+    identity_lossless started ran (fun _ _ valid _ ↦ setHash_binding _ _ valid) terminalOpens rfl
+    (by decide) landingAccepted sameExecution listed
+
+/-- The node's own sets for s − 2, s − 1 and s. -/
+private def setsAt (s : Nat) : BootstrapSets := ⟨nodeSet (s - 2), nodeSet (s - 1), nodeSet s⟩
+
+private theorem clientAccepts : ∀ blk ∈ [landing].flatMap Segment.blocks,
+    102 < blk.header.height → lightClientAccepts guestRules blk.header.height blk.cometHash
+      (setsAt blk.header.height) = true := by
+  decide +kernel
+
+private theorem prefixLength : ∀ blk ∈ [landing].flatMap Segment.blocks,
+    102 < blk.header.height → 100 + (blocks.take (blk.header.height - 102)).length + 2 =
+      blk.header.height := by
+  decide +kernel
+
+-- Every premise of started_node_agrees holds for a start at each landed height above o + 2 = 102.
+example : ∀ blk ∈ [landing].flatMap Segment.blocks, 102 < blk.header.height →
+    let before := blocks.take (blk.header.height - 102)
+    ∃ b, run[before.length - 1]? = some b ∧
+      b.validators = startState identity blk.header.height (setsAt blk.header.height) ∧
+      nodeRun rules identity origin 0 b.staking
+        (startState identity blk.header.height (setsAt blk.header.height))
+        (blocks.drop (blk.header.height - 102)) = some (run.drop before.length) :=
+  fun blk listed above ↦ started_node_agrees (rules := guestRules) (verify := verify)
+    (chainId := chainId) identity_lossless started
+    ((List.take_append_drop _ blocks).symm ▸ ran) setHash_binding terminalOpens rfl (by decide)
+    landingAccepted sameExecution listed above (prefixLength blk listed above)
+    (clientAccepts blk listed above)
+
+-- At s = 104 the start is the full node's state after 102. The client refuses the sets of the state
+-- after 103, one block late; run all the same, they do not give the full node's blocks from 103 on.
+example : startState identity 104 (setsAt 104) = (states.drop 2).headD default ∧
+    startState identity 104 (setsAt 105) ≠ (states.drop 2).headD default ∧
+    lightClientAccepts guestRules 104 804 (setsAt 105) = false ∧
+    ((run.drop 1).head?.bind fun b ↦ nodeRun rules identity origin 0 b.staking
+      (startState identity 104 (setsAt 105)) (blocks.drop 2)) ≠ some (run.drop 2) := by
+  decide +kernel
+
+-- The client refuses a changed power, a missing member and another height's set, and a trusted
+-- hash that is another block's or opens no header.
+example : lightClientAccepts guestRules 104 804
+      { setsAt 104 with next := (nodeSet 104).map ({ · with power := 1 }) } = false ∧
+    lightClientAccepts guestRules 104 804
+      { setsAt 104 with current := (nodeSet 103).tail } = false ∧
+    lightClientAccepts guestRules 104 804 { setsAt 104 with last := nodeSet 103 } = false ∧
+    lightClientAccepts guestRules 104 803 (setsAt 104) = false ∧
+    lightClientAccepts guestRules 104 0 (setsAt 104) = false := by
+  decide +kernel
+
+-- At s = o + 2 no header commits a set for s − 2 = o, so the client refuses every set. That start
+-- uses the genesis path.
+example (sets : BootstrapSets) : lightClientAccepts guestRules 102 802 sets = false := by
+  have unlinked : (guestRules.openCometHeader 802).bind
+      (LandingSegment.followLinks guestRules · 2) = none := by decide +kernel
+  simp [lightClientAccepts, unlinked]
+
+-- The window's − 1 is needed. At U = 100, block s − 1 = 999 may prove checkpoint 899, which a
+-- window from s − U = 900 leaves out.
+example : max 0 (1000 - 100 - 1) ≤ 899 ∧ ¬ max 0 (1000 - 100) ≤ 899 :=
+  ⟨start_window_covers_checkpoint (unsettled := 100) (height := 999) (by decide) (by decide)
+    (by decide), by decide⟩
 
 end Etna.Design.NodeRun.Tests

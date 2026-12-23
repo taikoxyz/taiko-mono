@@ -82,54 +82,6 @@ private theorem least_conflict {first second : List SegmentBlock} (height : Nat)
     · exact ⟨height, Nat.le_refl _, conflict, fun lower below atLower ↦
         earlier ⟨lower, below, atLower⟩⟩
 
-private theorem unitPower_sum (keys : List Hash) :
-    ((keys.map fun key ↦ (⟨key, 1⟩ : Member)).map Member.power).sum = keys.length := by
-  induction keys with
-  | nil => rfl
-  | cons _ _ ih => simp only [List.map_cons, List.sum_cons, List.length_cons, ih]; omega
-
-private theorem fallback_valid {rules : Rules} {expectedHash : Hash} {keys : List Hash}
-    {members : List Member} (selected : fallback rules expectedHash keys = some members) :
-    validMembers rules members = true := by
-  unfold fallback at selected
-  split at selected
-  next checks =>
-    cases Option.some.inj selected
-    obtain ⟨-, -, keysOk⟩ := checks
-    simp only [validFallbackKeys, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-      at keysOk
-    obtain ⟨⟨nonempty, short, ascending⟩, validKeys⟩ := keysOk
-    have bound : seatCount ≤ maxPower := by decide
-    simp only [validMembers, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-    refine ⟨⟨by simpa using nonempty, by simpa using short, ?_, ?_⟩, ?_⟩
-    · rw [List.map_map, show (Member.key ∘ fun key ↦ (⟨key, 1⟩ : Member)) = id from rfl,
-        List.map_id]
-      exact ascending.imp Nat.ne_of_lt
-    · rw [unitPower_sum]; omega
-    · intro member listed
-      obtain ⟨key, keyListed, rfl⟩ := List.mem_map.mp listed
-      simp [validKeys key keyListed]
-  next => contradiction
-
-private theorem signingSet_valid {rules : Rules} {origin : GenerationOrigin}
-    {originKeys : List Hash} {inputAt : Nat → Option DecisionInput} {height : Nat}
-    {members : List Member} (selected : signingSet rules origin originKeys inputAt height = some members) :
-    validMembers rules members = true := by
-  unfold signingSet at selected
-  split at selected
-  · contradiction
-  · split at selected
-    · exact fallback_valid selected
-    · obtain ⟨input, -, decided⟩ := Option.bind_eq_some_iff.mp selected
-      unfold decision at decided
-      split at decided
-      · split at decided
-        next candidate =>
-          cases Option.some.inj decided
-          exact (usableCandidate_requirements candidate).2.2.2.2.2
-        next => exact fallback_valid decided
-      · contradiction
-
 /-- `validCommit` depends on the signing set, not on the order of its list. -/
 private theorem validCommit_of_same {rules : Rules} {verify : VerifyVote} {chainId : String}
     {height : Nat} {hash : Hash} {members others : List Member} {commit : Commit}

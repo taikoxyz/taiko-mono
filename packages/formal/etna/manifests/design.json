@@ -360,6 +360,18 @@
       "scope": "Every miss bit at or above seat 128 is clear."
     },
     {
+      "module": "EtnaProofs.PerBlockCommittee",
+      "declaration": "Etna.Design.PerBlockCommittee.signingSet_valid",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {inputAt : Nat → Option Etna.Design.PerBlockCommittee.DecisionInput} {height : Nat}\n  {members : List Etna.Design.PerBlockCommittee.Member},\n  Etna.Design.PerBlockCommittee.signingSet rules origin originKeys inputAt height = Option.some members →\n    Etna.Design.PerBlockCommittee.validMembers rules members = Bool.true",
+      "assumptions": [
+        "Authenticated decoded L1 and L2 words, stock LastCommit ordering, and key/hash adapters where used"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-45bb80e864aafc05"],
+      "scope": "Every signing set that 4.3 decides, candidate or fallback, passes the validator-set checks."
+    },
+    {
       "module": "EtnaProofs.Encoding",
       "declaration": "Etna.Design.Encoding.readBE_bytesBE",
       "type": "∀ (width n : Nat), Etna.Design.Encoding.readBE (Etna.Design.Encoding.bytesBE width n) = n % 256 ^ width",
@@ -930,6 +942,69 @@
       "role": "property",
       "sources": ["CURRENT_EN-6f1f4c2fc991c6a4", "CURRENT_EN-2910e60474ce4b93"],
       "scope": "Under execution equivalence, at every landed height the set the guest checks equals the node’s 4.3 set, and the node signed that height with a CometBFT set of exactly its keys and powers."
+    },
+    {
+      "module": "EtnaProofs.NodeRun",
+      "declaration": "Etna.Design.NodeRun.node_state_holds_4_3",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules}\n  {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity} {origin : Etna.Design.PerBlockCommittee.GenerationOrigin}\n  {originKeys : List Etna.Design.Hash} {chainGeneration : Nat} {staking : Etna.Design.L2Staking.State}\n  {genesis s : Etna.Design.ValidatorState.CommitState} {blocks : List Etna.Design.L2StakingProtocol.BlockStartInput}\n  {trace : List Etna.Design.NodeRun.NodeBlock},\n  Etna.Design.NodeRun.lossless rules identity →\n    Etna.Design.L2StakingProtocol.genesisValidators rules identity origin originKeys = Option.some genesis →\n      Etna.Design.NodeRun.nodeRun rules identity origin chainGeneration staking genesis blocks = Option.some trace →\n        s ∈ genesis :: List.map Etna.Design.NodeRun.NodeBlock.validators trace →\n          (∃ current,\n              Etna.Design.PerBlockCommittee.signingSet rules origin originKeys (Etna.Design.NodeRun.nodeInput trace)\n                    (s.height + 1) =\n                  Option.some current ∧\n                s.current = Etna.Design.ValidatorState.ordered (identity.validators current)) ∧\n            (∃ next,\n                Etna.Design.PerBlockCommittee.signingSet rules origin originKeys (Etna.Design.NodeRun.nodeInput trace)\n                      (s.height + 2) =\n                    Option.some next ∧\n                  s.next = Etna.Design.ValidatorState.ordered (identity.validators next)) ∧\n              (origin.height < s.height →\n                ∃ last,\n                  Etna.Design.PerBlockCommittee.signingSet rules origin originKeys (Etna.Design.NodeRun.nodeInput trace)\n                        s.height =\n                      Option.some last ∧\n                    s.last = Etna.Design.ValidatorState.ordered (identity.validators last))",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6f1f4c2fc991c6a4", "CURRENT_EN-2ccbaebc6cd5620b"],
+      "scope": "Every validator state of a node’s run holds exactly the 4.3 sets for the next two heights and, above the origin, for its own height, in CometBFT order. Proposer priorities are outside the model."
+    },
+    {
+      "module": "EtnaProofs.CheckpointStart",
+      "declaration": "Etna.Design.CheckpointStart.start_sets_are_4_3",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules}\n  {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment}\n  {sets : Etna.Design.CheckpointStart.BootstrapSets},\n  (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n      Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n        rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n    (∀ (seg : Etna.Design.LandingSegment.Segment),\n        seg ∈ start :: run →\n          ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n            last ∈ seg.blocks.getLast? →\n              rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      start.checkpoint.height = origin.height →\n        Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n            ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n              blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                origin.height + 2 < blk.header.height →\n                  Etna.Design.CheckpointStart.lightClientAccepts rules blk.header.height blk.cometHash sets =\n                      Bool.true →\n                    Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                          (Etna.Design.LandingSegment.landedInput\n                            (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                          (blk.header.height - 2) =\n                        Option.some sets.last ∧\n                      Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                            (Etna.Design.LandingSegment.landedInput\n                              (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                            (blk.header.height - 1) =\n                          Option.some sets.current ∧\n                        Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                            (Etna.Design.LandingSegment.landedInput\n                              (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                            blk.header.height =\n                          Option.some sets.next",
+      "assumptions": [
+        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the app_hash check and the authentication of the trusted hash on finalized L1 are outside the model",
+        "Stated premise: the validator-set hash of a valid set differs from that of every other list (collision resistance and an injective encoding)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-d05b3ef3b16d13b0",
+        "CURRENT_EN-fa6d5990ca400b76",
+        "CURRENT_EN-60456b4da99fc998",
+        "CURRENT_EN-e92af4ae776908f7"
+      ],
+      "scope": "At a landed block s more than two blocks above the generation’s start, the sets a light client accepts from s’s Comet hash are exactly the 4.3 sets that sign s − 2, s − 1 and s. Proposer priorities and the bootstrap’s own code are outside the model."
+    },
+    {
+      "module": "EtnaProofs.CheckpointStart",
+      "declaration": "Etna.Design.CheckpointStart.started_node_agrees",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules}\n  {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {identity : Etna.Design.L2StakingProtocol.ValidatorIdentity} {origin : Etna.Design.PerBlockCommittee.GenerationOrigin}\n  {originKeys : List Etna.Design.Hash} {chainGeneration : Nat} {staking : Etna.Design.L2Staking.State}\n  {genesis : Etna.Design.ValidatorState.CommitState} {before after : List Etna.Design.L2StakingProtocol.BlockStartInput}\n  {trace : List Etna.Design.NodeRun.NodeBlock} {start : Etna.Design.LandingSegment.Segment}\n  {run : List Etna.Design.LandingSegment.Segment} {sets : Etna.Design.CheckpointStart.BootstrapSets},\n  Etna.Design.NodeRun.lossless rules.committee identity →\n    Etna.Design.L2StakingProtocol.genesisValidators rules.committee identity origin originKeys = Option.some genesis →\n      Etna.Design.NodeRun.nodeRun rules.committee identity origin chainGeneration staking genesis (before ++ after) =\n          Option.some trace →\n        (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n            Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n              rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n                  last ∈ seg.blocks.getLast? →\n                    rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n            start.checkpoint.height = origin.height →\n              Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n                (∀ (seg : Etna.Design.LandingSegment.Segment),\n                    seg ∈ start :: run →\n                      Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n                  (∀ (b : Etna.Design.LandingSegment.SegmentBlock),\n                      b ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                        Etna.Design.NodeRun.nodeInput trace b.header.height = Option.some b.input) →\n                    ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n                      blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                        origin.height + 2 < blk.header.height →\n                          origin.height + before.length + 2 = blk.header.height →\n                            Etna.Design.CheckpointStart.lightClientAccepts rules blk.header.height blk.cometHash sets =\n                                Bool.true →\n                              ∃ b,\n                                (trace)[before.length - 1]? = Option.some b ∧\n                                  b.validators =\n                                      Etna.Design.CheckpointStart.startState identity blk.header.height sets ∧\n                                    Etna.Design.NodeRun.nodeRun rules.committee identity origin chainGeneration\n                                        b.staking\n                                        (Etna.Design.CheckpointStart.startState identity blk.header.height sets) after =\n                                      Option.some (List.drop before.length trace)",
+      "assumptions": [
+        "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
+        "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)",
+        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the app_hash check and the authentication of the trusted hash on finalized L1 are outside the model",
+        "Stated premise: the validator-set hash of a valid set differs from that of every other list (collision resistance and an injective encoding)",
+        "Stated premise: execution equivalence, each landed block carries the decision words of the node’s post-state at its height; the started node takes the full node’s staking state after s − 2"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-d05b3ef3b16d13b0",
+        "CURRENT_EN-fa6d5990ca400b76",
+        "CURRENT_EN-60456b4da99fc998"
+      ],
+      "scope": "A node that starts from a landed checkpoint s holds the full node’s validator state after s − 2, and its run over the following blocks is the rest of the full node’s run. Proposer priorities, stored proposers and the bootstrap’s own code are outside the model."
+    },
+    {
+      "module": "EtnaProofs.CheckpointStart",
+      "declaration": "Etna.Design.CheckpointStart.start_window_covers_checkpoint",
+      "type": "∀ {unsettled checkpoint height origin s : Nat},\n  origin ≤ checkpoint →\n    Etna.Design.L2StakingProtocol.withinUnsettled unsettled checkpoint height = Bool.true →\n      s - 1 ≤ height → Max.max origin (s - unsettled - 1) ≤ checkpoint",
+      "assumptions": [
+        "Decoded heights; the headers’ installation and the finalized-hash lookup are outside the model"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-ac1d774b4ba81af7"],
+      "scope": "Every checkpoint that back-pressure allows at a height of at least s − 1 lies at or above max(o, s − U − 1), the first header a start at s retains."
     },
     {
       "module": "EtnaProofs.Land",

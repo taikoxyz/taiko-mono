@@ -314,6 +314,31 @@
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
       ]
     },
+    "DATA-5.4-1": {
+      "reason": "A start at s − 2 from a landed block s more than two blocks above o, with s’s Comet hash as the only trusted value, gives the full node’s validator sets, miss-bitmap addresses and post-states from s − 1 on, under the stated premises on execution equivalence and the set hash. A regression shows that a start at o + 2 is refused. Reading the slot 257 record on finalized L1, ELHash(s − 2), the genesis document and the bootstrap itself are outside the model.",
+      "theorems": [
+        "Etna.Design.CheckpointStart.start_sets_are_4_3",
+        "Etna.Design.CheckpointStart.started_node_agrees"
+      ]
+    },
+    "DATA-5.4-2a": {
+      "reason": "The set the light client accepts for s is 4.3’s decision over the post-state and anchor of s − 2, so the set the app derives there is CometBFT’s NextValidators. The other parts of the app’s state are not modeled.",
+      "theorems": [
+        "Etna.Design.CheckpointStart.start_sets_are_4_3",
+        "Etna.Design.CheckpointStart.started_node_agrees"
+      ]
+    },
+    "DATA-5.4-3a": {
+      "reason": "LastValidators, Validators and NextValidators, accepted by header hash links from the trusted Comet hash, are the 4.3 sets that sign s − 2, s − 1 and s, and equal the full node’s state after s − 2 in keys, addresses, powers and order. CometBFT’s proposer priorities, the stored proposers, the chain id and app_hash checks and the bootstrap code itself are outside the model.",
+      "theorems": [
+        "Etna.Design.CheckpointStart.start_sets_are_4_3",
+        "Etna.Design.CheckpointStart.started_node_agrees"
+      ]
+    },
+    "DATA-5.4-4": {
+      "reason": "Every checkpoint that back-pressure lets a block at or above s − 1 prove lies at or above max(o, s − U − 1), and a regression shows that a window from s − U misses one. Installing the headers, the app’s startup checks and the forkchoice lookup are not modeled.",
+      "theorems": ["Etna.Design.CheckpointStart.start_window_covers_checkpoint"]
+    },
     "ENC-A-10": {
       "reason": "The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.",
       "theorems": [
@@ -912,6 +937,10 @@
     "STOR-B-25": {
       "reason": "A block start that would record a power of 2^64 or more fails, so the parent ledger stays; regressions show the failure and the widest power that fits. The other fields are not checked.",
       "theorems": ["Etna.Design.L2Staking.reachable_snapshot_power"]
+    },
+    "SYNC-9.1-5": {
+      "reason": "The validator sets that a start authenticates from its trust root are the 4.3 sets over the landed post-states, under the stated premise that the set hash binds a valid set. Proposer priorities are left to CometBFT’s bootstrap and are outside the model.",
+      "theorems": ["Etna.Design.CheckpointStart.start_sets_are_4_3"]
     }
   }
 }

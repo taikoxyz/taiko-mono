@@ -7,6 +7,7 @@ import EtnaProofs.ValidatorState
 import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Bridge
 import EtnaProofs.NodeRun
+import EtnaProofs.CheckpointStart
 import EtnaProofs.Land
 import EtnaProofs.Funds
 import EtnaProofs.Accountability

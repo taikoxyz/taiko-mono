@@ -9,6 +9,7 @@ import EtnaModel.L2StakingProtocol
 import EtnaModel.SignalService
 import EtnaModel.Bridge
 import EtnaModel.NodeRun
+import EtnaModel.CheckpointStart
 import EtnaModel.Land
 import EtnaModel.Funds
 import EtnaModel.Accountability
