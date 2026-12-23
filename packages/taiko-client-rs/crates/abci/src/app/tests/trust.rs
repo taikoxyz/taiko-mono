@@ -221,21 +221,6 @@ async fn a_newer_checkpoint_replaces_the_pending_target_until_matched() {
 }
 
 #[tokio::test]
-async fn a_checkpoint_block_the_el_does_not_serve_yet_retries() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    commit_to(&mut app, &fx, 1).await;
-    target(&app, &fx, 0, fx.genesis_hash());
-    let header = app.engine().state().chain.remove(&0).unwrap();
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.is_ready());
-    app.engine().state().chain.insert(0, header);
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.is_ready());
-}
-
-#[tokio::test]
 async fn background_retry_recovers_genesis_without_signed_blocks() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();

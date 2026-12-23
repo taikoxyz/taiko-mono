@@ -171,11 +171,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if state.last_height < target.height {
             return Err(AbciError::Trust("committed head is below the checkpoint".into()));
         }
-        self.verify_link(state, &target).await?;
+        let committed = self.committed_at(state, target.height)?;
+        if committed.parent.hash != target.hash {
+            return Err(AbciError::SafetyHalt(format!(
+                "committed checkpoint hash mismatch at {}: {}, not {}",
+                target.height, committed.parent.hash, target.hash
+            )));
+        }
         // No Comet block of this generation exists at its start.
-        if target.height != state.start_height() &&
-            self.committed_comet_hash(state, target.height)? != comet_hash
-        {
+        if target.height != state.start_height() && committed.last_comet_hash != comet_hash {
             return Err(AbciError::SafetyHalt(format!(
                 "committed checkpoint Comet hash mismatch at {}",
                 target.height
@@ -334,35 +338,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(header)
     }
 
-    /// Checks the EL's canonical block at the target. The EL holds the committed head, so its
-    /// canonical chain is the committed one. Another hash there is a safety halt; missing history
-    /// retries.
-    async fn verify_link(
-        &self,
-        state: &AppState,
-        target: &CheckpointTarget,
-    ) -> Result<(), AbciError> {
-        if target.height < state.start_height() {
+    /// The state committed at `height`, whose hashes the checkpoint there must match. A height that
+    /// is not retained retries, unless it precedes the generation.
+    fn committed_at(&self, state: &AppState, height: u64) -> Result<AppState, AbciError> {
+        if height < state.start_height() {
             return Err(AbciError::SafetyHalt("checkpoint precedes fixed generation start".into()));
         }
-        let found = self.el_header(target.height).await?.hash_slow();
-        if found != target.hash {
-            return Err(AbciError::SafetyHalt(format!(
-                "committed checkpoint hash mismatch at {}: {found}, not {}",
-                target.height, target.hash
-            )));
-        }
-        Ok(())
-    }
-
-    /// The Comet block ID committed at `height`; pruned or never-held history retries.
-    fn committed_comet_hash(&self, state: &AppState, height: u64) -> Result<B256, AbciError> {
         if height == state.last_height {
-            return Ok(state.last_comet_hash);
+            return Ok(state.clone());
         }
         self.store
             .load_at(height)?
-            .map(|state| state.last_comet_hash)
             .ok_or_else(|| AbciError::Trust(format!("no committed state is retained at {height}")))
     }
 
