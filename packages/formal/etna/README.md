@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[`3a2f1fe83`](https://github.com/taikoxyz/taiko-mono/tree/3a2f1fe83935d9f309f48174f1a0e2aa58d03641/packages/protocol/docs/etna).
+[`e89fa32c9`](https://github.com/taikoxyz/taiko-mono/tree/e89fa32c93235861dedda57d046d1e6e20348f2a/packages/protocol/docs/etna).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -353,7 +353,10 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `setHashInjective` and `postStateOpening`, the premises of `landed_run_covered`: collision
     resistance of the validator-set hash and the guest's post-state opening discharge them.
   - Byzantine power below a third and the honesty of the other members: section 1's threat
-    model. Only `accepted_landings_agree` takes them.
+    model. Only `accepted_landings_agree` takes them. A validator that restarts in an undecided
+    height without stock WAL replay can lose its lock, so it counts as Byzantine for that height
+    (LIMIT-12-37). The premise uses one Byzantine set for every height, so the set holds each
+    such validator.
   - The history starts from the empty ledger. Each call through the decision has a height
     at most d. Calls between the decision and report have heights in that interval.
   - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr
@@ -415,9 +418,9 @@ the order and width of two packed leaves.
 
 ## Coverage
 
-The clause inventory has 75 partial and 539 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 89 partial, 30 supporting and 425 deferred binding rules. It also lists 45 deferred
-assumptions and limitations and 164 retired IDs. A partial edge covers only the stated
+The clause inventory has 78 partial and 536 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 93 partial, 31 supporting and 414 deferred binding rules. It also lists 46 deferred
+assumptions and limitations and 173 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
 Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,
 quorum overlap, fund safety, checkpoint growth, accountable finality, candidate slashability

@@ -402,7 +402,7 @@
       "assumptions": ["Every cut leaf fits one bytes32 word"],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-eb873c8d7499b05e"],
+      "sources": ["CURRENT_EN-96280758ddafcec6"],
       "scope": "The packed bytes encode the ordered cut leaves uniquely without an array offset or length word."
     },
     {
@@ -414,7 +414,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-eb873c8d7499b05e"],
+      "sources": ["CURRENT_EN-96280758ddafcec6"],
       "scope": "The three-word ABI preimage at a given height binds the EL and Comet hashes."
     },
     {
@@ -559,7 +559,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.bound_caps_unsettled",
       "type": "∀ (unsettled checkpoint height : Nat),\n  Etna.Design.L2StakingProtocol.withinUnsettled unsettled checkpoint height = Bool.true →\n    height - checkpoint ≤ unsettled",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -571,7 +571,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.target_unsettled_valid",
       "type": "Etna.Design.L2StakingProtocol.validUnsettled Etna.Design.L2StakingProtocol.targetUnsettled = Bool.true",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "constant",
@@ -583,7 +583,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence",
       "type": "∀ (config : Etna.Design.L2Staking.Config)\n  (unsettled evidenceWindow : Nat),\n  config.valid unsettled evidenceWindow = Bool.true →\n    unsettled + Etna.Design.L2Staking.storeInterval + 1 + evidenceWindow ≤ config.withdrawalDelay",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -595,7 +595,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.accepted_anchor_at_or_after_origin",
       "type": "∀ (origin : Etna.Design.PerBlockCommittee.GenerationOrigin) (height anchorNumber : Nat) (carriesWitness : Bool),\n  Etna.Design.L2StakingProtocol.anchorFitsOrigin origin height anchorNumber carriesWitness = Bool.true →\n    origin.l1Block ≤ anchorNumber",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -619,7 +619,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.threshold_requires_owner",
       "type": "∀ (owner caller : Nat) (settings next : Etna.Design.L2StakingProtocol.FallbackSettings) (value : Nat),\n  Etna.Design.L2StakingProtocol.setMinTotalStake owner caller settings value = Option.some next → caller = owner",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -631,7 +631,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
       "type": "∀ (inbox next : Etna.Design.L2StakingProtocol.Inbox) (generation height l1Block timestamp : Nat),\n  Etna.Design.L2StakingProtocol.recordOrigin inbox generation height l1Block timestamp = Option.some next →\n    Option.map Etna.Design.PerBlockCommittee.GenerationOrigin.fallbackKeysHash (next.originAt generation) =\n      Option.some inbox.settings.keysHash",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -643,7 +643,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.recorded_origin_keeps_earlier",
       "type": "∀ (inbox next : Etna.Design.L2StakingProtocol.Inbox) (generation old height l1Block timestamp : Nat),\n  old ≠ generation →\n    Etna.Design.L2StakingProtocol.recordOrigin inbox generation height l1Block timestamp = Option.some next →\n      next.originAt old = inbox.originAt old",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -665,7 +665,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.recover_checks_current_state",
       "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    caller = inbox.owner ∧\n      inbox.generation.isSome = Bool.true ∧\n        authorization.checkpoint = inbox.checkpoint ∧\n          authorization.nonce = inbox.recoveryNonce ∧ timestamp ≤ authorization.validUntil",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -677,7 +677,7 @@
       "declaration": "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
       "type": "∀ {inbox next : Etna.Design.L2StakingProtocol.Inbox} {caller l1Block timestamp : Nat}\n  {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.L2StakingProtocol.recover inbox caller l1Block timestamp authorization = Option.some next →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        next.generation = Option.some (generation + 1) ∧\n          next.originAt (generation + 1) =\n              Option.some\n                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                  fallbackKeysHash := inbox.settings.keysHash, timing := inbox.timing } ∧\n            next.checkpoint = inbox.checkpoint ∧ next.recoveryNonce = inbox.recoveryNonce + 1",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -699,9 +699,9 @@
     {
       "module": "EtnaProofs.L2StakingProtocol",
       "declaration": "Etna.Design.L2StakingProtocol.blockStart_reads_header",
-      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {staking : Etna.Design.L2Staking.State}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {validators : Etna.Design.ValidatorState.CommitState}\n  {chainGeneration : Nat} {input : Etna.Design.L2StakingProtocol.BlockStartInput}\n  {result : Etna.Design.L2StakingProtocol.BlockStartResult},\n  Etna.Design.L2StakingProtocol.blockStart rules staking origin validators chainGeneration input = Option.some result →\n    ∃ header,\n      Etna.Design.PerBlockCommittee.decodeExtraData input.extraData = Option.some header ∧\n        header.generation = chainGeneration ∧\n          Etna.Design.PerBlockCommittee.missBitmap (validators.height + 1 == origin.height + 1)\n              (List.map Etna.Design.ValidatorState.Validator.address validators.last.members)\n              input.parentCommitFlags (Etna.Design.L2StakingProtocol.liveSeatWord staking) =\n            Option.some header.missBitmap ∧\n          (input.stakingCall = Etna.Design.L2StakingProtocol.StakingCallOutcome.applied →\n            result.staking =\n              Etna.Design.L2Staking.onBlockStart staking (validators.height + 1)\n                Etna.Design.L2Staking.systemCaller chainGeneration header.missBitmap Bool.true)",
+      "type": "∀ {rules : Etna.Design.PerBlockCommittee.Rules} {staking : Etna.Design.L2Staking.State}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {validators : Etna.Design.ValidatorState.CommitState}\n  {chainGeneration : Nat} {input : Etna.Design.L2StakingProtocol.BlockStartInput}\n  {result : Etna.Design.L2StakingProtocol.BlockStartResult},\n  Etna.Design.L2StakingProtocol.blockStart rules staking origin validators chainGeneration input = Option.some result →\n    ∃ header,\n      Etna.Design.PerBlockCommittee.decodeExtraData input.extraData = Option.some header ∧\n        header.generation = chainGeneration ∧\n          Etna.Design.PerBlockCommittee.missBitmap (validators.height + 1 == origin.height + 1)\n              (List.map Etna.Design.ValidatorState.Validator.address validators.last)\n              input.parentCommitFlags (Etna.Design.L2StakingProtocol.liveSeatWord staking) =\n            Option.some header.missBitmap ∧\n          (input.stakingCall = Etna.Design.L2StakingProtocol.StakingCallOutcome.applied →\n            result.staking =\n              Etna.Design.L2Staking.onBlockStart staking (validators.height + 1)\n                Etna.Design.L2Staking.systemCaller chainGeneration header.missBitmap Bool.true)",
       "assumptions": [
-        "Decoded inputs, authenticated L1 state, and key identity and stock validator-state arithmetic where used"
+        "Decoded inputs, authenticated L1 state, and key identity and stock validator-set updates where used"
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
@@ -1056,7 +1056,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-eb873c8d7499b05e", "CURRENT_EN-57d1fc38dff6a605"],
+      "sources": ["CURRENT_EN-96280758ddafcec6", "CURRENT_EN-57d1fc38dff6a605"],
       "scope": "Derives LandingCutBinding from injective bounded encodings and the separate transaction-local Keccak assumptions."
     },
     {
@@ -1094,7 +1094,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-429193bd787dd807",
         "CURRENT_EN-842c14c0ff03d422",
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
@@ -1126,11 +1126,11 @@
       "role": "property",
       "sources": [
         "CURRENT_EN-57d1fc38dff6a605",
-        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-429193bd787dd807",
         "CURRENT_EN-792341f1920aaf49",
         "CURRENT_EN-649b3638bef36835",
         "CURRENT_EN-343bb2508ac3f3a9",
-        "CURRENT_EN-685e980fd9db41e4",
+        "CURRENT_EN-6c615a0b61308125",
         "CURRENT_EN-54db88c1b6d4a906"
       ],
       "scope": "From every reachable state, after either recovery path, the landing (c, c + 1] of the new generation’s first block is accepted and moves c to c + 1; the proof builds the one-block segment and does not assume that land succeeds."
@@ -1146,9 +1146,9 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": [
-        "CURRENT_EN-dade22fa50f44a14",
+        "CURRENT_EN-429193bd787dd807",
         "CURRENT_EN-649b3638bef36835",
-        "CURRENT_EN-685e980fd9db41e4",
+        "CURRENT_EN-6c615a0b61308125",
         "CURRENT_EN-45bb80e864aafc05",
         "CURRENT_EN-54db88c1b6d4a906",
         "CURRENT_EN-fa31e77017c991f4"
@@ -1390,7 +1390,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-1b735b45c721c414"],
+      "sources": ["CURRENT_EN-58cbe00124853df9"],
       "scope": "A valid commit must include positive signed power from every group with at least a third of the voting power at that height. Previously cast votes can count. ABCI waits and retries are outside this result."
     },
     {

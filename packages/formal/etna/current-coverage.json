@@ -3,40 +3,40 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-20",
-    "commit": "3a2f1fe83935d9f309f48174f1a0e2aa58d03641",
-    "sha256": "c6b9492da7c9c2b77d94d124780c583b9c89119f81fea02d2161d793e1564abc"
+    "revision": "2026-12-23",
+    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "sha256": "f4df9c1cfdb75a03ce2ad0d41e44fc9b4b510d8f88024dc5a720483fc2501937"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-20",
-    "commit": "3a2f1fe83935d9f309f48174f1a0e2aa58d03641",
-    "sha256": "2107efd1e29d9f97aee65962d79939b9bcb659d833ad3a5964ef147fd418a2a7"
+    "revision": "2026-12-23",
+    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "sha256": "7d6411d022ecc3195bfaa2cb83848b835c7ec5d814270c91353da715d168ffbf"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-20",
-    "commit": "3a2f1fe83935d9f309f48174f1a0e2aa58d03641",
-    "sha256": "085e8ea52bad5da392eb593016526241289372e0faf896d6d22e0a599c9bf2ae"
+    "revision": "2026-12-23",
+    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "sha256": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-20",
-    "commit": "3a2f1fe83935d9f309f48174f1a0e2aa58d03641",
-    "sha256": "29968e54c42b0c8943a1235eef7765f44d92f0ca9dcc5c55b8ae4064012fa012"
+    "revision": "2026-12-23",
+    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "sha256": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-20",
-    "commit": "3a2f1fe83935d9f309f48174f1a0e2aa58d03641",
-    "sha256": "a5214a9a2f0edfba9952099cd23c44196382e3ab449ac03865b35f1578b58ab5"
+    "revision": "2026-12-23",
+    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "sha256": "cefbb93b17fc885fbcf936e243b1b6378df8d9f032fb4ad714aec694000d56ab"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
     "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
     "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
-    "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
+    "accountable_finality": "The validator-set hash is injective on valid sets and a terminal block’s post-state opening returns its executed post-state, the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. A validator that restarts in an undecided height without stock WAL replay can lose its lock, so it counts as Byzantine for that height (LIMIT-12-37); the premise uses one Byzantine set for every height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report. The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
     "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
   },

@@ -291,7 +291,10 @@ private theorem power_le_filter {keep : Member → Bool} :
 Byzantine power below a third. Suppose also that honest members never precommit two blocks that
 conflict at one height: no honest member has counted precommits both in a commit that covers a
 block of one run and in a commit that covers a different block of the other run at the same
-height. Then the two runs never land different blocks at one height. -/
+height. A validator that restarts in an undecided height without stock WAL replay can lose its
+lock, so it counts as Byzantine for that height (LIMIT-12-37); `byzantine` is one set for every
+height and holds each such validator. Then the two runs never land different blocks at one
+height. -/
 theorem accepted_landings_agree {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
     {firstStart secondStart : Segment} {firstRun secondRun : List Segment}
