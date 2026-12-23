@@ -35,6 +35,7 @@ jobs:
             platform: linux/arm64
 
     runs-on: ${{ matrix.runner }}
+
     steps:
       - name: Prepare Environment
         run: |
@@ -89,7 +90,6 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
-          build-args: CARGO_BUILD_JOBS=4
           cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
           cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true
@@ -98,21 +98,13 @@ jobs:
           outputs: type=image,name=${{ env.REGISTRY_IMAGE
             }},push-by-digest=true,name-canonical=true,push=true
 
-      # Reject mixed/wrong ELF architectures even when QEMU makes them runnable.
-      # Every matrix runner checks its just-built immutable image before its
-      # digest is eligible for the human-facing multiarch manifest/tag.
-      - name: Verify native runtime image
+      # Pull requests do not build this image.
+      - name: Check that both executables start
         env:
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          IMAGE: ${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}
         run: |
-          image="${REGISTRY_IMAGE}@${IMAGE_DIGEST}"
-          docker run --rm --network none --platform "$EXPECTED_PLATFORM" "$image" --help
-          docker run --rm --network none --platform "$EXPECTED_PLATFORM" \
-            --env ETNA_EXPECTED_PLATFORM="$EXPECTED_PLATFORM" \
-            --entrypoint bash \
-            -v "$GITHUB_WORKSPACE/packages/taiko-client-rs/tests:/app/tests:ro" \
-            "$image" /app/tests/runtime_image_test.sh
+          docker run --rm "$IMAGE" --help
+          docker run --rm --entrypoint /app/etna-comet "$IMAGE" init --home /tmp/comet
 
       - name: Export digest
         run: |

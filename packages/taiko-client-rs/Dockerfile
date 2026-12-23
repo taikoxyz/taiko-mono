@@ -22,14 +22,13 @@ RUN apt-get update && apt-get install -y git libclang-dev pkg-config curl build-
     rm -rf /var/lib/apt/lists/*
 COPY --from=planner /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/
 COPY --from=planner /recipe.json ./
-ARG CARGO_BUILD_JOBS=2
 # Keep target in the layer so the registry cache can restore dependencies on a fresh runner.
 RUN cargo chef cook --release --locked -p taiko-client --bin taiko-client
 COPY --from=planner /app/ ./
 COPY --from=planner /protocol /protocol
 RUN cargo build --release --locked -p taiko-client --bin taiko-client
 
-FROM ubuntu:24.04 AS runtime-tools
+FROM ubuntu:24.04
 
 RUN apt-get update && \
   apt-get install -y jq curl libstdc++6 && \
@@ -38,7 +37,5 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=etna-comet-build /etna-comet-bin ./etna-comet
-
-FROM runtime-tools
 COPY --from=build /app/target/release/taiko-client ./taiko-client
 ENTRYPOINT ["./taiko-client"]

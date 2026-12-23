@@ -734,6 +734,7 @@ CONS-3.4.
 just fmt        # pinned nightly rustfmt + cargo sort (never call cargo fmt directly)
 just fmt-check
 just clippy     # doc lints on library code, then every target with -D warnings
+just check-features   # the crates that Raiko2 builds, without default features
 ```
 
 ### Tests
@@ -774,16 +775,12 @@ just clippy     # doc lints on library code, then every target with -D warnings
   `PULL_POLICY=missing` to reuse local images. `just unit` also verifies the committed contract
   artifact hashes.
   Harness RPC ports bind to host loopback. SIGINT/SIGTERM remove resources owned by the interrupted
-  test process; the entrypoint and CI use the shared `taiko-client-rs.test-run` Docker label to
+  test process; the entrypoint uses the shared `taiko-client-rs.test-run` Docker label to
   remove any leftovers from that run, including lander fixtures. Set `TAIKO_CLIENT_RS_TEST_RUN`
   to a unique identifier when supervising a direct cargo/nextest run and retaining an external
   cleanup fallback for SIGKILL.
 
-- `just runtime-image-test IMAGE linux/amd64` (or `linux/arm64`) checks a runtime image: every
-  executable has the platform's architecture, and `etna-comet` creates a CometBFT home and a
-  consensus key. Build the `runtime-tools` Docker target with the repository root as context first,
-  or pass a release image.
-- `just verify` is the complete merge gate: the Go launcher tests, the test-script regressions, formatting, strict clippy, fast tests, committed
+- `just verify` is the complete merge gate: the Go launcher tests, the test-script regressions, formatting, strict clippy, the feature check, fast tests, committed
   artifact reproduction and all Docker scenarios (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
 The Inbox and `EtnaStaking` bindings come straight from their Solidity interfaces. Regenerate the

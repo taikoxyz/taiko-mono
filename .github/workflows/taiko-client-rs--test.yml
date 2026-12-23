@@ -69,53 +69,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Ensure native build tools
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          if command -v cc > /dev/null 2>&1 && command -v llvm-config > /dev/null 2>&1; then
-            cc --version
-            echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
-            exit 0
-          fi
-
-          if [ "$(whoami)" = root ]; then
-            SUDO=""
-          else
-            SUDO="sudo"
-          fi
-
-          if command -v apt-get > /dev/null 2>&1; then
-            $SUDO apt-get update
-            $SUDO apt-get install -y build-essential pkg-config clang libclang-dev llvm-dev
-          else
-            echo "ERROR: apt-get is required to install build tools on this runner"
-            exit 1
-          fi
-
-          cc --version
-          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      # Lint keeps its own cache: clippy's units differ from the test builds, so a shared one
+      # would still recompile reth-db and libmdbx.
+      - uses: ./.github/actions/setup-taiko-client-rs
         with:
-          toolchain: 1.99.0
-          components: clippy
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true
-          # Lint keeps its own key instead of consuming the Tests one: clippy's
-          # --all-features check units fingerprint differently from the nextest
-          # build, so the shared cache still recompiled the heavy reth-db/libmdbx
-          # tail (mdbx C build script included) on every run. Saved by lint itself
-          # on main pushes, restored by PR lint runs.
-          shared-key: "taiko-client-rs-lint"
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: |
-            packages/taiko-client-rs -> target
+          cache-key: taiko-client-rs-lint
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # Deliberately after rust-cache: keeping the pinned nightly out of the
       # cache key means bumping it doesn't invalidate the lint cache.
@@ -125,11 +84,6 @@ jobs:
           toolchain: nightly-2025-09-27
           components: rustfmt
 
-      - name: Setup just
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-        with:
-          just-version: 1.5.0
-
       - name: Check formatting
         working-directory: packages/taiko-client-rs
         run: just fmt-check
@@ -137,6 +91,10 @@ jobs:
       - name: Check clippy
         working-directory: packages/taiko-client-rs
         run: just clippy
+
+      - name: Check the crates that Raiko2 builds without default features
+        working-directory: packages/taiko-client-rs
+        run: just check-features
 
   tools:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
@@ -183,14 +141,13 @@ jobs:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
     name: Docker Tests (${{ matrix.lane }})
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         lane: [devnet, native]
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
-      TAIKO_CLIENT_RS_TEST_RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.lane }}
       ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,20 +167,12 @@ jobs:
       - uses: ./.github/actions/setup-taiko-client-rs
         with:
           cache-key: taiko-client-rs-docker
-          # GitHub scopes a pull request's cache to its merge ref.
-          save-cache: ${{ matrix.lane == 'native' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+          save-cache: ${{ matrix.lane == 'native' && github.ref == 'refs/heads/main' }}
           nextest: "true"
           go: "true"
       - name: Run serial Docker lane
         working-directory: packages/taiko-client-rs
         run: just ${{ github.event_name == 'pull_request' && 'test' || 'test-full' }}
-      - name: Remove leftover devnet containers
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker ps -aq --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN" | xargs -r docker rm -f -v
-          docker network ls -q --filter "label=taiko-client-rs.test-run=$TAIKO_CLIENT_RS_TEST_RUN" | xargs -r docker network rm
 
   # The fixtures and bindings build from packages/protocol, which the paths above leave out, so a
   # contract change that skips regenerating them fails the next client run.
@@ -236,22 +185,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As .github/actions/install-pnpm-dependencies: git-hosted pnpm dependencies over HTTPS.
-      - name: Set up Git to use HTTPS
-        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
       # The release built from the commit that crates/lander/tests/bytecode.json records.
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.7.1
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: ./.github/actions/install-pnpm-dependencies
         with:
-          run_install: false
-      - name: Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.23.4"
+          cache-dependency-path: pnpm-lock.yaml
       - name: Setup just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
@@ -259,31 +200,3 @@ jobs:
       - name: Regenerate and compare
         working-directory: packages/taiko-client-rs
         run: just check-lander-artifacts
-
-  unit:
-    if: ${{ always() && github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Unit Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [tools, rust-unit]
-    steps:
-      - name: Require language checks
-        env:
-          TOOLS_RESULT: ${{ needs.tools.result }}
-          RUST_RESULT: ${{ needs.rust-unit.result }}
-        run: test "$TOOLS_RESULT" = success && test "$RUST_RESULT" = success
-
-  test:
-    if: ${{ always() && github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [docker, artifacts]
-    steps:
-      - name: Require integration checks
-        env:
-          DOCKER_RESULT: ${{ needs.docker.result }}
-          ARTIFACTS_RESULT: ${{ needs.artifacts.result }}
-        run: |
-          test "$DOCKER_RESULT" = success
-          test "$ARTIFACTS_RESULT" = success

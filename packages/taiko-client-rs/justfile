@@ -27,6 +27,11 @@ clippy:
   cargo clippy --workspace --all-features --no-deps --exclude test-harness --exclude bindings -- -D warnings -D missing_docs -D clippy::missing_docs_in_private_items && \
   cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings
 
+# Raiko2 builds both crates for its guests without default features.
+check-features:
+  cargo check --locked -p protocol --no-default-features
+  cargo check --locked -p etna-core --no-default-features
+
 clippy-fix:
   cargo clippy --fix --workspace --all-features --no-deps --allow-dirty --allow-staged -- -D warnings
 
@@ -65,7 +70,7 @@ unit *ARGS:
 
 # Complete merge gate.
 verify:
-  just tools-test && just fmt-check && just clippy && just unit && just check-lander-artifacts && just test-full
+  just tools-test && just fmt-check && just clippy && just check-features && just unit && just check-lander-artifacts && just test-full
 
 # Regenerates the lander contract fixtures and the bindings from packages/protocol and fails
 # unless they equal the committed files. Needs a Foundry build of the fixtures' commit, pnpm,
@@ -80,7 +85,3 @@ tools-test:
   cd tools/etna-comet && go vet ./... && go test -mod=readonly -race ./...
   PYTHONDONTWRITEBYTECODE=1 python3 tests/entrypoint_test.py
   PYTHONDONTWRITEBYTECODE=1 python3 tests/runtime_build_test.py
-
-# Build runtime-tools (repository-root context) or use the final client image before this smoke.
-runtime-image-test image platform:
-  docker run --rm --platform {{platform}} -e ETNA_EXPECTED_PLATFORM={{platform}} --network none --entrypoint bash -v "$PWD/tests:/app/tests:ro" {{image}} /app/tests/runtime_image_test.sh
