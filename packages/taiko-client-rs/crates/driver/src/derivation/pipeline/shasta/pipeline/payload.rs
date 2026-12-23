@@ -25,7 +25,7 @@ use crate::{
 };
 use protocol::shasta::AnchorV4Input;
 
-use tracing::{debug, info, instrument, warn};
+use tracing::{debug, error, info, instrument, warn};
 
 use super::{
     super::validation::{ValidationError, validate_source_manifest},
@@ -171,8 +171,9 @@ struct VerifiedCanonicalBlock {
 impl ShastaDerivationPipeline {
     /// Resolve the last finalized proposal's canonical block height and hash if available.
     ///
-    /// Missing checkpoint data returns `Ok(None)`. RPC errors propagate so finality refresh can
-    /// retry instead of marking the proposal as successfully processed.
+    /// Missing checkpoint data, or a local block whose hash is not the one the inbox finalized,
+    /// returns `Ok(None)`. RPC errors propagate so finality refresh can retry instead of marking
+    /// the proposal as successfully processed.
     async fn finalized_block_for(
         &self,
         last_finalized_proposal: Option<FinalizedProposal>,
@@ -203,6 +204,16 @@ impl ShastaDerivationPipeline {
 
         match self.rpc.l2_provider.get_block_by_number(BlockNumberOrTag::Number(block_number)).await
         {
+            Ok(Some(block)) if block.header.hash != finalized.block_hash => {
+                error!(
+                    proposal_id = finalized.id,
+                    block_number,
+                    local_block_hash = ?block.header.hash,
+                    finalized_block_hash = ?finalized.block_hash,
+                    "local block differs from the block finalized by the inbox"
+                );
+                Ok(None)
+            }
             Ok(Some(block)) => {
                 debug!(
                     proposal_id = finalized.id,
