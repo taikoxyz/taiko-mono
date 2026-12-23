@@ -1,6 +1,6 @@
 //! Shasta protocol constants and limits.
 
-use std::{cmp::min, sync::OnceLock};
+use std::sync::OnceLock;
 
 use crate::shasta::error::{ForkConfigError, ForkConfigResult};
 use alethia_reth_chainspec::hardfork::{
@@ -9,10 +9,12 @@ use alethia_reth_chainspec::hardfork::{
 pub use alethia_reth_chainspec::{
     TAIKO_DEVNET_CHAIN_ID, TAIKO_HOODI_CHAIN_ID, TAIKO_MAINNET_CHAIN_ID,
 };
+/// EIP-4396 block-time targets in seconds, from alethia-reth: 4 s for every Etna block, the
+/// first included, and [`SHASTA_BLOCK_TIME_TARGET`] of 2 s for Shasta and Unzen blocks.
+pub use alethia_reth_consensus::eip4396::{ETNA_BLOCK_TIME_TARGET, SHASTA_BLOCK_TIME_TARGET};
 use alethia_reth_consensus::eip4396::{
-    BASE_FEE_MAX_CHANGE_DENOMINATOR, BLOCK_TIME_TARGET, ELASTICITY_MULTIPLIER,
-    MAINNET_MIN_BASE_FEE, MAX_BASE_FEE, MAX_GAS_TARGET_PERCENT, MIN_BASE_FEE,
-    SHASTA_INITIAL_BASE_FEE,
+    MAINNET_MIN_BASE_FEE, MIN_BASE_FEE, SHASTA_INITIAL_BASE_FEE, block_time_target,
+    calculate_next_block_eip4396_base_fee,
 };
 use alloy_eips::eip4844::BYTES_PER_BLOB;
 use alloy_hardforks::ForkCondition;
@@ -100,13 +102,11 @@ pub const fn min_base_fee_for_chain(chain_id: u64) -> u64 {
     if chain_id == TAIKO_MAINNET_CHAIN_ID { MAINNET_MIN_BASE_FEE } else { MIN_BASE_FEE }
 }
 
-/// Calculate the next EIP-4396 base fee from a parent header and the grandparent timestamp.
-///
-/// Owns the wrapper logic shared by every fetching call site: a genesis parent yields
-/// [`SHASTA_INITIAL_BASE_FEE`], the parent block time is `parent_timestamp -
-/// grandparent_timestamp`, and a non-genesis parent missing `base_fee_per_gas` yields `None`
-/// for the caller to map into its own error type.
-pub fn calculate_next_block_eip4396_base_fee_for_parent(
+/// The base fee of an Etna block, the first one included, after a parent with these header
+/// values: alethia-reth's EIP-4396 rule with the [`ETNA_BLOCK_TIME_TARGET`] of 4 s. A genesis
+/// parent yields [`SHASTA_INITIAL_BASE_FEE`]; a later parent without `base_fee_per_gas` yields
+/// `None` for the caller to map into its own error type.
+pub fn calculate_next_etna_block_eip4396_base_fee_for_parent(
     parent_number: u64,
     parent_gas_limit: u64,
     parent_gas_used: u64,
@@ -118,21 +118,20 @@ pub fn calculate_next_block_eip4396_base_fee_for_parent(
     if parent_number == 0 {
         return Some(SHASTA_INITIAL_BASE_FEE);
     }
-
-    Some(calculate_next_block_eip4396_base_fee_from_parent_values(
+    Some(eip4396_base_fee(
         parent_number,
         parent_gas_limit,
         parent_gas_used,
         parent_timestamp.saturating_sub(grandparent_timestamp),
         parent_base_fee_per_gas?,
         min_base_fee_to_clamp,
+        true,
     ))
 }
 
-/// Calculate the next EIP-4396 base fee from parent-header values.
-///
-/// This mirrors alethia-reth's calculation while accepting raw values, so callers using the
-/// workspace's Alloy 1 header type do not need to depend on alethia-reth's Alloy 2 header trait.
+/// The base fee of a Shasta or Unzen block after a parent with these header values, mined
+/// `parent_block_time` seconds after its own parent: alethia-reth's EIP-4396 rule with the
+/// [`SHASTA_BLOCK_TIME_TARGET`] of 2 s.
 pub fn calculate_next_block_eip4396_base_fee_from_parent_values(
     parent_number: u64,
     parent_gas_limit: u64,
@@ -141,39 +140,35 @@ pub fn calculate_next_block_eip4396_base_fee_from_parent_values(
     parent_base_fee_per_gas: u64,
     min_base_fee_to_clamp: u64,
 ) -> u64 {
-    if parent_number == 0 {
-        return SHASTA_INITIAL_BASE_FEE;
-    }
+    eip4396_base_fee(
+        parent_number,
+        parent_gas_limit,
+        parent_gas_used,
+        parent_block_time,
+        parent_base_fee_per_gas,
+        min_base_fee_to_clamp,
+        false,
+    )
+}
 
-    let parent_base_gas_target = parent_gas_limit / ELASTICITY_MULTIPLIER;
-    let parent_adjusted_gas_target = min(
-        parent_base_gas_target * parent_block_time / BLOCK_TIME_TARGET,
-        parent_gas_limit * MAX_GAS_TARGET_PERCENT / 100,
-    );
-    let mut base_fee = parent_base_fee_per_gas;
-
-    match parent_gas_used.cmp(&parent_adjusted_gas_target) {
-        core::cmp::Ordering::Equal => {}
-        core::cmp::Ordering::Greater => {
-            let gas_used_delta = parent_gas_used - parent_adjusted_gas_target;
-            let base_fee_per_gas_delta = core::cmp::max(
-                parent_base_fee_per_gas as u128 * gas_used_delta as u128 /
-                    parent_base_gas_target as u128 /
-                    BASE_FEE_MAX_CHANGE_DENOMINATOR,
-                1,
-            ) as u64;
-            base_fee = base_fee.saturating_add(base_fee_per_gas_delta);
-        }
-        core::cmp::Ordering::Less => {
-            let gas_used_delta = parent_adjusted_gas_target - parent_gas_used;
-            let base_fee_per_gas_delta = (parent_base_fee_per_gas as u128 * gas_used_delta as u128 /
-                parent_base_gas_target as u128 /
-                BASE_FEE_MAX_CHANGE_DENOMINATOR) as u64;
-            base_fee = base_fee.saturating_sub(base_fee_per_gas_delta);
-        }
-    }
-
-    base_fee.clamp(min_base_fee_to_clamp, MAX_BASE_FEE)
+/// alethia-reth's EIP-4396 rule, which reads only these three fields of the parent header.
+fn eip4396_base_fee(
+    number: u64,
+    gas_limit: u64,
+    gas_used: u64,
+    parent_block_time: u64,
+    parent_base_fee_per_gas: u64,
+    min_base_fee_to_clamp: u64,
+    is_etna_block: bool,
+) -> u64 {
+    let parent = alloy_consensus::Header { number, gas_limit, gas_used, ..Default::default() };
+    calculate_next_block_eip4396_base_fee(
+        &parent,
+        parent_block_time,
+        block_time_target(is_etna_block),
+        parent_base_fee_per_gas,
+        min_base_fee_to_clamp,
+    )
 }
 
 /// Returns the configured hardfork condition for a given Taiko L2 chain ID.
@@ -286,6 +281,43 @@ mod tests {
                     if error_chain_id == chain_id
             ));
         }
+    }
+
+    /// One 4 s parent interval at the gas target holds the Etna fee and lowers the Shasta/Unzen
+    /// one; block 1 of a network is fixed under both rules.
+    #[test]
+    fn etna_base_fee_targets_four_seconds_and_unzen_keeps_two() {
+        use super::{
+            ETNA_BLOCK_TIME_TARGET, MAINNET_MIN_BASE_FEE, SHASTA_BLOCK_TIME_TARGET,
+            SHASTA_INITIAL_BASE_FEE, calculate_next_block_eip4396_base_fee_from_parent_values,
+            calculate_next_etna_block_eip4396_base_fee_for_parent,
+        };
+        assert_eq!((ETNA_BLOCK_TIME_TARGET, SHASTA_BLOCK_TIME_TARGET), (4, 2));
+        let etna = |parent| {
+            calculate_next_etna_block_eip4396_base_fee_for_parent(
+                parent,
+                30_000_000,
+                15_000_000,
+                104,
+                Some(100_000_000),
+                100,
+                MAINNET_MIN_BASE_FEE,
+            )
+        };
+        let unzen = |parent| {
+            calculate_next_block_eip4396_base_fee_from_parent_values(
+                parent,
+                30_000_000,
+                15_000_000,
+                4,
+                100_000_000,
+                MAINNET_MIN_BASE_FEE,
+            )
+        };
+        assert_eq!(etna(7), Some(100_000_000));
+        assert_eq!(unzen(7), 88_750_000);
+        assert_eq!(etna(0), Some(SHASTA_INITIAL_BASE_FEE));
+        assert_eq!(unzen(0), SHASTA_INITIAL_BASE_FEE);
     }
 
     #[test]

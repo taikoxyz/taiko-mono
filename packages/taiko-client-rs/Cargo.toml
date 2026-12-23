@@ -1,9 +1,11 @@
 [workspace]
 members = [
     "bin/client",
+    "crates/abci",
     "crates/bindings",
     "crates/driver",
-    "crates/proposer",
+    "crates/etna-core",
+    "crates/lander",
     "crates/protocol",
     "crates/rpc",
     "crates/test-harness",
@@ -14,7 +16,7 @@ resolver = "2"
 [workspace.package]
 version = "2.4.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.99"
 authors = ["Taiko Labs"]
 license = "MIT"
 repository = "https://github.com/taikoxyz/taiko-mono"
@@ -42,44 +44,45 @@ hyper-util = { version = "0.1", features = ["client", "http1", "tokio"] }
 tower = { version = "0.5", features = ["timeout", "util"] }
 
 # ethereum
-alloy = { version = "1.8.3", default-features = false }
-alloy-consensus = { version = "1.8.3", default-features = false, features = [
+alloy = { version = "2.4.2", default-features = false }
+alloy-consensus = { version = "2.4.2", default-features = false, features = [
     "serde",
 ] }
-alloy-contract = { version = "1.8.3", default-features = false }
-alloy-eips = { version = "1.8.3", default-features = false }
-alloy-hardforks = { version = "0.4.7", default-features = false }
-alloy-json-rpc = { version = "1.8.3", default-features = false }
-alloy-network = { version = "1.8.3", default-features = false }
-alloy-node-bindings = { version = "1.8.3" }
-alloy-primitives = { version = "1.5.7", default-features = false }
-alloy-provider = { version = "1.8.3", default-features = false }
-alloy-rlp = { version = "0.3.15", default-features = false }
-alloy-rpc-client = { version = "1.8.3", default-features = false }
-alloy-rpc-types = { version = "1.8.3", default-features = false }
-alloy-rpc-types-engine = { version = "1.8.3", default-features = false }
-alloy-rpc-types-engine-2 = { package = "alloy-rpc-types-engine", version = "2.0.4", default-features = false }
-alloy-rpc-types-eth = { version = "1.8.3", default-features = false }
-alloy-signer = { version = "1.8.3", default-features = false }
-alloy-signer-local = { version = "1.8.3", default-features = false }
-alloy-sol-macro = { version = "1.5.7", default-features = false, features = [
+alloy-contract = { version = "2.4.2", default-features = false }
+alloy-eips = { version = "2.4.2", default-features = false }
+alloy-hardforks = { version = "0.4.8", default-features = false }
+alloy-json-rpc = { version = "2.4.2", default-features = false }
+alloy-node-bindings = { version = "2.4.2" }
+alloy-primitives = { version = "1.6.1", default-features = false }
+alloy-provider = { version = "2.4.2", default-features = false }
+alloy-rlp = { version = "0.3.16", default-features = false }
+alloy-rpc-client = { version = "2.4.2", default-features = false }
+alloy-rpc-types = { version = "2.4.2", default-features = false }
+alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
+alloy-signer = { version = "2.4.2", default-features = false }
+alloy-signer-local = { version = "2.4.2", default-features = false }
+alloy-sol-macro = { version = "1.6.1", default-features = false, features = [
     "json",
 ] }
-alloy-sol-types = { version = "1.5.7", default-features = false }
-alloy-transport = { version = "1.8.3", default-features = false }
-alloy-transport-http = { version = "1.8.3", features = ["hyper", "jwt-auth"] }
-base-tx-manager = { git = "https://github.com/base/base", rev = "1f1149cca0748f7ee7c6234f54d0be8dab51579a" }
-event-scanner = "1.1.1"
+alloy-sol-types = { version = "1.6.1", default-features = false }
+alloy-transport = { version = "2.4.2", default-features = false }
+alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
+alloy-trie = { version = "0.9.5", default-features = false }
+base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
+event-scanner = "1.1.2"
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
-robust-provider = "1.0.1"
+robust-provider = "1.0.2"
 
 # taiko
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "0fb47d966f290c032e0ce88bdc8877121768d253", default-features = false }
-alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "0fb47d966f290c032e0ce88bdc8877121768d253", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "0fb47d966f290c032e0ce88bdc8877121768d253", default-features = false, features = [
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false }
+alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false, features = [
     "serde",
 ] }
-alethia-reth-rpc-types = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-rpc-types", rev = "0fb47d966f290c032e0ce88bdc8877121768d253" }
+
+# consensus
+tendermint = "0.40"
+tendermint-proto = "0.40"
 
 # networking
 arc-swap = "1.7"
@@ -87,7 +90,7 @@ axum = { version = "0.7", features = ["ws"] }
 bytes = "1"
 discv5 = "0.10.2"
 enr = "0.13"
-futures = "0.3"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 hashlink = "0.10"
 http = "1"
 http-body = "1"
@@ -110,26 +113,30 @@ libp2p = { version = "0.56.0", features = [
     "tokio",
 ] }
 snap = "1.1"
-ssz = { package = "ethereum_ssz", version = "0.9.1" }
+ssz = { package = "ethereum_ssz", version = "0.10.4" }
 tower-http = { version = "0.6", features = ["cors"] }
 
 # types
 anyhow = "1"
-# Consensus decoding requires C zlib; the manifest tests cover backend-sensitive inputs.
+# Consensus codecs use the locked, bundled stock zlib instead of the host library.
 flate2 = { version = "1.0", default-features = false, features = ["zlib"] }
+libz-sys = { version = "=1.1.28", default-features = false, features = ["static", "stock-zlib"] }
 once_cell = "1.19"
 reqwest = { version = "0.13", features = ["json"] }
 thiserror = { version = "2.0.12", default-features = false }
 url = "2.5.4"
 
 # serialization
-secp256k1 = { version = "0.30", features = ["recovery", "rand"] }
+prost = "0.13"
 serde_json = "1"
 sha2 = "0.10"
+toml = "0.9"
 
 # testing
-serial_test = { version = "3", features = ["async"] }
-test-context = "0.3"
+base64 = "0.22"
+ed25519-dalek = "2"
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+tempfile = "3"
 test-log = { version = "0.2", features = ["trace"] }
 
 [profile.dev]
@@ -137,9 +144,17 @@ debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
 [profile.dev.package]
+# Tests build and verify MPT proofs over thousands of slots; unoptimized hashing, U256 and trie
+# code dominates them. The proptest and rand entries speed up input generation.
+alloy-trie.opt-level = 3
+hybrid-array.opt-level = 3
+keccak.opt-level = 3
+nybbles.opt-level = 3
 proptest.opt-level = 3
 rand_chacha.opt-level = 3
 rand_xorshift.opt-level = 3
+ruint.opt-level = 3
+sha3.opt-level = 3
 unarray.opt-level = 3
 
 [profile.release]
@@ -158,3 +173,8 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 incremental = false
+
+# The published scanner/provider releases require Alloy 1; the taikoxyz forks are their Alloy 2 ports.
+[patch.crates-io]
+event-scanner = { git = "https://github.com/taikoxyz/Event-Scanner", rev = "e288a2b83324c87672dffaa9c405c201239e8ab2" }
+robust-provider = { git = "https://github.com/taikoxyz/Robust-Provider", rev = "c77f864efed7953d0760ad819e2939dd61e62ebf" }

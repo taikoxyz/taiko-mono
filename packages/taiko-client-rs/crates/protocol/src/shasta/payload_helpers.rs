@@ -13,7 +13,7 @@ use alloy::{
 };
 use alloy_consensus::TxEnvelope;
 use alloy_rlp::{BytesMut, encode_list};
-use alloy_rpc_types_engine_2::{PayloadAttributes as EthPayloadAttributes, PayloadId};
+use alloy_rpc_types_engine::{PayloadAttributes as EthPayloadAttributes, PayloadId};
 
 alloy::sol! {
     struct ShastaMixHashInput {
@@ -74,7 +74,7 @@ pub struct PayloadAttributesInput {
     pub gas_limit: u64,
     /// Encoded transaction list, or `None` to let the engine build from its mempool.
     pub tx_list: Option<Bytes>,
-    /// Encoded extra data carrying the basefee sharing percentage and proposal id.
+    /// Header `extraData`: the 7-byte pre-Etna or 29-byte Etna layout.
     pub extra_data: Bytes,
     /// Base fee per gas for the block.
     pub base_fee_per_gas: U256,

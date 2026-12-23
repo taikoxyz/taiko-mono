@@ -1,0 +1,229 @@
+use std::{
+    fs,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+};
+
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+
+use crate::{
+    app::{AppNode, free_port},
+    boot::local_url,
+    cleanup::{kill_group, processes},
+    cometbft::{CmtClient, HomeConfig, write_home},
+    keys::{ValidatorKey, full_node_key, node_keys},
+};
+
+/// Restarts a command as a service manager does, until SIGTERM.
+const SERVICE: &str = r#"trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid"; exit 0' TERM
+while :; do "$@" & pid=$!; wait "$pid"; sleep 1; done"#;
+
+fn package(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
+}
+
+fn etna_comet(args: &[&std::ffi::OsStr]) -> Result<()> {
+    let binary = package("target/etna-comet/etna-comet");
+    let output = Command::new(&binary)
+        .args(args)
+        .output()
+        .with_context(|| format!("{}; run `just comet`", binary.display()))?;
+    ensure!(
+        output.status.success(),
+        "etna-comet {:?}: {}",
+        args.first(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+pub fn create_validator_key(key_dir: &Path) -> Result<ValidatorKey> {
+    fs::create_dir_all(key_dir.join("states"))?;
+    let key = key_dir.join("key.json");
+    etna_comet(&["keygen".as_ref(), "--priv-key".as_ref(), key.as_os_str()])?;
+    ValidatorKey::from_file(&key)
+}
+
+pub fn signing_state_path(key_dir: &Path, chain_id: &str) -> PathBuf {
+    key_dir.join("states").join(format!("{chain_id}.json"))
+}
+
+pub fn init_signing_state(key_dir: &Path, chain_id: &str) -> Result<()> {
+    let states = key_dir.join("states");
+    etna_comet(&[
+        "init-state".as_ref(),
+        "--sign-state-dir".as_ref(),
+        states.as_os_str(),
+        "--chain-id".as_ref(),
+        chain_id.as_ref(),
+    ])
+}
+
+pub fn comet_command(home: &Path, app_store: &Path, key_dir: Option<&Path>) -> Result<Command> {
+    let config: toml::Table =
+        toml::from_str(&fs::read_to_string(home.join("config/config.toml"))?)?;
+    let mut command = Command::new(package("target/etna-comet/etna-comet"));
+    command.arg("start").arg("--home").arg(home).arg("--app-store").arg(app_store);
+    if let Some(key_dir) = key_dir {
+        command.arg("--priv-key").arg(key_dir.join("key.json"));
+        command.arg("--sign-state-dir").arg(key_dir.join("states"));
+        command
+            .arg("--timeout-commit")
+            .arg(config["consensus"]["timeout_commit"].as_str().context("timeout_commit")?);
+        let peers = config["p2p"]["persistent_peers"].as_str().context("persistent_peers")?;
+        let mut inbound: Vec<_> = peers.split(',').filter_map(|p| p.split_once('@')).collect();
+        let full_node = full_node_key().node_id();
+        inbound.push((&full_node, ""));
+        let inbound: Vec<_> = inbound.into_iter().map(|(id, _)| id).collect();
+        command.arg("--p2p.unconditional_peer_ids").arg(inbound.join(","));
+    }
+    Ok(command)
+}
+
+pub(crate) fn start_validators(
+    dir: &Path,
+    apps: &[AppNode],
+    key_dirs: &[PathBuf],
+    chain_id: &str,
+    timeout_commit_ms: u64,
+) -> Result<(Vec<CometNode>, Vec<CmtClient>)> {
+    let nodes = node_keys(apps.len());
+    let p2p_ports = apps.iter().map(|_| free_port()).collect::<Result<Vec<_>>>()?;
+    let mut comets = Vec::with_capacity(apps.len());
+    let mut clients = Vec::with_capacity(apps.len());
+    for (i, app) in apps.iter().enumerate() {
+        let peers: Vec<_> = (0..apps.len())
+            .filter(|j| *j != i)
+            .map(|j| format!("{}@127.0.0.1:{}", nodes[j].node_id(), p2p_ports[j]))
+            .collect();
+        let home = dir.join(format!("comet-{i}"));
+        let rpc_port = free_port()?;
+        write_home(
+            &home,
+            &HomeConfig {
+                app_port: app.port(),
+                rpc_port,
+                p2p_port: p2p_ports[i],
+                timeout_commit_ms,
+                persistent_peers: &peers.join(","),
+                node: &nodes[i],
+            },
+        )?;
+        init_signing_state(&key_dirs[i], chain_id)?;
+        let comet = CometNode::new(
+            home,
+            dir.join(format!("app-{i}")),
+            key_dirs[i].clone(),
+            chain_id.to_owned(),
+        );
+        comet.start()?;
+        comets.push(comet);
+        clients.push(CmtClient::new(local_url(rpc_port)?));
+    }
+    Ok((comets, clients))
+}
+
+#[derive(Debug)]
+pub(crate) struct CometNode {
+    home: PathBuf,
+    app_store: PathBuf,
+    key_dir: Mutex<PathBuf>,
+    chain_id: String,
+    pid: Mutex<Option<u32>>,
+}
+
+impl CometNode {
+    pub(crate) fn new(
+        home: PathBuf,
+        app_store: PathBuf,
+        key_dir: PathBuf,
+        chain_id: String,
+    ) -> Self {
+        Self { home, app_store, key_dir: Mutex::new(key_dir), chain_id, pid: Mutex::new(None) }
+    }
+
+    fn log(&self) -> PathBuf {
+        self.home.with_extension("log")
+    }
+
+    pub(crate) fn start(&self) -> Result<()> {
+        self.stop();
+        let key_dir = self.key_dir.lock().expect("key directory").clone();
+        let command = comet_command(&self.home, &self.app_store, Some(&key_dir))?;
+        let log = fs::OpenOptions::new().create(true).append(true).open(self.log())?;
+        let mut owned = processes().lock().expect("process registry");
+        let child = Command::new("/bin/sh")
+            .args(["-c", SERVICE, "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log.try_clone()?))
+            .stderr(Stdio::from(log))
+            .process_group(0)
+            .spawn()
+            .context("starting CometBFT")?;
+        let pid = child.id();
+        owned.insert(pid, child);
+        *self.pid.lock().expect("service PID") = Some(pid);
+        Ok(())
+    }
+
+    fn take(&self) -> Option<Child> {
+        let pid = self.pid.lock().expect("service PID").take()?;
+        processes().lock().expect("process registry").remove(&pid)
+    }
+
+    pub(crate) fn stop(&self) {
+        let Some(mut child) = self.take() else { return };
+        let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
+        for _ in 0..600 {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        kill_group(&mut child);
+    }
+
+    /// Kills the service and CometBFT at once, as a machine crash does.
+    pub(crate) fn kill(&self) {
+        if let Some(mut child) = self.take() {
+            kill_group(&mut child);
+        }
+    }
+
+    pub(crate) fn state_path(&self) -> PathBuf {
+        signing_state_path(&self.key_dir.lock().expect("key directory"), &self.chain_id)
+    }
+
+    pub(crate) fn state(&self) -> Result<Value> {
+        Ok(serde_json::from_slice(&fs::read(self.state_path())?)?)
+    }
+
+    pub(crate) fn swap_keys(&self, other: &Self) {
+        self.stop();
+        other.stop();
+        std::mem::swap(
+            &mut *self.key_dir.lock().expect("key directory"),
+            &mut *other.key_dir.lock().expect("key directory"),
+        );
+    }
+
+    pub(crate) fn dump_logs(&self) {
+        if let Ok(text) = fs::read_to_string(self.log()) {
+            let lines: Vec<_> = text.lines().collect();
+            for line in &lines[lines.len().saturating_sub(30)..] {
+                eprintln!("{}: {line}", self.home.display());
+            }
+        }
+    }
+}
+
+impl Drop for CometNode {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

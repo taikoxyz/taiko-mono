@@ -1,6 +1,8 @@
 # Pass recipe arguments through as real positional args ($@) instead of a
 # space-joined string, so forwarded values keep their quoting (e.g.
-# `just test -E 'test(some_name)'` reaches nextest as two intact args).
+# `-E 'test(a) | test(b)'` reaches nextest as two intact args). Nextest combines
+# multiple `-E` filters with OR. A bare test name (`just test restart`) must
+# also match the recipe's `-E` filter.
 set positional-arguments := true
 
 fmt_toolchain := "nightly-2025-09-27"
@@ -15,10 +17,6 @@ fmt-check:
   rustup toolchain install {{fmt_toolchain}} && \
   cargo +{{fmt_toolchain}} fmt --check
 
-check-features:
-  cargo check -p protocol --no-default-features --locked && \
-  cargo check -p protocol --locked
-
 # Two passes: doc lints apply to library code only, while the second pass lints
 # every target (unit/integration tests, test-harness included) so dead test
 # helpers and unused test deps can't accumulate unseen.
@@ -26,26 +24,64 @@ check-features:
 # alethia-reth or the `protocol` crate).
 clippy:
   python3 script/test_check_duplicate_consts.py && python3 script/check_duplicate_consts.py
-  cargo clippy --workspace --all-features --no-deps --exclude bindings --exclude test-harness -- -D warnings -D missing_docs -D clippy::missing_docs_in_private_items && \
-  cargo clippy --workspace --all-targets --all-features --no-deps --exclude bindings -- -D warnings
+  cargo clippy --workspace --all-features --no-deps --exclude test-harness --exclude bindings -- -D warnings -D missing_docs -D clippy::missing_docs_in_private_items && \
+  cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings
+
+# Raiko2 builds both crates for its guests without default features.
+check-features:
+  cargo check --locked -p protocol --no-default-features
+  cargo check --locked -p etna-core --no-default-features
 
 clippy-fix:
-  cargo clippy --fix --workspace --all-features --no-deps --exclude bindings --allow-dirty --allow-staged -- -D warnings
+  cargo clippy --fix --workspace --all-features --no-deps --allow-dirty --allow-staged -- -D warnings
 
 udeps:
   rustup toolchain install {{udeps_toolchain}} --profile minimal && \
   cargo +{{udeps_toolchain}} udeps --all-targets
 
+# The docker scenarios (`#[ignore = "docker"]`), one at a time; each boots its own
+# anvil + alethia-reth + CometBFT devnet. Needs a running docker daemon. This is the
+# pull-request tier: it leaves one slow scenario (the L1 finality stall) to `test-full`.
+# Extra args are forwarded to nextest (e.g. `just test restart` runs one scenario).
 test *ARGS:
   ./tests/entrypoint.sh "$@"
 
-# Unit tests only (everything outside `tests/` dirs): no docker env, no contract
-# deploy — sub-minute feedback. The protocol pass also compiles and runs its tests
-# without default features so test-only feature leaks stay covered in CI.
-# Extra args are forwarded to nextest.
-unit *ARGS:
-  cargo nextest run --workspace --exclude bindings --all-features -E '!kind(test)' "$@" && \
-  cargo nextest run -p protocol --no-default-features "$@"
+# Every docker scenario, including the slow ones `test` skips. CI runs it on main
+# and on manual dispatch; `verify` runs it locally. Extra args go to nextest.
+test-full *ARGS:
+  ./tests/entrypoint.sh --full "$@"
 
-gen_bindings:
-  ./script/gen_bindings.sh
+# Keep the workspace features identical across passes so Cargo builds RocksDB once.
+# Only build Docker-free targets. nextest skips doctests, including abci's compile_fail checks.
+unit *ARGS:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  targets=(--workspace --all-features --lib --bins --test native_cli --test comet_native --test abci_shutdown --test one_shot_shutdown --test lander_cli --test devnet_unzen_override)
+  if [[ $# -eq 0 ]]; then
+    cargo nextest run "${targets[@]}" -E '!(package(lander) & kind(lib))'
+    # Run the already-built lander suite in one process to share the KZG trusted setup.
+    lander=$(cargo nextest list "${targets[@]}" --list-type binaries-only --message-format json |
+      python3 -c 'import json, sys; print(json.load(sys.stdin)["rust-binaries"]["lander"]["binary-path"])')
+    (cd crates/lander && "$lander")
+  else
+    cargo nextest run "${targets[@]}" "$@"
+  fi
+  cargo test --workspace --all-features --doc
+
+# Complete merge gate.
+verify:
+  just tools-test && just fmt-check && just clippy && just check-features && just unit && just check-contract-artifacts && just test-full
+
+# Regenerates the lander contract fixtures and the bindings from packages/protocol and fails
+# unless they equal the committed files. Needs a Foundry build of the fixtures' commit, pnpm,
+# python3 and network access for `pnpm install` (see script/check_contract_artifacts.sh).
+check-contract-artifacts:
+  ./script/check_contract_artifacts.sh
+
+comet:
+  bash ./script/build_comet.sh
+
+tools-test:
+  cd tools/etna-comet && go vet ./... && go test -mod=readonly -race ./...
+  PYTHONDONTWRITEBYTECODE=1 python3 tests/entrypoint_test.py
+  PYTHONDONTWRITEBYTECODE=1 python3 tests/runtime_build_test.py

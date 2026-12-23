@@ -65,6 +65,11 @@ type ethClient interface {
 	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
 }
 
+type messageKey struct {
+	msgHash common.Hash
+	txHash  common.Hash
+}
+
 // Processor is the main struct which handles message processing and queue
 // instantiation
 type Processor struct {
@@ -122,8 +127,11 @@ type Processor struct {
 
 	maxMessageRetries uint64
 
-	processingTxHashes map[common.Hash]bool
-	processingTxHashMu sync.Mutex
+	inFlight   map[messageKey]chan struct{}
+	inFlightMu sync.Mutex
+
+	// messageKey -> *uint64. Each publication owns its retry count until delivery or expiry.
+	parkedMessages sync.Map
 
 	minFeeToProcess uint64
 
@@ -382,7 +390,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 
 	p.maxMessageRetries = cfg.MaxMessageRetries
 
-	p.processingTxHashes = make(map[common.Hash]bool, 0)
+	p.inFlight = make(map[messageKey]chan struct{})
 
 	p.minFeeToProcess = p.cfg.MinFeeToProcess
 
@@ -512,23 +520,7 @@ func (p *Processor) Start() error {
 	}
 
 	go func() {
-		bo := backoff.WithContext(
-			backoff.WithMaxRetries(
-				backoff.NewConstantBackOff(p.backOffRetryInterval),
-				p.backOffMaxRetries,
-			),
-			ctx,
-		)
-
-		if err := backoff.Retry(func() error {
-			slog.Info("attempting backoff queue subscription")
-			if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
-				slog.Error("processor queue subscription error", "err", err.Error())
-				return err
-			}
-
-			return nil
-		}, bo); err != nil {
+		if err := p.subscribe(ctx); err != nil {
 			slog.Error("rabbitmq subscribe backoff retry error, exiting so container restarts", "err", err.Error())
 			os.Exit(1)
 		}
@@ -546,6 +538,38 @@ func (p *Processor) Start() error {
 	}()
 
 	return nil
+}
+
+// subscribe keeps the queue subscription alive. It returns an error once backOffMaxRetries retries
+// in a row fail to establish one.
+func (p *Processor) subscribe(ctx context.Context) error {
+	bo := backoff.WithContext(
+		backoff.WithMaxRetries(
+			backoff.NewConstantBackOff(p.backOffRetryInterval),
+			p.backOffMaxRetries,
+		),
+		ctx,
+	)
+
+	return backoff.Retry(func() error {
+		slog.Info("attempting backoff queue subscription")
+
+		// A lost connection can take a parked message with it. The broker then delivers the original
+		// again, which must not pass for a copy.
+		p.parkedMessages.Clear()
+
+		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
+			slog.Error("processor queue subscription error", "err", err.Error())
+
+			if errors.Is(err, queue.ErrClosed) {
+				bo.Reset()
+			}
+
+			return err
+		}
+
+		return nil
+	}, bo)
 }
 
 func (p *Processor) queueName() string {
@@ -748,6 +772,23 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		expiration = &fallback
 	}
 
+	unpark := func() {}
+
+	if msgBody.Event != nil {
+		key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
+		retry := new(msgBody.TimesRequeued)
+
+		if _, parked := p.parkedMessages.LoadOrStore(key, retry); parked {
+			if err := p.queue.Ack(ctx, m); err != nil {
+				slog.Error("Err acking message", "err", err.Error())
+			}
+
+			return
+		}
+
+		unpark = func() { p.parkedMessages.CompareAndDelete(key, retry) }
+	}
+
 	if err := p.queue.Publish(
 		ctx,
 		fmt.Sprintf("%v-transient", p.queueName()),
@@ -755,6 +796,7 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		headers,
 		expiration,
 	); err != nil {
+		unpark()
 		slog.Error("error publishing to transient queue", "error", err)
 
 		// The wait is an optimisation; not being able to take it is no reason to drop the claim.
@@ -775,8 +817,15 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 	// Acked only once the copy is safely on the transient queue, so a crash in between leaves the
 	// original unacknowledged and the broker redelivers it.
 	if err := p.queue.Ack(ctx, m); err != nil {
+		unpark()
 		slog.Error("Err acking message", "err", err.Error())
+
+		return
 	}
+
+	// Allow one extra interval for delivery, then let the crawler replace a lost retry.
+	delay, _ := time.ParseDuration(*expiration + "ms")
+	time.AfterFunc(2*delay, unpark)
 }
 
 func isTransientProcessMessageError(err error) bool {
@@ -785,6 +834,8 @@ func isTransientProcessMessageError(err error) bool {
 		// below, and without this the queue would drop the claim.
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, errEstimateExceedsBlockGasLimit) ||
+		errors.Is(err, errOutOfQuota) ||
+		errors.Is(err, errBridgePaused) ||
 		// The claim lost a race for its nonce and has to be signed again, which is the one thing
 		// this error means. The transaction manager gives up on a nonce after
 		// SafeAbortNonceTooLowCount refusals and returns "aborted tx send due to critical error:

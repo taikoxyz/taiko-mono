@@ -74,6 +74,39 @@ paths = [
   '''.*\.claude\.md$''',
 ]
 
+[[allowlists]]
+description = "Etna client test hashes and compressed public keys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^(0x)?(0[23])?[a-fA-F0-9]{64}$''']
+paths = [
+  '''^packages/taiko-client-rs/docs/governance-recovery\.md$''',
+  '''^packages/taiko-client-rs/crates/abci/testdata/comet-wire\.json$''',
+  '''^packages/taiko-client-rs/crates/etna-core/testdata/comet-wire\.json$''',
+  '''^packages/taiko-client-rs/crates/abci/testdata/v1-vectors\.json$''',
+]
+
+[[allowlists]]
+description = "Public blockAccessListHash in the geth Amsterdam header fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^(0x)?daa2d50a751c5600b76984269dd9b1d066b3e3b74cb35629faaf692477f37ec3$''']
+paths = ['''^packages/taiko-client-rs/crates/abci/src/l1/testdata/geth_amsterdam_block\.json$''']
+
+[[allowlists]]
+description = "Public blockAccessListHash in the Etna block 1 fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^(0x)?296b23642b631377d6b13f289bafe0b9489a2d037747074dd154fe39496a8f72$''']
+paths = ['''^packages/taiko-client-rs/crates/abci/src/engine/testdata/etna_block_1\.json$''']
+
+[[allowlists]]
+description = "Etna test CometBFT chain ID"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexes = ['''^taiko-etna-[0-9]+-g[0-9]+$''']
+paths = ['''^packages/taiko-client-rs/crates/lander/src/test_utils/consensus_mpt\.rs$''']
+
 # Generated protocol spec models: dicts of keccak digests, storage slots and
 # trie keys whose *identifiers* end in `key`, e.g.
 #   'registration_commitment_trie_key': '200031adff46d9…660c0ac8'

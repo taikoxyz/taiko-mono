@@ -14,7 +14,11 @@ use whitelist_preconfirmation_driver::{
 };
 
 use crate::{
-    commands::{Subcommand, build_driver_config},
+    commands::{
+        Subcommand,
+        driver::{UnzenArgs, build_config},
+        engine_lease,
+    },
     error::Result,
     flags::{common::CommonArgs, driver::DriverArgs, preconfirmation::PreconfirmationArgs},
 };
@@ -29,6 +33,9 @@ pub struct WhitelistPreconfirmationDriverSubCommand {
     /// Driver-specific CLI arguments.
     #[command(flatten)]
     pub driver_flags: DriverArgs,
+    /// Pre-Etna Inbox and fork configuration.
+    #[command(flatten)]
+    pub unzen_flags: UnzenArgs,
     /// Preconfirmation-specific CLI arguments.
     #[command(flatten)]
     pub preconf_flags: PreconfirmationArgs,
@@ -63,10 +70,10 @@ pub struct WhitelistPreconfirmationDriverSubCommand {
 
 impl WhitelistPreconfirmationDriverSubCommand {
     /// Build driver configuration from command-line arguments.
-    fn build_driver_config(&self) -> Result<DriverConfig> {
+    fn build_driver_config(&self) -> DriverConfig {
         // Preconfirmation ingress is enabled so whitelist payload imports can reuse the
         // driver queue.
-        build_driver_config(&self.common_flags, &self.driver_flags, true)
+        build_config(&self.common_flags, &self.driver_flags, &self.unzen_flags, true)
     }
 
     /// Build P2P configuration from command-line arguments.
@@ -154,10 +161,11 @@ impl Subcommand for WhitelistPreconfirmationDriverSubCommand {
     /// Runs the whitelist preconfirmation driver.
     async fn run(&self) -> Result<()> {
         self.init_logs()?;
-        set_devnet_unzen_override(self.common_flags.devnet_unzen_timestamp);
+        set_devnet_unzen_override(self.unzen_flags.devnet_unzen_timestamp);
         self.init_metrics()?;
+        let _engine = engine_lease(&self.common_flags)?;
 
-        let driver_config = self.build_driver_config()?;
+        let driver_config = self.build_driver_config();
         let p2p_config = self.build_p2p_config()?;
 
         let runner_config = RunnerConfig {

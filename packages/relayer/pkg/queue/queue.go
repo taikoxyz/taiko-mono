@@ -23,6 +23,8 @@ type Queue interface {
 		expiration *string,
 	) error
 	Notify(ctx context.Context, wg *sync.WaitGroup) error
+	// Subscribe blocks while subscribed. It returns nil once ctx is cancelled, ErrClosed when an
+	// established subscription ends, and any other error when it cannot establish one.
 	Subscribe(ctx context.Context, msgs chan<- Message, wg *sync.WaitGroup) error
 	Ack(ctx context.Context, msg Message) error
 	Nack(ctx context.Context, msg Message, requeue bool) error
@@ -40,8 +42,9 @@ type QueueMessageSentBody struct {
 }
 
 type Message struct {
-	Body     []byte
-	Internal interface{}
+	Body        []byte
+	Internal    interface{}
+	Redelivered bool
 }
 
 type NewQueueOpts struct {

@@ -1,15 +1,8 @@
 use std::time::Duration;
 
-use alloy::{
-    eips::BlockNumberOrTag,
-    network::{Ethereum, EthereumWallet},
-    signers::local::PrivateKeySigner,
-    transports::http::reqwest::Url,
-};
-use alloy_primitives::B256;
+use alloy::{eips::BlockNumberOrTag, network::Ethereum, transports::http::reqwest::Url};
 use alloy_provider::{
-    ProviderBuilder, RootProvider, WsConnect,
-    fillers::{FillProvider, JoinFill, WalletFiller},
+    ProviderBuilder, RootProvider, WsConnect, fillers::FillProvider,
     utils::JoinedRecommendedFillers,
 };
 use event_scanner::{EventScanner, EventScannerBuilder, SyncFromBlock};
@@ -54,10 +47,6 @@ fn scanner_http_client_with_timeout() -> alloy::transports::http::reqwest::Clien
         .expect("http client")
 }
 
-/// Convenience alias for the recommended filler stack with a wallet.
-pub type JoinedRecommendedFillersWithWallet =
-    JoinFill<JoinedRecommendedFillers, WalletFiller<EthereumWallet>>;
-
 /// Source describing how to connect to an L1 provider for event following and RPC calls.
 #[derive(Debug, Clone)]
 pub enum SubscriptionSource {
@@ -73,9 +62,6 @@ pub enum SubscriptionSourceError {
     /// Provider connection failure.
     #[error("connection error: {0}")]
     Connection(String),
-    /// Private key parsing or wallet construction failure.
-    #[error("wallet error: {0}")]
-    Wallet(String),
     /// Invalid HTTP source URL.
     #[error("invalid http url: {0}")]
     InvalidHttpUrl(String),
@@ -113,32 +99,6 @@ impl SubscriptionSource {
         &self,
     ) -> Result<FillProvider<JoinedRecommendedFillers, RootProvider>, SubscriptionSourceError> {
         let builder = ProviderBuilder::new();
-        let provider =
-            match self {
-                SubscriptionSource::Http(url) => {
-                    builder.connect_reqwest(http_client_with_timeout(), url.clone())
-                }
-                SubscriptionSource::Ws(url) => builder
-                    .connect_ws(WsConnect::new(url.as_str()))
-                    .await
-                    .map_err(|e| SubscriptionSourceError::Connection(e.to_string()))?,
-            };
-        Ok(provider)
-    }
-
-    /// Convert the source into a wallet-enabled `FillProvider`.
-    pub async fn to_provider_with_wallet(
-        &self,
-        sender_private_key: B256,
-    ) -> Result<
-        FillProvider<JoinedRecommendedFillersWithWallet, RootProvider>,
-        SubscriptionSourceError,
-    > {
-        let signer = PrivateKeySigner::from_bytes(&sender_private_key)
-            .map_err(|e| SubscriptionSourceError::Wallet(e.to_string()))?;
-        let wallet = EthereumWallet::new(signer);
-
-        let builder = ProviderBuilder::new().wallet(wallet);
         let provider =
             match self {
                 SubscriptionSource::Http(url) => {

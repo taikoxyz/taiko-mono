@@ -1,0 +1,269 @@
+//! Actual four-validator native consensus, direct fees, landing and restart acceptance, and
+//! landing across the switches between the candidate and the fallback keys.
+#[path = "support/payload.rs"]
+mod payload;
+mod support;
+use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
+use alloy_primitives::{Address, B256, U256};
+use alloy_provider::Provider;
+use anyhow::{Context, Result, ensure};
+use lander::{
+    PreparedBatch,
+    batch::BatchBuilder,
+    comet::HttpCometSource,
+    l1::{LandingSource, RpcLandingSource},
+};
+use std::{sync::Arc, time::Duration};
+use support::{
+    ContractFixture,
+    contracts::{IEtnaInbox, receipt, view},
+};
+use test_harness::{
+    ContractConsensus, Registration, Staking, dev_signer, mine_l1_blocks, set_interval_mining,
+    staker, wait_until,
+};
+
+async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(PreparedBatch, B256)> {
+    let source = Arc::new(RpcLandingSource::new(f.anvil.provider.clone(), f.params.clone()));
+    let snapshot = source.snapshot().await?;
+    let comet = Arc::new(HttpCometSource::new(c.cmt.url(), Duration::from_secs(10))?);
+    let builder = BatchBuilder::new(comet, source, 300);
+    let tip = builder.tip(&snapshot).await?;
+    let batch = builder.prepare(snapshot, tip, usize::MAX).await?.context("nonempty batch")?;
+    f.expect_statement(batch.statement_hash).await?;
+    let landed = support::contracts::land(&f.anvil.provider, &batch).await?;
+    ensure!(landed.status(), "dummy landing reverted");
+    let event = landed.decoded_log::<IEtnaInbox::Landed>().context("real Landed event")?;
+    assert_eq!(event.data.lastHeight, batch.input.lastHeight);
+    let height = batch.input.lastHeight.to::<u64>();
+    assert_eq!(f.checkpoint().await?.0, height);
+    // The record holds the terminal EL and Comet hashes.
+    let record = view(
+        &f.anvil.provider,
+        f.inbox,
+        IEtnaInbox::landingsCall { _height: batch.input.lastHeight },
+        None,
+    )
+    .await?;
+    assert_eq!(
+        (record.elHash, record.cometHash),
+        (batch.input.lastBlockHash, batch.input.lastCometHash),
+        "landing record at {height}"
+    );
+    Ok((batch, landed.transaction_hash))
+}
+
+async fn recover_landed_execution(
+    fixture: &ContractFixture,
+    archived: &[alloy_eips::eip4844::Blob],
+    landed: &lander::contracts::IEtnaInbox::LandInput,
+) -> Result<()> {
+    use abci::{Engine, PayloadVerdict};
+    let recovered = test_harness::StandaloneReth::start().await?;
+    assert_eq!(recovered.genesis.hash, fixture.genesis.genesis_hash);
+    assert!(recovered.provider.get_block_by_number(1.into()).await?.is_none());
+    let blocks = payload::published(&payload::payload_in(archived));
+    let engine = recovered.engine()?;
+    for block in &blocks {
+        assert_eq!(engine.new_payload(block).await?, PayloadVerdict::Valid);
+        let hash = block.header.hash_slow();
+        assert_eq!(engine.forkchoice(hash, hash, B256::ZERO).await?, PayloadVerdict::Valid);
+    }
+    let terminal =
+        engine.header_by_number(landed.lastHeight.to()).await?.context("recovered EL head")?;
+    assert_eq!(terminal.hash_slow(), landed.lastBlockHash);
+    assert_eq!(terminal.state_root, landed.lastStateRoot);
+    let mut tampered = blocks.last().context("published block")?.clone();
+    tampered.header.state_root = B256::repeat_byte(0xee);
+    assert_ne!(engine.new_payload(&tampered).await?, PayloadVerdict::Valid);
+    recovered.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()> {
+    test_harness::init_tracing();
+    let f = ContractFixture::deploy_validators(4).await?;
+    let p = &f.anvil.provider;
+    let l2 = &f.l2.provider;
+    set_interval_mining(p, 1).await?;
+    let dirs = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
+    let mut c =
+        ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
+    assert_eq!(c.cmt.validators(Some(1)).await?.len(), 4);
+    let ordinary = test_harness::sign_transfer(
+        l2,
+        &dev_signer(),
+        Address::repeat_byte(0x91),
+        U256::from(123),
+        0,
+    )
+    .await?
+    .encoded_2718();
+    let payment = *l2.send_raw_transaction(&ordinary).await?.tx_hash();
+    c.broadcast_to_peers(&ordinary).await?;
+    let transfer = receipt(l2, payment).await.context("ordinary pool transaction inclusion")?;
+    assert!(transfer.status());
+    let h = transfer.block_number.context("normal height")?;
+    c.wait_for_height(h + 1).await?;
+    let header =
+        l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("normal block")?.header;
+    assert_eq!(header.extra_data[0], 100);
+    let fee = U256::from(transfer.effective_gas_price) * U256::from(transfer.gas_used);
+    assert_eq!(
+        l2.get_balance(header.beneficiary).block_id(BlockId::number(h)).await? -
+            l2.get_balance(header.beneficiary).block_id(BlockId::number(h - 1)).await?,
+        fee
+    );
+    c.wait_for_height(18).await?;
+    // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
+    assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
+    let (first, _) = land(&f, &c).await?;
+    assert!(first.input.lastHeight >= U256::from(h));
+    mine_l1_blocks(p, 3).await?;
+    // The other three can decide a block before peer 3 executes it: take its own baseline first.
+    let first_height = first.input.lastHeight.to::<u64>();
+    let history = abci::Store::new(c.app_dir(3));
+    let state_path = c.signing_state_path(3);
+    let (peer_head, signed_height) = wait_until(
+        &format!("peer 3 to commit and sign the first landing at {first_height}"),
+        Duration::from_secs(120),
+        Duration::from_millis(100),
+        || async {
+            let app = c.peers[3].abci_status().await?;
+            let catching_up = c.peers[3].call("status", &[]).await?["sync_info"]["catching_up"]
+                .as_bool()
+                .context("peer 3 stock catching_up flag")?;
+            let state = c.signing_state(3).with_context(|| format!("read {}", state_path.display()))?;
+            let signed = state["height"].as_str().context("peer 3 signed height")?.parse::<u64>()?;
+            ensure!(
+                app.head >= first_height && app.trust_phase == abci::app::trust::TrustPhase::Ready && !catching_up && signed >= first_height,
+                "peer 3 head={}, trust_phase={:?}, stock catching_up={catching_up}, signed={signed}, required={first_height}",
+                app.head, app.trust_phase,
+            );
+            Ok(Some((app.head, signed)))
+        },
+    )
+    .await?;
+    let local_hash = history
+        .load_at(first_height)?
+        .with_context(|| format!("peer 3 holds no state at {first_height}"))?
+        .last_comet_hash;
+    ensure!(
+        local_hash == first.input.lastCometHash,
+        "peer 3 holds {local_hash} at {first_height}, landing commits {}",
+        first.input.lastCometHash
+    );
+    eprintln!(
+        "peer 3 before stop: head={peer_head} signed={signed_height} first_landing={first_height} comet={local_hash}"
+    );
+    c.stop_node(3).await;
+    let old_state =
+        c.signing_state(3).with_context(|| format!("read stopped {}", state_path.display()))?;
+    let old_height = old_state["height"].as_str().context("signed height")?.parse::<u64>()?;
+    let key_path = f.key_storage.path().join("3/key.json");
+    let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
+    let wal = c.comet_home(3).join("data/cs.wal/wal");
+    ensure!(wal.is_file(), "Comet WAL must survive node stop");
+    c.wait_for_height(old_height + 8).await?;
+    let (second, _) = land(&f, &c).await?;
+    mine_l1_blocks(p, 3).await?;
+    assert!(second.input.lastHeight > U256::from(old_height));
+    assert_eq!(c.signing_state(3)?, old_state, "a stopped validator signs nothing");
+    c.restart_node(3).await?;
+    wait_until(
+        "fourth validator catches up",
+        Duration::from_secs(120),
+        Duration::from_millis(100),
+        || async {
+            Ok((c.peers[3].latest_height().await? >= second.input.lastHeight.to::<u64>() + 2)
+                .then_some(()))
+        },
+    )
+    .await?;
+    ensure!(
+        std::fs::read(&key_path)
+            .with_context(|| format!("read restarted {}", key_path.display()))? ==
+            key,
+        "registered key changed across peer 3 restart at {}",
+        key_path.display()
+    );
+    // Commits delete a state only after saving the state past it: read the record first.
+    match history.load_at(first_height)? {
+        Some(state) => assert_eq!(state.last_comet_hash, local_hash),
+        None => {
+            let floor = history.load()?.context("peer 3's state")?.retained_floor();
+            ensure!(floor > first.input.lastHeight.to::<u64>(), "pruned at floor {floor}");
+        }
+    }
+    ensure!(
+        history.load_at(second.input.lastHeight.to::<u64>())?.is_some(),
+        "the latest landed checkpoint keeps its state"
+    );
+    assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
+    c.stop().await?;
+    recover_landed_execution(&f, &first.blobs.sidecar.blobs, &first.input).await?;
+    f.l2.stop().await?;
+    f.anvil.stop().await
+}
+
+/// Each full store switches signers two blocks later, first after bonding and then after exit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn four_validator_landing_across_candidate_and_fallback_switches() -> Result<()> {
+    test_harness::init_tracing();
+    let f = ContractFixture::deploy_config(4, 300).await?;
+    let p = &f.anvil.provider;
+    set_interval_mining(p, 1).await?;
+    // Before consensus starts, so every anchor proves the lowered minimum.
+    let staking_params = {
+        let staking = Staking::new(vec![f.l2.provider.clone()], f.params.staking).await?;
+        staking.params().await?
+    };
+    let stake = staking_params.min_stake * U256::from(2);
+    let minimum = staking_params.min_stake * U256::from(7);
+    f.set_min_total_stake(minimum).await?;
+    mine_l1_blocks(p, 3).await?;
+    let dirs = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
+    let c = ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
+    let result = async {
+        let staking = Staking::new(c.execution_providers(&f.l2), f.params.staking).await?;
+        let registrations: Vec<_> = (0..4)
+            .map(|i| Registration { owner: staker(i), key: &f.keys[i], amount: stake })
+            .collect();
+        let bonds = staking.register_all(&registrations).await?;
+        let joined = test_harness::next_full_store(bonds.iter().map(|bond| bond.block).max().context("no bond")?) + 2;
+        c.wait_for_height(joined + 1).await?;
+        let fallback = f.fallback_keys.validator_set();
+        let power = staking_params.power(stake)?;
+        let mut candidate: Vec<_> = f.keys.iter().map(|key| (key.pubkey(), power)).collect();
+        candidate.sort();
+        assert_eq!(c.cmt.signing_set(joined - 1).await?, fallback);
+        assert_eq!(c.cmt.signing_set(joined).await?, candidate);
+
+        let (first, _) = land(&f, &c).await?;
+        let first_height = first.input.lastHeight.to::<u64>();
+        ensure!(first_height >= joined, "the first batch ends before the candidate takes over");
+        mine_l1_blocks(p, 3).await?;
+
+        let exited = test_harness::next_full_store(staking.request_exit(&staker(0), bonds[0].id).await?) + 2;
+        c.wait_for_height(exited + 1).await?;
+        assert_eq!(c.cmt.signing_set(exited - 1).await?, candidate);
+        assert_eq!(c.cmt.signing_set(exited).await?, fallback);
+        let (second, _) = land(&f, &c).await?;
+        assert_eq!(second.input.parentHeight, first.input.lastHeight);
+        let second_height = second.input.lastHeight.to::<u64>();
+        ensure!(second_height >= exited, "the second batch ends before the fallback takes over");
+        eprintln!("landed (0, {first_height}] across the switch at {joined} and ({first_height}, {second_height}] across the switch back at {exited}"
+        );
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    if result.is_err() {
+        f.anvil.dump_logs();
+    }
+    c.stop().await?;
+    result?;
+    f.l2.stop().await?;
+    f.anvil.stop().await
+}

@@ -8,7 +8,6 @@ import (
 	"math"
 	"math/big"
 	"strings"
-	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
@@ -28,8 +27,8 @@ import (
 
 var (
 	errUnprocessable                = errors.New("message is unprocessable")
-	errAlreadyProcessing            = errors.New("already processing txHash")
 	errEstimateExceedsBlockGasLimit = errors.New("processMessage estimate exceeds latest block gas limit")
+	errBridgePaused                 = errors.New("destination bridge is paused")
 )
 
 const gasRefundPerCacheOperation uint64 = 20_000
@@ -79,33 +78,6 @@ func (p *Processor) processMessage(
 
 	slog.Info("message received", "srcTxHash", msgBody.Event.Raw.TxHash.Hex())
 
-	// check if we already processing this hash
-	checkHash := func(hash common.Hash) error {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
-
-		if _, ok := p.processingTxHashes[hash]; ok {
-			slog.Warn("already processing txHash", "txhash", hash.Hex())
-			return errAlreadyProcessing
-		}
-
-		p.processingTxHashes[hash] = true
-
-		return nil
-	}
-
-	// if we are, we don't need to continue
-	if err := checkHash(msgBody.Event.Raw.TxHash); err != nil {
-		return false, 0, err
-	}
-
-	// otherwise, make sure when we exit, we remove this hash from being checked
-	defer func(hash common.Hash) {
-		p.processingTxHashMu.Lock()
-		defer p.processingTxHashMu.Unlock()
-		delete(p.processingTxHashes, hash)
-	}(msgBody.Event.Raw.TxHash)
-
 	if msgBody.TimesRetried >= p.maxMessageRetries {
 		slog.Warn("max retries reached", "timesRetried", msgBody.TimesRetried)
 
@@ -123,6 +95,51 @@ func (p *Processor) processMessage(
 
 		return false, msgBody.TimesRetried, nil
 	}
+
+	// A replacement transaction can emit the same message after a reorg.
+	key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
+
+	p.inFlightMu.Lock()
+
+	if done, ok := p.inFlight[key]; ok {
+		p.inFlightMu.Unlock()
+
+		if !msg.Redelivered {
+			slog.Debug("already processing message", "msgHash", key.msgHash.Hex())
+			return false, msgBody.TimesRetried, nil
+		}
+
+		// A redelivery can be the only copy after a channel closes.
+		// Requeuing it immediately would hit the same guard again.
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+
+		return true, msgBody.TimesRetried, nil
+	}
+
+	// Move the expected retry from parked to in flight under one lock so a
+	// crawler copy cannot start in between.
+	if retry, parked := p.parkedMessages.Load(key); parked {
+		if msgBody.TimesRequeued != *retry.(*uint64) {
+			p.inFlightMu.Unlock()
+			return false, msgBody.TimesRetried, nil
+		}
+
+		p.parkedMessages.CompareAndDelete(key, retry)
+	}
+
+	p.inFlight[key] = make(chan struct{})
+	p.inFlightMu.Unlock()
+
+	defer func() {
+		p.inFlightMu.Lock()
+		defer p.inFlightMu.Unlock()
+
+		close(p.inFlight[key])
+		delete(p.inFlight, key)
+	}()
 
 	// check message process eligibility before waiting for confirmations to process
 	eventStatus, err := p.eventStatusFromMsgHash(ctx, msgBody.Event.MsgHash)
@@ -152,49 +169,16 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, err
 	}
 
-	// if paused, let's requeue
+	// if paused, let's park the message and check again later
 	if paused {
-		return true, msgBody.TimesRetried, nil
+		return false, msgBody.TimesRetried, errBridgePaused
 	}
 
 	// destQuotaManager is optional, it will not be set for L1-L2 bridging
 	// but will be set for L2-L1 bridging.
 	if p.destQuotaManager != nil {
-		eventType, canonicalToken, amount, err := relayer.DecodeMessageData(
-			msgBody.Event.Message.Data,
-			msgBody.Event.Message.Value,
-		)
-		if err != nil {
+		if err := p.checkQuota(ctx, &msgBody.Event.Message); err != nil {
 			return false, msgBody.TimesRetried, err
-		}
-
-		// don't check quota for NFTs
-		if eventType == relayer.EventTypeSendERC20 || eventType == relayer.EventTypeSendETH {
-			// default to ETH (zero address) and msg value, overwrite if ERC20
-			var tokenAddress = relayer.ZeroAddress
-
-			var value = msgBody.Event.Message.Value
-
-			if eventType == relayer.EventTypeSendERC20 {
-				tokenAddress = canonicalToken.Address()
-				value = amount
-			}
-
-			hasQuota, waitUntil, err := p.hasQuotaAvailable(ctx, tokenAddress, value)
-			if err != nil {
-				return false, msgBody.TimesRetried, err
-			}
-
-			if !hasQuota {
-				// wait until quota available
-				slog.Info("quota not available for token", "waitUntil", waitUntil)
-
-				select {
-				case <-ctx.Done():
-					return false, msgBody.TimesRetried, ctx.Err()
-				case <-time.After(time.Duration(int64(waitUntil)) * time.Second):
-				}
-			}
 		}
 	}
 
@@ -400,6 +384,11 @@ func (p *Processor) sendProcessMessageCall(
 		Data: data,
 	})
 	if err != nil {
+		// Other claims can use up the quota while this one waits for its proof.
+		if p.destQuotaManager != nil && revertData(err) == outOfQuota {
+			return nil, errOutOfQuota
+		}
+
 		return nil, p.checkFailedSignalProof(ctx, event, proof, err)
 	}
 

@@ -36,6 +36,15 @@ pub enum RpcClientError {
     #[error("contract error: {0}")]
     Contract(String),
 
+    /// The execution engine lacks a method required by Etna.
+    #[error("Etna requires the Osaka Engine API. Missing {missing:?}, advertised {advertised:?}")]
+    EngineMethodsUnsupported {
+        /// Required methods missing from the engine's list.
+        missing: Vec<&'static str>,
+        /// Methods the engine advertised through `engine_exchangeCapabilities`.
+        advertised: Vec<String>,
+    },
+
     /// Generic error
     #[error(transparent)]
     Other(#[from] anyhow::Error),
@@ -54,7 +63,6 @@ impl From<SubscriptionSourceError> for RpcClientError {
     fn from(err: SubscriptionSourceError) -> Self {
         match err {
             SubscriptionSourceError::Connection(msg) => RpcClientError::Connection(msg),
-            SubscriptionSourceError::Wallet(msg) => RpcClientError::Other(anyhow!(msg)),
             other => RpcClientError::Other(anyhow!(other)),
         }
     }

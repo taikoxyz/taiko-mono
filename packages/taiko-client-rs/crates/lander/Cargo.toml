@@ -1,0 +1,39 @@
+[package]
+name = "lander"
+version.workspace = true
+description = "Permissionless Etna batch landing and dummy proof integration"
+edition.workspace = true
+publish = false
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+abci = { path = "../abci" }
+alloy = { workspace = true, features = ["std", "sol-types", "contract", "providers", "rpc-types", "signer-local"] }
+alloy-consensus = { workspace = true, features = ["k256"] }
+alloy-eips = { workspace = true, features = ["std", "serde", "kzg"] }
+alloy-primitives = { workspace = true, features = ["std", "serde", "rlp"] }
+alloy-provider = { workspace = true }
+alloy-rlp = { workspace = true }
+alloy-rpc-types = { workspace = true }
+async-trait = { workspace = true }
+base-tx-manager = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }
+libz-sys = { workspace = true }
+prometheus = { workspace = true }
+protocol = { path = "../protocol" }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+proptest = { workspace = true }
+tempfile = { workspace = true }
+test-harness = { path = "../test-harness" }
+tokio = { workspace = true, features = ["test-util"] }
