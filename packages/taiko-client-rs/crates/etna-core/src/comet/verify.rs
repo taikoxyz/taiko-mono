@@ -171,46 +171,20 @@ pub fn commit_hash(commit: &Commit) -> Hash {
     )
 }
 
-/// Decodes canonical block bytes once and makes the checks of [`verify_body_at_start`]. Both
-/// returned views come from `raw_block`. The caller bounds its size and verifies the block's
-/// certificate with [`verify_native_commit`].
+/// Decodes the canonical block bytes and checks the body against the header's commitments. The
+/// block must hold one transaction, and its last commit must be empty at start + 1 and present
+/// after it. A certificate signs only the header, so landed blocks need this too. `app_hash` is
+/// not checked, and the caller bounds the size.
+///
+/// The canonical bytes can differ from the bytes the validators certified: stock CometBFT ignores
+/// protobuf fields it does not know. So nothing here compares them with a certificate's part-set
+/// header.
 pub fn decode_and_verify_body_at_start(
     raw_block: &[u8],
     expected_height: u64,
     start_height: u64,
 ) -> Result<(RawBlock, Block), BftError> {
     let (raw, block) = super::codec::decode_canonical_block(raw_block)?;
-    let (first_height, _) = check_body_header(&block, expected_height, start_height)?;
-    verify_canonical_body(&raw, &block, first_height)?;
-    Ok((raw, block))
-}
-
-/// Checks the body against the header's commitments and returns its one transaction. The last
-/// commit must be empty at start + 1 and present after it. A certificate signs only the
-/// header, so landed blocks need this too. `app_hash` is not checked.
-///
-/// `raw_block` is the block's canonical protobuf, which can differ from the bytes the validators
-/// certified: stock CometBFT ignores protobuf fields it does not know. So nothing here compares
-/// it with the certificate's part-set header.
-pub fn verify_body_at_start<'a>(
-    raw_block: &[u8],
-    block: &'a Block,
-    expected_height: u64,
-    start_height: u64,
-) -> Result<&'a [u8], BftError> {
-    let (first_height, transaction) = check_body_header(block, expected_height, start_height)?;
-    let raw = super::codec::checked_block_proto(raw_block, block)?;
-    verify_canonical_body(&raw, block, first_height)?;
-    Ok(transaction)
-}
-
-/// Checks the height and that there is one transaction before it hashes an untrusted list.
-/// Returns the generation's first height and the transaction.
-fn check_body_header(
-    block: &Block,
-    expected_height: u64,
-    start_height: u64,
-) -> Result<(u64, &[u8]), BftError> {
     if block.header.height.value() != expected_height {
         return Err(BftError::Certificate("requested block height mismatch".into()));
     }
@@ -218,21 +192,13 @@ fn check_body_header(
         .checked_add(1)
         .filter(|height| *height <= expected_height)
         .ok_or(BftError::Commitment("generation start"))?;
-    let [transaction] = block.data.as_slice() else {
+    // Before hashing an untrusted list.
+    if block.data.len() != 1 {
         return Err(BftError::TransactionCount(block.data.len()));
-    };
+    }
     if block.header.data_hash != Some(data_hash(&block.data)) {
         return Err(BftError::Commitment("data"));
     }
-    if block.header.evidence_hash.is_none() {
-        return Err(BftError::Commitment("evidence"));
-    }
-    Ok((first_height, transaction))
-}
-
-/// Checks the other commitments of `block`, which `raw` must encode.
-fn verify_canonical_body(raw: &RawBlock, block: &Block, first_height: u64) -> Result<(), BftError> {
-    let expected_height = block.header.height.value();
     let evidence = raw
         .evidence
         .as_ref()
@@ -272,5 +238,5 @@ fn verify_canonical_body(raw: &RawBlock, block: &Block, first_height: u64) -> Re
     if expected_height == first_height && block.last_commit.is_some() {
         return Err(BftError::Commitment("missing or conflicting previous block/commit"));
     }
-    Ok(())
+    Ok((raw, block))
 }

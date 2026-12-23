@@ -21,12 +21,9 @@ fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
 
 use alloy_primitives::keccak256;
 use etna_core::comet::{
-    codec::{CodecError, checked_block_proto, decode_canonical_block, decode_canonical_commit},
+    codec::{CodecError, decode_canonical_block, decode_canonical_commit},
     native::{Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature},
-    verify::{
-        BftError, commit_hash, decode_and_verify_body_at_start, verify_body_at_start,
-        verify_native_commit,
-    },
+    verify::{BftError, commit_hash, decode_and_verify_body_at_start, verify_native_commit},
 };
 use k256::ecdsa::SigningKey;
 use prost::Message;
@@ -144,7 +141,7 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
     for v in fixtures() {
         let (raw, block, commit, validators, _) = fixture(&v);
         let name = v["name"].as_str().unwrap();
-        let proto = checked_block_proto(&raw, &block).unwrap();
+        let (proto, _) = decode_canonical_block(&raw).unwrap();
         assert_eq!(proto.encode_to_vec(), raw, "{name}");
         let restored =
             decode_canonical_commit(&RawCommit::from(commit.clone()).encode_to_vec()).unwrap();
@@ -165,9 +162,6 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
             bytes(&v["evidence_hash"]),
             "{name}"
         );
-        let tx = verify_body_at_start(&raw, &block, block.header.height.value(), 0)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(tx, block.data[0], "{name}");
         let decoded = decode_and_verify_body_at_start(&raw, block.header.height.value(), 0)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(decoded, (proto, block), "{name}");
@@ -175,10 +169,8 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
 }
 
 #[test]
-fn canonical_codecs_reject_unknown_fields_mutated_projection_and_absent_shape() {
-    let (raw, mut block, commit, _, _) = fixture(&fixtures()[0]);
-    block.data[0].push(1);
-    assert!(checked_block_proto(&raw, &block).is_err());
+fn canonical_codecs_reject_unknown_fields_and_absent_shape() {
+    let (raw, _, commit, _, _) = fixture(&fixtures()[0]);
     let mut noncanonical = raw;
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_block(&noncanonical).is_err());
@@ -246,6 +238,7 @@ fn native_qc_checks_part_set_validator_hash_and_late_nil_signatures() {
 fn encode(raw: &[u8], block: &Block) -> Vec<u8> {
     let mut proto = RawBlock::decode(raw).unwrap();
     proto.header = Some(block.header.clone().into());
+    proto.data = Some(tendermint_proto::v0_38::types::Data { txs: block.data.clone() });
     proto.last_commit = Some(block.last_commit.clone().unwrap_or_default().into());
     proto.encode_to_vec()
 }
@@ -255,14 +248,14 @@ fn empty_ancestry_is_authorized_only_at_checked_nonzero_start_plus_one() {
     let (raw, mut block, commit, _, _) = fixture(&fixtures()[0]);
     block.header.height = 42u32.into();
     let raw = encode(&raw, &block);
-    assert_eq!(verify_body_at_start(&raw, &block, 42, 41).unwrap(), block.data[0]);
+    assert_eq!(decode_and_verify_body_at_start(&raw, 42, 41).unwrap().1, block);
     for wrong_start in [0, 42, u64::MAX] {
-        assert!(verify_body_at_start(&raw, &block, 42, wrong_start).is_err());
+        assert!(decode_and_verify_body_at_start(&raw, 42, wrong_start).is_err());
     }
 
     block.header.last_block_id = Some(commit.block_id);
     let raw = encode(&raw, &block);
-    assert!(verify_body_at_start(&raw, &block, 42, 41).is_err());
+    assert!(decode_and_verify_body_at_start(&raw, 42, 41).is_err());
 }
 
 #[test]
@@ -275,7 +268,6 @@ fn a_last_commit_is_accepted_only_after_the_first_block() {
     block.last_commit = Some(previous_commit);
     let raw = encode(&raw, &block);
 
-    assert!(verify_body_at_start(&raw, &block, 43, 41).is_ok());
     assert_eq!(decode_and_verify_body_at_start(&raw, 43, 41).unwrap().1, block);
 
     let mut changed = block.clone();
@@ -287,8 +279,7 @@ fn a_last_commit_is_accepted_only_after_the_first_block() {
 
     for wrong_start in [42, 43, u64::MAX] {
         assert!(
-            verify_body_at_start(&raw, &block, 43, wrong_start).is_err() &&
-                decode_and_verify_body_at_start(&raw, 43, wrong_start).is_err(),
+            decode_and_verify_body_at_start(&raw, 43, wrong_start).is_err(),
             "start {wrong_start}"
         );
     }
@@ -320,7 +311,6 @@ fn a_certified_first_block_verifies_whatever_its_uncommitted_bytes_hold() {
     let canonical = RawBlock::decode(certified.as_slice()).unwrap().encode_to_vec();
     let (_, decoded) = decode_and_verify_body_at_start(&canonical, 1, 0).unwrap();
     assert_eq!(decoded, block);
-    assert_eq!(verify_body_at_start(&canonical, &decoded, 1, 0).unwrap(), block.data[0]);
 }
 
 #[test]
@@ -364,10 +354,6 @@ fn body_enforces_single_transaction_before_any_envelope_interpretation() {
         proto.data = Some(tendermint_proto::v0_38::types::Data { txs });
         let raw = proto.encode_to_vec();
         assert!(matches!(
-            verify_body_at_start(&raw, &block, 1, 0),
-            Err(BftError::TransactionCount(_))
-        ));
-        assert!(matches!(
             decode_and_verify_body_at_start(&raw, 1, 0),
             Err(BftError::TransactionCount(_))
         ));
@@ -390,22 +376,25 @@ fn body_checks_each_header_commitment_but_not_app_hash() {
     let (raw, original, _, _, _) = fixture(&fixtures()[0]);
     let mut block = original.clone();
     block.data[0].push(0);
-    assert!(matches!(verify_body_at_start(&raw, &block, 1, 0), Err(BftError::Commitment("data"))));
+    assert!(matches!(
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
+        Err(BftError::Commitment("data"))
+    ));
     let mut block = original.clone();
     block.header.evidence_hash = None;
     assert!(matches!(
-        verify_body_at_start(&raw, &block, 1, 0),
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
         Err(BftError::Commitment("evidence"))
     ));
     let mut block = original.clone();
     block.header.last_commit_hash = None;
     assert!(matches!(
-        verify_body_at_start(&encode(&raw, &block), &block, 1, 0),
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
         Err(BftError::Commitment("genesis last commit"))
     ));
     let mut block = original;
     block.header.app_hash = vec![0; 32].try_into().unwrap();
-    verify_body_at_start(&encode(&raw, &block), &block, 1, 0).unwrap();
+    decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0).unwrap();
 }
 
 #[test]
