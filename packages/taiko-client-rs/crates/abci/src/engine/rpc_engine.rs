@@ -421,12 +421,14 @@ impl Engine for RpcEngine {
             if computed != hash || block.header.hash != hash {
                 return Err(EngineError::BlockHashMismatch { expected: hash, computed });
             }
-            self.l2
-                .get_balance(Address::ZERO)
-                .block_id(BlockId::hash_canonical(hash))
-                .await
-                .map_err(recovery_read_error)?;
-            Ok(true)
+            let balance =
+                self.l2.get_balance(Address::ZERO).block_id(BlockId::hash_canonical(hash)).await;
+            match balance {
+                Ok(_) => Ok(true),
+                // The EL holds the block and answers, so it pruned the state.
+                Err(RpcError::ErrorResp(_)) => Ok(false),
+                Err(error) => Err(recovery_read_error(error)),
+            }
         })
         .await
         .map_err(|_| EngineError::Transport("historical EL state read deadline".into()))?
@@ -1242,8 +1244,8 @@ mod tests {
         m.l2.push_success(&Value::Null);
         assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&block);
-        m.l2.push_failure_msg("private provider credential");
-        assert!(m.engine.historical_state_available(hash).await.is_err());
+        m.l2.push_failure_msg("state at block #1 is pruned");
+        assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&json!({"malformed":"credential-bearing upstream payload"}));
         assert!(matches!(m.engine.latest_header().await, Err(EngineError::BadReply(_))));
         let mut bad = block;
