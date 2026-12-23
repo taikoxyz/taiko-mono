@@ -171,6 +171,8 @@ async fn nodes_join_at_a_landed_checkpoint() -> Result<()> {
     let result: Result<()> = async {
         let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
         wait_checkpoint(&f, &mut lander, 12).await?;
+        // The app looks at its own finalized L1, where an earlier landing may still be the latest.
+        mine_l1_blocks(&f.anvil.provider, 3).await?;
         join_with_an_empty_el(&f, &c, 0).await?;
         join_at_landed_checkpoint(&f, &c, "landed-full-node", None).await?;
         // No later landing, so the app trusts the chain before the validator holds a block.
