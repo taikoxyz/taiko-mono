@@ -108,6 +108,8 @@ impl CliInputs {
             self.key.display().to_string(),
             "--chain-config".into(),
             self.chain_config.display().to_string(),
+            "--min-blocks".into(),
+            "1".into(),
             "--max-blocks".into(),
             self.max_blocks.to_string(),
             "--poll.interval".into(),
@@ -136,7 +138,6 @@ impl CliProcess {
             .args(inputs.args())
             .env_remove("L1_HTTP")
             .env_remove("L2_HTTP")
-            .env_remove("LANDER_MIN_BLOCKS")
             .env_remove("LANDER_MAX_BATCH_WAIT")
             .env_remove("METRICS_ENABLED")
             .env_remove("METRICS_ADDR")

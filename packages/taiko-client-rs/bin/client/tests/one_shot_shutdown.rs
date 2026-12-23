@@ -19,6 +19,7 @@ async fn a_signal_stops_the_lander_cleanly() -> Result<()> {
             ("--l2.http", endpoint),
             ("--comet.http", endpoint),
             ("--signing-key", key.to_str().context("key path")?),
+            ("--min-blocks", "1"),
             ("--max-blocks", "6"),
         ] {
             process.args([flag, value]);

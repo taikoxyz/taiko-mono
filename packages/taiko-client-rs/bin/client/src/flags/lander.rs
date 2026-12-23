@@ -35,7 +35,7 @@ pub struct LanderArgs {
     pub max_blocks: usize,
     /// Decided blocks above the checkpoint that start a batch before `--max-batch-wait` expires;
     /// at most `--max-blocks` and the Inbox's `maxBatchBlocks`.
-    #[clap(long = "min-blocks", env = "LANDER_MIN_BLOCKS", default_value_t = 1, value_parser = positive_usize)]
+    #[clap(long = "min-blocks", env = "LANDER_MIN_BLOCKS", required = true, value_parser = positive_usize)]
     pub min_blocks: usize,
     /// Maximum wait for a below-threshold batch, in seconds; positive and at most one hour.
     #[clap(long = "max-batch-wait", env = "LANDER_MAX_BATCH_WAIT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
@@ -147,6 +147,7 @@ mod tests {
             "--l2.http=http://l2:8545",
             "--comet.http=http://comet:26657",
             "--signing-key=/key.hex",
+            "--min-blocks=8",
             "--max-blocks=120",
         ];
         LanderArgs::try_parse_from(required.iter().chain(extra))
@@ -156,10 +157,9 @@ mod tests {
     fn flags_map_onto_the_runner_and_transaction_configs() {
         let secs = Duration::from_secs;
         for (extra, expected) in [
-            (&[][..], (1, secs(30), secs(1), secs(300), secs(48), secs(600), secs(30))),
+            (&[][..], (8, secs(30), secs(1), secs(300), secs(48), secs(600), secs(30))),
             (
                 &[
-                    "--min-blocks=8",
                     "--max-batch-wait=60",
                     "--poll.interval=2000",
                     "--proof.timeout=900",

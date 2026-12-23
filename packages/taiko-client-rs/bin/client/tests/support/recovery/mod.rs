@@ -164,6 +164,8 @@ impl Commands {
             "lander",
             "--signing-key",
             &self.key.display().to_string(),
+            "--min-blocks",
+            "1",
             "--max-blocks",
             &max_blocks.to_string(),
             "--poll.interval",

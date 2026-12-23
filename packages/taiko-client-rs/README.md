@@ -248,8 +248,8 @@ verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
-Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key` and
-`--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
+Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key`, `--min-blocks`
+and `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
@@ -263,7 +263,7 @@ taiko-client lander --l1.http http://l1-node:8545 \
 A landing may end at any height, so a batch holds one or more complete blocks. The lower of
 `--max-blocks` and the Inbox's `maxBatchBlocks`, read for each batch, caps it. Each landing carries
 at most six blobs, a fixed constant (LAND-6.1 step 5).
-A batch starts once `--min-blocks` blocks (default 1) are decided above the checkpoint, or
+A batch starts once `--min-blocks` blocks are decided above the checkpoint, or
 `--max-batch-wait` seconds (default 30) after this process first sees a backlog at the current
 checkpoint; a restart starts the wait again. The lander refuses to start with a minimum above the
 batch cap, which no batch could reach. A batch that fills its blobs lands with fewer blocks.

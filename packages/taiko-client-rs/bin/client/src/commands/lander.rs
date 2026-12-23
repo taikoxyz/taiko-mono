@@ -26,7 +26,6 @@ use crate::{
 
 /// Independent lander.
 #[derive(Parser, Clone, Debug)]
-#[command(about = "Runs the permissionless Etna lander with Raiko2 SGX or dummy (0x00) proofs")]
 pub struct LanderSubCommand {
     /// Shared logging and exporter flags.
     #[command(flatten)]

@@ -31,7 +31,7 @@ pub enum Commands {
     WhitelistPreconfirmationDriver(Box<WhitelistPreconfirmationDriverSubCommand>),
     /// Run the ABCI++ application of the Etna PoS chain for CometBFT.
     Abci(Box<AbciSubCommand>),
-    /// Run the permissionless Etna lander with the dummy proof provider.
+    /// Run the permissionless Etna lander with Raiko2 SGX or dummy (0x00) proofs.
     Lander(Box<LanderSubCommand>),
 }
 
