@@ -378,7 +378,9 @@ most two blocks above the generation's start, CometBFT starts from genesis inste
 - **Superseded blocks above the start.** The EL may keep blocks that the start replaced: an older
   generation's above c, or Unzen preconf blocks above S that no proposal included. A head whose
   `extraData` names an older generation or is not Etna's counts as the start, and the generation's
-  blocks replace it. Any other EL above the start must be at a landed checkpoint.
+  blocks replace it. Replacing many blocks is slow, so after a recovery
+  [unwind them first](docs/governance-recovery.md#3-start-the-app). Any other EL above the start must
+  be at a landed checkpoint.
 - **Refused.** A store of a superseded generation names the recovery steps: move the app data
   directory and CometBFT's data directory aside, and start again. An EL at another block than the
   start, off the settled chain, without the blocks above the floor or without the state at the height the
