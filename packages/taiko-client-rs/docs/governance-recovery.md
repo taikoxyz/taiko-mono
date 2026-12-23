@@ -189,6 +189,14 @@ stopped, on a validator and on a full node, with the `--chain` and `--datadir` o
 alethia-reth stage unwind --chain <chain> --datadir <datadir> to-block <c>
 ```
 
+`stage unwind` has no `--devnet-etna-timestamp`. For an EL that runs with that flag set to 0 on its own
+genesis file, pass a copy of the file whose `config` also sets the forks that the flag activates;
+otherwise the command stops with a genesis hash mismatch:
+
+```sh
+jq '.config += {cancunTime: 0, pragueTime: 0, osakaTime: 0}' genesis.json > unwind-genesis.json
+```
+
 Without this step, the new generation's first block makes the EL replace all the blocks above c in one
 forkchoice update, whose time grows at least with the square of their number. On a test chain, 400
 blocks took 40 s to replace and 2.4 s to unwind.
