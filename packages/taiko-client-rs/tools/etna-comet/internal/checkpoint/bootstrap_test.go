@@ -1,11 +1,17 @@
 package checkpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -212,6 +218,13 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 				}
 			})
 		},
+		"block store cut short": func() {
+			for _, name := range []string{"state.db", "blockstore.db/CURRENT"} {
+				if err := os.RemoveAll(filepath.Join(j.config.DBDir(), name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
 		"genesis state only": func() {
 			wrong := j.start
 			wrong.AppHash = strings.Repeat("00", 32)
@@ -233,6 +246,34 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 		if err := j.stockStart(t); err != nil {
 			t.Fatalf("%s: stock startup: %v", name, err)
 		}
+	}
+}
+
+// No header commits the height that enables vote extensions, and stock asks only the first server.
+func TestBootstrapRefusesConsensusParamsOtherThanTheGenesis(t *testing.T) {
+	j := newJoining(t)
+	honest := j.config.StateSync.RPCServers
+	target, err := url.Parse(strings.Replace(honest[0], "tcp://", "http://", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ModifyResponse = func(response *http.Response) error {
+		raw, err := io.ReadAll(response.Body)
+		field := `"vote_extensions_enable_height":`
+		raw = bytes.Replace(raw, []byte(field+`"0"`), []byte(field+`"9"`), 1)
+		response.Body = io.NopCloser(bytes.NewReader(raw))
+		return err
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	j.config.StateSync.RPCServers = []string{server.URL, honest[0]}
+	if _, err := j.bootstrap(t, j.start); err == nil || !strings.Contains(err.Error(), "consensus params from "+server.URL) {
+		t.Fatalf("bootstrapped with another server's consensus params: %v", err)
+	}
+	j.config.StateSync.RPCServers = honest
+	if done, err := j.bootstrap(t, j.start); err != nil || !done {
+		t.Fatalf("bootstrap from honest servers %v: %v", done, err)
 	}
 }
 
@@ -271,11 +312,13 @@ func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 	if _, err := os.Lstat(config.DBDir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused start touched the stores: %v", err)
 	}
-	db, err := dbm.NewGoLevelDB("blockstore", config.DBDir())
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"blockstore", "state"} {
+		db, err := dbm.NewGoLevelDB(name, config.DBDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
 	}
-	defer db.Close()
 	if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
 		t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
 	}

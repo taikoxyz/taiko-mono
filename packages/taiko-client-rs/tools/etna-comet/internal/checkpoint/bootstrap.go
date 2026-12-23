@@ -11,10 +11,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/node"
+	sm "github.com/cometbft/cometbft/state"
 	bs "github.com/cometbft/cometbft/store"
+	"github.com/cometbft/cometbft/types"
 )
 
 // Start is where the app published that its node starts, two blocks below a landed checkpoint s, as
@@ -61,7 +64,30 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 	config.StateSync.TrustHeight, config.StateSync.TrustHash = start.TrustHeight, start.TrustHash
 	// Finalized L1 vouches for s, so the headers' age says nothing about it.
 	config.StateSync.TrustPeriod = math.MaxInt64
-	return true, node.BootstrapState(ctx, config, nil, uint64(start.Height), appHash)
+	if err = node.BootstrapState(ctx, config, nil, uint64(start.Height), appHash); err != nil {
+		return true, err
+	}
+	return true, checkParams(config)
+}
+
+// checkParams fails unless the bootstrapped state has the genesis document's consensus params. Stock
+// takes them from the first RPC server, and a header commits only block.max_bytes and block.max_gas.
+func checkParams(config *cfg.Config) error {
+	genesis, err := types.GenesisDocFromFile(config.GenesisFile())
+	if err != nil {
+		return err
+	}
+	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "state", Config: config})
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	state, err := sm.NewStore(db, sm.StoreOptions{}).Load()
+	if err == nil && !reflect.DeepEqual(state.ConsensusParams, *genesis.ConsensusParams) {
+		err = fmt.Errorf("the consensus params from %s are not the genesis document's: %+v",
+			config.StateSync.RPCServers[0], state.ConsensusParams)
+	}
+	return err
 }
 
 // blockStoreEmpty reports whether the home's block store is absent or holds no block. Opening it
@@ -69,6 +95,11 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 func blockStoreEmpty(config *cfg.Config) (empty bool, err error) {
 	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
 	if err != nil {
+		// Bootstrap removes state.db first and stock creates it last. Without one, an interrupted run
+		// left this block store, and it never held a block.
+		if _, missing := os.Stat(filepath.Join(config.DBDir(), "state.db")); errors.Is(missing, os.ErrNotExist) {
+			return true, nil
+		}
 		return false, fmt.Errorf("open the block store (is CometBFT stopped?): %w", err)
 	}
 	store := bs.NewBlockStore(db)
