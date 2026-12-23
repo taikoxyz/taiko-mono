@@ -19,12 +19,17 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
+// defaultCheckTimeout bounds each balance check. An address has three checks (L1 ETH, L2 ETH and
+// ERC-20), so one address takes at most 30 seconds per tick.
+const defaultCheckTimeout = 10 * time.Second
+
 type BalanceMonitor struct {
 	l1EthClient        *ethclient.Client
 	l2EthClient        *ethclient.Client
 	addresses          []common.Address
 	erc20Addresses     []common.Address
 	interval           time.Duration
+	checkTimeout       time.Duration
 	erc20DecimalsCache map[tokenDecimalsKey]uint8
 	ctx                context.Context
 	wg                 sync.WaitGroup
@@ -61,6 +66,7 @@ func InitFromConfig(ctx context.Context, b *BalanceMonitor, cfg *Config) (err er
 	b.addresses = cfg.Addresses
 	b.erc20Addresses = cfg.ERC20Addresses
 	b.interval = cfg.Interval
+	b.checkTimeout = defaultCheckTimeout
 	b.erc20DecimalsCache = make(map[tokenDecimalsKey]uint8)
 	b.ctx = ctx
 
@@ -109,12 +115,11 @@ func (b *BalanceMonitor) eventLoop() {
 			return
 		case <-ticker.C:
 			for _, address := range b.addresses {
-				// Create context with timeout for RPC calls to ensure graceful shutdown
-				ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
-				b.checkEthBalance(ctx, b.l1EthClient, l1EthBalanceGauge, "L1", address)
-				b.checkEthBalance(ctx, b.l2EthClient, l2EthBalanceGauge, "L2", address)
-				b.checkErc20Balances(ctx, address)
-				cancel()
+				// Each check sets its own timeout, so an RPC that hangs cannot use up the time of the
+				// checks after it.
+				b.checkEthBalance(b.ctx, b.l1EthClient, l1EthBalanceGauge, "L1", address)
+				b.checkEthBalance(b.ctx, b.l2EthClient, l2EthBalanceGauge, "L2", address)
+				b.checkErc20Balances(b.ctx, address)
 			}
 		}
 	}
@@ -125,6 +130,9 @@ func (b *BalanceMonitor) eventLoop() {
 // RPC error is not reported as a balance drop. A token with no contract on a chain counts as zero
 // there, because one ERC20_ADDRESSES list is used for both chains.
 func (b *BalanceMonitor) checkErc20Balances(ctx context.Context, address common.Address) {
+	ctx, cancel := context.WithTimeout(ctx, b.checkTimeout)
+	defer cancel()
+
 	var balance float64
 	for _, tokenAddress := range b.erc20Addresses {
 		l1Balance, err := b.checkErc20Balance(ctx, b.l1EthClient, "L1", tokenAddress, address)
@@ -142,6 +150,9 @@ func (b *BalanceMonitor) checkErc20Balances(ctx context.Context, address common.
 }
 
 func (b *BalanceMonitor) checkEthBalance(ctx context.Context, client *ethclient.Client, gauge *prometheus.GaugeVec, clientLabel string, address common.Address) {
+	ctx, cancel := context.WithTimeout(ctx, b.checkTimeout)
+	defer cancel()
+
 	balance, err := b.getEthBalance(ctx, client, address)
 	if err != nil {
 		slog.Warn(fmt.Sprintf("Failed to get %s ETH balance for address", clientLabel), "address", address.Hex(), "error", err)

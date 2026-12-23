@@ -3,7 +3,10 @@ package balanceMonitor
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -124,6 +127,7 @@ func TestCheckErc20BalancesKeepsGaugeOnFailedBalanceOf(t *testing.T) {
 			b := &BalanceMonitor{
 				l1EthClient:        l1Client,
 				l2EthClient:        l2Client,
+				checkTimeout:       time.Minute,
 				erc20Addresses:     []common.Address{common.HexToAddress("0x00000000000000000000000000000000000000ab")},
 				erc20DecimalsCache: make(map[tokenDecimalsKey]uint8),
 			}
@@ -163,6 +167,7 @@ func TestCheckErc20BalancesCountsMissingContractAsZero(t *testing.T) {
 	b := &BalanceMonitor{
 		l1EthClient:        l1Client,
 		l2EthClient:        l2Client,
+		checkTimeout:       time.Minute,
 		erc20Addresses:     []common.Address{dualChainToken, l1OnlyToken},
 		erc20DecimalsCache: make(map[tokenDecimalsKey]uint8),
 	}
@@ -321,5 +326,73 @@ func TestCloseWaitsForEventLoop(t *testing.T) {
 	case <-closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close() blocked after context cancellation; the loop did not exit")
+	}
+}
+
+type ethBalanceRPCMock struct{}
+
+func (ethBalanceRPCMock) GetBalance(context.Context, common.Address, string) (*hexutil.Big, error) {
+	return (*hexutil.Big)(big.NewInt(1e18)), nil
+}
+
+// TestHungL1RPCDoesNotBlockL2EthGauge checks that an L1 RPC that accepts requests but never answers
+// does not use up the time of the L2 check, so the L2 ETH gauge still follows the balance.
+func TestHungL1RPCDoesNotBlockL2EthGauge(t *testing.T) {
+	l1Requested := make(chan struct{}, 1)
+	l1Server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server only notices that the client gave up once the body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case l1Requested <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(l1Server.Close)
+
+	l2RPC := rpc.NewServer()
+	t.Cleanup(l2RPC.Stop)
+	if err := l2RPC.RegisterName("eth", ethBalanceRPCMock{}); err != nil {
+		t.Fatalf("failed to register mock RPC API: %v", err)
+	}
+	l2Server := httptest.NewServer(l2RPC)
+	t.Cleanup(l2Server.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	address := common.HexToAddress("0x00000000000000000000000000000000000000cf")
+	b := new(BalanceMonitor)
+	if err := InitFromConfig(ctx, b, &Config{
+		Addresses: []common.Address{address},
+		L1RPCUrl:  l1Server.URL,
+		L2RPCUrl:  l2Server.URL,
+		Interval:  10 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("InitFromConfig() returned error: %v", err)
+	}
+	b.checkTimeout = 200 * time.Millisecond
+
+	// A stale value from an earlier tick; the L2 RPC now reports 1 ETH.
+	gauge := l2EthBalanceGauge.WithLabelValues(address.Hex())
+	gauge.Set(5)
+
+	if err := b.Start(); err != nil {
+		t.Fatalf("Start() returned error: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		b.Close(context.Background())
+	})
+
+	select {
+	case <-l1Requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the L1 RPC was not called")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for testutil.ToFloat64(gauge) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected the L2 ETH gauge to update to 1 while the L1 RPC hangs, got %v", testutil.ToFloat64(gauge))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
