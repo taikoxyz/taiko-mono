@@ -392,12 +392,12 @@ both hashes as 64 upper-case hex characters.
 It installs `genesis.json` as Comet's `genesis_file`. It replaces a different one only while Comet's
 `db_dir` holds no `blockstore.db` or `state.db`, as after `etna-comet init`, and refuses to start
 otherwise. For a published trust root it gives a Comet home without blocks the state after s − 2
-through stock's offline bootstrap, whose light client verifies s from the landed hash, and s − 1 and
-s − 2 back from it. A
-home that holds a block is left as it is. A failure refuses the start, and the next one tries again.
-`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period`
-longer than the age of block s (the default is 168h). Keep `[statesync]` `enable = false`, as
-`etna-comet init` writes it: the app offers and accepts no P2P state-sync snapshot.
+through stock's offline bootstrap, whose light client verifies s from the landed hash, s − 2 back
+from it and s − 1 forward from s − 2, whatever the age of these blocks. A home that holds a block is
+left as it is. A failure refuses the start, and the next one tries again.
+`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). The launcher ignores
+its `trust_period`. Keep `[statesync]` `enable = false`, as `etna-comet init` writes it: the app
+offers and accepts no P2P state-sync snapshot.
 
 #### Join at a landed checkpoint
 
@@ -476,8 +476,7 @@ sign, consensus halts until enough of them return or governance recovery replace
    ```
 
    A validator that [joins at a landed checkpoint](#join-at-a-landed-checkpoint) also needs
-   `[statesync]` `rpc_servers`, and may need a longer `trust_period`
-   ([Start decision](#start-decision)).
+   `[statesync]` `rpc_servers` ([Start decision](#start-decision)).
 
    Keep every other setting that `etna-comet init` wrote. For a validator, `etna-comet start` sets what
    START-10-6 requires, whatever `config.toml` or a `CMT_*` variable says (`fixValidatorSettings` in
