@@ -24,6 +24,8 @@ import (
 	"github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/proxy"
 	"github.com/cometbft/cometbft/types"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
@@ -124,6 +126,10 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 	var waiting func() string
 	if o.key != "" {
 		fixValidatorSettings(config, o.timeoutCommit)
+		keyLoaded := promauto.NewGauge(prometheus.GaugeOpts{
+			Name: "etna_comet_validator_key_loaded",
+			Help: "1 while the node runs with the validator key, 0 while it waits without it",
+		})
 		signer, err := loadSigner(o.key, o.states, chain.ChainID)
 		if err != nil {
 			return nil, err
@@ -138,6 +144,7 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 			}
 			logger.Info("the node starts with the validator key")
 			identity = signer
+			keyLoaded.Set(1)
 		} else {
 			waiting = func() string { return keyMustWait(app, signer, record, true) }
 		}

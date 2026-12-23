@@ -487,6 +487,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
             AbciMetrics::unsettled_depth(),
             state.last_height.saturating_sub(state.anchor.inbox.last_checkpoint_height),
         );
+        set_u64(
+            AbciMetrics::anchor_age_seconds(),
+            state.parent.timestamp.saturating_sub(state.anchor.timestamp),
+        );
+        set_u64(AbciMetrics::max_anchor_age_seconds(), state.max_anchor_age);
         publish_signers(&state.signers);
     }
 }

@@ -74,6 +74,16 @@ impl AbciMetrics {
         &METRICS.unsettled_depth
     }
 
+    /// `abci_anchor_age_seconds`: the head's timestamp minus its anchor's.
+    pub fn anchor_age_seconds() -> &'static IntGauge {
+        &METRICS.anchor_age_seconds
+    }
+
+    /// `abci_max_anchor_age_seconds`: the generation's `maxAnchorAge`.
+    pub fn max_anchor_age_seconds() -> &'static IntGauge {
+        &METRICS.max_anchor_age_seconds
+    }
+
     /// `abci_signing_source{set}`: 0 = candidate, 1 = fallback keys, for head+1 (`next`) and
     /// head+2 (`after`).
     pub fn signing_source() -> &'static IntGaugeVec {
@@ -178,6 +188,10 @@ struct Metrics {
     generation: IntGauge,
     /// See [`AbciMetrics::unsettled_depth`].
     unsettled_depth: IntGauge,
+    /// See [`AbciMetrics::anchor_age_seconds`].
+    anchor_age_seconds: IntGauge,
+    /// See [`AbciMetrics::max_anchor_age_seconds`].
+    max_anchor_age_seconds: IntGauge,
     /// See [`AbciMetrics::signing_source`].
     signing_source: IntGaugeVec,
     /// See [`AbciMetrics::fallback_reason`].
@@ -227,6 +241,14 @@ static METRICS: Lazy<Metrics> = Lazy::new(|| Metrics {
     unsettled_depth: gauge(
         "abci_unsettled_depth",
         "Committed head minus the anchored lastCheckpoint height, in L2 blocks",
+    ),
+    anchor_age_seconds: gauge(
+        "abci_anchor_age_seconds",
+        "Committed head's timestamp minus its L1 anchor's, in seconds",
+    ),
+    max_anchor_age_seconds: gauge(
+        "abci_max_anchor_age_seconds",
+        "Age in seconds above which a block's L1 anchor makes the block invalid",
     ),
     signing_source: register(
         IntGaugeVec::new(
@@ -334,6 +356,8 @@ mod tests {
             "abci_head",
             "abci_generation",
             "abci_unsettled_depth",
+            "abci_anchor_age_seconds",
+            "abci_max_anchor_age_seconds",
             "abci_signing_source",
             "abci_fallback_reason",
             "abci_candidate_total_stake",
