@@ -70,13 +70,13 @@ unit *ARGS:
 
 # Complete merge gate.
 verify:
-  just tools-test && just fmt-check && just clippy && just check-features && just unit && just check-lander-artifacts && just test-full
+  just tools-test && just fmt-check && just clippy && just check-features && just unit && just check-contract-artifacts && just test-full
 
 # Regenerates the lander contract fixtures and the bindings from packages/protocol and fails
 # unless they equal the committed files. Needs a Foundry build of the fixtures' commit, pnpm,
-# python3 and network access for `pnpm install` (see script/check_lander_artifacts.sh).
-check-lander-artifacts:
-  ./script/check_lander_artifacts.sh
+# python3 and network access for `pnpm install` (see script/check_contract_artifacts.sh).
+check-contract-artifacts:
+  ./script/check_contract_artifacts.sh
 
 comet:
   bash ./script/build_comet.sh

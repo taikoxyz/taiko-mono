@@ -36,4 +36,4 @@ if [[ -n "$(git -C "$REPO_ROOT" status --porcelain -- "${GENERATED[@]}")" ]]; th
     git -C "$REPO_ROOT" --no-pager diff --stat -- "${GENERATED[@]}" >&2
     exit 1
 fi
-echo "lander artifacts and bindings reproduce from packages/protocol"
+echo "contract artifacts and bindings reproduce from packages/protocol"

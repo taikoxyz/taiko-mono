@@ -182,7 +182,7 @@ jobs:
   # contract change that skips regenerating them fails the next client run.
   artifacts:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Lander Artifacts
+    name: Contract Artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -203,4 +203,4 @@ jobs:
           just-version: 1.5.0
       - name: Regenerate and compare
         working-directory: packages/taiko-client-rs
-        run: just check-lander-artifacts
+        run: just check-contract-artifacts

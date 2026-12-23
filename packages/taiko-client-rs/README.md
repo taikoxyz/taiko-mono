@@ -793,7 +793,7 @@ genesis runs the same Etna predeploys, and records the Foundry commit. The clien
 Regenerate the legacy Inbox and Anchor Rust bindings with `script/gen_bindings.sh`.
 It uses the workspace's Alloy dependency.
 Generated binding sources must not be edited or formatted manually.
-`just check-lander-artifacts` (the CI job "Lander Artifacts") regenerates both the Etna artifacts
+`just check-contract-artifacts` (the CI job "Contract Artifacts") regenerates both the Etna artifacts
 and legacy bindings and fails unless every generated file equals the committed one. CI runs it on
 client changes, not on contract changes, so the next client run catches stale files.
 Regenerate the test-only `InboxSetter` artifact with

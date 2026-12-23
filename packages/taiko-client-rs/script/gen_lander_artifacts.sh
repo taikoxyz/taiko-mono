@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproduce the Etna contract fixtures from this checkout's `packages/protocol`.
-# `just check-lander-artifacts` checks the result against the committed files.
+# `just check-contract-artifacts` checks the result against the committed files.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
