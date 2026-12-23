@@ -46,8 +46,8 @@ pub trait LandingSender: Send + Sync {
     /// The signing account.
     fn sender(&self) -> Address;
     /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
-    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()`, which is
-    /// [`LanderError::Transaction`].
+    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()` and a revert with empty
+    /// data, which are [`LanderError::Transaction`].
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
@@ -153,6 +153,13 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
         {
             LanderError::Transaction("a pending landing already covers the batch".into())
         }
+        // The Inbox's own checks revert with data. geth estimates with no more gas than the balance
+        // can pay for, and `land` reverts without data when a call in it runs out of gas.
+        TxManagerError::ExecutionReverted { data: Some(ref data), .. } if data.is_empty() => {
+            LanderError::Transaction(
+                "gas estimation reverted without data; check the landing account's balance".into(),
+            )
+        }
         TxManagerError::ExecutionReverted { .. } => {
             LanderError::Reverted(format!("gas estimation rejected land: {error}"))
         }
@@ -204,6 +211,7 @@ mod tests {
             LanderError::InsufficientFunds
         ));
         for unconfirmed in [
+            TxManagerError::ExecutionReverted { reason: None, data: Some(Bytes::new()) },
             TxManagerError::NonceTooLow,
             TxManagerError::MempoolDeadlineExpired,
             TxManagerError::FeeLimitExceeded { fee: 2, ceiling: 1 },

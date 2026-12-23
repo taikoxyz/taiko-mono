@@ -9,7 +9,8 @@ use super::{
     mutate::{mutate, mutation},
     strategies::{el_header, raw_with_fields, rlp_item, rlp_list},
 };
-use crate::l1::header::{MIN_FIELDS, RawL1Header};
+use crate::l1::RawL1Header;
+use etna_core::l1_header::MIN_FIELDS;
 
 /// Arbitrary bytes, a list of about [`MIN_FIELDS`] RLP items, or a mutated extended header.
 fn raw_header_bytes() -> impl Strategy<Value = Vec<u8>> {

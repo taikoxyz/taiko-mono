@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	abcicli "github.com/cometbft/cometbft/abci/client"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 	"github.com/cometbft/cometbft/privval"
@@ -123,7 +127,7 @@ func TestTheKeyResumesAtAnUndecidedHeightOnlyWithTheStoresItSignedWith(t *testin
 	record := filepath.Join(t.TempDir(), "validator-key")
 	resumes := func(last, head int64, want bool) {
 		t.Helper()
-		if got := mayResume(record, "key", last, head, true); got != want {
+		if got := mayResume(record, "key", last, head); got != want {
 			t.Fatalf("last signature at %d, committed %d: %v", last, head, got)
 		}
 	}
@@ -134,13 +138,42 @@ func TestTheKeyResumesAtAnUndecidedHeightOnlyWithTheStoresItSignedWith(t *testin
 	resumes(5, 4, false)
 	write(t, record, []byte("key"))
 	resumes(5, 4, true)
-	if mayResume(record, "key", 5, 3, false) {
-		t.Fatal("resumed below the undecided height")
-	}
-	resumes(5, 4, true)
 	resumes(5, 3, false)
-	resumes(5, 4, false)
 	resumes(5, 5, true)
+}
+
+type statusApp struct {
+	abci.BaseApplication
+	head  int64
+	trust string
+}
+
+func (a *statusApp) Query(context.Context, *abci.RequestQuery) (*abci.ResponseQuery, error) {
+	return &abci.ResponseQuery{Value: fmt.Appendf(nil, `{"head":%d,"trust_phase":%q}`, a.head, a.trust)}, nil
+}
+
+// Block sync brings stores restored from height 99 to 199. They still lack the lock of 200, the key's
+// last signature.
+func TestTheKeyDoesNotResumeWithOlderStoresThatCaughtUp(t *testing.T) {
+	for _, own := range []int64{99, 198, 199, 200} {
+		app := &statusApp{head: own, trust: "acquiring"}
+		client := abcicli.NewLocalClient(nil, app)
+		signer := privval.NewFilePV(secp256k1eth.GenPrivKey(), "", "")
+		signer.LastSignState.Height = 200
+		record := filepath.Join(t.TempDir(), "validator-key")
+		write(t, record, []byte(signer.GetAddress().String()))
+		check(t, forgetOlderStores(client, signer, record))
+		waits := func(head int64, trust string, want bool) {
+			t.Helper()
+			app.head, app.trust = head, trust
+			if reason := keyMustWait(client, signer, record); (reason != "") != want {
+				t.Fatalf("stores at %d, then head %d, %s: %q", own, head, trust, reason)
+			}
+		}
+		waits(199, "catching_up", true)
+		waits(199, "ready", own < 199)
+		waits(200, "ready", false)
+	}
 }
 
 func TestStartRequiresAKeyWithItsStates(t *testing.T) {

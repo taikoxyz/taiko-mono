@@ -1,67 +1,14 @@
-//! The raw L1 header an anchor or genesis witness carries. No I/O.
+//! The owned raw L1 header an anchor or genesis witness carries. No I/O.
 //!
 //! The header travels as its exact RLP bytes and the node reads its few fields by position, so
 //! an L1 fork that appends header fields changes neither the decoding nor the hash.
 
 use alloy_consensus::Header;
-use alloy_primitives::{B256, Bytes, keccak256};
-use alloy_rlp::{BufMut, Decodable, Encodable, PayloadView};
+use alloy_primitives::{B256, Bytes};
+use alloy_rlp::{BufMut, Decodable, Encodable};
+use etna_core::l1_header::L1HeaderView;
 
-/// Position of `parentHash` in an L1 header's RLP list.
-pub const PARENT_HASH_INDEX: usize = 0;
-/// Position of `stateRoot` in an L1 header's RLP list.
-pub const STATE_ROOT_INDEX: usize = 3;
-/// Position of `number` in an L1 header's RLP list.
-pub const NUMBER_INDEX: usize = 8;
-/// Position of `timestamp` in an L1 header's RLP list.
-pub const TIMESTAMP_INDEX: usize = 11;
-/// Minimum positional fields needed through timestamp; later header fields remain opaque.
-pub const MIN_FIELDS: usize = 12;
-/// Maximum authenticated L1 header size, including its canonical RLP framing.
-pub const MAX_HEADER_BYTES: usize = 4096;
-
-/// Why bytes are not an L1 header.
-#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
-pub enum L1HeaderError {
-    /// The original header exceeds the consensus byte bound.
-    #[error("L1 header is {0} bytes, exceeding 4096")]
-    Oversize(usize),
-    /// The bytes are not one well-formed, canonical RLP list of well-formed items.
-    #[error("malformed L1 header RLP: {0}")]
-    Rlp(alloy_rlp::Error),
-    /// Bytes follow the header's RLP list; the value is how many.
-    #[error("{0} trailing bytes after the L1 header list")]
-    TrailingBytes(usize),
-    /// The list has fewer than [`MIN_FIELDS`] fields.
-    #[error("L1 header has {got} fields, at least {MIN_FIELDS} expected")]
-    TooFewFields {
-        /// The number of fields in the list.
-        got: usize,
-    },
-    /// A field the node reads does not decode as its type (a 32-byte hash or a `u64`).
-    #[error("L1 header field {name} (position {index}) is malformed: {error}")]
-    Field {
-        /// The field's position in the list.
-        index: usize,
-        /// The field's name.
-        name: &'static str,
-        /// Why it does not decode.
-        error: alloy_rlp::Error,
-    },
-}
-
-impl L1HeaderError {
-    /// The error as an [`alloy_rlp::Error`], with a static message per variant.
-    const fn as_rlp_error(&self) -> alloy_rlp::Error {
-        alloy_rlp::Error::Custom(match self {
-            Self::Oversize(_) => "raw L1 header exceeds byte bound",
-            Self::Rlp(_) => "malformed raw L1 header RLP",
-            Self::TrailingBytes(_) => "trailing bytes after the raw L1 header",
-            Self::TooFewFields { .. } => "raw L1 header has too few fields",
-            Self::Field { .. } => "raw L1 header has a malformed field",
-        })
-    }
-}
+pub use etna_core::l1_header::L1HeaderError;
 
 /// An L1 header as its exact RLP bytes, with the fields the node reads decoded by position.
 ///
@@ -87,27 +34,15 @@ impl RawL1Header {
     /// Checks that `raw` is an L1 header and decodes the fields the node reads by position.
     /// Fields past those are only checked to be well-formed RLP items.
     pub fn from_raw(raw: Bytes) -> Result<Self, L1HeaderError> {
-        if raw.len() > MAX_HEADER_BYTES {
-            return Err(L1HeaderError::Oversize(raw.len()));
-        }
-        let mut buf = raw.as_ref();
-        let fields = match alloy_rlp::Header::decode_raw(&mut buf).map_err(L1HeaderError::Rlp)? {
-            PayloadView::List(fields) => fields,
-            PayloadView::String(_) => {
-                return Err(L1HeaderError::Rlp(alloy_rlp::Error::UnexpectedString));
-            }
-        };
-        if !buf.is_empty() {
-            return Err(L1HeaderError::TrailingBytes(buf.len()));
-        }
-        if fields.len() < MIN_FIELDS {
-            return Err(L1HeaderError::TooFewFields { got: fields.len() });
-        }
-        let parent_hash = field(&fields, PARENT_HASH_INDEX, "parentHash")?;
-        let state_root = field(&fields, STATE_ROOT_INDEX, "stateRoot")?;
-        let number = field(&fields, NUMBER_INDEX, "number")?;
-        let timestamp = field(&fields, TIMESTAMP_INDEX, "timestamp")?;
-        Ok(Self { hash: keccak256(&raw), raw, parent_hash, state_root, number, timestamp })
+        let view = L1HeaderView::from_raw(raw.as_ref())?;
+        Ok(Self {
+            hash: view.hash(),
+            parent_hash: view.parent_hash(),
+            state_root: view.state_root(),
+            number: view.number(),
+            timestamp: view.timestamp(),
+            raw,
+        })
     }
 
     /// The header's RLP list, exactly as received.
@@ -168,21 +103,14 @@ impl Decodable for RawL1Header {
     }
 }
 
-/// Decodes the item at `index` of `fields` (one complete RLP item) as a `T` named `name`.
-fn field<T: Decodable>(
-    fields: &[&[u8]],
-    index: usize,
-    name: &'static str,
-) -> Result<T, L1HeaderError> {
-    let mut item = fields[index];
-    T::decode(&mut item).map_err(|error| L1HeaderError::Field { index, name, error })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_utils::raw_with_future_fields;
-    use alloy_primitives::{Address, B64, Bloom, U64, U256, b256, hex};
+    use alloy_primitives::{Address, B64, Bloom, U64, U256, b256, hex, keccak256};
+    use etna_core::l1_header::{
+        MIN_FIELDS, NUMBER_INDEX, PARENT_HASH_INDEX, STATE_ROOT_INDEX, TIMESTAMP_INDEX,
+    };
 
     /// A post-Prague header (21 fields).
     fn prague() -> Header {
@@ -281,72 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_rlp_is_rejected() {
-        let good = alloy_rlp::encode(prague());
-        let cases: Vec<(&str, Vec<u8>)> = vec![
-            ("empty", vec![]),
-            ("a string, not a list", alloy_rlp::encode(Bytes::from(vec![0x11; 40]))),
-            ("truncated", good[..good.len() - 1].to_vec()),
-            ("a truncated field", list(&[vec![0xa0, 0x01]])),
-            // Must use the short list form `0xc4`.
-            ("non-canonical list length", [vec![0xf8, 0x04], vec![0x80; 4]].concat()),
-        ];
-        for (case, bytes) in cases {
-            let err = RawL1Header::from_raw(bytes.into()).unwrap_err();
-            assert!(matches!(err, L1HeaderError::Rlp(_)), "{case}: {err:?}");
-        }
-    }
-
-    #[test]
-    fn trailing_bytes_after_the_list_are_rejected() {
-        let mut bytes = alloy_rlp::encode(prague());
-        bytes.extend([0x80, 0x80]);
-        assert_eq!(RawL1Header::from_raw(bytes.into()), Err(L1HeaderError::TrailingBytes(2)));
-    }
-
-    #[test]
-    fn fewer_than_the_pre_london_fields_are_rejected() {
-        let mut items = fields(&Header::default());
-        items.truncate(MIN_FIELDS);
-        assert!(RawL1Header::from_raw(list(&items).into()).is_ok());
-        items.pop();
-        assert_eq!(
-            RawL1Header::from_raw(list(&items).into()),
-            Err(L1HeaderError::TooFewFields { got: MIN_FIELDS - 1 })
-        );
-        assert_eq!(
-            RawL1Header::from_raw(list(&[]).into()),
-            Err(L1HeaderError::TooFewFields { got: 0 })
-        );
-    }
-
-    #[test]
-    fn undecodable_positional_fields_are_rejected() {
-        let replace = |index: usize, item: Vec<u8>| {
-            let mut items = fields(&prague());
-            items[index] = item;
-            Bytes::from(list(&items))
-        };
-        let cases = [
-            (PARENT_HASH_INDEX, "parentHash", list(&[]), alloy_rlp::Error::UnexpectedList),
-            (STATE_ROOT_INDEX, "stateRoot", [vec![0x9f], vec![3; 31]].concat(), {
-                alloy_rlp::Error::UnexpectedLength
-            }),
-            (NUMBER_INDEX, "number", hex!("820001").to_vec(), alloy_rlp::Error::LeadingZero),
-            (TIMESTAMP_INDEX, "timestamp", [vec![0x89], vec![1; 9]].concat(), {
-                alloy_rlp::Error::Overflow
-            }),
-        ];
-        for (index, name, item, error) in cases {
-            assert_eq!(
-                RawL1Header::from_raw(replace(index, item)),
-                Err(L1HeaderError::Field { index, name, error }),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
     fn rlp_decoding_rejects_a_malformed_raw_header() {
         let mut short = fields(&Header::default());
         short.truncate(11);
@@ -416,15 +278,5 @@ mod tests {
         assert_eq!(items[STATE_ROOT_INDEX], [vec![0xa0], vec![0x03; 32]].concat());
         assert_eq!(items[NUMBER_INDEX], hex!("8401234567"));
         assert_eq!(items[TIMESTAMP_INDEX], hex!("8468e77800"));
-    }
-}
-
-#[cfg(test)]
-mod v1_bound_tests {
-    use super::*;
-    #[test]
-    fn v1_l1_header_rejects_oversize_raw_input() {
-        let header = Header { extra_data: Bytes::from(vec![0; 4096]), ..Default::default() };
-        assert!(RawL1Header::from_raw(alloy_rlp::encode(header).into()).is_err());
     }
 }

@@ -123,19 +123,20 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 		}
 	}
 	var identity types.PrivValidator = types.NewMockPV()
-	var waiting func() string
+	var signer *privval.FilePV
+	var record string
+	waiting := false
 	if o.key != "" {
 		fixValidatorSettings(config, o.timeoutCommit)
 		keyLoaded := promauto.NewGauge(prometheus.GaugeOpts{
 			Name: "etna_comet_validator_key_loaded",
 			Help: "1 while the node runs with the validator key, 0 while it waits without it",
 		})
-		signer, err := loadSigner(o.key, o.states, chain.ChainID)
-		if err != nil {
+		if signer, err = loadSigner(o.key, o.states, chain.ChainID); err != nil {
 			return nil, err
 		}
-		record := filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
-		if keyMustWait(app, signer, record, false) == "" {
+		record = filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
+		if waiting = keyMustWait(app, signer, record) != ""; !waiting {
 			if err = os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 				return nil, err
 			}
@@ -145,8 +146,6 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 			logger.Info("the node starts with the validator key")
 			identity = signer
 			keyLoaded.Set(1)
-		} else {
-			waiting = func() string { return keyMustWait(app, signer, record, true) }
 		}
 	}
 	nodeKey, err := p2p.LoadOrGenNodeKey(config.NodeKeyFile())
@@ -156,12 +155,16 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 	n, err := node.NewNode(config, identity, nodeKey,
 		proxy.DefaultClientCreator(config.ProxyApp, config.ABCI, config.DBDir()), node.DefaultGenesisDocProviderFunc(config),
 		cfg.DefaultDBProvider, node.DefaultMetricsProvider(config.Instrumentation), logger)
-	if err != nil || waiting == nil {
+	if err != nil || !waiting {
 		return n, err
+	}
+	// The handshake has replayed CometBFT's stores into the app, and block sync starts with the node.
+	if err = forgetOlderStores(app, signer, record); err != nil {
+		return nil, err
 	}
 	go func() {
 		for last := ""; ; time.Sleep(pollInterval) {
-			reason := waiting()
+			reason := keyMustWait(app, signer, record)
 			if reason == "" {
 				close(keyReady)
 				return
@@ -189,21 +192,26 @@ func fixValidatorSettings(config *cfg.Config, timeoutCommit time.Duration) {
 	config.RPC.Unsafe = false
 }
 
-// replayed says that the app's head includes CometBFT's own stores.
-func keyMustWait(app abcicli.Client, signer *privval.FilePV, record string, replayed bool) string {
-	var status struct {
-		Head  int64  `json:"head"`
-		Trust string `json:"trust_phase"`
-	}
+type appStatus struct {
+	Head  int64  `json:"head"`
+	Trust string `json:"trust_phase"`
+}
+
+func queryStatus(app abcicli.Client) (status appStatus, err error) {
 	answer, err := app.Query(context.Background(), &abci.RequestQuery{Path: "/status"})
 	if err == nil {
 		err = json.Unmarshal(answer.Value, &status)
 	}
+	return status, err
+}
+
+func keyMustWait(app abcicli.Client, signer *privval.FilePV, record string) string {
+	status, err := queryStatus(app)
 	if err != nil || status.Trust != "ready" {
 		return "the app does not trust the chain yet"
 	}
 	last := signer.LastSignState.Height
-	if !mayResume(record, signer.GetAddress().String(), last, status.Head, replayed) {
+	if !mayResume(record, signer.GetAddress().String(), last, status.Head) {
 		return fmt.Sprintf("the key signed height %d with other stores, and this node has not committed it", last)
 	}
 	return ""
@@ -211,13 +219,22 @@ func keyMustWait(app abcicli.Client, signer *privval.FilePV, record string, repl
 
 // While last is undecided, the key can sign only with the stores that it signed last with: stock
 // CometBFT replays their WAL, which restores the round and the lock.
-func mayResume(record, address string, last, head int64, replayed bool) bool {
-	if replayed && head < last-1 {
-		// The stores are older than the signature, as after a restore.
-		os.Remove(record)
-	}
+func mayResume(record, address string, last, head int64) bool {
 	owner, err := os.ReadFile(record)
 	return head >= last || head == last-1 && err == nil && string(owner) == address
+}
+
+// forgetOlderStores removes the record from stores that end before the key's last signature, as after
+// a restore. Block sync then brings them to the height below it, but not to its lock.
+func forgetOlderStores(app abcicli.Client, signer *privval.FilePV, record string) error {
+	status, err := queryStatus(app)
+	if err != nil {
+		return fmt.Errorf("the app's status after the handshake: %w", err)
+	}
+	if status.Head < signer.LastSignState.Height-1 {
+		return os.RemoveAll(record)
+	}
+	return nil
 }
 
 // lock takes directory's etna.lock for as long as this process lives.
