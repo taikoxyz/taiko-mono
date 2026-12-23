@@ -557,63 +557,6 @@ def fallback_keys_hash(keys):
     return keccak(fallback_keys_preimage(keys))
 
 
-def validator_states():
-    """An encoding-only validator-state example, with synthetic keys in no canonical set order."""
-    signature = (
-        "f(bytes32,uint256,(uint8,bytes32,uint64,int64)[],uint256,"
-        "(uint8,bytes32,uint64,int64)[],uint256)"
-    )
-    current = f"[(2,{word(1)},10,-5),(3,{word(2)},10,5)]"
-    next_set = f"[(2,{word(1)},10,5),(3,{word(2)},10,-5)]"
-
-    def encode(current_proposer, next_proposer):
-        return abi_encode(
-            signature, tag("ETNA_VAL_STATE_V1"), 6,
-            current, current_proposer, next_set, next_proposer,
-        )
-
-    def entry(prefix, x, priority):
-        return {
-            "ck_prefix": str(prefix), "ck_x": word(x),
-            "voting_power": "10", "proposer_priority": str(priority),
-        }
-
-    preimage = encode(1, 0)
-    digest = keccak(preimage)
-    assert digest == "0x368f341ba9eb8b6d6cadbd5b944daed7ed417b273d1257911a7fd18320f2a81b"
-    return [{
-        "name": "ENC-A-29a.l",
-        "height": "6",
-        "current_proposer": "1",
-        "next_proposer": "0",
-        "current": [entry(2, 1, -5), entry(3, 2, 5)],
-        "next": [entry(2, 1, 5), entry(3, 2, -5)],
-        "preimage": preimage,
-        "hash": digest,
-        "changed_current_proposer_hash": keccak(encode(0, 0)),
-        "changed_next_proposer_hash": keccak(encode(1, 1)),
-    }]
-
-
-def app_hashes(states):
-    """appHash(6) of EL hash 0x11..11 and the `validator_states` example's hash."""
-    (state,) = states
-    block_hash = "0x" + "11" * 32
-    preimage = abi_encode(
-        "f(bytes32,bytes32,bytes32)", tag("ETNA_APP_HASH_V1"), block_hash, state["hash"]
-    )
-    digest = keccak(preimage)
-    assert digest == "0x381ceb5a317bd34b0b19b9972191a994c384b4873a3694cfd46cb155c7d8b451"
-    return [{
-        "name": "ENC-A-29b.g",
-        "height": state["height"],
-        "block_hash": block_hash,
-        "val_state_hash": state["hash"],
-        "preimage": preimage,
-        "hash": digest,
-    }]
-
-
 def cut_at(x):
     """The synthetic cut at height x."""
     return {
@@ -2329,7 +2272,6 @@ def main():
     cut_vectors = cuts()
     statements = land_statements(cfg, cut_vectors)
     domains = chain_domains()
-    app_hashes(validator_states())
     vote_vectors = votes(key_list, domains)
     extra_rows = extra_data()
     vectors = {
