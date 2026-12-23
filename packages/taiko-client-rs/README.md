@@ -342,9 +342,9 @@ Before it opens the ABCI socket, `abci` decides where the node starts, from its 
 head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that start for the Comet
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
-its landing records, the anchor of the EL head), it logs `retrying the start decision` and waits. A
-store or EL that cannot start the current generation is an operator error: the process prints
-`refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
+its landing records, the anchor of the block to start at), it logs `retrying the start decision` and
+waits. A store or EL that cannot start the current generation is an operator error: the process
+prints `refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
 `fatal-evidence.txt`. Nothing is deleted or moved.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
@@ -457,20 +457,7 @@ sign, consensus halts until enough of them return or governance recovery replace
    fallback key needs no proof: give its public key to the DAO. Never use `keygen` to recover an
    existing validator.
 
-3. **Create the signing state** once per chain ID, for a chain this key never signed. Start `abci`
-   first: it publishes the genesis document that names the chain:
-
-   ```sh
-   etna-comet init-state --sign-state-dir /private/state \
-     --chain-id "$(jq -r .chain_id <data-dir>/comet/genesis.json)"
-   ```
-
-   The directory holds one stock FilePV state per chain, `<chain_id>.json`. `init-state` never
-   replaces a file. Never reset, copy or restore a signing state from a backup: a backup can miss
-   signatures that were already sent, and nothing detects that. If a state is lost, that key must not
-   sign its chain again.
-
-4. **Initialize and configure CometBFT.** Run `etna-comet init --home ./cmt`, then edit
+3. **Initialize and configure CometBFT.** Run `etna-comet init --home ./cmt`, then edit
    `./cmt/config/config.toml`:
 
    ```toml
@@ -503,7 +490,7 @@ sign, consensus halts until enough of them return or governance recovery replace
    starts. A precommit that it processes later counts as a miss. A candidate member that misses
    `missLimit` consecutive blocks this way is penalized like an offline one.
 
-5. **Start alethia-reth** with Etna active and the agreed L2 genesis allocation (devnet example):
+4. **Start alethia-reth** with Etna active and the agreed L2 genesis allocation (devnet example):
 
    ```sh
    alethia-reth node --chain ./etna-l2-genesis.json --devnet-etna-timestamp 0 \
@@ -517,13 +504,26 @@ sign, consensus halts until enough of them return or governance recovery replace
    `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and
    state root when initializing the Inbox.
 
-6. **Start the app**:
+5. **Start the app**:
 
    ```sh
    taiko-client abci --l1.http http://l1-node:8545 \
      --l2.http http://localhost:8545 --l2.auth http://localhost:8551 --jwt.secret ./jwt.hex \
      --data-dir ./abci-data --fee-recipient "$L2_FEE_RECIPIENT"
    ```
+
+6. **Create the signing state** once per chain ID, for a chain this key never signed. The app
+   publishes the genesis document that names the chain:
+
+   ```sh
+   etna-comet init-state --sign-state-dir /private/state \
+     --chain-id "$(jq -r .chain_id ./abci-data/comet/genesis.json)"
+   ```
+
+   The directory holds one stock FilePV state per chain, `<chain_id>.json`. `init-state` never
+   replaces a file. Never reset, copy or restore a signing state from a backup: a backup can miss
+   signatures that were already sent, and nothing detects that. If a state is lost, that key must not
+   sign its chain again.
 
 7. **Start CometBFT** under a process manager that restarts it, such as systemd or the container
    runtime:
@@ -588,7 +588,7 @@ CometBFT and EL RPCs need a gateway of their own if they must withhold output be
   `finalized` block: the checkpoint trust check proves the latest checkpoint and its landing
   record there, and a validator's proposal proves the Inbox when its anchor moves.
 - **A node that starts at a landed checkpoint s** also needs `eth_getProof` of the Inbox at the
-  anchor block of s. A geth full node keeps the state of the last 128 blocks
+  anchor block of s − 2, where it starts. A geth full node keeps the state of the last 128 blocks
   (about 26 minutes) by default, and that block is usually older: the start decision then logs
   the failed read and retries until `--l1.http` serves a node with that state. Once the node has
   committed a block above its start, it no longer needs it.
@@ -765,9 +765,9 @@ just clippy     # doc lints on library code, then every target with -D warnings
   cleanup fallback for SIGKILL.
 
 - `just runtime-image-test IMAGE linux/amd64` (or `linux/arm64`) checks a runtime image: every
-  executable has the platform's architecture, and `etna-comet start` runs the official CometBFT on
-  linux/amd64 and refuses linux/arm64. Build the `runtime-tools` Docker target with the repository
-  root as context first, or pass a release image.
+  executable has the platform's architecture, and `etna-comet` creates a CometBFT home and a
+  consensus key. Build the `runtime-tools` Docker target with the repository root as context first,
+  or pass a release image.
 - `just verify` is the complete merge gate: the Go launcher tests, the test-script regressions, formatting, strict clippy, fast tests, committed
   artifact reproduction and all Docker scenarios (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
