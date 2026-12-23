@@ -54,7 +54,7 @@ The Etna block-production and validation rules are in
 | [5. Data formats and DA](SPEC.md#5-data-formats-and-da)                                    | Private envelopes, public blobs, authenticated EL/app snapshot sync and optional full blob replay                                                                     |
 | [6. Landing and settlement](SPEC.md#6-landing-and-settlement)                              | Landing checks, two proofs, per-height cuts, overlapping jobs and back-pressure                                                                                       |
 | [8. Halts and recovery](SPEC.md#8-halts-and-recovery)                                      | Pauses, safety halts, verifier failure and DAO recovery                                                                                                               |
-| [9. Sync and weak subjectivity](SPEC.md#9-sync-and-weak-subjectivity)                      | L1 checkpoint trust, guarded signing and consensus-history availability                                                                                               |
+| [9. Sync and weak subjectivity](SPEC.md#9-sync-and-weak-subjectivity)                      | L1 checkpoint trust, signing and consensus-history availability                                                                                                       |
 | [10. Startup and deployment](SPEC.md#10-startup-and-deployment)                            | Genesis, deployment constraints and protocol upgrades                                                                                                                 |
 | [11. Parameters](SPEC.md#11-parameters)                                                    | Parameter sources, constraints and reference values                                                                                                                   |
 | [12. Known limitations and open items](SPEC.md#12-known-limitations-and-open-items)        | Security, availability and operating limits                                                                                                                           |
@@ -65,10 +65,10 @@ The Etna block-production and validation rules are in
 
 ### Key review points
 
-- **Snapshot startup:** EL-only backends, validators and full nodes may start from authenticated checkpoint snapshots at launch or later. App nodes also install the proposer priorities from the validator state that the checkpoint header's `app_hash` commits and authenticate only a bounded window of consensus history ending at the checkpoint, without pre-checkpoint EL execution or a scan from genesis, then use stock CometBFT P2P from s+1. Validators also retain the external signer state. When consensus stores are rebuilt, the signer automatically fences the last signed height H and resumes above it after verifying a commit covering H. Same-height restart requires the bound stores and verified replay through the last durable signing decision (8.2). The import window reaches back to the latest block that carries an anchor witness and covers the recent Comet headers, commits and validator sets used to validate evidence gossip. Blocks carry zero evidence bytes; vote collectors retain conflicting votes for slashing in the L2 staking contract (3.1, 9.1). The validator state is not settled on L1: the app computes it at every height (never from stock CometBFT's historical lookup) and commits it in `app_hash`, which stock CometBFT compares at every block. Keep genesis and the current generation start publicly recoverable, keep the full consensus history archived so fixed-genesis replay stays possible, and preserve complete EL/app snapshot-to-latest paths; full genesis blob replay is optional (5.3, 5.4, 6.2, 8.4, 9.1).
+- **Snapshot startup:** EL-only backends, validators and full nodes may start from authenticated checkpoint snapshots at launch or later. An app node's EL syncs to a landed checkpoint s from its peers or is installed there, and the app derives its state from it and its own finalized L1. The node starts two blocks below s, so it can also join a chain that has halted at s: CometBFT's offline bootstrap takes the state after s − 2 from headers its light client verifies from the Comet hash that this L1 view holds for s, without consensus history at or below s − 2, and the node then block-syncs from s − 1. Validators also keep their signing state. A validator that restarts with its stores intact resumes through stock WAL replay. After its consensus stores are rebuilt, its key signs again only once the node has committed the last height that the key signed (8.2). Blocks carry zero evidence bytes; vote collectors retain conflicting votes for slashing in the L2 staking contract (3.1, 9.1). `app_hash` is the EL block hash, which stock CometBFT compares at every block. Keep genesis and the current generation start publicly recoverable, keep the full consensus history archived, and preserve complete EL/app snapshot-to-latest paths; full genesis blob replay is optional (5.3, 5.4, 6.2, 8.4, 9.1).
 - **Consensus and signing:** stock CometBFT v0.40.1 with secp256k1eth keys, a
-  signing domain bound to the deployment and recovery generation, and an
-  external signer that signs only after the node authenticates the latest L1
+  signing domain bound to the deployment and recovery generation, and a
+  validator key that CometBFT gets only after the node authenticates the latest L1
   checkpoint. Every block H decides the set that signs H + 2 (4.3): the bonds
   in the latest candidate snapshot sign when the snapshot is usable,
   including meeting the Inbox’s `minTotalStake` threshold. Otherwise the signers are
@@ -191,7 +191,7 @@ The Etna block-production and validation rules are in
   proving capacity that lets one worst-case block be proven on its own
   (section 1), including a commit of up to 128 signatures at every block
   (item 32), is established by the checklist's resource acceptance, as are the
-  real-guest, signer, recovery and launch checks. Gas acceptance covers the
+  real-guest, signing, recovery and launch checks. Gas acceptance covers the
   staking contract's entry points with every seat occupied and the block-start
   staking call's worst case within the 40,000,000 gas its frame has.
 

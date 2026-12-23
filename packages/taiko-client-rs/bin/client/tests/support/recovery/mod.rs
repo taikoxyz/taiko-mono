@@ -1,0 +1,346 @@
+//! Actual recoveries against real contracts, then the operator's start on fresh stores.
+pub mod full_node;
+pub mod process;
+use self::process::Process;
+use crate::contracts_support::{
+    ContractFixture,
+    contracts::{EtnaInbox, IEtnaInbox, transact, view},
+};
+use abci::ChainParams;
+use alloy::{primitives::aliases::U48, sol_types::SolCall};
+use alloy_eips::BlockNumberOrTag;
+use alloy_primitives::U256;
+use alloy_provider::Provider;
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use test_harness::{CmtClient, ContractConsensus, DEV_KEY, mine_l1_blocks};
+use url::Url;
+
+pub const CLIENT: &str = env!("CARGO_BIN_EXE_taiko-client");
+fn package() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+    fs::write(path, bytes)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+/// A started node whose liveness and logs the waits check.
+pub trait Liveness {
+    fn running(&mut self) -> Result<()>;
+    fn output(&self) -> String;
+}
+impl Liveness for Process {
+    fn running(&mut self) -> Result<()> {
+        Process::running(self)
+    }
+    fn output(&self) -> String {
+        Process::output(self)
+    }
+}
+
+/// The new generation's fresh stores: a Comet home holding only the stopped node's config and
+/// node key, and an app directory the app creates.
+pub struct Installed {
+    pub home: PathBuf,
+    pub app: PathBuf,
+}
+impl Installed {
+    /// The Comet config.
+    pub fn config(&self) -> Result<toml::Table> {
+        Ok(toml::from_str(&fs::read_to_string(self.home.join("config/config.toml"))?)?)
+    }
+    /// The genesis document the app published at its start.
+    pub fn genesis(&self) -> Result<abci::GenesisDoc> {
+        let published = self.app.join(abci::store::START_DIR).join(abci::app::start::GENESIS_FILE);
+        Ok(serde_json::from_slice(&fs::read(published)?)?)
+    }
+    pub fn chain_id(&self) -> Result<String> {
+        Ok(self.genesis()?.chain_id)
+    }
+}
+
+pub struct RecoveredNode {
+    app: Process,
+    consensus: Process,
+    lander: Option<Process>,
+}
+impl RecoveredNode {
+    pub fn new(app: Process, consensus: Process, lander: Option<Process>) -> Self {
+        Self { app, consensus, lander }
+    }
+    /// Stops in reverse start order.
+    pub async fn stop(&mut self) -> Result<()> {
+        if let Some(lander) = &mut self.lander {
+            lander.stop().await?;
+        }
+        self.consensus.stop().await?;
+        self.app.stop().await
+    }
+}
+impl Liveness for RecoveredNode {
+    fn running(&mut self) -> Result<()> {
+        self.app.running()?;
+        self.consensus.running()?;
+        self.lander.as_mut().map_or(Ok(()), Process::running)
+    }
+    fn output(&self) -> String {
+        [Some(&self.app), Some(&self.consensus), self.lander.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(Process::output)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// One node's recovery inputs.
+pub struct Commands {
+    pub dir: tempfile::TempDir,
+    pub chain: PathBuf,
+    pub key: PathBuf,
+    pub start_height: u64,
+    pub params: ChainParams,
+    pub l1_http: Url,
+    pub l2_http: Url,
+    pub l2_auth: Url,
+    pub jwt: PathBuf,
+    /// The stopped node's Comet home, source of its config and node key.
+    pub old_home: PathBuf,
+    pub key_dir: Option<PathBuf>,
+    pub lander: bool,
+}
+impl Drop for Commands {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.diagnostics();
+        }
+    }
+}
+impl Commands {
+    pub fn new(f: &ContractFixture, c: &ContractConsensus) -> Result<Self> {
+        Self::for_node(f, c, 0)
+    }
+    pub fn for_node(f: &ContractFixture, c: &ContractConsensus, index: usize) -> Result<Self> {
+        let dir = tempfile::Builder::new().prefix("rc-").tempdir_in("/tmp")?;
+        let base = dir.path().canonicalize()?;
+        let chain = base.join("chain.toml");
+        write_private(
+            &chain,
+            format!(
+                "inbox = \"{}\"\nunsettled_limit = {}\nl1_chain_id = \"{}\"\n",
+                f.inbox, f.params.unsettled_limit, f.params.l1_chain_id
+            ),
+        )?;
+        let key = base.join("account.hex");
+        write_private(&key, DEV_KEY.to_string())?;
+        let (l2_http, l2_auth) = c.execution_endpoints(index, &f.l2);
+        Ok(Self {
+            dir,
+            chain,
+            key,
+            start_height: 6,
+            params: f.params.clone(),
+            l1_http: f.anvil.http.clone(),
+            l2_http,
+            l2_auth,
+            jwt: package().join("tests/docker/jwt.hex"),
+            old_home: c.comet_home(index).canonicalize()?,
+            key_dir: Some(f.key_storage.path().join(index.to_string()).canonicalize()?),
+            lander: true,
+        })
+    }
+    pub fn start_lander(&self, c: &CmtClient, http: &url::Url) -> Result<Process> {
+        let args = self.lander_args(c.url().as_str(), http, 6);
+        Process::spawn(Path::new(CLIENT), &args, self.dir.path().join("original-lander.log"))
+    }
+    fn lander_args(&self, comet: &str, http: &Url, max_blocks: u64) -> Vec<String> {
+        let mut args = [
+            "lander",
+            "--signing-key",
+            &self.key.display().to_string(),
+            "--min-blocks",
+            "1",
+            "--max-blocks",
+            &max_blocks.to_string(),
+            "--poll.interval",
+            "100",
+            "--tx.resubmission-timeout",
+            "1",
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(self.public_endpoints(http));
+        args.extend(["--comet.http", comet].map(String::from));
+        args
+    }
+    fn public_endpoints(&self, l2: &Url) -> [String; 6] {
+        [
+            "--l1.http".into(),
+            self.l1_http.to_string(),
+            "--l2.http".into(),
+            l2.to_string(),
+            "--chain-config".into(),
+            self.chain.display().to_string(),
+        ]
+    }
+    /// The runbook's fresh stores for the new generation: the stopped node's app directory and
+    /// Comet data stay where they are, and a new home gets only its config and node key.
+    pub fn fresh_stores(&self, name: &str) -> Result<Installed> {
+        let home = self.dir.path().canonicalize()?.join(format!("comet-{name}"));
+        let app = self.dir.path().canonicalize()?.join(format!("app-{name}"));
+        for dir in [&home, &home.join("config")] {
+            fs::DirBuilder::new().mode(0o700).create(dir)?;
+        }
+        fs::copy(self.old_home.join("config/config.toml"), home.join("config/config.toml"))?;
+        write_private(
+            &home.join("config/node_key.json"),
+            fs::read(self.old_home.join("config/node_key.json"))?,
+        )?;
+        Ok(Installed { home, app })
+    }
+    pub async fn start_recovered(
+        &self,
+        installed: &Installed,
+        name: &str,
+    ) -> Result<RecoveredNode> {
+        let config = installed.config()?;
+        let proxy = config["proxy_app"].as_str().context("installed proxy_app")?.to_owned();
+        let mut args =
+            vec!["abci".into(), "--data-dir".into(), installed.app.display().to_string()];
+        args.extend(self.public_endpoints(&self.l2_http));
+        for (flag, value) in [
+            ("--l2.auth", self.l2_auth.to_string()),
+            ("--jwt.secret", self.jwt.display().to_string()),
+            ("--abci.addr", proxy.clone()),
+            ("--fee-recipient", self.params.fee_recipient.to_string()),
+        ] {
+            args.extend([flag.into(), value]);
+        }
+        let log = |role: &str| self.dir.path().join(format!("{name}-{role}.log"));
+        let mut app = Process::spawn(Path::new(CLIENT), &args, log("app"))?;
+        let address = proxy.trim_start_matches("tcp://").to_owned();
+        tokio::time::timeout(Duration::from_secs(150), async {
+            loop {
+                app.running()?;
+                if tokio::net::TcpStream::connect(&address).await.is_ok() {
+                    return Ok::<_, anyhow::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .context("recovered app never listened")??;
+        let genesis = installed.genesis()?;
+        ensure!(
+            genesis.initial_height == (self.start_height + 1).to_string(),
+            "the app must start at the actual start {}: {genesis:?}",
+            self.start_height
+        );
+        if let Some(key_dir) = &self.key_dir &&
+            !test_harness::signing_state_path(key_dir, &genesis.chain_id).exists()
+        {
+            test_harness::init_signing_state(key_dir, &genesis.chain_id)?;
+        }
+        let launcher =
+            test_harness::comet_command(&installed.home, &installed.app, self.key_dir.as_deref())?;
+        let consensus = Process::spawn_command(launcher, log("comet"))?;
+        let lander = if self.lander {
+            let rpc = config["rpc"]["laddr"].as_str().context("installed rpc.laddr")?;
+            let args = self.lander_args(&rpc.replace("tcp://", "http://"), &self.l2_http, 6);
+            Some(Process::spawn(Path::new(CLIENT), &args, log("lander"))?)
+        } else {
+            None
+        };
+        Ok(RecoveredNode::new(app, consensus, lander))
+    }
+    pub fn diagnostics(&self) {
+        eprintln!("recovery logs: {}", self.dir.path().display());
+        if let Ok(files) = fs::read_dir(self.dir.path()) {
+            for file in files.flatten() {
+                if file.path().extension().is_some_and(|ext| ext == "log") {
+                    eprintln!(
+                        "{}\n{}",
+                        file.path().display(),
+                        fs::read_to_string(file.path()).unwrap_or_default()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Every regular file under `dirs` with its bytes.
+pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut files = vec![];
+    let mut pending: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                files.push((entry.path(), fs::read(entry.path())?));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+pub async fn recover_and_finalize(f: &ContractFixture, c: u64) -> Result<()> {
+    let p = &f.anvil.provider;
+    let nonce = view(p, f.inbox, IEtnaInbox::recoveryNonceCall {}, None).await?;
+    let now =
+        p.get_block_by_number(BlockNumberOrTag::Latest).await?.context("L1 head")?.header.timestamp;
+    let owner = view(p, f.inbox, EtnaInbox::ownerCall {}, None).await?;
+    let call = IEtnaInbox::recoverCall {
+        _expectedC: U256::from(c),
+        _expectedRecoveryNonce: nonce,
+        _validUntil: U256::from(now + 3600),
+        _rules: U48::ZERO,
+    };
+    transact(p, owner, f.inbox, call.abi_encode()).await?;
+    mine_l1_blocks(p, 3).await?;
+    Ok(())
+}
+
+pub async fn wait_checkpoint(
+    f: &ContractFixture,
+    node: &mut impl Liveness,
+    height: u64,
+) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            node.running()?;
+            if f.checkpoint().await?.0 >= height {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("landing {height} timed out\n{}", node.output()))?
+}
+pub async fn wait_committed(c: &CmtClient, height: u64, node: &mut impl Liveness) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            node.running()?;
+            // Comet publishes the block before the app's Commit and EL FCU.
+            if c.latest_height().await.is_ok_and(|current| current >= height) &&
+                c.abci_status().await.is_ok_and(|status| status.head >= height)
+            {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("stock Comet height {height} timeout\n{}", node.output()))?
+}

@@ -1017,7 +1017,7 @@ impl EventSyncer {
             let syncer = self;
             let router = router.clone();
             let proposal_log = log.clone();
-            let processing = RetryIf::spawn(
+            let processing = RetryIf::start(
                 retry_strategy,
                 move || {
                     let router = router.clone();
@@ -1741,7 +1741,6 @@ fn decode_anchor_call(
 
 #[async_trait::async_trait]
 impl SyncStage for EventSyncer {
-    /// Start the event syncer.
     #[instrument(skip(self), name = "event_syncer_run")]
     async fn run(&self) -> Result<(), SyncError> {
         let start_point = self.event_stream_start_block().await?;

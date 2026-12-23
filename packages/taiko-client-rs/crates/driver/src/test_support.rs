@@ -18,8 +18,7 @@ use alloy::primitives::{
 use alloy_consensus::TxEnvelope;
 use alloy_provider::ProviderBuilder;
 use alloy_rpc_types::eth::Block as RpcBlock;
-use alloy_rpc_types_engine::PayloadId;
-use alloy_rpc_types_engine_2::PayloadAttributes as EthPayloadAttributes;
+use alloy_rpc_types_engine::{PayloadAttributes as EthPayloadAttributes, PayloadId};
 use alloy_transport::mock::Asserter;
 use anyhow::anyhow;
 use async_trait::async_trait;

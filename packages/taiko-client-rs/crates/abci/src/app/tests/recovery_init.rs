@@ -1,0 +1,436 @@
+//! Recovery bootstrap through the real ABCI handlers.
+use super::*;
+use crate::{
+    GenesisDoc,
+    engine::EngineError,
+    generation::RecoveryStart,
+    rules::chain_id_for,
+    test_utils::{Recovery, fallback_list, recovery_fallback_keys, recovery_fixture},
+};
+use alloy_primitives::B256;
+
+/// The recovery genesis document of `w`, its validators the generation keys at power 1.
+pub(super) fn document(fx: &Fixture, w: &Recovery) -> GenesisDoc {
+    w.doc(&fx.params)
+}
+
+/// The `InitChain` request CometBFT sends for a genesis document.
+pub(super) use crate::test_utils::init_chain_request as request;
+
+/// CometBFT sends `InitChain` again while the app's `Info` reports height zero at the start.
+#[tokio::test]
+async fn a_replayed_recovery_init_keeps_the_trust_at_the_start() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    let doc = document(&fx, &w);
+    init_chain(&mut app, request(&doc)).await.unwrap();
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    // At the start c only the EL hash is compared; no Comet block exists.
+    init_chain(&mut app, request(&doc)).await.unwrap();
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+}
+
+#[tokio::test]
+async fn recovery_init_preserves_stock_zero_height_handshake() {
+    use super::proposal::{decide, judge, propose};
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    let doc = document(&fx, &w);
+    assert_eq!(doc.initial_height, "7");
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    let response = init_chain(&mut app, request(&doc)).await.unwrap();
+    let info_before = info(&mut app).await.unwrap();
+    assert_eq!(info_before.last_block_height.value(), 0);
+    assert!(info_before.last_block_app_hash.as_bytes().is_empty());
+    assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
+    assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
+    assert_eq!(app.state().unwrap().genesis, fx.genesis);
+    let generation_set = recovery_fallback_keys().validator_set();
+    assert_eq!(app.state().unwrap().next_validators, generation_set);
+    assert_eq!(response.app_hash.as_bytes(), w.el_header.hash_slow().as_slice());
+    drop(app);
+    let (_, l1, engine, _) = recovery_fixture(1, 6);
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
+    assert_eq!(init_chain(&mut app, request(&doc)).await.unwrap(), response);
+    let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
+    inbox.recovery_generation = 1;
+    fx.advance_l1(app.l1(), 111, &inbox);
+    let env = propose(&mut app).await;
+    assert!(env.anchor.as_ref().unwrap().l1_header.number() >= 100);
+    assert_eq!(env.block.header.base_fee_per_gas, Some(5_000_000));
+    assert_ne!(env.block.header.base_fee_per_gas, Some(25_000_000), "block-1 rule is global");
+    let (accepted, req) = judge(&mut app, &env).await;
+    assert_eq!(accepted, response::ProcessProposal::Accept);
+    assert!(decide(&mut app, &req).await.validator_updates.is_empty());
+    assert_eq!(app.state().unwrap().next_validators, generation_set);
+    let info_after = info(&mut app).await.unwrap();
+    assert_eq!(info_after.last_block_height.value(), 7);
+    let block_hash = env.block.header.hash_slow();
+    assert_eq!(info_after.last_block_app_hash.as_bytes(), block_hash.as_slice());
+    assert!(app.state().unwrap().has_generation_commit());
+    let chain = app.engine.state().chain.values().cloned().collect::<Vec<_>>();
+    drop(app);
+    let (_, l1, _, _) = recovery_fixture(1, 6);
+    let mut app = app_with(
+        l1,
+        MockEngine::with_chain(chain),
+        fx.params.clone(),
+        dir.path(),
+        crate::test_utils::test_options(),
+    );
+    assert_eq!(info(&mut app).await.unwrap(), info_after);
+    assert!(matches!(
+        init_chain(&mut app, request(&doc)).await,
+        Err(AbciError::AlreadyInitialized)
+    ));
+}
+
+#[tokio::test]
+async fn recovery_init_accepts_zero_start_without_changing_deployment_genesis() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 0);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    assert_eq!(app.state().unwrap().genesis, fx.genesis);
+    assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
+    assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
+    checkpoint(&fx, app.l1(), &w, 0, [w.el_header.hash_slow(), B256::ZERO], 1);
+    let env = super::proposal::propose(&mut app).await;
+    assert_eq!(env.block.header.number, 1);
+    assert_eq!(env.block.header.base_fee_per_gas, Some(25_000_000));
+    let (accepted, req) = super::proposal::judge(&mut app, &env).await;
+    assert_eq!(accepted, response::ProcessProposal::Accept);
+    super::proposal::decide(&mut app, &req).await;
+    assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 1);
+}
+
+/// The EL and Comet hashes of the retained landing at c > 0 in [`recovery_fixture`].
+pub(super) fn retained(w: &Recovery) -> [B256; 2] {
+    [w.el_header.hash_slow(), B256::repeat_byte(0xcc)]
+}
+
+/// [`checkpoint_at`] the finalized L1 block 120.
+pub(super) fn checkpoint(
+    fx: &Fixture,
+    l1: &MockL1,
+    w: &Recovery,
+    height: u64,
+    hashes: [B256; 2],
+    generation: u64,
+) {
+    checkpoint_at(fx, l1, w, 120, height, hashes, generation);
+}
+
+/// Finalizes L1 block `number` with a checkpoint at `height`, leaving the R evidence intact; a
+/// `height` above the start also gets a landing record of `[hash, comet]`.
+pub(super) fn checkpoint_at(
+    fx: &Fixture,
+    l1: &MockL1,
+    w: &Recovery,
+    number: u64,
+    height: u64,
+    [hash, comet]: [B256; 2],
+    generation: u64,
+) {
+    use crate::{
+        l1::layout::inbox,
+        test_utils::{inbox_words_state, l1_header},
+    };
+    use alloy_primitives::U256;
+    let mut words = w.words.clone();
+    words.extend([
+        (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
+        (inbox::slot(inbox::LAST_CHECKPOINT_HASH), hash.into()),
+        (inbox::slot(inbox::RECOVERY_GENERATION), U256::from(generation)),
+    ]);
+    if height > w.el_header.number {
+        words.extend(inbox::landing_record_slots(height).into_iter().zip([
+            U256::from(w.el_header.number) | (U256::from(generation) << 48),
+            hash.into(),
+            comet.into(),
+        ]));
+    }
+    l1.insert_block(
+        l1_header(number, Fixture::l1_timestamp(number)),
+        inbox_words_state(&fx.params, words),
+    );
+    l1.set_finalized(number);
+}
+
+#[tokio::test]
+async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_comet_commit() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
+}
+
+#[tokio::test]
+async fn recovery_init_future_target_requires_replay_and_both_committed_hashes() {
+    use super::proposal::{decide, judge, propose};
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    checkpoint(&fx, app.l1(), &w, 6, retained(&w), 1);
+    let mut requests = Vec::new();
+    for _ in 7..=12 {
+        let env = propose(&mut app).await;
+        let (accepted, req) = judge(&mut app, &env).await;
+        assert_eq!(accepted, response::ProcessProposal::Accept);
+        decide(&mut app, &req).await;
+        requests.push(req);
+    }
+    let target_hash = app.state().unwrap().parent.hash;
+    let target_comet = app.state().unwrap().last_comet_hash;
+    let (_, l1, engine, _) = recovery_fixture(1, 6);
+    // Replay the exact anchor history while own finality reports the later landing.
+    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+    let anchor_state = l1.state().states[&120].clone();
+    let anchor_header = l1.state().headers[&120].clone();
+    let replay_dir = tempfile::tempdir().unwrap();
+    let mut replay = app_with(
+        l1,
+        engine,
+        fx.params.clone(),
+        replay_dir.path(),
+        crate::test_utils::test_options(),
+    );
+    init_chain(&mut replay, request(&document(&fx, &w))).await.unwrap();
+    checkpoint(&fx, replay.l1(), &w, 12, [target_hash, target_comet], 1);
+    // Move the new target to 121 and restore the block-120 anchor.
+    let current_state = replay.l1().state().states[&120].clone();
+    replay
+        .l1()
+        .insert_block(crate::test_utils::l1_header(121, Fixture::l1_timestamp(121)), current_state);
+    replay.l1().state().states.insert(120, anchor_state);
+    replay.l1().insert_header(anchor_header);
+    replay.l1().set_finalized(121);
+    replay.refresh_trust().await.unwrap();
+    assert!(!replay.trust.is_ready());
+    for req in requests {
+        decide(&mut replay, &req).await;
+    }
+    assert!(!replay.trust.is_ready());
+    replay.refresh_trust().await.unwrap();
+    assert!(replay.trust.is_ready());
+    replay.trust = Default::default();
+    replay.state.as_mut().unwrap().last_comet_hash = B256::repeat_byte(0xff);
+    assert!(matches!(replay.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
+    assert!(!replay.trust.is_ready());
+}
+
+/// These are contradictions, not missing data.
+#[tokio::test]
+async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
+    use alloy_consensus::Header;
+    for answer in ["its own block", "another height", "another hash"] {
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
+        let hash = w.el_header.hash_slow();
+        let own = Header { timestamp: w.el_header.timestamp + 1, ..w.el_header.clone() };
+        {
+            let mut state = engine.state();
+            match answer {
+                "its own block" => {
+                    state.chain.insert(6, own);
+                }
+                "another height" => state
+                    .header_script
+                    .push_back(Err(EngineError::HeaderNumberMismatch { requested: 6, got: 5 })),
+                _ => state.header_script.push_back(Err(EngineError::HeaderHashMismatch {
+                    number: 6,
+                    reported: hash,
+                    computed: own.hash_slow(),
+                })),
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut app =
+            app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            init_chain(&mut app, request(&document(&fx, &w))),
+        )
+        .await
+        .expect("a contradiction must not wait");
+        assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{answer}: {result:?}");
+        assert!(app.store.load().unwrap().is_none(), "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    engine
+        .state()
+        .header_script
+        .push_back(Err(crate::EngineError::BadReply("malformed start header".into())));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    assert!(matches!(
+        init_chain(&mut app, request(&document(&fx, &w))).await,
+        Err(AbciError::SafetyHalt(_))
+    ));
+    assert_not_initialized(&app, dir.path());
+}
+
+/// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.
+fn recovered_state() -> (Fixture, crate::store::AppState) {
+    let (fx, _, _, w) = recovery_fixture(1, 6);
+    let keys = recovery_fallback_keys();
+    let recovery = RecoveryStart {
+        generation: 1,
+        height: 6,
+        l1_number: w.recovery_header.number(),
+        el_hash: w.el_header.hash_slow(),
+        comet_hash: B256::repeat_byte(0xcc),
+        fallback_keys_hash: keys.hash(),
+        max_anchor_age: crate::test_utils::RECOVERY_MAX_ANCHOR_AGE,
+    };
+    let mut state = fx.expected_state();
+    state.generation = 1;
+    state.chain_id = chain_id_for(&fx.params, 1).unwrap();
+    state.last_height = 6;
+    state.parent.number = 6;
+    state.parent.hash = recovery.el_hash;
+    state.next_validators = keys.validator_set();
+    state.fallback_keys = [(keys.hash(), keys)].into();
+    state.max_anchor_age = recovery.max_anchor_age;
+    state.recovery = Some(recovery);
+    (fx, state)
+}
+
+/// Only the recovery start distinguishes generation zero from a recovery generation.
+#[test]
+fn stored_state_has_one_schema_and_a_consistent_recovery_start() {
+    use crate::store::STATE_SCHEMA_VERSION;
+    let (fx, recovered) = recovered_state();
+    let check =
+        |state: &crate::store::AppState| super::super::check_stored_state(state, &fx.params);
+    let genesis = fx.expected_state();
+    for state in [&recovered, &genesis] {
+        assert_eq!(state.schema_version, STATE_SCHEMA_VERSION);
+        assert!(check(state).is_ok());
+        for schema in [STATE_SCHEMA_VERSION - 1, STATE_SCHEMA_VERSION + 1] {
+            let mut wrong = state.clone();
+            wrong.schema_version = schema;
+            assert!(check(&wrong).is_err(), "{schema}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().into());
+        store.save(state).unwrap();
+        let on_disk =
+            std::fs::read(dir.path().join(format!("state/{}", state.last_height))).unwrap();
+        // The key is always written, `null` at generation zero.
+        let json: serde_json::Value = serde_json::from_slice(&on_disk).unwrap();
+        assert!(json.as_object().unwrap().contains_key("recovery"));
+        assert_eq!(json["recovery"].is_null(), state.recovery.is_none());
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(&loaded, state);
+        store.save(&loaded).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join(format!("state/{}", state.last_height))).unwrap(),
+            on_disk
+        );
+    }
+    let mut wrong = recovered.clone();
+    wrong.recovery = None;
+    assert!(check(&wrong).is_err());
+    let mut wrong = genesis.clone();
+    wrong.recovery = recovered.recovery.clone();
+    assert!(check(&wrong).is_err());
+    let mut mismatched = recovered.clone();
+    mismatched.recovery.as_mut().unwrap().generation = 2;
+    assert!(check(&mismatched).is_err());
+    let mut without = recovered.clone();
+    without.fallback_keys.clear();
+    assert!(check(&without).is_err());
+    let mut misfiled = recovered.clone();
+    misfiled.fallback_keys.insert(B256::repeat_byte(0x99), fallback_list(&[3]));
+    assert!(check(&misfiled).is_err());
+    // A recovery generation keeps its own maximum anchor age, within the bounds.
+    assert_eq!(recovered.max_anchor_age, crate::test_utils::RECOVERY_MAX_ANCHOR_AGE);
+    assert_ne!(recovered.max_anchor_age, genesis.max_anchor_age);
+    let mut generation_zeros = recovered.clone();
+    generation_zeros.max_anchor_age = genesis.max_anchor_age;
+    assert!(check(&generation_zeros).is_err());
+    for age in [0, 1_151, crate::UINT48_MAX + 1] {
+        let mut out_of_bounds = genesis.clone();
+        out_of_bounds.max_anchor_age = age;
+        assert!(check(&out_of_bounds).is_err(), "{age:?}");
+    }
+}
+
+#[test]
+fn recovery_first_block_requires_a_witness_at_or_after_r() {
+    use crate::app::validate::{self, Rejection};
+    let (fx, state) = recovered_state();
+    let no_witness = validate::Candidate {
+        anchor: None,
+        extra_generation: 1,
+        extra_anchor: state.anchor.number,
+    };
+    assert_eq!(
+        validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &no_witness)
+            .unwrap_err(),
+        Rejection::MissingAnchorWitness
+    );
+    let old_witness = fx.anchor_witness(&fx.l1(), 64);
+    let old_anchor = validate::Candidate { anchor: Some(&old_witness), ..no_witness };
+    assert_eq!(
+        validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &old_anchor)
+            .unwrap_err(),
+        Rejection::Rule(crate::rules::RuleViolation::AnchorBeforeActivation {
+            anchor: 64,
+            l1_start: 100
+        })
+    );
+}
+
+/// Its own 5400 s, not generation 0's 7200 s.
+#[tokio::test]
+async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
+    use super::proposal::{decide, hand_envelope, judge, propose, set_anchor_age, validate};
+    use crate::{
+        app::validate::Rejection, rules::RuleViolation, test_utils::RECOVERY_MAX_ANCHOR_AGE,
+    };
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app =
+        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
+    inbox.recovery_generation = 1;
+    fx.advance_l1(app.l1(), 111, &inbox);
+    let env = propose(&mut app).await;
+    let (accepted, req) = judge(&mut app, &env).await;
+    assert_eq!(accepted, response::ProcessProposal::Accept);
+    decide(&mut app, &req).await;
+
+    let max = RECOVERY_MAX_ANCHOR_AGE;
+    assert!(max < fx.max_anchor_age);
+    assert_eq!(app.state().unwrap().chain_context().max_anchor_age, max);
+    set_anchor_age(&mut app, max);
+    validate(&app, &hand_envelope(&app, None)).unwrap();
+    set_anchor_age(&mut app, max + 1);
+    assert_eq!(
+        validate(&app, &hand_envelope(&app, None)).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: max + 1, max }))
+    );
+}

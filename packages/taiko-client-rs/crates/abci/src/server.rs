@@ -1,0 +1,436 @@
+//! The ABCI socket server.
+//!
+//! All of CometBFT's connections feed one sequential app worker, so the app needs no
+//! consensus-state locking.
+//!
+//! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
+//! sees a misaligned app. A safety halt runs the [`HaltHook`] and stops the worker.
+//! The pinned CometBFT socket client can hang if a request races with EOF, so `etna-comet start`
+//! stops CometBFT itself when this server closes its connection.
+
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+};
+
+use crate::wire::{Request, Response};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
+
+use crate::{
+    app::{AbciError, App},
+    engine::Engine,
+    l1::L1Source,
+    metrics::AbciMetrics,
+};
+
+/// The process exit code after a safety halt.
+pub const SAFETY_HALT_EXIT_CODE: i32 = 2;
+
+/// The default ABCI listen address (CometBFT's default `proxy_app`).
+pub const DEFAULT_ADDR: &str = "tcp://127.0.0.1:26658";
+
+/// An error of the listener, a connection or the app, whatever its type.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// How long [`remove_stale_socket`] waits for its probe connection to an existing socket file.
+const SOCKET_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Errors of [`serve`]. The server only returns when it fails.
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    /// The listen address is neither `tcp://<host>:<port>` nor `unix://<path>`.
+    #[error("invalid ABCI address {0:?}: expected tcp://<host>:<port> or unix://<path>")]
+    InvalidAddr(String),
+    /// The listener could not bind or stopped accepting connections.
+    #[error("ABCI listener on {addr} failed: {source}")]
+    Listen {
+        /// The configured listen address.
+        addr: String,
+        /// The listener's error.
+        source: BoxError,
+    },
+    /// The `unix://` socket path holds something not known to be a stale socket.
+    #[error("ABCI socket path {}: {reason}", path.display())]
+    SocketPath {
+        /// The configured socket path.
+        path: PathBuf,
+        /// Why the path cannot be used.
+        reason: String,
+    },
+    /// The app worker stopped (a safety halt whose hook returned, or a panic); the value says why.
+    #[error("ABCI app worker stopped: {0}")]
+    WorkerStopped(String),
+    /// [`AbciHandler::align_before_serving`] failed; the ABCI listener never opened.
+    #[error("ABCI startup alignment failed: {0}")]
+    Alignment(String),
+}
+
+/// A parsed ABCI listen address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListenAddr {
+    /// `tcp://<host>:<port>`; the value is `<host>:<port>`.
+    Tcp(String),
+    /// `unix://<path>`; the value is the socket path.
+    Unix(PathBuf),
+}
+
+impl ListenAddr {
+    /// Parses `tcp://<host>:<port>` or `unix://<path>`.
+    pub fn parse(addr: &str) -> Result<Self, ServerError> {
+        let invalid = || ServerError::InvalidAddr(addr.to_string());
+        if let Some(host_port) = addr.strip_prefix("tcp://") {
+            match host_port.rsplit_once(':') {
+                Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
+                    Ok(Self::Tcp(host_port.to_string()))
+                }
+                _ => Err(invalid()),
+            }
+        } else if let Some(path) = addr.strip_prefix("unix://") {
+            if path.is_empty() { Err(invalid()) } else { Ok(Self::Unix(PathBuf::from(path))) }
+        } else {
+            Err(invalid())
+        }
+    }
+}
+
+/// Runs once after a request ends in an [`AbciError::SafetyHalt`]; the worker then stops.
+pub trait HaltHook: Send + 'static {
+    /// Reacts to the safety halt described by `reason`.
+    fn halt(&self, reason: &str);
+}
+
+/// The production [`HaltHook`]: exits the process with [`SAFETY_HALT_EXIT_CODE`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExitProcess;
+
+impl HaltHook for ExitProcess {
+    /// Exits the process; state is durable since `Commit` persists before it answers.
+    fn halt(&self, _reason: &str) {
+        std::process::exit(SAFETY_HALT_EXIT_CODE)
+    }
+}
+
+impl<F: Fn(&str) + Send + 'static> HaltHook for F {
+    /// Calls the closure with `reason`.
+    fn halt(&self, reason: &str) {
+        self(reason)
+    }
+}
+
+/// Something that answers ABCI requests one at a time: the [`App`], or a test double.
+pub trait AbciHandler: Send + 'static {
+    /// Looks for the latest landed checkpoint between requests, about once a second.
+    fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Establishes the committed boundary the handler reports, before the ABCI listener opens.
+    fn align_before_serving(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Answers `req`.
+    fn handle_request(
+        &mut self,
+        req: Request,
+    ) -> impl Future<Output = Result<Response, AbciError>> + Send;
+}
+
+impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
+    fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+        App::refresh_trust(self)
+    }
+
+    /// Forwards to [`App::align_startup`].
+    fn align_before_serving(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
+        self.align_startup()
+    }
+
+    /// Forwards to [`App::handle`].
+    fn handle_request(
+        &mut self,
+        req: Request,
+    ) -> impl Future<Output = Result<Response, AbciError>> + Send {
+        self.handle(req)
+    }
+}
+
+/// One queued request and where its answer goes.
+type Job = (Request, oneshot::Sender<Result<Response, BoxError>>);
+
+/// A cloneable handle queueing requests for the single app worker, in call order.
+#[derive(Clone, Debug)]
+pub struct AppService {
+    /// The worker's request queue.
+    requests: mpsc::UnboundedSender<Job>,
+}
+
+impl AppService {
+    /// Spawns the worker owning `handler`; its handle resolves with why it stopped.
+    pub fn spawn<H: AbciHandler, K: HaltHook>(handler: H, halt: K) -> (Self, JoinHandle<String>) {
+        let (requests, queue) = mpsc::unbounded_channel();
+        (Self { requests }, tokio::spawn(run_worker(handler, queue, halt)))
+    }
+
+    /// Queues `req` and returns the app's answer or error, or [`WorkerGone`].
+    pub async fn call(&self, req: Request) -> Result<Response, BoxError> {
+        let (reply, answer) = oneshot::channel();
+        self.requests.send((req, reply)).map_err(|_| WorkerGone)?;
+        answer.await.map_err(|_| WorkerGone)?
+    }
+}
+
+/// The app worker is gone; requests can no longer be answered.
+#[derive(Debug, thiserror::Error)]
+#[error("the ABCI app worker has stopped")]
+struct WorkerGone;
+
+/// Serves `app` on `addr` until the listener fails; a safety halt exits the process.
+pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result<(), ServerError> {
+    serve_with(app, addr, ExitProcess).await
+}
+
+/// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt.
+///
+/// Order: clear a stale unix socket, align, then bind ABCI.
+pub async fn serve_with<H: AbciHandler, K: HaltHook>(
+    mut handler: H,
+    addr: &str,
+    halt: K,
+) -> Result<(), ServerError> {
+    let listen_addr = ListenAddr::parse(addr)?;
+    if let ListenAddr::Unix(path) = &listen_addr {
+        remove_stale_socket(addr, path).await?;
+    }
+    if let Err(error) = handler.align_before_serving().await {
+        let message = format!("before opening the ABCI socket: {error}");
+        if matches!(error, AbciError::SafetyHalt(_)) {
+            tracing::error!(
+                %message,
+                "safety halt: stopping the node before serving; an operator must investigate"
+            );
+            AbciMetrics::halted().set(1);
+            halt.halt(&message);
+        }
+        return Err(ServerError::Alignment(message));
+    }
+    let (service, worker) = AppService::spawn(handler, halt);
+    let listen = listen_native(listen_addr, service);
+    tokio::select! {
+        result = listen => Err(ServerError::Listen {
+            addr: addr.to_string(),
+            source: result.err().unwrap_or_else(|| "the listener returned".into()),
+        }),
+        stopped = worker => Err(ServerError::WorkerStopped(
+            stopped.unwrap_or_else(|e| format!("the worker task failed: {e}")),
+        )),
+    }
+}
+
+/// Removes a stale unix socket an earlier run left at `path`, since exiting skips cleanup.
+///
+/// Only a socket whose probe is refused (`ECONNREFUSED`) is removed; anything else is left in
+/// place. On macOS a live listener with a full backlog also refuses, so it looks stale there.
+async fn remove_stale_socket(addr: &str, path: &Path) -> Result<(), ServerError> {
+    use std::{io::ErrorKind, os::unix::fs::FileTypeExt};
+
+    let listen_error = |source: std::io::Error| ServerError::Listen {
+        addr: addr.to_string(),
+        source: source.into(),
+    };
+    let refuse = |reason: String| ServerError::SocketPath { path: path.to_path_buf(), reason };
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(listen_error(e)),
+    };
+    if !meta.file_type().is_socket() {
+        return Err(refuse("the path exists and is not a socket".into()));
+    }
+    let live = "another process listens on the socket";
+    match tokio::time::timeout(SOCKET_PROBE_TIMEOUT, tokio::net::UnixStream::connect(path)).await {
+        Ok(Err(e)) if e.kind() == ErrorKind::ConnectionRefused => {}
+        Ok(Ok(_)) => return Err(refuse(live.into())),
+        Ok(Err(e)) if e.kind() == ErrorKind::WouldBlock => {
+            return Err(refuse(format!("{live} (its backlog is full)")));
+        }
+        Ok(Err(e)) => {
+            return Err(refuse(format!("probing the socket failed ({e}); it is left in place")));
+        }
+        Err(_) => {
+            return Err(refuse(format!(
+                "the socket did not answer a probe within {SOCKET_PROBE_TIMEOUT:?}; it is left in \
+                 place"
+            )));
+        }
+    }
+    tracing::info!(path = %path.display(), "removing the stale ABCI socket");
+    std::fs::remove_file(path).map_err(listen_error)
+}
+
+/// The app worker: answers `queue` one request at a time; returns why it stopped.
+async fn run_worker<H: AbciHandler, K: HaltHook>(
+    mut handler: H,
+    mut queue: mpsc::UnboundedReceiver<Job>,
+    halt: K,
+) -> String {
+    let mut refresh = tokio::time::interval(std::time::Duration::from_secs(1));
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let job = tokio::select! {
+            biased;
+            job = queue.recv() => job,
+            _ = refresh.tick() => {
+                if let Err(error) = handler.refresh_trust().await {
+                    if matches!(error, AbciError::ExecutionLost(_)) {
+                        return error.to_string();
+                    }
+                    let message = format!("checkpoint trust failed: {error}");
+                    tracing::error!(
+                        %message,
+                        "safety halt: stopping the node; an operator must investigate"
+                    );
+                    AbciMetrics::halted().set(1);
+                    halt.halt(&message);
+                    return message;
+                }
+                continue;
+            }
+        };
+        let Some((req, reply)) = job else { break };
+        let method = method_name(&req);
+        // A dropped `reply` means the connection is gone: there is nobody to answer.
+        match handler.handle_request(req).await {
+            Ok(response) => {
+                let _ = reply.send(Ok(response));
+            }
+            Err(AbciError::SafetyHalt(reason)) => {
+                tracing::error!(
+                    method,
+                    %reason,
+                    "safety halt: stopping the node; an operator must investigate"
+                );
+                AbciMetrics::halted().set(1);
+                let message = format!("safety halt in {method}: {reason}");
+                let _ = reply.send(Err(message.clone().into()));
+                halt.halt(&message);
+                return message;
+            }
+            Err(lost @ AbciError::ExecutionLost(_)) => {
+                let message = lost.to_string();
+                let _ = reply.send(Err(Box::new(lost)));
+                return message;
+            }
+            Err(error) => {
+                tracing::error!(method, %error, "ABCI request failed");
+                let _ = reply.send(Err(Box::new(error)));
+            }
+        }
+    }
+    "the request queue closed".to_string()
+}
+
+/// The ABCI method name of `req`, for logs.
+const fn method_name(req: &Request) -> &'static str {
+    match req {
+        Request::Echo(_) => "Echo",
+        Request::Flush => "Flush",
+        Request::Info(_) => "Info",
+        Request::InitChain(_) => "InitChain",
+        Request::Query(_) => "Query",
+        Request::CheckTx(_) => "CheckTx",
+        Request::Commit => "Commit",
+        Request::ListSnapshots => "ListSnapshots",
+        Request::OfferSnapshot(_) => "OfferSnapshot",
+        Request::LoadSnapshotChunk(_) => "LoadSnapshotChunk",
+        Request::ApplySnapshotChunk(_) => "ApplySnapshotChunk",
+        Request::PrepareProposal(_) => "PrepareProposal",
+        Request::ProcessProposal(_) => "ProcessProposal",
+        Request::ExtendVote(_) => "ExtendVote",
+        Request::VerifyVoteExtension(_) => "VerifyVoteExtension",
+        Request::FinalizeBlock(_) => "FinalizeBlock",
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Maximum stock ABCI message size; checked before allocation.
+const MAX_ABCI_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
+
+/// Accepts independent Comet connections and cancels every connection on listener shutdown.
+async fn listen_native(addr: ListenAddr, service: AppService) -> Result<(), BoxError> {
+    let mut connections = tokio::task::JoinSet::new();
+    match addr {
+        ListenAddr::Tcp(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (socket, _) = accepted?;
+                        connections.spawn(native_connection(socket, service.clone()));
+                    }
+                    _ = connections.join_next(), if !connections.is_empty() => {}
+                }
+            }
+        }
+        ListenAddr::Unix(path) => {
+            let listener = tokio::net::UnixListener::bind(path)?;
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (socket, _) = accepted?;
+                        connections.spawn(native_connection(socket, service.clone()));
+                    }
+                    _ = connections.join_next(), if !connections.is_empty() => {}
+                }
+            }
+        }
+    }
+}
+
+/// Serves stock unsigned-varint-delimited protobuf messages in connection order.
+async fn native_connection<S>(mut socket: S, service: AppService) -> Result<(), BoxError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    loop {
+        let mut size = 0u64;
+        for shift in (0..70).step_by(7) {
+            let byte = match socket.read_u8().await {
+                Ok(byte) => byte,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && shift == 0 => {
+                    return Ok(())
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if shift == 63 && byte > 1 {
+                return Err("ABCI frame length overflow".into());
+            }
+            size |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                if shift != 0 && byte == 0 {
+                    return Err("noncanonical ABCI frame length".into());
+                }
+                break;
+            }
+        }
+        let size = usize::try_from(size)
+            .ok()
+            .filter(|size| *size <= MAX_ABCI_MESSAGE_BYTES)
+            .ok_or("ABCI frame exceeds limit")?;
+        let mut bytes = vec![0; size];
+        socket.read_exact(&mut bytes).await?;
+        let request = Request::decode(&bytes)?;
+        let response = service.call(request).await?.encode();
+        let mut framed = Vec::with_capacity(response.len() + 10);
+        prost::encoding::encode_varint(response.len() as u64, &mut framed);
+        framed.extend(response);
+        socket.write_all(&framed).await?;
+        socket.flush().await?;
+    }
+}

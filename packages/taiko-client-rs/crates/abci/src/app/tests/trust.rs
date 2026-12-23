@@ -1,0 +1,961 @@
+//! Startup checkpoint trust is distinct from consensus progress.
+use std::time::Duration;
+
+use super::{
+    proposal::{bft_time, commit, finalize, finalize_req, hand_envelope, next_height, process_req},
+    *,
+};
+use crate::{
+    app::trust::TrustPhase,
+    config::SwitchConfig,
+    envelope::EtnaEnvelope,
+    l1::{L1Error, layout::inbox},
+    switch::{IMPLEMENTATION_SLOT, l2_signal_service_address},
+    test_utils::{
+        GenesisSpec, InboxStorage, L1Call, TestState, filler_accounts, inbox_account, l1_header,
+    },
+};
+use alloy_primitives::{Address, B256, U256};
+
+/// A landed checkpoint height a few blocks above the start.
+const LANDED: u64 = 6;
+
+/// Provides real proofs at the finalized snapshot; a committed `height` lands with the app's
+/// own Comet hash, the next with [`next_envelope`]'s, any other with a placeholder.
+fn target(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64, hash: B256) {
+    let next = || height == next_height(app);
+    let inbox = InboxStorage {
+        last_checkpoint_height: height,
+        last_checkpoint_hash: hash,
+        last_checkpoint_comet_hash: if height == 0 {
+            B256::ZERO
+        } else {
+            app.store.load_at(height).unwrap().map(|state| state.last_comet_hash).unwrap_or_else(
+                || {
+                    if next() {
+                        let env = next_envelope(app, fx);
+                        B256::from_slice(
+                            process_req(app, height, bft_time(app), vec![env.encode()])
+                                .hash
+                                .as_bytes(),
+                        )
+                    } else {
+                        B256::repeat_byte(8)
+                    }
+                },
+            )
+        },
+        ..fx.inbox.clone()
+    };
+    fx.plant_l1_block(app.l1(), 100, &inbox);
+    app.l1().set_finalized(100);
+}
+
+/// The envelope decided at the next height; the first block carries the genesis anchor.
+fn next_envelope(app: &App<MockL1, MockEngine>, fx: &Fixture) -> EtnaEnvelope {
+    let first = app.state().expect("initialized").last_height == 0;
+    hand_envelope(app, first.then(|| fx.anchor_witness(app.l1(), fx.genesis.l1_0)))
+}
+
+/// Commits blocks up to `height`, the first one anchored at the genesis L1 block.
+async fn commit_to(app: &mut App<MockL1, MockEngine>, fx: &Fixture, height: u64) {
+    while app.state().expect("initialized").last_height < height {
+        let first = app.state().expect("initialized").last_height == 0;
+        commit_next(app, fx, first.then_some(fx.genesis.l1_0)).await;
+    }
+}
+
+#[tokio::test]
+async fn ready_requires_authenticated_checkpoint_and_durable_genesis() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fx.app(dir.path());
+    target(&app, &fx, 0, fx.genesis_hash());
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.trust.phase(), TrustPhase::Acquiring);
+    init_chain(&mut app, fx.request.clone()).await.unwrap();
+    assert!(!app.trust.is_ready());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().l1_number, 100);
+    assert!(Store::volatile(dir.path().into()).load().unwrap().is_some());
+    assert!(
+        app.l1()
+            .calls()
+            .iter()
+            .any(|call| matches!(call, L1Call::AccountWitness { block: 100, .. }))
+    );
+    assert!(
+        !app.l1()
+            .calls()
+            .iter()
+            .any(|call| matches!(call, L1Call::AccountWitness { block: 98, .. }))
+    );
+}
+
+#[tokio::test]
+async fn future_target_allows_info_and_replay_but_finalize_does_not_unlock() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED - 1).await;
+    let env = next_envelope(&app, &fx);
+    let hash = env.block.header.hash_slow();
+    target(&app, &fx, LANDED, hash);
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), info(&mut app))
+            .await
+            .unwrap()
+            .unwrap()
+            .last_block_height
+            .value(),
+        LANDED - 1
+    );
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    assert!(!app.trust.is_ready());
+    assert!(app.engine().calls().iter().any(|call| matches!(call,
+        EngineCall::Forkchoice { head, safe, finalized } if *head == hash && safe.is_zero() && *finalized == fx.genesis_hash())));
+    commit(&mut app).await.unwrap();
+    assert!(!app.trust.is_ready());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    assert_eq!(Store::volatile(dir.path().into()).load().unwrap().unwrap().parent.hash, hash);
+}
+
+#[tokio::test]
+async fn conflicting_decided_checkpoint_halts_before_settle_or_pending() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    target(&app, &fx, 1, B256::repeat_byte(7));
+    app.refresh_trust().await.unwrap();
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    let before = app.engine().calls().len();
+    let error = finalize(&mut app, finalize_req(&req)).await.unwrap_err();
+    assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
+    assert!(error.to_string().contains("checkpoint hash mismatch"), "{error}");
+    assert!(app.pending.is_none());
+    assert_eq!(app.engine().calls().len(), before);
+}
+
+#[tokio::test]
+async fn proof_errors_and_timeout_stay_closed_and_retry_recovers_without_blocks() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    target(&app, &fx, 0, fx.genesis_hash());
+    app.l1().state().proof_fail = Some(L1Error::Rpc("unavailable".into()));
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+    app.l1().state().proof_fail = None;
+    app.opts.l1_timeout = Duration::from_millis(1);
+    app.l1().state().proof_delay = Some(Duration::from_millis(20));
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+    app.l1().state().proof_delay = None;
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+}
+
+#[tokio::test]
+async fn checkpoint_proof_root_canonical_status_and_generation_are_authenticated() {
+    for case in 0..5 {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        let mut inbox = fx.inbox.clone();
+        if case == 0 {
+            inbox.last_checkpoint_hash = B256::repeat_byte(0xde);
+        }
+        if case == 1 {
+            inbox.last_checkpoint_hash = B256::ZERO;
+        }
+        if case == 2 {
+            inbox.recovery_generation += 1;
+        }
+        fx.plant_l1_block(app.l1(), 100, &inbox);
+        app.l1().set_finalized(100);
+        if case == 3 {
+            app.l1().state().canonical_script.push_back(Ok(B256::repeat_byte(9)));
+        }
+        if case == 4 {
+            let header = crate::test_utils::l1_header(100, Fixture::l1_timestamp(100));
+            app.l1().insert_header(crate::l1::RawL1Header::from(&header));
+        }
+        assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))), "case {case}");
+        assert!(!app.trust.is_ready());
+    }
+}
+
+#[tokio::test]
+async fn a_newer_checkpoint_replaces_the_pending_target_until_matched() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED - 1).await;
+    let env = next_envelope(&app, &fx);
+    let hash = env.block.header.hash_slow();
+    target(&app, &fx, LANDED, hash);
+    app.refresh_trust().await.unwrap();
+    let inbox = InboxStorage {
+        last_checkpoint_height: 2 * LANDED,
+        last_checkpoint_hash: B256::repeat_byte(8),
+        last_checkpoint_comet_hash: B256::repeat_byte(8),
+        ..fx.inbox.clone()
+    };
+    fx.plant_l1_block(app.l1(), 101, &inbox);
+    app.l1().set_finalized(101);
+    app.refresh_trust().await.unwrap();
+    // The latest known target is the one a complete match must reach.
+    assert_eq!(app.trust.target.as_ref().unwrap().height, 2 * LANDED);
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    commit(&mut app).await.unwrap();
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().height, 2 * LANDED);
+}
+
+#[tokio::test]
+async fn background_retry_recovers_genesis_without_signed_blocks() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let app = initialized(&fx, dir.path()).await;
+    target(&app, &fx, 0, fx.genesis_hash());
+    let l1 = app.l1.clone();
+    l1.state().proof_fail = Some(L1Error::Rpc("temporary outage".into()));
+    let (service, _worker) = crate::server::AppService::spawn(app, |_: &str| {});
+    let trust_phase = || {
+        let service = &service;
+        async move {
+            let query = request::Query { path: "/status".into(), ..Default::default() };
+            let answer = service.call(Request::Query(query)).await.unwrap();
+            let Response::Query(answer) = answer else { panic!("{answer:?}") };
+            serde_json::from_slice::<crate::Status>(&answer.value).unwrap().trust_phase
+        }
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(trust_phase().await, TrustPhase::Acquiring);
+    l1.state().proof_fail = None;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while trust_phase().await != TrustPhase::Ready {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn failed_commit_never_authorizes_and_keeps_original_durable_head() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
+    let hash = env.block.header.hash_slow();
+    target(&app, &fx, 1, hash);
+    app.refresh_trust().await.unwrap();
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    // An occupied temp path causes the actual atomic store write to fail.
+    std::fs::create_dir(dir.path().join("state/tmp")).unwrap();
+    assert!(matches!(commit(&mut app).await, Err(AbciError::Store(_))));
+    assert!(!app.trust.is_ready());
+    assert_eq!(app.state().unwrap().last_height, 0);
+    assert_eq!(app.store.load().unwrap().unwrap().last_height, 0);
+}
+
+fn store_files(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+}
+
+/// A superseded generation adds only the fatal record, which refuses restart.
+fn assert_superseded_store(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    before: &std::collections::BTreeSet<String>,
+) {
+    let added: Vec<_> = store_files(dir).difference(before).cloned().collect();
+    assert_eq!(added, ["fatal-evidence.txt"], "supersession must use only the generic fatal latch");
+    let restart = App::new(
+        fx.l1(),
+        fx.engine(),
+        fx.params.clone(),
+        Store::volatile(dir.into()),
+        crate::test_utils::test_options(),
+    );
+    assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
+}
+
+/// A later Inbox generation at startup halts and keeps the AppState bytes.
+#[tokio::test]
+async fn generation_zero_startup_supersession_records_generic_fatal() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    drop(initialized(&fx, dir.path()).await);
+    let original = std::fs::read(dir.path().join("state/0")).unwrap();
+    let before = store_files(dir.path());
+    let mut app = fx.app(dir.path());
+    let inbox = InboxStorage { recovery_generation: 1, ..fx.inbox.clone() };
+    fx.plant_l1_block(app.l1(), 101, &inbox);
+    app.l1().set_finalized(101);
+    assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
+    assert!(app.store.fatal_evidence().unwrap().is_some());
+    assert_superseded_store(&fx, dir.path(), &before);
+    assert_eq!(std::fs::read(dir.path().join("state/0")).unwrap(), original);
+}
+
+#[tokio::test]
+async fn refreshed_lower_checkpoint_never_downgrades_pinned_target() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED - 1).await;
+    let env = next_envelope(&app, &fx);
+    let hash = env.block.header.hash_slow();
+    target(&app, &fx, LANDED, hash);
+    app.refresh_trust().await.unwrap();
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    commit(&mut app).await.unwrap();
+    fx.plant_l1_block(app.l1(), 101, &fx.inbox);
+    app.l1().set_finalized(101);
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+    assert_eq!(app.trust.target.as_ref().unwrap().height, LANDED);
+}
+
+/// An own L1 before L1_0 sees an empty Inbox: missing data, not a contradiction.
+#[tokio::test]
+async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fx.app(dir.path());
+    let early = fx.genesis.l1_0 - 1;
+    let empty = InboxStorage {
+        recovery_generation: 0,
+        last_checkpoint_height: 0,
+        last_checkpoint_hash: B256::ZERO,
+        last_checkpoint_comet_hash: B256::ZERO,
+        genesis: None,
+        generation_keys_hash: B256::ZERO,
+        generation_max_anchor_age: 0,
+        fallback_keys_hash: B256::ZERO,
+        min_total_stake: U256::ZERO,
+    };
+    let behind = |app: &App<MockL1, MockEngine>| {
+        fx.plant_l1_block(app.l1(), early, &empty);
+        app.l1().set_finalized(early);
+    };
+    let waits = |app: &App<MockL1, MockEngine>| {
+        assert!(!app.trust.is_ready());
+        let reason = app.trust.reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("precedes the Inbox"), "{reason}");
+        assert!(app.store.fatal_evidence().unwrap().is_none());
+    };
+    target(&app, &fx, 0, fx.genesis_hash());
+    init_chain(&mut app, fx.request.clone()).await.unwrap();
+    behind(&app);
+    app.refresh_trust().await.unwrap();
+    waits(&app);
+
+    target(&app, &fx, 0, fx.genesis_hash());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
+
+    // At or past L1_0 an empty Inbox is a contradiction.
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fx.app(dir.path());
+    target(&app, &fx, 0, fx.genesis_hash());
+    init_chain(&mut app, fx.request.clone()).await.unwrap();
+    fx.plant_l1_block(app.l1(), 100, &empty);
+    app.l1().set_finalized(100);
+    let result = app.refresh_trust().await;
+    assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{result:?}");
+    assert!(app.store.fatal_evidence().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_ready_node_follows_newer_finalized_checkpoints_and_labels_candidates_safe() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, 2 * LANDED - 1).await;
+    finalize_landing(&app, &fx, 65, LANDED);
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, LANDED);
+
+    finalize_landing(&app, &fx, 66, 2 * LANDED - 1);
+    for _ in 0..3 {
+        app.refresh_trust().await.unwrap();
+    }
+    assert_ready_at(&app, 2 * LANDED - 1);
+    let record = inbox::landing_record_slots(2 * LANDED - 1)[0];
+    let reads = app.l1().calls().into_iter().filter(|call| {
+        matches!(call, L1Call::AccountWitness { slots, block: 66, .. } if slots.contains(&record))
+    });
+    assert_eq!(reads.count(), 1, "one slot 257 read for that checkpoint");
+    let before = app.l1().calls().len();
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.l1().calls()[before..], [L1Call::Finalized]);
+
+    let env = next_envelope(&app, &fx);
+    let hash = env.block.header.hash_slow();
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    assert!(app.engine().calls().iter().any(|call| matches!(call,
+        EngineCall::Forkchoice { head, safe, finalized } if *head == hash && *safe == hash && *finalized == fx.genesis_hash())));
+    commit(&mut app).await.unwrap();
+    assert_ready_at(&app, 2 * LANDED - 1);
+}
+
+#[tokio::test]
+async fn a_newer_checkpoint_above_the_head_is_pending_until_reached_and_matched() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED - 1).await;
+    finalize_landing(&app, &fx, 65, LANDED - 1);
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, LANDED - 1);
+    let env = next_envelope(&app, &fx);
+    target(&app, &fx, LANDED, env.block.header.hash_slow());
+    let record = inbox::landing_record_slots(LANDED)[0];
+    app.l1().state().proof_fail_slot = Some((record, L1Error::Rpc("record unavailable".into())));
+    app.refresh_trust().await.unwrap();
+    let pending = |app: &App<MockL1, MockEngine>| {
+        assert_eq!(app.trust.phase(), TrustPhase::CatchingUp, "{:?}", app.trust.reason);
+        assert_eq!(app.trust.target.as_ref().unwrap().height, LANDED);
+    };
+    pending(&app);
+    app.l1().state().fail = Some(L1Error::Rpc("down".into()));
+    app.refresh_trust().await.unwrap();
+    pending(&app);
+    app.l1().state().fail = None;
+    app.l1().state().proof_fail_slot = None;
+    app.refresh_trust().await.unwrap();
+    pending(&app);
+
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    commit(&mut app).await.unwrap();
+    pending(&app);
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, LANDED);
+    assert!(app.store.fatal_evidence().unwrap().is_none());
+}
+
+/// An unavailable slot 257 record is reread at the same pinned L1 block.
+#[tokio::test]
+async fn an_unavailable_record_is_retried_at_the_pinned_l1_block() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, 2 * LANDED).await;
+    finalize_landing(&app, &fx, 65, LANDED);
+    app.refresh_trust().await.unwrap();
+    finalize_landing(&app, &fx, 66, 2 * LANDED);
+    let record = inbox::landing_record_slots(2 * LANDED)[0];
+    app.l1().state().proof_fail_slot = Some((record, L1Error::Rpc("record unavailable".into())));
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
+    assert!(app.trust.reason.as_ref().unwrap().contains("record unavailable"));
+    fx.plant_l1_block(app.l1(), 67, &landed(&app, &fx, 2 * LANDED));
+    app.l1().state().proof_fail_slot = None;
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, 2 * LANDED);
+    assert!(app.l1().calls().iter().any(|call| {
+        matches!(call, L1Call::AccountWitness { slots, block: 66, .. } if slots.contains(&record))
+    }));
+}
+
+#[tokio::test]
+async fn a_conflicting_newer_checkpoint_halts_and_refuses_a_restart() {
+    for el_conflict in [true, false] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        commit_to(&mut app, &fx, 2 * LANDED).await;
+        finalize_landing(&app, &fx, 65, LANDED);
+        app.refresh_trust().await.unwrap();
+        assert_ready_at(&app, LANDED);
+        let mut inbox = landed(&app, &fx, 2 * LANDED);
+        let kind = if el_conflict {
+            inbox.last_checkpoint_hash = B256::repeat_byte(0xc4);
+            "checkpoint hash mismatch"
+        } else {
+            inbox.last_checkpoint_comet_hash = B256::repeat_byte(0xc5);
+            "Comet hash mismatch"
+        };
+        fx.advance_l1(app.l1(), 66, &inbox);
+        let result = app.refresh_trust().await;
+        assert!(
+            matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains(kind)),
+            "{result:?}"
+        );
+        assert!(!app.trust.is_ready());
+        let restarted = App::new(
+            fx.l1(),
+            app.engine().reopen(),
+            fx.params.clone(),
+            Store::volatile(dir.path().into()),
+            crate::test_utils::test_options(),
+        );
+        assert!(matches!(restarted, Err(AbciError::SafetyHalt(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_larger_generation_in_the_finalized_view_halts_a_ready_node() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    target(&app, &fx, 0, fx.genesis_hash());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    let before = store_files(dir.path());
+    let inbox = InboxStorage { recovery_generation: 1, ..fx.inbox.clone() };
+    fx.advance_l1(app.l1(), 101, &inbox);
+    let result = app.refresh_trust().await;
+    assert!(
+        matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains("superseded")),
+        "{result:?}"
+    );
+    assert_superseded_store(&fx, dir.path(), &before);
+}
+
+/// An unavailable read keeps the match and backs off.
+#[tokio::test(start_paused = true)]
+async fn an_unavailable_latest_checkpoint_keeps_the_matched_result() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    target(&app, &fx, 0, fx.genesis_hash());
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    app.l1().state().fail = Some(L1Error::Rpc("down".into()));
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready());
+    let before = app.l1().calls().len();
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.l1().calls().len(), before, "paused");
+    app.l1().state().fail = None;
+    tokio::time::advance(crate::app::trust::MATCHED_RETRY).await;
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.l1().calls()[before..], [L1Call::Finalized]);
+    assert!(app.trust.is_ready());
+}
+
+/// Every grant checks the fork time at the target's L1 block.
+#[tokio::test]
+async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
+    let mut fx = Fixture::genesis(1);
+    let implementation = Address::with_last_byte(0x55);
+    let fork_timestamp = fx.el_chain[0].timestamp + 1;
+    fx.params.switch = Some(SwitchConfig {
+        unzen_inbox: Address::with_last_byte(1),
+        fork_timestamp,
+        signal_service_implementation: implementation,
+        staking_implementation: Address::with_last_byte(0x56),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED).await;
+    let hash = app.engine().state().chain[&LANDED].hash_slow();
+    target(&app, &fx, LANDED, hash);
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+    assert!(app.trust.reason.as_ref().unwrap().contains("EtnaInbox fork time"));
+    app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
+    app.refresh_trust().await.unwrap();
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
+    let l1_hash = app.trust.target.as_ref().unwrap().l1_hash;
+    assert!(app.l1().calls().iter().any(|call| matches!(call,
+        L1Call::CallAt { address, hash, .. } if *address == fx.params.inbox && *hash == l1_hash)));
+
+    let mut restarted =
+        app_with(fx.l1(), app.engine().reopen(), fx.params.clone(), dir.path(), Default::default());
+    restarted.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp + 1));
+    target(&restarted, &fx, LANDED, hash);
+    let result = restarted.refresh_trust().await;
+    assert!(
+        matches!(result, Err(AbciError::SafetyHalt(ref reason)) if reason.contains("etnaForkTime")),
+        "{result:?}"
+    );
+    assert!(!restarted.trust.is_ready());
+}
+
+/// At a nonzero start S trust also needs the `EtnaStaking` implementation; an EL that cannot serve
+/// the state at S waits.
+#[tokio::test]
+async fn unavailable_staking_implementation_keeps_trust_closed() {
+    const S: u64 = 1;
+    let signal_service_implementation = Address::with_last_byte(0x55);
+    let staking_implementation = Address::with_last_byte(0x56);
+    let mut fx = super::finalize::started_at(S, GenesisSpec::new(1));
+    let fork_timestamp = fx.el_chain[1].timestamp + 1;
+    fx.params.switch = Some(SwitchConfig {
+        unzen_inbox: Address::with_last_byte(1),
+        fork_timestamp,
+        signal_service_implementation,
+        staking_implementation,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fx.app(dir.path());
+    app.l1().state().unzen_finalized_hash = Some((Address::with_last_byte(1), fx.genesis_hash()));
+    init_chain(&mut app, fx.request.clone()).await.unwrap();
+    app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
+    let record = inbox::landing_record_slots(S)[0];
+    finalize_inbox_with_word(&app, &fx, &fx.inbox_with(S), record, U256::from(S));
+    let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
+    let word = |address: Address| U256::from_be_bytes(address.into_word().0);
+    app.engine().state().storage.insert(
+        fx.genesis_hash(),
+        [
+            ((signal_service, IMPLEMENTATION_SLOT), word(signal_service_implementation)),
+            ((fx.params.staking, IMPLEMENTATION_SLOT), word(staking_implementation)),
+        ]
+        .into(),
+    );
+
+    let closed = |app: &App<MockL1, MockEngine>, needle: &str| {
+        assert!(!app.trust.is_ready());
+        let reason = app.trust.reason.as_deref().unwrap_or_default();
+        assert!(reason.contains(needle), "{reason}");
+    };
+    app.engine().state().storage_script.extend([
+        Ok(vec![word(signal_service_implementation)]),
+        Err(crate::EngineError::Transport("the EL pruned the state at S".into())),
+    ]);
+    app.refresh_trust().await.unwrap();
+    closed(&app, "the EL pruned the state at S");
+    assert!(app.store.fatal_evidence().unwrap().is_none());
+
+    let state_root = app.engine().state().chain[&S].state_root;
+    app.l1().plant_start_checkpoint(
+        fx.params.inbox,
+        Address::with_last_byte(0x57),
+        S,
+        (S, state_root),
+    );
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, S);
+}
+
+#[tokio::test]
+async fn restart_equal_and_above_checkpoint_require_a_fresh_proof() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, 2 * LANDED).await;
+    for checkpoint in [LANDED, 2 * LANDED] {
+        let hash = app.engine().state().chain[&checkpoint].hash_slow();
+        let mut restarted = app_with(
+            fx.l1(),
+            app.engine().reopen(),
+            fx.params.clone(),
+            dir.path(),
+            crate::test_utils::test_options(),
+        );
+        target(&restarted, &fx, checkpoint, hash);
+        assert!(!restarted.trust.is_ready());
+        restarted.refresh_trust().await.unwrap();
+        assert!(restarted.trust.is_ready());
+    }
+}
+
+#[tokio::test]
+async fn wrong_account_and_slot_set_in_latest_checkpoint_proofs_halt() {
+    for wrong_account in [true, false] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        target(&app, &fx, 0, fx.genesis_hash());
+        let mut proof = fx.anchor_witness(app.l1(), 100).inbox;
+        if wrong_account {
+            proof.address = alloy_primitives::Address::repeat_byte(0x99);
+        } else {
+            proof.storage.pop();
+        }
+        app.l1().state().proof_override = Some(proof);
+        let error = app.refresh_trust().await.unwrap_err();
+        assert!(matches!(error, AbciError::SafetyHalt(_)));
+        assert!(error.to_string().contains("Inbox proof at"));
+        assert!(!app.trust.is_ready());
+    }
+}
+
+#[tokio::test]
+async fn typed_l1_adapter_integrity_errors_halt() {
+    let hash = B256::repeat_byte(9);
+    let cases = [
+        L1Error::ProofAddressMismatch {
+            requested: alloy_primitives::Address::ZERO,
+            got: alloy_primitives::Address::repeat_byte(1),
+        },
+        L1Error::ProofSlotMismatch { requested: vec![B256::ZERO], got: vec![hash] },
+        L1Error::HeaderHashMismatch { number: 100, reported: hash, computed: B256::ZERO },
+        L1Error::HeaderNumberMismatch { requested: 100, got: 99 },
+        L1Error::MalformedResponse("header lacks number".into()),
+    ];
+    for error in cases {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        target(&app, &fx, 0, fx.genesis_hash());
+        if matches!(error, L1Error::ProofAddressMismatch { .. } | L1Error::ProofSlotMismatch { .. })
+        {
+            app.l1().state().proof_fail = Some(error.clone());
+        } else {
+            app.l1().state().header_fail = Some(error.clone());
+        }
+        let result = app.refresh_trust().await;
+        assert!(
+            matches!(result, Err(AbciError::SafetyHalt(_))),
+            "typed integrity failure must halt: {error}; got {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn typed_engine_header_integrity_errors_halt() {
+    use crate::engine::EngineError;
+    for error in [
+        EngineError::HeaderHashMismatch {
+            number: 0,
+            reported: B256::ZERO,
+            computed: B256::repeat_byte(1),
+        },
+        EngineError::HeaderNumberMismatch { requested: 0, got: 1 },
+        EngineError::BadReply("header is the wrong shape".into()),
+    ] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        target(&app, &fx, 0, fx.genesis_hash());
+        app.engine().state().header_script.push_back(Err(error));
+        assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
+    }
+}
+
+#[tokio::test]
+async fn typed_source_unavailability_and_capability_errors_remain_retryable() {
+    for error in [
+        L1Error::Rpc("getProof unavailable".into()),
+        L1Error::BlockNotFound(alloy_eips::BlockNumberOrTag::Number(100)),
+        L1Error::UnknownHeaderFields { number: 100, fields: vec!["futureHeaderField".into()] },
+    ] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        target(&app, &fx, 0, fx.genesis_hash());
+        app.l1().state().header_fail = Some(error);
+        app.refresh_trust().await.unwrap();
+        assert!(!app.trust.is_ready());
+        app.l1().state().header_fail = None;
+        app.refresh_trust().await.unwrap();
+        assert!(app.trust.is_ready());
+    }
+}
+
+#[tokio::test]
+async fn authenticated_genesis_landing_requires_zero_comet_hash() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    let inbox =
+        InboxStorage { last_checkpoint_comet_hash: B256::repeat_byte(0x77), ..fx.inbox.clone() };
+    fx.plant_l1_block(app.l1(), 100, &inbox);
+    app.l1().set_finalized(100);
+    assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
+    assert!(!app.trust.is_ready());
+}
+
+#[tokio::test]
+async fn committed_comet_hash_survives_restart() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED + 1).await;
+    let el = app.engine().state().chain[&LANDED].hash_slow();
+    let mut restarted = app_with(
+        fx.l1(),
+        app.engine().reopen(),
+        fx.params.clone(),
+        dir.path(),
+        crate::test_utils::test_options(),
+    );
+    target(&restarted, &fx, LANDED, el);
+    restarted.refresh_trust().await.unwrap();
+    assert_ready_at(&restarted, LANDED);
+}
+
+#[tokio::test]
+async fn decided_comet_hash_mismatch_halts_before_settle_even_when_el_matches() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
+    let inbox = InboxStorage {
+        last_checkpoint_height: 1,
+        last_checkpoint_hash: env.block.header.hash_slow(),
+        last_checkpoint_comet_hash: B256::repeat_byte(0xaa),
+        ..fx.inbox.clone()
+    };
+    fx.plant_l1_block(app.l1(), 100, &inbox);
+    app.l1().set_finalized(100);
+    app.refresh_trust().await.unwrap();
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    let calls = app.engine().calls().len();
+    assert!(matches!(finalize(&mut app, finalize_req(&req)).await, Err(AbciError::SafetyHalt(_))));
+    assert!(app.pending.is_none());
+    assert_eq!(app.engine().calls().len(), calls);
+}
+
+/// Commits the next block, optionally anchored at L1 `anchor`; returns its Comet block ID.
+async fn commit_next(app: &mut App<MockL1, MockEngine>, fx: &Fixture, anchor: Option<u64>) -> B256 {
+    let witness = anchor.map(|number| fx.anchor_witness(app.l1(), number));
+    let env = hand_envelope(app, witness);
+    let req = process_req(app, next_height(app), bft_time(app), vec![env.encode()]);
+    finalize(app, finalize_req(&req)).await.unwrap();
+    commit(app).await.unwrap();
+    B256::from_slice(req.hash.as_bytes())
+}
+
+/// The Inbox storage landing the committed `height` with the app's own hashes.
+fn landed(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64) -> InboxStorage {
+    InboxStorage {
+        last_checkpoint_comet_hash: app.store.load_at(height).unwrap().unwrap().last_comet_hash,
+        ..fx.inbox_at_checkpoint(height, app.engine().state().chain[&height].hash_slow())
+    }
+}
+
+/// Plants and finalizes L1 block `number` landing the committed `height` ([`landed`]).
+fn finalize_landing(app: &App<MockL1, MockEngine>, fx: &Fixture, number: u64, height: u64) {
+    fx.advance_l1(app.l1(), number, &landed(app, fx, height));
+}
+
+/// A checkpoint in pruned Comet history keeps trust closed until finality reaches the anchor.
+#[tokio::test]
+async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, 2 * LANDED).await;
+    finalize_landing(&app, &fx, 65, LANDED);
+    finalize_landing(&app, &fx, 66, 2 * LANDED);
+    commit_next(&mut app, &fx, Some(66)).await;
+    assert!(app.state().unwrap().retained_floor() > LANDED, "below the anchored checkpoint");
+
+    app.l1().set_finalized(65);
+    app.refresh_trust().await.unwrap();
+    assert!(!app.trust.is_ready());
+
+    app.l1().set_finalized(66);
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, 2 * LANDED);
+}
+
+/// A pinned target that fell into pruned Comet history is replaced, not waited on.
+#[tokio::test]
+async fn pinned_target_below_the_retained_floor_is_reacquired() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, LANDED - 1).await;
+    let env = next_envelope(&app, &fx);
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    let inbox = InboxStorage {
+        last_checkpoint_comet_hash: B256::from_slice(req.hash.as_bytes()),
+        ..fx.inbox_at_checkpoint(LANDED, env.block.header.hash_slow())
+    };
+    fx.advance_l1(app.l1(), 65, &inbox);
+    app.refresh_trust().await.unwrap();
+    let pinned = app.trust.target.as_ref().unwrap().height;
+    assert_eq!(pinned, LANDED, "pinned above the head");
+    finalize(&mut app, finalize_req(&req)).await.unwrap();
+    commit(&mut app).await.unwrap();
+    commit_to(&mut app, &fx, 2 * LANDED).await;
+    finalize_landing(&app, &fx, 66, 2 * LANDED);
+    commit_next(&mut app, &fx, Some(66)).await;
+    assert!(app.state().unwrap().retained_floor() > LANDED, "below the anchored checkpoint");
+
+    app.refresh_trust().await.unwrap();
+    assert_ready_at(&app, 2 * LANDED);
+}
+
+/// Plants and finalizes L1 block 100 holding `inbox` with storage `slot` set to `word`.
+fn finalize_inbox_with_word(
+    app: &App<MockL1, MockEngine>,
+    fx: &Fixture,
+    inbox: &InboxStorage,
+    slot: B256,
+    word: U256,
+) {
+    let mut account = inbox_account(fx.params.inbox, inbox);
+    account.4.push((slot, word));
+    let mut accounts = filler_accounts();
+    accounts.push(account);
+    app.l1().insert_block(l1_header(100, Fixture::l1_timestamp(100)), TestState::new(accounts));
+    app.l1().set_finalized(100);
+}
+
+/// Trust reads only the three-word slot 257 record, no validator state.
+#[tokio::test]
+async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_comparison() {
+    for (checkpoint, fourth_word) in [(7, U256::ZERO), (8, U256::from_be_bytes([0x5a; 32]))] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        commit_to(&mut app, &fx, 8).await;
+        let [.., comet_slot] = inbox::landing_record_slots(checkpoint);
+        let after_record = B256::from(U256::from_be_bytes(comet_slot.0) + U256::from(1));
+        finalize_inbox_with_word(
+            &app,
+            &fx,
+            &landed(&app, &fx, checkpoint),
+            after_record,
+            fourth_word,
+        );
+        app.refresh_trust().await.unwrap();
+        assert_ready_at(&app, checkpoint);
+        let target = app.trust.target.as_ref().unwrap();
+        assert_eq!(target.hash, app.engine().state().chain[&checkpoint].hash_slow());
+        let committed = app.store.load_at(checkpoint).unwrap().unwrap();
+        assert_eq!(target.comet_hash, Some(committed.last_comet_hash));
+        assert!(app.store.fatal_evidence().unwrap().is_none());
+    }
+}
+
+fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {
+    assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
+    assert_eq!(app.trust.target.as_ref().unwrap().height, height);
+}
+
+/// A reserved bit in word 1 of the landing record or above generation 0's start
+/// height halts.
+#[tokio::test]
+async fn landing_record_with_a_reserved_bit_is_invalid() {
+    let fx = Fixture::genesis(1);
+    let height = fx.inbox.last_checkpoint_height;
+    let start = fx.inbox.genesis.as_ref().unwrap();
+    for (slot, word) in [
+        (
+            inbox::landing_record_slots(height)[0],
+            U256::from(height) | (U256::from(1) << inbox::LandingRecord::RESERVED_BIT),
+        ),
+        (inbox::generation_slots(0)[0], U256::from(start.genesis_height) | (U256::from(1) << 48)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        finalize_inbox_with_word(&app, &fx, &fx.inbox, slot, word);
+        let error = app.refresh_trust().await.unwrap_err();
+        assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
+        assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
+        assert!(!app.trust.is_ready());
+    }
+}

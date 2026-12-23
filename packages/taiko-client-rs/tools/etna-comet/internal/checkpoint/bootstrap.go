@@ -1,0 +1,73 @@
+// Package checkpoint writes the CometBFT stores that a node joining at a landed checkpoint starts
+// from.
+package checkpoint
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/node"
+	bs "github.com/cometbft/cometbft/store"
+)
+
+// Start is where the app published that its node starts, two blocks below a landed checkpoint s, as
+// `taiko-client abci` writes it to <app store>/comet/bootstrap.json.
+type Start struct {
+	// Height is the height the node starts at, s - 2.
+	Height int64 `json:"height"`
+	// AppHash is the app hash after Height, which the next header carries.
+	AppHash string `json:"app_hash"`
+	// TrustHeight is the checkpoint's height s.
+	TrustHeight int64 `json:"trust_height"`
+	// TrustHash is the Comet block hash that landed at s.
+	TrustHash string `json:"trust_hash"`
+}
+
+// Bootstrap gives a stopped home whose block store is empty the CometBFT state after the height in
+// the published start raw, through stock's offline bootstrap: its light client verifies s from its
+// landed hash, then s - 1 and s - 2 back from it, over config's statesync.rpc_servers. So a chain
+// that halted at s can be joined. It reports false, changing nothing, once the home holds a block.
+// An empty block store means no block was ever applied here, so whatever the state store holds is an
+// earlier attempt that did not reach its first block, or an unused genesis state: both stores are
+// rebuilt.
+func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error) {
+	var start Start
+	if err := json.Unmarshal(raw, &start); err != nil {
+		return false, fmt.Errorf("the published start: %w", err)
+	}
+	appHash, err := hex.DecodeString(start.AppHash)
+	if err != nil || len(appHash) == 0 || start.Height <= 0 || start.TrustHeight <= 0 || start.TrustHash == "" {
+		return false, fmt.Errorf("the published start lacks a height or a hash: %s", raw)
+	}
+	empty, err := blockStoreEmpty(config)
+	if err != nil || !empty {
+		return false, err
+	}
+	for _, path := range []string{
+		filepath.Join(config.DBDir(), "state.db"),
+		filepath.Join(config.DBDir(), "blockstore.db"),
+	} {
+		if err = os.RemoveAll(path); err != nil {
+			return false, err
+		}
+	}
+	config.StateSync.TrustHeight, config.StateSync.TrustHash = start.TrustHeight, start.TrustHash
+	return true, node.BootstrapState(ctx, config, nil, uint64(start.Height), appHash)
+}
+
+// blockStoreEmpty reports whether the home's block store is absent or holds no block. Opening it
+// fails while CometBFT holds it.
+func blockStoreEmpty(config *cfg.Config) (empty bool, err error) {
+	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
+	if err != nil {
+		return false, fmt.Errorf("open the block store (is CometBFT stopped?): %w", err)
+	}
+	store := bs.NewBlockStore(db)
+	return store.IsEmpty(), errors.Join(err, store.Close())
+}
