@@ -12,7 +12,9 @@ fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
     assert!(Validators::from_members(&[]).is_err());
     assert!(Validators::from_members(&[member(0)]).is_err());
     assert!(Validators::from_members(&[member(u64::MAX)]).is_err());
-    assert!(Validators::from_members(&[member(1), member(1)]).is_err());
+    for power in [1, 2] {
+        assert!(Validators::from_members(&[member(1), member(power)]).is_err());
+    }
     let valid = Validators::from_members(&[member(1)]).unwrap();
     assert_eq!(valid.total_voting_power(), 1);
 }

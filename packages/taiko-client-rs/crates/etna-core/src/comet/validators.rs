@@ -35,27 +35,32 @@ impl Validators {
         if members.is_empty() || members.len() > crate::params::MAX_SET_MEMBERS {
             return Err(KeyError);
         }
+        let mut validators = Vec::with_capacity(members.len());
         let mut addresses = BTreeSet::new();
         let mut total = 0u64;
-        for (key, power) in members {
-            if *power == 0 || !addresses.insert(key.address()) {
+        for &(key, power) in members {
+            if power == 0 {
+                return Err(KeyError);
+            }
+            let address = key.address();
+            if !addresses.insert(address) {
                 return Err(KeyError);
             }
             total = total
-                .checked_add(*power)
+                .checked_add(power)
                 .filter(|total| *total <= crate::committee::MAX_TOTAL_POWER)
                 .ok_or(KeyError)?;
+            validators.push(Validator {
+                address: Id::new(address.into_array()),
+                pub_key: key,
+                voting_power: power,
+            });
         }
-        let mut validators = members
-            .iter()
-            .map(|(key, power)| Validator {
-                address: Id::new(key.address().into_array()),
-                pub_key: *key,
-                voting_power: *power,
-            })
-            .collect::<Vec<_>>();
         validators.sort_by_key(|v| (core::cmp::Reverse(v.voting_power), v.address));
-        let hash = crate::validator::validators_hash(members)?;
+        // The certificate slots already have the exact order needed for the Merkle leaves.
+        let hash = crate::validator::validators_hash_in_order(
+            validators.iter().map(|v| (v.pub_key, v.power())),
+        )?;
         Ok(Self { members: validators, hash: Hash::Sha256(hash.0), total })
     }
     /// Validators in slot order.
@@ -103,6 +108,29 @@ mod tests {
         assert_eq!(full.total_voting_power(), max);
         for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3]] {
             assert_eq!(Validators::from_members(&with(powers)).unwrap_err(), KeyError);
+        }
+    }
+
+    #[test]
+    fn slot_order_and_hash_match_stock_for_ties_and_mixed_powers() {
+        let mut input = members(MAX_SET_MEMBERS);
+        for (i, (_, power)) in input.iter_mut().enumerate() {
+            *power = 1 + (i % 4) as u64;
+        }
+        let expected_hash = crate::validator::validators_hash(&input).unwrap();
+        let mut order = input.clone();
+        order.sort_by_cached_key(|(key, power)| (core::cmp::Reverse(*power), key.address()));
+        for _ in 0..2 {
+            input.reverse();
+            let actual = Validators::from_members(&input).unwrap();
+            assert_eq!(actual.hash(), Hash::Sha256(expected_hash.0));
+            assert_eq!(actual.total_voting_power(), input.iter().map(|(_, p)| p).sum::<u64>());
+            assert_eq!(actual.validators().len(), order.len());
+            for (slot, (key, power)) in actual.validators().iter().zip(&order) {
+                assert_eq!(slot.pub_key, *key);
+                assert_eq!(slot.address.as_bytes(), key.address().as_slice());
+                assert_eq!(slot.power(), *power);
+            }
         }
     }
 }

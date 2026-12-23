@@ -90,7 +90,14 @@ pub fn validators_hash(
 ) -> Result<alloy_primitives::B256, KeyError> {
     let mut sorted = members.to_vec();
     sorted.sort_by_cached_key(|(key, power)| (core::cmp::Reverse(*power), key.address()));
-    let leaves = sorted
+    validators_hash_in_order(sorted)
+}
+
+/// The stock validator-set hash of `members`, given in CometBFT order.
+pub(crate) fn validators_hash_in_order(
+    members: impl IntoIterator<Item = (ConsensusKey, u64)>,
+) -> Result<alloy_primitives::B256, KeyError> {
+    let leaves = members
         .into_iter()
         .map(|(pub_key, power)| {
             let power = power.try_into().map_err(|_| KeyError)?;
