@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -31,11 +32,11 @@ type Start struct {
 
 // Bootstrap gives a stopped home whose block store is empty the CometBFT state after the height in
 // the published start raw, through stock's offline bootstrap: its light client verifies s from its
-// landed hash, then s - 1 and s - 2 back from it, over config's statesync.rpc_servers. So a chain
-// that halted at s can be joined. It reports false, changing nothing, once the home holds a block.
-// An empty block store means no block was ever applied here, so whatever the state store holds is an
-// earlier attempt that did not reach its first block, or an unused genesis state: both stores are
-// rebuilt.
+// landed hash, s - 2 back from it and s - 1 forward from s - 2, over config's statesync.rpc_servers.
+// So a chain that halted at s can be joined, however long ago. It reports false, changing nothing,
+// once the home holds a block. An empty block store means no block was ever applied here, so
+// whatever the state store holds is an earlier attempt that did not reach its first block, or an
+// unused genesis state: both stores are rebuilt.
 func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error) {
 	var start Start
 	if err := json.Unmarshal(raw, &start); err != nil {
@@ -58,6 +59,8 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 		}
 	}
 	config.StateSync.TrustHeight, config.StateSync.TrustHash = start.TrustHeight, start.TrustHash
+	// Finalized L1 vouches for s, so the headers' age says nothing about it.
+	config.StateSync.TrustPeriod = math.MaxInt64
 	return true, node.BootstrapState(ctx, config, nil, uint64(start.Height), appHash)
 }
 
