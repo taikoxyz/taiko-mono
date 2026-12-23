@@ -400,9 +400,11 @@ otherwise. For a published trust root it gives a Comet home without blocks the s
 through stock's offline bootstrap, whose light client verifies s from the landed hash, s − 2 back
 from it and s − 1 forward from s − 2, whatever the age of these blocks. A home that holds a block is
 left as it is. A failure refuses the start, and the next one tries again.
-`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). The launcher ignores
-its `trust_period`. Keep `[statesync]` `enable = false`, as `etna-comet init` writes it: the app
-offers and accepts no P2P state-sync snapshot.
+`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). Use only servers that
+you run or trust: they supply the validators' proposer priorities, which no block header commits, and
+a node with wrong priorities can reject valid proposals. The launcher ignores `trust_period`. Keep
+`[statesync]` `enable = false`, as `etna-comet init` writes it: the app offers and accepts no P2P
+state-sync snapshot.
 
 #### Join at a landed checkpoint
 
