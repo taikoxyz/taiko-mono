@@ -126,8 +126,9 @@ impl LandingSource for RpcLandingSource {
         number: u64,
         hash: B256,
     ) -> Result<()> {
+        // A landing executes in the next block at the earliest, where the reference is one older.
         if number >= snapshot.l1_block_number ||
-            snapshot.l1_block_number - number > REFERENCE_WINDOW
+            snapshot.l1_block_number - number >= REFERENCE_WINDOW
         {
             return Err(LanderError::Stale(format!(
                 "L1 reference {number} is unavailable at L1 {}",
@@ -323,8 +324,8 @@ mod tests {
             (40, HEAD, l1_hash(40), false),
             (280, HEAD, l1_hash(281), false),
             (HEAD, HEAD, l1_hash(HEAD), false),
-            (280, 280 + REFERENCE_WINDOW, l1_hash(280), true),
-            (280, 281 + REFERENCE_WINDOW, l1_hash(280), false),
+            (280, 279 + REFERENCE_WINDOW, l1_hash(280), true),
+            (280, 280 + REFERENCE_WINDOW, l1_hash(280), false),
         ] {
             seen.lock().unwrap().clear();
             let result = l1.validate_reference(&snapshot(head), number, hash).await;
