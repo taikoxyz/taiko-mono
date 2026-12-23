@@ -42,6 +42,9 @@ type State struct {
 
 	// Constants
 	GenesisL1Height *big.Int
+	// First L1 sync cursor, set only if the L1 node does not have the L1 block of the head L1Origin. The first sync
+	// must derive a proposal from there.
+	RecoveryL1Current *types.Header
 
 	// RPC clients
 	rpc *rpc.Client
@@ -131,6 +134,9 @@ func (s *State) initL1Current(ctx context.Context, l2Head *types.Header) error {
 		return fmt.Errorf("failed to get latest L2 known L1 header: %w", err)
 	}
 	s.l1Current.Store(latestL2KnownL1Header)
+	if headL1Origin != nil && latestL2KnownL1Header.Hash() != headL1Origin.L1BlockHash {
+		s.RecoveryL1Current = latestL2KnownL1Header
+	}
 
 	return nil
 }

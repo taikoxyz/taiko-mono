@@ -135,6 +135,16 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 		return fmt.Errorf("failed to iterate through events: %w", err)
 	}
 
+	// If the first sync finds no proposal after the recovery cursor, L1 has dropped the proposal since the driver
+	// started, and the head L1Origin can be on the dropped fork. Derive all proposals again.
+	if startL1Current == s.state.RecoveryL1Current && s.lastInsertedProposalID == nil && !s.reorgDetectedFlag {
+		log.Warn("No proposal after the recovery L1Current cursor, use genesis instead", "height", startL1Current.Number)
+		if err := s.state.ResetL1Current(ctx, common.Big0); err != nil {
+			return fmt.Errorf("failed to reset L1 current cursor: %w", err)
+		}
+		s.reorgDetectedFlag = true
+	}
+
 	// If there is a L1 reorg, we don't update the L1Current cursor.
 	if !s.reorgDetectedFlag {
 		s.state.SetL1Current(l1End)
