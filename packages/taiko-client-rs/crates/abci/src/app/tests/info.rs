@@ -18,7 +18,7 @@ use crate::{
     engine::PayloadVerdict,
     fallback::FallbackKeys,
     rules::RuleViolation,
-    store::{AppState, ExecutionFloor, FallbackReason, SignerStatus, Signers},
+    store::{AppState, FallbackReason, SignerStatus, Signers, TrustRoot},
     test_utils::{
         EngineCall, InboxStorage, MockEngine, fallback_list, serve_fallback_keys, test_key,
     },
@@ -221,16 +221,16 @@ async fn startup_forkchoice_invalid_state_halts_but_transient_replies_recover() 
     }
 }
 
-/// The floor must lie in (start, committed head].
+/// A joined store's first height must lie in (start, committed head].
 #[test]
-fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
+fn app_new_rejects_a_first_height_outside_the_committed_range() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().into());
     let (state, _) = fx.landed_state(12, 12);
-    for number in [13, state.start_height()] {
+    for height in [13, state.start_height()] {
         let mut bad = state.clone();
-        bad.execution_floor = Some(ExecutionFloor { number, ..state.execution_floor.unwrap() });
+        bad.trust_root = Some(TrustRoot { height, ..state.trust_root.unwrap() });
         store.save(&bad).unwrap();
         let err = App::new(
             fx.l1(),
@@ -239,14 +239,13 @@ fn app_new_rejects_an_execution_floor_outside_the_committed_range() {
             store.clone(),
             crate::test_utils::test_options(),
         )
-        .expect_err("a floor outside the committed range");
-        let floor_refused =
-            matches!(err, AbciError::StoredState(ref m) if m.contains("execution floor"));
-        assert!(floor_refused, "{err:?}");
+        .expect_err("a first height outside the committed range");
+        let refused = matches!(err, AbciError::StoredState(ref m) if m.contains("first height"));
+        assert!(refused, "{err:?}");
     }
     store.save(&state).unwrap();
     App::new(fx.l1(), fx.engine(), fx.params.clone(), store, crate::test_utils::test_options())
-        .expect("a floor at the head is in range");
+        .expect("a first height at the head is in range");
 }
 
 #[test]

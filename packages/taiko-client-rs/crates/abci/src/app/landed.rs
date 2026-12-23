@@ -1,25 +1,23 @@
-//! The start of an empty store at a landed checkpoint s (DATA-5.4).
+//! The start of an empty store two blocks below a landed checkpoint s (DATA-5.4).
 //!
-//! The app derives its state after s from its own EL at s and its own finalized L1. CometBFT
-//! bootstraps its stores at s from the trust root the start decision publishes
+//! The app derives its state after s − 2 from its own EL there and its own finalized L1. CometBFT
+//! bootstraps its stores at the same height from the trust root the start decision publishes
 //! ([`super::start`]).
 
-use super::{
-    AbciError, App, check_stored_state, finalize::kept_fallback_keys, start::TrustRoot, within,
-};
+use super::{AbciError, App, check_stored_state, finalize::kept_fallback_keys, within};
 use crate::{
     engine::Engine,
     envelope::AnchorWitness,
     generation::GenerationStart,
     l1::{L1Source, OwnFinality, header_at, layout::inbox, own_finality, verify_anchor_witness},
-    store::{ExecutionFloor, Signers},
+    store::{Signers, TrustRoot},
     types::{AnchorState, ParentInfo},
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Installs the state after the landed checkpoint `trust`, whose own-L1 `anchor` and EL block
-    /// `parent` the start decision authenticated (DATA-5.4-2a). The state is saved last, so after a
-    /// crash an empty store starts over.
+    /// Installs the state after `trust`'s height, whose own-L1 `anchor` and EL block `parent` the
+    /// start decision authenticated (DATA-5.4-2a). The state is saved last, so after a crash an
+    /// empty store starts over.
     pub(super) async fn install_landed(
         &mut self,
         start: &GenerationStart,
@@ -27,12 +25,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         anchor: &AnchorState,
         parent: &ParentInfo,
     ) -> Result<(), AbciError> {
-        let s = trust.height;
         let mut state = start.state(parent.clone(), anchor.clone());
-        state.last_height = s;
-        state.last_comet_hash = trust.hash;
-        state.execution_floor = Some(ExecutionFloor { number: s, hash: trust.app_hash });
-        let (set, after, anchored) = self.decide_signers(&state, s).await?;
+        state.last_height = trust.height;
+        state.trust_root = Some(trust);
+        let (set, after, anchored) = self.decide_signers(&state, trust.height).await?;
         state.next_validators = set.members;
         state.signers = Signers { next: None, after };
         state.fallback_keys = kept_fallback_keys(&state, anchored);

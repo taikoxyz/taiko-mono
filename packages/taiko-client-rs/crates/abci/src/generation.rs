@@ -235,7 +235,7 @@ impl GenerationStart {
             next_validators: self.fallback_keys.validator_set(),
             signers: Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
-            execution_floor: None,
+            trust_root: None,
         }
     }
 }

@@ -17,7 +17,7 @@ use contracts_support::{
 use std::fs;
 use support::recovery::{
     Commands, Liveness,
-    full_node::{join_at_landed_checkpoint, join_with_an_empty_el},
+    full_node::{join_at_landed_checkpoint, join_with_an_empty_el, rejoin_a_halted_chain},
     recover_and_finalize, snapshot, wait_checkpoint, wait_committed,
 };
 use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mining, staker};
@@ -178,6 +178,32 @@ async fn nodes_join_at_a_landed_checkpoint() -> Result<()> {
         mine_l1_blocks(&f.anvil.provider, 3).await?;
         let key_dir = f.key_storage.path().join("joiner");
         join_at_landed_checkpoint(&f, &c, "landed-validator", Some(key_dir)).await
+    }
+    .await;
+    if result.is_err() {
+        commands.diagnostics();
+    }
+    c.stop().await?;
+    result
+}
+
+/// The latest checkpoint of a halted chain is its last block, and a lost validator can still join
+/// there and bring the chain back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn a_validator_without_stores_rejoins_a_halted_chain() -> Result<()> {
+    test_harness::init_tracing();
+    let f = ContractFixture::deploy_config(4, 600).await?;
+    set_interval_mining(&f.anvil.provider, 1).await?;
+    let signers = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
+    let mut c =
+        ContractConsensus::start(f.anvil.http.clone(), &f.l2, f.params.clone(), signers).await?;
+    let commands = Commands::new(&f, &c)?;
+    let result: Result<()> = async {
+        c.wait_for_height(8).await?;
+        let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
+        rejoin_a_halted_chain(&f, &mut c, &mut lander).await?;
+        lander.stop().await
     }
     .await;
     if result.is_err() {

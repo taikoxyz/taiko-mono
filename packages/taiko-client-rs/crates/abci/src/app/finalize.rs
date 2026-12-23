@@ -24,6 +24,7 @@ use super::{
     last_commit::missing_signers,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
+    within,
 };
 use crate::{
     committee::{self, SignerSet, SignerSource},
@@ -382,6 +383,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         executed = false;
                         (method, "the execution engine lacks the block; re-sending it".to_string())
                     }
+                    // An EL that finalized a later block refuses to go back to this one.
+                    Settled::Retry(_) if self.on_el_chain(height, hash).await => return Ok(()),
                     Settled::Retry(reason) => (method, reason),
                 }
             } else {
@@ -400,6 +403,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
             };
             backoff.wait(method, &reason).await;
         }
+    }
+
+    /// Whether the EL answers that its canonical chain holds block `hash` at `number`.
+    async fn on_el_chain(&self, number: u64, hash: B256) -> bool {
+        let read = self.engine.header_by_number(number);
+        within("EL header read", self.opts.engine_timeout, read)
+            .await
+            .is_ok_and(|header| header.is_some_and(|header| header.hash_slow() == hash))
     }
 
     /// The FCU safe hash: `hash` while the chain is trusted, else zero (unknown).

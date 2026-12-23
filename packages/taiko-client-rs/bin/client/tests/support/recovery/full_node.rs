@@ -1,11 +1,15 @@
 //! Nodes that join a running generation, each with its own EL imported through the normal Engine
 //! API.
-use super::{Commands, Liveness, RecoveredNode, write_private};
+use super::{Commands, Installed, Liveness, RecoveredNode, write_private};
 use crate::contracts_support::ContractFixture;
-use abci::{Engine, PayloadVerdict, app::trust::TrustPhase, envelope::ExecutionBlock};
+use abci::{
+    Engine, PayloadVerdict,
+    app::{start::TRUST_ROOT_FILE, trust::TrustPhase},
+    envelope::ExecutionBlock,
+};
 use anyhow::{Context, Result, ensure};
 use std::{fs, net::TcpListener, path::PathBuf, time::Duration};
-use test_harness::{CmtClient, ContractConsensus, StandaloneReth};
+use test_harness::{CmtClient, ContractConsensus, StandaloneReth, mine_l1_blocks};
 
 fn port() -> Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
@@ -141,19 +145,58 @@ pub async fn join_with_an_empty_el(
         assert_eq!(status.generation, c.cmt.abci_status().await?.generation);
         let status = full.comet.call("status", &[]).await?;
         let earliest = status["sync_info"]["earliest_block_height"].as_str().context("earliest")?;
-        let trust_root =
-            fs::read(installed.app.join("comet").join(abci::app::start::TRUST_ROOT_FILE))?;
-        let trust_root: serde_json::Value = serde_json::from_slice(&trust_root)?;
-        assert_eq!(Some(earliest.parse::<u64>()? - 1), trust_root["trust_height"].as_u64());
+        assert_eq!(earliest.parse::<u64>()? - 1, trust_root(&installed)?.0);
         node.stop().await
     }
     .await;
     full.finish(result).await
 }
 
-/// A node whose EL holds the running generation up to the landed checkpoint s starts CometBFT
-/// there, without the blocks at or below s, and follows with the validators' own proposer
-/// priorities. A restart keeps its stores. With `key_dir`, the node is a validator with a new key.
+/// Validator 1 of four loses all its stores while the others go on, and the chain halts when a
+/// second one stops. Once the chain's last block has landed, validator 1 rejoins with an empty EL,
+/// its key and its signing state, and the chain goes on with its votes.
+pub async fn rejoin_a_halted_chain(
+    f: &ContractFixture,
+    c: &mut ContractConsensus,
+    lander: &mut impl Liveness,
+) -> Result<()> {
+    let mut full = FullNode::prepare(f, c, &[]).await?;
+    full.commands.start_height = 0;
+    full.commands.key_dir = Some(f.key_storage.path().join("1"));
+    let result = async {
+        full.el.connect_to(&f.l2).await?;
+        c.stop_node(1).await;
+        // The key may sign again only once the chain has committed its last signed height.
+        c.wait_for_height(c.cmt.latest_height().await? + 2).await?;
+        c.stop_node(2).await;
+        // The block that was being decided may still commit.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let tip = c.cmt.latest_height().await?;
+        super::wait_checkpoint(f, lander, tip).await?;
+        mine_l1_blocks(&f.anvil.provider, 3).await?;
+        assert_eq!(c.cmt.latest_height().await?, tip, "the chain is halted");
+        let installed = full.commands.fresh_stores("rejoined")?;
+        let mut node = full.commands.start_recovered(&installed, "rejoined").await?;
+        super::wait_committed(&c.cmt, tip + 3, &mut node).await?;
+        assert_eq!(trust_root(&installed)?, (tip - 2, tip));
+        node.stop().await
+    }
+    .await;
+    full.finish(result).await
+}
+
+/// The start height and the checkpoint height of the trust root that the app of `installed`
+/// published.
+fn trust_root(installed: &Installed) -> Result<(u64, u64)> {
+    let published = installed.app.join(abci::store::START_DIR).join(TRUST_ROOT_FILE);
+    let root: abci::TrustRoot = serde_json::from_slice(&fs::read(published)?)?;
+    Ok((root.height, root.trust_height))
+}
+
+/// A node whose EL holds the running generation up to the landed checkpoint s starts CometBFT two
+/// blocks below s, without the blocks at or below that height, and follows with the validators' own
+/// proposer priorities. A restart keeps its stores. With `key_dir`, the node is a validator with a
+/// new key.
 pub async fn join_at_landed_checkpoint(
     f: &ContractFixture,
     c: &ContractConsensus,
@@ -183,8 +226,8 @@ pub async fn join_at_landed_checkpoint(
             let status = full.comet.call("status", &[]).await?;
             assert_eq!(
                 status["sync_info"]["earliest_block_height"],
-                (s + 1).to_string(),
-                "{name}: Comet starts right after the landed checkpoint"
+                (s - 1).to_string(),
+                "{name}: Comet starts two blocks below the landed checkpoint"
             );
             same_round(&c.cmt, &full.comet).await?;
             node.stop().await?;

@@ -205,9 +205,8 @@ take the settled EL state at c first
 ([Take the settled EL state at c](#take-the-settled-el-state-at-c)). An EL whose head is above c
 on the superseded generation's blocks, with the settled block at c, starts as it is.
 
-A node that starts after the new generation's first landing joins at the latest checkpoint instead
-([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). To replay the generation
-from c, add `--replay-from-genesis`.
+A node that starts once a checkpoint more than two blocks above c has landed joins at the latest
+checkpoint instead ([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)).
 
 Compare the published `genesis.json` (for example its sha256) with the other operators: every
 honest node of the generation has the same genesis. Check that its `validators` are the list the

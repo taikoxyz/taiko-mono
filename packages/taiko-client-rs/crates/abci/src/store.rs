@@ -54,10 +54,10 @@ pub struct AppState {
     /// `deserialize_with` stops serde from reading a missing key as `None`.
     #[serde(deserialize_with = "Option::deserialize")]
     pub recovery: Option<RecoveryStart>,
-    /// The landed checkpoint s this store starts at; `None` for a store started by `InitChain`.
-    /// Required, like `recovery`.
+    /// Where a store that joined below a landed checkpoint starts; `None` for a store started by
+    /// `InitChain`. Required, like `recovery`.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub execution_floor: Option<ExecutionFloor>,
+    pub trust_root: Option<TrustRoot>,
     /// Inbox account authenticated at genesis, so a restart cannot switch contracts.
     pub inbox: Address,
     /// The Etna genesis record verified at `InitChain`.
@@ -68,7 +68,7 @@ pub struct AppState {
     /// Logical EL boundary (== `parent.number`); before the first generation commit, the
     /// boundary preceding the generation's first block.
     pub last_height: u64,
-    /// Exact new-generation Comet block ID; zero before the first generation commit.
+    /// Exact new-generation Comet block ID; zero before this store's first commit.
     pub last_comet_hash: B256,
     /// Summary of the last committed L2 block, the parent of the next height.
     pub parent: ParentInfo,
@@ -89,8 +89,8 @@ pub struct AppState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signers {
-    /// The set that signs `last_height + 1`; `None` at the landed checkpoint a store starts at,
-    /// where the node lacks the post-state that decided it.
+    /// The set that signs `last_height + 1`; `None` at the height a store joined at, where
+    /// the node lacks the post-state that decided it.
     #[serde(deserialize_with = "Option::deserialize")]
     pub next: Option<SignerStatus>,
     /// The set that signs `last_height + 2`, [`AppState::next_validators`].
@@ -241,14 +241,26 @@ impl From<Unusable> for FallbackReason {
     }
 }
 
-/// The oldest EL block a store that starts at a landed checkpoint holds with its state.
+/// Where a store that joined below a landed checkpoint s starts, and what `etna-comet start`
+/// bootstraps CometBFT's stores from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ExecutionFloor {
-    /// The checkpoint's height s.
-    pub number: u64,
-    /// The EL block hash at height s.
-    pub hash: B256,
+pub struct TrustRoot {
+    /// The height the store starts at, s − 2: CometBFT's state after it takes the headers up to s.
+    pub height: u64,
+    /// The app hash after `height`, which is its EL block hash.
+    #[serde(serialize_with = "upper_hex")]
+    pub app_hash: B256,
+    /// The checkpoint's height s, the light client's `trust_height`.
+    pub trust_height: u64,
+    /// The Comet block hash landed at s, the light client's `trust_hash`.
+    #[serde(serialize_with = "upper_hex")]
+    pub trust_hash: B256,
+}
+
+/// `hash` as the bare upper-case hex CometBFT prints.
+fn upper_hex<S: serde::Serializer>(hash: &B256, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&alloy_primitives::hex::encode_upper(hash))
 }
 
 impl AppState {
@@ -602,7 +614,7 @@ mod tests {
                 .into_iter()
                 .map(|keys| (keys.hash(), keys))
                 .collect(),
-            execution_floor: None,
+            trust_root: None,
         }
     }
 
@@ -706,7 +718,7 @@ mod tests {
             ("", "app_version"),
             ("", "schema_version"),
             ("", "recovery"),
-            ("", "execution_floor"),
+            ("", "trust_root"),
             ("", "inbox"),
             ("", "last_comet_hash"),
             ("", "next_validators"),

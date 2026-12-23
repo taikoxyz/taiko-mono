@@ -308,13 +308,13 @@ impl Fixture {
             next_validators: self.fallback_keys.validator_set(),
             signers: crate::store::Signers::start(&self.fallback_keys),
             fallback_keys: [(self.fallback_keys.hash(), self.fallback_keys.clone())].into(),
-            execution_floor: None,
+            trust_root: None,
         }
     }
 
-    /// The state of a store that started at the landed checkpoint `floor` and committed up to
-    /// `head`, and its EL chain of [`committed_block`]s above S.
-    pub(crate) fn landed_state(&self, floor: u64, head: u64) -> (AppState, Vec<Header>) {
+    /// The state of a store that started at `first`, two blocks below a landed checkpoint, and
+    /// committed up to `head`, and its EL chain of [`committed_block`]s above S.
+    pub(crate) fn landed_state(&self, first: u64, head: u64) -> (AppState, Vec<Header>) {
         let mut chain = self.el_chain.clone();
         chain.extend((self.genesis.genesis_height + 1..=head).map(committed_block));
         let block = |number: u64| {
@@ -325,8 +325,12 @@ impl Fixture {
             ParentInfo { number: head, hash: block(head).hash_slow(), ..state.parent.clone() };
         state.last_height = head;
         state.last_comet_hash = B256::repeat_byte(0xc0);
-        let hash = block(floor).hash_slow();
-        state.execution_floor = Some(crate::store::ExecutionFloor { number: floor, hash });
+        state.trust_root = Some(crate::store::TrustRoot {
+            height: first,
+            app_hash: block(first).hash_slow(),
+            trust_height: first + 2,
+            trust_hash: B256::repeat_byte(0xc1),
+        });
         (state, chain)
     }
 }

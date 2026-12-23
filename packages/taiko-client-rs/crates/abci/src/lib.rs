@@ -56,7 +56,7 @@ pub use etna_core::{domain, key, miss, staking};
 
 pub use app::{
     AbciError, App, AppOptions, Status,
-    start::{Start, StartError, TrustRoot},
+    start::{Start, StartError},
 };
 pub use config::{ChainParams, ChainParamsExt, ConfigError, ParamsError, SwitchConfig};
 pub use engine::{
@@ -77,9 +77,7 @@ pub use server::{
     AbciHandler, AppService, ExitProcess, HaltHook, ListenAddr, SAFETY_HALT_EXIT_CODE, ServerError,
     serve, serve_with,
 };
-pub use store::{
-    AppState, ExecutionFloor, FallbackReason, SignerStatus, Signers, Store, StoreError,
-};
+pub use store::{AppState, FallbackReason, SignerStatus, Signers, Store, StoreError, TrustRoot};
 pub use switch::l2_signal_service_address;
 pub use types::{
     AccountWitness, AnchorState, GenerationRecord, GenesisRecord, InboxFacts, ParentInfo,

@@ -28,9 +28,6 @@ import (
 	"github.com/cometbft/cometbft/types"
 )
 
-// landedHeight is the height the tests bootstrap at.
-const landedHeight = 3
-
 // joinedApp answers Info as an app that installed its state after height with appHash.
 type joinedApp struct {
 	abci.BaseApplication
@@ -42,7 +39,7 @@ func (a *joinedApp) Info(context.Context, *abci.RequestInfo) (*abci.ResponseInfo
 	return &abci.ResponseInfo{AppVersion: 1, LastBlockHeight: a.height, LastBlockAppHash: a.appHash}, nil
 }
 
-// joining is a fresh home beside a live stock chain whose RPC serves it.
+// joining is a fresh home beside a halted stock chain whose RPC serves it.
 type joining struct {
 	chain  *node.Node
 	config *cfg.Config
@@ -50,17 +47,21 @@ type joining struct {
 	app    *joinedApp
 }
 
-// newJoining runs a one-validator stock chain past landedHeight + 2 and prepares a home with its
+// newJoining halts a one-validator stock chain at its landed checkpoint and prepares a home with its
 // genesis document and RPC address.
 func newJoining(t *testing.T) *joining {
 	t.Helper()
 	chain := rpctest.StartTendermint(kvstore.NewInMemoryApplication(), rpctest.SuppressStdout, rpctest.RecreateConfig)
 	t.Cleanup(func() { rpctest.StopTendermint(chain) })
-	for deadline := time.Now().Add(30 * time.Second); chain.BlockStore().Height() < landedHeight+2; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); chain.BlockStore().Height() < 5; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the chain stopped at %d", chain.BlockStore().Height())
 		}
 	}
+	if err := chain.ConsensusReactor().Stop(); err != nil {
+		t.Fatal(err)
+	}
+	landed := chain.BlockStore().Height()
 	config := cfg.DefaultConfig()
 	config.SetRoot(filepath.Join(t.TempDir(), "comet"))
 	cfg.EnsureRoot(config.RootDir)
@@ -68,10 +69,13 @@ func newJoining(t *testing.T) *joining {
 		t.Fatal(err)
 	}
 	config.StateSync.RPCServers = []string{chain.Config().RPC.ListenAddress, chain.Config().RPC.ListenAddress}
-	appHash := chain.BlockStore().LoadBlockMeta(landedHeight + 1).Header.AppHash
+	height, appHash := landed-2, chain.BlockStore().LoadBlockMeta(landed-1).Header.AppHash
 	return &joining{
-		chain: chain, config: config, app: &joinedApp{height: landedHeight, appHash: appHash},
-		start: Start{Height: landedHeight, Hash: chain.BlockStore().LoadBlockMeta(landedHeight).BlockID.Hash.String(), AppHash: fmt.Sprintf("%X", []byte(appHash))},
+		chain: chain, config: config, app: &joinedApp{height: height, appHash: appHash},
+		start: Start{
+			Height: height, AppHash: fmt.Sprintf("%X", []byte(appHash)),
+			TrustHeight: landed, TrustHash: chain.BlockStore().LoadBlockMeta(landed).BlockID.Hash.String(),
+		},
 	}
 }
 
@@ -150,15 +154,16 @@ func tree(t *testing.T, root string) map[string]string {
 
 func TestStockStartsFromTheBootstrappedState(t *testing.T) {
 	j := newJoining(t)
+	want := j.chain.BlockStore().LoadBlockMeta(j.start.Height).BlockID
 	if done, err := j.bootstrap(t, j.start); err != nil || !done {
 		t.Fatalf("bootstrap %v: %v", done, err)
 	}
 	withStores(t, j.config.RootDir, func(states sm.Store, blocks *bs.BlockStore) {
 		state, err := states.Load()
-		if err != nil || state.LastBlockHeight != landedHeight || state.LastBlockID.Hash.String() != j.start.Hash {
+		if err != nil || state.LastBlockHeight != j.start.Height || !state.LastBlockID.Equals(want) {
 			t.Fatalf("state %d %v: %v", state.LastBlockHeight, state.LastBlockID, err)
 		}
-		if height, err := states.GetOfflineStateSyncHeight(); err != nil || height != landedHeight || !blocks.IsEmpty() {
+		if height, err := states.GetOfflineStateSyncHeight(); err != nil || height != j.start.Height || !blocks.IsEmpty() {
 			t.Fatalf("offline height %d with %d blocks: %v", height, blocks.Size(), err)
 		}
 	})
@@ -167,7 +172,7 @@ func TestStockStartsFromTheBootstrappedState(t *testing.T) {
 	}
 }
 
-// A crash before block s + 1 is saved leaves stores stock cannot start on; the next run rebuilds
+// A crash before the first block is saved leaves stores stock cannot start on; the next run rebuilds
 // them.
 func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 	j := newJoining(t)
@@ -218,13 +223,13 @@ func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 		t.Fatalf("bootstrap %v: %v", done, err)
 	}
 	store := j.chain.BlockStore()
-	block := store.LoadBlock(landedHeight + 1)
+	block := store.LoadBlock(j.start.Height + 1)
 	parts, err := block.MakePartSet(types.BlockPartSizeBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	withStores(t, j.config.RootDir, func(_ sm.Store, blocks *bs.BlockStore) {
-		blocks.SaveBlock(block, parts, store.LoadBlockCommit(landedHeight+1))
+		blocks.SaveBlock(block, parts, store.LoadBlockCommit(j.start.Height+1))
 	})
 	state := filepath.Join(j.config.DBDir(), "state.db")
 	before := tree(t, state)
@@ -239,7 +244,7 @@ func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 	config := cfg.DefaultConfig()
 	config.SetRoot(t.TempDir())
-	for _, raw := range []string{"", "[]", "{}", `{"trust_height":3,"trust_hash":"AB","app_hash":"0x11"}`, `{"trust_height":0,"trust_hash":"AB","app_hash":"11"}`} {
+	for _, raw := range []string{"", "[]", "{}", `{"height":3,"app_hash":"0x11","trust_height":5,"trust_hash":"AB"}`, `{"height":3,"app_hash":"11","trust_height":0,"trust_hash":"AB"}`, `{"height":0,"app_hash":"11","trust_height":2,"trust_hash":"AB"}`} {
 		if done, err := Bootstrap(context.Background(), config, []byte(raw)); err == nil || done || !strings.Contains(err.Error(), "the published start") {
 			t.Fatalf("accepted %q: %v %v", raw, done, err)
 		}
@@ -252,7 +257,7 @@ func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if done, err := Bootstrap(context.Background(), config, []byte(`{"trust_height":3,"trust_hash":"AB","app_hash":"11"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
+	if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
 		t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
 	}
 }

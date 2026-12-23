@@ -152,23 +152,22 @@ cargo build --release
 
 Serves the ABCI++ application to a CometBFT node.
 
-| Flag                                    | Env                        | Description                                                                                 |
-| --------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `--abci.addr`                           | `ABCI_ADDR`                | Socket CometBFT's `proxy_app` connects to (default `tcp://127.0.0.1:26658`)                 |
-| `--fee-recipient`                       | `ABCI_FEE_RECIPIENT`       | Required explicit local execution beneficiary; receives all base fees and tips              |
-| `--data-dir`                            | `ABCI_DATA_DIR`            | Directory of the persisted app states (`state/<height>`), required                          |
-| `--chain-config`                        | `ABCI_CHAIN_CONFIG`        | Optional TOML overriding the built-in chain parameters (devnet only)                        |
-| `--l1.http`                             | `L1_HTTP`                  | The operator's own L1 node, HTTP(S) only, required (see L1 node requirements)               |
-| `--l2.http`                             | `L2_HTTP`                  | alethia-reth's JSON-RPC endpoint, required                                                  |
-| `--l2.auth`                             | `L2_AUTH`                  | alethia-reth's Engine API endpoint, plain `http` only, required                             |
-| `--jwt.secret`                          | `JWT_SECRET`               | Engine API JWT secret file, required                                                        |
-| `--l1.timeout`                          | `ABCI_L1_TIMEOUT`          | Deadline of one L1 read, in seconds (default 3)                                             |
-| `--engine.timeout`                      | `ABCI_ENGINE_TIMEOUT`      | Deadline of one Engine API or EL RPC call, in seconds (default 5)                           |
-| `--prepare.timeout`                     | `ABCI_PREPARE_TIMEOUT`     | `PrepareProposal` deadline in seconds (default 2), below `timeout_propose`                  |
-| `--anchor.hold`                         | `ABCI_ANCHOR_HOLD`         | Seconds a new finalized L1 block waits before the proposer anchors to it (12)               |
-| `--replay-from-genesis`                 | `ABCI_REPLAY_FROM_GENESIS` | With an empty `--data-dir`, replay the whole generation ([Start decision](#start-decision)) |
-| `--metrics.enabled` / `.addr` / `.port` | `METRICS_*`                | Prometheus metrics server (default off, `0.0.0.0:9090`)                                     |
-| `-v`, `--verbosity`                     | `VERBOSITY`                | Log level, 0 = error … 4 = trace (default 2); `RUST_LOG` overrides it                       |
+| Flag                                    | Env                    | Description                                                                    |
+| --------------------------------------- | ---------------------- | ------------------------------------------------------------------------------ |
+| `--abci.addr`                           | `ABCI_ADDR`            | Socket CometBFT's `proxy_app` connects to (default `tcp://127.0.0.1:26658`)    |
+| `--fee-recipient`                       | `ABCI_FEE_RECIPIENT`   | Required explicit local execution beneficiary; receives all base fees and tips |
+| `--data-dir`                            | `ABCI_DATA_DIR`        | Directory of the persisted app states (`state/<height>`), required             |
+| `--chain-config`                        | `ABCI_CHAIN_CONFIG`    | Optional TOML overriding the built-in chain parameters (devnet only)           |
+| `--l1.http`                             | `L1_HTTP`              | The operator's own L1 node, HTTP(S) only, required (see L1 node requirements)  |
+| `--l2.http`                             | `L2_HTTP`              | alethia-reth's JSON-RPC endpoint, required                                     |
+| `--l2.auth`                             | `L2_AUTH`              | alethia-reth's Engine API endpoint, plain `http` only, required                |
+| `--jwt.secret`                          | `JWT_SECRET`           | Engine API JWT secret file, required                                           |
+| `--l1.timeout`                          | `ABCI_L1_TIMEOUT`      | Deadline of one L1 read, in seconds (default 3)                                |
+| `--engine.timeout`                      | `ABCI_ENGINE_TIMEOUT`  | Deadline of one Engine API or EL RPC call, in seconds (default 5)              |
+| `--prepare.timeout`                     | `ABCI_PREPARE_TIMEOUT` | `PrepareProposal` deadline in seconds (default 2), below `timeout_propose`     |
+| `--anchor.hold`                         | `ABCI_ANCHOR_HOLD`     | Seconds a new finalized L1 block waits before the proposer anchors to it (12)  |
+| `--metrics.enabled` / `.addr` / `.port` | `METRICS_*`            | Prometheus metrics server (default off, `0.0.0.0:9090`)                        |
+| `-v`, `--verbosity`                     | `VERBOSITY`            | Log level, 0 = error … 4 = trace (default 2); `RUST_LOG` overrides it          |
 
 The proposer requests one pool build from alethia-reth, with the block number as `slotNumber`
 and the block gas limit as `targetGasLimit`. An empty block is valid. The builder limits the
@@ -348,27 +347,29 @@ store or EL that cannot start the current generation is an operator error: the p
 `refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
 `fatal-evidence.txt`. Nothing is deleted or moved.
 
-An empty store starts at the landed checkpoint that the EL is at, or else at the latest one. It starts
-at the generation's start only while no later checkpoint has landed, or with `--replay-from-genesis`: CometBFT then replays every block of
-the generation, so its peers must hold them all.
+An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
+latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
+halted at s has none above it, so a start at s could not join that chain. The node then syncs s − 1
+and s itself and compares its own hashes at s with the landed ones. While the latest checkpoint is at
+most two blocks above the generation's start, CometBFT starts from genesis instead.
 
-| Case    | App store                                          | EL head                                                                   | Published start                                                               |
-| ------- | -------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Resume  | the current generation                             | any                                                                       | the stored original genesis document                                          |
-| Landed  | empty                                              | a checkpoint s above the generation's start, landed on own finalized L1   | the generation's genesis document, the trust root                             |
-| Genesis | empty, no later landing or `--replay-from-genesis` | the generation's start: S for generation zero, the recovery start c later | the generation's genesis document                                             |
-| Refused | a superseded generation                            | any                                                                       | none: exit 1                                                                  |
-| Waiting | empty                                              | at or below the generation's start, or between two landed checkpoints     | none yet: the EL syncs to the latest checkpoint, or to the start for a replay |
-| Refused | empty                                              | any other block, or none                                                  | none: exit 1                                                                  |
+| Case    | App store                                                   | EL head                                                                                                         | Published start                                   |
+| ------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Resume  | the current generation                                      | any                                                                                                             | the stored original genesis document              |
+| Landed  | empty                                                       | a checkpoint s more than two blocks above the generation's start, landed on own finalized L1                    | the generation's genesis document, the trust root |
+| Genesis | empty, latest checkpoint at most two blocks above the start | the generation's start (S for generation zero, the recovery start c later), or that checkpoint                  | the generation's genesis document                 |
+| Refused | a superseded generation                                     | any                                                                                                             | none: exit 1                                      |
+| Waiting | empty                                                       | below the latest checkpoint: at most two blocks above the generation's start, or between two landed checkpoints | none yet: the EL syncs to the latest checkpoint   |
+| Refused | empty                                                       | any other block, or none                                                                                        | none: exit 1                                      |
 
 - **Landed checkpoint.** The EL head s must be on the settled chain of the current generation that
   own finalized L1 retains: following the parent links of the landing records from the latest
-  landing reaches s, and s's EL hash is its record's. The EL also needs the state at s, s's
-  Etna `extraData` and anchor must agree with own L1, and its blocks must link by parent hash from
-  the header floor up to s: max(start, s − U + 1), lowered to s − 255 and to the checkpoint q that
-  s's anchor proves when those are lower. The app installs its own state after s from that EL and
-  own L1. The trust root is s with the Comet block hash and the EL hash of its landing record. The
-  app publishes it at every start until it commits block s + 1.
+  landing reaches s, and s's EL hash is its record's. The node starts at b = s − 2. The EL also needs
+  the state at b, b's Etna `extraData` and anchor must agree with own L1, and its blocks must link by
+  parent hash from the header floor up to s: max(start, b − U + 1), lowered to b − 255 and to the
+  checkpoint q that b's anchor proves when those are lower. The app installs its own state after b
+  from that EL and own L1. The trust root is s with the Comet block hash of its landing record. The
+  app publishes it at every start until it commits block b + 1.
 - **Genesis document.** A fresh start derives its generation's document from the generation record
   and the start's landing, both proven at own finalized L1.
 - **Superseded blocks above the start.** The EL may keep blocks that the start replaced: an older
@@ -377,20 +378,21 @@ the generation, so its peers must hold them all.
   blocks replace it. Any other EL above the start must be at a landed checkpoint.
 - **Refused.** A store of a superseded generation names the recovery steps: move the app data
   directory and CometBFT's data directory aside, and start again. An EL at another block than the
-  start, off the settled chain, without the blocks above the floor or without its head's state is
-  refused with the block it lacks.
+  start, off the settled chain, without the blocks above the floor or without the state at the height the
+  node starts at is refused with the block it lacks.
 
 The publication is the directory `<data-dir>/comet/`, replaced by rename and never changed in
 place: `genesis.json`, the stock genesis document exactly as `InitChain` verifies it, and, for a
-start at a landed checkpoint only, `bootstrap.json`,
-`{"trust_height": s, "trust_hash": "<Comet block hash>", "app_hash": "<EL block hash>"}`, both
-hashes as 64 upper-case hex characters.
+start below a landed checkpoint only, `bootstrap.json`,
+`{"height": s − 2, "app_hash": "<EL block hash there>", "trust_height": s, "trust_hash": "<Comet block hash of s>"}`,
+both hashes as 64 upper-case hex characters.
 
 `etna-comet start` reads it from `--app-store` before every Comet start, and waits until it exists.
 It installs `genesis.json` as Comet's `genesis_file`. It replaces a different one only while Comet's
 `db_dir` holds no `blockstore.db` or `state.db`, as after `etna-comet init`, and refuses to start
-otherwise. For a published trust root it gives a Comet home without blocks the state after s through
-stock's offline bootstrap, whose light client verifies s, s + 1 and s + 2 from the landed hash. A
+otherwise. For a published trust root it gives a Comet home without blocks the state after s − 2
+through stock's offline bootstrap, whose light client verifies s from the landed hash, and s − 1 and
+s − 2 back from it. A
 home that holds a block is left as it is. A failure refuses the start, and the next one tries again.
 `config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period`
 longer than the age of block s (the default is 168h). Keep `[statesync]` `enable = false`, as
@@ -404,10 +406,14 @@ longer than the age of block s (the default is 168h). Keep `[statesync]` `enable
 2. Start `abci` with an empty `--data-dir`. It points the EL at the latest landed checkpoint s, and
    the EL fetches the blocks up to s from its peers and executes them.
 3. Run `etna-comet start` on an empty CometBFT data directory, with `rpc_servers` that hold
-   the blocks s to s + 2. It block-syncs from s + 1, so its peers must hold those blocks.
+   the blocks s − 2 to s. It block-syncs from s − 1, so its peers must hold the blocks from there on.
 
-While the chain is halted, the blocks s + 1 and s + 2 may not exist yet. A node that lost its stores
-then joins with `--replay-from-genesis` and an EL started as in step 1.
+The same steps join a chain that has halted, also when s is its last block. A validator's key votes
+there again only once the chain has committed the last height it signed.
+
+A node that joins this way holds no older CometBFT blocks. To add another node with the
+generation's full history, copy the app and CometBFT data directories of a stopped node that ran from
+the generation's start, together with its EL's datadir. Never copy its key or its signing state.
 
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.

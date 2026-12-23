@@ -32,7 +32,7 @@ mod finalize;
 mod info;
 /// The `InitChain` handler.
 mod init;
-/// The start of an empty store at a landed checkpoint.
+/// The start of an empty store below a landed checkpoint.
 mod landed;
 /// The `missBitmap` a block's LastCommit gives.
 mod last_commit;
@@ -111,9 +111,6 @@ pub struct AppOptions {
     /// Proposer anchor-move interval; policy only. Tests and the devnet use 1.
     /// Must be nonzero.
     pub anchor_interval: u64,
-    /// Start an empty store at the generation's genesis although a later checkpoint has landed, so
-    /// CometBFT replays every block of the generation.
-    pub replay_from_genesis: bool,
 }
 
 impl Default for AppOptions {
@@ -126,7 +123,6 @@ impl Default for AppOptions {
             prepare_timeout: Duration::from_secs(2),
             anchor_hold: Duration::from_secs(12),
             anchor_interval: ANCHOR_INTERVAL,
-            replay_from_genesis: false,
         }
     }
 }
@@ -142,8 +138,8 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The landed checkpoint the store started at ([`AppState::execution_floor`]); absent after
-    /// `InitChain`.
+    /// The height the store started at, two below a landed checkpoint ([`AppState::trust_root`]);
+    /// absent after `InitChain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
@@ -376,7 +372,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     pub fn status(&self) -> Option<Status> {
         let state = self.state.as_ref()?;
         Some(Status {
-            execution_floor: state.execution_floor.map(|floor| floor.number),
+            execution_floor: state.trust_root.map(|root| root.height),
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
@@ -623,12 +619,12 @@ fn check_stored_state(state: &AppState, params: &ChainParams) -> Result<(), Abci
             state.last_height
         )));
     }
-    if let Some(floor) = &state.execution_floor &&
-        !(state.start_height() < floor.number && floor.number <= state.last_height)
+    if let Some(root) = &state.trust_root &&
+        !(state.start_height() < root.height && root.height <= state.last_height)
     {
         return Err(AbciError::StoredState(format!(
-            "execution floor {} is not above the start {} and at or below the last height {}",
-            floor.number,
+            "the store's first height {} is not above the start {} and at or below the last height {}",
+            root.height,
             state.start_height(),
             state.last_height
         )));

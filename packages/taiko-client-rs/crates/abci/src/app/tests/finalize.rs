@@ -409,7 +409,9 @@ async fn transient_el_error_replies_are_retried_until_the_block_finalizes() {
             EngineCall::NewPayload(hash),
             EngineCall::NewPayload(hash),
             fcu.clone(),
+            EngineCall::HeaderByNumber(6),
             fcu.clone(),
+            EngineCall::HeaderByNumber(6),
             fcu,
         ]
     );

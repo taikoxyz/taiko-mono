@@ -6,16 +6,17 @@ use alloy_primitives::{B256, U256};
 use super::{
     finalize::short_limit,
     landed::{Producer, S},
-    recovery_init::{checkpoint, checkpoint_at, document, request, retained},
+    recovery_init::{checkpoint, document, request, retained},
     *,
 };
 use crate::{
     EngineError, PayloadVerdict,
-    app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
+    app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, header_floor},
     fallback::FALLBACK_KEYS_UPDATED,
     generation::build_genesis,
     l1::{L1Error, layout::inbox},
     rules::chain_id_for,
+    store::TrustRoot,
     test_utils::{
         TestState, filler_accounts, inbox_account, init_chain_request, l1_header,
         recovery_fallback_keys, recovery_fixture, test_options,
@@ -28,6 +29,11 @@ pub(super) async fn decided(app: &App<MockL1, MockEngine>) -> Start {
         Ok(start) => start,
         Err(blocked) => panic!("the start is blocked: {blocked:?}"),
     }
+}
+
+/// The start of a store that `InitChain` started from `genesis`.
+fn resumes(genesis: &crate::GenesisDoc) -> Start {
+    Start::Resume { genesis: Box::new(genesis.clone()), trust: None }
 }
 
 /// The reason one attempt refuses the start; panics otherwise.
@@ -71,7 +77,7 @@ async fn a_fresh_node_at_the_etna_start_starts_from_genesis() {
     init_chain(&mut app, init_chain_request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
     // The restarted node resumes from the same document.
-    assert_eq!(decided(&app).await, Start::Resume(Box::new(doc.clone())));
+    assert_eq!(decided(&app).await, resumes(doc));
 }
 
 /// Unzen preconf blocks the switch dropped stay on the EL above the Etna start: the node starts
@@ -134,7 +140,7 @@ async fn a_store_resumes_its_generation_and_a_superseded_one_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let app = initialized(&fx, dir.path()).await;
     let stored = app.store.load_original_genesis().unwrap().unwrap();
-    assert_eq!(decided(&app).await, Start::Resume(Box::new(stored)));
+    assert_eq!(decided(&app).await, resumes(&stored));
 
     let mut inbox = fx.inbox_with(fx.genesis.genesis_height);
     inbox.recovery_generation = 1;
@@ -170,7 +176,7 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
 
     init_chain(&mut app, request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
-    assert_eq!(decided(&app).await, Start::Resume(Box::new(doc.clone())));
+    assert_eq!(decided(&app).await, resumes(doc));
 
     // A node that ran generation 0 keeps its blocks above c; it starts from the same document.
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
@@ -185,19 +191,6 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     let dir = tempfile::tempdir().unwrap();
     let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
     assert_eq!(decided(&app).await, start);
-
-    // A replay after a later checkpoint publishes the same fixed document.
-    let (fx, l1, engine, w) = recovery_fixture(1, 6);
-    let later = [B256::repeat_byte(0x12), B256::repeat_byte(0xc2)];
-    checkpoint_at(&fx, &l1, &w, 130, 12, later, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    assert!(waits(&app).await.contains("syncs to block 12"));
-    app.opts.replay_from_genesis = true;
-    assert_eq!(decided(&app).await, start);
-    // An EL below the start then syncs to the start, not to the later checkpoint.
-    app.engine().state().chain = [(0, fx.el_chain[0].clone())].into();
-    assert!(waits(&app).await.contains("syncs to block 6"));
 }
 
 #[tokio::test]
@@ -294,8 +287,8 @@ pub(super) fn landed_s(s_hash: B256) -> Landing {
 }
 
 /// An empty store whose EL head is a landed checkpoint s on the settled chain publishes the
-/// generation's original genesis and the landing of s as the trust root: s may be the latest
-/// checkpoint or a parent link away from it.
+/// generation's original genesis and starts two blocks below s, with the landing of s as the trust
+/// root: s may be the latest checkpoint or a parent link away from it.
 #[tokio::test]
 async fn a_fresh_node_at_a_landed_checkpoint_starts_from_its_landing_record() {
     let chains: [fn(B256) -> Vec<Landing>; 3] = [
@@ -309,11 +302,12 @@ async fn a_fresh_node_at_a_landed_checkpoint_starts_from_its_landing_record() {
     for landings in chains {
         let (p, app, _dir) = landed_node(landings).await;
         let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
-        let app_hash = app.engine().state().chain[&S].hash_slow();
+        let app_hash = app.engine().state().chain[&(S - 2)].hash_slow();
         let start = decided(&app).await;
         assert!(matches!(start, Start::Landed { .. }), "{start:?}");
         assert_eq!(start.genesis(), &genesis);
-        let trust = TrustRoot { height: S, hash: S_COMET_HASH, app_hash };
+        let trust =
+            TrustRoot { height: S - 2, app_hash, trust_height: S, trust_hash: S_COMET_HASH };
         assert_eq!(start.trust_root(), Some(trust));
     }
 }
@@ -360,7 +354,7 @@ async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
     assert!(reason.contains("needs its blocks from 0"), "{reason}");
     let (_, app, _dir) = landed_node(|s| vec![landed_s(s)]).await;
     app.engine().state().historical_state.clear();
-    assert!(refused(&app).await.contains(&format!("lacks the state at its block {S}")));
+    assert!(refused(&app).await.contains(&format!("lacks the state at its block {}", S - 2)));
 }
 
 #[tokio::test]
@@ -381,7 +375,7 @@ async fn an_el_at_the_start_joins_at_the_landed_checkpoint() {
     }
     assert!(waits(&app).await.contains(&format!("syncs to block {S}")));
     let start = decided(&app).await;
-    assert_eq!(start.trust_root().unwrap().height, S);
+    assert_eq!(start.trust_root().unwrap().trust_height, S);
 }
 
 /// A key list's log query may take longer than another L1 read.
@@ -411,8 +405,12 @@ async fn publication_replaces_the_earlier_start() {
     let Start::Genesis(start) = decided(&app).await else { panic!("a genesis start") };
     let doc = start.doc.clone();
     let store = Store::volatile(dir.path().into());
-    let trust =
-        TrustRoot { height: 27, hash: B256::repeat_byte(0xab), app_hash: B256::repeat_byte(0xcd) };
+    let trust = TrustRoot {
+        height: 25,
+        app_hash: B256::repeat_byte(0xcd),
+        trust_height: 27,
+        trust_hash: B256::repeat_byte(0xab),
+    };
     let state = fx.expected_state();
     let landed = Start::Landed {
         start: start.clone(),
@@ -429,7 +427,7 @@ async fn publication_replaces_the_earlier_start() {
     let root: serde_json::Value =
         serde_json::from_slice(&std::fs::read(published.join(TRUST_ROOT_FILE)).unwrap()).unwrap();
     let expected = serde_json::json!({
-        "trust_height": 27, "trust_hash": "AB".repeat(32), "app_hash": "CD".repeat(32),
+        "height": 25, "app_hash": "CD".repeat(32), "trust_height": 27, "trust_hash": "AB".repeat(32),
     });
     assert_eq!(root, expected);
 

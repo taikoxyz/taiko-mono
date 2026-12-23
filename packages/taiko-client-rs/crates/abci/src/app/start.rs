@@ -1,5 +1,5 @@
 //! The start decision: before the ABCI socket opens, the own finalized L1, the local EL and the
-//! store decide where this node starts. [`App::open`] installs the state of a start at a landed
+//! store decide where this node starts. [`App::open`] installs the state of a start below a landed
 //! checkpoint, then publishes the CometBFT genesis document, and for such a start the trust root
 //! CometBFT bootstraps its stores from, for its Comet launcher.
 //!
@@ -7,11 +7,8 @@
 //! must do; nothing is moved or deleted, and no fatal evidence is recorded. Own-L1 input that is
 //! missing or not final yet is waited for.
 
-use std::cmp::Ordering;
-
 use alloy_consensus::Header;
-use alloy_primitives::{B256, hex};
-use serde::Serialize;
+use alloy_primitives::B256;
 use tracing::info;
 
 use super::{
@@ -24,53 +21,47 @@ use crate::{
     genesis::{GenesisDoc, GenesisError},
     l1::{L1Source, ReadBounded, layout::inbox},
     rules::decode_extra_data_prefix,
-    store::{AppState, Store, StoreError},
+    store::{AppState, Store, StoreError, TrustRoot},
     types::{AnchorState, ParentInfo},
 };
 
 /// The file of the published genesis document, under [`Store::start_dir`].
 pub const GENESIS_FILE: &str = "genesis.json";
 
-/// The file of the published trust root, under [`Store::start_dir`]; only a start at a landed
+/// The file of the published trust root, under [`Store::start_dir`]; only a start below a landed
 /// checkpoint has one.
 pub const TRUST_ROOT_FILE: &str = "bootstrap.json";
+
+/// How far below a landed checkpoint s a node starts. CometBFT's state after b takes the headers
+/// b, b + 1 and b + 2, and a chain that halted at s has none above it.
+const START_DEPTH: u64 = 2;
 
 /// Where this node starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The store holds the current generation's state: CometBFT resumes from its own data.
-    Resume(Box<GenesisDoc>),
-    /// The EL head is the landed checkpoint `trust` above the generation's start, and the store is
-    /// empty or holds that checkpoint's state: CometBFT bootstraps its stores there and block-syncs
-    /// from the next height.
+    Resume {
+        /// The generation's stored genesis document.
+        genesis: Box<GenesisDoc>,
+        /// The trust root the store started from, until it commits a block: CometBFT may not have
+        /// bootstrapped before that. One that stored a block ignores it.
+        trust: Option<TrustRoot>,
+    },
+    /// The store is empty and the EL head is a landed checkpoint: the app and CometBFT start
+    /// [`START_DEPTH`] below it, at `trust`, and CometBFT block-syncs from the next height.
     Landed {
         /// The current generation's start.
         start: Box<GenerationStart>,
-        /// The checkpoint.
+        /// Where the node starts.
         trust: TrustRoot,
-        /// The own-L1 anchor of its block.
+        /// The own-L1 anchor of the block there.
         anchor: Box<AnchorState>,
-        /// Its block as the parent of the next one.
+        /// That block as the parent of the next one.
         parent: Box<ParentInfo>,
     },
-    /// The store is empty, the EL head is the generation's start or a superseded chain's block
-    /// above it, and no later checkpoint has landed or the operator asked for a replay: CometBFT
-    /// starts from genesis.
+    /// The store is empty and no checkpoint has landed more than [`START_DEPTH`] above the
+    /// generation's start: CometBFT starts from genesis.
     Genesis(Box<GenerationStart>),
-}
-
-/// A landed checkpoint s, as own finalized L1 records it and `etna-comet start` takes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct TrustRoot {
-    /// The height s, the light client's `trust_height`.
-    #[serde(rename = "trust_height")]
-    pub height: u64,
-    /// The Comet block hash landed at s, the light client's `trust_hash`.
-    #[serde(rename = "trust_hash", serialize_with = "upper_hex")]
-    pub hash: B256,
-    /// The app hash after s, which is its EL block hash.
-    #[serde(serialize_with = "upper_hex")]
-    pub app_hash: B256,
 }
 
 /// Why the node does not start.
@@ -93,21 +84,22 @@ impl Start {
     /// The genesis document CometBFT must hold.
     pub fn genesis(&self) -> &GenesisDoc {
         match self {
-            Self::Resume(genesis) => genesis,
+            Self::Resume { genesis, .. } => genesis,
             Self::Genesis(start) | Self::Landed { start, .. } => &start.doc,
         }
     }
 
-    /// The trust root, for a start at a landed checkpoint only.
+    /// The trust root, if CometBFT starts from one.
     pub fn trust_root(&self) -> Option<TrustRoot> {
         match self {
             Self::Landed { trust, .. } => Some(*trust),
-            Self::Resume(_) | Self::Genesis(_) => None,
+            Self::Resume { trust, .. } => *trust,
+            Self::Genesis(_) => None,
         }
     }
 
     /// Replaces the start published in `store` with this one: the genesis document's exact
-    /// `genesis.json` bytes and, for a start at a landed checkpoint, the trust root.
+    /// `genesis.json` bytes and the trust root, if any.
     pub fn publish(&self, store: &Store) -> Result<(), StoreError> {
         let genesis = format!("{}\n", self.genesis().to_json_pretty()).into_bytes();
         let mut files = vec![(GENESIS_FILE, genesis)];
@@ -164,11 +156,6 @@ pub(super) fn header_floor(start: u64, height: u64, unsettled_limit: u64) -> u64
         .min(start.max(height.saturating_sub(unsettled_limit.saturating_sub(1))))
 }
 
-/// `hash` as the bare upper-case hex CometBFT prints.
-fn upper_hex<S: serde::Serializer>(hash: &B256, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&hex::encode_upper(hash))
-}
-
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Builds the app over `store` and publishes where it starts, before anything serves it. The
     /// start an earlier process published is withdrawn first, so a launcher waits for this
@@ -185,13 +172,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
         let start = app.decide_start().await?;
         match &start {
-            Start::Landed { start, trust, anchor, parent } if app.state.is_none() => {
+            Start::Landed { start, trust, anchor, parent } => {
                 app.install_landed(start, *trust, anchor, parent).await.map_err(Box::new)?;
             }
-            Start::Genesis(start) if app.state.is_none() => {
-                app.install_start(start).await.map_err(Box::new)?;
-            }
-            _ => {}
+            Start::Genesis(start) => app.install_start(start).await.map_err(Box::new)?,
+            Start::Resume { .. } => {}
         }
         start.publish(&publication)?;
         info!(
@@ -227,19 +212,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "the Etna start is not written at the own finalized L1 block {finalized}"
             )));
         }
-        let Some(state) = &self.state else { return self.fresh_start(&frontier).await };
-        let resume = self.resume(state, &frontier)?;
-        // Until a block above s commits, CometBFT may not have bootstrapped, so the trust root is
-        // derived and published again. One that stored a block ignores it.
-        let Some(floor) = state.execution_floor.filter(|floor| floor.number == state.last_height)
-        else {
-            return Ok(resume);
-        };
-        let head = self.el_head().await?.number;
-        match head.cmp(&floor.number) {
-            Ordering::Less => Err(self.sync_el(floor.number, floor.hash, head).await),
-            Ordering::Equal => self.fresh_start(&frontier).await,
-            Ordering::Greater => Ok(resume),
+        match &self.state {
+            Some(state) => self.resume(state, &frontier),
+            None => self.fresh_start(&frontier).await,
         }
     }
 
@@ -268,15 +243,19 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         match self.store.load_original_genesis() {
-            Ok(Some(genesis)) => Ok(Start::Resume(Box::new(genesis))),
+            Ok(Some(genesis)) => Ok(Start::Resume {
+                genesis: Box::new(genesis),
+                trust: state.trust_root.filter(|root| root.height == state.last_height),
+            }),
             Ok(None) => Err(refuse("the app store holds a state but no original genesis document")),
             Err(error) => Err(refuse(error.to_string())),
         }
     }
 
-    /// An empty store's start: the latest landed checkpoint, or an earlier one that the EL head is
-    /// at. The generation's start (also under a superseded chain's blocks) is the start only until
-    /// a later checkpoint lands, or for [`AppOptions::replay_from_genesis`].
+    /// An empty store's start: below the landed checkpoint that the EL head is at, or else below
+    /// the latest one, once the EL has synced to it. It is the generation's start (also under a
+    /// superseded chain's blocks) only while no checkpoint has landed more than [`START_DEPTH`]
+    /// above that, so a replay from genesis to the latest checkpoint stays that short.
     async fn fresh_start(&self, frontier: &AnchorState) -> Result<Start, Blocked> {
         let generation = frontier.inbox.recovery_generation;
         let fixed = self.generation_start(frontier).await?;
@@ -287,27 +266,28 @@ impl<L: L1Source, E: Engine> App<L, E> {
         // start and the first commit replaces it.
         let current = decode_extra_data_prefix(&head.extra_data)
             .is_ok_and(|prefix| prefix.generation >= generation);
-        if head.number > start && current {
+        let (latest, hash) =
+            (frontier.inbox.last_checkpoint_height, frontier.inbox.last_checkpoint_hash);
+        let lowest = latest.min(start + START_DEPTH + 1);
+        if head.number > start && head.number >= lowest && current {
             return self.landed_start(fixed, frontier, head).await;
         }
-        let (target, hash) = if self.opts.replay_from_genesis {
-            (start, fixed.start_hash())
-        } else {
-            (frontier.inbox.last_checkpoint_height, frontier.inbox.last_checkpoint_hash)
-        };
-        if head.number < start || target > start {
-            return Err(self.sync_el(target, hash, head.number).await);
+        if head.number < start || latest > start {
+            return Err(self.sync_el(latest, hash, head.number).await);
         }
-        let block = if head.number == start {
-            head
-        } else {
-            self.required_header(start, start, "the generation's start").await?
-        };
+        self.genesis_start(fixed).await
+    }
+
+    /// The start from genesis on the EL's block at the generation's start.
+    async fn genesis_start(&self, fixed: GenerationStart) -> Result<Start, Blocked> {
+        let start = fixed.start_height();
+        let block = self.required_header(start, start, "the generation's start").await?;
         if block.hash_slow() != fixed.start_hash() {
             return Err(refuse(format!(
-                "the EL's block {start} is {}, not generation {generation}'s start {}: restore or \
-                 roll the EL back to the start",
+                "the EL's block {start} is {}, not generation {}'s start {}: restore or roll the \
+                 EL back to the start",
                 block.hash_slow(),
+                fixed.anchor.inbox.recovery_generation,
                 fixed.start_hash()
             )));
         }
@@ -324,9 +304,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         read_generation_start(&l1, &self.params, frontier).await.map_err(genesis_blocked)
     }
 
-    /// The start at the EL head s, which must be a landed checkpoint on the settled chain own
+    /// The start below the EL head s, which must be a landed checkpoint on the settled chain own
     /// finalized L1 retains, with its parent-linked headers down to the floor. Its landing record
-    /// is the trust root.
+    /// authenticates the block the node starts at.
     async fn landed_start(
         &self,
         fixed: GenerationStart,
@@ -376,56 +356,78 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 record.el_hash
             )));
         }
-        let prefix = decode_extra_data_prefix(&head.extra_data).map_err(|error| {
-            refuse(format!("the EL's block {s} has no Etna extraData: {error}"))
+        if s <= start + START_DEPTH {
+            return self.genesis_start(fixed).await;
+        }
+        let b = s - START_DEPTH;
+        let mut base = head;
+        while base.number > b {
+            base = self.parent_of(&base, b).await?;
+        }
+        let prefix = decode_extra_data_prefix(&base.extra_data).map_err(|error| {
+            refuse(format!("the EL's block {b} has no Etna extraData: {error}"))
         })?;
         let anchor = self.own_anchor(prefix.anchor).await?;
         if prefix.generation != generation ||
             anchor.inbox.recovery_generation != generation ||
-            head.parent_beacon_block_root != Some(anchor.state_root)
+            base.parent_beacon_block_root != Some(anchor.state_root)
         {
             return Err(refuse(format!(
-                "the EL's block {s} contradicts its own-L1 anchor {}",
+                "the EL's block {b} contradicts its own-L1 anchor {}",
                 prefix.anchor
             )));
         }
         let (q, q_hash) = (anchor.inbox.last_checkpoint_height, anchor.inbox.last_checkpoint_hash);
-        // q may sit one below the installed range (q = s - U): its child's parentHash proves it.
-        let floor = header_floor(start, s, self.params.unsettled_limit).min(q + 1).min(s);
-        let mut found =
-            (q == s && q_hash == record.el_hash) || (q + 1 == s && head.parent_hash == q_hash);
-        let mut child = head.clone();
+        // q may sit one below the installed range (q = b - U): its child's parentHash proves it.
+        let proves_q = |header: &Header| {
+            (header.number == q && header.hash_slow() == q_hash) ||
+                (header.number == q + 1 && header.parent_hash == q_hash)
+        };
+        let floor = header_floor(start, b, self.params.unsettled_limit).min(q + 1).min(b);
+        let mut found = proves_q(&base);
+        let mut child = base.clone();
         let mut grandparent_timestamp = None;
-        for number in (floor..s).rev() {
-            let header =
-                self.required_header(number, floor, "a start at a landed checkpoint").await?;
-            if header.hash_slow() != child.parent_hash {
-                return Err(refuse(format!(
-                    "the EL's block {number} is not the parent of its block {}: install the EL \
-                     from a published snapshot",
-                    number + 1
-                )));
-            }
-            found |= (number == q && header.hash_slow() == q_hash) ||
-                (number == q + 1 && header.parent_hash == q_hash);
-            grandparent_timestamp.get_or_insert(header.timestamp);
-            child = header;
+        while child.number > floor {
+            child = self.parent_of(&child, floor).await?;
+            found |= proves_q(&child);
+            grandparent_timestamp.get_or_insert(child.timestamp);
         }
         if !found {
             return Err(refuse(format!(
-                "the checkpoint {q} that block {s}'s anchor proves is not on the EL's chain"
+                "the checkpoint {q} that block {b}'s anchor proves is not on the EL's chain"
             )));
         }
-        self.check_state(&head).await?;
-        let trust = TrustRoot { height: s, hash: record.comet_hash, app_hash: record.el_hash };
-        let grandparent_timestamp = grandparent_timestamp.expect("the floor is below s > start");
-        let parent = parent_info(&head, record.el_hash, grandparent_timestamp);
+        self.check_state(&base).await?;
+        let trust = TrustRoot {
+            height: b,
+            app_hash: base.hash_slow(),
+            trust_height: s,
+            trust_hash: record.comet_hash,
+        };
+        let grandparent_timestamp = grandparent_timestamp.expect("the floor is below b > start");
+        let parent = parent_info(&base, trust.app_hash, grandparent_timestamp);
         Ok(Start::Landed {
             start: Box::new(fixed),
             trust,
             anchor: Box::new(anchor),
             parent: Box::new(parent),
         })
+    }
+
+    /// The EL's canonical parent of its block `child`, for a landed start that needs the EL's
+    /// blocks from `floor` on.
+    async fn parent_of(&self, child: &Header, floor: u64) -> Result<Header, Blocked> {
+        let number = child.number - 1;
+        let header =
+            self.required_header(number, floor, "a start below a landed checkpoint").await?;
+        if header.hash_slow() != child.parent_hash {
+            return Err(refuse(format!(
+                "the EL's block {number} is not the parent of its block {}: install the EL from a \
+                 published snapshot",
+                child.number
+            )));
+        }
+        Ok(header)
     }
 
     /// The slot 257 record of `height` proven at the frontier, if it is a landing of the

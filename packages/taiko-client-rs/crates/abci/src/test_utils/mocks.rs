@@ -485,8 +485,12 @@ pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) ->
 }
 
 impl MockEngineState {
-    /// Makes the known block `head` and its known ancestors canonical, dropping blocks above.
+    /// Makes the known block `head` and its known ancestors canonical, dropping blocks above. Like
+    /// alethia-reth, keeps the chain when `head` is already on it.
     fn canonicalize(&mut self, head: &Header) {
+        if self.chain.get(&head.number).is_some_and(|h| h.hash_slow() == head.hash_slow()) {
+            return;
+        }
         self.chain.retain(|number, _| *number <= head.number);
         let mut cursor = Some(head.clone());
         while let Some(header) = cursor {
@@ -779,12 +783,16 @@ mod tests {
             Ok(PayloadVerdict::Valid)
         );
         assert_eq!(engine.header_by_number(2).await, Ok(Some(b2)));
-        assert_eq!(engine.header_by_number(3).await, Ok(Some(c2)));
+        assert_eq!(engine.header_by_number(3).await, Ok(Some(c2.clone())));
 
         assert_eq!(
             engine.forkchoice(a.hash_slow(), B256::ZERO, B256::ZERO).await,
             Ok(PayloadVerdict::Valid)
         );
-        assert_eq!(engine.header_by_number(2).await, Ok(None), "blocks above the head drop");
+        assert_eq!(
+            engine.header_by_number(3).await,
+            Ok(Some(c2)),
+            "a canonical head keeps the chain"
+        );
     }
 }
