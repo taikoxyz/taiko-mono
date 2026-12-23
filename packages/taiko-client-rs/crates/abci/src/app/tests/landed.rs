@@ -167,6 +167,40 @@ async fn a_landed_start_installs_the_executed_state() {
     assert_eq!(published(dir.path()), (files.0, None), "it resumes from its own data");
 }
 
+/// A node restarts on an own L1 that shows only a landing below the checkpoint s it joined at. It
+/// waits, and trusts the chain once that L1 shows s: its store has no Comet hash at s − 2, and a
+/// match at s − 1 says nothing about s.
+#[tokio::test]
+async fn a_restart_on_a_lagging_l1_waits_for_the_checkpoint_the_node_joined_at() {
+    let fx = short_limit();
+    let p = Producer::run(&fx).await;
+    let chain = p.app.engine().state().chain.clone();
+    let landing =
+        |height: u64, parent| (height, parent, chain[&height].hash_slow(), p.comet_hash(height));
+    for (head, latest) in [(B, B), (B + 1, B), (B + 1, B + 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = open(&fx, p.landed(&fx), dir.path()).await.unwrap();
+        info(&mut app).await.unwrap();
+        let (executed, rest) = p.above(B)[..2].split_at(usize::try_from(head - B).unwrap());
+        run_blocks(&mut app, executed).await;
+
+        let (l1, engine) = (p.joiner(&fx).0, app.engine().reopen());
+        let number = l1.state().finalized + 1;
+        plant_landings(&fx, &l1, number, &[landing(latest, 4)]);
+        drop(app);
+        let mut app = open(&fx, (l1, engine), dir.path()).await.unwrap();
+        let looked = app.refresh_trust().await;
+        assert!(looked.is_ok(), "head {head}, landed {latest}: {looked:?}");
+        assert!(!app.trust.is_ready(), "head {head}, landed {latest}");
+
+        plant_landings(&fx, app.l1(), number + 1, &[landing(S, latest)]);
+        info(&mut app).await.unwrap();
+        run_blocks(&mut app, rest).await;
+        app.refresh_trust().await.unwrap();
+        assert!(app.trust.is_ready(), "head {head}: {:?}", app.trust.reason);
+    }
+}
+
 /// On a chain that halted at s, CometBFT may enter consensus right above the start, before the
 /// node has finalized a block, and it goes on at s + 1: at both the node proposes and accepts the
 /// block as the producer did.
