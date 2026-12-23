@@ -7,7 +7,10 @@ use async_trait::async_trait;
 use super::*;
 use crate::{
     contracts::AlreadySettled,
-    test_utils::chain::{self, Chain, State},
+    test_utils::{
+        chain::{self, Chain, State},
+        exported_metrics,
+    },
     tx::LandingReceipt,
 };
 
@@ -35,6 +38,7 @@ enum Landing {
 
 struct Control {
     landing: Landing,
+    fee: u128,
     on_prove: Option<Hook>,
     on_land: Option<Hook>,
     refuse: Option<ProofError>,
@@ -85,7 +89,7 @@ impl LandingSender for Backend {
                 ))
             }
             Landing::Temporary => {
-                return Err(LanderError::Temporary("mempool deadline expired".into()))
+                return Err(LanderError::Transaction("mempool deadline expired".into()))
             }
             Landing::Revert => false,
             Landing::Success => true,
@@ -99,6 +103,7 @@ impl LandingSender for Backend {
             transaction_hash: B256::repeat_byte(7),
             block_number: LANDED_AT,
             success,
+            fee: control.fee,
         })
     }
 }
@@ -115,6 +120,7 @@ impl Fixture {
         let chain = Arc::new(Chain::new(0, tip));
         let control = Control {
             landing: Landing::Success,
+            fee: 0,
             on_prove: None,
             on_land: None,
             refuse: None,
@@ -291,15 +297,18 @@ impl ProofProvider for DelayedProof {
 }
 
 #[tokio::test(start_paused = true)]
-async fn proof_deadline_retries_and_backend_rejection_stops_without_landing() {
+async fn proof_failures_retry_and_backend_rejection_stops_without_landing() {
     let fixture = Fixture::new(END);
     let mut runner = fixture.with_proofs(Arc::new(DelayedProof));
-    assert!(matches!(runner.step().await, Err(LanderError::Temporary(_))));
-    assert!(matches!(runner.step().await, Err(LanderError::Temporary(_))));
+    assert!(matches!(runner.step().await, Err(LanderError::Proof(_))));
+    assert!(matches!(runner.step().await, Err(LanderError::Proof(_))));
     assert_eq!(fixture.counts(), (1, 0, 0));
+    let mut runner = fixture.runner();
+    fixture.control().refuse = Some(ProofError::Temporary("busy".into()));
+    assert!(matches!(runner.step().await, Err(LanderError::Proof(_))));
     fixture.control().refuse = Some(ProofError::Rejected("immutable statement".into()));
-    assert!(matches!(fixture.runner().step().await, Err(LanderError::Safety(_))));
-    assert_eq!(fixture.counts(), (2, 1, 0));
+    assert!(matches!(runner.step().await, Err(LanderError::Safety(_))));
+    assert_eq!(fixture.counts(), (2, 2, 0));
 }
 
 #[tokio::test]
@@ -401,15 +410,34 @@ async fn a_pending_competing_landing_keeps_the_batch() {
     }
 }
 
+/// A landing that reverts in its block, as after a competing landing that covers part of its batch,
+/// is sent again with the same proof.
 #[tokio::test]
-async fn mined_revert_rebuilds_and_lands_again() {
+async fn a_mined_revert_keeps_the_proved_batch_while_it_still_lands() {
+    const ETHER: u128 = 1_000_000_000_000_000_000;
     let fixture = Fixture::new(END);
     fixture.control().landing = Landing::Revert;
+    fixture.control().on_land = Some(Box::new(|chain| chain.land(END - 1)));
+    fixture.control().fee = ETHER / 4;
     let mut runner = fixture.runner();
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+    assert!(matches!(runner.step().await, Err(LanderError::Transaction(_))));
+    let exported = exported_metrics();
+    assert!(exported.contains("lander_landings_total{outcome=\"reverted\"} 1\n"));
+    assert!(exported.contains("lander_l1_fees_eth_total 0.25\n"));
     fixture.control().landing = Landing::Success;
+    fixture.control().fee = ETHER / 2;
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(fixture.counts(), (2, 2, 2));
+    assert_eq!(fixture.counts(), (1, 1, 2));
+    let exported = exported_metrics();
+    assert!(exported.contains("lander_landings_total{outcome=\"reverted\"} 1\n"));
+    assert!(!exported.contains("lander_landings_total{outcome=\"settled\"} 0\n"));
+    assert!(exported.contains("lander_l1_fees_eth_total 0.75\n"));
+
+    // A competing landing that covers the whole batch leaves nothing to send again.
+    let fixture = Fixture::new(END);
+    fixture.control().landing = Landing::Revert;
+    fixture.control().on_land = Some(Box::new(|chain| chain.land(END)));
+    assert_eq!(fixture.runner().step().await.unwrap(), StepOutcome::Rebuild);
 }
 
 /// A kept batch that no longer lands is dropped without proving or sending.

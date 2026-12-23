@@ -30,20 +30,6 @@ pub enum BftError {
     /// The block does not hold exactly one transaction.
     #[error("expected exactly one Etna transaction, got {0}")]
     TransactionCount(usize),
-    /// The encoding is empty or has more than `u32::MAX` parts.
-    #[error("invalid native block part-set length")]
-    PartSetLength,
-}
-
-/// A block, its original protobuf and its commit certificate.
-#[derive(Clone, Copy)]
-pub struct CertifiedBlockRef<'a> {
-    /// Decoded block.
-    pub block: &'a Block,
-    /// Original protobuf; evidence is committed from these bytes.
-    pub raw_block: &'a [u8],
-    /// The block's own certificate.
-    pub commit: &'a Commit,
 }
 
 /// The `sha2` SHA-256 behind the SDK's hashing traits, so the guest needs no SDK crypto.
@@ -185,30 +171,20 @@ pub fn commit_hash(commit: &Commit) -> Hash {
     )
 }
 
-/// The 64-KiB part-set header of the original block protobuf. Never rebuild the block through
-/// the SDK domain types, which rewrite evidence. Callers must bound untrusted input size.
-pub fn block_parts(block: &RawBlock) -> Result<tendermint::block::parts::Header, BftError> {
-    let bytes = block.encode_to_vec();
-    if bytes.is_empty() {
-        return Err(BftError::PartSetLength);
-    }
-    let parts = bytes.chunks(65_536).map(<[u8]>::to_vec).collect::<Vec<_>>();
-    tendermint::block::parts::Header::new(
-        u32::try_from(parts.len()).map_err(|_| BftError::PartSetLength)?,
-        merkle(&parts),
-    )
-    .map_err(|_| BftError::PartSetLength)
-}
-
-/// Checks the body against the header's commitments and returns its one transaction. The last
-/// commit must be empty at start + 1 and present after it. A certificate signs only the
-/// header, so landed blocks need this too. `app_hash` is not checked.
-pub fn verify_body_at_start<'a>(
-    pair: CertifiedBlockRef<'a>,
+/// Decodes the canonical block bytes and checks the body against the header's commitments. The
+/// block must hold one transaction, and its last commit must be empty at start + 1 and present
+/// after it. `verify_native_commit` never sees the body, so landed blocks need this too. `app_hash`
+/// is not checked, and the caller bounds the size.
+///
+/// The canonical bytes can differ from the bytes the validators certified: stock CometBFT ignores
+/// protobuf fields it does not know. So nothing here compares them with a certificate's part-set
+/// header.
+pub fn decode_and_verify_body_at_start(
+    raw_block: &[u8],
     expected_height: u64,
     start_height: u64,
-) -> Result<&'a [u8], BftError> {
-    let block = &pair.block;
+) -> Result<(RawBlock, Block), BftError> {
+    let (raw, block) = super::codec::decode_canonical_block(raw_block)?;
     if block.header.height.value() != expected_height {
         return Err(BftError::Certificate("requested block height mismatch".into()));
     }
@@ -216,13 +192,13 @@ pub fn verify_body_at_start<'a>(
         .checked_add(1)
         .filter(|height| *height <= expected_height)
         .ok_or(BftError::Commitment("generation start"))?;
+    // Before hashing an untrusted list.
+    if block.data.len() != 1 {
+        return Err(BftError::TransactionCount(block.data.len()));
+    }
     if block.header.data_hash != Some(data_hash(&block.data)) {
         return Err(BftError::Commitment("data"));
     }
-    if block.header.evidence_hash.is_none() {
-        return Err(BftError::Commitment("evidence"));
-    }
-    let raw = super::codec::checked_block_proto(pair.raw_block, block)?;
     let evidence = raw
         .evidence
         .as_ref()
@@ -239,9 +215,6 @@ pub fn verify_body_at_start<'a>(
         .collect::<Result<Vec<_>, _>>()?;
     if block.header.evidence_hash != Some(merkle(&evidence)) {
         return Err(BftError::Commitment("evidence"));
-    }
-    if pair.commit.block_id.part_set_header != block_parts(&raw)? {
-        return Err(BftError::Commitment("block part set"));
     }
     match &block.last_commit {
         None if expected_height == first_height => {
@@ -261,12 +234,9 @@ pub fn verify_body_at_start<'a>(
         }
         None => return Err(BftError::Commitment("missing last commit")),
     }
-    let [transaction] = block.data.as_slice() else {
-        return Err(BftError::TransactionCount(block.data.len()));
-    };
     // Check the committed body before reporting forbidden generation-start ancestry.
     if expected_height == first_height && block.last_commit.is_some() {
         return Err(BftError::Commitment("missing or conflicting previous block/commit"));
     }
-    Ok(transaction)
+    Ok((raw, block))
 }

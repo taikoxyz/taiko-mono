@@ -20,6 +20,8 @@ pub mod extra_data;
 pub mod fallback;
 /// Validated consensus identities and stock key JSON.
 pub mod key;
+/// A raw L1 header, read by position.
+pub mod l1_header;
 /// The `missBitmap` of a block's LastCommit.
 pub mod miss;
 /// Canonical deployment data and pure parameter validation.

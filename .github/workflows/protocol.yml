@@ -244,7 +244,7 @@ jobs:
     if: needs.build-protocol.outputs.changes == 'true' && github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # SECURITY: the only job that sees TAIKO_KITTY_TOKEN. It never runs PR code or dependency
+    # SECURITY: the only job that sees the GitHub App's key. It never runs PR code or dependency
     # scripts: it applies the patch from build-protocol (generated outputs only, comment-only layout
     # files) onto a fresh checkout, reruns forge fmt itself, and pushes the result.
     permissions:
@@ -377,10 +377,22 @@ jobs:
             --author="${GITHUB_ACTOR} <${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com>"
           echo "push=true" >> "$GITHUB_OUTPUT"
 
+      # A GitHub App rather than GITHUB_TOKEN: pushes made with GITHUB_TOKEN do not trigger workflows,
+      # so the bot commit would become the PR head without any checks having run on it. The token
+      # only works for this repository and is revoked at the end of the job.
+      - name: Create the push token
+        id: app-token
+        if: steps.commit.outputs.push == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Push generated protocol artifacts
         if: steps.commit.outputs.push == 'true'
         env:
-          PUSH_TOKEN: ${{ secrets.TAIKO_KITTY_TOKEN }}
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail

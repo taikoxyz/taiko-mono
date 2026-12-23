@@ -10,11 +10,12 @@ use alloy::{
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::RootProvider;
 use async_trait::async_trait;
-use base_tx_manager::{NoopTxMetrics, SimpleTxManager, TxCandidate, TxManager, TxManagerError};
+use base_tx_manager::{SimpleTxManager, TxCandidate, TxManager, TxManagerError};
 
 use crate::{
     contracts::{AlreadySettled, IEtnaInbox::landCall},
     error::{LanderError, Result},
+    metrics::LanderMetrics,
     types::PreparedBatch,
 };
 
@@ -35,6 +36,8 @@ pub struct LandingReceipt {
     pub block_number: u64,
     /// Whether execution succeeded rather than reverted.
     pub success: bool,
+    /// Wei the transaction paid on L1 for its gas and its blobs.
+    pub fee: u128,
 }
 
 /// Sends one landing and waits until it is mined; only fees and the nonce are the sender's choice.
@@ -43,7 +46,8 @@ pub trait LandingSender: Send + Sync {
     /// The signing account.
     fn sender(&self) -> Address;
     /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
-    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()`, which is temporary.
+    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()` and a revert with empty
+    /// data, which are [`LanderError::Transaction`].
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
@@ -86,7 +90,7 @@ impl TxSender {
             EthereumWallet::from(self.signer.clone()),
             self.config.clone(),
             self.chain_id,
-            Arc::new(NoopTxMetrics),
+            Arc::new(LanderMetrics),
         )
         .await
         .map_err(tx_error)
@@ -111,10 +115,14 @@ impl LandingSender for TxSender {
             value: U256::ZERO,
         };
         let receipt = self.manager().await?.send(candidate).await.map_err(tx_error)?;
+        let gas_fee = u128::from(receipt.gas_used) * receipt.effective_gas_price;
+        let blob_fee = u128::from(receipt.blob_gas_used.unwrap_or_default()) *
+            receipt.blob_gas_price.unwrap_or_default();
         Ok(LandingReceipt {
             transaction_hash: receipt.transaction_hash,
             block_number: receipt.block_number.unwrap_or_default(),
             success: receipt.status(),
+            fee: gas_fee + blob_fee,
         })
     }
 }
@@ -143,7 +151,14 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
         TxManagerError::ExecutionReverted { data: Some(ref data), .. }
             if data[..] == AlreadySettled::SELECTOR =>
         {
-            LanderError::Temporary("a pending landing already covers the batch".into())
+            LanderError::Transaction("a pending landing already covers the batch".into())
+        }
+        // The Inbox's own checks revert with data. geth estimates with no more gas than the balance
+        // can pay for, and `land` reverts without data when a call in it runs out of gas.
+        TxManagerError::ExecutionReverted { data: Some(ref data), .. } if data.is_empty() => {
+            LanderError::Transaction(
+                "gas estimation reverted without data; check the landing account's balance".into(),
+            )
         }
         TxManagerError::ExecutionReverted { .. } => {
             LanderError::Reverted(format!("gas estimation rejected land: {error}"))
@@ -154,8 +169,9 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
         TxManagerError::Unsupported(_) => {
             LanderError::Configuration(format!("transaction manager: {error}"))
         }
+        TxManagerError::InsufficientFunds => LanderError::InsufficientFunds,
         TxManagerError::Rpc(_) => LanderError::Temporary("transaction manager RPC failure".into()),
-        error => LanderError::Temporary(format!("transaction manager: {error}")),
+        error => LanderError::Transaction(format!("transaction manager: {error}")),
     }
 }
 
@@ -178,7 +194,7 @@ mod tests {
     fn errors_are_classified_without_rendering_rpc_messages() {
         let secret = "https://alice:password@example.invalid/?api_key=secret";
         let error = tx_error(TxManagerError::Rpc(secret.into()));
-        assert!(error.is_retryable());
+        assert!(matches!(error, LanderError::Temporary(_)));
         assert!(!error.to_string().contains("secret"));
         for data in [None, Some(Bytes::from_static(&[1, 2, 3, 4]))] {
             assert!(matches!(
@@ -190,13 +206,17 @@ mod tests {
             tx_error(TxManagerError::Sign("bad key".into())),
             LanderError::Configuration(_)
         ));
-        for retryable in [
+        assert!(matches!(
+            tx_error(TxManagerError::InsufficientFunds),
+            LanderError::InsufficientFunds
+        ));
+        for unconfirmed in [
+            TxManagerError::ExecutionReverted { reason: None, data: Some(Bytes::new()) },
             TxManagerError::NonceTooLow,
-            TxManagerError::InsufficientFunds,
             TxManagerError::MempoolDeadlineExpired,
             TxManagerError::FeeLimitExceeded { fee: 2, ceiling: 1 },
         ] {
-            assert!(tx_error(retryable).is_retryable());
+            assert!(matches!(tx_error(unconfirmed), LanderError::Transaction(_)));
         }
     }
 

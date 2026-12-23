@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fs, process::Command, time::Duration};
 
 use abci::app::trust::TrustPhase;
 use alloy_primitives::B256;
@@ -134,6 +134,25 @@ async fn kill_at_an_undecided_height(devnet: &mut Devnet) -> Result<u64> {
     Ok(signed)
 }
 
+/// Starts CometBFT `node`, whose key signed the undecided height `signed` with other stores.
+async fn never_signs_at_its_undecided_height(
+    devnet: &Devnet,
+    node: usize,
+    signed: u64,
+) -> Result<()> {
+    let before = devnet.signing_state(node)?;
+    devnet.cmt_restart(node).await?;
+    devnet.wait_for_height(node, signed - 1, WAIT).await?;
+    wait_until("the app's trust", WAIT, POLL, || async {
+        Ok((devnet.abci_status(node).await?.trust_phase == TrustPhase::Ready).then_some(()))
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(before, devnet.signing_state(node)?);
+    assert_eq!(devnet.cmt(node).latest_height().await?, signed - 1);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn a_killed_validator_signs_again_at_its_undecided_height() -> Result<()> {
@@ -154,20 +173,54 @@ async fn a_moved_key_never_signs_at_its_undecided_height() -> Result<()> {
     let mut devnet = Devnet::start(spec).await?;
     let signed = kill_at_an_undecided_height(&mut devnet).await?;
     devnet.swap_keys(0, 2);
-    let before = devnet.signing_state(2)?;
     devnet.app_start(1).await?;
     devnet.cmt_restart(1).await?;
-    devnet.cmt_restart(2).await?;
-    wait_until("the app's trust", WAIT, POLL, || async {
-        Ok((devnet.abci_status(2).await?.trust_phase == TrustPhase::Ready).then_some(()))
-    })
-    .await?;
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(before, devnet.signing_state(2)?);
-    assert_eq!(devnet.cmt(2).latest_height().await?, signed - 1);
+    never_signs_at_its_undecided_height(&devnet, 2, signed).await?;
 
     devnet.swap_keys(0, 2);
     devnet.cmt_restart(0).await?;
     devnet.wait_for_height(0, signed + 2, WAIT).await?;
+    devnet.stop().await
+}
+
+/// Restored stores lack the lock of the key's last signature, also after block sync has brought
+/// them to the height below it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn a_key_with_restored_stores_never_signs_at_its_undecided_height() -> Result<()> {
+    let spec = DevnetSpec { validators: 3, fallback_keys: 2, ..Default::default() };
+    let mut devnet = Devnet::start(spec).await?;
+    devnet.wait_for_height(0, 2, WAIT).await?;
+    devnet.node_stop(0).await;
+    let saved = devnet.app_state(0)?.last_height;
+    let (data, copy) = (devnet.comet_home(0).join("data"), devnet.comet_home(0).join("copy"));
+    ensure!(Command::new("cp").arg("-R").args([&data, &copy]).status()?.success(), "copy {data:?}");
+    devnet.app_start(0).await?;
+    devnet.cmt_restart(0).await?;
+    devnet.wait_for_height(0, saved + 3, WAIT).await?;
+    let signed = kill_at_an_undecided_height(&mut devnet).await?;
+
+    // Land the head, so that the app trusts the chain only once block sync has reached it.
+    devnet.lander_pause().await;
+    let head = devnet.app_state(0)?;
+    devnet
+        .planter()
+        .plant_inbox(&InboxValues {
+            last_checkpoint: Some((head.last_height, head.parent.hash)),
+            checkpoint_comet_hash: Some(head.last_comet_hash),
+            ..Default::default()
+        })
+        .await?;
+    // anvil finalizes latest-2; let the checkpoint become final.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+
+    devnet.app_stop(0).await;
+    devnet.app_rollback(0, saved)?;
+    fs::remove_dir_all(&data)?;
+    fs::rename(&copy, &data)?;
+    devnet.app_start(0).await?;
+    devnet.app_start(1).await?;
+    devnet.cmt_restart(1).await?;
+    never_signs_at_its_undecided_height(&devnet, 0, signed).await?;
     devnet.stop().await
 }

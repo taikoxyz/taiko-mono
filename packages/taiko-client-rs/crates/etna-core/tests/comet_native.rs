@@ -12,19 +12,18 @@ fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
     assert!(Validators::from_members(&[]).is_err());
     assert!(Validators::from_members(&[member(0)]).is_err());
     assert!(Validators::from_members(&[member(u64::MAX)]).is_err());
-    assert!(Validators::from_members(&[member(1), member(1)]).is_err());
+    for power in [1, 2] {
+        assert!(Validators::from_members(&[member(1), member(power)]).is_err());
+    }
     let valid = Validators::from_members(&[member(1)]).unwrap();
     assert_eq!(valid.total_voting_power(), 1);
 }
 
 use alloy_primitives::keccak256;
 use etna_core::comet::{
-    codec::{checked_block_proto, decode_canonical_block, decode_canonical_commit},
+    codec::{CodecError, decode_canonical_block, decode_canonical_commit},
     native::{Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature},
-    verify::{
-        BftError, CertifiedBlockRef, block_parts, commit_hash, verify_body_at_start,
-        verify_native_commit,
-    },
+    verify::{BftError, commit_hash, decode_and_verify_body_at_start, verify_native_commit},
 };
 use k256::ecdsa::SigningKey;
 use prost::Message;
@@ -73,9 +72,6 @@ fn fixture(v: &serde_json::Value) -> (Vec<u8>, Block, Commit, Validators, Vec<Si
         })
         .collect();
     (raw, block, commit, Validators::from_members(&members).unwrap(), keys)
-}
-fn view<'a>(raw: &'a [u8], block: &'a Block, commit: &'a Commit) -> CertifiedBlockRef<'a> {
-    CertifiedBlockRef { raw_block: raw, block, commit }
 }
 /// Validator `index`'s signature of one vote at the block's height and time.
 fn vote_signature(
@@ -145,7 +141,7 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
     for v in fixtures() {
         let (raw, block, commit, validators, _) = fixture(&v);
         let name = v["name"].as_str().unwrap();
-        let proto = checked_block_proto(&raw, &block).unwrap();
+        let (proto, _) = decode_canonical_block(&raw).unwrap();
         assert_eq!(proto.encode_to_vec(), raw, "{name}");
         let restored =
             decode_canonical_commit(&RawCommit::from(commit.clone()).encode_to_vec()).unwrap();
@@ -161,26 +157,27 @@ fn offline_stock_go_vectors_preserve_wire_qc_body_and_foreign_evidence() {
             block.header.version.app == etna_core::comet::APP_VERSION,
             "{name}: {qc:?}"
         );
-        assert_eq!(block_parts(&proto).unwrap(), commit.block_id.part_set_header, "{name}");
         assert_eq!(
             block.header.evidence_hash.unwrap().as_bytes(),
             bytes(&v["evidence_hash"]),
             "{name}"
         );
-        let tx = verify_body_at_start(view(&raw, &block, &commit), block.header.height.value(), 0)
+        let decoded = decode_and_verify_body_at_start(&raw, block.header.height.value(), 0)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(tx, block.data[0], "{name}");
+        assert_eq!(decoded, (proto, block), "{name}");
     }
 }
 
 #[test]
-fn canonical_codecs_reject_unknown_fields_mutated_projection_and_absent_shape() {
-    let (raw, mut block, commit, _, _) = fixture(&fixtures()[0]);
-    block.data[0].push(1);
-    assert!(checked_block_proto(&raw, &block).is_err());
+fn canonical_codecs_reject_unknown_fields_and_absent_shape() {
+    let (raw, _, commit, _, _) = fixture(&fixtures()[0]);
     let mut noncanonical = raw;
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_block(&noncanonical).is_err());
+    assert!(matches!(
+        decode_and_verify_body_at_start(&noncanonical, 1, 0),
+        Err(BftError::Codec(CodecError::NoncanonicalBlock))
+    ));
     let mut noncanonical = RawCommit::from(commit.clone()).encode_to_vec();
     noncanonical.extend_from_slice(&[0xf8, 0x07, 1]);
     assert!(decode_canonical_commit(&noncanonical).is_err());
@@ -190,8 +187,8 @@ fn canonical_codecs_reject_unknown_fields_mutated_projection_and_absent_shape() 
 }
 
 #[test]
-fn native_qc_checks_full_parts_validator_hash_and_late_nil_signatures() {
-    let (raw, block, mut commit, validators, keys) = fixture(&fixtures()[0]);
+fn native_qc_checks_part_set_validator_hash_and_late_nil_signatures() {
+    let (_, block, mut commit, validators, keys) = fixture(&fixtures()[0]);
     resign(&mut commit, &block, &validators, &keys);
     for total in [false, true] {
         let mut changed = commit.clone();
@@ -209,7 +206,6 @@ fn native_qc_checks_full_parts_validator_hash_and_late_nil_signatures() {
             )
             .is_err()
         );
-        assert!(verify_body_at_start(view(&raw, &block, &changed), 1, 0).is_err());
     }
     let mut header = block.header.clone();
     header.validators_hash = Hash::Sha256([9; 32]);
@@ -238,93 +234,83 @@ fn native_qc_checks_full_parts_validator_hash_and_late_nil_signatures() {
     );
 }
 
-fn rebind_block(
-    raw: &mut RawBlock,
-    block: &Block,
-    commit: &mut Commit,
-    validators: &Validators,
-    keys: &[SigningKey],
-) -> Vec<u8> {
-    raw.header = Some(block.header.clone().into());
-    raw.last_commit = Some(block.last_commit.clone().unwrap_or_default().into());
-    commit.block_id.part_set_header = block_parts(raw).unwrap();
-    resign(commit, block, validators, keys);
-    raw.encode_to_vec()
+/// The block's protobuf with the header and last commit of `block`.
+fn encode(raw: &[u8], block: &Block) -> Vec<u8> {
+    let mut proto = RawBlock::decode(raw).unwrap();
+    proto.header = Some(block.header.clone().into());
+    proto.data = Some(tendermint_proto::v0_38::types::Data { txs: block.data.clone() });
+    proto.last_commit = Some(block.last_commit.clone().unwrap_or_default().into());
+    proto.encode_to_vec()
 }
 
 #[test]
 fn empty_ancestry_is_authorized_only_at_checked_nonzero_start_plus_one() {
-    let (raw, mut block, mut commit, validators, keys) = fixture(&fixtures()[0]);
-    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
+    let (raw, mut block, commit, _, _) = fixture(&fixtures()[0]);
     block.header.height = 42u32.into();
-    let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
-    let first = view(&raw, &block, &commit);
-    assert_eq!(verify_body_at_start(first, 42, 41).unwrap(), block.data[0]);
+    let raw = encode(&raw, &block);
+    assert_eq!(decode_and_verify_body_at_start(&raw, 42, 41).unwrap().1, block);
     for wrong_start in [0, 42, u64::MAX] {
-        assert!(verify_body_at_start(first, 42, wrong_start).is_err());
+        assert!(decode_and_verify_body_at_start(&raw, 42, wrong_start).is_err());
     }
 
     block.header.last_block_id = Some(commit.block_id);
-    let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
-    let first = view(&raw, &block, &commit);
-    assert!(verify_body_at_start(first, 42, 41).is_err());
+    let raw = encode(&raw, &block);
+    assert!(decode_and_verify_body_at_start(&raw, 42, 41).is_err());
 }
 
 #[test]
 fn a_last_commit_is_accepted_only_after_the_first_block() {
-    let (raw, mut previous_block, mut previous_commit, validators, keys) = fixture(&fixtures()[0]);
-    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
-    previous_block.header.height = 42u32.into();
-    rebind_block(&mut proto, &previous_block, &mut previous_commit, &validators, &keys);
-
-    let mut block = previous_block.clone();
+    let (raw, mut block, mut previous_commit, _, _) = fixture(&fixtures()[0]);
+    previous_commit.height = 42u32.into();
     block.header.height = 43u32.into();
     block.header.last_block_id = Some(previous_commit.block_id);
     block.header.last_commit_hash = Some(commit_hash(&previous_commit));
-    block.last_commit = Some(previous_commit.clone());
-    let mut commit = previous_commit.clone();
-    let raw = rebind_block(&mut proto, &block, &mut commit, &validators, &keys);
-    let successor = view(&raw, &block, &commit);
+    block.last_commit = Some(previous_commit);
+    let raw = encode(&raw, &block);
 
-    assert!(verify_body_at_start(successor, 43, 41).is_ok());
+    assert_eq!(decode_and_verify_body_at_start(&raw, 43, 41).unwrap().1, block);
 
     let mut changed = block.clone();
     changed.last_commit.as_mut().unwrap().signatures[0] = CommitSig::BlockIdFlagAbsent;
-    let mut changed_commit = commit.clone();
-    let changed_raw = rebind_block(&mut proto, &changed, &mut changed_commit, &validators, &keys);
     assert!(matches!(
-        verify_body_at_start(view(&changed_raw, &changed, &changed_commit), 43, 41),
+        decode_and_verify_body_at_start(&encode(&raw, &changed), 43, 41),
         Err(BftError::Commitment("last commit"))
     ));
 
     for wrong_start in [42, 43, u64::MAX] {
-        assert!(verify_body_at_start(successor, 43, wrong_start).is_err(), "start {wrong_start}");
+        assert!(
+            decode_and_verify_body_at_start(&raw, 43, wrong_start).is_err(),
+            "start {wrong_start}"
+        );
     }
 }
 
+/// Stock CometBFT certifies the bytes that the proposer sent. It ignores a protobuf field that it
+/// does not know, and the round and block id of the first block's unsigned last commit. No header
+/// field commits them, so they must not keep the certified block from verifying.
 #[test]
-fn part_sets_use_exact_65536_byte_boundary_and_empty_input_is_typed_error() {
-    assert!(block_parts(&RawBlock::default()).is_err());
-    for (length, count) in [(65535, 1), (65536, 1), (65537, 2)] {
-        let mut raw = RawBlock {
-            data: Some(tendermint_proto::v0_38::types::Data { txs: vec![vec![1; length - 8]] }),
-            ..Default::default()
-        };
-        while raw.encoded_len() != length {
-            let size = raw.data.as_ref().unwrap().txs[0].len();
-            let next = if raw.encoded_len() < length { size + 1 } else { size - 1 };
-            raw.data.as_mut().unwrap().txs[0].resize(next, 1);
-        }
-        let header = block_parts(&raw).unwrap();
-        assert_eq!(header.total, count);
-        let chunks = raw.encode_to_vec().chunks(65536).map(<[u8]>::to_vec).collect::<Vec<_>>();
-        assert_eq!(
-            header.hash,
-            Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<sha2::Sha256>(
-                &chunks
-            ))
-        );
-    }
+fn a_certified_first_block_verifies_whatever_its_uncommitted_bytes_hold() {
+    let (raw, block, mut commit, validators, keys) = fixture(&fixtures()[0]);
+    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
+    let last_commit = proto.last_commit.as_mut().unwrap();
+    last_commit.round = 7;
+    last_commit.block_id = Some(commit.block_id.into());
+    let mut certified = proto.encode_to_vec();
+    certified.extend_from_slice(&[0xf8, 0x07, 1]);
+    commit.block_id.part_set_header = parts::Header::new(
+        1,
+        Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<sha2::Sha256>(&[
+            certified.clone(),
+        ])),
+    )
+    .unwrap();
+    resign(&mut commit, &block, &validators, &keys);
+    verify_native_commit(&commit, &block.header, &validators, block.header.chain_id.as_str())
+        .unwrap();
+
+    let canonical = RawBlock::decode(certified.as_slice()).unwrap().encode_to_vec();
+    let (_, decoded) = decode_and_verify_body_at_start(&canonical, 1, 0).unwrap();
+    assert_eq!(decoded, block);
 }
 
 #[test]
@@ -358,7 +344,7 @@ fn native_quorum_is_strictly_power_weighted_and_nil_votes_never_add_power() {
 
 #[test]
 fn body_enforces_single_transaction_before_any_envelope_interpretation() {
-    let (raw, mut block, mut commit, _, _) = fixture(&fixtures()[0]);
+    let (raw, mut block, _, _, _) = fixture(&fixtures()[0]);
     let original = RawBlock::decode(raw.as_slice()).unwrap();
     for txs in [vec![], vec![vec![1], vec![2]]] {
         let mut proto = original.clone();
@@ -367,43 +353,48 @@ fn body_enforces_single_transaction_before_any_envelope_interpretation() {
         proto.header = Some(block.header.clone().into());
         proto.data = Some(tendermint_proto::v0_38::types::Data { txs });
         let raw = proto.encode_to_vec();
-        commit.block_id.part_set_header = block_parts(&proto).unwrap();
         assert!(matches!(
-            verify_body_at_start(view(&raw, &block, &commit), 1, 0),
+            decode_and_verify_body_at_start(&raw, 1, 0),
             Err(BftError::TransactionCount(_))
         ));
     }
 }
 
 #[test]
+fn multiple_transactions_fail_before_checking_the_stale_data_hash() {
+    let (raw, ..) = fixture(&fixtures()[0]);
+    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
+    proto.data.as_mut().unwrap().txs.push(vec![2]);
+    assert!(matches!(
+        decode_and_verify_body_at_start(&proto.encode_to_vec(), 1, 0),
+        Err(BftError::TransactionCount(2))
+    ));
+}
+
+#[test]
 fn body_checks_each_header_commitment_but_not_app_hash() {
-    let (raw, original, commit, validators, keys) = fixture(&fixtures()[0]);
+    let (raw, original, _, _, _) = fixture(&fixtures()[0]);
     let mut block = original.clone();
     block.data[0].push(0);
     assert!(matches!(
-        verify_body_at_start(view(&raw, &block, &commit), 1, 0),
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
         Err(BftError::Commitment("data"))
     ));
     let mut block = original.clone();
     block.header.evidence_hash = None;
     assert!(matches!(
-        verify_body_at_start(view(&raw, &block, &commit), 1, 0),
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
         Err(BftError::Commitment("evidence"))
     ));
-    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
     let mut block = original.clone();
     block.header.last_commit_hash = None;
-    let mut resigned = commit.clone();
-    let raw = rebind_block(&mut proto, &block, &mut resigned, &validators, &keys);
     assert!(matches!(
-        verify_body_at_start(view(&raw, &block, &resigned), 1, 0),
+        decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
         Err(BftError::Commitment("genesis last commit"))
     ));
     let mut block = original;
     block.header.app_hash = vec![0; 32].try_into().unwrap();
-    let mut resigned = commit;
-    let raw = rebind_block(&mut proto, &block, &mut resigned, &validators, &keys);
-    verify_body_at_start(view(&raw, &block, &resigned), 1, 0).unwrap();
+    decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0).unwrap();
 }
 
 #[test]

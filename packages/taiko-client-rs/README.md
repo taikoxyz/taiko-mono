@@ -257,7 +257,8 @@ taiko-client lander --l1.http http://l1-node:8545 \
   --comet.http http://localhost:26657 --chain-config ./chain.toml \
   --signing-key ./lander.key \
   --min-blocks 32 --max-blocks 64 --max-batch-wait 300 \
-  --raiko2.url http://raiko2:8080 --raiko2.max-blocks 64
+  --raiko2.url http://raiko2:8080 --raiko2.max-blocks 64 \
+  --metrics.enabled --metrics.port 9091
 ```
 
 A landing may end at any height, so a batch holds one or more complete blocks. The lower of
@@ -303,9 +304,12 @@ overlapping landing), or is replaced at its nonce by the new one.
 A gas estimate that reverts stops the lander while the batch is still current; one whose
 checkpoint moved meanwhile is rebuilt. Estimation runs on the pending block, so an
 `AlreadySettled()` revert is temporary: the batch is kept until the pending landing that covers it
-is mined or dropped. A landing mined as a revert after its estimate passed (a
-competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into EIP-2935)
-is rebuilt with a fresh reference.
+is mined or dropped. A revert whose data the L1 node gives as `0x` is temporary too: geth, and Reth
+from v2.10.0, answer so when the account's balance pays for only part of the gas. An older Reth leaves
+out the data, and the lander stops. A landing can be mined as a revert after its estimate passed,
+because a competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into
+EIP-2935, makes it need more gas. It is then sent again with the same proof while the batch still
+lands, and rebuilt otherwise.
 
 ### Raiko2 SGX proofs
 
@@ -375,7 +379,9 @@ most two blocks above the generation's start, CometBFT starts from genesis inste
 - **Superseded blocks above the start.** The EL may keep blocks that the start replaced: an older
   generation's above c, or Unzen preconf blocks above S that no proposal included. A head whose
   `extraData` names an older generation or is not Etna's counts as the start, and the generation's
-  blocks replace it. Any other EL above the start must be at a landed checkpoint.
+  blocks replace it. Replacing many blocks is slow, so after a recovery
+  [unwind them first](docs/governance-recovery.md#3-start-the-app). Any other EL above the start must
+  be at a landed checkpoint.
 - **Refused.** A store of a superseded generation names the recovery steps: move the app data
   directory and CometBFT's data directory aside, and start again. An EL at another block than the
   start, off the settled chain, without the blocks above the floor or without the state at the height the
@@ -391,12 +397,12 @@ both hashes as 64 upper-case hex characters.
 It installs `genesis.json` as Comet's `genesis_file`. It replaces a different one only while Comet's
 `db_dir` holds no `blockstore.db` or `state.db`, as after `etna-comet init`, and refuses to start
 otherwise. For a published trust root it gives a Comet home without blocks the state after s − 2
-through stock's offline bootstrap, whose light client verifies s from the landed hash, and s − 1 and
-s − 2 back from it. A
-home that holds a block is left as it is. A failure refuses the start, and the next one tries again.
-`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period`
-longer than the age of block s (the default is 168h). Keep `[statesync]` `enable = false`, as
-`etna-comet init` writes it: the app offers and accepts no P2P state-sync snapshot.
+through stock's offline bootstrap, whose light client verifies s from the landed hash, s − 2 back
+from it and s − 1 forward from s − 2, whatever the age of these blocks. A home that holds a block is
+left as it is. A failure refuses the start, and the next one tries again.
+`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). The launcher ignores
+its `trust_period`. Keep `[statesync]` `enable = false`, as `etna-comet init` writes it: the app
+offers and accepts no P2P state-sync snapshot.
 
 #### Join at a landed checkpoint
 
@@ -413,7 +419,8 @@ there again only once the chain has committed the last height it signed.
 
 A node that joins this way holds no older CometBFT blocks. To add another node with the
 generation's full history, copy the app and CometBFT data directories of a stopped node that ran from
-the generation's start, together with its EL's datadir. Never copy its key or its signing state.
+the generation's start, together with its EL's datadir. Never copy its key or its signing state, and
+delete `data/cs.wal` from the copy: it names the key but can lack the lock of the key's last signature.
 
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.
@@ -469,11 +476,13 @@ sign, consensus halts until enough of them return or governance recovery replace
    [p2p]
    persistent_peers = "<sentry id>@<host>:26656,…"   # the only nodes this validator dials
    unconditional_peer_ids = "<sentry id>,…"          # the only nodes that may dial it
+
+   [instrumentation]
+   prometheus = true                     # serves metrics on :26660
    ```
 
    A validator that [joins at a landed checkpoint](#join-at-a-landed-checkpoint) also needs
-   `[statesync]` `rpc_servers`, and may need a longer `trust_period`
-   ([Start decision](#start-decision)).
+   `[statesync]` `rpc_servers` ([Start decision](#start-decision)).
 
    Keep every other setting that `etna-comet init` wrote. For a validator, `etna-comet start` sets what
    START-10-6 requires, whatever `config.toml` or a `CMT_*` variable says (`fixValidatorSettings` in
@@ -513,7 +522,7 @@ sign, consensus halts until enough of them return or governance recovery replace
    ```sh
    taiko-client abci --l1.http http://l1-node:8545 \
      --l2.http http://localhost:8545 --l2.auth http://localhost:8551 --jwt.secret ./jwt.hex \
-     --data-dir ./abci-data --fee-recipient "$L2_FEE_RECIPIENT"
+     --data-dir ./abci-data --fee-recipient "$L2_FEE_RECIPIENT" --metrics.enabled
    ```
 
 6. **Create the signing state** once per chain ID, for a chain this key never signed. The app
@@ -727,6 +736,31 @@ CONS-3.4.
   A staking address that holds no account reads as zero words, so the fallback keys sign.
 - Keep the state needed for replay. Leave `--engine.allow-unwind-canonical-header` disabled to
   protect the canonical head.
+
+### Metrics
+
+With the settings above, each process serves Prometheus metrics at `/metrics`: CometBFT on port
+26660, the app on 9090 and the lander on 9091.
+
+Alert when a process is down. A safety halt exits the app at once with status 2, so `abci_halted`
+cannot show it. These series tell why a running process makes no progress:
+
+- `abci_anchor_age_seconds` is the last block's timestamp minus that of its L1 anchor. A block whose
+  age exceeds `abci_max_anchor_age_seconds` is invalid, so alert well before that.
+- `etna_comet_validator_key_loaded` is 1 while CometBFT runs with the validator key and 0 while it
+  waits without it. A full node does not export it.
+- `lander_retries_total{reason}` counts failed attempts. `proof` means that the prover failed or
+  missed `--proof.timeout`, `insufficient_funds` that the L1 node refused the landing for lack of
+  funds, and `transaction` that the landing reverted or was not confirmed for another reason. A low
+  balance can also revert the gas estimate, which counts as `transaction`, or stops the lander on a
+  Reth before v2.10.0, so monitor the account's balance too.
+- `lander_landings_total{outcome}` counts confirmed landings as `settled` or `reverted`, and
+  `lander_l1_fees_eth_total` is the ETH that both paid on L1. Neither covers a landing that is mined
+  but that the lander could not confirm before `--tx.send-timeout`.
+- `lander_tx_gas_bumps_total` counts the replacements with higher fees that the lander sends every
+  `--tx.resubmission-timeout`. It does not count a replacement sent at once because the L1 node
+  refused the fees.
+- `lander_tx_publish_errors_total` counts sends that got no answer or an RPC error from the L1 node.
 
 ## Development
 

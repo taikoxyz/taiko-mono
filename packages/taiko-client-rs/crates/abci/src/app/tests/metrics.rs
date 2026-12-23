@@ -6,7 +6,7 @@ use alloy_primitives::U256;
 use super::{
     proposal::{
         bft_time, decide, judge, mid_epoch, next_height, prepare, prepare_req, process,
-        process_req, propose,
+        process_req, propose, set_anchor_age,
     },
     signers::{MIN_STAKE, node, snapshot, step},
     *,
@@ -70,6 +70,25 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
         i64::try_from(status.head - status.last_checkpoint_height).unwrap()
     );
     assert_eq!(AbciMetrics::halted().get(), 0);
+}
+
+#[tokio::test]
+async fn a_commit_publishes_the_age_of_its_anchor() {
+    if !in_own_process(module_path!(), "a_commit_publishes_the_age_of_its_anchor") {
+        return;
+    }
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    set_anchor_age(&mut app, 7_100);
+
+    let env = propose(&mut app).await;
+    let (resp, req) = judge(&mut app, &env).await;
+    assert_eq!(resp, response::ProcessProposal::Accept);
+    decide(&mut app, &req).await;
+
+    assert_eq!(AbciMetrics::anchor_age_seconds().get(), 7_100);
+    assert_eq!(AbciMetrics::max_anchor_age_seconds().get(), 7_200);
 }
 
 /// The values of the signing gauges for the `next` and `after` sets.

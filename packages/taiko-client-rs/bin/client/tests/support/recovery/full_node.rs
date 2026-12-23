@@ -61,7 +61,6 @@ impl FullNode {
             ("p2p", "laddr", format!("tcp://127.0.0.1:{}", free_port()?)),
             ("p2p", "persistent_peers", peers.join(",")),
             ("statesync", "rpc_servers", rpc_servers.join(",")),
-            ("statesync", "trust_period", "168h0m0s".into()),
         ] {
             config
                 .entry(section)

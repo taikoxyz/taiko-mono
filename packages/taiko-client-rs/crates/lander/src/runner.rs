@@ -230,10 +230,9 @@ impl Runner {
         let proof = match &job.proof {
             Some(proof) => proof.clone(),
             None => {
-                let proved =
-                    timeout(self.config.proof_timeout, self.proofs.prove(batch)).await.map_err(
-                        |_| LanderError::Temporary("proof provider deadline exceeded".into()),
-                    )?;
+                let proved = timeout(self.config.proof_timeout, self.proofs.prove(batch))
+                    .await
+                    .map_err(|_| LanderError::Proof("proof provider deadline exceeded".into()))?;
                 let proof = match proved {
                     Ok(proof) => proof,
                     Err(ProofError::Cancelled(reason)) => {
@@ -247,9 +246,7 @@ impl Runner {
                         self.oversized = Some((CheckpointId::of(&batch.snapshot), blocks));
                         return Ok(StepOutcome::Rebuild);
                     }
-                    Err(ProofError::Temporary(reason)) => {
-                        return Err(LanderError::Temporary(reason))
-                    }
+                    Err(ProofError::Temporary(reason)) => return Err(LanderError::Proof(reason)),
                     Err(ProofError::Rejected(reason)) => {
                         return Err(LanderError::Safety(format!(
                             "proof provider rejected immutable job: {reason}"
@@ -277,12 +274,18 @@ impl Runner {
             }
             Err(error) => return Err(error),
         };
+        LanderMetrics::landing(&receipt);
         if !receipt.success {
-            // Estimation passed, so the state changed before inclusion; a deterministic failure
-            // would stop at estimation next time.
+            // Estimation passed, so the state changed before inclusion, and the landing may only
+            // need more gas now. A batch that still lands is sent again with a new estimate; a
+            // deterministic failure stops there.
             tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-                "lander landing reverted after estimation; rebuilding");
-            return Ok(StepOutcome::Rebuild);
+                "lander landing reverted after estimation");
+            return if self.current(&self.l1.snapshot().await?, batch).await? {
+                Err(LanderError::Transaction("it reverted in its block".into()))
+            } else {
+                Ok(StepOutcome::Rebuild)
+            };
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
             landed_height = batch.last_height(), "lander landing mined");

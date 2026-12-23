@@ -260,24 +260,20 @@ pub struct Block {
 impl TryFrom<RawBlock> for Block {
     /// Invalid stock header or last certificate.
     type Error = String;
-    /// Drops evidence. Accepts an empty last commit at any height; body verification checks
-    /// that the height allows it.
+    /// Drops evidence. A last commit without signatures counts as absent, at any height: stock
+    /// CometBFT accepts any round and block id in the one of a chain's first block. Body
+    /// verification checks that the height allows it.
     fn try_from(raw: RawBlock) -> Result<Self, Self::Error> {
         let header: tendermint::block::Header = raw
             .header
             .ok_or("missing block header")?
             .try_into()
             .map_err(|e: tendermint::Error| e.to_string())?;
-        let last_commit = if header.height.value() == 1 ||
-            raw.last_commit.as_ref().is_none_or(|c| c == &RawCommit::from(Commit::default()))
-        {
-            if raw.last_commit.as_ref().is_some_and(|c| c != &RawCommit::from(Commit::default())) {
-                return Err("nonempty genesis last commit".into());
-            }
-            None
-        } else {
-            Some(raw.last_commit.ok_or("missing last commit")?.try_into()?)
-        };
+        let last_commit = raw
+            .last_commit
+            .filter(|commit| !commit.signatures.is_empty())
+            .map(TryInto::try_into)
+            .transpose()?;
         Ok(Self { header, data: raw.data.ok_or("missing block data")?.txs, last_commit })
     }
 }

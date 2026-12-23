@@ -15,9 +15,6 @@ pub enum CodecError {
     /// Structurally invalid block.
     #[error("invalid original CometBFT block: {0}")]
     InvalidBlock(String),
-    /// The decoded block differs from the one supplied.
-    #[error("original block differs from domain projection")]
-    ProjectionMismatch,
     /// Not a commit protobuf.
     #[error("invalid restored CometBFT commit protobuf: {0}")]
     MalformedCommit(String),
@@ -46,13 +43,4 @@ pub fn decode_canonical_commit(bytes: &[u8]) -> Result<Commit, CodecError> {
         return Err(CodecError::NoncanonicalCommit);
     }
     raw.try_into().map_err(CodecError::InvalidCommit)
-}
-
-/// Decodes canonical block bytes and requires them to match `projection`.
-pub fn checked_block_proto(bytes: &[u8], projection: &Block) -> Result<RawBlock, CodecError> {
-    let (raw, block) = decode_canonical_block(bytes)?;
-    if block != *projection {
-        return Err(CodecError::ProjectionMismatch);
-    }
-    Ok(raw)
 }

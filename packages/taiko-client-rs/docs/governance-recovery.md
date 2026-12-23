@@ -148,9 +148,9 @@ in a later block's signing set.
   `debug_getRawHeader` the checks need (SYNC-9-16). The start decision checks that the EL holds
   the settled blocks c − 1 and c and the state at c; it never builds a block. The recovered app's
   InitChain checks them again and waits, with trust closed, while they are missing. Keep
-  `--engine.allow-unwind-canonical-header` disabled. The old EL head may stay above c, on the
-  superseded generation's blocks, until the recovered app commits its first block through normal
-  Engine calls. An EL that holds another block at c, or none, first takes the settled one
+  `--engine.allow-unwind-canonical-header` disabled. An EL that still holds the superseded
+  generation's blocks above c is first unwound to c ([step 3](#3-start-the-app)). An EL that holds
+  another block at c, or none, first takes the settled one
   ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
 - Never copy, restore or reset signing state (RECOV-8.2-1..3). Only a move to another host takes the
   latest state along, with the old host stopped. CometBFT keeps one signing state per `chain_id`. A
@@ -179,6 +179,20 @@ registered consensus key. `etna-comet start` sets what a validator needs over `c
 
 ## 3. Start the app
 
+Unwind an EL that still holds the superseded generation's blocks above c to c, the `checkpointHeight`
+of the Inbox's `Recovered` event. Do not unwind an EL that already holds the new generation's blocks:
+the [start decision](../README.md#start-decision) uses its landed checkpoint. Run this with the EL
+stopped, on a validator and on a full node, with the `--chain` and `--datadir` of its
+`alethia-reth node` command:
+
+```sh
+alethia-reth stage unwind --chain <chain> --datadir <datadir> to-block <c>
+```
+
+Without this step, the new generation's first block makes the EL replace all the blocks above c in one
+forkchoice update, whose time grows at least with the square of their number. On a test chain, 400
+blocks took 40 s to replace and 2.4 s to unwind.
+
 Start the EL, then the app on the new directory with the same endpoint, `--chain-config`,
 `--abci.addr` and `--fee-recipient` flags as before:
 
@@ -202,8 +216,8 @@ it makes the decision wait and retry.
 An EL that holds another block at c than the retained landing is refused: the app exits
 1 naming c and the landing's EL hash at c, and publishes nothing. That is no invalid evidence:
 take the settled EL state at c first
-([Take the settled EL state at c](#take-the-settled-el-state-at-c)). An EL whose head is above c
-on the superseded generation's blocks, with the settled block at c, starts as it is.
+([Take the settled EL state at c](#take-the-settled-el-state-at-c)). An EL whose head is still
+above c on the superseded generation's blocks, with the settled block at c, is not refused.
 
 A node that starts once a checkpoint more than two blocks above c has landed joins at the latest
 checkpoint instead ([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)).
