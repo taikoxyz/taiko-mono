@@ -1247,10 +1247,39 @@ func (s *PreconfBlockAPIServer) LatestSeenProposalEventLoop(ctx context.Context)
 func (s *PreconfBlockAPIServer) monitorLatestProposalOnChain(ctx context.Context) {
 	proposal := s.latestSeenProposal
 	if proposal == nil {
+		s.monitorHeadL1OriginOnChain(ctx)
 		return
 	}
 
 	s.monitorProposalOnChain(ctx, proposal)
+}
+
+// monitorHeadL1OriginOnChain monitors the head L1Origin for reorgs. It covers the time between the first sync
+// after a restart and the first proposal that the driver derives.
+func (s *PreconfBlockAPIServer) monitorHeadL1OriginOnChain(ctx context.Context) {
+	s.mutex.Lock()
+	syncReady := s.syncReady
+	s.mutex.Unlock()
+	if !syncReady {
+		return
+	}
+
+	headL1Origin, err := s.rpc.L2.HeadL1Origin(ctx)
+	if err != nil {
+		log.Debug("Failed to get head L1Origin", "err", err)
+		return
+	}
+	if headL1Origin.IsPreconfBlock() {
+		return
+	}
+	header, err := s.rpc.L1.HeaderByNumber(ctx, headL1Origin.L1BlockHeight)
+	if err != nil {
+		log.Error("Failed to get L1 header for head L1Origin", "blockNumber", headL1Origin.L1BlockHeight, "err", err)
+		return
+	}
+	if header.Hash() != headL1Origin.L1BlockHash {
+		s.handleProposalReorg(ctx, nil)
+	}
 }
 
 // monitorProposalOnChain monitors proposals for reorgs.
