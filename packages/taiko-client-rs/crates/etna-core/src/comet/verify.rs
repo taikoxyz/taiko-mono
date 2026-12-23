@@ -173,8 +173,8 @@ pub fn commit_hash(commit: &Commit) -> Hash {
 
 /// Decodes the canonical block bytes and checks the body against the header's commitments. The
 /// block must hold one transaction, and its last commit must be empty at start + 1 and present
-/// after it. A certificate signs only the header, so landed blocks need this too. `app_hash` is
-/// not checked, and the caller bounds the size.
+/// after it. `verify_native_commit` never sees the body, so landed blocks need this too. `app_hash`
+/// is not checked, and the caller bounds the size.
 ///
 /// The canonical bytes can differ from the bytes the validators certified: stock CometBFT ignores
 /// protobuf fields it does not know. So nothing here compares them with a certificate's part-set
