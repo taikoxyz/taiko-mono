@@ -27,31 +27,6 @@ COPY --from=execution-build /alethia-reth ./alethia-reth
 
 FROM ${ALETHIA_RETH_IMAGE} AS execution-runtime
 
-# CONS-3.1-1: validators run the official upstream executable.
-FROM --platform=linux/amd64 cometbft/cometbft:v0.40.1@sha256:58bdcbd31707e85ed61719da3954a5bff7c5344e489a20ca27f79b738baae435 AS comet-amd64
-RUN echo "a80afbf63868df45e8f06a3cb868068f388e40a5e0a28fcfff2c89ee1cbf5e81  /usr/bin/cometbft" | sha256sum -c -
-
-# Upstream published no arm64 executable for v0.40.1: the release has no assets, and the
-# official arm64 image holds the x86-64 one (comet-manifest.json). This unmodified stock source
-# build only keeps arm64 development images complete; it is not the official executable, so
-# `etna-comet start` refuses it.
-FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS comet-arm64
-ARG TARGETPLATFORM
-ARG TARGETARCH
-WORKDIR /cometbft
-RUN test "$TARGETPLATFORM" = "linux/$TARGETARCH" && test "$TARGETARCH" = arm64 && \
-    git init . && \
-    git remote add origin https://github.com/cometbft/cometbft.git && \
-    git fetch --depth=1 origin 22a34944f1b94d090d8a485433716cea8029a596 && \
-    git checkout --detach FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = 22a34944f1b94d090d8a485433716cea8029a596 && \
-    test -z "$(git status --porcelain)" && \
-    TARGETPLATFORM="$TARGETPLATFORM" GOOS=linux GOARCH="$TARGETARCH" CGO_ENABLED=0 make build-linux && \
-    test -z "$(git status --porcelain)" && \
-    cp build/cometbft /usr/bin/cometbft
-
-FROM comet-${TARGETARCH} AS comet
-
 FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS etna-comet-build
 WORKDIR /etna-comet
 COPY packages/taiko-client-rs/tools/etna-comet/go.mod packages/taiko-client-rs/tools/etna-comet/go.sum ./
@@ -103,8 +78,6 @@ COPY --from=etna-comet-build /etna-comet-bin ./etna-comet
 COPY --from=execution-runtime /app/alethia-reth ./alethia-reth
 COPY --from=el-import-build /tmp/etna-el-import ./etna-el-import
 
-COPY --from=comet /usr/bin/cometbft /usr/bin/cometbft
-COPY packages/taiko-client-rs/comet-manifest.json /app/comet-manifest.json
 
 FROM runtime-tools
 COPY --from=build /app/target/release/taiko-client ./taiko-client

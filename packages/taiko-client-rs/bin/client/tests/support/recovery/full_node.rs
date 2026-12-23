@@ -4,7 +4,6 @@ use super::{Commands, Liveness, RecoveredNode, write_private};
 use crate::contracts_support::ContractFixture;
 use abci::{Engine, PayloadVerdict, app::trust::TrustPhase, envelope::ExecutionBlock};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 use std::{fs, net::TcpListener, path::PathBuf, time::Duration};
 use test_harness::{CmtClient, ContractConsensus, StandaloneReth};
 
@@ -138,9 +137,6 @@ pub async fn join_after_landing(
         let status = full.wait_ready(&mut node).await?;
         assert!(status.trust_target.as_ref().unwrap().height >= 12);
         assert_eq!(status.generation, 1);
-        let observer = installed.home.join("data/observer_state.json");
-        let state: Value = serde_json::from_slice(&fs::read(observer)?)?;
-        assert_eq!(state["height"], "0", "a full node signs nothing");
         node.stop().await
     }
     .await;

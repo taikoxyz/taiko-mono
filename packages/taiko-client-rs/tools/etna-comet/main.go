@@ -1,17 +1,18 @@
-// etna-comet runs stock CometBFT for an Etna node and creates validator keys and signing states.
+// etna-comet is stock CometBFT whose `start` runs an Etna node, with commands for validator keys and
+// signing states.
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
+
+	"github.com/cometbft/cometbft/cmd/cometbft/commands"
+	"github.com/cometbft/cometbft/libs/cli"
 )
 
 func run(args []string) error {
 	if len(args) != 0 {
 		switch args[0] {
-		case "start":
-			return start(args[1:])
 		case "keygen":
 			return keygen(args[1:], os.Stdout)
 		case "pop":
@@ -20,7 +21,11 @@ func run(args []string) error {
 			return initState(args[1:])
 		}
 	}
-	return errors.New("expected start, keygen, pop or init-state")
+	root := commands.RootCmd
+	root.Use = "etna-comet"
+	root.AddCommand(commands.InitFilesCmd, commands.ShowNodeIDCmd, commands.VersionCmd, startCommand())
+	root.SetArgs(args)
+	return cli.PrepareBaseCmd(root, "CMT", os.ExpandEnv("$HOME/.cometbft")).Execute()
 }
 
 func main() {

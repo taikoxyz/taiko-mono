@@ -52,16 +52,6 @@ class AlethiaPins(unittest.TestCase):
         self.assertEqual(pin(f"{workflows}test.yml", image), pin(f"{workflows}docker.yml", image))
 
 
-class CometPin(unittest.TestCase):
-    def test_the_image_holds_the_executable_the_manifest_pins(self):
-        manifest = json.loads((ROOT / "comet-manifest.json").read_text())
-        pinned = manifest["platforms"]["linux/amd64"]
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        self.assertIn(f"cometbft/cometbft:v0.40.1@{pinned['artifact']['platform_manifest']} AS comet-amd64", dockerfile)
-        self.assertIn(f'echo "{pinned["sha256"]}  /usr/bin/cometbft" | sha256sum -c -', dockerfile)
-        self.assertIn(manifest["source_commit"], dockerfile)
-
-
 def dockerfile_stages(path):
     """[(stage name or None, instructions)] with continuation lines joined; comments and blank lines dropped."""
     stages, parts = [], []

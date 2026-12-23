@@ -7,8 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 
 use crate::{
     app::{AppNode, free_port},
@@ -64,40 +63,24 @@ pub fn init_signing_state(key_dir: &Path, chain_id: &str) -> Result<()> {
 }
 
 pub fn comet_command(home: &Path, app_store: &Path, key_dir: Option<&Path>) -> Result<Command> {
-    let comet = package("target/etna-comet/cometbft");
     let config: toml::Table =
         toml::from_str(&fs::read_to_string(home.join("config/config.toml"))?)?;
-    let mut manifest: Value = serde_json::from_slice(&fs::read(package("comet-manifest.json"))?)?;
-    let digest = Sha256::digest(
-        fs::read(&comet).with_context(|| format!("{}; run `just comet`", comet.display()))?,
-    );
-    manifest["platforms"] =
-        json!({ platform(): { "sha256": alloy_primitives::hex::encode(digest) } });
-    manifest["configuration"]["consensus.timeout_commit"] =
-        json!(config["consensus"]["timeout_commit"].as_str().context("timeout_commit")?);
-    let manifest_path = home.with_extension("comet-manifest.json");
-    fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
-
     let mut command = Command::new(package("target/etna-comet/etna-comet"));
     command.arg("start").arg("--home").arg(home).arg("--app-store").arg(app_store);
-    command.arg("--comet").arg(comet).arg("--manifest").arg(manifest_path);
     if let Some(key_dir) = key_dir {
         command.arg("--priv-key").arg(key_dir.join("key.json"));
         command.arg("--sign-state-dir").arg(key_dir.join("states"));
+        command
+            .arg("--timeout-commit")
+            .arg(config["consensus"]["timeout_commit"].as_str().context("timeout_commit")?);
         let peers = config["p2p"]["persistent_peers"].as_str().context("persistent_peers")?;
         let mut inbound: Vec<_> = peers.split(',').filter_map(|p| p.split_once('@')).collect();
         let full_node = full_node_key().node_id();
         inbound.push((&full_node, ""));
         let inbound: Vec<_> = inbound.into_iter().map(|(id, _)| id).collect();
-        command.arg("--inbound-peers").arg(inbound.join(","));
+        command.arg("--p2p.unconditional_peer_ids").arg(inbound.join(","));
     }
     Ok(command)
-}
-
-fn platform() -> String {
-    let os = std::env::consts::OS.replace("macos", "darwin");
-    let arch = std::env::consts::ARCH.replace("x86_64", "amd64").replace("aarch64", "arm64");
-    format!("{os}/{arch}")
 }
 
 pub(crate) fn start_validators(
