@@ -172,6 +172,18 @@ func TestStockStartsFromTheBootstrappedState(t *testing.T) {
 	}
 }
 
+// A chain can halt for longer than any trust period in config.toml and still be joined.
+func TestBootstrapJoinsAtACheckpointOlderThanTheTrustPeriod(t *testing.T) {
+	j := newJoining(t)
+	j.config.StateSync.TrustPeriod = time.Nanosecond
+	if done, err := j.bootstrap(t, j.start); err != nil || !done {
+		t.Fatalf("bootstrap %v: %v", done, err)
+	}
+	if err := j.stockStart(t); err != nil {
+		t.Fatalf("stock startup: %v", err)
+	}
+}
+
 // A crash before the first block is saved leaves stores stock cannot start on; the next run rebuilds
 // them.
 func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
