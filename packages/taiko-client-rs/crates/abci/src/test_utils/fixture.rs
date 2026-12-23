@@ -24,12 +24,12 @@ use crate::{
     config::{ChainParams, ChainParamsExt},
     envelope::AnchorWitness,
     fallback::FallbackKeys,
-    genesis::{GenesisWitness, encode_app_state},
+    genesis::GenesisDoc,
     key::ConsensusKey,
     l1::{header::RawL1Header, layout::inbox, verify_anchor_witness},
     rules::chain_id_for,
     store::{AppState, Store},
-    types::{AnchorState, GenesisRecord, InboxFacts, ParentInfo},
+    types::{AnchorState, GenerationRecord, GenesisRecord, InboxFacts, ParentInfo},
 };
 
 /// The knobs of a [`Fixture`]; [`GenesisSpec::new`] gives a valid default.
@@ -86,8 +86,8 @@ pub(crate) struct Fixture {
     pub(crate) inbox: InboxStorage,
     /// The L1 state at `L1_0` (filler accounts, Inbox).
     pub(crate) l1_state: TestState,
-    /// The genesis witness.
-    pub(crate) witness: GenesisWitness,
+    /// The header of block `L1_0`.
+    pub(crate) l1_header: RawL1Header,
     /// The generation key list: the genesis validators, each at power 1.
     pub(crate) fallback_keys: FallbackKeys,
     /// The EL's canonical chain: `[S − 1, S]`, or `[S]` when `S = 0`.
@@ -128,21 +128,18 @@ impl Fixture {
 
         let mut header = l1_header(spec.l1_0, Self::l1_timestamp(spec.l1_0));
         header.state_root = l1_state.state_root();
-        let witness = GenesisWitness {
-            l1_header: RawL1Header::from(&header),
-            inbox: l1_state.witness(params.inbox, &inbox::genesis_slots(spec.genesis_height)),
-        };
+        let l1_header = RawL1Header::from(&header);
 
         let request = InitChain {
             time: Time::from_unix_timestamp(
-                i64::try_from(witness.l1_header.timestamp()).expect("timestamp fits i64"),
+                i64::try_from(l1_header.timestamp()).expect("timestamp fits i64"),
                 0,
             )
             .expect("valid genesis time"),
             chain_id: chain_id_for(&params, spec.recovery_generation).unwrap(),
             consensus_params: consensus_params(),
             validators: validator_updates(&fallback_keys.validator_set()),
-            app_state_bytes: encode_app_state(&witness).into(),
+            app_state_bytes: Default::default(),
             initial_height: Height::from(1u32),
         };
 
@@ -152,7 +149,7 @@ impl Fixture {
             max_anchor_age,
             inbox,
             l1_state,
-            witness,
+            l1_header,
             fallback_keys,
             el_chain,
             request,
@@ -162,7 +159,7 @@ impl Fixture {
     /// An L1 finalized at `L1_0` whose Inbox serves the generation key list.
     pub(crate) fn l1(&self) -> MockL1 {
         let l1 = MockL1::new(self.genesis.l1_0);
-        l1.insert_header(self.witness.l1_header.clone());
+        l1.insert_header(self.l1_header.clone());
         l1.state().states.insert(self.genesis.l1_0, self.l1_state.clone());
         serve_fallback_keys(&l1, self.params.inbox, &self.fallback_keys);
         l1
@@ -190,10 +187,16 @@ impl Fixture {
         .expect("the fixture app starts")
     }
 
-    /// Replaces the genesis witness and re-encodes the request's `app_state` from it.
-    pub(crate) fn set_witness(&mut self, witness: GenesisWitness) {
-        self.request.app_state_bytes = encode_app_state(&witness).into();
-        self.witness = witness;
+    /// Generation 0's genesis document.
+    pub(crate) fn doc(&self) -> GenesisDoc {
+        let record = GenerationRecord {
+            start_height: self.genesis.genesis_height,
+            l1_number: self.genesis.l1_0,
+            l1_timestamp: self.l1_header.timestamp(),
+            fallback_keys_hash: self.fallback_keys.hash(),
+            max_anchor_age: self.max_anchor_age,
+        };
+        GenesisDoc::new(&self.params, 0, &record, self.genesis_hash(), &self.fallback_keys).unwrap()
     }
 
     /// The start hash, the Etna start block's L2 block hash.
@@ -291,15 +294,14 @@ impl Fixture {
             },
             anchor: AnchorState {
                 number: self.genesis.l1_0,
-                hash: self.witness.l1_header.hash(),
+                hash: self.l1_header.hash(),
                 state_root: self.l1_state.state_root(),
-                timestamp: self.witness.l1_header.timestamp(),
+                timestamp: self.l1_header.timestamp(),
                 inbox: InboxFacts {
                     rules_schedule: alloy_primitives::U256::ZERO,
                     recovery_generation: self.inbox.recovery_generation,
                     last_checkpoint_height: self.genesis.genesis_height,
                     last_checkpoint_hash: self.genesis.genesis_hash,
-                    // The genesis witness proves neither slot 255 nor 256.
                     fallback_keys_hash: self.inbox.generation_keys_hash,
                     min_total_stake: U256::MAX,
                 },
@@ -428,7 +430,7 @@ pub(crate) fn init_chain_request(doc: &crate::GenesisDoc) -> InitChain {
                 power: v.power.parse::<u64>().unwrap().try_into().unwrap(),
             })
             .collect(),
-        app_state_bytes: serde_json::to_vec(&doc.app_state).unwrap().into(),
+        app_state_bytes: Default::default(),
         initial_height: doc.initial_height.parse::<u64>().unwrap().try_into().unwrap(),
     }
 }
@@ -475,54 +477,51 @@ pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
 
 pub(crate) const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
-/// A proof-backed recovery at L1 block R = 100, finalized at 110, with
-/// [`recovery_fallback_keys`] and [`RECOVERY_MAX_ANCHOR_AGE`].
-pub(crate) fn recovery_fixture(
-    generation: u64,
-    c: u64,
-    r_generation: u64,
-) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
-    recovery_fixture_at(generation, c, r_generation, 100)
+/// The L1 block R of [`recovery_fixture`].
+pub(crate) const R: u64 = 100;
+
+/// What [`recovery_fixture`] planted.
+#[derive(Clone, Debug)]
+pub(crate) struct Recovery {
+    /// The recovery generation.
+    pub(crate) generation: u64,
+    /// The header of R.
+    pub(crate) recovery_header: RawL1Header,
+    /// The EL header at c.
+    pub(crate) el_header: Header,
+    /// The header at c - 1; empty at c = 0.
+    pub(crate) parent_headers: Vec<Header>,
+    /// The Inbox's words from R on.
+    pub(crate) words: Vec<(B256, U256)>,
 }
 
-/// [`recovery_fixture`] with R at L1 block `r` (at least 100) and the finalized block `r + 10`.
-pub(crate) fn recovery_fixture_at(
-    generation: u64,
-    c: u64,
-    r_generation: u64,
-    r: u64,
-) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
-    recovery_fixture_over(GenesisSpec::new(2), generation, c, r_generation, r)
+impl Recovery {
+    /// The recovery generation's genesis document.
+    pub(crate) fn doc(&self, params: &ChainParams) -> GenesisDoc {
+        let keys = recovery_fallback_keys();
+        let record = GenerationRecord {
+            start_height: self.el_header.number,
+            l1_number: self.recovery_header.number(),
+            l1_timestamp: self.recovery_header.timestamp(),
+            fallback_keys_hash: keys.hash(),
+            max_anchor_age: RECOVERY_MAX_ANCHOR_AGE,
+        };
+        GenesisDoc::new(params, self.generation, &record, self.el_header.hash_slow(), &keys)
+            .unwrap()
+    }
 }
 
-/// [`recovery_fixture_at`] over the deployment `spec` describes.
-pub(crate) fn recovery_fixture_over(
-    spec: GenesisSpec,
-    generation: u64,
-    c: u64,
-    r_generation: u64,
-    r: u64,
-) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
-    recovery_fixture_editing(spec, generation, c, r_generation, r, |_| {})
-}
-
-/// [`recovery_fixture_over`] whose EL header at c is changed by `edit` before its hash is bound.
-pub(crate) fn recovery_fixture_editing(
-    spec: GenesisSpec,
-    generation: u64,
-    c: u64,
-    r_generation: u64,
-    r: u64,
-    edit: impl FnOnce(&mut Header),
-) -> (Fixture, MockL1, MockEngine, crate::recovery::RecoveryWitness) {
-    use crate::recovery::{RECOVERY_WITNESS_VERSION, RecoveryWitness};
-    let fx = Fixture::build(spec);
+/// A recovery to `generation` at height `c` in L1 block [`R`], finalized at 110, with
+/// [`recovery_fallback_keys`] and [`RECOVERY_MAX_ANCHOR_AGE`]. The own L1 holds no state below 110.
+pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, MockEngine, Recovery) {
+    let fx = Fixture::genesis(2);
     let l1 = fx.l1();
+    l1.state().states.clear();
     let keys = recovery_fallback_keys();
     super::serve_fallback_keys(&l1, fx.params.inbox, &keys);
     let parent =
         Header { number: c.saturating_sub(1), timestamp: 1_760_000_060, ..Header::default() };
-    let mut el = if c == 0 {
+    let el_header = if c == 0 {
         fx.el_chain[0].clone()
     } else {
         Header {
@@ -533,64 +532,48 @@ pub(crate) fn recovery_fixture_editing(
             base_fee_per_gas: Some(1),
             gas_limit: 30_000_000,
             extra_data: crate::test_utils::extra_data(0, 64),
-            parent_beacon_block_root: Some(fx.witness.l1_header.state_root()),
+            parent_beacon_block_root: Some(fx.l1_header.state_root()),
             withdrawals_root: Some(alloy_consensus::constants::EMPTY_ROOT_HASH),
             blob_gas_used: Some(0),
             excess_blob_gas: Some(0),
             ..Header::default()
         }
     };
-    edit(&mut el);
-    let engine = MockEngine::with_chain(if c == 0 {
-        vec![el.clone()]
-    } else {
-        vec![parent.clone(), el.clone()]
-    });
-    // `prepare` requires readable state at c, and recovery InitChain checks it again.
-    engine.state().historical_state.insert(el.hash_slow());
+    let parent_headers = if c == 0 { vec![] } else { vec![parent] };
+    let mut chain = parent_headers.clone();
+    chain.push(el_header.clone());
+    let engine = MockEngine::with_chain(chain);
+    engine.state().historical_state.insert(el_header.hash_slow());
     let mut storage = fx.inbox_with(c + 6);
     storage.recovery_generation = generation;
     let mut words = storage.slots();
     words.extend(inbox::generation_slots(generation).into_iter().zip([
         U256::from(c),
-        U256::from(r),
-        U256::from(Fixture::l1_timestamp(r)),
+        U256::from(R),
+        U256::from(Fixture::l1_timestamp(R)),
         keys.hash().into(),
         U256::from(RECOVERY_MAX_ANCHOR_AGE),
     ]));
     words.extend(inbox::landing_record_slots(c).into_iter().zip([
         U256::ZERO,
-        el.hash_slow().into(),
+        el_header.hash_slow().into(),
         if c == 0 { U256::ZERO } else { B256::repeat_byte(0xcc).into() },
     ]));
-    // Same-block recoveries leave the end-of-R generation higher than the requested one.
-    let state_for = |current: u64| {
-        let mut words = words.clone();
-        words.iter_mut().find(|(s, _)| *s == inbox::slot(inbox::RECOVERY_GENERATION)).unwrap().1 =
-            U256::from(current);
-        let mut accounts = filler_accounts();
-        accounts.push((fx.params.inbox, 1, U256::ZERO, B256::repeat_byte(1), words));
-        TestState::new(accounts)
-    };
-    let r_state = state_for(r_generation);
-    let recovery_header = l1.insert_block(l1_header(r, Fixture::l1_timestamp(r)), r_state.clone());
-    let final_state = state_for(generation);
-    let finalized_header =
-        l1.insert_block(l1_header(r + 10, Fixture::l1_timestamp(r + 10)), final_state.clone());
-    l1.set_finalized(r + 10);
-    let witness = RecoveryWitness {
-        version: RECOVERY_WITNESS_VERSION,
-        generation,
-        genesis: fx.witness.clone(),
-        finalized_header,
-        finalized_inbox: final_state
-            .witness(fx.params.inbox, &inbox::recovery_slots(generation, c)),
-        recovery_header,
-        recovery_inbox: r_state.witness(fx.params.inbox, &inbox::recovery_slots(generation, c)),
-        el_header: el,
-        parent_headers: if c == 0 { vec![] } else { vec![parent] },
-    };
-    (fx, l1, engine, witness)
+    let recovery_header = RawL1Header::from(&l1_header(R, Fixture::l1_timestamp(R)));
+    l1.insert_header(recovery_header.clone());
+    l1.insert_block(
+        l1_header(R + 10, Fixture::l1_timestamp(R + 10)),
+        inbox_words_state(&fx.params, words.clone()),
+    );
+    l1.set_finalized(R + 10);
+    (fx, l1, engine, Recovery { generation, recovery_header, el_header, parent_headers, words })
+}
+
+/// The L1 state whose Inbox holds `words`, later ones over earlier ones.
+pub(crate) fn inbox_words_state(params: &ChainParams, words: Vec<(B256, U256)>) -> TestState {
+    let mut accounts = filler_accounts();
+    accounts.push((params.inbox, 1, U256::ZERO, B256::repeat_byte(1), words));
+    TestState::new(accounts)
 }
 
 /// [`AppOptions::default`] with no anchor hold and an anchor interval of 1, so the proposer moves
@@ -600,27 +583,5 @@ pub(crate) fn test_options() -> AppOptions {
         anchor_hold: std::time::Duration::ZERO,
         anchor_interval: 1,
         ..AppOptions::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::l1::witness::verify_genesis_inbox;
-
-    #[test]
-    fn fixture_witness_verifies_against_its_own_l1_state() {
-        let fx = Fixture::genesis(3);
-        let root = fx.witness.l1_header.state_root();
-        assert_eq!(root, fx.l1_state.state_root());
-        let (genesis, facts, generation_record) =
-            verify_genesis_inbox(root, &fx.witness.inbox, fx.params.inbox).expect("inbox verifies");
-        assert_eq!(genesis, fx.genesis);
-        assert_eq!(facts.recovery_generation, 0);
-        assert_eq!(generation_record.fallback_keys_hash, fx.fallback_keys.hash());
-        assert_eq!(fx.fallback_keys, fallback_list(&[1, 2, 3]));
-        assert_eq!(fx.request.validators, validator_updates(&fx.fallback_keys.validator_set()));
-        assert!(fx.request.validators.iter().all(|v| v.power.value() == 1));
-        assert_eq!(fx.request.initial_height.value(), fx.genesis.genesis_height + 1);
     }
 }

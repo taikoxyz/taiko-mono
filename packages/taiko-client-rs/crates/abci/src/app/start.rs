@@ -13,18 +13,14 @@ use serde::Serialize;
 use tracing::info;
 
 use super::{
-    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff, init::parent_info,
-    landed::verified_genesis, within,
+    AbciError, App, AppOptions, ErrorClass, classify, finalize::Backoff, init::parent_info, within,
 };
 use crate::{
     config::ChainParams,
     engine::Engine,
-    genesis::{GenesisDoc, GenesisError, build_genesis, verify_original_genesis},
-    l1::{
-        L1Source, ReadBounded,
-        layout::{inbox, word_u48},
-    },
-    recovery::{RecoveryError, build_recovery_genesis},
+    generation::{GenerationStart, read_generation_start},
+    genesis::{GenesisDoc, GenesisError},
+    l1::{L1Source, ReadBounded, layout::inbox},
     rules::decode_extra_data_prefix,
     store::{AppState, Store, StoreError},
     types::{AnchorState, ParentInfo},
@@ -41,13 +37,13 @@ pub const TRUST_ROOT_FILE: &str = "bootstrap.json";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The store holds the current generation's state: CometBFT resumes from its own data.
-    Resume(GenesisDoc),
+    Resume(Box<GenesisDoc>),
     /// The EL head is the landed checkpoint `trust` above the generation's start, and the store is
     /// empty or holds that checkpoint's state: CometBFT bootstraps its stores there and block-syncs
     /// from the next height.
     Landed {
-        /// The current generation's original genesis document.
-        genesis: GenesisDoc,
+        /// The current generation's start.
+        start: Box<GenerationStart>,
         /// The checkpoint.
         trust: TrustRoot,
         /// The own-L1 anchor of its block.
@@ -56,8 +52,8 @@ pub enum Start {
         parent: Box<ParentInfo>,
     },
     /// The store is empty and the EL head is the generation's start, or a superseded chain's
-    /// block above it: CometBFT starts from genesis and `InitChain` verifies it.
-    Genesis(GenesisDoc),
+    /// block above it: CometBFT starts from genesis.
+    Genesis(Box<GenerationStart>),
 }
 
 /// A landed checkpoint s, as own finalized L1 records it and `etna-comet start` takes it.
@@ -94,9 +90,8 @@ impl Start {
     /// The genesis document CometBFT must hold.
     pub fn genesis(&self) -> &GenesisDoc {
         match self {
-            Self::Resume(genesis) | Self::Genesis(genesis) | Self::Landed { genesis, .. } => {
-                genesis
-            }
+            Self::Resume(genesis) => genesis,
+            Self::Genesis(start) | Self::Landed { start, .. } => &start.doc,
         }
     }
 
@@ -145,33 +140,16 @@ fn refuse(reason: impl Into<String>) -> Blocked {
     Blocked::Refuse(reason.into())
 }
 
-/// Waits while the generation-zero genesis inputs are not written or not final.
+/// Waits while a generation's start is not written or its key list is unavailable.
 fn genesis_blocked(error: GenesisError) -> Blocked {
     match error {
-        GenesisError::StartNotWritten |
-        GenesisError::InitializationNotFinal { .. } |
-        GenesisError::FallbackKeysUnavailable { .. } => Blocked::Wait(error.to_string()),
+        GenesisError::StartNotWritten | GenesisError::FallbackKeysUnavailable { .. } => {
+            Blocked::Wait(error.to_string())
+        }
         GenesisError::L1(error) if !error.is_integrity_failure() => {
             Blocked::Wait(error.to_string())
         }
-        GenesisError::Recovery(error) => recovery_blocked(error),
         error => refuse(error.to_string()),
-    }
-}
-
-/// Waits while recovery inputs are unavailable or the generation moved during the reads.
-fn recovery_blocked(error: RecoveryError) -> Blocked {
-    match error {
-        RecoveryError::Unavailable(_) | RecoveryError::Superseded { .. } => {
-            Blocked::Wait(error.to_string())
-        }
-        RecoveryError::StartNotHeld { height, el_hash } => refuse(format!(
-            "the execution engine does not hold the settled block {el_hash} at the recovery start \
-             {height}: restore or roll the EL back to it"
-        )),
-        RecoveryError::Invalid(_) | RecoveryError::ConfigMismatch { .. } => {
-            refuse(error.to_string())
-        }
     }
 }
 
@@ -204,11 +182,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let mut app = Self::new(l1, engine, params, store, opts).map_err(Box::new)?;
         let start = app.decide_start().await?;
         match &start {
-            Start::Landed { genesis, trust, anchor, parent } if app.state.is_none() => {
-                app.install_landed(genesis, *trust, anchor, parent).await.map_err(Box::new)?;
+            Start::Landed { start, trust, anchor, parent } if app.state.is_none() => {
+                app.install_landed(start, *trust, anchor, parent).await.map_err(Box::new)?;
             }
-            Start::Genesis(genesis) if app.state.is_none() => {
-                app.install_start(genesis).await.map_err(Box::new)?;
+            Start::Genesis(start) if app.state.is_none() => {
+                app.install_start(start).await.map_err(Box::new)?;
             }
             _ => {}
         }
@@ -286,7 +264,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         match self.store.load_original_genesis() {
-            Ok(Some(genesis)) => Ok(Start::Resume(genesis)),
+            Ok(Some(genesis)) => Ok(Start::Resume(Box::new(genesis))),
             Ok(None) => Err(refuse("the app store holds a state but no original genesis document")),
             Err(error) => Err(refuse(error.to_string())),
         }
@@ -296,9 +274,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// chain's blocks), or a landed checkpoint above it.
     async fn fresh_start(&self, frontier: &AnchorState) -> Result<Start, Blocked> {
         let generation = frontier.inbox.recovery_generation;
-        let start_slot = inbox::generation_slots(generation)[0];
-        let storage = self.prove_inbox(frontier.number, frontier.state_root, &[start_slot]).await?;
-        let start = word_u48(storage.get(start_slot).expect("verified slot"), 0);
+        let fixed = self.generation_start(frontier).await?;
+        let start = fixed.start_height();
         let head = self.el_head().await?;
         if head.number < start {
             return Err(refuse(format!(
@@ -307,20 +284,13 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 head.number
             )));
         }
-        let genesis = self.fresh_genesis(generation, start).await?;
-        let fixed = verify_original_genesis(&genesis, &self.params).map_err(genesis_blocked)?;
-        if fixed.start_height() != start {
-            return Err(Blocked::Wait(format!(
-                "generation {generation}'s start moved from {start} while it was read"
-            )));
-        }
         // Above the start, a head of an older generation, or without Etna `extraData` (an Unzen
         // preconf block the switch dropped), is on a superseded chain: InitChain builds on the
         // start and the first commit replaces it.
         let current = decode_extra_data_prefix(&head.extra_data)
             .is_ok_and(|prefix| prefix.generation >= generation);
         if head.number > start && current {
-            return self.landed_start(genesis, start, frontier, head).await;
+            return self.landed_start(fixed, frontier, head).await;
         }
         let block = if head.number == start {
             head
@@ -336,61 +306,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         self.check_state(&block).await?;
-        Ok(Start::Genesis(genesis))
+        Ok(Start::Genesis(Box::new(fixed)))
     }
 
-    /// The current generation's original genesis document for a store without state of its own:
-    /// the copy in the store when there is one, written by an earlier start or placed by the
-    /// operator, checked against own finalized L1; otherwise built from own L1 and, for a recovery,
-    /// the EL's blocks c − 1 and c, which a recovery genesis document embeds.
-    async fn fresh_genesis(&self, generation: u64, start: u64) -> Result<GenesisDoc, Blocked> {
-        let path = self.store.original_genesis_path();
-        if let Some(genesis) =
-            self.store.load_original_genesis().map_err(|e| refuse(e.to_string()))?
-        {
-            let stored = format!("the genesis document {}", path.display());
-            let (fixed, witness) = verified_genesis(&genesis, &self.params)
-                .map_err(|error| refuse(format!("{stored} fails: {error}")))?;
-            let of = fixed.recovery.as_ref().map_or(0, |recovery| recovery.generation);
-            if of != generation {
-                return Err(refuse(format!(
-                    "{stored} is generation {of}'s, not the current generation {generation}'s: \
-                     move it aside"
-                )));
-            }
-            if let Err(reason) = self.check_genesis_on_own_l1(&fixed, &witness).await? {
-                return Err(refuse(format!("{stored} fails on own finalized L1: {reason}")));
-            }
-            return Ok(genesis);
-        }
-        if generation > 0 {
-            let parent = start.saturating_sub(1);
-            for number in parent..=start {
-                self.required_header(number, parent, "the recovery genesis document")
-                    .await
-                    .map_err(|blocked| match blocked {
-                        Blocked::Refuse(reason) => refuse(format!(
-                            "{reason}, or copy this generation's genesis.json from a node that \
-                             runs it to {}",
-                            path.display()
-                        )),
-                        wait => wait,
-                    })?;
-            }
-        }
-        self.generation_genesis(generation).await
-    }
-
-    /// The current generation's original genesis document, built from the own L1 (and, for a
-    /// recovery, the EL's blocks at c and c − 1) as `InitChain` verifies it.
-    async fn generation_genesis(&self, generation: u64) -> Result<GenesisDoc, Blocked> {
+    /// The start of the generation current at `frontier`.
+    pub(super) async fn generation_start(
+        &self,
+        frontier: &AnchorState,
+    ) -> Result<GenerationStart, Blocked> {
         let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.l1_timeout };
-        if generation == 0 {
-            return build_genesis(&l1, &self.params).await.map_err(genesis_blocked);
-        }
-        build_recovery_genesis(&l1, self.engine.as_ref(), &self.params, generation)
-            .await
-            .map_err(recovery_blocked)
+        read_generation_start(&l1, &self.params, frontier).await.map_err(genesis_blocked)
     }
 
     /// The start at the EL head s, which must be a landed checkpoint on the settled chain own
@@ -398,11 +323,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// is the trust root.
     async fn landed_start(
         &self,
-        genesis: GenesisDoc,
-        start: u64,
+        fixed: GenerationStart,
         frontier: &AnchorState,
         head: Header,
     ) -> Result<Start, Blocked> {
+        let start = fixed.start_height();
         let generation = frontier.inbox.recovery_generation;
         let (s, latest) = (head.number, frontier.inbox.last_checkpoint_height);
         if s > latest {
@@ -496,7 +421,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let trust = TrustRoot { height: s, hash: record.comet_hash, app_hash: record.el_hash };
         let grandparent_timestamp = grandparent_timestamp.expect("the floor is below s > start");
         let parent = parent_info(&head, record.el_hash, grandparent_timestamp);
-        Ok(Start::Landed { genesis, trust, anchor: Box::new(anchor), parent: Box::new(parent) })
+        Ok(Start::Landed {
+            start: Box::new(fixed),
+            trust,
+            anchor: Box::new(anchor),
+            parent: Box::new(parent),
+        })
     }
 
     /// The slot 257 record of `height` proven at the frontier, if it is a landing of the

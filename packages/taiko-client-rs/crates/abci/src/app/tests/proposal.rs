@@ -309,7 +309,7 @@ async fn round_trip_at_h0_carries_only_the_anchor_witness() {
 
     let env = propose(&mut app).await;
     let anchor = env.anchor.as_ref().expect("H_0 carries an anchor witness");
-    assert_eq!(anchor.l1_header, fx.witness.l1_header, "anchored at the finalized L1_0");
+    assert_eq!(anchor.l1_header, fx.l1_header, "anchored at the finalized L1_0");
     assert_eq!(env.block.header.number, h0);
     assert_eq!(env.block.header.parent_hash, fx.genesis_hash());
 

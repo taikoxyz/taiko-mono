@@ -20,7 +20,9 @@ pub mod engine;
 pub mod envelope;
 /// Fallback key lists obtained by their hash from the own L1, and the Inbox ABI around them.
 pub mod fallback;
-/// The CometBFT genesis witness, its codec, and the `genesis.json` builder.
+/// A generation's fixed start, read from the Inbox's records.
+pub mod generation;
+/// The CometBFT genesis document.
 pub mod genesis;
 /// L1 storage layout, EIP-1186 proof verification, Inbox witness decoding and the L1 source.
 pub mod l1;
@@ -28,8 +30,6 @@ pub mod l1;
 pub mod metrics;
 /// Private single-owner locks on writer storage.
 pub mod ownership;
-/// Authenticated fixed governance-recovery starts.
-pub mod recovery;
 /// Header derivation and block-validity predicates.
 pub mod rules;
 /// The socket server: one sequential app worker behind CometBFT's four connections.
@@ -68,19 +68,13 @@ pub use engine::{
 pub use envelope::{
     AnchorWitness, ENVELOPE_VERSION, EnvelopeError, EtnaEnvelope, ExecutionBlock, single_envelope,
 };
-pub use genesis::{
-    AppStateJson, BootstrapWitness, GenesisDoc, GenesisError, GenesisValidator, GenesisWitness,
-    build_genesis, decode_bootstrap_state,
-};
+pub use generation::{GenerationStart, RecoveryStart, build_genesis, read_generation_start};
+pub use genesis::{GenesisDoc, GenesisError, GenesisValidator};
 pub use l1::{
     L1Error, L1HeaderError, L1Source, OwnFinality, RawL1Header, RpcL1Source, header_at,
     own_finality,
 };
 pub use metrics::AbciMetrics;
-pub use recovery::{
-    RecoveryError, RecoveryStart, RecoveryWitness, authenticate_recovery, build_recovery_genesis,
-    check_recovery_canonicality, verify_recovery_witness,
-};
 pub use rules::{ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation};
 pub use server::{
     AbciHandler, AppService, ExitProcess, HaltHook, ListenAddr, SAFETY_HALT_EXIT_CODE, ServerError,

@@ -7,7 +7,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes};
 use async_trait::async_trait;
 use tokio::time::{Duration, Instant};
 
@@ -126,10 +126,6 @@ impl<L: L1Source> L1Source for OwnL1<L> {
         to: u64,
     ) -> Result<Vec<Bytes>, L1Error> {
         self.inner.inbox_logs(inbox, topic0, topic1, from, to).await
-    }
-
-    async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
-        self.inner.storage_at(address, slot, block).await
     }
 }
 

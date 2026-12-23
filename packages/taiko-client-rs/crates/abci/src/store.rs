@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     committee::{SignerSource, Unusable},
     fallback::FallbackKeys,
+    generation::RecoveryStart,
     genesis::GenesisDoc,
     key::ConsensusKey,
-    recovery::RecoveryStart,
     types::{AnchorState, GenesisRecord, ParentInfo},
 };
 
@@ -608,10 +608,7 @@ mod tests {
 
     #[test]
     fn the_original_genesis_document_is_written_once() {
-        let fx = crate::test_utils::Fixture::genesis(1);
-        let validators = fx.fallback_keys.validator_set();
-        let doc =
-            GenesisDoc::assemble(&fx.witness, fx.request.chain_id.clone(), &validators).unwrap();
+        let doc = crate::test_utils::Fixture::genesis(1).doc();
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         assert_eq!(store.load_original_genesis().unwrap(), None);

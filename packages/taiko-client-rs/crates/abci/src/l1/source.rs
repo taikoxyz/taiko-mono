@@ -153,9 +153,6 @@ pub trait L1Source: Send + Sync + 'static {
         let _ = (inbox, topic0, topic1, from, to);
         Err(L1Error::Rpc("log queries are unavailable".into()))
     }
-
-    /// The unproven storage word at `slot`; only for finding which proofs to read.
-    async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error>;
 }
 
 /// The own L1 with each read bounded by `limit`; a timeout is an [`L1Error::Rpc`].
@@ -223,10 +220,6 @@ impl<L: L1Source> L1Source for ReadBounded<L> {
         to: u64,
     ) -> Result<Vec<Bytes>, L1Error> {
         self.bound("L1 logs", self.l1.inbox_logs(inbox, topic0, topic1, from, to)).await
-    }
-
-    async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
-        self.bound("L1 storage word", self.l1.storage_at(address, slot, block)).await
     }
 }
 
@@ -458,17 +451,6 @@ impl L1Source for RpcL1Source {
             })
             .collect()
     }
-
-    /// `eth_getStorageAt(address, slot, block)`.
-    async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
-        self.provider
-            .get_storage_at(address, U256::from_be_bytes(slot.0))
-            .block_id(BlockId::number(block))
-            .await
-            .map_err(|e| {
-                L1Error::Rpc(format!("eth_getStorageAt({address}, {slot}) at block {block}: {e}"))
-            })
-    }
 }
 
 /// The member `name` of a JSON block object as a `T`.
@@ -555,17 +537,6 @@ pub async fn own_finality<L: L1Source + ?Sized>(
     hash: B256,
 ) -> Result<OwnFinality, L1Error> {
     let finalized = l1.finalized_number().await?;
-    own_finality_at(l1, finalized, number, hash).await
-}
-
-/// [`own_finality`] against a `finalized` number already read, so several checks share one
-/// finality observation.
-pub async fn own_finality_at<L: L1Source + ?Sized>(
-    l1: &L,
-    finalized: u64,
-    number: u64,
-    hash: B256,
-) -> Result<OwnFinality, L1Error> {
     if finalized < number {
         return Ok(OwnFinality::NotFinal { finalized });
     }
@@ -848,16 +819,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn storage_at_reads_the_word() {
-        let (l1, asserter) = mocked();
-        asserter.push_success(&U256::from(1234));
-        assert_eq!(
-            l1.storage_at(fixture_address(), fixture_slots()[1], 1).await,
-            Ok(U256::from(1234))
-        );
-    }
-
-    #[tokio::test]
     async fn rpc_failures_name_the_method() {
         let (l1, asserter) = mocked();
         asserter.push_failure_msg("boom");
@@ -1009,21 +970,6 @@ mod tests {
             l1.calls().iter().all(|call| !matches!(call, L1Call::Header(_))),
             "only the canonical hash is read, never the raw header"
         );
-    }
-
-    #[tokio::test]
-    async fn own_finality_at_bounds_by_the_given_finalized_number() {
-        let header = RawL1Header::from(&l1_header(10, 100));
-        let l1 = MockL1::new(12);
-        l1.insert_header(header.clone());
-
-        assert_eq!(
-            own_finality_at(&l1, 9, 10, header.hash()).await,
-            Ok(OwnFinality::NotFinal { finalized: 9 })
-        );
-        assert!(l1.calls().is_empty(), "nothing read below the given finality");
-        assert_eq!(own_finality_at(&l1, 10, 10, header.hash()).await, Ok(OwnFinality::Canonical));
-        assert_eq!(l1.calls(), [L1Call::CanonicalHash(10)], "the finalized number is not reread");
     }
 
     #[tokio::test]

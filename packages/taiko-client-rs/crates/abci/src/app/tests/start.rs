@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
-    genesis::{GenesisDoc, build_genesis, verify_original_genesis},
+    generation::build_genesis,
     l1::layout::inbox,
     rules::chain_id_for,
     test_utils::{
@@ -60,14 +60,16 @@ async fn a_fresh_node_at_the_etna_start_starts_from_genesis() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = at_genesis(&fx, dir.path());
     let start = decided(&app).await;
-    let Start::Genesis(doc) = &start else { panic!("{start:?}") };
+    assert!(matches!(start, Start::Genesis(_)), "{start:?}");
+    let doc = start.genesis();
     assert_eq!(start.trust_root(), None);
+    assert_eq!(doc, &fx.doc());
     assert_eq!(doc, &build_genesis(&fx.l1(), &fx.params).await.unwrap());
     assert_eq!(init_chain_request(doc), fx.request);
     init_chain(&mut app, init_chain_request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
     // The restarted node resumes from the same document.
-    assert_eq!(decided(&app).await, Start::Resume(doc.clone()));
+    assert_eq!(decided(&app).await, Start::Resume(Box::new(doc.clone())));
 }
 
 /// Unzen preconf blocks the switch dropped stay on the EL above the Etna start: the node starts
@@ -122,40 +124,6 @@ async fn an_unwritten_etna_start_waits() {
     assert!(waits(&app).await.contains("the Etna start is not written"));
 }
 
-async fn holding_genesis(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, GenesisDoc) {
-    let app = at_genesis(fx, dir);
-    let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
-    app.store.save_original_genesis(&doc).unwrap();
-    (app, doc)
-}
-
-#[tokio::test]
-async fn a_stored_genesis_document_waits_until_its_l1_0_is_final() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let (app, doc) = holding_genesis(&fx, dir.path()).await;
-    let l1_0 = fx.genesis.l1_0;
-    fx.advance_l1(app.l1(), l1_0 - 1, &fx.inbox);
-    let reason = waits(&app).await;
-    assert!(reason.contains(&format!("L1 block {l1_0}")), "{reason}");
-    app.l1().set_finalized(l1_0);
-    assert_eq!(decided(&app).await, Start::Genesis(doc));
-}
-
-#[tokio::test]
-async fn a_stored_genesis_document_off_the_own_l1_is_refused() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let (app, _) = holding_genesis(&fx, dir.path()).await;
-    let l1_0 = fx.genesis.l1_0;
-    fx.advance_l1(app.l1(), l1_0 + 1, &fx.inbox);
-    let other = l1_header(l1_0, Fixture::l1_timestamp(l1_0) + 1);
-    app.l1().insert_block(other, TestState::new(filler_accounts()));
-    let reason = refused(&app).await;
-    assert!(reason.contains(&format!("genesis L1 block {l1_0} is not on the own L1")), "{reason}");
-    assert_eq!(app.store.fatal_evidence().unwrap(), None);
-}
-
 /// A store of the current generation resumes; one that a recovery superseded is refused with
 /// the operator's steps, and nothing is recorded or moved.
 #[tokio::test]
@@ -164,7 +132,7 @@ async fn a_store_resumes_its_generation_and_a_superseded_one_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let app = initialized(&fx, dir.path()).await;
     let stored = app.store.load_original_genesis().unwrap().unwrap();
-    assert_eq!(decided(&app).await, Start::Resume(stored));
+    assert_eq!(decided(&app).await, Start::Resume(Box::new(stored)));
 
     let mut inbox = fx.inbox_with(fx.genesis.genesis_height);
     inbox.recovery_generation = 1;
@@ -182,12 +150,13 @@ async fn a_store_resumes_its_generation_and_a_superseded_one_is_refused() {
 /// initial height c + 1 and the generation's key list at power 1, as `InitChain` verifies it.
 #[tokio::test]
 async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
     let start = decided(&app).await;
-    let Start::Genesis(doc) = &start else { panic!("{start:?}") };
+    assert!(matches!(start, Start::Genesis(_)), "{start:?}");
+    let doc = start.genesis();
     assert_eq!(doc, &document(&fx, &w));
     assert_eq!(doc.chain_id, chain_id_for(&fx.params, 1).unwrap());
     assert_eq!(doc.chain_id.len(), 48);
@@ -196,14 +165,13 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     let validators: Vec<_> =
         doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
     assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
-    assert_eq!(verify_original_genesis(doc, &fx.params).unwrap().start_height(), 6);
 
     init_chain(&mut app, request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
-    assert_eq!(decided(&app).await, Start::Resume(doc.clone()));
+    assert_eq!(decided(&app).await, Start::Resume(Box::new(doc.clone())));
 
     // A node that ran generation 0 keeps its blocks above c; it starts from the same document.
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let old = alloy_consensus::Header {
         number: 7,
@@ -217,7 +185,7 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     assert_eq!(decided(&app).await, start);
 
     // A node that starts after a later checkpoint publishes the same fixed document.
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let later = [B256::repeat_byte(0x12), B256::repeat_byte(0xc2)];
     checkpoint_at(&fx, &l1, &w, 130, 12, later, 1);
     let dir = tempfile::tempdir().unwrap();
@@ -227,21 +195,16 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
 
 #[tokio::test]
 async fn a_recovery_start_needs_the_el_blocks_and_state_at_c() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
     let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    let parent = app.engine().state().chain.remove(&5).unwrap();
-    let reason = refused(&app).await;
-    assert!(reason.contains("lacks block 5"), "{reason}");
-    assert!(reason.contains("header manifest that starts at or below 5"), "{reason}");
-    app.engine().state().chain.insert(5, parent);
     app.engine().state().historical_state.clear();
     assert!(refused(&app).await.contains("lacks the state at its block 6"));
     // Another block at c is the operator's own chain, never evidence against the landing.
     app.engine().state().chain.get_mut(&6).unwrap().gas_used += 1;
     let reason = refused(&app).await;
-    assert!(reason.contains("does not hold the settled block"), "{reason}");
+    assert!(reason.contains("not generation 1's start"), "{reason}");
     assert!(reason.contains("restore or roll the EL back"), "{reason}");
     assert_eq!(Store::volatile(dir.path().into()).fatal_evidence().unwrap(), None);
 }
@@ -371,14 +334,16 @@ async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
 #[tokio::test]
 async fn publication_replaces_the_earlier_start() {
     let fx = Fixture::genesis(3);
-    let doc = build_genesis(&fx.l1(), &fx.params).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
+    let app = at_genesis(&fx, dir.path());
+    let Start::Genesis(start) = decided(&app).await else { panic!("a genesis start") };
+    let doc = start.doc.clone();
     let store = Store::volatile(dir.path().into());
     let trust =
         TrustRoot { height: 27, hash: B256::repeat_byte(0xab), app_hash: B256::repeat_byte(0xcd) };
     let state = fx.expected_state();
     let landed = Start::Landed {
-        genesis: doc.clone(),
+        start: start.clone(),
         trust,
         anchor: Box::new(state.anchor),
         parent: Box::new(state.parent),
@@ -396,7 +361,7 @@ async fn publication_replaces_the_earlier_start() {
     });
     assert_eq!(root, expected);
 
-    Start::Genesis(doc.clone()).publish(&store).unwrap();
+    Start::Genesis(start).publish(&store).unwrap();
     let mut names: Vec<_> = std::fs::read_dir(&published)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

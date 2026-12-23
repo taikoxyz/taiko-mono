@@ -404,7 +404,7 @@ async fn h_equal_o_plus_1_diffs_against_the_generation_keys() {
     let state = app.state().unwrap();
     assert_eq!(state.fallback_keys.get(&other.hash()), Some(&other), "the list is kept");
 
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
     init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
@@ -716,7 +716,7 @@ mod fallback_prefetch {
     async fn cache_keeps_only_generation_and_anchor_hashes() {
         let (a, b) = (fallback_list(&[5, 6]), fallback_list(&[7, 8, 9]));
 
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let dir = tempfile::tempdir().unwrap();
         let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
         init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();

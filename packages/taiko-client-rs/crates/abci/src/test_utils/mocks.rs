@@ -36,7 +36,6 @@ pub(crate) enum L1Call {
     CanonicalHash(u64),
     Header(u64),
     AccountWitness { address: Address, slots: Vec<B256>, block: u64 },
-    StorageAt { address: Address, slot: B256, block: u64 },
     CallAt { address: Address, input: Bytes, hash: B256 },
     InboxLogs { inbox: Address, topic0: B256, topic1: B256, from: u64, to: u64 },
     FinalizedUnzenHash { inbox: Address, hash: B256 },
@@ -64,7 +63,7 @@ pub(crate) struct MockL1State {
     pub(crate) header_fail: Option<L1Error>,
     /// Scripted `canonical_hash` answers, popped one per call before falling back to `headers`.
     pub(crate) canonical_script: VecDeque<Result<B256, L1Error>>,
-    /// L1 state per block number, serving `account_witness` and `storage_at`.
+    /// L1 state per block number, serving `account_witness`.
     pub(crate) states: BTreeMap<u64, TestState>,
     /// When set, every call fails with this error.
     pub(crate) fail: Option<L1Error>,
@@ -392,14 +391,6 @@ impl L1Source for MockL1 {
             .collect();
         logs.sort_by_key(|log| log.block);
         Ok(logs.into_iter().map(|log| log.data.clone()).collect())
-    }
-
-    async fn storage_at(&self, address: Address, slot: B256, block: u64) -> Result<U256, L1Error> {
-        let _call = InFlight::new(self);
-        self.pause().await;
-        self.pause_at(block).await;
-        let state = self.record(L1Call::StorageAt { address, slot, block })?;
-        Ok(Self::state_at(&state, address, block)?.storage(address, slot))
     }
 }
 
@@ -753,8 +744,6 @@ mod tests {
         let witness = l1.account_witness(address, &[slot], 5).await.unwrap();
         let verified = verify_account_witness(header.state_root(), &witness, &[slot]).unwrap();
         assert_eq!(verified.get(slot), Some(U256::from(9)));
-        assert_eq!(l1.storage_at(address, slot, 5).await, Ok(U256::from(9)));
-        assert!(matches!(l1.storage_at(Address::ZERO, slot, 5).await, Err(L1Error::Rpc(_))));
         assert_eq!(
             l1.account_witness(address, &[slot], 6).await,
             Err(L1Error::BlockNotFound(BlockNumberOrTag::Number(6)))
@@ -762,7 +751,7 @@ mod tests {
 
         l1.state().fail = Some(L1Error::Rpc("down".into()));
         assert_eq!(l1.finalized_number().await, Err(L1Error::Rpc("down".into())));
-        assert_eq!(l1.calls().len(), 5);
+        assert_eq!(l1.calls().len(), 3);
     }
 
     #[tokio::test]

@@ -10,9 +10,8 @@ use super::{
 };
 use crate::{
     engine::Engine,
-    genesis::{
-        AppStateJson, GenesisConsensusParams, GenesisDoc, VerifiedGenesis, verify_original_genesis,
-    },
+    generation::GenerationStart,
+    genesis::{GenesisConsensusParams, GenesisDoc},
     l1::L1Source,
     store::AppState,
     types::ParentInfo,
@@ -20,21 +19,19 @@ use crate::{
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Installs the state at the start of the generation of `genesis`, which the start decision
-    /// authenticated against the own L1. The EL takes the settled start block in place of its own.
-    pub(super) async fn install_start(&mut self, genesis: &GenesisDoc) -> Result<(), AbciError> {
-        let fixed = verify_original_genesis(genesis, &self.params)?;
-        let mut backoff = Backoff::startup("the generation's start", fixed.start_height());
+    /// Installs the state at the generation's `start`. The EL takes the settled start block in
+    /// place of its own.
+    pub(super) async fn install_start(&mut self, start: &GenerationStart) -> Result<(), AbciError> {
+        let mut backoff = Backoff::startup("the generation's start", start.start_height());
         let parent = loop {
-            match self.start_parent(&fixed).await {
+            match self.start_parent(start).await {
                 Ok(parent) => break parent,
                 Err(error) => {
                     self.await_startup_input(&mut backoff, "the start block", error).await?
                 }
             }
         };
-        let state = fixed.start_state(genesis.chain_id.clone(), parent, fixed.anchor.clone());
-        self.install(genesis, state)
+        self.install(&start.doc, start.state(parent, start.anchor.clone()))
     }
 
     /// Saves the genesis document, then `state`, and serves it.
@@ -57,12 +54,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// The generation's start block, once the EL serves it, as the parent of the first block.
-    async fn start_parent(&self, fixed: &VerifiedGenesis) -> Result<ParentInfo, AbciError> {
-        let (number, hash) = (fixed.start_height(), fixed.start_hash());
+    async fn start_parent(&self, start: &GenerationStart) -> Result<ParentInfo, AbciError> {
+        let (number, hash) = (start.start_height(), start.start_hash());
         self.sync_el_to("EL sync to the generation's start", number, hash).await?;
         let header = self.el_header(number).await?;
-        if fixed.recovery.is_none() {
-            self.check_switch_header(&fixed.genesis, &header)?;
+        if start.recovery.is_none() {
+            self.check_switch_header(&start.genesis, &header)?;
         }
         let found = header.hash_slow();
         if found != hash {
@@ -157,8 +154,7 @@ fn names(req: &request::InitChain, genesis: &GenesisDoc, state: &AppState) -> bo
         req.initial_height.value() == state.last_height + 1 &&
         req.consensus_params == GenesisConsensusParams::abci() &&
         req.time.to_rfc3339() == genesis.genesis_time &&
-        serde_json::from_slice::<AppStateJson>(&req.app_state_bytes)
-            .is_ok_and(|app_state| app_state == genesis.app_state)
+        req.app_state_bytes.is_empty()
 }
 
 #[cfg(test)]
@@ -167,15 +163,13 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &mut self,
         req: request::InitChain,
     ) -> Result<response::InitChain, AbciError> {
-        use crate::genesis::{
-            decode_bootstrap_state, named_fallback_keys, original_genesis_doc, verify_bootstrap,
-        };
         if self.state.is_none() {
-            let witness = decode_bootstrap_state(&req.app_state_bytes)?;
-            let keys = named_fallback_keys(req.validators.iter().map(|v| v.pub_key)).unwrap();
-            let (verified, expected) = verify_bootstrap(&witness, &self.params, keys)?;
-            let genesis = original_genesis_doc(&witness, &verified, &expected)?;
-            self.install_start(&genesis).await?;
+            let frontier = self.own_anchor(self.l1.finalized_number().await?).await?;
+            let start =
+                crate::generation::read_generation_start(self.l1(), &self.params, &frontier)
+                    .await
+                    .expect("the test L1 holds the generation's start");
+            self.install_start(&start).await?;
         }
         self.init_chain(req)
     }

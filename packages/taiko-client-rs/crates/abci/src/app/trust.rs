@@ -219,10 +219,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
             )));
         }
         if facts.recovery_generation > state.generation {
-            return Err(AbciError::Recovery(crate::RecoveryError::Superseded {
-                requested: state.generation,
-                current: facts.recovery_generation,
-            }));
+            return Err(AbciError::SafetyHalt(format!(
+                "generation {} superseded by {} on own finalized L1",
+                state.generation, facts.recovery_generation
+            )));
         }
         if facts.recovery_generation < state.generation {
             // Below R the own L1 lags; from R on the generation never decreases.

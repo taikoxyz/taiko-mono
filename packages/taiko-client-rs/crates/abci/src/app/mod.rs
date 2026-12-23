@@ -20,7 +20,6 @@ use crate::{
     config::{ChainParams, ConfigError},
     elsync::{ElSyncError, ensure_block},
     engine::{Engine, EngineError},
-    genesis::GenesisError,
     l1::{L1Error, L1Source},
     metrics::{AbciMetrics, publish_signers, set_u64},
     rules::{RuleViolation, check_chain_id},
@@ -190,21 +189,6 @@ pub enum AbciError {
     /// `InitChain` arrived although the app already holds (or persisted) a state.
     #[error("InitChain on an already initialized app")]
     AlreadyInitialized,
-    /// The genesis `app_state` does not decode or its authenticated facts do not verify.
-    /// Recovery evidence errors convert as [`AbciError::Recovery`] does instead.
-    #[error(transparent)]
-    Genesis(GenesisError),
-    /// Recovery evidence is unavailable, superseded, or invalid.
-    #[error(transparent)]
-    Recovery(crate::recovery::RecoveryError),
-    /// The genesis L1 header is not final and canonical in the node's own L1 view.
-    #[error("genesis L1 block {number} ({hash}) is not final and canonical in the own L1 view")]
-    GenesisNotFinal {
-        /// The genesis header's L1 block number.
-        number: u64,
-        /// The genesis header's hash.
-        hash: B256,
-    },
     /// A CometBFT `chain_id` differs from this chain's 48-byte `etna-` deployment-domain digest.
     #[error(transparent)]
     ChainId(#[from] RuleViolation),
@@ -293,29 +277,6 @@ pub struct App<L: L1Source, E: Engine> {
     trust: trust::Trust,
 }
 
-impl From<GenesisError> for AbciError {
-    /// Recovery evidence keeps its [`RecoveryError`](crate::recovery::RecoveryError) class.
-    fn from(error: GenesisError) -> Self {
-        match error {
-            GenesisError::Recovery(error) => error.into(),
-            error => Self::Genesis(error),
-        }
-    }
-}
-
-impl From<crate::recovery::RecoveryError> for AbciError {
-    /// Unavailability stays retryable; authenticated recovery contradictions halt durably.
-    fn from(error: crate::recovery::RecoveryError) -> Self {
-        use crate::recovery::RecoveryError;
-        match error {
-            RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. } => {
-                Self::Recovery(error)
-            }
-            _ => Self::SafetyHalt(error.to_string()),
-        }
-    }
-}
-
 /// What a failed startup step or trust refresh does next, from [`classify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ErrorClass {
@@ -334,20 +295,12 @@ pub(super) enum ErrorClass {
 /// Startup and trust read only the own EL, so [`EngineError::BlockHashMismatch`] is an own-EL
 /// contradiction here, not a peer's invalid payload.
 pub(super) fn classify(error: &AbciError) -> ErrorClass {
-    use crate::recovery::RecoveryError;
     match error {
         AbciError::SafetyHalt(_) => ErrorClass::Contradiction,
-        AbciError::Recovery(RecoveryError::Unavailable(_) | RecoveryError::StartNotHeld { .. }) |
         AbciError::Timeout { .. } |
         AbciError::ElBlockMissing(_) |
         AbciError::L1Pending(_) |
-        AbciError::GenesisNotFinal { .. } |
         AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
-        AbciError::Recovery(
-            RecoveryError::Invalid(_) |
-            RecoveryError::Superseded { .. } |
-            RecoveryError::ConfigMismatch { .. },
-        ) |
         AbciError::Store(StoreError::Corrupt { .. } | StoreError::BootstrapConflict) => {
             ErrorClass::Contradiction
         }
@@ -764,7 +717,7 @@ mod classify_tests {
     use alloy_primitives::Address;
 
     use super::*;
-    use crate::{genesis::GenesisError, l1::L1HeaderError, recovery::RecoveryError};
+    use crate::l1::L1HeaderError;
 
     #[test]
     fn classification_follows_sync_9_7() {
@@ -787,16 +740,8 @@ mod classify_tests {
             || EngineError::HeaderHashMismatch { number: 1, reported: hash, computed: other };
         vec![
             // Missing data: unavailable, not yet final, timed out or transient.
-            (RecoveryError::Unavailable("history".into()).into(), MissingData),
-            (RecoveryError::StartNotHeld { height: 6, el_hash: hash }.into(), MissingData),
-            // `init.rs` converts bootstrap evidence errors with `?` through this `From`.
-            (
-                GenesisError::Recovery(RecoveryError::Unavailable("history".into())).into(),
-                MissingData,
-            ),
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
-            (AbciError::GenesisNotFinal { number: 1, hash }, MissingData),
             (
                 AbciError::ElSync(ElSyncError::Timeout {
                     number: 1,
@@ -842,16 +787,6 @@ mod classify_tests {
                 Contradiction,
             ),
             (StoreError::BootstrapConflict.into(), Contradiction),
-            (AbciError::Recovery(RecoveryError::Invalid("forged".into())), Contradiction),
-            (GenesisError::Recovery(RecoveryError::Invalid("forged".into())).into(), Contradiction),
-            (
-                AbciError::Recovery(RecoveryError::Superseded { requested: 1, current: 2 }),
-                Contradiction,
-            ),
-            (
-                AbciError::Recovery(RecoveryError::ConfigMismatch { local: hash, proven: other }),
-                Contradiction,
-            ),
             (reply(-38100).into(), Contradiction),
             (reply(-38002).into(), Contradiction),
             (el_hash_mismatch().into(), Contradiction),
@@ -874,7 +809,6 @@ mod classify_tests {
             (AbciError::ExecutionLost(7), Other),
             (AbciError::Uninitialized("FinalizeBlock"), Other),
             (AbciError::AlreadyInitialized, Other),
-            (GenesisError::UnsupportedRecovery("x".into()).into(), Other),
             (RuleViolation::UnsupportedRuleset { rules: 9 }.into(), Other),
             (AbciError::GenesisMismatch, Other),
             (ConfigError::NotConfigured { chain_id: 1 }.into(), Other),

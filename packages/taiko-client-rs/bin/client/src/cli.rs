@@ -2,15 +2,14 @@
 //!
 //! This module provides the main CLI structure and command dispatch logic.
 //! It parses command-line arguments using `clap` and routes to the appropriate
-//! subcommand handler (`abci`, `abci-genesis` or `lander`, among others), which then
+//! subcommand handler (`abci` or `lander`, among others), which then
 //! runs until it finishes or the process receives SIGINT or SIGTERM.
 
 use std::{future::Future, time::Duration};
 
 use crate::{
     commands::{
-        abci::AbciSubCommand, abci_genesis::AbciGenesisSubCommand, driver::DriverSubCommand,
-        lander::LanderSubCommand,
+        abci::AbciSubCommand, driver::DriverSubCommand, lander::LanderSubCommand,
         whitelist_preconfirmation_driver::WhitelistPreconfirmationDriverSubCommand,
     },
     error::{CliError, Result},
@@ -34,8 +33,6 @@ pub enum Commands {
     Abci(Box<AbciSubCommand>),
     /// Run the permissionless Etna lander with the dummy proof provider.
     Lander(Box<LanderSubCommand>),
-    /// Write the CometBFT genesis.json of the Etna PoS chain from the L1 genesis record.
-    AbciGenesis(Box<AbciGenesisSubCommand>),
 }
 
 #[derive(Parser, Clone, Debug)]
@@ -55,7 +52,6 @@ impl Cli {
             Commands::WhitelistPreconfirmationDriver(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::Abci(cmd) => Self::run_until_shutdown(cmd.run()),
             Commands::Lander(cmd) => Self::run_until_shutdown(cmd.run()),
-            Commands::AbciGenesis(cmd) => Self::run_one_shot(cmd.run()),
         }
     }
 
@@ -75,24 +71,6 @@ impl Cli {
     {
         let runtime = Self::tokio_runtime()?;
         let result = runtime.block_on(run_until_signal(fut, shutdown_signal()));
-        runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
-        result
-    }
-
-    /// Run a one-shot command; a shutdown signal before it finishes is a failure.
-    fn run_one_shot<F>(fut: F) -> Result<()>
-    where
-        F: Future<Output = Result<()>>,
-    {
-        let runtime = Self::tokio_runtime()?;
-        let shutdown = async {
-            let signal = shutdown_signal().await?;
-            Err(CliError::Runtime(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                format!("one-shot command interrupted by {signal}"),
-            )))
-        };
-        let result = runtime.block_on(run_until_signal(fut, shutdown));
         runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
         result
     }

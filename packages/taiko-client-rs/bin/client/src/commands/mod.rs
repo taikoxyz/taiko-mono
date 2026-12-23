@@ -14,7 +14,6 @@ use crate::{
 };
 
 pub mod abci;
-pub mod abci_genesis;
 pub mod driver;
 pub mod lander;
 pub mod whitelist_preconfirmation_driver;

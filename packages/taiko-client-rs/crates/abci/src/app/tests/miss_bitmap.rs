@@ -286,7 +286,7 @@ async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
 #[tokio::test]
 async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
     let recovered = |dir: &std::path::Path| {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let app = app_with(l1, engine, fx.params.clone(), dir, test_options());
         (fx, w, app)
     };

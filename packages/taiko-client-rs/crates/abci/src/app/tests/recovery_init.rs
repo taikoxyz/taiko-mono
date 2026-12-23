@@ -1,34 +1,17 @@
 //! Recovery bootstrap through the real ABCI handlers.
 use super::*;
 use crate::{
-    AppStateJson, GenesisDoc,
+    GenesisDoc,
     engine::EngineError,
-    genesis::{GenesisConsensusParams, GenesisValidator},
-    recovery::{RecoveryWitness, verify_recovery_witness},
+    generation::RecoveryStart,
     rules::chain_id_for,
-    test_utils::{fallback_list, recovery_fallback_keys, recovery_fixture},
+    test_utils::{Recovery, fallback_list, recovery_fallback_keys, recovery_fixture},
 };
 use alloy_primitives::B256;
 
 /// The recovery genesis document of `w`, its validators the generation keys at power 1.
-pub(super) fn document(fx: &Fixture, w: &RecoveryWitness) -> GenesisDoc {
-    let recovery = verify_recovery_witness(w, &fx.params).unwrap();
-    let keys = recovery_fallback_keys();
-    assert_eq!(keys.hash(), recovery.fallback_keys_hash);
-    let mut canonical = w.clone();
-    canonical.finalized_header = w.recovery_header.clone();
-    canonical.finalized_inbox = w.recovery_inbox.clone();
-    let mut bytes = vec![1];
-    bytes.extend(alloy_rlp::encode(&canonical));
-    GenesisDoc {
-        genesis_time: crate::genesis::genesis_time(recovery.l1_timestamp).unwrap().to_rfc3339(),
-        chain_id: chain_id_for(&fx.params, recovery.generation).unwrap(),
-        initial_height: (recovery.height + 1).to_string(),
-        consensus_params: GenesisConsensusParams::etna(),
-        validators: keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
-        app_hash: crate::genesis::genesis_app_hash(recovery.el_hash),
-        app_state: AppStateJson { witness: bytes.into() },
-    }
+pub(super) fn document(fx: &Fixture, w: &Recovery) -> GenesisDoc {
+    w.doc(&fx.params)
 }
 
 /// The `InitChain` request CometBFT sends for a genesis document.
@@ -37,7 +20,7 @@ pub(super) use crate::test_utils::init_chain_request as request;
 /// CometBFT sends `InitChain` again while the app's `Info` reports height zero at the start.
 #[tokio::test]
 async fn a_replayed_recovery_init_keeps_the_trust_at_the_start() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
@@ -55,7 +38,7 @@ async fn a_replayed_recovery_init_keeps_the_trust_at_the_start() {
 #[tokio::test]
 async fn recovery_init_preserves_stock_zero_height_handshake() {
     use super::proposal::{decide, judge, propose};
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let doc = document(&fx, &w);
     assert_eq!(doc.initial_height, "7");
     let dir = tempfile::tempdir().unwrap();
@@ -72,7 +55,7 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert_eq!(app.state().unwrap().next_validators, generation_set);
     assert_eq!(response.app_hash.as_bytes(), w.el_header.hash_slow().as_slice());
     drop(app);
-    let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
+    let (_, l1, engine, _) = recovery_fixture(1, 6);
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
     assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
@@ -95,7 +78,7 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     assert!(app.state().unwrap().has_generation_commit());
     let chain = app.engine.state().chain.values().cloned().collect::<Vec<_>>();
     drop(app);
-    let (_, l1, _, _) = recovery_fixture(1, 6, 1);
+    let (_, l1, _, _) = recovery_fixture(1, 6);
     let mut app = app_with(
         l1,
         MockEngine::with_chain(chain),
@@ -112,7 +95,7 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
 
 #[tokio::test]
 async fn recovery_init_accepts_zero_start_without_changing_deployment_genesis() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 0, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 0);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
@@ -131,7 +114,7 @@ async fn recovery_init_accepts_zero_start_without_changing_deployment_genesis() 
 }
 
 /// The EL and Comet hashes of the retained landing at c > 0 in [`recovery_fixture`].
-pub(super) fn retained(w: &RecoveryWitness) -> [B256; 2] {
+pub(super) fn retained(w: &Recovery) -> [B256; 2] {
     [w.el_header.hash_slow(), B256::repeat_byte(0xcc)]
 }
 
@@ -139,7 +122,7 @@ pub(super) fn retained(w: &RecoveryWitness) -> [B256; 2] {
 pub(super) fn checkpoint(
     fx: &Fixture,
     l1: &MockL1,
-    w: &RecoveryWitness,
+    w: &Recovery,
     height: u64,
     hashes: [B256; 2],
     generation: u64,
@@ -152,7 +135,7 @@ pub(super) fn checkpoint(
 pub(super) fn checkpoint_at(
     fx: &Fixture,
     l1: &MockL1,
-    w: &RecoveryWitness,
+    w: &Recovery,
     number: u64,
     height: u64,
     [hash, comet]: [B256; 2],
@@ -160,10 +143,10 @@ pub(super) fn checkpoint_at(
 ) {
     use crate::{
         l1::layout::inbox,
-        test_utils::{TestState, filler_accounts, l1_header},
+        test_utils::{inbox_words_state, l1_header},
     };
     use alloy_primitives::U256;
-    let mut words: Vec<_> = w.recovery_inbox.storage.iter().map(|p| (p.slot, p.value)).collect();
+    let mut words = w.words.clone();
     words.extend([
         (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
         (inbox::slot(inbox::LAST_CHECKPOINT_HASH), hash.into()),
@@ -176,15 +159,16 @@ pub(super) fn checkpoint_at(
             comet.into(),
         ]));
     }
-    let mut accounts = filler_accounts();
-    accounts.push((fx.params.inbox, 1, U256::ZERO, B256::repeat_byte(1), words));
-    l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), TestState::new(accounts));
+    l1.insert_block(
+        l1_header(number, Fixture::l1_timestamp(number)),
+        inbox_words_state(&fx.params, words),
+    );
     l1.set_finalized(number);
 }
 
 #[tokio::test]
 async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_comet_commit() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
@@ -198,7 +182,7 @@ async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_co
 #[tokio::test]
 async fn recovery_init_future_target_requires_replay_and_both_committed_hashes() {
     use super::proposal::{decide, judge, propose};
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
@@ -214,7 +198,7 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     }
     let target_hash = app.state().unwrap().parent.hash;
     let target_comet = app.state().unwrap().last_comet_hash;
-    let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
+    let (_, l1, engine, _) = recovery_fixture(1, 6);
     // Replay the exact anchor history while own finality reports the later landing.
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let anchor_state = l1.state().states[&120].clone();
@@ -251,53 +235,12 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     assert!(!replay.trust.is_ready());
 }
 
-#[test]
-fn recovery_bootstrap_codec_is_disjoint_and_strict_without_changing_genesis_bytes() {
-    use crate::{BootstrapWitness, decode_bootstrap_state};
-    let (fx, _, _, mut w) = recovery_fixture(1, 6, 1);
-    let initial = serde_json::to_vec(&AppStateJson::from(&fx.witness)).unwrap();
-    assert_eq!(
-        decode_bootstrap_state(&initial).unwrap(),
-        BootstrapWitness::Initial(fx.witness.clone())
-    );
-    assert_eq!(AppStateJson::from(&fx.witness).witness.as_ref(), alloy_rlp::encode(&fx.witness));
-    let bytes = serde_json::to_vec(&AppStateJson::from(&w)).unwrap();
-    assert_eq!(decode_bootstrap_state(&bytes).unwrap(), BootstrapWitness::Recovery(w.clone()));
-    let mut malformed = AppStateJson::from(&w);
-    malformed.witness = [malformed.witness.as_ref(), &[0]].concat().into();
-    assert!(decode_bootstrap_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
-    malformed = AppStateJson::from(&w);
-    let mut raw = malformed.witness.to_vec();
-    raw[0] = 2;
-    malformed.witness = raw.into();
-    assert!(decode_bootstrap_state(&serde_json::to_vec(&malformed).unwrap()).is_err());
-    w.version = 1;
-    assert!(decode_bootstrap_state(&serde_json::to_vec(&AppStateJson::from(&w)).unwrap()).is_err());
-}
-
-#[tokio::test]
-async fn recovery_genesis_is_identical_when_latest_admission_target_advances() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let first = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
-    assert_eq!(first, document(&fx, &w));
-    checkpoint(&fx, &l1, &w, 18, [B256::repeat_byte(0x18), B256::repeat_byte(0x19)], 1);
-    let next = crate::build_recovery_genesis(&l1, &engine, &fx.params, 1).await.unwrap();
-    assert_eq!(first.to_json_pretty(), next.to_json_pretty());
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&next)).await.unwrap();
-    app.refresh_trust().await.unwrap();
-    assert_eq!(app.trust.target.as_ref().unwrap().height, 18);
-    assert!(!app.trust.is_ready());
-}
-
 /// InitChain points the EL at c's hash and waits until it syncs.
 #[tokio::test]
 async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
     use alloy_consensus::Header;
     use std::time::Duration;
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let settled = [w.parent_headers[0].clone(), w.el_header.clone()];
     let hash = w.el_header.hash_slow();
@@ -346,7 +289,7 @@ async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
 async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
     use alloy_consensus::Header;
     for answer in ["accepts c and serves its own", "another height", "another hash"] {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let hash = w.el_header.hash_slow();
         let own = Header { timestamp: w.el_header.timestamp + 1, ..w.el_header.clone() };
         {
@@ -382,31 +325,8 @@ async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
 }
 
 #[tokio::test]
-async fn recovery_init_needs_no_proof_at_the_old_anchor_of_c() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let req = request(&document(&fx, &w));
-    let first = init_chain(&mut app, req.clone()).await.unwrap();
-    drop(app);
-    let (_, l1, engine, _) = recovery_fixture(1, 6, 1);
-    checkpoint(&fx, &l1, &w, 18, [B256::repeat_byte(0x18), B256::repeat_byte(0x19)], 1);
-    l1.state().states.remove(&64);
-    let mut app = app_with(l1, engine, fx.params, dir.path(), crate::test_utils::test_options());
-    let repeated =
-        tokio::time::timeout(std::time::Duration::from_millis(100), init_chain(&mut app, req))
-            .await
-            .expect("no read at c's anchor")
-            .unwrap();
-    assert_eq!(repeated, first);
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.is_ready(), "the later target still needs replay");
-}
-
-#[tokio::test]
 async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     engine
         .state()
         .header_script
@@ -423,12 +343,18 @@ async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
 
 /// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.
 fn recovered_state() -> (Fixture, crate::store::AppState) {
-    use crate::l1::verify_anchor_witness;
-    let (fx, l1, _, witness) = recovery_fixture(1, 6, 1);
-    let recovery = verify_recovery_witness(&witness, &fx.params).unwrap();
+    let (fx, _, _, w) = recovery_fixture(1, 6);
     let keys = recovery_fallback_keys();
+    let recovery = RecoveryStart {
+        generation: 1,
+        height: 6,
+        l1_number: w.recovery_header.number(),
+        el_hash: w.el_header.hash_slow(),
+        comet_hash: B256::repeat_byte(0xcc),
+        fallback_keys_hash: keys.hash(),
+        max_anchor_age: crate::test_utils::RECOVERY_MAX_ANCHOR_AGE,
+    };
     let mut state = fx.expected_state();
-    state.anchor = verify_anchor_witness(&fx.anchor_witness(&l1, 64), fx.params.inbox).unwrap();
     state.generation = 1;
     state.chain_id = chain_id_for(&fx.params, 1).unwrap();
     state.last_height = 6;
@@ -535,7 +461,7 @@ async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
     use crate::{
         app::validate::Rejection, rules::RuleViolation, test_utils::RECOVERY_MAX_ANCHOR_AGE,
     };
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
     let mut app =
         app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());

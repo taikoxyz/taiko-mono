@@ -7,8 +7,8 @@ use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 use tendermint::Time;
 
-use super::{AppStateJson, GenesisError, GenesisWitness};
-use crate::l1::layout::inbox;
+use super::GenesisError;
+use crate::{ChainParams, GenerationRecord, fallback::FallbackKeys, rules::chain_id_for};
 
 /// The CometBFT `genesis.json` of an Etna chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,8 +26,6 @@ pub struct GenesisDoc {
     pub validators: Vec<GenesisValidator>,
     /// The app hash of the start height, as uppercase hex.
     pub app_hash: String,
-    /// The genesis witness, embedded as the JSON object `{"witness": "0x<hex>"}`.
-    pub app_state: AppStateJson,
 }
 
 /// CometBFT's `consensus_params` (v0.40 shape).
@@ -159,7 +157,7 @@ impl GenesisConsensusParams {
 }
 
 /// Converts an authenticated whole-second L1 timestamp to a valid CometBFT genesis time.
-pub(crate) fn genesis_time(timestamp: u64) -> Result<Time, GenesisError> {
+fn genesis_time(timestamp: u64) -> Result<Time, GenesisError> {
     i64::try_from(timestamp)
         .ok()
         .and_then(|secs| Time::from_unix_timestamp(secs, 0).ok())
@@ -203,34 +201,21 @@ pub fn genesis_app_hash(el_hash: B256) -> String {
 }
 
 impl GenesisDoc {
-    /// The genesis document of a verified genesis witness `w` and `validators`, in order.
-    pub(crate) fn assemble(
-        w: &GenesisWitness,
-        chain_id: String,
-        validators: &[(ConsensusKey, u64)],
+    /// The genesis document of `generation`.
+    pub(crate) fn new(
+        params: &ChainParams,
+        generation: u64,
+        record: &GenerationRecord,
+        start_hash: B256,
+        keys: &FallbackKeys,
     ) -> Result<Self, GenesisError> {
-        let genesis_time = genesis_time(w.l1_header.timestamp())?;
-        let word = |slot: B256| {
-            w.inbox
-                .storage
-                .iter()
-                .find(|word| word.slot == slot)
-                .expect("verified genesis slot")
-                .value
-        };
-        let start_height = crate::l1::layout::word_u48(word(inbox::generation_slots(0)[0]), 0);
-        let start_hash = B256::from(word(inbox::landing_record_slots(start_height)[1]));
         Ok(Self {
-            genesis_time: genesis_time.to_rfc3339(),
-            chain_id,
-            initial_height: (start_height + 1).to_string(),
+            genesis_time: genesis_time(record.l1_timestamp)?.to_rfc3339(),
+            chain_id: chain_id_for(params, generation).expect("a proven generation is 48 bits"),
+            initial_height: (record.start_height + 1).to_string(),
             consensus_params: GenesisConsensusParams::etna(),
-            validators: validators
-                .iter()
-                .map(|(key, power)| GenesisValidator::new(*key, *power))
-                .collect(),
+            validators: keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
             app_hash: genesis_app_hash(start_hash),
-            app_state: AppStateJson::from(w),
         })
     }
 
@@ -243,7 +228,7 @@ impl GenesisDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{Fixture, edit_l1_header, test_key};
+    use crate::test_utils::Fixture;
     #[test]
     fn validator_identity_is_full_ethereum_address() {
         let k = ConsensusKey::from_slice(&alloy_primitives::hex!(
@@ -255,12 +240,7 @@ mod tests {
     #[test]
     fn json_preserves_stock_parameters_and_genesis_app_hash() {
         let fx = Fixture::genesis(2);
-        let doc = GenesisDoc::assemble(
-            &fx.witness,
-            fx.request.chain_id.clone(),
-            &fx.fallback_keys.validator_set(),
-        )
-        .unwrap();
+        let doc = fx.doc();
         let value = serde_json::to_value(&doc).unwrap();
         assert_eq!(
             value["consensus_params"]["validator"]["pub_key_types"],
@@ -299,22 +279,8 @@ mod tests {
         assert_eq!(evidence.max_bytes, 0);
     }
     #[test]
-    fn validator_power_and_order_are_preserved() {
-        let fx = Fixture::genesis(1);
-        let validators = [(test_key(9), 7), (test_key(1), 8)];
-        let doc = GenesisDoc::assemble(&fx.witness, "c".into(), &validators).unwrap();
-        assert_eq!(doc.validators[0].pub_key.0, test_key(9));
-        assert_eq!(doc.validators[0].power, "7");
-        assert_eq!(doc.validators[1].power, "8");
-    }
-    #[test]
     fn genesis_time_out_of_range_is_rejected() {
-        let mut fx = Fixture::genesis(1);
-        fx.witness.l1_header = edit_l1_header(&fx.witness.l1_header, |h| h.timestamp = u64::MAX);
-        assert!(matches!(
-            GenesisDoc::assemble(&fx.witness, "c".into(), &fx.fallback_keys.validator_set()),
-            Err(GenesisError::GenesisTime(u64::MAX))
-        ));
+        assert!(matches!(genesis_time(u64::MAX), Err(GenesisError::GenesisTime(u64::MAX))));
     }
 }
 

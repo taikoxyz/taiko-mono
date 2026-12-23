@@ -59,50 +59,9 @@ async fn help_lists_every_command() {
     let help = run(&["--help"]).await;
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
-    for command in ["abci", "abci-genesis", "lander"] {
+    for command in ["abci", "lander"] {
         assert!(help.contains(command));
     }
-}
-
-#[tokio::test]
-async fn genesis_accepts_a_full_width_l1_id_before_state_reads() {
-    let rpc = rpc("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff").await;
-    let output = run(&["abci-genesis", "--l1.http", &rpc.url, "--l2.chain-id", "167001"]).await;
-    assert!(!output.status.success(), "fixture has no initialized Inbox or final block");
-    let methods = rpc.methods.lock().unwrap();
-    assert_eq!(methods[0], "eth_chainId");
-    assert!(
-        methods.iter().any(|method| method == "eth_getBlockByNumber"),
-        "full-width ID must reach state reads: {}",
-        stderr(&output)
-    );
-    assert!(output.stdout.is_empty(), "a failed command must not publish partial JSON");
-}
-
-#[tokio::test]
-async fn unknown_configuration_is_rejected_without_rpc_or_output_replacement() {
-    let rpc = rpc("0x1").await;
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("chain.toml");
-    let out = dir.path().join("genesis.json");
-    std::fs::write(&out, b"existing genesis").unwrap();
-    std::fs::write(&config, "unknown_key = 12").unwrap();
-    let result = run(&[
-        "abci-genesis",
-        "--l1.http",
-        &rpc.url,
-        "--l2.chain-id",
-        "167001",
-        "--chain-config",
-        config.to_str().unwrap(),
-        "--out",
-        out.to_str().unwrap(),
-    ])
-    .await;
-    assert!(!result.status.success());
-    assert!(stderr(&result).contains("unknown field"), "{}", stderr(&result));
-    assert!(rpc.methods.lock().unwrap().is_empty());
-    assert_eq!(std::fs::read(&out).unwrap(), b"existing genesis");
 }
 
 #[tokio::test]
@@ -158,15 +117,24 @@ async fn proposer_requires_explicit_beneficiary_and_checks_l2_id_without_truncat
 #[tokio::test]
 async fn explicit_l1_domain_mismatch_refuses_bootstrap_before_contract_reads() {
     let endpoint = rpc("0x2").await;
+    let l2 = rpc("0x28c59").await;
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("chain.toml");
     std::fs::write(&config, "l1_chain_id = '1'\n").unwrap();
     let result = run(&[
-        "abci-genesis",
+        "abci",
         "--l1.http",
         &endpoint.url,
-        "--l2.chain-id",
-        "167001",
+        "--l2.http",
+        &l2.url,
+        "--l2.auth",
+        &l2.url,
+        "--jwt.secret",
+        "/not-read",
+        "--data-dir",
+        dir.path().join("app").to_str().unwrap(),
+        "--fee-recipient",
+        "0x7777777777777777777777777777777777777777",
         "--chain-config",
         config.to_str().unwrap(),
     ])

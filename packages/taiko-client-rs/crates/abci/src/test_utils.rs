@@ -30,9 +30,9 @@ mod mocks;
 pub(crate) mod vectors;
 
 pub(crate) use fixture::{
-    Fixture, GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, abci_consensus_params, commit_info,
-    committed_block, extended_commit_info, init_chain_request, recovery_fallback_keys,
-    recovery_fixture, recovery_fixture_over, test_options,
+    Fixture, GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, Recovery, commit_info, committed_block,
+    extended_commit_info, inbox_words_state, init_chain_request, recovery_fallback_keys,
+    recovery_fixture, test_options,
 };
 pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
 
@@ -108,14 +108,6 @@ impl TestState {
     /// Whether `address` is part of the state.
     pub(crate) fn has_account(&self, address: Address) -> bool {
         self.accounts.contains_key(&address)
-    }
-
-    /// The storage word of `address` at `slot` (zero for an absent slot or account).
-    pub(crate) fn storage(&self, address: Address, slot: B256) -> U256 {
-        self.accounts
-            .get(&address)
-            .and_then(|account| account.storage.get(&slot).copied())
-            .unwrap_or_default()
     }
 
     /// An EIP-1186 witness for `address` and `slots`, as `eth_getProof` would return it.
@@ -363,16 +355,6 @@ pub(crate) fn anchor_witness(
 ) -> (AnchorWitness, TestState) {
     let state = inbox_state(inbox_address, storage);
     (anchor_witness_in(&state, inbox_address, header), state)
-}
-
-/// An L1 state holding the Inbox and the genesis Inbox witness against it.
-pub(crate) fn genesis_inbox_witness(
-    inbox_address: Address,
-    storage: &InboxStorage,
-) -> (AccountWitness, TestState) {
-    let state = inbox_state(inbox_address, storage);
-    let start = storage.genesis.as_ref().map_or(0, |a| a.genesis_height);
-    (state.witness(inbox_address, &inbox::genesis_slots(start)), state)
 }
 
 /// An L1 state holding the Inbox (`storage`) at `inbox_address` plus the filler accounts.

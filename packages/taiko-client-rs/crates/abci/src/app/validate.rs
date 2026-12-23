@@ -27,7 +27,7 @@ pub struct ChainContext<'a> {
     /// The chain's recovery generation.
     pub generation: u64,
     /// Fixed authenticated generation start; absent for generation zero.
-    pub recovery: Option<&'a crate::recovery::RecoveryStart>,
+    pub recovery: Option<&'a crate::generation::RecoveryStart>,
     /// The committed parent block; the block must be at `parent.number + 1`.
     pub parent: &'a ParentInfo,
     /// The parent's anchor and the Inbox facts proven at it.

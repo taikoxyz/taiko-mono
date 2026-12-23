@@ -85,6 +85,7 @@ async fn query(app: &mut App<MockL1, MockEngine>, path: &str) -> response::Query
 async fn initialized(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
     let mut app = fx.app(dir);
     init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
+    app.l1().state().calls.clear();
     app
 }
 

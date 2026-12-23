@@ -264,7 +264,7 @@ mod tests {
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
+        let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
         let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
         let halted = |result: Result<(), AbciError>| {
             assert!(
@@ -296,7 +296,7 @@ mod tests {
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
         let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
+        let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
         let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
         let halted_on_staking = |result: &Result<(), AbciError>| {
             matches!(result, Err(AbciError::SafetyHalt(reason))
@@ -351,7 +351,7 @@ mod tests {
         let plant = |signal_service, checkpoint| {
             app.l1().plant_start_checkpoint(fx.params.inbox, signal_service, height, checkpoint)
         };
-        let verify = || app.verify_switch_genesis(&genesis, &fx.witness.l1_header);
+        let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
         let halted = |result: Result<(), AbciError>, expected: &str| {
             assert!(
                 matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
@@ -363,7 +363,7 @@ mod tests {
         assert!(app.l1().calls().contains(&crate::test_utils::L1Call::CallAt {
             address: fx.params.inbox,
             input: signalServiceCall {}.abi_encode().into(),
-            hash: fx.witness.l1_header.hash(),
+            hash: fx.l1_header.hash(),
         }));
         plant(L1_SIGNAL_SERVICE, (height, B256::repeat_byte(0x5e)));
         halted(verify().await, "L1 SignalService checkpoint");
@@ -393,7 +393,7 @@ mod tests {
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
         implement(&app, &honest, signal_service, implementation);
         implement(&app, &honest, fx.params.staking, STAKING_IMPLEMENTATION);
-        app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
+        app.verify_switch_genesis(&honest, &fx.l1_header).await.unwrap();
 
         let start = app.engine().state().chain[&honest.genesis_height].clone();
         let tip = Header {
@@ -417,20 +417,20 @@ mod tests {
         };
 
         halted(
-            app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&wrong, &fx.l1_header).await,
             "finalized last Unzen block",
         );
         app.l1().state().unzen_finalized_hash = Some((UNZEN_INBOX, tip.hash_slow()));
         halted(
-            app.verify_switch_genesis(&wrong, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&wrong, &fx.l1_header).await,
             "own EL header contradicts the Etna start",
         );
         halted(app.check_switch_header(&wrong, &tip), "own EL header contradicts the Etna start");
         app.l1().state().unzen_finalized_hash = None;
-        let result = app.verify_switch_genesis(&honest, &fx.witness.l1_header).await;
+        let result = app.verify_switch_genesis(&honest, &fx.l1_header).await;
         assert!(matches!(result, Err(AbciError::Trust(_))), "unfinalized: {result:?}");
         app.l1().state().unzen_finalized_hash = Some((UNZEN_INBOX, honest.genesis_hash));
-        app.verify_switch_genesis(&honest, &fx.witness.l1_header).await.unwrap();
+        app.verify_switch_genesis(&honest, &fx.l1_header).await.unwrap();
     }
 
     /// The fork time is the switching Inbox's immutable value at the finalized hash.
@@ -486,7 +486,7 @@ mod tests {
         app.verify_fork_time(&genesis, genesis.genesis_hash).await.unwrap();
         app.params.switch = None;
         for result in [
-            app.verify_switch_genesis(&genesis, &fx.witness.l1_header).await,
+            app.verify_switch_genesis(&genesis, &fx.l1_header).await,
             app.verify_fork_time(&genesis, genesis.genesis_hash).await,
         ] {
             assert!(

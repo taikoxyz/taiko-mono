@@ -9,8 +9,7 @@ use super::{
 use crate::{
     app::trust::{MATCHED_RETRY, TrustPhase},
     l1::L1Error,
-    recovery::RecoveryWitness,
-    test_utils::{l1_header, recovery_fixture, test_options},
+    test_utils::{Recovery, l1_header, recovery_fixture, test_options},
 };
 
 /// The recovery start c of [`recovered`].
@@ -20,15 +19,15 @@ const C: u64 = 6;
 const AHEAD: (u64, [B256; 2]) = (12, [B256::repeat_byte(0x12), B256::repeat_byte(0x13)]);
 
 /// Generation 1 after `InitChain` at c, checkpointed at L1 block 120; trust still acquiring.
-async fn recovered(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
-    let (fx, l1, engine, w) = recovery_fixture(1, C, 1);
+async fn recovered(dir: &Path) -> (Fixture, Recovery, App<MockL1, MockEngine>) {
+    let (fx, l1, engine, w) = recovery_fixture(1, C);
     checkpoint(&fx, &l1, &w, C, retained(&w), 1);
     let mut app = app_with(l1, engine, fx.params.clone(), dir, test_options());
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     (fx, w, app)
 }
 
-async fn trusted(dir: &Path) -> (Fixture, RecoveryWitness, App<MockL1, MockEngine>) {
+async fn trusted(dir: &Path) -> (Fixture, Recovery, App<MockL1, MockEngine>) {
     let (fx, w, mut app) = recovered(dir).await;
     app.refresh_trust().await.unwrap();
     assert_trusted_at_start(&app, "after InitChain");

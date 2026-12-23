@@ -142,26 +142,6 @@ pub mod inbox {
         )
     }
 
-    /// The fixed-slot words that stay fixed once the start is written, which every recovery
-    /// observation must still show as at `L1_0`: the config hash and generation 0's record. S's
-    /// landing record also never changes, but its slots depend on S, so only the genesis witness
-    /// proves it.
-    pub fn deployment_slots() -> Vec<B256> {
-        let mut slots = vec![slot(CONFIG_HASH)];
-        slots.extend(generation_slots(0));
-        slots
-    }
-
-    /// Exact slot order for a recovery observation: deployment, anchor, generation record and the
-    /// landing at `height`.
-    pub fn recovery_slots(generation: u64, height: u64) -> Vec<B256> {
-        let mut slots = deployment_slots();
-        slots.extend(anchor_slots());
-        slots.extend(generation_slots(generation));
-        slots.extend(landing_record_slots(height));
-        slots
-    }
-
     /// The 32-byte storage slot for the plain slot number `n`.
     pub fn slot(n: u64) -> B256 {
         B256::from(U256::from(n))
@@ -179,18 +159,6 @@ pub mod inbox {
         ]
         .map(slot)
         .to_vec()
-    }
-
-    /// The genesis witness's slots for the Etna start `start_height`, in this order: the
-    /// recovery generation, the config hash, generation 0's record, which holds S and `L1_0`, and
-    /// S's landing record, which holds the start's hash. Slots 255 and 256 are absent: they change
-    /// after initialization. Generation 0's record fixes 255 for that generation, and anchors
-    /// prove 256.
-    pub fn genesis_slots(start_height: u64) -> Vec<B256> {
-        let mut slots = [RECOVERY_GENERATION, CONFIG_HASH].map(slot).to_vec();
-        slots.extend(generation_slots(0));
-        slots.extend(landing_record_slots(start_height));
-        slots
     }
 }
 
@@ -257,7 +225,6 @@ mod tests {
                 .map(inbox::slot)
                 .collect::<Vec<_>>()
         );
-        assert!(!inbox::recovery_slots(1, 6).contains(&inbox::slot(259)));
         let generation_slots: fn(u64) -> Vec<B256> =
             |generation| inbox::generation_slots(generation).into();
         let landing_slots: fn(u64) -> Vec<B256> =
@@ -340,39 +307,6 @@ mod tests {
             assert_eq!(inbox::decode_generation_record(words), None, "word {index}");
         }
     }
-    #[test]
-    fn genesis_slots_hold_generation_zero_and_the_start_landing_but_not_255_or_256() {
-        let mut expected: Vec<B256> = ["recovery_generation", "config_hash"]
-            .map(|name| inbox::slot(vectors::u64_at(&format!("/layout/inbox/slots/{name}"))))
-            .to_vec();
-        expected.extend(inbox::generation_slots(0));
-        expected.extend(inbox::landing_record_slots(40));
-        assert_eq!(inbox::genesis_slots(40), expected);
-        for slot in [inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE] {
-            assert!(!inbox::genesis_slots(40).contains(&inbox::slot(slot)), "{slot}");
-        }
-    }
-
-    #[test]
-    fn recovery_slots_keep_the_mutable_words_out_of_the_deployment_facts() {
-        let deployment = inbox::deployment_slots();
-        for mutable in
-            [inbox::RECOVERY_GENERATION, inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE]
-        {
-            assert!(!deployment.contains(&inbox::slot(mutable)), "{mutable}");
-            assert!(inbox::anchor_slots().contains(&inbox::slot(mutable)), "{mutable}");
-            assert!(inbox::recovery_slots(2, 6).contains(&inbox::slot(mutable)), "{mutable}");
-        }
-        assert!(deployment.iter().all(|word| inbox::genesis_slots(0).contains(word)));
-        assert!(deployment.contains(&inbox::generation_slots(0)[3]));
-        assert!(deployment.contains(&inbox::generation_slots(0)[4]));
-        let mut expected = deployment;
-        expected.extend(inbox::anchor_slots());
-        expected.extend(inbox::generation_slots(2));
-        expected.extend(inbox::landing_record_slots(6));
-        assert_eq!(inbox::recovery_slots(2, 6), expected);
-    }
-
     /// Landing records decode three words, reject reserved bits and occupy consecutive slots.
     #[test]
     fn landing_record_decodes_three_words_and_rejects_reserved_bits() {

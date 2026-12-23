@@ -10,18 +10,16 @@ use super::{
     finalize::{multi_height_run_of, short_limit},
     proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
     recovery_init::document,
-    start::{landed_s, plant_landings, refused},
+    start::{landed_s, plant_landings},
     *,
 };
 use crate::{
     app::start::{GENESIS_FILE, StartError, TRUST_ROOT_FILE, header_floor},
-    genesis::AppStateJson,
     l1::L1Error,
-    recovery::RecoveryWitness,
     store::ExecutionFloor,
     test_utils::{
-        TestState, extended_commit_info, filler_accounts, inbox_account, init_chain_request,
-        l1_header, recovery_fixture, test_options,
+        Recovery, TestState, extended_commit_info, filler_accounts, inbox_account,
+        init_chain_request, l1_header, recovery_fixture, test_options,
     },
 };
 
@@ -215,7 +213,7 @@ async fn a_landed_start_waits_for_an_unavailable_l1() {
 /// A generation-1 producer that recovered at c = 6 and its decided blocks from c + 1 on.
 struct RecoveryProducer {
     fx: Fixture,
-    w: RecoveryWitness,
+    w: Recovery,
     app: App<MockL1, MockEngine>,
     decided: Vec<(request::FinalizeBlock, response::FinalizeBlock)>,
     _dir: tempfile::TempDir,
@@ -224,7 +222,7 @@ struct RecoveryProducer {
 impl RecoveryProducer {
     /// Decides heights c + 1 through `last`, each anchor landing the height below its block.
     async fn run(last: u64) -> Self {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let dir = tempfile::tempdir().unwrap();
         let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
         init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
@@ -250,7 +248,7 @@ impl RecoveryProducer {
     /// The own L1 and EL of a fresh node: the producer's L1 with a landing of `s` below its latest
     /// one, and the producer's blocks `from` through `s`, with the state at s.
     fn joiner(&self, from: u64, s: u64) -> (MockL1, MockEngine) {
-        let (_, l1, _, _) = recovery_fixture(1, 6, 1);
+        let (_, l1, _, _) = recovery_fixture(1, 6);
         copy_l1(self.app.l1(), &l1);
         let chain = self.app.engine().state().chain.clone();
         let latest = s + 2;
@@ -290,7 +288,7 @@ const RECOVERY_COMET_HASH: B256 = B256::repeat_byte(0xc7);
 /// `landings` of `(height, parent, el_hash)`.
 fn plant_recovery_l1(
     fx: &Fixture,
-    w: &RecoveryWitness,
+    w: &Recovery,
     l1: &MockL1,
     number: u64,
     (height, hash): (u64, B256),
@@ -302,8 +300,7 @@ fn plant_recovery_l1(
     inbox.recovery_generation = 1;
     inbox.last_checkpoint_comet_hash = RECOVERY_COMET_HASH;
     let (address, nonce, balance, code_hash, slots) = inbox_account(fx.params.inbox, &inbox);
-    let mut words: std::collections::BTreeMap<B256, U256> =
-        w.finalized_inbox.storage.iter().map(|p| (p.slot, p.value)).collect();
+    let mut words: std::collections::BTreeMap<B256, U256> = w.words.iter().copied().collect();
     words.extend(slots);
     for &(height, parent, el_hash) in landings {
         let packed = U256::from(parent) | (U256::from(1) << 48);
@@ -317,9 +314,8 @@ fn plant_recovery_l1(
 }
 
 /// More than 255 blocks above c, past the unsettled limit, the EL a joiner installs holds neither
-/// c − 1 nor c. Its start takes the generation's genesis document, which embeds both, from a copy
-/// the operator placed in the store, checked against own finalized L1, and it then finalizes the
-/// later blocks as the producer did.
+/// c − 1 nor c. Its start needs neither, and it then finalizes the later blocks as the producer
+/// did.
 #[tokio::test]
 async fn a_recovery_generation_joins_without_the_el_blocks_at_c() {
     let s = 262;
@@ -327,27 +323,9 @@ async fn a_recovery_generation_joins_without_the_el_blocks_at_c() {
     let floor = header_floor(6, s, p.fx.params.unsettled_limit);
     assert_eq!(floor, 7, "the header floor is above c");
     let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
-
     let dir = tempfile::tempdir().unwrap();
-    let (l1, engine) = p.joiner(floor, s);
-    let app = app_with(l1, engine, p.fx.params.clone(), dir.path(), test_options());
-    let reason = refused(&app).await;
-    assert!(reason.contains("lacks block 5"), "{reason}");
-    assert!(reason.contains(&app.store.original_genesis_path().display().to_string()), "{reason}");
-
-    let mut forged = genesis.clone();
-    let mut w = p.w.clone();
-    w.el_header.gas_used += 1;
-    w.finalized_header = w.recovery_header.clone();
-    w.finalized_inbox = w.recovery_inbox.clone();
-    forged.app_state = AppStateJson::from(&w);
-    app.store.save_original_genesis(&forged).unwrap();
-    let reason = refused(&app).await;
-    assert!(reason.contains("fails"), "{reason}");
-
-    let dir = tempfile::tempdir().unwrap();
-    Store::volatile(dir.path().into()).save_original_genesis(&genesis).unwrap();
     let mut app = open(&p.fx, p.joiner(floor, s), dir.path()).await.unwrap();
+    assert_eq!(app.store.load_original_genesis().unwrap(), Some(genesis));
     info(&mut app).await.unwrap();
     p.replay_above(&mut app, s).await;
 }
