@@ -130,8 +130,8 @@ To fix an existing queue, either is enough:
 ### Retrying a claim that failed for a transient reason
 
 A processing failure that may resolve on its own — an RPC timeout, a connection reset, a source
-transaction not yet confirmed — does not cost the claim. The message is republished to a
-`<queue>-transient` sibling queue that no consumer reads, with
+transaction not yet confirmed, a paused destination bridge — does not cost the claim. The message is
+republished to a `<queue>-transient` sibling queue that no consumer reads, with
 `TRANSIENT_ERROR_QUEUE_EXPIRATION` on it, and the original delivery is acknowledged. That value is
 **milliseconds**, as every AMQP expiration is, and defaults to `30000`. It is checked at startup: a
 duration string such as `30s` is accepted by the publish and then closes the channel, which the

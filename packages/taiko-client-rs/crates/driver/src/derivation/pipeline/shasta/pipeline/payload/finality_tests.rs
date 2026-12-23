@@ -69,7 +69,7 @@ async fn finality_fixture() -> CanonicalRefreshFixture {
     };
     let meta = BundleMeta {
         proposal_id: 11,
-        last_finalized_proposal_id: Some(9),
+        last_finalized_proposal: Some(FinalizedProposal { id: 9, block_hash: block_at(10).hash() }),
         proposal_timestamp: 100,
         l1_block_number: 100,
         l1_block_hash: B256::repeat_byte(0x11),
@@ -182,7 +182,7 @@ async fn canonical_origin_refresh_tolerates_unresolved_checkpoints() {
     for missing in 0..3 {
         let mut fixture = canonical_refresh_fixture().await;
         match missing {
-            0 => fixture.meta.last_finalized_proposal_id = None,
+            0 => fixture.meta.last_finalized_proposal = None,
             1 => fixture.engine.push_success(&None::<U256>),
             _ => {
                 fixture.engine.push_success(&Some(U256::from(10)));
@@ -196,6 +196,19 @@ async fn canonical_origin_refresh_tolerates_unresolved_checkpoints() {
             .unwrap();
         fixture.assert_no_forkchoice();
     }
+}
+
+#[tokio::test]
+async fn canonical_origin_refresh_skips_block_with_other_hash_than_inbox_finalized() {
+    let mut fixture = canonical_refresh_fixture().await;
+    fixture.meta.last_finalized_proposal.as_mut().unwrap().block_hash = B256::repeat_byte(0xff);
+    fixture.checkpoint();
+    fixture
+        .pipeline
+        .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
+        .await
+        .expect("a different local block must not stop derivation");
+    fixture.assert_no_forkchoice();
 }
 
 #[tokio::test]

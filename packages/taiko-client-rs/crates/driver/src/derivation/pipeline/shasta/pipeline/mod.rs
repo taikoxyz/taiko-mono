@@ -56,16 +56,20 @@ mod payload;
 /// Parent-state tracking while deriving sequential blocks.
 mod state;
 
-use bundle::{BundleMeta, SourceManifestSegment};
+use bundle::{BundleMeta, FinalizedProposal, SourceManifestSegment};
 use state::ParentState;
 
 pub use bundle::ShastaProposalBundle;
 
-/// Query inbox core state at the provided L1 block hash and return the finalized proposal id.
+/// Query inbox core state at the provided L1 block hash and return the last finalized
+/// proposal.
 ///
 /// Failures are downgraded to `None` so proposal derivation can proceed without finalized
 /// forkchoice hints.
-async fn try_last_finalized_proposal_id_at_block(rpc: &Client, block_hash: B256) -> Option<u64> {
+async fn try_last_finalized_proposal_at_block(
+    rpc: &Client,
+    block_hash: B256,
+) -> Option<FinalizedProposal> {
     match rpc
         .shasta
         .inbox
@@ -74,12 +78,15 @@ async fn try_last_finalized_proposal_id_at_block(rpc: &Client, block_hash: B256)
         .call()
         .await
     {
-        Ok(core_state) => Some(core_state.lastFinalizedProposalId.to::<u64>()),
+        Ok(core_state) => Some(FinalizedProposal {
+            id: core_state.lastFinalizedProposalId.to::<u64>(),
+            block_hash: core_state.lastFinalizedBlockHash,
+        }),
         Err(err) => {
             warn!(
                 l1_block_hash = ?block_hash,
                 error = %err,
-                "failed to query last finalized proposal id from inbox core state"
+                "failed to query last finalized proposal from inbox core state"
             );
             None
         }
@@ -89,14 +96,15 @@ async fn try_last_finalized_proposal_id_at_block(rpc: &Client, block_hash: B256)
 /// Build proposal-wide metadata shared across manifest segments and payload derivation.
 fn build_bundle_meta(
     event: &ProposedEventContext,
-    last_finalized_proposal_id: Option<u64>,
+    last_finalized_proposal: Option<FinalizedProposal>,
 ) -> BundleMeta {
     let proposal_id = event.event.id.to::<u64>();
-    let last_finalized_proposal_id = last_finalized_proposal_id.filter(|id| *id < proposal_id);
+    let last_finalized_proposal =
+        last_finalized_proposal.filter(|finalized| finalized.id < proposal_id);
 
     BundleMeta {
         proposal_id,
-        last_finalized_proposal_id,
+        last_finalized_proposal,
         proposal_timestamp: event.l1_timestamp,
         l1_block_number: event.l1_block_number,
         l1_block_hash: event.l1_block_hash,
@@ -214,7 +222,7 @@ fn resolve_source_manifest(
 /// segment ordering stay on this production path; only blob transport is supplied by the caller.
 async fn build_manifest_bundle<F, Fut>(
     event: &ProposedEventContext,
-    last_finalized_proposal_id: Option<u64>,
+    last_finalized_proposal: Option<FinalizedProposal>,
     chain_id: u64,
     mut fetch_blobs: F,
 ) -> Result<ShastaProposalBundle, DerivationError>
@@ -282,13 +290,12 @@ where
 
     // Assemble the full Shasta protocol proposal bundle.
     let bundle = ShastaProposalBundle {
-        meta: build_bundle_meta(event, last_finalized_proposal_id),
+        meta: build_bundle_meta(event, last_finalized_proposal),
         sources: manifest_segments,
     };
 
-    if let Some(last_finalized_proposal_id) = bundle.meta.last_finalized_proposal_id {
-        DriverMetrics::derivation_last_finalized_proposal_id()
-            .set(last_finalized_proposal_id as f64);
+    if let Some(finalized) = bundle.meta.last_finalized_proposal {
+        DriverMetrics::derivation_last_finalized_proposal_id().set(finalized.id as f64);
     }
 
     info!(proposal_id, segment_count = bundle.sources.len(), "assembled proposal bundle");
@@ -410,14 +417,14 @@ impl ShastaDerivationPipeline {
             .ok_or(DerivationError::BlockUnavailable(block_number))
     }
 
-    /// Build a proposal bundle from a decoded event, resolving the last finalized proposal id.
+    /// Build a proposal bundle from a decoded event, resolving the last finalized proposal.
     async fn event_to_manifest(
         &self,
         event: &ProposedEventContext,
     ) -> Result<ShastaProposalBundle, DerivationError> {
         self.build_manifest_from_event(
             event,
-            try_last_finalized_proposal_id_at_block(&self.rpc, event.l1_block_hash).await,
+            try_last_finalized_proposal_at_block(&self.rpc, event.l1_block_hash).await,
         )
         .await
     }
@@ -457,11 +464,11 @@ impl ShastaDerivationPipeline {
     async fn build_manifest_from_event(
         &self,
         event: &ProposedEventContext,
-        last_finalized_proposal_id: Option<u64>,
+        last_finalized_proposal: Option<FinalizedProposal>,
     ) -> Result<ShastaProposalBundle, DerivationError> {
         build_manifest_bundle(
             event,
-            last_finalized_proposal_id,
+            last_finalized_proposal,
             self.chain_id,
             |timestamp, hashes| async move {
                 self.derivation_source_manifest_fetcher.fetch_blobs(timestamp, &hashes).await
@@ -889,13 +896,13 @@ mod tests {
     }
 
     #[test]
-    fn bundle_meta_preserves_absent_finalized_proposal_id() {
+    fn bundle_meta_preserves_absent_finalized_proposal() {
         let event = sample_event_context();
 
         let meta = build_bundle_meta(&event, None);
 
         assert_eq!(meta.proposal_id, 11);
-        assert_eq!(meta.last_finalized_proposal_id, None);
+        assert_eq!(meta.last_finalized_proposal, None);
         assert_eq!(meta.origin_block_number, 9);
     }
 
@@ -979,7 +986,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finalized_proposal_id_at_block_returns_some_on_success() {
+    async fn finalized_proposal_at_block_returns_some_on_success() {
         let asserter = Asserter::new();
         let client = mock_client_with_l1_asserter(asserter.clone());
         let core_state = IInbox::CoreState {
@@ -993,21 +1000,19 @@ mod tests {
         let encoded = Bytes::from(getCoreStateCall::abi_encode_returns(&core_state));
         asserter.push_success(&encoded);
 
-        let proposal_id =
-            try_last_finalized_proposal_id_at_block(&client, B256::from([1u8; 32])).await;
+        let finalized = try_last_finalized_proposal_at_block(&client, B256::from([1u8; 32])).await;
 
-        assert_eq!(proposal_id, Some(7));
+        assert_eq!(finalized, Some(FinalizedProposal { id: 7, block_hash: B256::from([4u8; 32]) }));
     }
 
     #[tokio::test]
-    async fn finalized_proposal_id_at_block_returns_none_on_rpc_error() {
+    async fn finalized_proposal_at_block_returns_none_on_rpc_error() {
         let asserter = Asserter::new();
         let client = mock_client_with_l1_asserter(asserter.clone());
         asserter.push_failure_msg("boom");
 
-        let proposal_id =
-            try_last_finalized_proposal_id_at_block(&client, B256::from([1u8; 32])).await;
+        let finalized = try_last_finalized_proposal_at_block(&client, B256::from([1u8; 32])).await;
 
-        assert_eq!(proposal_id, None);
+        assert_eq!(finalized, None);
     }
 }
