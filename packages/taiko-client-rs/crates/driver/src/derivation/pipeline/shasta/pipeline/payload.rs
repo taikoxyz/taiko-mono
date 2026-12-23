@@ -30,7 +30,7 @@ use tracing::{debug, info, instrument, warn};
 use super::{
     super::validation::{ValidationError, validate_source_manifest},
     ShastaDerivationPipeline,
-    bundle::{BundleMeta, SourceManifestSegment},
+    bundle::{BundleMeta, FinalizedProposal, SourceManifestSegment},
     state::ParentState,
 };
 
@@ -175,28 +175,25 @@ impl ShastaDerivationPipeline {
     /// retry instead of marking the proposal as successfully processed.
     async fn finalized_block_for(
         &self,
-        maybe_last_finalized_proposal_id: Option<u64>,
+        last_finalized_proposal: Option<FinalizedProposal>,
     ) -> Result<Option<NumHash>, DerivationError> {
-        let Some(last_finalized_proposal_id) = maybe_last_finalized_proposal_id else {
+        let Some(finalized) = last_finalized_proposal else {
             return Ok(None);
         };
 
-        let block_number = match self
-            .rpc
-            .last_block_id_by_batch_id(U256::from(last_finalized_proposal_id))
-            .await
+        let block_number = match self.rpc.last_block_id_by_batch_id(U256::from(finalized.id)).await
         {
             Ok(Some(block_id)) => block_id.to::<u64>(),
             Ok(None) => {
                 debug!(
-                    proposal_id = last_finalized_proposal_id,
+                    proposal_id = finalized.id,
                     "no batch-to-block mapping for finalized proposal id"
                 );
                 return Ok(None);
             }
             Err(err) => {
                 warn!(
-                    proposal_id = last_finalized_proposal_id,
+                    proposal_id = finalized.id,
                     error = %err,
                     "failed to query finalized proposal block id"
                 );
@@ -208,7 +205,7 @@ impl ShastaDerivationPipeline {
         {
             Ok(Some(block)) => {
                 debug!(
-                    proposal_id = last_finalized_proposal_id,
+                    proposal_id = finalized.id,
                     block_number,
                     block_hash = ?block.header.hash,
                     "resolved finalized block hash from proposal core state"
@@ -217,14 +214,14 @@ impl ShastaDerivationPipeline {
             }
             Ok(None) => {
                 warn!(
-                    proposal_id = last_finalized_proposal_id,
+                    proposal_id = finalized.id,
                     block_number, "missing block for finalized proposal id"
                 );
                 Ok(None)
             }
             Err(err) => {
                 warn!(
-                    proposal_id = last_finalized_proposal_id,
+                    proposal_id = finalized.id,
                     block_number,
                     error = %err,
                     "failed to fetch finalized block by number"
@@ -240,9 +237,9 @@ impl ShastaDerivationPipeline {
     /// refresh uses the fallible lookup directly so its failures remain retryable.
     async fn finalized_block_hash_for(
         &self,
-        maybe_last_finalized_proposal_id: Option<u64>,
+        last_finalized_proposal: Option<FinalizedProposal>,
     ) -> Option<B256> {
-        self.finalized_block_for(maybe_last_finalized_proposal_id)
+        self.finalized_block_for(last_finalized_proposal)
             .await
             .ok()
             .flatten()
@@ -267,7 +264,7 @@ impl ShastaDerivationPipeline {
         // Best-effort lookup of the last finalized block hash; missing data should not block
         // payload application.
         let finalized_block_hash =
-            self.finalized_block_hash_for(meta.last_finalized_proposal_id).await;
+            self.finalized_block_hash_for(meta.last_finalized_proposal).await;
         info!(
             proposal_id = meta.proposal_id,
             segment_count = segments_total,
@@ -688,7 +685,7 @@ impl ShastaDerivationPipeline {
         for block in blocks {
             self.sync_l1_origin(meta, &block.payload, &block.outcome, block.is_final_block).await?;
         }
-        self.refresh_finalized_forkchoice(meta.last_finalized_proposal_id).await
+        self.refresh_finalized_forkchoice(meta.last_finalized_proposal).await
     }
 
     /// Advance finality without rebuilding known blocks or rewinding the current unsafe head.
@@ -697,9 +694,9 @@ impl ShastaDerivationPipeline {
     /// engine failures propagate so the canonical proposal can be retried.
     async fn refresh_finalized_forkchoice(
         &self,
-        last_finalized_proposal_id: Option<u64>,
+        last_finalized_proposal: Option<FinalizedProposal>,
     ) -> Result<(), DerivationError> {
-        let Some(checkpoint) = self.finalized_block_for(last_finalized_proposal_id).await? else {
+        let Some(checkpoint) = self.finalized_block_for(last_finalized_proposal).await? else {
             return Ok(());
         };
         let finalized =
