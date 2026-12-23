@@ -11,8 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "tests/entrypoint.sh").read_text()
-DEFAULT_EL_IMAGE = re.search(r"^default_el_image=(\S+)$", SCRIPT, re.M).group(1)
-PULLED = {"ghcr.io/foundry-rs/foundry:v1.5.1", "ghcr.io/foundry-rs/foundry:v1.8.5"}
+EL_IMAGE = re.search(r"ALETHIA_RETH_IMAGE:-(\S+)}$", SCRIPT, re.M).group(1)
+PULLED = {"ghcr.io/foundry-rs/foundry:v1.5.1", "ghcr.io/foundry-rs/foundry:v1.8.5", EL_IMAGE}
 LOG = "import json, os, pathlib, sys, time\n" \
       "with open(os.environ['CALLS'], 'a') as f: f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')\n"
 
@@ -42,9 +42,8 @@ if sys.argv[1:3] == ['image', 'inspect'] and os.environ.get('NO_LOCAL_IMAGES'): 
 if sys.argv[1] == 'ps': print('owned-container')
 if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
 ''')
-        for name in ("comet", "execution_runtime"):
-            self.executable(f"bin/build_{name}", LOG.format(name=f"build_{name}"))
-            (self.root / f"script/build_{name}.sh").write_text(f'exec build_{name} "$@"\n')
+        self.executable("bin/build_comet", LOG.format(name="build_comet"))
+        (self.root / "script/build_comet.sh").write_text('exec build_comet "$@"\n')
 
     def executable(self, name, contents):
         path = self.root / name
@@ -81,12 +80,6 @@ if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
         self.assertEqual(runs[0][-len(args):], args)
         self.assertGreater(calls.index(runs[0]), calls.index(["build_comet"]))
 
-    def test_missing_default_el_image_is_built_and_never_pulled(self):
-        self.env["NO_LOCAL_IMAGES"] = "1"
-        calls = self.run_entrypoint()
-        self.assertIn(["build_execution_runtime", DEFAULT_EL_IMAGE], calls)
-        self.assertEqual(self.pulls(calls), PULLED)
-
     def test_image_overrides_and_pull_policy(self):
         overrides = {"ANVIL_IMAGE": "own:anvil", "LANDER_ANVIL_IMAGE": "own:lander-anvil",
                      "ALETHIA_RETH_IMAGE": "own:reth"}
@@ -95,9 +88,7 @@ if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
         self.env["PULL_POLICY"] = "missing"
         self.assertEqual(self.pulls(self.run_entrypoint()), set())
         self.env["NO_LOCAL_IMAGES"] = "1"
-        calls = self.run_entrypoint()
-        self.assertEqual(self.pulls(calls), set(overrides.values()))
-        self.assertNotIn("build_execution_runtime", [row[0] for row in calls])
+        self.assertEqual(self.pulls(self.run_entrypoint()), set(overrides.values()))
 
     def test_tiers_and_lanes_select_their_filter(self):
         def selected(*args):

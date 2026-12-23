@@ -63,7 +63,7 @@ pub(super) fn build_config(
 }
 
 impl DriverSubCommand {
-    /// Derive Unzen blocks while retaining exclusive local Engine ownership.
+    /// Derive Unzen blocks from L1.
     pub async fn run(&self) -> Result<()> {
         init_logs(&self.common_flags.observability)?;
         DriverMetrics::init();

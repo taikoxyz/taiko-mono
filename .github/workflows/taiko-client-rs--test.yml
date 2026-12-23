@@ -207,7 +207,7 @@ jobs:
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
       TAIKO_CLIENT_RS_TEST_RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.lane }}
-      # The published build of the pinned revision; without it both lanes compile the EL from source.
+      # The published build of the pinned revision.
       ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

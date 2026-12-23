@@ -6,7 +6,7 @@ use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
     signers::local::PrivateKeySigner,
     sol,
-    sol_types::{SolCall, SolConstructor},
+    sol_types::{SolCall, SolConstructor, SolValue},
 };
 use alloy_consensus::Header;
 use alloy_eips::BlockId;
@@ -15,21 +15,46 @@ use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
 use test_harness::{StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mine_l1_blocks};
 
-sol!(EtnaInbox, "../../crates/lander/tests/fixtures/contracts/EtnaInbox.json");
-/// Kept apart from EtnaInbox: both ABIs declare `ICheckpointStore`.
-mod signal_service {
-    alloy::sol!(
-        EtnaSignalService,
-        "../../crates/lander/tests/fixtures/contracts/EtnaSignalService.json"
-    );
+pub use lander::contracts::IEtnaInbox;
+
+sol! {
+    struct Checkpoint {
+        uint48 blockNumber;
+        bytes32 blockHash;
+        bytes32 stateRoot;
+    }
+
+    interface EtnaInbox {
+        function init(address _owner) external;
+        function owner() external view returns (address);
+        function saveCheckpoint(Checkpoint calldata _checkpoint) external;
+    }
+
+    contract EtnaSignalService {
+        constructor(address _syncer, address _remote, address _pauser, bool _usesBeaconRoots);
+        function init(address _owner) external;
+        function upgradeTo(address newImplementation) external;
+        function getCheckpoint(uint48 _blockNumber) external view returns (Checkpoint memory);
+    }
+
+    contract ERC1967Proxy {
+        constructor(address _logic, bytes memory _data);
+    }
+
+    interface MockLandProofVerifier {
+        function setExpectedStatementHash(bytes32 _statementHash) external;
+    }
+
+    interface MockUnzenInbox {
+        function setCoreState(
+            uint48 _nextProposalId,
+            uint48 _lastFinalizedProposalId,
+            bytes32 _lastFinalizedBlockHash
+        ) external;
+        function setProposeCutoff(uint48 _cutoff) external;
+        function setProposeCutoffReverts(bool _reverts) external;
+    }
 }
-pub use signal_service::EtnaSignalService;
-sol!(ERC1967Proxy, "../../crates/lander/tests/fixtures/contracts/ERC1967Proxy.json");
-sol!(
-    MockLandProofVerifier,
-    "../../crates/lander/tests/fixtures/contracts/MockLandProofVerifier.json"
-);
-sol!(MockUnzenInbox, "../../crates/lander/tests/fixtures/contracts/MockUnzenInbox.json");
 
 pub const L2_CHAIN_ID: u64 = 167001;
 /// Seconds.
@@ -109,10 +134,7 @@ impl ContractFixture {
             keys.push(test_harness::create_validator_key(&key_storage.path().join(i.to_string()))?);
         }
         let unzen = match switching {
-            Some(_) => Some(
-                deploy(p, owner, include_str!("../fixtures/contracts/MockUnzenInbox.json"), vec![])
-                    .await?,
-            ),
+            Some(_) => Some(deploy(p, owner, "MockUnzenInbox", vec![]).await?),
             None => None,
         };
         let now = p
@@ -144,13 +166,7 @@ impl ContractFixture {
             .header
             .inner;
         let genesis_hash = parent_header.hash_slow();
-        let verifier = deploy(
-            p,
-            owner,
-            include_str!("../fixtures/contracts/MockLandProofVerifier.json"),
-            vec![],
-        )
-        .await?;
+        let verifier = deploy(p, owner, "MockLandProofVerifier", vec![]).await?;
         // The SignalService and the Inbox name each other: the SignalService first authorizes the
         // owner, and its upgrade below authorizes the Inbox proxy.
         let signal = proxy(
@@ -163,24 +179,23 @@ impl ContractFixture {
         let inbox_impl = deploy(
             p,
             owner,
-            include_str!("../fixtures/contracts/EtnaInbox.json"),
-            EtnaInbox::constructorCall {
-                _config: IEtnaInbox::Config {
-                    unzenInbox: unzen.unwrap_or_default(),
-                    etnaForkTime: switch
-                        .as_ref()
-                        .map_or(0, |switch| switch.fork_timestamp)
-                        .try_into()?,
-                    // Set exactly on a switching network, as the constructor requires.
-                    genesisSetter: if switch.is_some() { GENESIS_SETTER } else { Address::ZERO },
-                    proofVerifier: verifier,
-                    signalService: signal,
-                    etnaStaking: builtin.staking,
-                    l2ChainId: L2_CHAIN_ID,
-                    maxBatchBlocks: 1000,
-                    unsettledLimit: unsettled_limit,
-                    maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
-                },
+            "EtnaInbox",
+            // The one constructor argument, a static struct.
+            IEtnaInbox::Config {
+                unzenInbox: unzen.unwrap_or_default(),
+                etnaForkTime: switch
+                    .as_ref()
+                    .map_or(0, |switch| switch.fork_timestamp)
+                    .try_into()?,
+                // Set exactly on a switching network, as the constructor requires.
+                genesisSetter: if switch.is_some() { GENESIS_SETTER } else { Address::ZERO },
+                proofVerifier: verifier,
+                signalService: signal,
+                etnaStaking: builtin.staking,
+                l2ChainId: L2_CHAIN_ID,
+                maxBatchBlocks: 1000,
+                unsettledLimit: unsettled_limit,
+                maxAnchorAge: U256::from(MAX_ANCHOR_AGE),
             }
             .abi_encode(),
         )
@@ -221,7 +236,7 @@ impl ContractFixture {
             minTotalStake: U256::MAX,
         };
         let activated =
-            transact(p, owner, inbox, EtnaInbox::activateCall { _params: input }.abi_encode())
+            transact(p, owner, inbox, IEtnaInbox::activateCall { _params: input }.abi_encode())
                 .await?;
         let genesis = GenesisRecord {
             config_hash: params.config_hash(),
@@ -253,7 +268,7 @@ impl ContractFixture {
     }
 
     async fn checkpoint_at(provider: &RootProvider, inbox: Address) -> Result<(u64, B256)> {
-        let value = view(provider, inbox, EtnaInbox::lastCheckpointCall {}, None).await?;
+        let value = view(provider, inbox, IEtnaInbox::lastCheckpointCall {}, None).await?;
         Ok((value.height.to(), value.blockHash))
     }
 
@@ -261,10 +276,10 @@ impl ContractFixture {
     pub async fn set_min_total_stake(&self, value: U256) -> Result<u64> {
         let p = &self.anvil.provider;
         let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
-        let call = EtnaInbox::setMinTotalStakeCall { _value: value };
+        let call = IEtnaInbox::setMinTotalStakeCall { _value: value };
         let receipt = transact(p, owner, self.inbox, call.abi_encode()).await?;
         ensure!(
-            view(p, self.inbox, EtnaInbox::minTotalStakeCall {}, None).await? == value,
+            view(p, self.inbox, IEtnaInbox::minTotalStakeCall {}, None).await? == value,
             "setMinTotalStake did not store {value}"
         );
         receipt.block_number.context("setMinTotalStake receipt without a block")
@@ -274,7 +289,7 @@ impl ContractFixture {
     pub async fn set_fallback_keys(&self, keys: &FallbackKeys) -> Result<u64> {
         let p = &self.anvil.provider;
         let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
-        let call = EtnaInbox::setFallbackKeysCall {
+        let call = IEtnaInbox::setFallbackKeysCall {
             _keys: keys
                 .keys()
                 .iter()
@@ -283,7 +298,7 @@ impl ContractFixture {
         };
         let receipt = transact(p, owner, self.inbox, call.abi_encode()).await?;
         ensure!(
-            view(p, self.inbox, EtnaInbox::fallbackKeysHashCall {}, None).await? == keys.hash(),
+            view(p, self.inbox, IEtnaInbox::fallbackKeysHashCall {}, None).await? == keys.hash(),
             "setFallbackKeys did not store {}",
             keys.hash()
         );
@@ -335,7 +350,7 @@ async fn deploy_signal_service(
     deploy(
         provider,
         from,
-        include_str!("../fixtures/contracts/EtnaSignalService.json"),
+        "EtnaSignalService",
         EtnaSignalService::constructorCall {
             _syncer: syncer,
             _remote: Address::repeat_byte(0xdd),
@@ -356,7 +371,7 @@ async fn proxy(
     deploy(
         provider,
         sender,
-        include_str!("../fixtures/contracts/ERC1967Proxy.json"),
+        "ERC1967Proxy",
         ERC1967Proxy::constructorCall { _logic: implementation, _data: data }.abi_encode(),
     )
     .await
@@ -365,11 +380,11 @@ async fn proxy(
 async fn deploy(
     provider: &RootProvider,
     sender: Address,
-    artifact: &str,
+    contract: &str,
     constructor: Vec<u8>,
 ) -> Result<Address> {
-    let value: serde_json::Value = serde_json::from_str(artifact)?;
-    let mut code = value["bytecode"]["object"]
+    let artifacts: serde_json::Value = serde_json::from_str(include_str!("../bytecode.json"))?;
+    let mut code = artifacts[contract]
         .as_str()
         .context("artifact creation bytecode")?
         .parse::<Bytes>()?

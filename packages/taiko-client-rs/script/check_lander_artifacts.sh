@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check that script/gen_lander_artifacts.sh and script/gen_bindings.sh reproduce the committed
-# lander fixtures and bindings from this checkout's `packages/protocol` byte for byte.
-# Needs pnpm, python3 and the Foundry build whose `Commit SHA:` manifest.json records; release
+# lander fixture and bindings from this checkout's `packages/protocol` byte for byte.
+# Needs pnpm, python3 and the Foundry build whose `Commit SHA:` bytecode.json records; release
 # channels print different version lines for one commit, so only the commit is compared.
 # `pnpm install` needs the network unless PNPM_OFFLINE=1 with a warm pnpm store.
 set -euo pipefail
@@ -9,14 +9,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(git -C "$CLIENT_DIR" rev-parse --show-toplevel)"
-MANIFEST="$CLIENT_DIR/crates/lander/tests/fixtures/contracts/manifest.json"
+BYTECODE="$CLIENT_DIR/crates/lander/tests/bytecode.json"
 GENERATED=(
-    packages/taiko-client-rs/crates/lander/tests/fixtures/contracts
+    packages/taiko-client-rs/crates/lander/tests/bytecode.json
     packages/taiko-client-rs/crates/bindings
 )
 
-expected_forge="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["foundryVersion"][0])' "$MANIFEST")"
-actual_forge="$(forge --version | grep '^Commit SHA:' || true)"
+expected_forge="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["foundryCommit"])' "$BYTECODE")"
+actual_forge="$(forge --version | sed -n 's/^Commit SHA: //p')"
 if [[ "$actual_forge" != "$expected_forge" ]]; then
     echo "the fixtures were generated with '$expected_forge'; found '$actual_forge'" >&2
     exit 1

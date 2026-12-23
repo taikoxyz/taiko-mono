@@ -4,7 +4,7 @@ pub mod process;
 use self::process::Process;
 use crate::contracts_support::{
     ContractFixture,
-    contracts::{EtnaInbox, transact, view},
+    contracts::{EtnaInbox, IEtnaInbox, transact, view},
 };
 use abci::ChainParams;
 use alloy::{primitives::aliases::U48, sol_types::SolCall};
@@ -109,8 +109,6 @@ pub struct Commands {
     pub l1_http: Url,
     pub l2_http: Url,
     pub l2_auth: Url,
-    /// This EL's writer domain, shared across recovered stores, generations and restarts.
-    pub engine_control_dir: PathBuf,
     pub jwt: PathBuf,
     /// The stopped node's Comet home, source of its config and node key.
     pub old_home: PathBuf,
@@ -151,10 +149,6 @@ impl Commands {
             l1_http: f.anvil.http.clone(),
             l2_http,
             l2_auth,
-            engine_control_dir: c
-                .app_dir(index)
-                .canonicalize()?
-                .with_file_name(format!("engine-control-{index}")),
             jwt: package().join("tests/docker/jwt.hex"),
             old_home: c.comet_home(index).canonicalize()?,
             key_dir: Some(f.key_storage.path().join(index.to_string()).canonicalize()?),
@@ -221,7 +215,6 @@ impl Commands {
         for (flag, value) in [
             ("--l2.auth", self.l2_auth.to_string()),
             ("--jwt.secret", self.jwt.display().to_string()),
-            ("--engine-control-dir", self.engine_control_dir.display().to_string()),
             ("--abci.addr", proxy.clone()),
             ("--fee-recipient", self.params.fee_recipient.to_string()),
         ] {
@@ -301,11 +294,11 @@ pub fn snapshot(dirs: &[&Path]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
 
 pub async fn recover_and_finalize(f: &ContractFixture, c: u64) -> Result<()> {
     let p = &f.anvil.provider;
-    let nonce = view(p, f.inbox, EtnaInbox::recoveryNonceCall {}, None).await?;
+    let nonce = view(p, f.inbox, IEtnaInbox::recoveryNonceCall {}, None).await?;
     let now =
         p.get_block_by_number(BlockNumberOrTag::Latest).await?.context("L1 head")?.header.timestamp;
     let owner = view(p, f.inbox, EtnaInbox::ownerCall {}, None).await?;
-    let call = EtnaInbox::recoverCall {
+    let call = IEtnaInbox::recoverCall {
         _expectedC: U256::from(c),
         _expectedRecoveryNonce: nonce,
         _validUntil: U256::from(now + 3600),

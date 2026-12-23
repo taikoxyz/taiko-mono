@@ -1,32 +1,5 @@
 # syntax=docker/dockerfile:1.20@sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d
 
-ARG ALETHIA_RETH_IMAGE=execution-source
-ARG TARGETARCH
-
-FROM rust:1.99.0-bookworm AS execution-build
-RUN apt-get update && apt-get install -y git libclang-dev pkg-config build-essential && \
-    rm -rf /var/lib/apt/lists/*
-WORKDIR /execution
-RUN git init . && git remote add origin https://github.com/taikoxyz/alethia-reth.git && \
-    git fetch --depth=1 origin f022efafb2517716c692f7c052f17d7e30f7d215 && \
-    git checkout --detach FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = f022efafb2517716c692f7c052f17d7e30f7d215
-ARG CARGO_BUILD_JOBS=2
-ARG TARGETARCH
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
-    --mount=type=cache,id=etna-execution-bookworm-${TARGETARCH},target=/execution/target \
-    CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" cargo build --release --locked -p alethia-reth-bin && \
-    cp target/release/alethia-reth /alethia-reth
-
-FROM debian:bookworm-slim AS execution-source
-RUN apt-get update && apt-get install -y jq curl ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY --from=execution-build /alethia-reth ./alethia-reth
-
-FROM ${ALETHIA_RETH_IMAGE} AS execution-runtime
-
 FROM golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 AS etna-comet-build
 WORKDIR /etna-comet
 COPY packages/taiko-client-rs/tools/etna-comet/go.mod packages/taiko-client-rs/tools/etna-comet/go.sum ./
@@ -39,31 +12,21 @@ WORKDIR /app
 COPY packages/taiko-client-rs/Cargo.toml packages/taiko-client-rs/Cargo.lock packages/taiko-client-rs/rust-toolchain.toml ./
 COPY --parents packages/taiko-client-rs/./bin/client/Cargo.toml packages/taiko-client-rs/./bin/client/src \
     packages/taiko-client-rs/./crates/*/Cargo.toml packages/taiko-client-rs/./crates/*/src \
-    packages/taiko-client-rs/./crates/lander/tests/fixtures/contracts/EtnaInbox.json ./
+    ./
+COPY packages/protocol/contracts/layer1/etna/iface/IEtnaInbox.sol /protocol/contracts/layer1/etna/iface/
 RUN cargo chef prepare --recipe-path /recipe.json
 
-FROM rust:1.99.0-bookworm AS rust-base
+FROM rust:1.99.0-bookworm AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y git libclang-dev pkg-config curl build-essential && \
     rm -rf /var/lib/apt/lists/*
-
-FROM rust-base AS el-import-build
-COPY packages/taiko-client-rs/tools/etna-el-import/Cargo.toml packages/taiko-client-rs/tools/etna-el-import/Cargo.lock ./
-COPY packages/taiko-client-rs/tools/etna-el-import/src ./src
-ARG TARGETARCH
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=private \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=private \
-    --mount=type=cache,id=etna-el-import-bookworm-${TARGETARCH},target=/app/target \
-    cargo build --release --locked -j 2 --bin etna-el-import && \
-    cp target/release/etna-el-import /tmp/etna-el-import
-
-FROM rust-base AS build
 COPY --from=planner /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/
 COPY --from=planner /recipe.json ./
 ARG CARGO_BUILD_JOBS=2
 # Keep target in the layer so the registry cache can restore dependencies on a fresh runner.
 RUN cargo chef cook --release --locked -p taiko-client --bin taiko-client
 COPY --from=planner /app/ ./
+COPY --from=planner /protocol /protocol
 RUN cargo build --release --locked -p taiko-client --bin taiko-client
 
 FROM ubuntu:24.04 AS runtime-tools
@@ -75,9 +38,6 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=etna-comet-build /etna-comet-bin ./etna-comet
-COPY --from=execution-runtime /app/alethia-reth ./alethia-reth
-COPY --from=el-import-build /tmp/etna-el-import ./etna-el-import
-
 
 FROM runtime-tools
 COPY --from=build /app/target/release/taiko-client ./taiko-client

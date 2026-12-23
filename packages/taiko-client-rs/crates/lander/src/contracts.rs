@@ -1,13 +1,16 @@
-//! Types generated from the Inbox artifact (`tests/fixtures/contracts/EtnaInbox.json`,
-//! reproduced from `packages/protocol` by `script/gen_lander_artifacts.sh`).
+//! The Inbox's ABI and the errors a landing can estimate.
 
 use alloy::sol;
 
 sol!(
     #[sol(all_derives, rpc)]
-    IEtnaInbox,
-    "tests/fixtures/contracts/EtnaInbox.json"
+    "../../../protocol/contracts/layer1/etna/iface/IEtnaInbox.sol"
 );
+
+sol! {
+    /// Every block of the batch is already settled.
+    error AlreadySettled();
+}
 
 #[cfg(test)]
 mod tests {

@@ -126,7 +126,10 @@ pub fn init_metrics(args: &ObservabilityArgs) -> Result<()> {
     Ok(())
 }
 
-/// Reserve the operator-selected Engine control directory for the whole runtime stage.
-pub(super) fn engine_lease(common: &CommonArgs) -> Result<::abci::ownership::ComponentLease> {
-    Ok(::abci::ownership::ComponentLease::standalone(&common.engine_control_dir.join("writer"))?)
+/// Lock `--engine-control-dir`, if one is given, until the lease drops.
+pub(super) fn engine_lease(
+    common: &CommonArgs,
+) -> Result<Option<::abci::ownership::ComponentLease>> {
+    let Some(dir) = &common.engine_control_dir else { return Ok(None) };
+    Ok(Some(::abci::ownership::ComponentLease::standalone(&dir.join("writer"))?))
 }

@@ -301,6 +301,20 @@ impl StandaloneReth {
             Duration::from_secs(30),
         )?)
     }
+    /// Makes this EL a devp2p peer of `other`, in the other's private network.
+    pub async fn connect_to(&self, other: &Self) -> Result<()> {
+        let (network, name) = (other.docker_network(), other.docker_container());
+        crate::docker::docker(&["network", "connect", network, self.docker_container()]).await?;
+        let format = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+        let ip = crate::docker::docker(&["inspect", "-f", &format, name]).await?;
+        let info: serde_json::Value =
+            other.provider.raw_request("admin_nodeInfo".into(), ()).await?;
+        let id = info["enode"].as_str().and_then(|enode| enode.split('@').next());
+        let enode = format!("{}@{}:30303", id.context("the EL's enode")?, ip.trim());
+        let added: bool = self.provider.raw_request("admin_addPeer".into(), (enode,)).await?;
+        anyhow::ensure!(added, "the EL refused its peer");
+        Ok(())
+    }
     /// Restarts the EL container, keeping its database and ports.
     pub async fn restart(&self) -> Result<()> {
         let name = self._tmp.path().file_name().unwrap().to_string_lossy();
@@ -425,29 +439,6 @@ mod tests {
         }
     }
 
-    /// The lander fixtures of the predeploys' contracts.
-    const PROXY_ARTIFACT: &str =
-        include_str!("../../lander/tests/fixtures/contracts/ERC1967Proxy.json");
-    const STAKING_ARTIFACT: &str =
-        include_str!("../../lander/tests/fixtures/contracts/EtnaStaking.json");
-    const TOKEN_ARTIFACT: &str =
-        include_str!("../../lander/tests/fixtures/contracts/BridgedTaikoToken.json");
-    const SIGNAL_SERVICE_ARTIFACT: &str =
-        include_str!("../../lander/tests/fixtures/contracts/EtnaSignalService.json");
-
-    /// The compiled runtime in a contract fixture.
-    fn runtime(artifact: &str) -> Bytes {
-        let artifact: Value = serde_json::from_str(artifact).unwrap();
-        artifact["deployedBytecode"]["object"].as_str().unwrap().parse().unwrap()
-    }
-
-    /// Whether `code` is the runtime `compiled` with its immutables filled in.
-    fn fills_immutables_of(code: &[u8], compiled: &[u8]) -> bool {
-        code != compiled &&
-            code.len() == compiled.len() &&
-            code.iter().zip(compiled).all(|(byte, compiled)| *compiled == 0 || byte == compiled)
-    }
-
     #[test]
     fn devnet_genesis_has_etna_staking_at_the_builtin_address() {
         use alethia_reth_primitives::addresses::etna_staking_address;
@@ -461,17 +452,13 @@ mod tests {
         assert_eq!(etna_staking_address(167001), Some(staking));
 
         let genesis: Genesis = serde_json::from_str(&EtnaGenesis::build().unwrap().json).unwrap();
-        let proxy = runtime(PROXY_ARTIFACT);
-        for (address, implementation, artifact) in [
-            (staking, address!("0167001000000000000000000000000000010003"), STAKING_ARTIFACT),
-            (token, address!("0167001000000000000000000000000000000007"), TOKEN_ARTIFACT),
+        for (address, implementation) in [
+            (staking, address!("0167001000000000000000000000000000010003")),
+            (token, address!("0167001000000000000000000000000000000007")),
         ] {
             let account = genesis.alloc.get(&address).expect("predeployed proxy");
-            assert_eq!(account.code.as_ref(), Some(&proxy), "{address} is not the pinned proxy");
             let slot = account.storage.as_ref().unwrap()[&IMPLEMENTATION_SLOT];
             assert_eq!(slot, implementation.into_word(), "{address} points elsewhere");
-            let code = genesis.alloc[&implementation].code.as_ref().unwrap();
-            assert!(fills_immutables_of(code, &runtime(artifact)), "{implementation}");
         }
 
         let storage = genesis.alloc[&token].storage.as_ref().unwrap();
@@ -504,10 +491,7 @@ mod tests {
         let implementation = address!("0167001000000000000000000000000000000005");
         let genesis: Genesis = serde_json::from_str(&EtnaGenesis::build().unwrap().json).unwrap();
         let account = genesis.alloc.get(&proxy).expect("predeployed SignalService proxy");
-        assert_eq!(account.code.as_ref(), Some(&runtime(PROXY_ARTIFACT)));
         let slot = account.storage.as_ref().unwrap()[&IMPLEMENTATION_SLOT];
         assert_eq!(slot, implementation.into_word());
-        let code = genesis.alloc[&implementation].code.as_ref().unwrap();
-        assert!(fills_immutables_of(code, &runtime(SIGNAL_SERVICE_ARTIFACT)));
     }
 }

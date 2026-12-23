@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use base_tx_manager::{NoopTxMetrics, SimpleTxManager, TxCandidate, TxManager, TxManagerError};
 
 use crate::{
-    contracts::IEtnaInbox::{AlreadySettled, landCall},
+    contracts::{AlreadySettled, IEtnaInbox::landCall},
     error::{LanderError, Result},
     types::PreparedBatch,
 };
@@ -180,7 +180,7 @@ mod tests {
         let error = tx_error(TxManagerError::Rpc(secret.into()));
         assert!(error.is_retryable());
         assert!(!error.to_string().contains("secret"));
-        for data in [None, Some(crate::contracts::IEtnaInbox::InvalidRange::SELECTOR.into())] {
+        for data in [None, Some(Bytes::from_static(&[1, 2, 3, 4]))] {
             assert!(matches!(
                 tx_error(TxManagerError::ExecutionReverted { reason: None, data }),
                 LanderError::Reverted(_)

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use super::*;
 use crate::{
-    contracts::IEtnaInbox::AlreadySettled,
+    contracts::AlreadySettled,
     test_utils::chain::{self, Chain, State},
     tx::LandingReceipt,
 };

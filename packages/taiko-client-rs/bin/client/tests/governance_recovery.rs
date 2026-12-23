@@ -12,7 +12,7 @@ use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use contracts_support::{
     ContractFixture,
-    contracts::{EtnaInbox, view},
+    contracts::{IEtnaInbox, view},
 };
 use std::fs;
 use support::recovery::{
@@ -301,7 +301,7 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
             assert_eq!(rpc.signing_set(height).await?, replaced, "the new list signs {height}");
         }
         assert_eq!(
-            view(p, f.inbox, EtnaInbox::fallbackKeysHashCall {}, None).await?,
+            view(p, f.inbox, IEtnaInbox::fallbackKeysHashCall {}, None).await?,
             replacement.hash(),
             "the Inbox's list after the proposal"
         );

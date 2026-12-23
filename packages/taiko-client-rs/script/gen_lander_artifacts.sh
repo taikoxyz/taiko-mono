@@ -31,37 +31,24 @@ import sys
 
 checkout, client = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 protocol = checkout / "packages/protocol"
-output = client / "crates/lander/tests/fixtures/contracts"
-output.mkdir(parents=True, exist_ok=True)
-
-def write_fixture(path, data):
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    subprocess.run(["pnpm", "exec", "prettier", "--write", str(path)], cwd=checkout, check=True)
+output = client / "crates/lander/tests/bytecode.json"
 
 # Name -> (Foundry profile, artifact path under that profile's output).
 artifacts = {
+    "ERC1967Proxy": ("layer2", "ERC1967Proxy.sol/ERC1967Proxy.json"),
     "EtnaInbox": ("layer1", "EtnaInbox.sol/EtnaInbox.json"),
     # The root-only SignalService that L1 runs on an Etna network.
     "EtnaSignalService": ("layer1", "EtnaSignalService.sol/EtnaSignalService.json"),
     "MockLandProofVerifier": ("layer1", "EtnaInboxTestBase.sol/MockLandProofVerifier.json"),
     "MockUnzenInbox": ("layer1", "MockUnzenInbox.sol/MockUnzenInbox.json"),
     "EtnaStaking": ("layer2", "EtnaStaking.sol/EtnaStaking.json"),
-    "ERC1967Proxy": ("layer2", "ERC1967Proxy.sol/ERC1967Proxy.json"),
     "BridgedTaikoToken": ("layer2", "BridgedTaikoToken.sol/BridgedTaikoToken.json"),
 }
-# An artifact the list no longer names is removed, so the committed set is exactly the list.
-for stale in output.glob("*.json"):
-    if stale.stem not in artifacts and stale.name != "manifest.json":
-        stale.unlink()
-manifest = {
-    # The commit only: build timestamps differ between platforms' binaries, and release channels
-    # print different version lines for the same commit (`1.5.1-stable`, `1.5.1-v1.5.1`).
-    "foundryVersion": [
-        line
-        for line in subprocess.check_output(["forge", "--version"], text=True).splitlines()
-        if line.startswith("Commit SHA:")
-    ],
-}
+# The commit only: build timestamps differ between platforms' binaries, and release channels
+# print different version lines for the same commit (`1.5.1-stable`, `1.5.1-v1.5.1`).
+version = subprocess.check_output(["forge", "--version"], text=True)
+exported = {"foundryCommit": version.split("Commit SHA: ")[1].split()[0]}
+runtimes = {}
 for name, (profile, relative) in artifacts.items():
     source = protocol / f"out/{profile}" / relative
     artifact = json.loads(source.read_text())
@@ -79,13 +66,25 @@ for name, (profile, relative) in artifacts.items():
     for bytecode in [artifact["bytecode"], artifact["deployedBytecode"]]:
         if bytecode.get("linkReferences"):
             raise SystemExit(f"unresolved library links in {name}")
-    exported = {
-        "contractName": name,
-        "abi": artifact["abi"],
-        "bytecode": {"object": artifact["bytecode"]["object"]},
-        "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
-    }
-    write_fixture(output / f"{name}.json", exported)
-write_fixture(output / "manifest.json", manifest)
-print(f"exported {len(artifacts)} artifacts")
+    exported[name] = artifact["bytecode"]["object"]
+    runtimes[name] = bytes.fromhex(artifact["deployedBytecode"]["object"].removeprefix("0x"))
+
+# The devnet genesis predeploys must run this checkout's contracts, with their immutables filled in.
+genesis = json.loads((client / "crates/test-harness/contracts/devnet-genesis.json").read_text())
+alloc = {address.lower().removeprefix("0x"): account for address, account in genesis["alloc"].items()}
+for address, name in {
+    "1670010000000000000000000000000000000005": "ERC1967Proxy",
+    "0167001000000000000000000000000000000005": "EtnaSignalService",
+    "1670010000000000000000000000000000000007": "ERC1967Proxy",
+    "0167001000000000000000000000000000000007": "BridgedTaikoToken",
+    "1670010000000000000000000000000000010003": "ERC1967Proxy",
+    "0167001000000000000000000000000000010003": "EtnaStaking",
+}.items():
+    code, compiled = bytes.fromhex(alloc[address]["code"].removeprefix("0x")), runtimes[name]
+    if len(code) != len(compiled) or any(c and c != b for b, c in zip(code, compiled)):
+        raise SystemExit(f"devnet-genesis.json at {address} does not run this checkout's {name}")
+for name in ["EtnaStaking", "BridgedTaikoToken"]:
+    del exported[name]
+output.write_text(json.dumps(exported, indent=2) + "\n")
+print(f"exported {len(exported) - 1} contracts' creation code")
 PYTHON

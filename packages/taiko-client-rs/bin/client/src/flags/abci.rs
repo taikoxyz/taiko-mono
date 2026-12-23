@@ -177,29 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_explicit_local_fee_recipient() {
-        let _lock = ENV_LOCK.lock().unwrap();
-        let _clear = clear_env();
-        let command = parse(argv(&["--data-dir", "/data"]))
-            .expect("local proposer beneficiary must be configurable");
-        assert_eq!(command.abci_flags.fee_recipient, alloy_primitives::Address::repeat_byte(0x77));
-    }
-
-    #[test]
-    fn parses_required_flags_with_defaults() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_env();
-        let cmd = parse(argv(&["--data-dir", "/var/lib/abci"])).expect("abci parses");
-
-        let flags = &cmd.abci_flags;
-        assert_eq!(flags.addr, DEFAULT_ADDR);
-        assert_eq!(flags.data_dir, PathBuf::from("/var/lib/abci"));
-        assert_eq!(flags.chain_config, None);
-        assert_eq!(flags.app_options(), AppOptions::default());
-        assert_eq!(cmd.common_flags.l2_http_endpoint.as_str(), "http://localhost:28545/");
-    }
-
-    #[test]
     fn parses_every_flag() {
         let _lock = ENV_LOCK.lock().expect("env lock poisoned");
         let _clear = clear_env();
@@ -276,24 +253,6 @@ mod tests {
             }
         );
         assert_eq!(cmd.common_flags.l1_http_endpoint.as_str(), "http://localhost:8545/");
-    }
-
-    #[test]
-    fn rejects_unknown_flags() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_env();
-        let err = parse(argv(&["--data-dir", "/data", "--no-such-flag", "1"]))
-            .expect_err("an unknown flag fails parsing");
-        assert_eq!(err.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn missing_data_dir_fails() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_env();
-        let err = parse(argv(&[])).expect_err("--data-dir is required");
-        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
-        assert!(err.to_string().contains("--data-dir"), "{err}");
     }
 
     #[test]

@@ -23,12 +23,12 @@ pub const fn next_full_store(height: u64) -> u64 {
     (height / 128 + 1) * 128
 }
 
-/// The `EtnaStaking` ABI from the lander fixture; its event constructors exceed the lint's arity.
+/// The protocol's `IEtnaStaking`; its event constructors exceed the lint's arity.
 #[allow(clippy::too_many_arguments)]
 mod bindings {
-    alloy::sol!(EtnaStaking, "../lander/tests/fixtures/contracts/EtnaStaking.json");
+    alloy::sol!("../../../protocol/contracts/layer2/etna/iface/IEtnaStaking.sol");
 }
-pub use bindings::{EtnaStaking, IEtnaStaking};
+pub use bindings::IEtnaStaking;
 
 alloy::sol! {
     /// The bridged TAIKO calls the stakers make.
@@ -140,7 +140,7 @@ impl Staking {
         let reader = els.first().context("the staking driver needs an EL")?;
         let chain_id = reader.get_chain_id().await?;
         let mut this = Self { els, address, token: Address::ZERO, chain_id };
-        this.token = this.read(EtnaStaking::tokenCall {}, BlockId::latest()).await?;
+        this.token = this.read(IEtnaStaking::tokenCall {}, BlockId::latest()).await?;
         ensure!(!this.token.is_zero(), "EtnaStaking at {address} names no staking token");
         Ok(this)
     }
@@ -154,12 +154,12 @@ impl Staking {
     pub async fn params(&self) -> Result<StakingParams> {
         let latest = BlockId::latest();
         Ok(StakingParams {
-            min_stake: self.read(EtnaStaking::minStakeCall {}, latest).await?,
-            vp_unit: self.read(EtnaStaking::vpUnitCall {}, latest).await?,
-            miss_limit: u64::try_from(self.read(EtnaStaking::missLimitCall {}, latest).await?)?,
-            miss_slash_bps: self.read(EtnaStaking::missSlashBpsCall {}, latest).await?,
+            min_stake: self.read(IEtnaStaking::minStakeCall {}, latest).await?,
+            vp_unit: self.read(IEtnaStaking::vpUnitCall {}, latest).await?,
+            miss_limit: u64::try_from(self.read(IEtnaStaking::missLimitCall {}, latest).await?)?,
+            miss_slash_bps: self.read(IEtnaStaking::missSlashBpsCall {}, latest).await?,
             miss_release_limit: u64::try_from(
-                self.read(EtnaStaking::missReleaseLimitCall {}, latest).await?,
+                self.read(IEtnaStaking::missReleaseLimitCall {}, latest).await?,
             )?,
         })
     }
@@ -174,8 +174,9 @@ impl Staking {
     /// contract's `registerDigest`.
     pub async fn registration_proof(&self, owner: Address, key: &ValidatorKey) -> Result<Bytes> {
         let preimage = registration_preimage(self.chain_id, self.address, owner);
-        let digest =
-            self.read(EtnaStaking::registerDigestCall { _owner: owner }, BlockId::latest()).await?;
+        let digest = self
+            .read(IEtnaStaking::registerDigestCall { _owner: owner }, BlockId::latest())
+            .await?;
         ensure!(
             keccak256(&preimage) == digest,
             "EtnaStaking's registration digest {digest} for {owner} is not the EIP-712 Register \
@@ -198,7 +199,7 @@ impl Staking {
         }
         let mut sent = Vec::with_capacity(registrations.len());
         for r in registrations {
-            let call = EtnaStaking::registerCall {
+            let call = IEtnaStaking::registerCall {
                 _publicKey: Bytes::copy_from_slice(r.key.pubkey().as_bytes()),
                 _amount: r.amount,
                 _popSig: self.registration_proof(r.owner.address(), r.key).await?,
@@ -209,7 +210,7 @@ impl Staking {
         for (hash, r) in sent.into_iter().zip(registrations) {
             let receipt = self.receipt(hash, "register").await?;
             let registered = receipt
-                .decoded_log::<EtnaStaking::Registered>()
+                .decoded_log::<IEtnaStaking::Registered>()
                 .context("register emitted no Registered event")?;
             ensure!(
                 registered.data.ckAddr == r.key.pubkey().address(),
@@ -242,21 +243,21 @@ impl Staking {
         let approve = ITaikoToken::approveCall { spender: self.address, amount };
         let hash = self.send(owner, self.token, approve.abi_encode()).await?;
         self.receipt(hash, "approve").await?;
-        let call = EtnaStaking::topUpCall { _bondId: bond, _amount: amount };
+        let call = IEtnaStaking::topUpCall { _bondId: bond, _amount: amount };
         let hash = self.send(owner, self.address, call.abi_encode()).await?;
         self.mined(hash, "topUp").await
     }
 
     /// Requests the exit of bond `bond`; returns the block of the request, which frees the seat.
     pub async fn request_exit(&self, owner: &PrivateKeySigner, bond: U256) -> Result<u64> {
-        let call = EtnaStaking::requestExitCall { _bondId: bond };
+        let call = IEtnaStaking::requestExitCall { _bondId: bond };
         let hash = self.send(owner, self.address, call.abi_encode()).await?;
         self.mined(hash, "requestExit").await
     }
 
     /// Bond `bond` in the post-state of block `at`.
     pub async fn bond(&self, bond: U256, at: BlockId) -> Result<IEtnaStaking::Bond> {
-        self.read(EtnaStaking::bondAtCall { _bondId: bond }, at).await
+        self.read(IEtnaStaking::bondAtCall { _bondId: bond }, at).await
     }
 
     /// The seat bond `bond` holds in the post-state of block `at`, if any.
@@ -270,13 +271,13 @@ impl Staking {
         &self,
         at: BlockId,
     ) -> Result<(U256, U256, Vec<IEtnaStaking::SeatMember>)> {
-        let snapshot = self.read(EtnaStaking::snapshotCall {}, at).await?;
+        let snapshot = self.read(IEtnaStaking::snapshotCall {}, at).await?;
         Ok((snapshot.height_, snapshot.totalStake_, snapshot.members_))
     }
 
     /// The consecutive misses of seat `seat` in the post-state of block `at`.
     pub async fn miss_count(&self, seat: u8, at: BlockId) -> Result<u16> {
-        self.read(EtnaStaking::missCountCall { _seat: seat }, at).await
+        self.read(IEtnaStaking::missCountCall { _seat: seat }, at).await
     }
 
     /// The key-to-seat word of `key` after block `at`, read for the `missBitmap`; zero if unseated.

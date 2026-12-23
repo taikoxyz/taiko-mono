@@ -799,13 +799,11 @@ just clippy     # doc lints on library code, then every target with -D warnings
 - `just verify` is the complete merge gate: the Go launcher tests, the test-script regressions, formatting, strict clippy, fast tests, the EL import helper's checks, committed
   artifact reproduction and all Docker scenarios (`just test-full`). Smoke is an iteration aid and never replaces this gate.
 
-Regenerate lander ABI/deployment fixtures from `packages/protocol` when their inputs change, with
-`script/gen_lander_artifacts.sh`. The script installs pnpm dependencies before Foundry, builds the
-Inbox and the root-only `EtnaSignalService` with their test fixtures and the L2 `EtnaStaking`, its
-proxy and the L2 TAIKO token, verifies compiler source hashes, formats generated JSON, and records
-the Foundry commit. Run it twice and require identical generated output. The export
-includes the `EtnaSignalService` that L1 runs. Test adapter updates and execution are separate from
-this artifact refresh. The client's unit tests also read the Etna vectors shared with the contracts
+The Inbox and `EtnaStaking` bindings come straight from their Solidity interfaces. Regenerate the
+creation code that the lander tests deploy (`crates/lander/tests/bytecode.json`) from
+`packages/protocol` when its inputs change, with `script/gen_lander_artifacts.sh`. The script
+installs pnpm dependencies before Foundry, builds the contracts, checks that the committed devnet
+genesis runs the same Etna predeploys, and records the Foundry commit. The client's unit tests also read the Etna vectors shared with the contracts
 (`testdata/etna_vectors/vectors.json`), which the protocol package generates.
 
 Regenerate the legacy Inbox and Anchor Rust bindings with `script/gen_bindings.sh`.
@@ -814,7 +812,7 @@ Generated binding sources must not be edited or formatted manually.
 `just check-lander-artifacts` (the CI job "Lander Artifacts") regenerates both the Etna artifacts
 and legacy bindings and fails unless every generated file equals the committed one. CI runs it on
 client changes, not on contract changes, so the next client run catches stale files.
-Regenerate test-only `InboxSetter` and `FeeRoutingFixture` artifacts with
+Regenerate the test-only `InboxSetter` artifact with
 `script/gen_test_harness_artifacts.sh`; given an alethia-reth checkout at the pinned revision
 (`script/gen_test_harness_artifacts.sh /path/to/alethia-reth`), it also
 regenerates the harness's devnet genesis: alethia-reth's devnet genesis with the Etna

@@ -16,7 +16,7 @@ use lander::{
 use std::{sync::Arc, time::Duration};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, receipt, view},
+    contracts::{IEtnaInbox, receipt, view},
 };
 use test_harness::{
     ContractConsensus, Registration, Staking, dev_signer, mine_l1_blocks, set_interval_mining,
@@ -33,7 +33,7 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(PreparedBat
     f.expect_statement(batch.statement_hash).await?;
     let landed = support::contracts::land(&f.anvil.provider, &batch).await?;
     ensure!(landed.status(), "dummy landing reverted");
-    let event = landed.decoded_log::<EtnaInbox::Landed>().context("real Landed event")?;
+    let event = landed.decoded_log::<IEtnaInbox::Landed>().context("real Landed event")?;
     assert_eq!(event.data.lastHeight, batch.input.lastHeight);
     let height = batch.input.lastHeight.to::<u64>();
     assert_eq!(f.checkpoint().await?.0, height);
@@ -41,7 +41,7 @@ async fn land(f: &ContractFixture, c: &ContractConsensus) -> Result<(PreparedBat
     let record = view(
         &f.anvil.provider,
         f.inbox,
-        EtnaInbox::landingsCall { _height: batch.input.lastHeight },
+        IEtnaInbox::landingsCall { _height: batch.input.lastHeight },
         None,
     )
     .await?;

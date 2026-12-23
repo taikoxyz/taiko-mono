@@ -4,15 +4,22 @@
 
 use std::{
     ffi::OsString,
-    fs::{DirBuilder, File},
+    fs::{DirBuilder, File, TryLockError},
+    io,
     os::unix::fs::DirBuilderExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-/// Another process owns the storage, or its lock cannot be opened.
+/// Why a directory's ownership was not taken.
 #[derive(Debug, thiserror::Error)]
-#[error("component ownership is busy; stop the other owner of this storage")]
-pub struct OwnershipError;
+pub enum OwnershipError {
+    /// Another live process holds it.
+    #[error("component ownership is busy; stop the other owner of {0}")]
+    Busy(PathBuf),
+    /// Its lock file cannot be created or opened.
+    #[error("cannot open the ownership lock of {0}: {1}")]
+    Lock(PathBuf, io::Error),
+}
 
 /// The ownership of one storage directory, held for its lifetime.
 pub struct ComponentLease {
@@ -24,25 +31,27 @@ impl ComponentLease {
     /// Creates `directory` (mode 0700) if it is missing, then takes its ownership. Fails while
     /// another live owner holds it, also through a symbolic link to it.
     pub fn standalone(directory: &Path) -> Result<Self, OwnershipError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(directory)
-            .map_err(|_| OwnershipError)?;
-        // The lock file sits beside the resolved directory, so every path to it names one lock.
-        let directory = directory.canonicalize().map_err(|_| OwnershipError)?;
-        let mut name = OsString::from(".");
-        name.push(directory.file_name().ok_or(OwnershipError)?);
-        name.push(".etna-owner.lock");
-        let file = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(directory.with_file_name(name))
-            .map_err(|_| OwnershipError)?;
-        file.try_lock().map_err(|_| OwnershipError)?;
-        Ok(Self { _file: file })
+        let file = lock_file(directory)
+            .map_err(|error| OwnershipError::Lock(directory.to_owned(), error))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(OwnershipError::Busy(directory.to_owned())),
+            Err(TryLockError::Error(error)) => {
+                Err(OwnershipError::Lock(directory.to_owned(), error))
+            }
+        }
     }
+}
+
+/// Opens the lock file, which sits beside the resolved directory, so every path to it names one
+/// lock.
+fn lock_file(directory: &Path) -> io::Result<File> {
+    DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
+    let directory = directory.canonicalize()?;
+    let mut name = OsString::from(".");
+    name.push(directory.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(".etna-owner.lock");
+    File::options().write(true).create(true).truncate(false).open(directory.with_file_name(name))
 }
 
 #[cfg(test)]
@@ -67,8 +76,12 @@ mod tests {
         let alias = root.path().join("alias");
         symlink(&directory, &alias).unwrap();
         for path in [&directory, &alias] {
-            assert!(ComponentLease::standalone(path).is_err(), "{}", path.display());
+            let busy = ComponentLease::standalone(path);
+            assert!(matches!(busy, Err(OwnershipError::Busy(_))), "{}", path.display());
         }
+        std::fs::write(root.path().join("file"), []).unwrap();
+        let unusable = ComponentLease::standalone(&root.path().join("file/app"));
+        assert!(matches!(unusable, Err(OwnershipError::Lock(..))), "not reported as busy");
         assert!(ComponentLease::standalone(&root.path().join("other")).is_ok());
         drop(first);
         assert!(ComponentLease::standalone(&alias).is_ok());

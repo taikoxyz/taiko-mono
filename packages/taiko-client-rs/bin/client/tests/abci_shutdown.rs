@@ -57,8 +57,6 @@ async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()
             &format!("tcp://{address}"),
             "--data-dir",
             &dir.path().join("state").display().to_string(),
-            "--engine-control-dir",
-            &dir.path().join("engine-control").display().to_string(),
         ])
         .env_remove("METRICS_ENABLED")
         .env_remove("METRICS_ADDR")

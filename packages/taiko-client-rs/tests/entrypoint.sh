@@ -10,8 +10,6 @@
 #
 # Environment:
 #   ANVIL_IMAGE, LANDER_ANVIL_IMAGE, ALETHIA_RETH_IMAGE override the images.
-#                        Without ALETHIA_RETH_IMAGE the pinned EL source is built once into a
-#                        local image, which is reused and never pulled.
 #   PULL_POLICY=missing  reuse images already present on the daemon instead of
 #                        pulling them on every run.
 #   TAIKO_CLIENT_RS_TEST_LANE=native|devnet  run one of CI's two lanes within the selected
@@ -129,15 +127,8 @@ prepare_image "$ANVIL_IMAGE"
 # Contract fixtures require canonical zero-storage proofs and modern EIP-7594 wrappers.
 export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
 prepare_image "$LANDER_ANVIL_IMAGE"
-default_el_image=alethia-reth:etna-f022efafb2517716c692f7c052f17d7e30f7d215
-export ALETHIA_RETH_IMAGE=${ALETHIA_RETH_IMAGE:-$default_el_image}
-if [[ "$ALETHIA_RETH_IMAGE" != "$default_el_image" ]]; then
-    prepare_image "$ALETHIA_RETH_IMAGE"
-elif docker image inspect "$ALETHIA_RETH_IMAGE" > /dev/null 2>&1; then
-    echo "Using local image $ALETHIA_RETH_IMAGE"
-else
-    run_child bash ./script/build_execution_runtime.sh "$ALETHIA_RETH_IMAGE"
-fi
+export ALETHIA_RETH_IMAGE=${ALETHIA_RETH_IMAGE:-us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390}
+prepare_image "$ALETHIA_RETH_IMAGE"
 
 run_child bash ./script/build_comet.sh
 

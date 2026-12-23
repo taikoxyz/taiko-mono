@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use lander::{PreparedBatch, contracts::IEtnaInbox::landCall};
 use support::{
     ContractFixture,
-    contracts::{EtnaInbox, EtnaSignalService, land, land_as, view},
+    contracts::{EtnaSignalService, IEtnaInbox, land, land_as, view},
     fixtures::FixtureChain,
 };
 use test_harness::{dev_signer, mine_l1_blocks};
@@ -26,7 +26,7 @@ async fn assert_landed(
         receipt.blob_gas_used,
         Some(131_072 * u64::try_from(batch.blobs.versioned_hashes.len())?)
     );
-    let event = receipt.decoded_log::<EtnaInbox::Landed>().context("Landed event")?;
+    let event = receipt.decoded_log::<IEtnaInbox::Landed>().context("Landed event")?;
     assert_eq!(event.data.parentHeight, batch.input.parentHeight);
     assert_eq!(event.data.checkpointHeight, U256::from(batch.snapshot.checkpoint_height));
     assert_eq!(event.data.lastHeight, batch.input.lastHeight);
@@ -42,7 +42,7 @@ async fn assert_landed(
     );
     // The landed record holds the terminal EL and Comet hashes.
     let record =
-        view(p, fixture.inbox, EtnaInbox::landingsCall { _height: batch.input.lastHeight }, None)
+        view(p, fixture.inbox, IEtnaInbox::landingsCall { _height: batch.input.lastHeight }, None)
             .await?;
     assert_eq!(
         (record.parentHeight, record.elHash, record.cometHash),
@@ -99,7 +99,7 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
     assert!(land_as(p, other, &prefix).await?.status());
     assert_eq!(fixture.checkpoint().await?.0, c);
     let at_c =
-        view(p, fixture.inbox, EtnaInbox::landingsCall { _height: U256::from(c) }, None).await?;
+        view(p, fixture.inbox, IEtnaInbox::landingsCall { _height: U256::from(c) }, None).await?;
     assert_eq!(original.leaves.len(), 11);
     assert_eq!(
         (at_c.elHash, at_c.cometHash),
@@ -112,7 +112,7 @@ async fn lander_competing_sender_partial_progress_keeps_original_batch() -> Resu
     fixture.expect_statement(original.statement_hash).await?;
     let landed = land(p, &original).await?;
     assert!(landed.status());
-    let event = landed.decoded_log::<EtnaInbox::Landed>().context("overlap landed")?;
+    let event = landed.decoded_log::<IEtnaInbox::Landed>().context("overlap landed")?;
     assert_eq!(
         (event.data.parentHeight, event.data.checkpointHeight, event.data.lastHeight),
         (U256::ZERO, U256::from(c), U256::from(12))
@@ -136,7 +136,7 @@ async fn lander_statement_mismatch_is_refused_at_estimation() -> Result<()> {
     assert_eq!(p.get_transaction_count(dev_signer().address()).pending().await?, before);
     assert_eq!(fixture.checkpoint().await?, (0, fixture.genesis.genesis_hash));
     assert_eq!(
-        view(&fixture.anvil.provider, fixture.inbox, EtnaInbox::fallbackKeysHashCall {}, None)
+        view(&fixture.anvil.provider, fixture.inbox, IEtnaInbox::fallbackKeysHashCall {}, None)
             .await?,
         fixture.fallback_keys.hash()
     );

@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use support::{
     ContractFixture,
     contracts::{
-        EtnaInbox, EtnaSignalService, ICheckpointStore, MockUnzenInbox, Switching, land, transact,
-        view,
+        Checkpoint, EtnaInbox, EtnaSignalService, IEtnaInbox, MockUnzenInbox, Switching, land,
+        transact, view,
     },
     fixtures::FixtureChain,
 };
@@ -36,7 +36,7 @@ async fn forward(
         unzen,
         f.inbox,
         EtnaInbox::saveCheckpointCall {
-            _checkpoint: ICheckpointStore::Checkpoint {
+            _checkpoint: Checkpoint {
                 blockNumber: U48::from(number),
                 blockHash: hash,
                 stateRoot: root,
@@ -54,7 +54,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     let (mut f, Switching { unzen, fork_time, genesis_setter: multisig }) =
         ContractFixture::deploy_switching(3_600).await?;
     let p = f.anvil.provider.clone();
-    assert_eq!(view(&p, f.inbox, EtnaInbox::genesisSetterCall {}, None).await?, multisig);
+    assert_eq!(view(&p, f.inbox, IEtnaInbox::genesisSetterCall {}, None).await?, multisig);
     // The contracts take S's hash from the Unzen tip and its root from the forwarded checkpoint.
     let start = Header {
         number: S,
@@ -96,12 +96,12 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
         _lastFinalizedBlockHash: hash,
     };
     transact(&p, f.admin, unzen, final_state.abi_encode()).await?;
-    let start_landing = EtnaInbox::landingsCall { _height: U256::from(S) };
+    let start_landing = IEtnaInbox::landingsCall { _height: U256::from(S) };
     let unwritten = view(&p, f.inbox, start_landing.clone(), None).await?;
     assert_eq!(unwritten.elHash, B256::ZERO);
-    let set_etna_genesis = EtnaInbox::setEtnaGenesisCall { _s: U48::from(S) };
+    let set_etna_genesis = IEtnaInbox::setEtnaGenesisCall { _s: U48::from(S) };
     let written = transact(&p, multisig, f.inbox, set_etna_genesis.abi_encode()).await?;
-    let event = written.decoded_log::<EtnaInbox::StartWritten>().context("StartWritten")?;
+    let event = written.decoded_log::<IEtnaInbox::StartWritten>().context("StartWritten")?;
     assert_eq!(
         (event.data.height, event.data.blockHash, event.data.stateRoot),
         (U256::from(S), hash, root)
@@ -148,7 +148,7 @@ async fn switch_start_write_comes_from_the_multisig_and_the_first_landing_reads_
     f.expect_statement(batch.statement_hash).await?;
     let landed = land(&p, &batch).await?;
     ensure!(landed.status(), "the first landing from S reverted: {}", landed.transaction_hash);
-    let event = landed.decoded_log::<EtnaInbox::Landed>().context("Landed")?;
+    let event = landed.decoded_log::<IEtnaInbox::Landed>().context("Landed")?;
     assert_eq!(event.data.parentHeight, U256::from(S));
     assert_eq!(event.data.lastHeight, U256::from(S + 2));
     assert_eq!(f.checkpoint().await?, (S + 2, chain.headers[2].hash_slow()));

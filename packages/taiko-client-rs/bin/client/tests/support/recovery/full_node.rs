@@ -74,8 +74,6 @@ impl FullNode {
         commands.lander = false;
         commands.l2_http = el.http.clone();
         commands.l2_auth = el.auth.clone();
-        // A separate EL, so its own writer domain.
-        commands.engine_control_dir = commands.dir.path().canonicalize()?.join("engine-control");
         Ok(Self { el, commands, comet: CmtClient::new(format!("http://{rpc}").parse()?) })
     }
 

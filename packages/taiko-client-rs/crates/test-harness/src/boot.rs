@@ -33,8 +33,8 @@ use crate::{
 
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
-/// Image `tests/entrypoint.sh` builds from the pinned EL source (override: `ALETHIA_RETH_IMAGE`).
-pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-f022efafb2517716c692f7c052f17d7e30f7d215";
+/// Published image of the pinned EL revision (override: `ALETHIA_RETH_IMAGE`).
+pub(crate) const RETH_IMAGE: &str = "us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
