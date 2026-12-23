@@ -88,6 +88,8 @@ pub(crate) struct MockL1State {
     pub(crate) unzen_finalized_hash: Option<(Address, B256)>,
     /// `(contract, calldata) -> return data`: further `call_at` answers.
     pub(crate) call_answers: BTreeMap<(Address, Bytes), Bytes>,
+    /// `block hash -> return data`: every `call_at` pinned to that block returns it.
+    pub(crate) call_answers_at: BTreeMap<B256, Bytes>,
     /// When set, every `call_at` fails with this error.
     pub(crate) call_fail: Option<L1Error>,
     /// The logs `inbox_logs` filters; answered in block order.
@@ -347,6 +349,9 @@ impl L1Source for MockL1 {
         let state = self.record(L1Call::CallAt { address, input: input.clone(), hash })?;
         if let Some(error) = &state.call_fail {
             return Err(error.clone());
+        }
+        if let Some(answer) = state.call_answers_at.get(&hash) {
+            return Ok(answer.clone());
         }
         match state.etna_fork_time {
             Some((inbox, value))

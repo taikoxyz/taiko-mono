@@ -197,6 +197,36 @@ async fn a_landed_start_proposes_and_accepts_the_first_block() {
     }
 }
 
+/// Before CometBFT has bootstrapped, a restart whose EL lost the checkpoint waits for its EL to
+/// sync there again, then publishes the trust root again.
+#[tokio::test(start_paused = true)]
+async fn a_landed_start_whose_el_lost_the_checkpoint_publishes_the_trust_root_again() {
+    let fx = short_limit();
+    let p = Producer::run(&fx).await;
+    let dir = tempfile::tempdir().unwrap();
+    let app = open(&fx, p.landed(&fx), dir.path()).await.unwrap();
+    let files = published(dir.path());
+    assert!(files.1.is_some());
+    let engine = app.engine().reopen();
+    {
+        let mut state = engine.state();
+        let lost = state.chain.split_off(&S);
+        state.known.retain(|_, header| header.number < S);
+        state.backfill = lost;
+    }
+    drop(app);
+    // The own L1 has a later checkpoint; the EL goes back to the one the app's state is at.
+    let (l1, _) = p.joiner(&fx);
+    let chain = p.app.engine().state().chain.clone();
+    let later = (S + 2, S, chain[&(S + 2)].hash_slow(), B256::repeat_byte(0xc2));
+    let number = l1.state().finalized + 1;
+    plant_landings(&fx, &l1, number, &[later, landed_s(chain[&S].hash_slow())]);
+    let mut app = open(&fx, (l1, engine), dir.path()).await.unwrap();
+    assert_eq!(published(dir.path()), files);
+    let answered = start_and_info(&mut app).await.unwrap();
+    assert_eq!(answered.last_block_height.value(), S);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_landed_start_waits_for_an_unavailable_l1() {
     let fx = short_limit();

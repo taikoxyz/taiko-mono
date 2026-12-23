@@ -111,6 +111,9 @@ pub struct AppOptions {
     /// Proposer anchor-move interval; policy only. Tests and the devnet use 1.
     /// Must be nonzero.
     pub anchor_interval: u64,
+    /// Start an empty store at the generation's genesis although a later checkpoint has landed, so
+    /// CometBFT replays every block of the generation.
+    pub replay_from_genesis: bool,
 }
 
 impl Default for AppOptions {
@@ -123,6 +126,7 @@ impl Default for AppOptions {
             prepare_timeout: Duration::from_secs(2),
             anchor_hold: Duration::from_secs(12),
             anchor_interval: ANCHOR_INTERVAL,
+            replay_from_genesis: false,
         }
     }
 }

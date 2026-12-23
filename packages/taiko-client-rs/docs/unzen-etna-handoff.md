@@ -101,8 +101,8 @@ Different paths do not coordinate, and external EL controllers must be stopped s
 `abci` runs its [start decision](../README.md#start-decision), which waits for the finalized
 `setEtnaGenesis` transaction ([below](#writing-the-etna-start)) and publishes the genesis document,
 with initial_height=S+1 and the original R0-based state, as `<data-dir>/comet/genesis.json`. It
-refuses to start when the EL's head is below S or its block at S is another one; run `driver` again
-in that case. Unzen preconf blocks that no proposal included may stay on the EL above S; the first
+waits while the EL's head is below S and refuses to start when its block at S is another one; run
+`driver` again in either case. Unzen preconf blocks that no proposal included may stay on the EL above S; the first
 Etna commit replaces them.
 
 Initialize the Comet home beforehand and run `etna-comet start` with `--app-store` set to the app's

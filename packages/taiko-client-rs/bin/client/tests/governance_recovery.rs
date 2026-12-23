@@ -131,7 +131,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
                     );
                 }
             }
-            join_with_an_empty_el(&f, &c).await?;
+            join_with_an_empty_el(&f, &c, 6).await?;
             node.stop().await?;
             assert_eq!(fs::read(old_signing_path)?, old_signing_state);
             assert_eq!(fs::read(old_key_path)?, old_key);
@@ -171,6 +171,7 @@ async fn nodes_join_at_a_landed_checkpoint() -> Result<()> {
     let result: Result<()> = async {
         let mut lander = commands.start_lander(&c.cmt, &f.l2.http)?;
         wait_checkpoint(&f, &mut lander, 12).await?;
+        join_with_an_empty_el(&f, &c, 0).await?;
         join_at_landed_checkpoint(&f, &c, "landed-full-node", None).await?;
         // No later landing, so the app trusts the chain before the validator holds a block.
         lander.stop().await?;

@@ -107,9 +107,12 @@ pub async fn read_generation_start<L: L1Source + ?Sized>(
         return Err(WitnessError::InvalidMaxAnchorAge(record.max_anchor_age).into());
     }
 
-    // The list was announced at or below the block that recorded its hash.
+    // The list was announced at or below the block that recorded its hash. Once the Inbox has
+    // replaced it, only an older state such as that block's holds it.
     let hash = record.fallback_keys_hash;
-    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, at.hash, record.l1_number, 0)
+    let start_header = header_at(l1, record.l1_number).await?;
+    let holder = if at.inbox.fallback_keys_hash == hash { at.hash } else { start_header.hash() };
+    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, holder, record.l1_number, 0)
         .await
         .map_err(|error| match error {
             FallbackFetchError::L1(error) => error.into(),
@@ -119,7 +122,7 @@ pub async fn read_generation_start<L: L1Source + ?Sized>(
         })?;
     let doc = GenesisDoc::new(params, generation, &record, start_hash, &fallback_keys)?;
     let anchor = anchor_state(
-        &header_at(l1, record.l1_number).await?,
+        &start_header,
         InboxFacts {
             rules_schedule: U256::ZERO,
             recovery_generation: generation,
@@ -239,9 +242,12 @@ impl GenerationStart {
 
 #[cfg(test)]
 mod tests {
+    use alloy_primitives::Bytes;
+
     use super::*;
     use crate::{
         fallback::FALLBACK_KEYS_UPDATED,
+        l1::L1Error,
         test_utils::{
             Fixture, GenesisSpec, L1Call, MockL1, fallback_list, inbox_words_state, l1_header,
             recovery_fallback_keys, recovery_fixture, serve_fallback_keys,
@@ -288,15 +294,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_replaced_key_list_is_found_by_its_log() {
+    async fn a_replaced_key_list_is_read_at_the_start_or_found_by_its_log() {
         let (fx, l1, _, w) = recovery_fixture(1, 6);
-        let keys = recovery_fallback_keys();
-        serve_fallback_keys(&l1, fx.params.inbox, &fallback_list(&[5]));
-        let missing = read_at(&fx, &l1, 900, w.words.clone()).await;
+        let (keys, replacement) = (recovery_fallback_keys(), fallback_list(&[5]));
+        let mut words = w.words;
+        words.push((inbox::slot(inbox::FALLBACK_KEYS_HASH), replacement.hash().into()));
+        serve_fallback_keys(&l1, fx.params.inbox, &replacement);
+        let missing = read_at(&fx, &l1, 900, words.clone()).await;
         assert!(matches!(missing, Err(GenesisError::FallbackKeysUnavailable { .. })));
-        let data = keys.abi_encode().into();
-        l1.insert_log(90, fx.params.inbox, [FALLBACK_KEYS_UPDATED, keys.hash()], data);
-        assert_eq!(read_at(&fx, &l1, 900, w.words).await.unwrap().fallback_keys, keys);
+
+        let data = Bytes::from(keys.abi_encode());
+        let topics = [FALLBACK_KEYS_UPDATED, keys.hash()];
+        l1.insert_log(90, fx.params.inbox, topics, data.clone());
+        assert_eq!(read_at(&fx, &l1, 900, words.clone()).await.unwrap().fallback_keys, keys);
+
+        l1.state().log_fail = Some(L1Error::Rpc("receipts are pruned".into()));
+        l1.state().call_answers_at.insert(w.recovery_header.hash(), data);
+        assert_eq!(read_at(&fx, &l1, 900, words).await.unwrap().fallback_keys, keys);
     }
 
     #[tokio::test]

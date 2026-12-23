@@ -7,6 +7,8 @@
 //! must do; nothing is moved or deleted, and no fatal evidence is recorded. Own-L1 input that is
 //! missing or not final yet is waited for.
 
+use std::cmp::Ordering;
+
 use alloy_consensus::Header;
 use alloy_primitives::{B256, hex};
 use serde::Serialize;
@@ -51,8 +53,9 @@ pub enum Start {
         /// Its block as the parent of the next one.
         parent: Box<ParentInfo>,
     },
-    /// The store is empty and the EL head is the generation's start, or a superseded chain's
-    /// block above it: CometBFT starts from genesis.
+    /// The store is empty, the EL head is the generation's start or a superseded chain's block
+    /// above it, and no later checkpoint has landed or the operator asked for a replay: CometBFT
+    /// starts from genesis.
     Genesis(Box<GenerationStart>),
 }
 
@@ -228,14 +231,15 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let resume = self.resume(state, &frontier)?;
         // Until a block above s commits, CometBFT may not have bootstrapped, so the trust root is
         // derived and published again. One that stored a block ignores it.
-        match state.execution_floor {
-            Some(floor)
-                if floor.number == state.last_height &&
-                    self.el_head().await?.number == floor.number =>
-            {
-                self.fresh_start(&frontier).await
-            }
-            _ => Ok(resume),
+        let Some(floor) = state.execution_floor.filter(|floor| floor.number == state.last_height)
+        else {
+            return Ok(resume);
+        };
+        let head = self.el_head().await?.number;
+        match head.cmp(&floor.number) {
+            Ordering::Less => Err(self.sync_el(floor.number, floor.hash, head).await),
+            Ordering::Equal => self.fresh_start(&frontier).await,
+            Ordering::Greater => Ok(resume),
         }
     }
 
@@ -270,16 +274,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// An empty store's start, from the EL head: the generation's start (also under a superseded
-    /// chain's blocks), or a landed checkpoint above it.
+    /// An empty store's start: the latest landed checkpoint, or an earlier one that the EL head is
+    /// at. The generation's start (also under a superseded chain's blocks) is the start only until
+    /// a later checkpoint lands, or for [`AppOptions::replay_from_genesis`].
     async fn fresh_start(&self, frontier: &AnchorState) -> Result<Start, Blocked> {
         let generation = frontier.inbox.recovery_generation;
         let fixed = self.generation_start(frontier).await?;
         let start = fixed.start_height();
         let head = self.el_head().await?;
-        if head.number < start {
-            return Err(self.sync_el(frontier, head.number).await);
-        }
         // Above the start, a head of an older generation, or without Etna `extraData` (an Unzen
         // preconf block the switch dropped), is on a superseded chain: InitChain builds on the
         // start and the first commit replaces it.
@@ -287,6 +289,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
             .is_ok_and(|prefix| prefix.generation >= generation);
         if head.number > start && current {
             return self.landed_start(fixed, frontier, head).await;
+        }
+        let (target, hash) = if self.opts.replay_from_genesis {
+            (start, fixed.start_hash())
+        } else {
+            (frontier.inbox.last_checkpoint_height, frontier.inbox.last_checkpoint_hash)
+        };
+        if head.number < start || target > start {
+            return Err(self.sync_el(target, hash, head.number).await);
         }
         let block = if head.number == start {
             head
@@ -310,7 +320,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &self,
         frontier: &AnchorState,
     ) -> Result<GenerationStart, Blocked> {
-        let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.l1_timeout };
+        let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.list_read_timeout() };
         read_generation_start(&l1, &self.params, frontier).await.map_err(genesis_blocked)
     }
 
@@ -345,7 +355,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         while height != s {
             let parent = record.parent_height;
             if parent < s {
-                return Err(self.sync_el(frontier, s).await);
+                return Err(self.sync_el(latest, landed.el_hash, s).await);
             }
             let found = self.landing(frontier, parent, start).await?;
             record = match found {
@@ -438,13 +448,11 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }))
     }
 
-    /// Points an EL that is not at a landed checkpoint at the latest one.
-    async fn sync_el(&self, frontier: &AnchorState, head: u64) -> Blocked {
-        let (number, hash) =
-            (frontier.inbox.last_checkpoint_height, frontier.inbox.last_checkpoint_hash);
+    /// Points the EL, whose head is `head`, at the settled block `hash` at `number`.
+    async fn sync_el(&self, number: u64, hash: B256, head: u64) -> Blocked {
         match self.sync_el_to(number, hash).await {
             Ok(()) => Blocked::Wait(format!(
-                "the EL, at block {head}, syncs to the landed checkpoint {number} from its peers"
+                "the EL, at block {head}, syncs to block {number} from its peers"
             )),
             Err(error) => error.into(),
         }

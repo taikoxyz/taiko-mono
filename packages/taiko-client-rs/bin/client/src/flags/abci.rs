@@ -86,16 +86,25 @@ pub struct AbciArgs {
                 the block"
     )]
     pub anchor_hold_secs: u64,
+    /// Start an empty store at the generation's genesis although a later checkpoint has landed.
+    #[clap(
+        long = "replay-from-genesis",
+        env = "ABCI_REPLAY_FROM_GENESIS",
+        help = "With an empty data directory, replay every block of the current generation through \
+                CometBFT instead of starting at the latest landed checkpoint"
+    )]
+    pub replay_from_genesis: bool,
 }
 
 impl AbciArgs {
-    /// The app's call deadlines and anchor hold; the anchor interval stays 64 blocks.
+    /// The app's options; the anchor interval stays 64 blocks.
     pub fn app_options(&self) -> AppOptions {
         AppOptions {
             l1_timeout: Duration::from_secs(self.l1_timeout_secs),
             engine_timeout: Duration::from_secs(self.engine_timeout_secs),
             prepare_timeout: Duration::from_secs(self.prepare_timeout_secs),
             anchor_hold: Duration::from_secs(self.anchor_hold_secs),
+            replay_from_genesis: self.replay_from_genesis,
             ..AppOptions::default()
         }
     }
@@ -127,6 +136,7 @@ mod tests {
             "ABCI_ENGINE_TIMEOUT",
             "ABCI_PREPARE_TIMEOUT",
             "ABCI_ANCHOR_HOLD",
+            "ABCI_REPLAY_FROM_GENESIS",
             "L1_HTTP",
             "L2_HTTP",
             "L2_AUTH",
@@ -182,6 +192,7 @@ mod tests {
             "1",
             "--anchor.hold",
             "3",
+            "--replay-from-genesis",
         ]))
         .expect("abci parses");
 
@@ -196,6 +207,7 @@ mod tests {
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::from_secs(3),
                 anchor_interval: 64,
+                replay_from_genesis: true,
             }
         );
     }
@@ -213,6 +225,7 @@ mod tests {
             EnvGuard::set("ABCI_ENGINE_TIMEOUT", "8"),
             EnvGuard::set("ABCI_PREPARE_TIMEOUT", "1"),
             EnvGuard::set("ABCI_ANCHOR_HOLD", "0"),
+            EnvGuard::set("ABCI_REPLAY_FROM_GENESIS", "true"),
             EnvGuard::set("L1_HTTP", "http://localhost:8545"),
             EnvGuard::set("L2_HTTP", "http://localhost:28545"),
             EnvGuard::set("L2_AUTH", "http://localhost:28551"),
@@ -232,6 +245,7 @@ mod tests {
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::ZERO,
                 anchor_interval: 64,
+                replay_from_genesis: true,
             }
         );
         assert_eq!(cmd.common_flags.l1_http_endpoint.as_str(), "http://localhost:8545/");
@@ -275,6 +289,7 @@ mod tests {
                 prepare_timeout: hour,
                 anchor_hold: hour,
                 anchor_interval: 64,
+                replay_from_genesis: false,
             }
         );
     }

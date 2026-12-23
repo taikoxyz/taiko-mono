@@ -122,8 +122,14 @@ impl FullNode {
     }
 }
 
-pub async fn join_with_an_empty_el(f: &ContractFixture, c: &ContractConsensus) -> Result<()> {
-    let full = FullNode::prepare(f, c, &[]).await?;
+/// A node with an empty EL joins the generation that starts at `start` at a landed checkpoint.
+pub async fn join_with_an_empty_el(
+    f: &ContractFixture,
+    c: &ContractConsensus,
+    start: u64,
+) -> Result<()> {
+    let mut full = FullNode::prepare(f, c, &[]).await?;
+    full.commands.start_height = start;
     let result = async {
         full.el.connect_to(&f.l2).await?;
         let s = f.checkpoint().await?.0;
@@ -132,7 +138,7 @@ pub async fn join_with_an_empty_el(f: &ContractFixture, c: &ContractConsensus) -
         super::wait_committed(&full.comet, s + 3, &mut node).await?;
         let status = full.wait_ready(&mut node).await?;
         assert!(status.trust_target.as_ref().unwrap().height >= s);
-        assert_eq!(status.generation, 1);
+        assert_eq!(status.generation, c.cmt.abci_status().await?.generation);
         let status = full.comet.call("status", &[]).await?;
         let earliest = status["sync_info"]["earliest_block_height"].as_str().context("earliest")?;
         let trust_root =

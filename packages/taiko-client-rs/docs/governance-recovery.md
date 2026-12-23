@@ -193,16 +193,21 @@ c, and builds the generation's genesis document as InitChain verifies it. It the
 `/var/lib/taiko/app-g1/comet/genesis.json` and serves. While own finalized L1 lacks the
 generation or its inputs, it logs `retrying the start decision` and waits.
 
-The list comes from `getFallbackKeys()` at R. When that call returns another list or fails, as
-on an L1 without archive state at R, it comes from the `FallbackKeysUpdated` log with that hash,
-found by a scan back from R in queries of at most 10,000 blocks. Each L1 read has the app's
-`--l1.timeout` deadline; a read that misses it makes the decision wait and retry.
+The list comes from `getFallbackKeys()` at the finalized L1 block, or at R once the DAO has replaced
+the list since. When that call fails, as on an L1 without archive state at R, it comes from the
+`FallbackKeysUpdated` log with that hash, found by a scan back from R in queries of at most 10,000
+blocks. Each of these reads has a deadline of 30 s, or `--l1.timeout` when longer; a read that misses
+it makes the decision wait and retry.
 
-An EL that holds another block at c than the retained landing, or none, is refused: the app exits
+An EL that holds another block at c than the retained landing is refused: the app exits
 1 naming c and the landing's EL hash at c, and publishes nothing. That is no invalid evidence:
 take the settled EL state at c first
 ([Take the settled EL state at c](#take-the-settled-el-state-at-c)). An EL whose head is above c
 on the superseded generation's blocks, with the settled block at c, starts as it is.
+
+A node that starts after the new generation's first landing joins at the latest checkpoint instead
+([Join at a landed checkpoint](../README.md#join-at-a-landed-checkpoint)). To replay the generation
+from c, add `--replay-from-genesis`.
 
 Compare the published `genesis.json` (for example its sha256) with the other operators: every
 honest node of the generation has the same genesis. Check that its `validators` are the list the
@@ -258,10 +263,10 @@ take the EL state at c from that execution, in place of any blocks of their own 
 The start decision on such a node refuses and publishes nothing:
 
 ```text
-refusing to start: the execution engine does not hold the settled block 0x… at the recovery start 6: restore or roll the EL back to it
+refusing to start: the EL's block 6 is 0x…, not generation 1's start 0x…: restore or roll the EL back to the start
 ```
 
-The hash is c's EL hash in the retained landing, read from your own finalized L1.
+The second hash is c's EL hash in the retained landing, read from your own finalized L1.
 
 Take the settled state at c, then start the app again: stop your EL, move its datadir aside and start
 it empty, with a peer that holds the settled chain. On a network that switched from Unzen, start it

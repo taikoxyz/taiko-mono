@@ -12,8 +12,9 @@ use super::{
 use crate::{
     EngineError, PayloadVerdict,
     app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
+    fallback::FALLBACK_KEYS_UPDATED,
     generation::build_genesis,
-    l1::layout::inbox,
+    l1::{L1Error, layout::inbox},
     rules::chain_id_for,
     test_utils::{
         TestState, filler_accounts, inbox_account, init_chain_request, l1_header,
@@ -185,13 +186,18 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
     assert_eq!(decided(&app).await, start);
 
-    // A node that starts after a later checkpoint publishes the same fixed document.
+    // A replay after a later checkpoint publishes the same fixed document.
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let later = [B256::repeat_byte(0x12), B256::repeat_byte(0xc2)];
     checkpoint_at(&fx, &l1, &w, 130, 12, later, 1);
     let dir = tempfile::tempdir().unwrap();
-    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    assert!(waits(&app).await.contains("syncs to block 12"));
+    app.opts.replay_from_genesis = true;
     assert_eq!(decided(&app).await, start);
+    // An EL below the start then syncs to the start, not to the later checkpoint.
+    app.engine().state().chain = [(0, fx.el_chain[0].clone())].into();
+    assert!(waits(&app).await.contains("syncs to block 6"));
 }
 
 #[tokio::test]
@@ -212,7 +218,7 @@ async fn an_el_below_the_start_syncs_to_the_landed_checkpoint() {
     let dir = tempfile::tempdir().unwrap();
     let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
     waits(&app).await;
-    assert!(waits(&app).await.contains("syncs to the landed checkpoint 6"));
+    assert!(waits(&app).await.contains("syncs to block 6"));
     assert!(refused(&app).await.contains("rejects the settled block 6"));
     let hash = w.el_header.hash_slow();
     let pointed = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: B256::ZERO };
@@ -360,7 +366,40 @@ async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
 #[tokio::test]
 async fn an_el_between_two_landings_syncs_to_the_latest() {
     let (_, app, _dir) = landed_node(|s| vec![latest(5), landed_s(s)]).await;
-    assert!(waits(&app).await.contains("syncs to the landed checkpoint 27"));
+    assert!(waits(&app).await.contains("syncs to block 27"));
+}
+
+/// A new node in generation zero: its EL's head is the Etna start, below a landed checkpoint.
+#[tokio::test]
+async fn an_el_at_the_start_joins_at_the_landed_checkpoint() {
+    let (_, app, _dir) = landed_node(|s| vec![landed_s(s)]).await;
+    {
+        let mut state = app.engine().state();
+        let above = state.chain.split_off(&1);
+        state.known.retain(|_, header| header.number == 0);
+        state.backfill = above;
+    }
+    assert!(waits(&app).await.contains(&format!("syncs to block {S}")));
+    let start = decided(&app).await;
+    assert_eq!(start.trust_root().unwrap().height, S);
+}
+
+/// A key list's log query may take longer than another L1 read.
+#[tokio::test(start_paused = true)]
+async fn the_start_waits_longer_for_a_key_list() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+    let keys = recovery_fallback_keys();
+    {
+        let mut state = l1.state();
+        state.call_fail = Some(L1Error::Rpc("missing trie node".into()));
+        state.log_delay = Some(std::time::Duration::from_secs(20));
+    }
+    let topics = [FALLBACK_KEYS_UPDATED, keys.hash()];
+    l1.insert_log(90, fx.params.inbox, topics, keys.abi_encode().into());
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    assert!(matches!(decided(&app).await, Start::Genesis(_)));
 }
 
 /// The published directory holds exactly the start's files; a later start replaces it whole.
