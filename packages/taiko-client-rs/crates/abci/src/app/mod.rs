@@ -12,14 +12,12 @@ use std::{
 };
 
 use alloy_primitives::B256;
-use rpc::client::http_timeout_for;
 use serde::{Deserialize, Serialize};
 use tendermint::{AppHash, Hash, Time, abci::response::ApplySnapshotChunkResult, block::Height};
 
 use crate::{
     config::{ChainParams, ConfigError},
-    elsync::{ElSyncError, ensure_block},
-    engine::{Engine, EngineError},
+    engine::{Engine, EngineError, PayloadVerdict},
     l1::{L1Error, L1Source},
     metrics::{AbciMetrics, publish_signers, set_u64},
     rules::{RuleViolation, check_chain_id},
@@ -74,9 +72,6 @@ pub const APP_NAME: &str = "taiko-abci";
 /// The ABCI application version; must equal genesis `consensus_params.version.app`.
 pub const APP_VERSION: u64 = 1;
 
-/// Interval between EL polls while waiting for an EL sync to a trusted head.
-pub const ELSYNC_POLL: Duration = Duration::from_secs(1);
-
 /// First pause of every retry schedule on missing data; doubles per retry up to
 /// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
 /// any other engine error is the EL's deterministic answer and halts.
@@ -108,8 +103,6 @@ pub struct AppOptions {
     pub l1_timeout: Duration,
     /// Deadline of one Engine API or EL RPC call.
     pub engine_timeout: Duration,
-    /// Deadline of an EL sync to a trusted head (devp2p download included).
-    pub elsync_timeout: Duration,
     /// Overall deadline of one `PrepareProposal`. Must stay below CometBFT's `timeout_propose`.
     pub prepare_timeout: Duration,
     /// How long after the own L1 first shows a block as finalized the proposer waits before
@@ -127,7 +120,6 @@ impl Default for AppOptions {
         Self {
             l1_timeout: Duration::from_secs(3),
             engine_timeout: Duration::from_secs(5),
-            elsync_timeout: Duration::from_secs(600),
             prepare_timeout: Duration::from_secs(2),
             anchor_hold: Duration::from_secs(12),
             anchor_interval: ANCHOR_INTERVAL,
@@ -203,8 +195,7 @@ pub enum AbciError {
     /// An own-L1 block the start needs is not final yet.
     #[error("waiting for own L1 finality: {0}")]
     L1Pending(String),
-    /// The EL lost the committed head under the running app. The process exits; the next start
-    /// resumes at the highest state whose block the EL holds, and CometBFT replays the rest.
+    /// The EL lost the committed head under the running app.
     #[error("execution engine lost committed block {0}; restart the node to replay it")]
     ExecutionLost(u64),
     /// An external call exceeded its deadline.
@@ -221,9 +212,6 @@ pub enum AbciError {
     /// An Engine API or EL RPC call failed.
     #[error(transparent)]
     Engine(#[from] EngineError),
-    /// An EL sync to a trusted head failed without contradicting it.
-    #[error(transparent)]
-    ElSync(ElSyncError),
     /// The state could not be loaded or persisted.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -233,18 +221,6 @@ pub enum AbciError {
     /// The persisted state is internally inconsistent; the value says how.
     #[error("persisted app state is inconsistent: {0}")]
     StoredState(String),
-}
-
-impl From<ElSyncError> for AbciError {
-    /// A rejected or conflicting trusted head is a safety halt; other errors stay `ElSync`.
-    fn from(e: ElSyncError) -> Self {
-        match e {
-            ElSyncError::Rejected { .. } | ElSyncError::Conflict { .. } => {
-                Self::SafetyHalt(e.to_string())
-            }
-            other => Self::ElSync(other),
-        }
-    }
 }
 
 /// The ABCI++ application over an L1 source `L` and an execution engine `E`.
@@ -297,16 +273,15 @@ pub(super) enum ErrorClass {
 pub(super) fn classify(error: &AbciError) -> ErrorClass {
     match error {
         AbciError::SafetyHalt(_) => ErrorClass::Contradiction,
-        AbciError::Timeout { .. } |
-        AbciError::ElBlockMissing(_) |
-        AbciError::L1Pending(_) |
-        AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
+        AbciError::Timeout { .. } | AbciError::ElBlockMissing(_) | AbciError::L1Pending(_) => {
+            ErrorClass::MissingData
+        }
         AbciError::Store(StoreError::Corrupt { .. } | StoreError::BootstrapConflict) => {
             ErrorClass::Contradiction
         }
         AbciError::L1(error) if error.is_integrity_failure() => ErrorClass::Contradiction,
         AbciError::L1(_) => ErrorClass::MissingData,
-        AbciError::Engine(error) | AbciError::ElSync(ElSyncError::Engine(error)) => {
+        AbciError::Engine(error) => {
             if error.is_retryable() {
                 ErrorClass::MissingData
             } else if matches!(
@@ -485,23 +460,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
         AbciMetrics::halted().set(1);
     }
 
-    /// Makes the EL serve block `hash` at `number`.
-    ///
-    /// The outer deadline adds one HTTP timeout so a poll in flight ends with the sync's own
-    /// timeout error.
-    async fn sync_el_to(
-        &self,
-        what: &'static str,
-        number: u64,
-        hash: B256,
-    ) -> Result<(), AbciError> {
-        let opts = self.opts;
-        within(
-            what,
-            opts.elsync_timeout.saturating_add(http_timeout_for(opts.engine_timeout)),
-            ensure_block(self.engine(), number, hash, opts.elsync_timeout, ELSYNC_POLL),
-        )
-        .await
+    /// Points the EL at block `hash` at `number`, which it fetches from its peers and executes. The
+    /// caller waits, then reads the EL again.
+    async fn sync_el_to(&self, number: u64, hash: B256) -> Result<(), AbciError> {
+        let update = self.engine.forkchoice(hash, B256::ZERO, B256::ZERO);
+        match within("EL sync", self.opts.engine_timeout, update).await? {
+            PayloadVerdict::Invalid(reason) => Err(AbciError::SafetyHalt(format!(
+                "the EL rejects the settled block {number} ({hash}): {reason}"
+            ))),
+            PayloadVerdict::Valid | PayloadVerdict::Syncing => Ok(()),
+        }
     }
 
     /// Clears the liveness-pause reason after an accepted or built proposal or a commit.
@@ -742,24 +710,10 @@ mod classify_tests {
             // Missing data: unavailable, not yet final, timed out or transient.
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
-            (
-                AbciError::ElSync(ElSyncError::Timeout {
-                    number: 1,
-                    hash,
-                    timeout: Duration::from_secs(1),
-                    last_error: None,
-                }),
-                MissingData,
-            ),
             (EngineError::Transport("down".into()).into(), MissingData),
             (reply(-32603).into(), MissingData),
             (reply(-32000).into(), MissingData),
             (reply(1).into(), MissingData),
-            (
-                AbciError::ElSync(ElSyncError::Engine(EngineError::Transport("t".into()))),
-                MissingData,
-            ),
-            (AbciError::ElSync(ElSyncError::Engine(reply(-32603))), MissingData),
             (L1Error::Rpc("transport".into()).into(), MissingData),
             (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
@@ -796,13 +750,6 @@ mod classify_tests {
             ),
             (EngineError::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
             (EngineError::BadReply("shape".into()).into(), Contradiction),
-            (AbciError::ElSync(ElSyncError::Engine(reply(-38100))), Contradiction),
-            (AbciError::ElSync(ElSyncError::Engine(reply(-38002))), Contradiction),
-            (AbciError::ElSync(ElSyncError::Engine(el_hash_mismatch())), Contradiction),
-            (
-                AbciError::ElSync(ElSyncError::Engine(EngineError::BadReply("x".into()))),
-                Contradiction,
-            ),
             // Neither: startup fails the request, the trust worker retries with the reason.
             (AbciError::Trust("not final".into()), Other),
             (AbciError::NothingToCommit, Other),
@@ -830,16 +777,6 @@ mod classify_tests {
             (reply(-32602).into(), Other),
             (EngineError::Setup("jwt".into()).into(), Other),
             (EngineError::Withdrawals(1).into(), Other),
-            (AbciError::ElSync(ElSyncError::Engine(reply(-38001))), Other),
-            (AbciError::ElSync(ElSyncError::Rejected { hash, reason: "bad".into() }), Other),
-            (
-                AbciError::ElSync(ElSyncError::Conflict {
-                    number: 1,
-                    expected: hash,
-                    found: other,
-                }),
-                Other,
-            ),
         ]
     }
 

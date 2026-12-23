@@ -54,6 +54,8 @@ impl FullNode {
             ));
             rpc_servers.push(peer.url().to_string());
         }
+        // The light client wants a primary and a witness, also on a chain with one validator.
+        rpc_servers.push(rpc_servers[0].clone());
         for (section, key, value) in [
             ("rpc", "laddr", format!("tcp://{rpc}")),
             ("p2p", "laddr", format!("tcp://127.0.0.1:{}", port()?)),
@@ -120,21 +122,23 @@ impl FullNode {
     }
 }
 
-/// A full node whose EL holds only the c prefix replays the recovered blocks itself.
-pub async fn join_after_landing(
-    f: &ContractFixture,
-    c: &ContractConsensus,
-    old_blocks: &[ExecutionBlock],
-) -> Result<()> {
-    let full = FullNode::prepare(f, c, old_blocks).await?;
+pub async fn join_with_an_empty_el(f: &ContractFixture, c: &ContractConsensus) -> Result<()> {
+    let full = FullNode::prepare(f, c, &[]).await?;
     let result = async {
-        // The start decision reads the EL state at c from this node's own EL.
-        let installed = full.commands.fresh_stores("delayed-full-node")?;
-        let mut node = full.commands.start_recovered(&installed, "delayed-full-node").await?;
-        super::wait_committed(&full.comet, 13, &mut node).await?;
+        full.el.connect_to(&f.l2).await?;
+        let s = f.checkpoint().await?.0;
+        let installed = full.commands.fresh_stores("empty-el")?;
+        let mut node = full.commands.start_recovered(&installed, "empty-el").await?;
+        super::wait_committed(&full.comet, s + 3, &mut node).await?;
         let status = full.wait_ready(&mut node).await?;
-        assert!(status.trust_target.as_ref().unwrap().height >= 12);
+        assert!(status.trust_target.as_ref().unwrap().height >= s);
         assert_eq!(status.generation, 1);
+        let status = full.comet.call("status", &[]).await?;
+        let earliest = status["sync_info"]["earliest_block_height"].as_str().context("earliest")?;
+        let trust_root =
+            fs::read(installed.app.join("comet").join(abci::app::start::TRUST_ROOT_FILE))?;
+        let trust_root: serde_json::Value = serde_json::from_slice(&trust_root)?;
+        assert_eq!(Some(earliest.parse::<u64>()? - 1), trust_root["trust_height"].as_u64());
         node.stop().await
     }
     .await;

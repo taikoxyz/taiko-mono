@@ -359,7 +359,6 @@ async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
     assert!(app.verdicts.is_empty());
 }
 
-/// A transport error and a timeout both wait.
 #[tokio::test(start_paused = true)]
 async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
     let fx = Fixture::genesis(1);

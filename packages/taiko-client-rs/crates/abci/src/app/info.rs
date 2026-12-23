@@ -24,8 +24,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Reports height 0 while no block of this generation is committed, so CometBFT re-sends
     /// `InitChain`.
     ///
-    /// The EL held the reported block when the app opened its socket. One that lost it since stops
-    /// the process ([`AbciError::ExecutionLost`]).
+    /// Stops the process when the EL lost the reported block ([`AbciError::ExecutionLost`]).
     pub(super) async fn info(&mut self, _req: request::Info) -> Result<response::Info, AbciError> {
         if let Some(state) = &self.state {
             self.check_committed_head(state).await?;
@@ -73,9 +72,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let state = loop {
             let attempt = match self.newest_held_state().await {
                 Ok(Some(state)) => break state,
-                Ok(None) => {
-                    self.sync_el_to("EL sync to the committed head", newest.0, newest.1).await
-                }
+                Ok(None) => self.sync_el_to(newest.0, newest.1).await,
                 Err(error) => Err(error),
             };
             let error = attempt.err().unwrap_or(AbciError::ElBlockMissing(newest.0));
@@ -110,8 +107,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(None)
     }
 
-    /// Whether the EL's canonical chain holds the head of `state`; another block there is a safety
-    /// halt.
+    /// Whether the EL's canonical chain holds the head of `state`; another block there halts.
     async fn el_holds(&self, state: &AppState) -> Result<bool, AbciError> {
         let (number, hash) = (state.last_height, state.parent.hash);
         let read = self.engine.header_by_number(number);

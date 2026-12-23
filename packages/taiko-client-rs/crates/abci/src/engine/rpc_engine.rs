@@ -7,12 +7,11 @@ use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::Header;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_json_rpc::{Id, RequestPacket, Response, ResponsePacket, ResponsePayload};
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{
     Provider, RootProvider,
     transport::{RpcError, TransportError},
 };
-use alloy_rlp::Decodable;
 use alloy_rpc_types_engine::{
     ExecutionPayloadV4, ForkchoiceState, ForkchoiceUpdated, PayloadStatus, PayloadStatusEnum,
 };
@@ -29,21 +28,6 @@ use url::Url;
 
 use super::{Engine, EngineError, PayloadVerdict, block_from_payload, rebuild_attributes};
 use crate::envelope::ExecutionBlock;
-
-/// Pinned Reth's explicit body-history pruning error; unrelated RPC failures are not pruning.
-const PRUNED_BODY_CODE: i64 = 4444;
-/// Local capacity bound above the pinned EL's header encoding, checked before RLP decoding.
-const MAX_RAW_HEADER_BYTES: usize = 1 << 20;
-
-/// Only an absent or explicitly pruned body permits a raw-header lookup.
-fn body_or_pruned<T>(
-    reply: Result<Option<T>, TransportError>,
-) -> Result<Option<T>, TransportError> {
-    match reply {
-        Err(RpcError::ErrorResp(payload)) if payload.code == PRUNED_BODY_CODE => Ok(None),
-        other => other,
-    }
-}
 
 /// Sanitizes public recovery reads while preserving malformed-response integrity failures.
 fn recovery_read_error(error: TransportError) -> EngineError {
@@ -67,21 +51,18 @@ pub struct RpcEngine {
 }
 
 impl RpcEngine {
-    /// Checks the reported hash and requested height, falling back to the raw header if pruned.
+    /// Checks the reported hash and requested height.
     async fn header(&self, at: BlockNumberOrTag) -> Result<Option<Header>, EngineError> {
         let requested = at.as_number();
-        let block =
-            body_or_pruned(self.l2.get_block_by_number(at).await).map_err(
-                |error| match requested {
-                    Some(number) => transport_error(
-                        format!("eth_getBlockByNumber({number}) at {}", self.l2_endpoint),
-                        error,
-                    ),
-                    None => recovery_read_error(error),
-                },
-            )?;
+        let block = self.l2.get_block_by_number(at).await.map_err(|error| match requested {
+            Some(number) => transport_error(
+                format!("eth_getBlockByNumber({number}) at {}", self.l2_endpoint),
+                error,
+            ),
+            None => recovery_read_error(error),
+        })?;
         let Some(block) = block else {
-            return self.raw_header(serde_json::json!(at), requested, None).await;
+            return Ok(None);
         };
         let (header, reported) = (block.header.inner, block.header.hash);
         let computed = header.hash_slow();
@@ -93,62 +74,6 @@ impl RpcEngine {
             header.number != requested
         {
             return Err(EngineError::HeaderNumberMismatch { requested, got: header.number });
-        }
-        Ok(Some(header))
-    }
-
-    /// Reads the EL's header-only index when a body-dependent lookup is unavailable (pruned
-    /// imported ancestors); needs `debug_getRawHeader`.
-    async fn raw_header(
-        &self,
-        selector: serde_json::Value,
-        expected_number: Option<u64>,
-        expected_hash: Option<B256>,
-    ) -> Result<Option<Header>, EngineError> {
-        let raw: Option<Bytes> =
-            match self.l2.raw_request("debug_getRawHeader".into(), (selector,)).await {
-                Ok(raw) => raw,
-                Err(RpcError::ErrorResp(payload))
-                    if matches!(payload.code, -32601 | -32004 | -32001) =>
-                {
-                    return Ok(None)
-                }
-                Err(error) => {
-                    let call = format!("debug_getRawHeader at {}", self.l2_endpoint);
-                    return Err(match transport_error(call.clone(), error) {
-                        EngineError::Transport(_) => {
-                            EngineError::Transport(format!("{call}: unavailable"))
-                        }
-                        EngineError::ErrorReply { code, .. } => EngineError::ErrorReply {
-                            call,
-                            code,
-                            message: "raw header read failed".into(),
-                        },
-                        _ => EngineError::BadReply(format!("{call}: malformed reply")),
-                    });
-                }
-            };
-        let Some(raw) = raw else {
-            return Ok(None);
-        };
-        if raw.len() > MAX_RAW_HEADER_BYTES {
-            return Err(EngineError::BadReply("raw EL header exceeds local capacity".into()));
-        }
-        let mut remaining = raw.as_ref();
-        let header = Header::decode(&mut remaining)
-            .map_err(|_| EngineError::BadReply("malformed raw EL header RLP".into()))?;
-        if !remaining.is_empty() || alloy_rlp::encode(&header).as_slice() != raw.as_ref() {
-            return Err(EngineError::BadReply("noncanonical or trailing raw EL header RLP".into()));
-        }
-        if let Some(requested) = expected_number &&
-            header.number != requested
-        {
-            return Err(EngineError::HeaderNumberMismatch { requested, got: header.number });
-        }
-        if let Some(expected) = expected_hash &&
-            header.hash_slow() != expected
-        {
-            return Err(EngineError::BlockHashMismatch { expected, computed: header.hash_slow() });
         }
         Ok(Some(header))
     }
@@ -488,15 +413,13 @@ impl Engine for RpcEngine {
 
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
         tokio::time::timeout(Duration::from_secs(10), async {
-            let block = body_or_pruned(self.l2.get_block_by_hash(hash).await)
-                .map_err(recovery_read_error)?;
-            if let Some(block) = block {
-                let computed = block.header.inner.hash_slow();
-                if computed != hash || block.header.hash != hash {
-                    return Err(EngineError::BlockHashMismatch { expected: hash, computed });
-                }
-            } else if self.raw_header(serde_json::json!(hash), None, Some(hash)).await?.is_none() {
+            let block = self.l2.get_block_by_hash(hash).await.map_err(recovery_read_error)?;
+            let Some(block) = block else {
                 return Ok(false);
+            };
+            let computed = block.header.inner.hash_slow();
+            if computed != hash || block.header.hash != hash {
+                return Err(EngineError::BlockHashMismatch { expected: hash, computed });
             }
             self.l2
                 .get_balance(Address::ZERO)
@@ -1292,7 +1215,6 @@ mod tests {
         assert_eq!(header.hash_slow(), hash);
 
         m.l2.push_success(&Value::Null);
-        m.l2.push_success(&Value::Null);
         assert_eq!(m.engine.header_by_number(2).await, Ok(None));
 
         let mut tampered = block;
@@ -1306,99 +1228,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn imported_header_without_a_body_is_read_from_the_els_raw_header_index() {
-        let block = golden_block();
-        let m = mocked();
-        m.l2.push_success(&Value::Null);
-        m.l2.push_success(&alloy_primitives::Bytes::from(alloy_rlp::encode(&block.header)));
-        assert_eq!(
-            m.engine.header_by_number(block.header.number).await.unwrap(),
-            Some(block.header)
-        );
-    }
-
-    #[tokio::test]
-    async fn imported_parent_state_still_needs_a_real_state_probe_after_raw_header_lookup() {
-        let block = golden_block();
-        let hash = block.header.hash_slow();
-        let m = mocked();
-        m.l2.push_failure(
-            serde_json::from_value(json!({"code":4444,"message":"pruned history unavailable"}))
-                .unwrap(),
-        );
-        m.l2.push_success(&alloy_primitives::Bytes::from(alloy_rlp::encode(&block.header)));
-        m.l2.push_success(&"0x0");
-        assert!(m.engine.historical_state_available(hash).await.unwrap());
-        m.l2.push_success(&Value::Null);
-        m.l2.push_success(&alloy_primitives::Bytes::from(alloy_rlp::encode(&block.header)));
-        m.l2.push_failure_msg("parent state unavailable");
-        assert!(m.engine.historical_state_available(hash).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn imported_raw_headers_reject_wrong_identity_and_trailing_rlp() {
-        let block = golden_block();
-        let m = mocked();
-        let mut wrong_number = block.header.clone();
-        wrong_number.number += 1;
-        m.l2.push_success(&Value::Null);
-        m.l2.push_success(&Bytes::from(alloy_rlp::encode(&wrong_number)));
-        assert!(matches!(
-            m.engine.header_by_number(block.header.number).await,
-            Err(EngineError::HeaderNumberMismatch { .. })
-        ));
-
-        let m = mocked();
-        m.l2.push_success(&Value::Null);
-        m.l2.push_success(&Bytes::from(alloy_rlp::encode(&block.header)));
-        assert!(matches!(
-            m.engine.historical_state_available(B256::ZERO).await,
-            Err(EngineError::BlockHashMismatch { .. })
-        ));
-
-        for bytes in [
-            vec![0xc0],
-            {
-                let mut trailing = alloy_rlp::encode(&block.header);
-                trailing.push(0);
-                trailing
-            },
-            vec![0; MAX_RAW_HEADER_BYTES + 1],
-        ] {
-            let m = mocked();
-            m.l2.push_success(&Value::Null);
-            m.l2.push_success(&Bytes::from(bytes));
-            assert!(matches!(
-                m.engine.header_by_number(block.header.number).await,
-                Err(EngineError::BadReply(_))
-            ));
-        }
-    }
-
-    #[tokio::test]
-    async fn imported_raw_header_absence_remains_unavailable_and_other_errors_do_not_fallback() {
-        for code in [-32001, -32601, -32004] {
-            let m = mocked();
-            m.l2.push_success(&Value::Null);
-            m.l2.push_failure(
-                serde_json::from_value(json!({"code":code,"message":"not available"})).unwrap(),
-            );
-            assert_eq!(m.engine.header_by_number(1).await.unwrap(), None);
-        }
-        let block = golden_block();
-        let m = mocked();
-        m.l2.push_failure(
-            serde_json::from_value(json!({"code":-32603,"message":"ordinary own EL failure"}))
-                .unwrap(),
-        );
-        m.l2.push_success(&Bytes::from(alloy_rlp::encode(&block.header)));
-        assert!(matches!(
-            m.engine.header_by_number(block.header.number).await,
-            Err(EngineError::ErrorReply { code: -32603, .. })
-        ));
-    }
-
-    #[tokio::test]
     async fn recovery_reads_head_and_historical_state_without_engine_writes() {
         let block: Value = serde_json::from_str::<Value>(ANVIL).unwrap()["block"].clone();
         let hash: B256 = serde_json::from_value(block["hash"].clone()).unwrap();
@@ -1406,12 +1235,10 @@ mod tests {
         m.l2.push_success(&block);
         assert_eq!(m.engine.latest_header().await.unwrap().unwrap().hash_slow(), hash);
         m.l2.push_success(&Value::Null);
-        m.l2.push_success(&Value::Null);
         assert_eq!(m.engine.latest_header().await.unwrap(), None);
         m.l2.push_success(&block);
         m.l2.push_success(&"0x0");
         assert!(m.engine.historical_state_available(hash).await.unwrap());
-        m.l2.push_success(&Value::Null);
         m.l2.push_success(&Value::Null);
         assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&block);

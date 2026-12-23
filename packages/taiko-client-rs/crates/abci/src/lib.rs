@@ -12,8 +12,6 @@ pub mod app;
 pub mod committee;
 /// Chain parameters: etna-core's definition, built in per L2 chain id, optional TOML override.
 pub mod config;
-/// Execution-layer sync to a trusted head over devp2p.
-pub mod elsync;
 /// The execution-engine adapter (Engine API) and payload conversion for alethia-reth.
 pub mod engine;
 /// The CometBFT block envelope codec (`0x06 || rlp([block, anchor])`).
@@ -61,7 +59,6 @@ pub use app::{
     start::{Start, StartError, TrustRoot},
 };
 pub use config::{ChainParams, ChainParamsExt, ConfigError, ParamsError, SwitchConfig};
-pub use elsync::{ElSyncError, ensure_block};
 pub use engine::{
     Engine, EngineError, PayloadVerdict, RpcEngine, block_from_payload, rebuild_attributes,
 };

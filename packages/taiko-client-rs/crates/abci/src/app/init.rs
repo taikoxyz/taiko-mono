@@ -19,8 +19,7 @@ use crate::{
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
-    /// Installs the state at the generation's `start`. The EL takes the settled start block in
-    /// place of its own.
+    /// Installs the state at the generation's `start`, whose block the EL holds.
     pub(super) async fn install_start(&mut self, start: &GenerationStart) -> Result<(), AbciError> {
         let mut backoff = Backoff::startup("the generation's start", start.start_height());
         let parent = loop {
@@ -53,10 +52,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(())
     }
 
-    /// The generation's start block, once the EL serves it, as the parent of the first block.
+    /// The generation's start block as the parent of the first block.
     async fn start_parent(&self, start: &GenerationStart) -> Result<ParentInfo, AbciError> {
         let (number, hash) = (start.start_height(), start.start_hash());
-        self.sync_el_to("EL sync to the generation's start", number, hash).await?;
         let header = self.el_header(number).await?;
         if start.recovery.is_none() {
             self.check_switch_header(&start.genesis, &header)?;

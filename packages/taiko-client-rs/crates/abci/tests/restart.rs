@@ -99,8 +99,6 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     Ok(())
 }
 
-/// alethia-reth loses the blocks it had not persisted. A running app ends, a stopped one resumes
-/// lower, and CometBFT's handshake replays the lost blocks unchanged.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn blocks_lost_by_an_el_crash_are_replayed_by_the_handshake() -> anyhow::Result<()> {

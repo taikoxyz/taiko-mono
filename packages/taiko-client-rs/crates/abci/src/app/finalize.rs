@@ -332,8 +332,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Handles `Commit`: persists the pending state and makes it the committed state.
     ///
-    /// States below a raised [`AppState::retained_floor`] are pruned after it is durable (a failed
-    /// prune only logs and is retried at the next raise). Answers `retain_height = 0`.
+    /// Prunes states below a raised [`AppState::retained_floor`] only once the new one is durable.
     pub(super) fn commit(&mut self) -> Result<response::Commit, AbciError> {
         let pending = self.pending.as_ref().ok_or(AbciError::NothingToCommit)?;
         self.store.save(pending)?;

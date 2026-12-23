@@ -17,7 +17,7 @@ use contracts_support::{
 use std::fs;
 use support::recovery::{
     Commands, Liveness,
-    full_node::{join_after_landing, join_at_landed_checkpoint},
+    full_node::{join_at_landed_checkpoint, join_with_an_empty_el},
     recover_and_finalize, snapshot, wait_checkpoint, wait_committed,
 };
 use test_harness::{ContractConsensus, Staking, mine_l1_blocks, set_interval_mining, staker};
@@ -45,10 +45,6 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             assert_eq!(f.checkpoint().await?.0, 6, "real original landing at c6");
             mine_l1_blocks(&f.anvil.provider, 3).await?;
             c.wait_for_height(9).await?;
-            let mut old_blocks = vec![];
-            for height in 1..=6 {
-                old_blocks.push(c.cmt.envelope(height).await?.block);
-            }
             c.stop_node(0).await;
             let old_head =
                 f.l2.provider
@@ -135,7 +131,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
                     );
                 }
             }
-            join_after_landing(&f, &c, &old_blocks).await?;
+            join_with_an_empty_el(&f, &c).await?;
             node.stop().await?;
             assert_eq!(fs::read(old_signing_path)?, old_signing_state);
             assert_eq!(fs::read(old_key_path)?, old_key);

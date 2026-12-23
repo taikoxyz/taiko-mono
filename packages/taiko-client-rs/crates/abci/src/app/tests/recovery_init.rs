@@ -235,70 +235,19 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     assert!(!replay.trust.is_ready());
 }
 
-/// InitChain points the EL at c's hash and waits until it syncs.
-#[tokio::test]
-async fn recovery_init_takes_the_settled_block_at_c_in_place_of_its_own() {
-    use alloy_consensus::Header;
-    use std::time::Duration;
-    let (fx, l1, engine, w) = recovery_fixture(1, 6);
-    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let settled = [w.parent_headers[0].clone(), w.el_header.clone()];
-    let hash = w.el_header.hash_slow();
-    let own_parent = Header { timestamp: settled[0].timestamp + 1, ..settled[0].clone() };
-    let own = Header { parent_hash: own_parent.hash_slow(), ..settled[1].clone() };
-    {
-        let mut state = engine.state();
-        for header in &settled {
-            state.known.remove(&header.hash_slow());
-        }
-        for header in [own_parent, own] {
-            state.known.insert(header.hash_slow(), header.clone());
-            state.chain.insert(header.number, header);
-        }
-    }
-    let opts = AppOptions {
-        elsync_timeout: Duration::from_millis(20),
-        ..crate::test_utils::test_options()
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), opts);
-    let req = request(&document(&fx, &w));
-    let waiting =
-        tokio::time::timeout(Duration::from_millis(300), init_chain(&mut app, req.clone())).await;
-    assert!(waiting.is_err(), "another block at c must keep InitChain pending: {waiting:?}");
-    assert!(app.store.load().unwrap().is_none());
-    assert!(app.store.fatal_evidence().unwrap().is_none(), "another block at c is not a halt");
-    let pointed = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: B256::ZERO };
-    assert!(app.engine.calls().contains(&pointed), "{:?}", app.engine.calls());
-    app.engine.state().backfill.extend(settled.iter().map(|h| (h.number, h.clone())));
-    let result = tokio::time::timeout(Duration::from_secs(3), init_chain(&mut app, req))
-        .await
-        .expect("InitChain completes once the EL serves the settled block")
-        .unwrap();
-    let state = app.store.load().unwrap().unwrap();
-    assert_eq!(result.app_hash, crate::app::app_hash(&state));
-    assert_eq!((state.last_height, state.parent.hash), (6, hash));
-    assert_eq!(app.engine.state().chain.get(&5), Some(&settled[0]));
-    assert_eq!(app.engine.state().chain.get(&6), Some(&settled[1]));
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.is_ready());
-}
-
 /// These are contradictions, not missing data.
 #[tokio::test]
 async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
     use alloy_consensus::Header;
-    for answer in ["accepts c and serves its own", "another height", "another hash"] {
+    for answer in ["its own block", "another height", "another hash"] {
         let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let hash = w.el_header.hash_slow();
         let own = Header { timestamp: w.el_header.timestamp + 1, ..w.el_header.clone() };
         {
             let mut state = engine.state();
             match answer {
-                "accepts c and serves its own" => {
-                    state.known.remove(&hash);
+                "its own block" => {
                     state.chain.insert(6, own);
-                    state.forkchoice_script.push_back(Ok(crate::engine::PayloadVerdict::Valid));
                 }
                 "another height" => state
                     .header_script

@@ -286,8 +286,7 @@ impl Devnet {
         self.apps[i].exited()
     }
 
-    /// Kills alethia-reth `i` with SIGKILL and starts it again on its database; returns the head
-    /// it recovers.
+    /// SIGKILLs alethia-reth `i` and restarts it on its database; returns the head it recovers.
     pub async fn el_crash(&self, i: usize) -> Result<u64> {
         let name = format!("abci-{}-reth-{i}", self.id);
         docker(&["kill", "--signal", "KILL", &name]).await?;

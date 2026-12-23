@@ -25,7 +25,7 @@ fn free_port() -> u16 {
 }
 
 /// Commits three blocks, then reopens the app on a peerless EL that lost every block above
-/// `keep`; returns the app, its committed state and the lost headers.
+/// `keep`.
 async fn lagging_el(
     fx: &Fixture,
     dir: &Path,
@@ -84,16 +84,12 @@ async fn handshake_info(stream: &mut TcpStream) -> pb::ResponseInfo {
     }
 }
 
-/// An EL that holds no retained state's block syncs from its peers before the socket opens.
 #[tokio::test]
 async fn startup_waits_for_el_peers_when_no_retained_state_is_held() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
-    let opts = AppOptions {
-        elsync_timeout: Duration::from_millis(500),
-        ..crate::test_utils::test_options()
-    };
-    let (app, committed, lost) = lagging_el(&fx, dir.path(), |s| s.last_height - 2, opts).await;
+    let (app, committed, lost) =
+        lagging_el(&fx, dir.path(), |s| s.last_height - 2, crate::test_utils::test_options()).await;
     app.store.prune_states(committed.last_height).unwrap();
     let engine = Arc::clone(&app.engine);
     let port = free_port();
@@ -120,7 +116,6 @@ async fn startup_waits_for_el_peers_when_no_retained_state_is_held() {
     server.abort();
 }
 
-/// The process ends, so its supervisor restarts it and CometBFT.
 #[tokio::test]
 async fn the_server_stops_once_the_el_lost_the_committed_head() {
     let fx = Fixture::genesis(1);

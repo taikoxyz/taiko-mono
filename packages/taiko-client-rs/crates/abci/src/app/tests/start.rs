@@ -10,6 +10,7 @@ use super::{
     *,
 };
 use crate::{
+    EngineError, PayloadVerdict,
     app::start::{Blocked, GENESIS_FILE, Start, TRUST_ROOT_FILE, TrustRoot, header_floor},
     generation::build_genesis,
     l1::layout::inbox,
@@ -194,6 +195,35 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
 }
 
 #[tokio::test]
+async fn an_el_below_the_start_syncs_to_the_landed_checkpoint() {
+    let (fx, l1, engine, w) = recovery_fixture(1, 6);
+    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+    let settled = [w.parent_headers[0].clone(), w.el_header.clone()];
+    {
+        let mut state = engine.state();
+        state.chain = [(0, fx.el_chain[0].clone())].into();
+        state.known.clear();
+        state.forkchoice_script.extend([
+            Err(EngineError::Transport("connection refused".into())),
+            Ok(PayloadVerdict::Syncing),
+            Ok(PayloadVerdict::Invalid("bad block".into())),
+        ]);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    waits(&app).await;
+    assert!(waits(&app).await.contains("syncs to the landed checkpoint 6"));
+    assert!(refused(&app).await.contains("rejects the settled block 6"));
+    let hash = w.el_header.hash_slow();
+    let pointed = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: B256::ZERO };
+    assert_eq!(app.engine().calls().iter().filter(|call| **call == pointed).count(), 3);
+
+    app.engine().state().backfill.extend(settled.map(|header| (header.number, header)));
+    waits(&app).await;
+    assert!(matches!(decided(&app).await, Start::Genesis(_)));
+}
+
+#[tokio::test]
 async fn a_recovery_start_needs_the_el_blocks_and_state_at_c() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
@@ -313,10 +343,7 @@ async fn assert_refused(landings: fn(B256) -> Vec<Landing>, expected: &str) {
 /// refused, never recorded.
 #[tokio::test]
 async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
-    // No landing at s.
-    assert_refused(|_| vec![latest(S)], "is not a checkpoint landed").await;
-    // A landing at s that the settled chain skips.
-    assert_refused(|s| vec![latest(5), landed_s(s)], "is not a checkpoint landed").await;
+    assert_refused(|_| vec![latest(S)], "has no landing record").await;
     // A landing at s of another EL block.
     assert_refused(|_| vec![latest(S), landed_s(B256::repeat_byte(0x10))], "not the landed").await;
 
@@ -324,10 +351,16 @@ async fn a_landed_start_refuses_an_el_off_the_settled_chain() {
     app.engine().state().chain.remove(&3);
     let reason = refused(&app).await;
     assert!(reason.contains("lacks block 3"), "{reason}");
-    assert!(reason.contains("header manifest that starts at or below 0"), "{reason}");
+    assert!(reason.contains("needs its blocks from 0"), "{reason}");
     let (_, app, _dir) = landed_node(|s| vec![landed_s(s)]).await;
     app.engine().state().historical_state.clear();
     assert!(refused(&app).await.contains(&format!("lacks the state at its block {S}")));
+}
+
+#[tokio::test]
+async fn an_el_between_two_landings_syncs_to_the_latest() {
+    let (_, app, _dir) = landed_node(|s| vec![latest(5), landed_s(s)]).await;
+    assert!(waits(&app).await.contains("syncs to the landed checkpoint 27"));
 }
 
 /// The published directory holds exactly the start's files; a later start replaces it whole.

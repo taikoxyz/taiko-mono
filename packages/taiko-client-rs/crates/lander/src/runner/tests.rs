@@ -396,7 +396,6 @@ async fn a_pending_competing_landing_keeps_the_batch() {
         let expected = if mined { StepOutcome::Rebuild } else { StepOutcome::Settled };
         assert_eq!(runner.step().await.unwrap(), expected);
         assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
-        // Nothing is left to prove or land.
         assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
         assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
     }
@@ -430,7 +429,6 @@ async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
     }
 }
 
-/// A timed-out send mined later: the next step sees the batch's own end as the checkpoint.
 #[tokio::test]
 async fn a_kept_batch_ends_once_its_own_end_is_the_checkpoint() {
     let fixture = Fixture::new(END);
@@ -443,7 +441,6 @@ async fn a_kept_batch_ends_once_its_own_end_is_the_checkpoint() {
     assert_eq!(fixture.counts(), (1, 1, 0));
 }
 
-/// A reorg that drops a mined landing only costs another proof.
 #[tokio::test]
 async fn a_reorged_landing_is_built_and_sent_again() {
     let fixture = Fixture::new(END);

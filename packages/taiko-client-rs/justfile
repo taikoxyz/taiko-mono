@@ -11,13 +11,11 @@ udeps_toolchain := "nightly-2026-07-29"
 fmt:
   rustup toolchain install {{fmt_toolchain}} && \
   cargo +{{fmt_toolchain}} fmt && \
-  cargo +{{fmt_toolchain}} fmt --manifest-path tools/etna-el-import/Cargo.toml && \
   cargo sort --workspace --grouped
 
 fmt-check:
   rustup toolchain install {{fmt_toolchain}} && \
-  cargo +{{fmt_toolchain}} fmt --check && \
-  cargo +{{fmt_toolchain}} fmt --manifest-path tools/etna-el-import/Cargo.toml --check
+  cargo +{{fmt_toolchain}} fmt --check
 
 # Two passes: doc lints apply to library code only, while the second pass lints
 # every target (unit/integration tests, test-harness included) so dead test
@@ -67,11 +65,7 @@ unit *ARGS:
 
 # Complete merge gate.
 verify:
-  just tools-test && just fmt-check && just clippy && just unit && just el-import-verify && just check-lander-artifacts && just test-full
-
-# The local database helper is intentionally an isolated Cargo workspace.
-el-import-verify:
-  cd tools/etna-el-import && just verify
+  just tools-test && just fmt-check && just clippy && just unit && just check-lander-artifacts && just test-full
 
 # Regenerates the lander contract fixtures and the bindings from packages/protocol and fails
 # unless they equal the committed files. Needs a Foundry build of the fixtures' commit, pnpm,

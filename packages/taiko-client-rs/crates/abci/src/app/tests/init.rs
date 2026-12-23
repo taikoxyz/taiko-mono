@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use alloy_primitives::{Address, B256};
+use alloy_primitives::Address;
 use tendermint::{Time, vote};
 
 use super::{
@@ -11,7 +11,6 @@ use super::{
 };
 use crate::{
     config::ChainParamsExt,
-    engine::PayloadVerdict,
     test_utils::{EngineCall, GenesisSpec, MockEngine},
 };
 
@@ -226,39 +225,13 @@ async fn init_chain_after_the_first_block_is_rejected() {
     assert_eq!(app.state(), Some(&state));
 }
 
-#[tokio::test]
-async fn el_missing_the_etna_start_is_synced_first() {
-    let fx = Fixture::genesis(2);
-    let (l1, _, params, req) = fx.parts();
-    // Known but not canonical yet.
-    let engine = MockEngine::new();
-    for header in &fx.el_chain {
-        engine.insert_known(header.clone());
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, req).await.expect("InitChain succeeds after the EL sync");
-    assert_eq!(app.state(), Some(&fx.expected_state()));
-    let h = fx.genesis_hash();
-    assert!(
-        app.engine().calls().contains(&EngineCall::Forkchoice {
-            head: h,
-            safe: B256::ZERO,
-            finalized: B256::ZERO
-        }),
-        "{:?}",
-        app.engine().calls()
-    );
-}
-
 #[tokio::test(start_paused = true)]
 async fn el_that_has_not_reached_the_etna_start_keeps_init_chain_pending() {
     let fx = Fixture::genesis(2);
     let (l1, _, params, req) = fx.parts();
-    let opts =
-        AppOptions { elsync_timeout: Duration::from_secs(30), ..crate::test_utils::test_options() };
     let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, MockEngine::new(), params, dir.path(), opts);
+    let mut app =
+        app_with(l1, MockEngine::new(), params, dir.path(), crate::test_utils::test_options());
     assert!(
         tokio::time::timeout(Duration::from_secs(90), init_chain(&mut app, req)).await.is_err()
     );
@@ -273,39 +246,9 @@ async fn el_holding_another_etna_start_is_a_safety_halt() {
     let mut other = fx.el_chain.clone();
     other[0].timestamp += 1;
     let engine = MockEngine::with_chain(other);
-    // VALID for the start hash, yet still serving its own block at that height.
-    engine.state().forkchoice_script.push_back(Ok(PayloadVerdict::Valid));
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
     let err = init_chain(&mut app, req).await.expect_err("EL disagrees");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn el_rejecting_the_etna_start_is_a_safety_halt() {
-    let fx = Fixture::genesis(2);
-    let (l1, _, params, req) = fx.parts();
-    let engine = MockEngine::new();
-    engine.state().forkchoice_script.push_back(Ok(PayloadVerdict::Invalid("bad block".into())));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    let err = init_chain(&mut app, req).await.expect_err("EL rejects the start hash");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-    assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn el_serving_another_block_after_sync_is_a_safety_halt() {
-    let fx = Fixture::genesis(2);
-    let (l1, engine, params, req) = fx.parts();
-    let mut other = fx.el_chain[0].clone();
-    other.timestamp += 1;
-    // ensure_block sees the Etna start block; the follow-up read of it returns another block.
-    engine.state().header_script.extend([Ok(Some(fx.el_chain[0].clone())), Ok(Some(other))]);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, params, dir.path(), crate::test_utils::test_options());
-    let err = init_chain(&mut app, req).await.expect_err("EL changed its mind");
     assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
     assert_not_initialized(&app, dir.path());
 }

@@ -42,7 +42,7 @@ const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --g
 /// tests read `eth_getProof` at past L2 blocks. The devnet settles its blocks sooner than reth's
 /// default threshold of 50 persists them.
 pub(crate) const RETH_CMD: &str = "./alethia-reth node --chain /genesis.json --devnet-etna-timestamp 0 --http \
-    --http.addr 0.0.0.0 --http.api eth,net,debug --rpc.eth-proof-window 1209600 \
+    --http.addr 0.0.0.0 --http.api eth,net,debug,admin --rpc.eth-proof-window 1209600 \
     --authrpc.addr 0.0.0.0 --authrpc.jwtsecret /jwt.hex --disable-discovery \
     --engine.persistence-threshold 2";
 

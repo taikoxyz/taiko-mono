@@ -175,26 +175,6 @@ jobs:
         working-directory: packages/taiko-client-rs
         run: just unit
 
-  el-import:
-    if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: EL Import Checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-taiko-client-rs
-        with:
-          cache-key: taiko-client-rs-el-import
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-          nightly: "true"
-      - name: Verify local EL import helper
-        working-directory: packages/taiko-client-rs
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/taiko-client-rs/target
-        run: just el-import-verify
-
   docker:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
     name: Docker Tests (${{ matrix.lane }})
@@ -207,7 +187,6 @@ jobs:
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
       TAIKO_CLIENT_RS_TEST_RUN: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.lane }}
-      # The published build of the pinned revision.
       ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -256,7 +235,7 @@ jobs:
       # As .github/actions/install-pnpm-dependencies: git-hosted pnpm dependencies over HTTPS.
       - name: Set up Git to use HTTPS
         run: git config --global url."https://github.com/".insteadOf "git@github.com:"
-      # The release built from the commit that fixtures/contracts/manifest.json records.
+      # The release built from the commit that crates/lander/tests/bytecode.json records.
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
@@ -295,14 +274,12 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [docker, el-import, artifacts]
+    needs: [docker, artifacts]
     steps:
-      - name: Require integration and helper checks
+      - name: Require integration checks
         env:
           DOCKER_RESULT: ${{ needs.docker.result }}
-          HELPER_RESULT: ${{ needs.el-import.result }}
           ARTIFACTS_RESULT: ${{ needs.artifacts.result }}
         run: |
           test "$DOCKER_RESULT" = success
-          test "$HELPER_RESULT" = success
           test "$ARTIFACTS_RESULT" = success

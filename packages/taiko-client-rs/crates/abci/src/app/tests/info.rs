@@ -146,9 +146,13 @@ async fn startup_stays_pending_when_the_el_has_not_reached_the_committed_block()
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
 
-    let opts =
-        AppOptions { elsync_timeout: Duration::from_secs(30), ..crate::test_utils::test_options() };
-    let mut app = app_with(fx.l1(), MockEngine::new(), fx.params.clone(), dir.path(), opts);
+    let mut app = app_with(
+        fx.l1(),
+        MockEngine::new(),
+        fx.params.clone(),
+        dir.path(),
+        crate::test_utils::test_options(),
+    );
     assert!(tokio::time::timeout(Duration::from_secs(90), start_and_info(&mut app)).await.is_err());
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }

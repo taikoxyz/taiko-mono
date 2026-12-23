@@ -140,7 +140,7 @@ fn refuse(reason: impl Into<String>) -> Blocked {
     Blocked::Refuse(reason.into())
 }
 
-/// Waits while a generation's start is not written or its key list is unavailable.
+/// Whether the start waits out `error` or is refused.
 fn genesis_blocked(error: GenesisError) -> Blocked {
     match error {
         GenesisError::StartNotWritten | GenesisError::FallbackKeysUnavailable { .. } => {
@@ -278,11 +278,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let start = fixed.start_height();
         let head = self.el_head().await?;
         if head.number < start {
-            return Err(refuse(format!(
-                "the EL head {} is below generation {generation}'s start {start}: install the EL \
-                 at the start or at a landed checkpoint above it",
-                head.number
-            )));
+            return Err(self.sync_el(frontier, head.number).await);
         }
         // Above the start, a head of an older generation, or without Etna `extraData` (an Unzen
         // preconf block the switch dropped), is on a superseded chain: InitChain builds on the
@@ -343,24 +339,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 "own finalized L1's landing record at {latest} differs from its latest checkpoint"
             )));
         }
-        let off_chain = || {
-            refuse(format!(
-                "the EL head {s} is not a checkpoint landed on own finalized L1's settled chain: \
-                 install the EL from a published snapshot at a landed checkpoint"
-            ))
-        };
         // Same-generation rollbacks can strand old records: only the parent links from the
         // latest landing count.
         let (mut record, mut height) = (landed, latest);
         while height != s {
             let parent = record.parent_height;
             if parent < s {
-                return Err(off_chain());
+                return Err(self.sync_el(frontier, s).await);
             }
             let found = self.landing(frontier, parent, start).await?;
             record = match found {
                 Some(found) => found,
-                None if parent == s => return Err(off_chain()),
                 None => {
                     return Err(refuse(format!(
                         "own finalized L1's settled chain has no landing record at {parent}"
@@ -449,6 +438,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }))
     }
 
+    /// Points an EL that is not at a landed checkpoint at the latest one.
+    async fn sync_el(&self, frontier: &AnchorState, head: u64) -> Blocked {
+        let (number, hash) =
+            (frontier.inbox.last_checkpoint_height, frontier.inbox.last_checkpoint_hash);
+        match self.sync_el_to(number, hash).await {
+            Ok(()) => Blocked::Wait(format!(
+                "the EL, at block {head}, syncs to the landed checkpoint {number} from its peers"
+            )),
+            Err(error) => error.into(),
+        }
+    }
+
     /// The EL's head.
     async fn el_head(&self) -> Result<Header, Blocked> {
         within("EL head read", self.opts.engine_timeout, self.engine.latest_header())
@@ -467,7 +468,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         within("EL header read", self.opts.engine_timeout, read).await?.ok_or_else(|| {
             refuse(format!(
                 "the execution engine lacks block {number}; {what} needs its blocks from {floor}: \
-                 install the EL with a header manifest that starts at or below {floor}"
+                 use an EL that kept them"
             ))
         })
     }

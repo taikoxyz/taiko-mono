@@ -10,9 +10,6 @@ inputs:
   nextest:
     description: Install the pinned test runner
     default: "false"
-  nightly:
-    description: Install the isolated helper's pinned formatter
-    default: "false"
   go:
     description: Install the pinned Comet launcher toolchain
     default: "false"
@@ -91,10 +88,6 @@ runs:
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
         tool: cargo-nextest@0.9.145
-    - name: Install helper formatter
-      if: inputs.nightly == 'true'
-      shell: bash
-      run: rustup toolchain install nightly-2025-09-27 --profile minimal --component rustfmt
     - name: Install the Comet launcher's Go toolchain
       if: inputs.go == 'true'
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

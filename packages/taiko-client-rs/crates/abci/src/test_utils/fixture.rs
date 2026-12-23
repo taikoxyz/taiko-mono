@@ -187,7 +187,6 @@ impl Fixture {
         .expect("the fixture app starts")
     }
 
-    /// Generation 0's genesis document.
     pub(crate) fn doc(&self) -> GenesisDoc {
         let record = GenerationRecord {
             start_height: self.genesis.genesis_height,
@@ -477,26 +476,18 @@ pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
 
 pub(crate) const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
-/// The L1 block R of [`recovery_fixture`].
 pub(crate) const R: u64 = 100;
 
-/// What [`recovery_fixture`] planted.
 #[derive(Clone, Debug)]
 pub(crate) struct Recovery {
-    /// The recovery generation.
     pub(crate) generation: u64,
-    /// The header of R.
     pub(crate) recovery_header: RawL1Header,
-    /// The EL header at c.
     pub(crate) el_header: Header,
-    /// The header at c - 1; empty at c = 0.
     pub(crate) parent_headers: Vec<Header>,
-    /// The Inbox's words from R on.
     pub(crate) words: Vec<(B256, U256)>,
 }
 
 impl Recovery {
-    /// The recovery generation's genesis document.
     pub(crate) fn doc(&self, params: &ChainParams) -> GenesisDoc {
         let keys = recovery_fallback_keys();
         let record = GenerationRecord {
@@ -511,8 +502,7 @@ impl Recovery {
     }
 }
 
-/// A recovery to `generation` at height `c` in L1 block [`R`], finalized at 110, with
-/// [`recovery_fallback_keys`] and [`RECOVERY_MAX_ANCHOR_AGE`]. The own L1 holds no state below 110.
+/// A recovery to `generation` at height `c` in L1 block [`R`]. The own L1 holds no state below 110.
 pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, MockEngine, Recovery) {
     let fx = Fixture::genesis(2);
     let l1 = fx.l1();
@@ -569,7 +559,7 @@ pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, Moc
     (fx, l1, engine, Recovery { generation, recovery_header, el_header, parent_headers, words })
 }
 
-/// The L1 state whose Inbox holds `words`, later ones over earlier ones.
+/// Later `words` override earlier ones.
 pub(crate) fn inbox_words_state(params: &ChainParams, words: Vec<(B256, U256)>) -> TestState {
     let mut accounts = filler_accounts();
     accounts.push((params.inbox, 1, U256::ZERO, B256::repeat_byte(1), words));

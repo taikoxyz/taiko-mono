@@ -314,8 +314,7 @@ fn plant_recovery_l1(
 }
 
 /// More than 255 blocks above c, past the unsettled limit, the EL a joiner installs holds neither
-/// c − 1 nor c. Its start needs neither, and it then finalizes the later blocks as the producer
-/// did.
+/// c − 1 nor c.
 #[tokio::test]
 async fn a_recovery_generation_joins_without_the_el_blocks_at_c() {
     let s = 262;

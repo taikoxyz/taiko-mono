@@ -24,7 +24,7 @@ pub struct AbciArgs {
         help = "ABCI socket CometBFT's proxy_app connects to: tcp://<host>:<port> or unix://<path>"
     )]
     pub addr: String,
-    /// Directory of the persisted app states; created when missing.
+    /// Directory of the persisted app states.
     #[clap(
         long = "data-dir",
         env = "ABCI_DATA_DIR",
@@ -59,17 +59,6 @@ pub struct AbciArgs {
         help = "Deadline of one Engine API or EL RPC call, in seconds (1-3600)"
     )]
     pub engine_timeout_secs: u64,
-    /// Deadline of an EL sync to a trusted head, in seconds.
-    #[clap(
-        long = "elsync.timeout",
-        env = "ABCI_ELSYNC_TIMEOUT",
-        value_name = "SECONDS",
-        default_value_t = AppOptions::default().elsync_timeout.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS),
-        help = "Deadline of an execution-layer sync to a trusted head (devp2p download \
-                included), in seconds (1-3600)"
-    )]
-    pub elsync_timeout_secs: u64,
     /// Overall deadline of one `PrepareProposal`, in seconds; must stay below CometBFT's
     /// `timeout_propose`.
     #[clap(
@@ -105,7 +94,6 @@ impl AbciArgs {
         AppOptions {
             l1_timeout: Duration::from_secs(self.l1_timeout_secs),
             engine_timeout: Duration::from_secs(self.engine_timeout_secs),
-            elsync_timeout: Duration::from_secs(self.elsync_timeout_secs),
             prepare_timeout: Duration::from_secs(self.prepare_timeout_secs),
             anchor_hold: Duration::from_secs(self.anchor_hold_secs),
             ..AppOptions::default()
@@ -137,7 +125,6 @@ mod tests {
             "ABCI_CHAIN_CONFIG",
             "ABCI_L1_TIMEOUT",
             "ABCI_ENGINE_TIMEOUT",
-            "ABCI_ELSYNC_TIMEOUT",
             "ABCI_PREPARE_TIMEOUT",
             "ABCI_ANCHOR_HOLD",
             "L1_HTTP",
@@ -191,8 +178,6 @@ mod tests {
             "4",
             "--engine.timeout",
             "6",
-            "--elsync.timeout",
-            "60",
             "--prepare.timeout",
             "1",
             "--anchor.hold",
@@ -208,7 +193,6 @@ mod tests {
             AppOptions {
                 l1_timeout: Duration::from_secs(4),
                 engine_timeout: Duration::from_secs(6),
-                elsync_timeout: Duration::from_secs(60),
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::from_secs(3),
                 anchor_interval: 64,
@@ -227,7 +211,6 @@ mod tests {
             EnvGuard::set("ABCI_CHAIN_CONFIG", "/env/chain.toml"),
             EnvGuard::set("ABCI_L1_TIMEOUT", "7"),
             EnvGuard::set("ABCI_ENGINE_TIMEOUT", "8"),
-            EnvGuard::set("ABCI_ELSYNC_TIMEOUT", "9"),
             EnvGuard::set("ABCI_PREPARE_TIMEOUT", "1"),
             EnvGuard::set("ABCI_ANCHOR_HOLD", "0"),
             EnvGuard::set("L1_HTTP", "http://localhost:8545"),
@@ -246,7 +229,6 @@ mod tests {
             AppOptions {
                 l1_timeout: Duration::from_secs(7),
                 engine_timeout: Duration::from_secs(8),
-                elsync_timeout: Duration::from_secs(9),
                 prepare_timeout: Duration::from_secs(1),
                 anchor_hold: Duration::ZERO,
                 anchor_interval: 64,
@@ -264,11 +246,9 @@ mod tests {
             ["--abci.addr", "http://127.0.0.1:26658"],
             ["--l1.timeout", "0"],
             ["--engine.timeout", "0"],
-            ["--elsync.timeout", "0"],
             ["--prepare.timeout", "0"],
             ["--l1.timeout", "3601"],
             ["--engine.timeout", "3601"],
-            ["--elsync.timeout", "3601"],
             ["--prepare.timeout", "18446744073709551615"],
             ["--anchor.hold", "3601"],
             ["--anchor.hold", "1.5"],
@@ -282,13 +262,7 @@ mod tests {
         let max = "3600";
         assert_eq!(max.parse::<u64>().unwrap(), MAX_TIMEOUT_SECS);
         let mut args = vec!["--data-dir", "/data"];
-        for flag in [
-            "--l1.timeout",
-            "--engine.timeout",
-            "--elsync.timeout",
-            "--prepare.timeout",
-            "--anchor.hold",
-        ] {
+        for flag in ["--l1.timeout", "--engine.timeout", "--prepare.timeout", "--anchor.hold"] {
             args.extend([flag, max]);
         }
         let flags = parse(argv(&args)).expect("the upper bound itself is accepted").abci_flags;
@@ -298,7 +272,6 @@ mod tests {
             AppOptions {
                 l1_timeout: hour,
                 engine_timeout: hour,
-                elsync_timeout: hour,
                 prepare_timeout: hour,
                 anchor_hold: hour,
                 anchor_interval: 64,
