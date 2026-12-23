@@ -69,14 +69,18 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			BlockID: big.NewInt(id), L2BlockHash: common.Hash{1}, L1BlockHeight: big.NewInt(height), L1BlockHash: l1Hash,
 		}
 	}
-	derived := map[string]*rawdb.L1Origin{
-		"0x1": l1Origin(1, 1, l1Header(1).Hash()),
-		"0x2": l1Origin(2, 3, l1Header(3).Hash()),
-		"0x3": l1Origin(3, 5, l1Header(5).Hash()),
+	proposal3In := func(height int64, l1Hash common.Hash) map[string]*rawdb.L1Origin {
+		return map[string]*rawdb.L1Origin{
+			"0x1": l1Origin(1, 1, l1Header(1).Hash()),
+			"0x2": l1Origin(2, 3, l1Header(3).Hash()),
+			"0x3": l1Origin(3, height, l1Hash),
+		}
 	}
+	derived := proposal3In(5, l1Header(5).Hash())
 	for _, tt := range []struct {
 		name        string
 		l1Head      int64
+		newL1Block  bool
 		origins     map[string]*rawdb.L1Origin
 		lostL2Block int64
 		want        []string
@@ -101,6 +105,25 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 				"0x2": l1Origin(2, 5, common.Hash{1}),
 			},
 			want: []string{"0x1", "0x2"},
+		},
+		{
+			name:       "L1 node is behind on another fork, block of proposal 2 arrives after the driver read the head",
+			l1Head:     2,
+			newL1Block: true,
+			origins:    proposal3In(6, common.Hash{1}),
+			want:       []string{"0x1"},
+		},
+		{
+			name:    "L1 node is behind on another fork that has proposal 3 in another block",
+			l1Head:  6,
+			origins: proposal3In(7, common.Hash{1}),
+			want:    []string{"0x1", "0x2", "0x3"},
+		},
+		{
+			name:    "L1 node is not behind, block of proposal 3 has been reorged",
+			l1Head:  4,
+			origins: proposal3In(4, common.Hash{1}),
+			want:    []string{"0x1", "0x2"},
 		},
 		{
 			name:    "L1 node is behind on another fork with more proposals",
@@ -136,7 +159,7 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			chain := &reorgedChain{origins: maps.Clone(tt.origins), lostL2Block: tt.lostL2Block}
+			chain := &reorgedChain{origins: maps.Clone(tt.origins), newL1Block: tt.newL1Block, lostL2Block: tt.lostL2Block}
 			syncer := newReorgedChainSyncer(ctx, t, chain, tt.l1Head)
 
 			require.NoError(t, syncer.ProcessL1Blocks(ctx))
@@ -195,6 +218,7 @@ var proposalL1Blocks = map[int64]int64{1: 1, 2: 3, 3: 5}
 // which each proposal has one block.
 type reorgedChain struct {
 	l1          []*types.Header
+	newL1Block  bool // arrives after the first read of the L1 head
 	origins     map[string]*rawdb.L1Origin
 	lostL2Block int64 // has an L1Origin, but the block is missing until it is inserted again
 	inserted    []string
@@ -267,7 +291,12 @@ func (c *reorgedChain) GetBlockByNumber(number gethrpc.BlockNumber, full bool) (
 		return l2Block(number.Int64())
 	}
 	if number < 0 {
-		return c.l1[len(c.l1)-1], nil
+		head := c.l1[len(c.l1)-1]
+		if c.newL1Block {
+			c.newL1Block = false
+			c.l1 = append(c.l1, l1Header(int64(len(c.l1))))
+		}
+		return head, nil
 	}
 	if number.Int64() >= int64(len(c.l1)) {
 		return nil, nil
