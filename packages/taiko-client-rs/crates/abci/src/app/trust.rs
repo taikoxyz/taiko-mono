@@ -84,24 +84,16 @@ impl Trust {
         self.phase() == TrustPhase::Ready
     }
 
-    /// Makes `latest`, proven at a newer own finalized block, the target. A checkpoint below the
-    /// known one means an inconsistent own L1: wait.
+    /// Makes `latest`, proven at a newer own finalized block and not below the known checkpoint,
+    /// the target.
     fn adopt(&mut self, mut latest: CheckpointTarget) -> Result<(), AbciError> {
-        if let Some(known) = &self.target {
-            if latest.height < known.height {
-                return Err(AbciError::Trust(format!(
-                    "own finalized checkpoint {} is below the known {}; waiting",
-                    latest.height, known.height
-                )));
+        if let Some(known) = self.target.as_ref().filter(|known| known.height == latest.height) {
+            if latest.hash != known.hash {
+                return Err(AbciError::SafetyHalt(
+                    "authenticated checkpoint changed at the same height".into(),
+                ));
             }
-            if latest.height == known.height {
-                if latest.hash != known.hash {
-                    return Err(AbciError::SafetyHalt(
-                        "authenticated checkpoint changed at the same height".into(),
-                    ));
-                }
-                latest.comet_hash = known.comet_hash;
-            }
+            latest.comet_hash = known.comet_hash;
         }
         self.target = Some(latest);
         Ok(())
@@ -242,6 +234,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
             i64::try_from(facts.last_checkpoint_height).is_err()
         {
             return Err(AbciError::SafetyHalt("invalid finalized Inbox checkpoint/status".into()));
+        }
+        // Own L1 lags while it shows a checkpoint below one that this process or the store's start
+        // already authenticated: wait.
+        let known = self.trust.target.as_ref().map(|target| target.height);
+        let known = known.max(state.trust_root.map(|root| root.trust_height));
+        if let Some(known) = known &&
+            facts.last_checkpoint_height < known
+        {
+            return Err(AbciError::Trust(format!(
+                "own finalized checkpoint {} is below the known {known}; waiting",
+                facts.last_checkpoint_height
+            )));
         }
         self.trust.adopt(CheckpointTarget {
             l1_number: number,
