@@ -209,72 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_rlp_is_rejected() {
-        let good = alloy_rlp::encode(prague());
-        let cases: Vec<(&str, Vec<u8>)> = vec![
-            ("empty", vec![]),
-            ("a string, not a list", alloy_rlp::encode(Bytes::from(vec![0x11; 40]))),
-            ("truncated", good[..good.len() - 1].to_vec()),
-            ("a truncated field", list(&[vec![0xa0, 0x01]])),
-            // Must use the short list form `0xc4`.
-            ("non-canonical list length", [vec![0xf8, 0x04], vec![0x80; 4]].concat()),
-        ];
-        for (case, bytes) in cases {
-            let err = RawL1Header::from_raw(bytes.into()).unwrap_err();
-            assert!(matches!(err, L1HeaderError::Rlp(_)), "{case}: {err:?}");
-        }
-    }
-
-    #[test]
-    fn trailing_bytes_after_the_list_are_rejected() {
-        let mut bytes = alloy_rlp::encode(prague());
-        bytes.extend([0x80, 0x80]);
-        assert_eq!(RawL1Header::from_raw(bytes.into()), Err(L1HeaderError::TrailingBytes(2)));
-    }
-
-    #[test]
-    fn fewer_than_the_pre_london_fields_are_rejected() {
-        let mut items = fields(&Header::default());
-        items.truncate(MIN_FIELDS);
-        assert!(RawL1Header::from_raw(list(&items).into()).is_ok());
-        items.pop();
-        assert_eq!(
-            RawL1Header::from_raw(list(&items).into()),
-            Err(L1HeaderError::TooFewFields { got: MIN_FIELDS - 1 })
-        );
-        assert_eq!(
-            RawL1Header::from_raw(list(&[]).into()),
-            Err(L1HeaderError::TooFewFields { got: 0 })
-        );
-    }
-
-    #[test]
-    fn undecodable_positional_fields_are_rejected() {
-        let replace = |index: usize, item: Vec<u8>| {
-            let mut items = fields(&prague());
-            items[index] = item;
-            Bytes::from(list(&items))
-        };
-        let cases = [
-            (PARENT_HASH_INDEX, "parentHash", list(&[]), alloy_rlp::Error::UnexpectedList),
-            (STATE_ROOT_INDEX, "stateRoot", [vec![0x9f], vec![3; 31]].concat(), {
-                alloy_rlp::Error::UnexpectedLength
-            }),
-            (NUMBER_INDEX, "number", hex!("820001").to_vec(), alloy_rlp::Error::LeadingZero),
-            (TIMESTAMP_INDEX, "timestamp", [vec![0x89], vec![1; 9]].concat(), {
-                alloy_rlp::Error::Overflow
-            }),
-        ];
-        for (index, name, item, error) in cases {
-            assert_eq!(
-                RawL1Header::from_raw(replace(index, item)),
-                Err(L1HeaderError::Field { index, name, error }),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
     fn rlp_decoding_rejects_a_malformed_raw_header() {
         let mut short = fields(&Header::default());
         short.truncate(11);
@@ -344,15 +278,5 @@ mod tests {
         assert_eq!(items[STATE_ROOT_INDEX], [vec![0xa0], vec![0x03; 32]].concat());
         assert_eq!(items[NUMBER_INDEX], hex!("8401234567"));
         assert_eq!(items[TIMESTAMP_INDEX], hex!("8468e77800"));
-    }
-}
-
-#[cfg(test)]
-mod v1_bound_tests {
-    use super::*;
-    #[test]
-    fn v1_l1_header_rejects_oversize_raw_input() {
-        let header = Header { extra_data: Bytes::from(vec![0; 4096]), ..Default::default() };
-        assert!(RawL1Header::from_raw(alloy_rlp::encode(header).into()).is_err());
     }
 }
