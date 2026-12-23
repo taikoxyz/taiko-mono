@@ -366,9 +366,23 @@ example : lightClientAccepts guestRules 104 804
 -- At s = o + 2 no header commits a set for s − 2 = o, so the client refuses every set. That start
 -- uses the genesis path.
 example (sets : BootstrapSets) : lightClientAccepts guestRules 102 802 sets = false := by
-  have unlinked : (guestRules.openCometHeader 802).bind
-      (LandingSegment.followLinks guestRules · 2) = none := by decide +kernel
-  simp [lightClientAccepts, unlinked]
+  have unlinked : ∀ header ∈ guestRules.openCometHeader 802,
+      LandingSegment.followLinks guestRules header 2 = none := by decide +kernel
+  cases opens : guestRules.openCometHeader 802 with
+  | none => simp [lightClientAccepts, opens]
+  | some header => simp [lightClientAccepts, opens, unlinked header opens]
+
+/-- The fixture with other sets in the header at 103. -/
+private def forged103 : BoundaryRules :=
+  { guestRules with openCometHeader := fun hash ↦ (guestRules.openCometHeader hash).map fun header ↦
+      if header.height = 103 then { header with validatorsHash := 0, nextValidatorsHash := 0 }
+      else header }
+
+-- At s = 104 the set for s − 1 = 103 comes from the header at 102, whatever the header at 103 says.
+example : lightClientAccepts forged103 104 804 (setsAt 104) = true ∧
+    lightClientAccepts forged103 104 804
+      { setsAt 104 with current := (nodeSet 103).tail } = false := by
+  decide +kernel
 
 -- The window's − 1 is needed. At U = 100, block s − 1 = 999 may prove checkpoint 899, which a
 -- window from s − U = 900 leaves out.

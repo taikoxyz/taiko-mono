@@ -14,10 +14,10 @@ private theorem lightClientAccepts_iff {rules : BoundaryRules} {s : Nat} {truste
     {sets : BootstrapSets} {header : CometHeader}
     (opens : rules.openCometHeader trusted = some header) :
     lightClientAccepts rules s trusted sets = true ↔
-      ∀ entry ∈ [(0, sets.next), (1, sets.current), (2, sets.last)],
-        ∃ reached, followLinks rules header entry.1 = some reached ∧
-          reached.height + entry.1 = s ∧
-          reached.validatorsHash = rules.hashValidatorSet entry.2 := by
+      header.height = s ∧ header.validatorsHash = rules.hashValidatorSet sets.next ∧
+        ∃ below, followLinks rules header 2 = some below ∧ below.height + 2 = s ∧
+          below.validatorsHash = rules.hashValidatorSet sets.last ∧
+          below.nextValidatorsHash = rules.hashValidatorSet sets.current := by
   simp [lightClientAccepts, opens, Option.any_eq_true, and_assoc]
 
 /-- From a landed block, `steps` last-block hashes lead to the header of the landed block that many
@@ -99,23 +99,29 @@ theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainI
   have chain := LandingSegment.landed_run_chain binds postStateOpening fromOrigin chained
     accepted
   obtain ⟨index, inRange, rfl⟩ := List.mem_iff_getElem.mp landed
-  have client := (lightClientAccepts_iff (chain index inRange).2.1).mp clientAccepts
-  have signs : ∀ entry ∈ [(0, sets.next), (1, sets.current), (2, sets.last)], entry.1 ≤ 2 →
+  obtain ⟨-, nextHash, header, linked, -, lastHash, currentHash⟩ :=
+    (lightClientAccepts_iff (chain index inRange).2.1).mp clientAccepts
+  obtain ⟨below, belowLanded, height, reached⟩ := landed_ancestors chain landed 2 (by omega)
+  cases reached.symm.trans linked
+  have covered := fun {blk : SegmentBlock} (member : blk ∈ (start :: run).flatMap Segment.blocks) ↦
+    (LandingSegment.landed_run_covered binds postStateOpening fromOrigin chained accepted member).1
+  -- A header hash that equals the hash of a supplied set gives that set the 4.3 members.
+  have signs : ∀ {at_ hash members supplied},
+      signingSet rules.committee origin originKeys
+        (landedInput ((start :: run).flatMap Segment.blocks)) at_ = some members →
+      hash = rules.hashValidatorSet members → hash = rules.hashValidatorSet supplied →
       Option.Rel List.Perm (signingSet rules.committee origin originKeys
-        (landedInput ((start :: run).flatMap Segment.blocks))
-        (((start :: run).flatMap Segment.blocks)[index].header.height - entry.1))
-          (some entry.2) := by
-    intro entry listed small
-    obtain ⟨below, belowLanded, height, reached⟩ := landed_ancestors chain landed entry.1 (by omega)
-    obtain ⟨header, same, -, hash⟩ := client entry listed
-    cases reached.symm.trans same
-    obtain ⟨⟨members, -, decided, -, commits, -⟩, -⟩ := LandingSegment.landed_run_covered binds
-      postStateOpening fromOrigin chained accepted belowLanded
-    rw [← height, Nat.add_sub_cancel, decided]
+        (landedInput ((start :: run).flatMap Segment.blocks)) at_) (some supplied) := by
+    intro at_ hash members supplied decided commits given
+    rw [decided]
     exact .some ((setHashBinding _ _ (PerBlockCommittee.signingSet_valid decided)).mp
-      (commits.symm.trans hash))
-  exact ⟨signs (2, sets.last) (by simp) (by simp), signs (1, sets.current) (by simp) (by simp),
-    signs (0, sets.next) (by simp) (by simp)⟩
+      (commits.symm.trans given))
+  obtain ⟨last, current, lastAt, currentAt, lastCommits, currentCommits⟩ := covered belowLanded
+  obtain ⟨next, -, nextAt, -, nextCommits, -⟩ := covered landed
+  rw [← height, Nat.add_sub_cancel, show below.header.height + 2 - 1 = below.header.height + 1 by
+    omega, height]
+  exact ⟨signs lastAt lastCommits lastHash, signs currentAt currentCommits currentHash,
+    signs nextAt nextCommits nextHash⟩
 
 /-- A node that starts from a landed checkpoint s is the full node from s − 2 on (DATA-5.4-1,
 DATA-5.4-2a, DATA-5.4-3a). Take a full node's run from the generation's genesis over

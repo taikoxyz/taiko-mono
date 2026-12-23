@@ -4,31 +4,31 @@
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
     "revision": "2026-12-23",
-    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
-    "sha256": "f4df9c1cfdb75a03ce2ad0d41e44fc9b4b510d8f88024dc5a720483fc2501937"
+    "commit": "a84e2144841007449285aba62d929a52b5788c2c",
+    "sha256": "7315251ab732f2e99e75509d8889556767de8a185b861c2ee00c1b70da088a2e"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
     "revision": "2026-12-23",
-    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
-    "sha256": "7d6411d022ecc3195bfaa2cb83848b835c7ec5d814270c91353da715d168ffbf"
+    "commit": "a84e2144841007449285aba62d929a52b5788c2c",
+    "sha256": "ce99a3fbf596d61c083de18bcb7668516c1f6c73a3f18054822bb6ab3b93e1be"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
     "revision": "2026-12-23",
-    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "commit": "a84e2144841007449285aba62d929a52b5788c2c",
     "sha256": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
     "revision": "2026-12-23",
-    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "commit": "a84e2144841007449285aba62d929a52b5788c2c",
     "sha256": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
     "revision": "2026-12-23",
-    "commit": "e89fa32c93235861dedda57d046d1e6e20348f2a",
+    "commit": "a84e2144841007449285aba62d929a52b5788c2c",
     "sha256": "cefbb93b17fc885fbcf936e243b1b6378df8d9f032fb4ad714aec694000d56ab"
   },
   "boundaries": {
@@ -329,7 +329,7 @@
       ]
     },
     "DATA-5.4-3a": {
-      "reason": "LastValidators, Validators and NextValidators, accepted by header hash links from the trusted Comet hash, are the 4.3 sets that sign s − 2, s − 1 and s, and equal the full node’s state after s − 2 in keys, addresses, powers and order. CometBFT’s proposer priorities, the stored proposers, the chain id and app_hash checks and the bootstrap code itself are outside the model.",
+      "reason": "LastValidators, Validators and NextValidators, accepted from the headers at s and s − 2 that the trusted Comet hash authenticates, are the 4.3 sets that sign s − 2, s − 1 and s, and equal the full node’s state after s − 2 in keys, addresses, powers and order. CometBFT’s proposer priorities, the stored proposers, the chain id, the commit, age and app_hash of the header at s − 1 and the bootstrap code itself are outside the model.",
       "theorems": [
         "Etna.Design.CheckpointStart.start_sets_are_4_3",
         "Etna.Design.CheckpointStart.started_node_agrees"

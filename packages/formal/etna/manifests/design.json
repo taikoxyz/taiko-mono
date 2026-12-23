@@ -982,7 +982,7 @@
       "sources": [
         "CURRENT_EN-d05b3ef3b16d13b0",
         "CURRENT_EN-fa6d5990ca400b76",
-        "CURRENT_EN-60456b4da99fc998",
+        "CURRENT_EN-08a5bb3ccf5acfed",
         "CURRENT_EN-e92af4ae776908f7"
       ],
       "scope": "CometBFT holds one list, ordered by power and address, for a valid 4.3 set, whatever order lists the set’s members."
@@ -1011,7 +1011,7 @@
       "declaration": "Etna.Design.CheckpointStart.start_sets_are_4_3",
       "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment}\n  {sets : Etna.Design.CheckpointStart.BootstrapSets},\n  (∀ (members others : List Etna.Design.PerBlockCommittee.Member),\n      Etna.Design.PerBlockCommittee.validMembers rules.committee members = Bool.true →\n        (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others)) →\n    (∀ (seg : Etna.Design.LandingSegment.Segment),\n        seg ∈ start :: run →\n          ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n            last ∈ seg.blocks.getLast? →\n              rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      start.checkpoint.height = origin.height →\n        Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n            ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n              blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                origin.height + 2 < blk.header.height →\n                  Etna.Design.CheckpointStart.lightClientAccepts rules blk.header.height blk.cometHash sets =\n                      Bool.true →\n                    Option.Rel List.Perm\n                        (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                          (Etna.Design.LandingSegment.landedInput\n                            (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                          (blk.header.height - 2))\n                        (Option.some sets.last) ∧\n                      Option.Rel List.Perm\n                          (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                            (Etna.Design.LandingSegment.landedInput\n                              (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                            (blk.header.height - 1))\n                          (Option.some sets.current) ∧\n                        Option.Rel List.Perm\n                          (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                            (Etna.Design.LandingSegment.landedInput\n                              (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)))\n                            blk.header.height)\n                          (Option.some sets.next)",
       "assumptions": [
-        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the app_hash check and the authentication of the trusted hash on finalized L1 are outside the model",
+        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the commit and app_hash of the header at s − 1 and the authentication of the trusted hash on finalized L1 are outside the model",
         "Stated premise: a list has the validator-set hash of a valid set exactly when it lists the same members in some order (NodeRun.stock_hash_binds_sets derives this from collision resistance)"
       ],
       "bridge_level": "spec-proved",
@@ -1019,7 +1019,7 @@
       "sources": [
         "CURRENT_EN-d05b3ef3b16d13b0",
         "CURRENT_EN-fa6d5990ca400b76",
-        "CURRENT_EN-60456b4da99fc998",
+        "CURRENT_EN-08a5bb3ccf5acfed",
         "CURRENT_EN-e92af4ae776908f7"
       ],
       "scope": "At a landed block s more than two blocks above the generation’s start, the sets a light client accepts from s’s Comet hash are the 4.3 sets that sign s − 2, s − 1 and s, up to the order of each list. Proposer priorities and the bootstrap’s own code are outside the model."
@@ -1031,7 +1031,7 @@
       "assumptions": [
         "Decoded block-start inputs; the EL execution of transactions, the ABCI transport and consensus are outside the model",
         "Stated premise: on valid keys the adapter’s key labels and addresses are injective and fit CometBFT’s widths (address injectivity is cryptographic)",
-        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the app_hash check and the authentication of the trusted hash on finalized L1 are outside the model",
+        "Decoded landing blocks and headers with the premises of landed_run_covered; the generation’s chain id, the commit and app_hash of the header at s − 1 and the authentication of the trusted hash on finalized L1 are outside the model",
         "Stated premise: a list has the validator-set hash of a valid set exactly when it lists the same members in some order (NodeRun.stock_hash_binds_sets derives this from collision resistance)",
         "Stated premise: execution equivalence, each landed block carries the decision words of the node’s post-state at its height; the started node takes the full node’s staking state after s − 2"
       ],
@@ -1040,7 +1040,7 @@
       "sources": [
         "CURRENT_EN-d05b3ef3b16d13b0",
         "CURRENT_EN-fa6d5990ca400b76",
-        "CURRENT_EN-60456b4da99fc998"
+        "CURRENT_EN-08a5bb3ccf5acfed"
       ],
       "scope": "A node that starts from a landed checkpoint s holds the full node’s validator state after s − 2, and its run over the following blocks is the rest of the full node’s run. Proposer priorities, stored proposers and the bootstrap’s own code are outside the model."
     },

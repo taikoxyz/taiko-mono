@@ -2,7 +2,7 @@
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
 `ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[`e89fa32c9`](https://github.com/taikoxyz/taiko-mono/tree/e89fa32c93235861dedda57d046d1e6e20348f2a/packages/protocol/docs/etna).
+[`a84e21448`](https://github.com/taikoxyz/taiko-mono/tree/a84e2144841007449285aba62d929a52b5788c2c/packages/protocol/docs/etna).
 [`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
 evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
 
@@ -205,18 +205,20 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   and the hand-over at a recovery are outside the model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
-  its trusted Comet hash and follows last-block hashes to s − 1 and s − 2. It accepts three sets
-  whose hashes those headers carry. `start_sets_are_4_3` proves that they are the 4.3 sets that
-  sign s − 2, s − 1 and s, up to order, read over the landed post-states. The light client does not
-  run 4.3's valid-set check, so the hash premise here compares a valid set with every list.
-  `stock_hash_binds_sets` derives this form too. `started_node_agrees` adds the premises of `node_signs_landed`. It proves that
-  the state built from the accepted sets is the full node's after s − 2. From the full node's
-  staking state there, the run over the following blocks is the rest of the full node's run.
+  its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
+  these two headers carry: the header at s − 2 also names the set that signs s − 1. CometBFT checks
+  the header at s − 1 by a commit, so the model reads no set from it. `start_sets_are_4_3` proves
+  that they are the 4.3 sets that sign s − 2, s − 1 and s, up to order, read over the landed
+  post-states. The light client does not run 4.3's valid-set check, so the hash premise here
+  compares a valid set with every list. `stock_hash_binds_sets` derives this form too.
+  `started_node_agrees` adds the premises of `node_signs_landed`. It proves that the state built
+  from the accepted sets is the full node's after s − 2. From the full node's staking state there,
+  the run over the following blocks is the rest of the full node's run.
   `start_window_covers_checkpoint` proves that every checkpoint a block from s − 1 on may prove
   under U lies at or above max(o, s − U − 1). Regressions start the `NodeRun` fixture at every
   landed height above o + 2. They refuse sets one block late, altered sets, a wrong trusted hash
-  and any start at o + 2. Proposer priorities, stored proposers, the chain id and app_hash checks
-  and the bootstrap's own code are outside the model.
+  and any start at o + 2. Proposer priorities, stored proposers, the chain id, the commit and
+  app_hash of the header at s − 1 and the bootstrap's own code are outside the model.
 - [`Land`](EtnaModel/Land.lean) adds the L1 `land` transition. The Inbox slice gains c's EL
   hash, the slot 257 landing records and the SignalService checkpoints.
   `reachable_parent_generation` proves that a retained parent above the generation start

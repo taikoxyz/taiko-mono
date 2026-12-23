@@ -131,7 +131,7 @@
     "Etna.Design.Encoding.bounded_anchor_fits",
     "Etna.Design.L2Staking.set_min_stake_release_iff"
   ],
-  "sha256": "735b9f04232ae961288cf201d0aaa3fd3b88c844feb7b9be3a4159626743839c",
+  "sha256": "fec5eb1e6cc83d3d0d7fe502222f55b460e1cc5e614f889c9fd9367096002ec4",
   "constants": {
     "Alternative.toApplicative": "external",
     "And": "external",
@@ -224,7 +224,7 @@
     "Etna.Design.CheckpointStart.BootstrapSets.last": "def:4a6082a0936659869fb3e16529b8bb5e3a7c90accda909cff9ce1b907ef698c5",
     "Etna.Design.CheckpointStart.BootstrapSets.mk": "constructor:eecc45ff3231e5d5486723b1d000b423ed02aed94a0dbfd1d1b026e90e05a079",
     "Etna.Design.CheckpointStart.BootstrapSets.next": "def:ef851ab9483ad0c52418e9987143f15d078badca5fdc73b522cacb9cd2c6403c",
-    "Etna.Design.CheckpointStart.lightClientAccepts": "def:05fdd5a52f8c20eb2f228eb1cb07f4b5421c74d7c7200d1bb955c81755643da8",
+    "Etna.Design.CheckpointStart.lightClientAccepts": "def:04eee5f1322acb166ab3e3e8f217278d822c7bd33d7592144d83b23bd5ddd1d3",
     "Etna.Design.CheckpointStart.startState": "def:2d8916c2d12e2f64a614e1be5f0662fe9df213ca894a9b03ea82728ca5915ee0",
     "Etna.Design.CheckpointStart.start_sets_are_4_3": "theorem:bd00b302cd97aefa453a81cf02b92579ae726d3e623a7c322049cb68dfa7de82",
     "Etna.Design.CheckpointStart.start_window_covers_checkpoint": "theorem:605f94b609fe4768fa3935d99497d7f98f7d8ffc154e942f9ec25cf9c6ef816a",
