@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -29,15 +30,24 @@ func TestMain(m *testing.M) {
 type holding struct {
 	abci.BaseApplication
 	starting, held, release chan struct{}
+	// trusted is closed when the app trusts the chain, and Info waits for it.
+	trusted chan struct{}
+	started sync.Once
 }
 
 func (a *holding) Info(context.Context, *abci.RequestInfo) (*abci.ResponseInfo, error) {
-	close(a.starting)
+	a.started.Do(func() { close(a.starting) })
+	<-a.trusted
 	return &abci.ResponseInfo{}, nil
 }
 
 func (a *holding) Query(context.Context, *abci.RequestQuery) (*abci.ResponseQuery, error) {
-	return &abci.ResponseQuery{Value: []byte(`{"head":0,"trust_phase":"ready"}`)}, nil
+	select {
+	case <-a.trusted:
+		return &abci.ResponseQuery{Value: []byte(`{"head":0,"trust_phase":"ready"}`)}, nil
+	default:
+		return &abci.ResponseQuery{Value: []byte(`{"head":0,"trust_phase":"catching_up"}`)}, nil
+	}
 }
 
 func (a *holding) FinalizeBlock(_ context.Context, r *abci.RequestFinalizeBlock) (*abci.ResponseFinalizeBlock, error) {
@@ -59,8 +69,8 @@ func freeAddress(t *testing.T) string {
 	return "tcp://" + l.Addr().String()
 }
 
-// startNode runs the only validator of a new chain.
-func startNode(t *testing.T) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
+// startNode runs the only validator of a new chain, whose app trusts it from the start if trusted.
+func startNode(t *testing.T, trusted bool) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
 	t.Parallel()
 	binary, err := os.Executable()
 	check(t, err)
@@ -71,7 +81,8 @@ func startNode(t *testing.T) (app *holding, node *exec.Cmd, ended chan error, du
 	check(t, initState([]string{"--sign-state-dir", states, "--chain-id", "etna"}))
 	etnaComet := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(binary, args...)
-		cmd.Env = append(os.Environ(), "RUN_ETNA_COMET=1")
+		// Stock CometBFT would sign with a remote signer at this address, not with the key.
+		cmd.Env = append(os.Environ(), "RUN_ETNA_COMET=1", "CMT_PRIV_VALIDATOR_LADDR="+freeAddress(t))
 		return cmd
 	}
 	out, err := etnaComet("init", "--home", home).CombinedOutput()
@@ -89,7 +100,10 @@ func startNode(t *testing.T) (app *holding, node *exec.Cmd, ended chan error, du
 	check(t, os.MkdirAll(filepath.Join(store, "comet"), 0o700))
 	check(t, document.SaveAs(filepath.Join(store, "comet/genesis.json")))
 
-	app = &holding{starting: make(chan struct{}), held: make(chan struct{}), release: make(chan struct{})}
+	app = &holding{starting: make(chan struct{}), held: make(chan struct{}), release: make(chan struct{}), trusted: make(chan struct{})}
+	if trusted {
+		close(app.trusted)
+	}
 	address := freeAddress(t)
 	srv := server.NewSocketServer(address, app)
 	check(t, srv.Start())
@@ -106,26 +120,39 @@ func startNode(t *testing.T) (app *holding, node *exec.Cmd, ended chan error, du
 }
 
 func TestSigtermDuringTheStartStopsTheNode(t *testing.T) {
-	app, node, ended, dump := startNode(t)
-	close(app.release)
-	// CometBFT asks for Info before it traps signals.
-	<-app.starting
-	check(t, node.Process.Signal(syscall.SIGTERM))
-	select {
-	case err := <-ended:
-		if err != nil {
-			dump()
-			t.Fatalf("unclean exit: %v", err)
-		}
-	case <-time.After(25 * time.Second):
-		node.Process.Kill()
-		dump()
-		t.Fatal("ignored SIGTERM")
+	for name, trusted := range map[string]bool{"with the key": true, "before the switch to the key": false} {
+		t.Run(name, func(t *testing.T) {
+			app, node, ended, dump := startNode(t, trusted)
+			close(app.release)
+			// CometBFT asks for Info before it traps signals.
+			select {
+			case <-app.starting:
+			case err := <-ended:
+				dump()
+				t.Fatalf("ended early: %v", err)
+			}
+			check(t, node.Process.Signal(syscall.SIGTERM))
+			if !trusted {
+				time.Sleep(pollInterval / 2)
+				close(app.trusted)
+			}
+			select {
+			case err := <-ended:
+				if err != nil {
+					dump()
+					t.Fatalf("unclean exit: %v", err)
+				}
+			case <-time.After(25 * time.Second):
+				node.Process.Kill()
+				dump()
+				t.Fatal("ignored SIGTERM")
+			}
+		})
 	}
 }
 
 func TestSigtermEndsTheNodeWhileTheAppHoldsARequest(t *testing.T) {
-	app, node, ended, dump := startNode(t)
+	app, node, ended, dump := startNode(t, true)
 	select {
 	case <-app.held:
 	case err := <-ended:

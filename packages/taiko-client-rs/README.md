@@ -388,13 +388,13 @@ hashes as 64 upper-case hex characters.
 
 `etna-comet start` reads it from `--app-store` before every Comet start, and waits until it exists.
 It installs `genesis.json` as Comet's `genesis_file`. It replaces a different one only while Comet's
-`db_dir` holds no `blockstore.db` or `state.db`, as after `cometbft init`, and refuses to start
+`db_dir` holds no `blockstore.db` or `state.db`, as after `etna-comet init`, and refuses to start
 otherwise. For a published trust root it gives a Comet home without blocks the state after s through
 stock's offline bootstrap, whose light client verifies s, s + 1 and s + 2 from the landed hash. A
 home that holds a block is left as it is. A failure refuses the start, and the next one tries again.
 `config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's) and a `trust_period`
 longer than the age of block s (the default is 168h). Keep `[statesync]` `enable = false`, as
-`cometbft init` writes it: the app offers and accepts no P2P state-sync snapshot.
+`etna-comet init` writes it: the app offers and accepts no P2P state-sync snapshot.
 
 #### Join at a landed checkpoint
 
@@ -464,7 +464,7 @@ sign, consensus halts until enough of them return or governance recovery replace
    signatures that were already sent, and nothing detects that. If a state is lost, that key must not
    sign its chain again.
 
-4. **Initialize and configure CometBFT.** Run `cometbft init --home ./cmt`, then edit
+4. **Initialize and configure CometBFT.** Run `etna-comet init --home ./cmt`, then edit
    `./cmt/config/config.toml`:
 
    ```toml
@@ -475,9 +475,10 @@ sign, consensus halts until enough of them return or governance recovery replace
 
    [p2p]
    persistent_peers = "<sentry id>@<host>:26656,…"   # the only nodes this validator dials
+   unconditional_peer_ids = "<sentry id>,…"          # the only nodes that may dial it
    ```
 
-   Keep every other setting that `cometbft init` wrote. For a validator, `etna-comet start` sets what
+   Keep every other setting that `etna-comet init` wrote. For a validator, `etna-comet start` sets what
    START-10-6 requires, whatever `config.toml` or a `CMT_*` variable says (`fixValidatorSettings` in
    [`start.go`](tools/etna-comet/start.go)). This includes peer exchange off, no inbound slot for
    unlisted peers and `timeout_commit = "4s"`.
@@ -523,11 +524,10 @@ sign, consensus halts until enough of them return or governance recovery replace
 
    ```sh
    etna-comet start --home ./cmt --app-store ./abci-data \
-     --priv-key /private/key/priv_validator_key.json --sign-state-dir /private/state \
-     --inbound-peers <sentry id>,…
+     --priv-key /private/key/priv_validator_key.json --sign-state-dir /private/state
    ```
 
-   A sentry or another full node omits the last three flags. The image's entrypoint is the app, so a
+   A sentry or another full node omits the last two flags. The image's entrypoint is the app, so a
    CometBFT container sets `command: ["/app/etna-comet", "start", …]` and mounts the app's data
    directory, which it only reads.
 

@@ -61,6 +61,8 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 	if err := lock(config.RootDir); err != nil {
 		return nil, err
 	}
+	// Stock would sign with the remote signer at this address, whatever identity it is given.
+	config.PrivValidatorListenAddr = ""
 	genesis, trustRoot, err := publishedStart(o.store)
 	if err != nil {
 		return nil, err
@@ -80,10 +82,25 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 		logger.Error("the app closed its connection", "err", app.Error())
 		os.Exit(1)
 	}()
-	stop := make(chan os.Signal, 1)
+	stop, keyReady := make(chan os.Signal, 1), make(chan struct{})
 	signal.Notify(stop, unix.SIGINT, unix.SIGTERM)
 	go func() {
-		<-stop
+		select {
+		case <-stop:
+		case <-keyReady:
+			// From here on a signal ends the process at once, so none is lost in the restart.
+			signal.Reset(unix.SIGINT, unix.SIGTERM)
+			if len(stop) == 0 {
+				// Stopping the node instead could hang on the app. CometBFT recovers as from a crash.
+				logger.Info("restarting with the validator key")
+				self, err := os.Executable()
+				if err == nil {
+					err = unix.Exec(self, os.Args, os.Environ())
+				}
+				logger.Error("restart", "err", err)
+				os.Exit(1)
+			}
+		}
 		// Stock CometBFT traps signals only once it has started, so repeat the signal. It stops only
 		// after the app has answered the request that it holds.
 		for range stopGrace / pollInterval {
@@ -139,10 +156,8 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 		for last := ""; ; time.Sleep(pollInterval) {
 			reason := waiting()
 			if reason == "" {
-				// Stopping the node instead could hang on the app. CometBFT recovers as from a crash.
-				logger.Info("restarting with the validator key")
-				logger.Error("restart", "err", unix.Exec("/proc/self/exe", os.Args, os.Environ()))
-				os.Exit(1)
+				close(keyReady)
+				return
 			}
 			if reason != last {
 				last = reason

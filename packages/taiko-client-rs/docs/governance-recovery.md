@@ -238,7 +238,7 @@ With the app serving (step 3), start:
    ```sh
    etna-comet start --home /var/lib/taiko/comet-g1 --app-store /var/lib/taiko/app-g1 \
      --priv-key /var/lib/taiko/private/key/registered-key.json \
-     --sign-state-dir /var/lib/taiko/private/state --inbound-peers <sentry id>,…
+     --sign-state-dir /var/lib/taiko/private/state
    ```
 
 2. the lander with `--comet.http` at the home's `rpc.laddr`.
@@ -277,7 +277,7 @@ app checks the block at c but not that the copied state is the state of c.
 
 ## Full nodes
 
-A full node follows the same steps without step 4, and starts CometBFT without the last three flags
+A full node follows the same steps without step 4, and starts CometBFT without the last two flags
 of step 5. It holds no registered key.
 
 ## Failures
