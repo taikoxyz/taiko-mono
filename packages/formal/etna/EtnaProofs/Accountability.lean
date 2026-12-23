@@ -82,39 +82,22 @@ private theorem least_conflict {first second : List SegmentBlock} (height : Nat)
     · exact ⟨height, Nat.le_refl _, conflict, fun lower below atLower ↦
         earlier ⟨lower, below, atLower⟩⟩
 
-/-- `validCommit` depends on the signing set, not on the order of its list. -/
-private theorem validCommit_of_same {rules : Rules} {verify : VerifyVote} {chainId : String}
-    {height : Nat} {hash : Hash} {members others : List Member} {commit : Commit}
-    (valid : validMembers rules members = true) (same : sameSigningSet members others = true)
-    (accepted : validCommit rules verify chainId height hash others commit = true) :
-    validCommit rules verify chainId height hash members commit = true := by
-  have othersValid : validMembers rules others = true := by
-    simp only [validCommit, Bool.and_eq_true] at accepted
-    exact accepted.1.1
+private theorem sameSigningSet_perm {rules : Rules} {members others : List Member}
+    (valid : validMembers rules members = true) (othersValid : validMembers rules others = true)
+    (same : sameSigningSet members others = true) : members.Perm others := by
   have nodup : ∀ list : List Member, validMembers rules list = true → list.Nodup := by
     intro list listValid
     simp only [validMembers, Bool.and_eq_true, decide_eq_true_eq] at listValid
     exact (List.pairwise_map.mp listValid.1.2.2.1).imp fun ne equal ↦
       ne (congrArg Member.key equal)
-  have perm : members.Perm others :=
-    (List.perm_ext_iff_of_nodup (nodup _ valid) (nodup _ othersValid)).mpr
-      ((sameSigningSet_iff _ _).mp same)
-  have total : votingPower members = votingPower others := (perm.map Member.power).sum_nat
-  have signers : votingPower (signingMembers verify chainId members commit) =
-      votingPower (signingMembers verify chainId others commit) :=
-    ((perm.filter fun member : Member ↦ commit.votes.any fun vote ↦
-      vote.key == member.key && counts verify chainId commit vote).map Member.power).sum_nat
-  simp only [validCommit, Bool.and_eq_true, decide_eq_true_eq] at accepted ⊢
-  rw [total, signers]
-  exact ⟨⟨valid, accepted.1.2⟩, accepted.2⟩
+  exact (List.perm_ext_iff_of_nodup (nodup _ valid) (nodup _ othersValid)).mpr
+    ((sameSigningSet_iff _ _).mp same)
 
 /-- Two landed block lists that each form a hash chain from the origin, each block covered as
 `landed_run_covered` covers it, conflict at a lowest height where their sets agree. -/
 private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {first second : List SegmentBlock}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (firstChain : Chain rules origin.height first) (secondChain : Chain rules origin.height second)
     (firstCovered : ∀ blk ∈ first, coveredByCommit rules verify chainId
       (signingSet rules.committee origin originKeys (landedInput first)) first blk)
@@ -124,7 +107,8 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
     ∃ fork x y members firstCommit secondCommit,
       fork ≤ height ∧ ForkAt first second fork x y ∧
       signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
-      signingSet rules.committee origin originKeys (landedInput second) fork = some members ∧
+      Option.Rel List.Perm (some members)
+        (signingSet rules.committee origin originKeys (landedInput second) fork) ∧
       Certifies rules verify chainId members first x firstCommit ∧
       Certifies rules verify chainId members second y secondCommit ∧
       votingPower members <
@@ -147,7 +131,7 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
   rw [yAt] at atSecond
   -- The sets that sign the fork height agree: at o + 1 both are the origin's fallback set,
   -- and above it the shared parent's next-validators hash commits both.
-  have sameSets : members = others := by
+  have sameSets : members.Perm others := by
     cases index with
     | zero =>
       have firstTwo := (signingSet_first_two rules.committee origin originKeys
@@ -157,7 +141,7 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
       rw [show fork = origin.height + 1 by omega] at atFirst atSecond
       rw [firstTwo] at atFirst
       rw [secondTwo, atFirst] at atSecond
-      exact Option.some.inj atSecond
+      exact Option.some.inj atSecond ▸ .refl _
     | succ parent =>
       have parentAt := (firstChain parent (by omega)).1
       have parentBAt := (secondChain parent (by omega)).1
@@ -179,18 +163,26 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
         Option.some.injEq] at nextBAt
       subst nextA nextB
       rw [sameHeader, nextAHash] at nextBHash
-      exact setHashInjective _ _ (signingSet_valid atFirst) (signingSet_valid atSecond) nextBHash
-  subst others
+      exact (setHashBinds _ _ (signingSet_valid atFirst) (signingSet_valid atSecond)).mp nextBHash
   have membersValid := signingSet_valid atFirst
   obtain ⟨firstSet, firstSetAt, firstSame⟩ := constantA fork (by omega) (by omega)
   obtain ⟨secondSet, secondSetAt, secondSame⟩ := constantB fork (by omega) (by omega)
   rw [atFirst, Option.some.injEq] at firstSetAt
   rw [atSecond, Option.some.injEq] at secondSetAt
   subst firstSet secondSet
-  have firstValid := validCommit_of_same membersValid firstSame validA
-  have secondValid := validCommit_of_same membersValid secondSame validB
+  have signersValid : ∀ {height hash signers commit},
+      validCommit rules.committee verify chainId height hash signers commit = true →
+        validMembers rules.committee signers = true := by
+    intro height hash signers commit accepted
+    simp only [validCommit, Bool.and_eq_true] at accepted
+    exact accepted.1.1
+  have firstValid := validCommit_perm membersValid
+    (sameSigningSet_perm membersValid (signersValid validA) firstSame).symm validA
+  have secondValid := validCommit_perm membersValid
+    (sameSets.trans (sameSigningSet_perm (signingSet_valid atSecond) (signersValid validB)
+      secondSame)).symm validB
   refine ⟨fork, x, y, members, firstCommit, secondCommit, atMost,
-    ⟨xIn, yIn, xAt, yAt, differ, least⟩, atFirst, atSecond,
+    ⟨xIn, yIn, xAt, yAt, differ, least⟩, atFirst, atSecond ▸ .some sameSets,
     ⟨signedA, signedAIn, lowerA, opensA, hasA, firstValid, linksA⟩,
     ⟨signedB, signedBIn, lowerB, opensB, hasB, secondValid, linksB⟩,
     validCommits_overlap firstValid secondValid, fun sameHeight sameRound ↦ ?_⟩
@@ -220,19 +212,18 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
 /-- Conflicting landings implicate a third of one signing set (section 1, "Finality"). Take two
 runs of consecutive accepted landings from the generation origin, under the premises of
 `landed_run_covered`, that land different blocks, by Comet hash, at some height. At the lowest
-such height `fork`, both runs give the same signing set `members`, and each run lands a block at
-or above its fork block whose commit for `members` covers it. The members with counted precommits
-in both commits hold more than a third of the set's power. When the two commits share a height
-and round, each such member signed a same-round pair, the vote pair STAKE-4.1-32 slashes. When
-they differ in height or round, this is the cross-height or cross-round case: the two commits
-attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair. -/
+such height `fork`, both runs give the same signing set, `members`, up to the order of its list.
+Each run lands a block at or above its fork block whose commit for `members` covers it. The
+members with counted precommits in both commits hold more than a third of the set's power. When
+the two commits share a height and round, each such member signed a same-round pair, the vote
+pair STAKE-4.1-32 slashes. When they differ in height or round, this is the cross-height or
+cross-round case: the two commits attribute the common signers, but STAKE-4.1-32 slashes only a
+same-round pair. -/
 theorem conflicting_landings_implicate_third {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
     {firstStart secondStart : Segment} {firstRun secondRun : List Segment}
     {first second : List SegmentBlock}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (firstOpening : ∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (secondOpening : ∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
@@ -251,7 +242,8 @@ theorem conflicting_landings_implicate_third {rules : BoundaryRules} {verify : V
     ∃ fork x y members firstCommit secondCommit,
       fork ≤ height ∧ ForkAt first second fork x y ∧
       signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
-      signingSet rules.committee origin originKeys (landedInput second) fork = some members ∧
+      Option.Rel List.Perm (some members)
+        (signingSet rules.committee origin originKeys (landedInput second) fork) ∧
       Certifies rules verify chainId members first x firstCommit ∧
       Certifies rules verify chainId members second y secondCommit ∧
       votingPower members <
@@ -261,13 +253,13 @@ theorem conflicting_landings_implicate_third {rules : BoundaryRules} {verify : V
           ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
             DoubleSign verify chainId member.key a b) := by
   subst firstLanded secondLanded
-  exact fork_implicates setHashInjective
-    (landed_run_chain setHashInjective firstOpening firstFromOrigin firstChained firstAccepted)
-    (landed_run_chain setHashInjective secondOpening secondFromOrigin secondChained
+  exact fork_implicates setHashBinds
+    (landed_run_chain setHashBinds firstOpening firstFromOrigin firstChained firstAccepted)
+    (landed_run_chain setHashBinds secondOpening secondFromOrigin secondChained
       secondAccepted)
-    (fun _ landed ↦ landed_run_covered setHashInjective firstOpening firstFromOrigin firstChained
+    (fun _ landed ↦ landed_run_covered setHashBinds firstOpening firstFromOrigin firstChained
       firstAccepted landed)
-    (fun _ landed ↦ landed_run_covered setHashInjective secondOpening secondFromOrigin
+    (fun _ landed ↦ landed_run_covered setHashBinds secondOpening secondFromOrigin
       secondChained secondAccepted landed)
     conflict
 
@@ -299,9 +291,7 @@ theorem accepted_landings_agree {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
     {firstStart secondStart : Segment} {firstRun secondRun : List Segment}
     {first second : List SegmentBlock}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (firstOpening : ∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (secondOpening : ∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
@@ -328,7 +318,7 @@ theorem accepted_landings_agree {rules : BoundaryRules} {verify : VerifyVote}
     ∀ height, ¬ ConflictAt first second height := by
   intro height conflict
   obtain ⟨fork, x, y, members, firstCommit, secondCommit, -, forked, atFirst, -, firstCovers,
-    secondCovers, overlap, -⟩ := conflicting_landings_implicate_third setHashInjective
+    secondCovers, overlap, -⟩ := conflicting_landings_implicate_third setHashBinds
       firstOpening secondOpening firstFromOrigin secondFromOrigin firstChained secondChained
       firstAccepted secondAccepted firstLanded secondLanded conflict
   have common : votingPower (commonSigners verify chainId members firstCommit secondCommit) ≤

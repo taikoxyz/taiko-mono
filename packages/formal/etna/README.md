@@ -152,10 +152,13 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   set differs. In an accepted landing every block is an ancestor, through last_block_id links, of
   a block whose commit passes `validCommit` for its own set, which signs every height between.
   Consecutive accepted landings join into one, and a run of them from the origin gets the sets
-  `signingSet` gives from the landed post-states. The joins rest on two stated premises: the
-  validator-set hash is injective on valid sets, and the opening at a terminal block's height and
-  EL hash returns its executed post-state. Regressions cover a candidate-to-fallback switch, its
-  missing commit, a trigger shifted by one block and the generation's first header.
+  `signingSet` gives from the landed post-states. The joins rest on two stated premises. Two valid
+  sets have one validator-set hash exactly when they list the same members in some order, and the
+  opening at a terminal block's height and EL hash returns its executed post-state. 4.3 lists a set
+  in seat order and a CometBFT header hashes it by power and address, so the hash fixes the
+  members and not the order. `stock_hash_binds_sets` derives the first premise for CometBFT's hash
+  from collision resistance. Regressions cover a candidate-to-fallback switch, its missing commit, a
+  trigger shifted by one block and the generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
   block-start transition to validator updates. Reverted calls preserve staking state, and a
   no-code call can clear the storage of a touched empty genesis account. The committee
@@ -188,14 +191,15 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   for each block H its block start on the parent's post-state and the update list
   FinalizeBlock(H) returns, `changesFor` from the set for H + 1 to the 4.3 target. A stated
   premise says the adapter's key labels and addresses are injective on valid keys and fit
-  CometBFT's widths; address injectivity is cryptographic, like the set hash's. Under it, stock
+  CometBFT's widths; address injectivity is cryptographic. Under it, stock
   CometBFT accepts every target that passes `validMembers`, and the set that signs each height
   the run reaches holds exactly the keys and powers `signingSet` gives over the run's own
   post-states. The node and guest agree under a second premise, execution equivalence: each
   landed block carries the decision words of the node's post-state at its height. Then at every
   landed height the set the guest checks is the node's 4.3 set, and the node signed that height
   with a CometBFT set of exactly its keys and powers. Regressions run six blocks that switch to
-  the fallback key set and back, and build an accepted landing from the node's blocks. CometBFT
+  the fallback key set and back, and build an accepted landing from the node's blocks. A landing that
+  opens its first two sets in CometBFT's order instead of seat order is accepted too. CometBFT
   halts on a repeated key, a zero power or a sum above MAX and accepts 129 members; 4.3's
   valid-set check rejects all four. EL execution of transactions, the ABCI transport, consensus
   and the hand-over at a recovery are outside the model.
@@ -203,9 +207,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 1 and s − 2. It accepts three sets
   whose hashes those headers carry. `start_sets_are_4_3` proves that they are the 4.3 sets that
-  sign s − 2, s − 1 and s, read over the landed post-states. The light client does not run 4.3's
-  valid-set check, so a stated premise says that the hash of a valid set differs from that of
-  every other list. `started_node_agrees` adds the premises of `node_signs_landed`. It proves that
+  sign s − 2, s − 1 and s, up to order, read over the landed post-states. The light client does not
+  run 4.3's valid-set check, so the hash premise here compares a valid set with every list.
+  `stock_hash_binds_sets` derives this form too. `started_node_agrees` adds the premises of `node_signs_landed`. It proves that
   the state built from the accepted sets is the full node's after s − 2. From the full node's
   staking state there, the run over the following blocks is the rest of the full node's run.
   `start_window_covers_checkpoint` proves that every checkpoint a block from s − 1 on may prove
@@ -350,8 +354,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 
   The premises are named definitions or hypotheses:
 
-  - `setHashInjective` and `postStateOpening`, the premises of `landed_run_covered`: collision
-    resistance of the validator-set hash and the guest's post-state opening discharge them.
+  - `SetHashBinds` and `postStateOpening`, the premises of `landed_run_covered`:
+    `stock_hash_binds_sets` and the guest's post-state opening discharge them.
   - Byzantine power below a third and the honesty of the other members: section 1's threat
     model. Only `accepted_landings_agree` takes them. A validator that restarts in an undecided
     height without stock WAL replay can lose its lock, so it counts as Byzantine for that height

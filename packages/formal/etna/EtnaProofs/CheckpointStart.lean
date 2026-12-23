@@ -67,17 +67,16 @@ private theorem nodeRun_resumes {rules : PerBlockCommittee.Rules} {identity : Va
       simpa using nodeRun_resumes ranLater index (by simpa using inRange)
 
 /-- The sets a light client accepts at a landed block s more than two blocks above the generation's
-start o are exactly the 4.3 sets that sign s − 2, s − 1 and s, read over the landed post-states
-(DATA-5.4-1, DATA-5.4-3a, SYNC-9.1-5). The trusted hash is that block's Comet hash; a landed
-checkpoint is such a block. `setHashBinding` is the collision resistance of the stock validator-set
-hash together with its injective encoding: the light client does not run 4.3's valid-set check, so
-the hash of a valid set has to exclude every other list. The other premises are those of
-`landed_run_covered`. -/
+start o hold exactly the members of the 4.3 sets that sign s − 2, s − 1 and s, read over the landed
+post-states (DATA-5.4-1, DATA-5.4-3a, SYNC-9.1-5). The trusted hash is that block's Comet hash; a
+landed checkpoint is such a block. `setHashBinding` is `SetHashBinds` with nothing asked of the
+second list: the light client does not run 4.3's valid-set check, so the hash of a valid set has to
+exclude every other set. The other premises are those of `landed_run_covered`. -/
 theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {start : Segment} {run : List Segment}
     {sets : BootstrapSets}
     (setHashBinding : ∀ members others, validMembers rules.committee members = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others))
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -87,34 +86,34 @@ theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainI
     {blk : SegmentBlock} (landed : blk ∈ (start :: run).flatMap Segment.blocks)
     (aboveOrigin : origin.height + 2 < blk.header.height)
     (clientAccepts : lightClientAccepts rules blk.header.height blk.cometHash sets = true) :
-    signingSet rules.committee origin originKeys
-        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - 2) =
-          some sets.last ∧
-      signingSet rules.committee origin originKeys
-        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - 1) =
-          some sets.current ∧
-      signingSet rules.committee origin originKeys
-        (landedInput ((start :: run).flatMap Segment.blocks)) blk.header.height =
-          some sets.next := by
-  have injective := fun members others valid (_ : validMembers rules.committee others = true) ↦
-    setHashBinding members others valid
-  have chain := LandingSegment.landed_run_chain injective postStateOpening fromOrigin chained
+    Option.Rel List.Perm (signingSet rules.committee origin originKeys
+        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - 2))
+          (some sets.last) ∧
+      Option.Rel List.Perm (signingSet rules.committee origin originKeys
+        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - 1))
+          (some sets.current) ∧
+      Option.Rel List.Perm (signingSet rules.committee origin originKeys
+        (landedInput ((start :: run).flatMap Segment.blocks)) blk.header.height)
+          (some sets.next) := by
+  have binds : rules.SetHashBinds := fun members others valid _ ↦ setHashBinding members others valid
+  have chain := LandingSegment.landed_run_chain binds postStateOpening fromOrigin chained
     accepted
   obtain ⟨index, inRange, rfl⟩ := List.mem_iff_getElem.mp landed
   have client := (lightClientAccepts_iff (chain index inRange).2.1).mp clientAccepts
   have signs : ∀ entry ∈ [(0, sets.next), (1, sets.current), (2, sets.last)], entry.1 ≤ 2 →
-      signingSet rules.committee origin originKeys
+      Option.Rel List.Perm (signingSet rules.committee origin originKeys
         (landedInput ((start :: run).flatMap Segment.blocks))
-        (((start :: run).flatMap Segment.blocks)[index].header.height - entry.1) =
-          some entry.2 := by
+        (((start :: run).flatMap Segment.blocks)[index].header.height - entry.1))
+          (some entry.2) := by
     intro entry listed small
     obtain ⟨below, belowLanded, height, reached⟩ := landed_ancestors chain landed entry.1 (by omega)
     obtain ⟨header, same, -, hash⟩ := client entry listed
     cases reached.symm.trans same
-    obtain ⟨⟨members, -, decided, -, commits, -⟩, -⟩ := LandingSegment.landed_run_covered injective
+    obtain ⟨⟨members, -, decided, -, commits, -⟩, -⟩ := LandingSegment.landed_run_covered binds
       postStateOpening fromOrigin chained accepted belowLanded
-    rw [← height, Nat.add_sub_cancel, decided,
-      setHashBinding _ _ (PerBlockCommittee.signingSet_valid decided) (commits.symm.trans hash)]
+    rw [← height, Nat.add_sub_cancel, decided]
+    exact .some ((setHashBinding _ _ (PerBlockCommittee.signingSet_valid decided)).mp
+      (commits.symm.trans hash))
   exact ⟨signs (2, sets.last) (by simp) (by simp), signs (1, sets.current) (by simp) (by simp),
     signs (0, sets.next) (by simp) (by simp)⟩
 
@@ -136,7 +135,7 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     (ran : nodeRun rules.committee identity origin chainGeneration staking genesis
       (before ++ after) = some trace)
     (setHashBinding : ∀ members others, validMembers rules.committee members = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others))
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -153,24 +152,31 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
       b.validators = startState identity blk.header.height sets ∧
       nodeRun rules.committee identity origin chainGeneration b.staking
         (startState identity blk.header.height sets) after = some (trace.drop before.length) := by
-  have injective := fun members others valid (_ : validMembers rules.committee others = true) ↦
-    setHashBinding members others valid
-  have chain := LandingSegment.landed_run_chain injective postStateOpening fromOrigin chained
+  have binds : rules.SetHashBinds := fun members others valid _ ↦ setHashBinding members others valid
+  have chain := LandingSegment.landed_run_chain binds postStateOpening fromOrigin chained
     accepted
   obtain ⟨lastSet, currentSet, nextSet⟩ := start_sets_are_4_3 setHashBinding postStateOpening
     fromOrigin chained accepted landed aboveOrigin clientAccepts
-  have onNode : ∀ {steps members}, steps ≤ 2 →
-      signingSet rules.committee origin originKeys
-        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - steps) =
-          some members →
+  -- The full node's own set for a height of the start gives the CometBFT list the start writes.
+  have onNode : ∀ {steps members node}, steps ≤ 2 →
+      Option.Rel List.Perm (signingSet rules.committee origin originKeys
+        (landedInput ((start :: run).flatMap Segment.blocks)) (blk.header.height - steps))
+          (some members) →
       signingSet rules.committee origin originKeys (nodeInput trace) (blk.header.height - steps) =
-        some members := by
-    intro steps members small decided
+        some node →
+      ValidatorState.ordered (identity.validators node) =
+        ValidatorState.ordered (identity.validators members) := by
+    intro steps members node small decided nodeAt
     obtain ⟨below, belowLanded, height, -⟩ := landed_ancestors chain landed steps (by omega)
     obtain ⟨others, guestSet, nodeSet, -⟩ := NodeRun.node_signs_landed identityLossless started ran
-      injective postStateOpening fromOrigin chained accepted sameExecution belowLanded
-    rw [← height, Nat.add_sub_cancel] at decided ⊢
-    rw [nodeSet, ← guestSet, decided]
+      binds postStateOpening fromOrigin chained accepted sameExecution belowLanded
+    rw [← height, Nat.add_sub_cancel] at decided nodeAt
+    rw [nodeAt] at nodeSet
+    cases nodeSet
+    rw [guestSet] at decided
+    cases decided with | some same =>
+    exact (NodeRun.ordered_validators_perm identityLossless
+      (PerBlockCommittee.signingSet_valid nodeAt) same.symm).symm
   obtain ⟨b, found, resumed⟩ := nodeRun_resumes ran (before.length - 1)
     (by rw [List.length_append]; omega)
   rw [show before.length - 1 + 1 = before.length by omega, List.drop_left] at resumed
@@ -190,11 +196,11 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
   rw [height] at currentAt nextAt lastAt
   rw [show blk.header.height - 2 + 1 = blk.header.height - 1 by omega] at currentAt
   rw [show blk.header.height - 2 + 2 = blk.header.height by omega] at nextAt
-  cases (onNode (steps := 2) (by omega) lastSet).symm.trans lastAt
-  cases (onNode (steps := 1) (by omega) currentSet).symm.trans currentAt
-  cases (onNode (steps := 0) (by omega) nextSet).symm.trans nextAt
   have same : b.validators = startState identity blk.header.height sets := by
-    rw [startState, ← height, ← sameCurrent, ← sameNext, ← sameLast]
+    rw [startState, ← onNode (steps := 2) (by omega) lastSet lastAt,
+      ← onNode (steps := 1) (by omega) currentSet currentAt,
+      ← onNode (steps := 0) (by omega) nextSet nextAt, ← height, ← sameCurrent, ← sameNext,
+      ← sameLast]
   exact ⟨b, found, same, same ▸ resumed⟩
 
 /-- Every checkpoint that back-pressure lets a block after the start prove lies in the header window

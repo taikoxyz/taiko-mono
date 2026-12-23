@@ -299,6 +299,64 @@ private theorem acceptBlocks_congr {rules : BoundaryRules} {verify : VerifyVote}
     rw [agree _ (by omega) (by omega), agree _ (by omega) (by omega)]
     exact headOk
 
+/-- Two set functions that list the same valid sets, each in its own order, accept the same block. -/
+private theorem acceptBlock_perm {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
+    {origin : GenerationOrigin} {set other : Nat → Option (List Member)} {previous : Hash}
+    {terminal : Bool} {blk : SegmentBlock} (setHashBinds : rules.SetHashBinds)
+    (valid : ∀ k members, set k = some members → validMembers rules.committee members = true)
+    (otherValid : ∀ k members, other k = some members → validMembers rules.committee members = true)
+    (current : Option.Rel List.Perm (set blk.header.height) (other blk.header.height))
+    (next : Option.Rel List.Perm (set (blk.header.height + 1)) (other (blk.header.height + 1)))
+    (accepted : acceptBlock rules verify chainId origin set previous terminal blk = true) :
+    acceptBlock rules verify chainId origin other previous terminal blk = true := by
+  obtain ⟨opens, link, signers, successors, atCurrent, atNext, currentHash, nextHash, checked⟩ :=
+    acceptBlock_iff.mp accepted
+  have currentValid := valid _ _ atCurrent
+  have nextValid := valid _ _ atNext
+  generalize atOther : other blk.header.height = listed at current
+  generalize nextOther : other (blk.header.height + 1) = nextListed at next
+  rw [atCurrent] at current
+  rw [atNext] at next
+  cases current with | some samePerm =>
+  cases next with | some nextPerm =>
+  refine acceptBlock_iff.mpr ⟨opens, link, _, _, atOther, nextOther,
+    currentHash.trans ((setHashBinds _ _ currentValid (otherValid _ _ atOther)).mpr samePerm),
+    nextHash.trans ((setHashBinds _ _ nextValid (otherValid _ _ nextOther)).mpr nextPerm), ?_⟩
+  unfold checkRequiredCommit at checked ⊢
+  rename_i listedCurrent listedNext
+  have sameRequired : commitRequired terminal listedCurrent listedNext =
+      commitRequired terminal signers successors := by
+    unfold commitRequired
+    rw [show sameSigningSet listedCurrent listedNext = sameSigningSet signers successors from
+      Bool.eq_iff_iff.mpr (by
+        simp only [sameSigningSet_iff, samePerm.mem_iff, nextPerm.mem_iff])]
+  rw [sameRequired]
+  split
+  next required =>
+    rw [ite_eq_left required] at checked
+    obtain ⟨commit, has, commitValid⟩ := (Option.any_eq_true _ _).mp checked
+    rw [has]
+    exact validCommit_perm (otherValid _ _ atOther) samePerm commitValid
+  next => rfl
+
+private theorem acceptBlocks_perm {rules : BoundaryRules} {verify : VerifyVote}
+    {chainId : String} {origin : GenerationOrigin} {set other : Nat → Option (List Member)}
+    (setHashBinds : rules.SetHashBinds)
+    (valid : ∀ k members, set k = some members → validMembers rules.committee members = true)
+    (otherValid : ∀ k members, other k = some members →
+      validMembers rules.committee members = true) :
+    ∀ {blocks : List SegmentBlock} {height : Nat} {previous : Hash},
+      (∀ k, height ≤ k → k ≤ height + blocks.length → Option.Rel List.Perm (set k) (other k)) →
+      acceptBlocks rules verify chainId origin set height previous blocks = true →
+      acceptBlocks rules verify chainId origin other height previous blocks = true
+  | [], _, _, _, _ => rfl
+  | head :: rest, height, previous, agree, accepted => by
+    simp only [acceptBlocks, Bool.and_eq_true, beq_iff_eq, List.length_cons] at accepted agree ⊢
+    obtain ⟨⟨atHeight, headOk⟩, restOk⟩ := accepted
+    exact ⟨⟨atHeight, acceptBlock_perm setHashBinds valid otherValid (agree _ (by omega) (by omega))
+      (agree _ (by omega) (by omega)) headOk⟩, acceptBlocks_perm setHashBinds valid otherValid
+      (fun k lower upper ↦ agree k (by omega) (by omega)) restOk⟩
+
 private theorem acceptBlock_relax {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {set : Nat → Option (List Member)}
     {previous : Hash} {blk : SegmentBlock} (terminal : Bool)
@@ -417,25 +475,25 @@ theorem accepted_segment_block_at {rules : BoundaryRules} {verify : VerifyVote}
 
 /-- Composition across landings. Let landing B start at the checkpoint that accepted landing A
 leaves at its terminal block p. Then B's boundary sets for p, p + 1 and p + 2 are the ones A's
-set function gives there, and A and B join into one accepted landing over (p0,h].
+set function gives there, and A and B join into one accepted landing over (p0,h]. B opens the
+first two from header hashes, so it can list their members in another order than A.
 
-`setHashInjective` is a cryptographic premise: the stock validator-set hash does not collide
-on two sets that pass `validMembers`. `postStateOpening` is an execution premise: the decision
+`setHashBinds` is a cryptographic premise. `postStateOpening` is an execution premise: the decision
 words opened at the terminal block's height and EL hash are those its execution produced. -/
 theorem accepted_landings_join {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
     {first second : Segment}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (postStateOpening : ∀ last ∈ first.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (firstAccepted : acceptSegment rules verify chainId origin originKeys first = true)
     (secondAccepted : acceptSegment rules verify chainId origin originKeys second = true)
     (joined : terminalCheckpoint first = some second.checkpoint) :
     ∃ sets, boundarySets rules origin originKeys second.checkpoint second.openings = some sets ∧
-      sets.parent = segmentSet rules origin originKeys first second.checkpoint.height ∧
-      segmentSet rules origin originKeys first (second.checkpoint.height + 1) = some sets.first ∧
+      Option.Rel List.Perm sets.parent
+        (segmentSet rules origin originKeys first second.checkpoint.height) ∧
+      Option.Rel List.Perm (some sets.first)
+        (segmentSet rules origin originKeys first (second.checkpoint.height + 1)) ∧
       segmentSet rules origin originKeys first (second.checkpoint.height + 2) = some sets.second ∧
       acceptSegment rules verify chainId origin originKeys
         ⟨first.checkpoint, first.openings, first.blocks ++ second.blocks⟩ = true := by
@@ -463,12 +521,12 @@ theorem accepted_landings_join {rules : BoundaryRules} {verify : VerifyVote}
   obtain rfl := Option.some.inj headerAt
   rw [pAt, pEl, postStateOpening last isLast] at inputAt
   obtain rfl := Option.some.inj inputAt
-  have sameParent : parent = current := by
+  have sameParent : parent.Perm current := by
     obtain ⟨-, parentHash, parentValid⟩ := openValidators_checked parentAt
-    exact setHashInjective _ _ parentValid (segmentSet_valid atCurrent)
+    exact (setHashBinds _ _ parentValid (segmentSet_valid atCurrent)).mp
       (parentHash.trans currentHash)
-  have atSuccessor : segmentSet rules origin originKeys first (second.checkpoint.height + 1) =
-      some sets.first := by
+  have atSuccessor : Option.Rel List.Perm (some sets.first)
+      (segmentSet rules origin originKeys first (second.checkpoint.height + 1)) := by
     by_cases atStart : second.checkpoint.height = origin.height + 1
     · rw [ite_eq_left atStart] at firstAt
       have firstAtOrigin : first.checkpoint.height = origin.height := by omega
@@ -478,18 +536,21 @@ theorem accepted_landings_join {rules : BoundaryRules} {verify : VerifyVote}
       rw [show second.checkpoint.height + 1 = first.checkpoint.height + 2 by omega,
         (segmentSet_boundary_sets firstOpened).2, ← setsIs]
       rw [initialAt] at firstAt
-      exact firstAt
+      rw [firstAt]
+      exact .some (.refl _)
     · rw [ite_eq_right atStart] at firstAt
       obtain ⟨-, firstHash, firstValid⟩ := openValidators_checked firstAt
-      rw [setHashInjective _ _ firstValid (segmentSet_valid atNext) (firstHash.trans nextHash), pAt]
-      exact atNext
+      rw [pAt, atNext]
+      exact .some ((setHashBinds _ _ firstValid (segmentSet_valid atNext)).mp
+        (firstHash.trans nextHash))
   have atSecond : segmentSet rules origin originKeys first (second.checkpoint.height + 2) =
       some sets.second := by
     rw [segmentSet_late firstOpened (by omega),
       show second.checkpoint.height + 2 - first.checkpoint.height - 3 = first.blocks.length - 1 by
         omega, List.getElem?_eq_getElem (by omega), Option.some.inj lastIndex]
     simpa [pAt] using secondAt
-  refine ⟨sets, opened, by rw [parentIs, sameParent, pAt, atCurrent], atSuccessor, atSecond, ?_⟩
+  refine ⟨sets, opened, by rw [parentIs, pAt, atCurrent]; exact .some sameParent, atSuccessor,
+    atSecond, ?_⟩
   have secondBoundary := segmentSet_boundary_sets opened
   unfold acceptSegment
   dsimp only
@@ -499,14 +560,21 @@ theorem accepted_landings_join {rules : BoundaryRules} {verify : VerifyVote}
     (acceptBlocks_congr (fun k _ upper ↦ segmentSet_append_left (by omega)) firstWalk) ?_
   rw [show first.checkpoint.height + 1 + first.blocks.length = second.checkpoint.height + 1 by
     omega, ← pComet]
-  refine acceptBlocks_congr (fun k lower _ ↦ ?_) secondWalk
+  have samePerm : ∀ sets : Option (List Member), Option.Rel List.Perm sets sets
+    | none => .none
+    | some _ => .some (.refl _)
+  refine acceptBlocks_perm setHashBinds (fun _ _ ↦ segmentSet_valid) (fun _ _ ↦ segmentSet_valid)
+    (fun k lower _ ↦ ?_) secondWalk
   by_cases late : second.checkpoint.height + 2 < k
-  · exact segmentSet_append_right firstOpened opened (by omega) late
+  · rw [segmentSet_append_right firstOpened opened (by omega) late]
+    exact samePerm _
   · rw [segmentSet_append_left (by omega)]
     rcases (show k = second.checkpoint.height + 1 ∨ k = second.checkpoint.height + 2 by omega)
       with rfl | rfl
-    · rw [atSuccessor, secondBoundary.1]
+    · rw [secondBoundary.1]
+      exact atSuccessor
     · rw [atSecond, secondBoundary.2]
+      exact samePerm _
 
 private theorem acceptSegment_heights {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash} {seg : Segment}
@@ -583,9 +651,7 @@ private theorem segmentSet_from_origin {rules : BoundaryRules} {verify : VerifyV
 /-- Consecutive accepted landings join into one accepted landing over all their blocks. -/
 private theorem run_joins {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others) :
+    (setHashBinds : rules.SetHashBinds) :
     ∀ {run : List Segment} {start : Segment},
       (∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
         rules.openParentDecision last.header.height last.elHash = some last.input) →
@@ -599,7 +665,7 @@ private theorem run_joins {rules : BoundaryRules} {verify : VerifyVote} {chainId
     simp only [consecutive, Bool.and_eq_true, beq_iff_eq] at chained
     have startAccepted := accepted start List.mem_cons_self
     have nextAccepted := accepted next (List.mem_cons_of_mem _ List.mem_cons_self)
-    obtain ⟨-, -, -, -, -, merged⟩ := accepted_landings_join setHashInjective
+    obtain ⟨-, -, -, -, -, merged⟩ := accepted_landings_join setHashBinds
       (postStateOpening start List.mem_cons_self) startAccepted nextAccepted chained.1
     obtain ⟨-, nextHead, nextRest, nextBlocks, -⟩ := acceptSegment_first nextAccepted
     have sameLast : (start.blocks ++ next.blocks).getLast? = next.blocks.getLast? := by
@@ -613,7 +679,7 @@ private theorem run_joins {rules : BoundaryRules} {verify : VerifyVote} {chainId
       dsimp only
       rw [sameLast]
     have joined := run_joins (verify := verify) (chainId := chainId) (origin := origin)
-      (originKeys := originKeys) setHashInjective (run := rest)
+      (originKeys := originKeys) setHashBinds (run := rest)
       (start := ⟨start.checkpoint, start.openings, start.blocks ++ next.blocks⟩) ?_ ?_ ?_
     · simpa [List.flatMap_cons, List.append_assoc] using joined
     · intro seg listed last isLast
@@ -639,9 +705,7 @@ through last-block hashes, of a landed block whose commit carries more than two-
 block's own 4.3 signing set. The premises are those of `accepted_landings_join`. -/
 theorem landed_run_covered {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {start : Segment} {run : List Segment}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -652,7 +716,7 @@ theorem landed_run_covered {rules : BoundaryRules} {verify : VerifyVote} {chainI
       (signingSet rules.committee origin originKeys
         (landedInput ((start :: run).flatMap Segment.blocks)))
       ((start :: run).flatMap Segment.blocks) blk := by
-  have joined := run_joins setHashInjective postStateOpening chained accepted
+  have joined := run_joins setHashBinds postStateOpening chained accepted
   have heights := acceptSegment_heights joined
   dsimp only at heights
   rw [fromOrigin] at heights
@@ -666,9 +730,7 @@ the next block's last_block_id holds that hash. The premises are those of
 `accepted_landings_join`. -/
 theorem landed_run_chain {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {start : Segment} {run : List Segment}
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -682,7 +744,7 @@ theorem landed_run_chain {rules : BoundaryRules} {verify : VerifyVote} {chainId 
         ((start :: run).flatMap Segment.blocks)[index + 1].header.lastBlockHash =
           some ((start :: run).flatMap Segment.blocks)[index].cometHash := by
   intro index inRange
-  have walk := acceptSegment_walk (run_joins setHashInjective postStateOpening chained accepted)
+  have walk := acceptSegment_walk (run_joins setHashBinds postStateOpening chained accepted)
   dsimp only at walk
   rw [fromOrigin] at walk
   have heights := acceptBlocks_height walk index inRange

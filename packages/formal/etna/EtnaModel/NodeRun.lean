@@ -9,7 +9,7 @@ open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules validKey)
 open L2StakingProtocol (BlockStartInput ValidatorIdentity)
 
 /-- On valid keys, the adapter's key labels and addresses are injective and fit CometBFT's
-widths. Address injectivity is a cryptographic premise, as set-hash injectivity is for the
+widths. Address injectivity is a cryptographic premise, as the set-hash premise is for the
 landing proofs. -/
 def lossless (rules : Rules) (identity : ValidatorIdentity) : Prop :=
   ∀ key other, validKey rules key = true → validKey rules other = true →
@@ -20,6 +20,11 @@ def lossless (rules : Rules) (identity : ValidatorIdentity) : Prop :=
 /-- The keys and powers of a CometBFT validator set. -/
 def cometWeights (set : List ValidatorState.Validator) : List (Hash × Nat) :=
   set.map fun v ↦ (v.key, v.power)
+
+/-- The leaves of the stock `validators_hash` of a 4.3 set: its keys and powers in CometBFT
+order. -/
+def stockLeaves (address : Hash → Nat) (members : List Member) : List (Hash × Nat) :=
+  cometWeights (ValidatorState.ordered (ValidatorIdentity.validators ⟨id, address⟩ members))
 
 /-- The keys and powers CometBFT receives for a 4.3 set. -/
 def weights (identity : ValidatorIdentity) (members : List Member) : List (Hash × Nat) :=

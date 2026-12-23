@@ -135,6 +135,21 @@ theorem sameSigningSet_iff (current next : List Member) : sameSigningSet current
   exact ⟨fun ⟨forward, backward⟩ member ↦ ⟨forward member, backward member⟩,
     fun same ↦ ⟨fun member ↦ (same member).mp, fun member ↦ (same member).mpr⟩⟩
 
+/-- `validCommit` depends on the signing set, not on the order of its list. -/
+theorem validCommit_perm {rules : Rules} {verify : VerifyVote} {chainId : String}
+    {height : Nat} {headerHash : Hash} {members others : List Member} {commit : Commit}
+    (valid : validMembers rules others = true) (same : members.Perm others)
+    (accepted : validCommit rules verify chainId height headerHash members commit = true) :
+    validCommit rules verify chainId height headerHash others commit = true := by
+  have total : votingPower members = votingPower others := (same.map Member.power).sum_nat
+  have signers : votingPower (signingMembers verify chainId members commit) =
+      votingPower (signingMembers verify chainId others commit) :=
+    ((same.filter fun member : Member ↦ commit.votes.any fun vote ↦
+      vote.key == member.key && counts verify chainId commit vote).map Member.power).sum_nat
+  simp only [validCommit, Bool.and_eq_true, decide_eq_true_eq] at accepted ⊢
+  rw [← total, ← signers]
+  exact ⟨⟨valid, accepted.1.2⟩, accepted.2⟩
+
 /-- At a terminal height or set change, an accepted input carries a qualifying commit. -/
 theorem requiredCommit_qualifies {rules : Rules} {verify : VerifyVote} {chainId : String}
     {height : Nat} {headerHash : Hash} {terminal : Bool} {current next : List Member}

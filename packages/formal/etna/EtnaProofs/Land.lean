@@ -519,9 +519,7 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : NodeRun.nodeRun rules.committee identity origin (generation + 1) staking
       genesis blocks = some trace)
-    (setHashInjective : ∀ members others, validMembers rules.committee members = true →
-      validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -539,7 +537,7 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
       ∃ s ∈ genesis :: trace.map NodeRun.NodeBlock.validators, s.height + 1 = blk.header.height ∧
         (NodeRun.cometWeights s.current).Perm (NodeRun.weights identity members) := by
   obtain ⟨members, guestSet, -, s, member, height, perm⟩ := NodeRun.node_signs_landed
-    identityLossless started ran setHashInjective postStateOpening fromOrigin chained accepted
+    identityLossless started ran setHashBinds postStateOpening fromOrigin chained accepted
     sameExecution landed
   refine ⟨members, ?_, guestSet, s, member, height, perm⟩
   have keysHash : origin.fallbackKeysHash = inbox.settings.keysHash := by

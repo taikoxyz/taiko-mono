@@ -1,4 +1,5 @@
 import EtnaProofs.Accountability
+import EtnaProofs.NodeRun
 
 namespace Etna.AccountabilityRegression
 open Etna.Design Etna.Design.PerBlockCommittee Etna.Design.PerBlockGuest
@@ -22,80 +23,59 @@ private def candidate : List Member := [⟨b, 3⟩]
 private def fresh : DecisionInput :=
   ⟨⟨41, 120, packSnapshotSeat 2 19 3 :: List.replicate 127 default⟩, ⟨120, 12⟩, [b]⟩
 
-/-- An injective encoding of valid sets, standing in for the stock validator-set hash. -/
-private def setHash : List Member → Hash
+set_option exponentiation.threshold 320
+
+private def encodeLeaves : List (Nat × Nat) → Nat
   | [] => 0
-  | member :: rest => member.key + 4 * 2^256 * (member.power + 2^61 * setHash rest)
+  | (key, power) :: rest => key + 2^258 * (power + 2^61 * encodeLeaves rest)
 
-private theorem power_le_sum : ∀ {members : List Member} {member : Member},
-    member ∈ members → member.power ≤ (members.map Member.power).sum
-  | [], _, absent => nomatch absent
-  | head :: rest, member, listed => by
-    simp only [List.map_cons, List.sum_cons]
-    rcases List.mem_cons.mp listed with same | inRest
-    · rw [same]; omega
-    · have := power_le_sum inRest; omega
+/-- Injective on leaves that fit it. Leaves of a valid set fit, and any other list gives 0. -/
+private def digest (leaves : List (Nat × Nat)) : Nat :=
+  if ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 then 1 + encodeLeaves leaves else 0
 
-private theorem valid_bounded {members : List Member}
-    (valid : validMembers committeeRules members = true) :
-    ∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61 := by
-  simp only [validMembers, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at valid
-  intro member listed
-  have own := valid.2 member listed
-  simp only [validKey, limit256, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true,
-    beq_iff_eq] at own
-  have keyPrefix : member.key / 2^256 < 4 := by
-    rcases own.2.1.1 with keyPrefix | keyPrefix <;> rw [keyPrefix] <;> decide
-  refine ⟨Nat.mul_comm 4 _ ▸ (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 256)).mp keyPrefix,
-    Nat.pos_of_ne_zero own.1, Nat.lt_of_le_of_lt
-      (Nat.le_trans (power_le_sum listed) valid.1.2.2.2) (by decide)⟩
-
-/-- Equal numbers written as `low + base * high` with each `low` below `base` have equal parts. -/
-private theorem digits {low other high otherHigh base : Nat} (lowBound : low < base)
-    (otherBound : other < base) (same : low + base * high = other + base * otherHigh) :
-    low = other ∧ high = otherHigh := by
-  have pos : 0 < base := Nat.lt_of_le_of_lt (Nat.zero_le _) lowBound
-  have mod := congrArg (· % base) same
-  have div := congrArg (· / base) same
-  simp only [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt lowBound, Nat.mod_eq_of_lt otherBound]
-    at mod
-  simp only [Nat.add_mul_div_left _ _ pos, Nat.div_eq_of_lt lowBound,
-    Nat.div_eq_of_lt otherBound, Nat.zero_add] at div
-  exact ⟨mod, div⟩
-
-private theorem setHash_injective_bounded : ∀ {members others : List Member},
-    (∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
-    (∀ member ∈ others, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
-    setHash members = setHash others → members = others
+private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)},
+    (∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
+    (∀ leaf ∈ others, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
+    encodeLeaves leaves = encodeLeaves others → leaves = others
   | [], [], _, _, _ => rfl
-  | [], other :: _, _, bounds, same => by
-    have bound := bounds other List.mem_cons_self
-    have parts := digits (base := (4 * 2^256)) (high := 0)
-      (Nat.mul_pos (by decide) (Nat.two_pow_pos 256)) bound.1 same
-    have powers := digits (base := 2^61) (high := 0) (Nat.two_pow_pos 61) bound.2.2 parts.2
-    exact absurd powers.1 (Nat.ne_of_lt bound.2.1)
-  | member :: _, [], bounds, _, same => by
-    have bound := bounds member List.mem_cons_self
-    have parts := digits (otherHigh := 0) bound.1
-      (Nat.mul_pos (by decide) (Nat.two_pow_pos 256)) same
-    have powers := digits (otherHigh := 0) bound.2.2 (Nat.two_pow_pos 61) parts.2
-    exact absurd powers.1 (Nat.ne_of_gt bound.2.1)
-  | ⟨key, power⟩ :: rest, ⟨otherKey, otherPower⟩ :: others, bounds, otherBounds, same => by
+  | [], (_, _) :: _, _, bounds, same => by
+    have := bounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same this
+    omega
+  | (_, _) :: _, [], bounds, _, same => by
+    have := bounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same this
+    omega
+  | (key, power) :: rest, (other, otherPower) :: others, bounds, otherBounds, same => by
     have own := bounds _ List.mem_cons_self
-    have other := otherBounds _ List.mem_cons_self
-    have parts := digits own.1 other.1 same
-    have powers := digits own.2.2 other.2.2 parts.2
-    dsimp only at parts powers
-    rw [parts.1, powers.1, setHash_injective_bounded
-      (fun m listed ↦ bounds m (List.mem_cons_of_mem _ listed))
-      (fun m listed ↦ otherBounds m (List.mem_cons_of_mem _ listed)) powers.2]
+    have others' := otherBounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same own others'
+    have parts : key = other ∧ power = otherPower ∧ encodeLeaves rest = encodeLeaves others := by omega
+    rw [parts.1, parts.2.1, encodeLeaves_injective
+      (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
+      (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
 
-/-- The fixture hash satisfies the cryptographic premise `setHashInjective`. -/
-private theorem setHash_injective (members others : List Member)
-    (valid : validMembers committeeRules members = true)
-    (otherValid : validMembers committeeRules others = true)
-    (same : setHash members = setHash others) : members = others :=
-  setHash_injective_bounded (valid_bounded valid) (valid_bounded otherValid) same
+/-- `digest` is collision free on the leaves of valid sets, as `stock_hash_binds_sets` asks. -/
+private theorem digest_collisionFree (leaves : List (Nat × Nat))
+    (valid : ∀ leaf ∈ leaves, validKey committeeRules leaf.1 = true ∧
+      0 < leaf.2 ∧ leaf.2 ≤ maxPower)
+    (other : List (Nat × Nat)) (same : digest leaves = digest other) : leaves = other := by
+  have fits : ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 := by
+    intro leaf listed
+    obtain ⟨key, positive, bounded⟩ := valid leaf listed
+    simp only [validKey, limit256, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at key
+    have keyPrefix : (leaf.1 : Nat) / 2^256 = 2 ∨ (leaf.1 : Nat) / 2^256 = 3 := key.1.1
+    simp only [maxPower] at bounded
+    omega
+  unfold digest at same
+  rw [ite_eq_left fits] at same
+  split at same
+  next bounded => exact encodeLeaves_injective fits bounded (Nat.add_left_cancel same)
+  next => omega
+
+/-- The stock validator-set hash, with `digest` in place of the Merkle root. -/
+private def setHash (members : List Member) : Hash :=
+  digest (NodeRun.stockLeaves id members)
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -116,6 +96,9 @@ private def rules : BoundaryRules :=
       ([left, right].find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map
         (·.input),
     setHash⟩
+
+private theorem setHash_binds : rules.SetHashBinds := fun _ _ valid _ ↦
+  NodeRun.stock_hash_binds_sets (fun _ ↦ rfl) digest_collisionFree (fun _ _ _ _ ↦ id) _ _ valid
 
 private def atOrigin (blocks : List SegmentBlock) : Segment := ⟨⟨40, 0, 0⟩, ⟨[], []⟩, blocks⟩
 
@@ -151,14 +134,14 @@ example : ∀ member ∈ commonSigners verify chainId initial (commitAt a 41 0 7
 
 -- Theorem 2's premises hold together: two accepted runs from the origin conflict at 41.
 example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
-  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_injective
+  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
   (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
   (by decide +kernel) rfl rfl conflict
 
 -- The cross-round case: the same fork with the right commit in round 1. Theorem 2 still
 -- attributes `a`, but the vote pair spans two rounds.
 example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
-  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_injective
+  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
   (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
   (by decide +kernel) rfl rfl
   (⟨left, List.mem_singleton_self _, later, List.mem_singleton_self _, rfl, rfl, by decide⟩ :
@@ -198,7 +181,7 @@ private theorem leftSets (height : Nat) (members : List Member)
 -- Byzantine, and the honesty premise is vacuous without a fork.
 example : ∀ height, ¬ ConflictAt [left] [left] height :=
   accepted_landings_agree (verify := verify) (chainId := chainId) (origin := origin)
-    (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_injective
+    (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
     (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
     (by decide +kernel) rfl rfl (fun _ ↦ false)
     (fun height members selected ↦ by

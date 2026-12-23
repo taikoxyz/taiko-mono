@@ -35,8 +35,17 @@ structure BoundaryRules where
   alternative in PROOF-6.2-33 serves only these settings. Other Inbox reads and all
   anchors in (p,h] require ordinary authentication under PROOF-6.2-11. -/
   openParentDecision : Nat → Hash → Option DecisionInput
-  /-- Stock validator commitment in the order supplied, over keys and powers. -/
+  /-- The `validators_hash` of the set that holds the listed members. CometBFT orders them by
+  power, then address, before it hashes them, so the list's own order does not matter. -/
   hashValidatorSet : List Member → Hash
+
+/-- The hash separates valid sets and ignores the order their members are listed in. 4.3 lists a
+candidate in seat order, fallback keys ascend, and a header hashes CometBFT's order. Collision
+resistance of the stock hash and of key addresses discharges it. -/
+def BoundaryRules.SetHashBinds (rules : BoundaryRules) : Prop :=
+  ∀ members others, validMembers rules.committee members = true →
+    validMembers rules.committee others = true →
+    (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others)
 
 structure ValidatorOpenings where
   current : List Member

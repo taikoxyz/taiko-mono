@@ -173,89 +173,59 @@ example : ∃ next, advanceValidators identity genesisState replacement = some n
     (cometWeights next.next).Perm (weights identity replacement) :=
   node_update_accepted identity_lossless started ran List.mem_cons_self (by decide)
 
-private def encodeSet : List Member → Hash
+set_option exponentiation.threshold 320
+
+private def encodeLeaves : List (Nat × Nat) → Nat
   | [] => 0
-  | member :: rest => member.key + 4 * 2^256 * (member.power + 2^61 * encodeSet rest)
+  | (key, power) :: rest => key + 2^258 * (power + 2^61 * encodeLeaves rest)
 
-/-- An injective encoding of the lists whose keys and powers fit it, standing in for the stock
-validator-set hash. Every valid set fits, and every other list hashes to 0. -/
-private def setHash (members : List Member) : Hash :=
-  if ∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61 then
-    1 + encodeSet members
-  else 0
+/-- Injective on leaves that fit it. Leaves of a valid set fit, and any other list gives 0. -/
+private def digest (leaves : List (Nat × Nat)) : Nat :=
+  if ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 then 1 + encodeLeaves leaves else 0
 
-private theorem power_le_sum : ∀ {members : List Member} {member : Member},
-    member ∈ members → member.power ≤ (members.map Member.power).sum
-  | [], _, absent => nomatch absent
-  | head :: rest, member, listed => by
-    simp only [List.map_cons, List.sum_cons]
-    rcases List.mem_cons.mp listed with same | inRest
-    · rw [same]; omega
-    · have := power_le_sum inRest; omega
-
-private theorem valid_bounded {members : List Member}
-    (valid : validMembers rules members = true) :
-    ∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61 := by
-  simp only [validMembers, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at valid
-  intro member listed
-  have own := valid.2 member listed
-  simp only [validKey, rules, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
-    decide_eq_true_eq] at own
-  obtain ⟨nonzero, -, keyPrefix, -⟩ := own
-  have bounded : member.key / limit256 < 4 := by rw [keyPrefix]; decide
-  refine ⟨Nat.mul_comm 4 _ ▸ (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 256)).mp bounded,
-    Nat.pos_of_ne_zero nonzero, Nat.lt_of_le_of_lt
-      (Nat.le_trans (power_le_sum listed) valid.1.2.2.2) (by decide)⟩
-
-/-- Equal numbers written as `low + base * high` with each `low` below `base` have equal parts. -/
-private theorem digits {low other high otherHigh base : Nat} (lowBound : low < base)
-    (otherBound : other < base) (same : low + base * high = other + base * otherHigh) :
-    low = other ∧ high = otherHigh := by
-  have pos : 0 < base := Nat.lt_of_le_of_lt (Nat.zero_le _) lowBound
-  have mod := congrArg (· % base) same
-  have div := congrArg (· / base) same
-  simp only [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt lowBound, Nat.mod_eq_of_lt otherBound]
-    at mod
-  simp only [Nat.add_mul_div_left _ _ pos, Nat.div_eq_of_lt lowBound,
-    Nat.div_eq_of_lt otherBound, Nat.zero_add] at div
-  exact ⟨mod, div⟩
-
-private theorem encodeSet_injective : ∀ {members others : List Member},
-    (∀ member ∈ members, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
-    (∀ member ∈ others, member.key < (4 * 2^256) ∧ 0 < member.power ∧ member.power < 2^61) →
-    encodeSet members = encodeSet others → members = others
+private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)},
+    (∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
+    (∀ leaf ∈ others, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
+    encodeLeaves leaves = encodeLeaves others → leaves = others
   | [], [], _, _, _ => rfl
-  | [], other :: _, _, bounds, same => by
-    have bound := bounds other List.mem_cons_self
-    have parts := digits (base := (4 * 2^256)) (high := 0)
-      (Nat.mul_pos (by decide) (Nat.two_pow_pos 256)) bound.1 same
-    have powers := digits (base := 2^61) (high := 0) (Nat.two_pow_pos 61) bound.2.2 parts.2
-    exact absurd powers.1 (Nat.ne_of_lt bound.2.1)
-  | member :: _, [], bounds, _, same => by
-    have bound := bounds member List.mem_cons_self
-    have parts := digits (otherHigh := 0) bound.1
-      (Nat.mul_pos (by decide) (Nat.two_pow_pos 256)) same
-    have powers := digits (otherHigh := 0) bound.2.2 (Nat.two_pow_pos 61) parts.2
-    exact absurd powers.1 (Nat.ne_of_gt bound.2.1)
-  | ⟨_, _⟩ :: _, ⟨_, _⟩ :: _, bounds, otherBounds, same => by
+  | [], (_, _) :: _, _, bounds, same => by
+    have := bounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same this
+    omega
+  | (_, _) :: _, [], bounds, _, same => by
+    have := bounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same this
+    omega
+  | (key, power) :: rest, (other, otherPower) :: others, bounds, otherBounds, same => by
     have own := bounds _ List.mem_cons_self
-    have other := otherBounds _ List.mem_cons_self
-    have parts := digits own.1 other.1 same
-    have powers := digits own.2.2 other.2.2 parts.2
-    dsimp only at parts powers
-    rw [parts.1, powers.1, encodeSet_injective
-      (fun m listed ↦ bounds m (List.mem_cons_of_mem _ listed))
-      (fun m listed ↦ otherBounds m (List.mem_cons_of_mem _ listed)) powers.2]
+    have others' := otherBounds _ List.mem_cons_self
+    simp only [encodeLeaves] at same own others'
+    have parts : key = other ∧ power = otherPower ∧ encodeLeaves rest = encodeLeaves others := by omega
+    rw [parts.1, parts.2.1, encodeLeaves_injective
+      (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
+      (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
 
-/-- The fixture hash satisfies the light client's cryptographic premise. -/
-private theorem setHash_binding (members others : List Member)
-    (valid : validMembers rules members = true) (same : setHash members = setHash others) :
-    members = others := by
-  unfold setHash at same
-  rw [ite_eq_left (valid_bounded valid)] at same
+/-- `digest` is collision free on the leaves of valid sets, as `stock_hash_binds_sets` asks. -/
+private theorem digest_collisionFree (leaves : List (Nat × Nat))
+    (valid : ∀ leaf ∈ leaves, validKey rules leaf.1 = true ∧
+      0 < leaf.2 ∧ leaf.2 ≤ PerBlockCommittee.maxPower)
+    (other : List (Nat × Nat)) (same : digest leaves = digest other) : leaves = other := by
+  have fits : ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 := by
+    intro leaf listed
+    obtain ⟨key, positive, bounded⟩ := valid leaf listed
+    simp only [validKey, limit256, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at key
+    have keyPrefix : (leaf.1 : Nat) / 2^256 = 2 ∨ (leaf.1 : Nat) / 2^256 = 3 := key.1.1
+    simp only [PerBlockCommittee.maxPower] at bounded
+    omega
+  unfold digest at same
+  rw [ite_eq_left fits] at same
   split at same
-  next bounded => exact encodeSet_injective (valid_bounded valid) bounded (Nat.add_left_cancel same)
-  next => exact absurd same (Nat.ne_of_gt (Nat.add_pos_left Nat.one_pos _))
+  next bounded => exact encodeLeaves_injective fits bounded (Nat.add_left_cancel same)
+  next => omega
+
+/-- The stock validator-set hash, with `digest` in place of the Merkle root. -/
+private def setHash (members : List Member) : Hash :=
+  digest (stockLeaves identity.address members)
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -287,6 +257,11 @@ private def guestRules : BoundaryRules :=
     fun height hash ↦
       (landed.find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map (·.input),
     setHash⟩
+
+private theorem setHash_binds : ∀ members others, validMembers rules members = true →
+    (setHash members = setHash others ↔ members.Perm others) :=
+  stock_hash_binds_sets (rules := guestRules) (fun _ ↦ rfl) digest_collisionFree
+    fun _ _ valid otherValid ↦ (identity_lossless _ _ valid otherValid).2.2.2
 
 /-- One landing over (100,106] of the node's blocks. -/
 private def landing : Segment := ⟨⟨100, 0, 0⟩, ⟨[], []⟩, landed⟩
@@ -321,8 +296,25 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     ∃ s ∈ states, s.height + 1 = blk.header.height ∧
       (cometWeights s.current).Perm (weights identity members) :=
   fun _ listed ↦ node_signs_landed (verify := verify) (chainId := chainId)
-    identity_lossless started ran (fun _ _ valid _ ↦ setHash_binding _ _ valid) terminalOpens rfl
+    identity_lossless started ran (fun _ _ valid _ ↦ setHash_binds _ _ valid) terminalOpens rfl
     (by decide) landingAccepted sameExecution listed
+
+/-- `members` in the order CometBFT lists them. -/
+private def cometOrder (members : List Member) : List Member :=
+  (stockLeaves identity.address members).map fun leaf ↦ ⟨leaf.1, leaf.2⟩
+
+-- 4.3 lists the sets for 103 and 104 in seat order and CometBFT lists them by power. A landing from
+-- 103 that opens them in either order is accepted, and one that changes a power is not.
+example :
+    let accepted (current next : List Member) : Bool :=
+      acceptSegment guestRules verify chainId origin originKeys
+        ⟨⟨103, 703, 803⟩, ⟨current, next⟩, landed.drop 3⟩
+    (nodeSet 103).map (·.key % limit256) = [3, 1, 2, 4] ∧
+    (cometOrder (nodeSet 103)).map (·.key % limit256) = [3, 2, 1, 4] ∧
+    accepted (nodeSet 103) (nodeSet 104) = true ∧
+    accepted (cometOrder (nodeSet 103)) (cometOrder (nodeSet 104)) = true ∧
+    accepted (nodeSet 103) ((nodeSet 104).map ({ · with power := 1 })) = false := by
+  decide +kernel
 
 /-- The node's own sets for s − 2, s − 1 and s. -/
 private def setsAt (s : Nat) : BootstrapSets := ⟨nodeSet (s - 2), nodeSet (s - 1), nodeSet s⟩
@@ -347,7 +339,7 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, 102 < blk.header.height 
         (blocks.drop (blk.header.height - 102)) = some (run.drop before.length) :=
   fun blk listed above ↦ started_node_agrees (rules := guestRules) (verify := verify)
     (chainId := chainId) identity_lossless started
-    ((List.take_append_drop _ blocks).symm ▸ ran) setHash_binding terminalOpens rfl (by decide)
+    ((List.take_append_drop _ blocks).symm ▸ ran) setHash_binds terminalOpens rfl (by decide)
     landingAccepted sameExecution listed above (prefixLength blk listed above)
     (clientAccepts blk listed above)
 

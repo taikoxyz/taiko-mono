@@ -300,11 +300,67 @@ private theorem blockStart_decides {rules : Rules} {staking : L2Staking.State}
         cases Option.some.inj equal <;>
         exact decided
 
+/-- CometBFT keeps one list for a valid 4.3 set, whatever order its members are listed in. -/
+theorem ordered_validators_perm {rules : Rules} {identity : ValidatorIdentity}
+    {members others : List Member} (identityLossless : lossless rules identity)
+    (valid : PerBlockCommittee.validMembers rules others = true) (same : members.Perm others) :
+    ValidatorState.ordered (identity.validators members) =
+      ValidatorState.ordered (identity.validators others) :=
+  ValidatorState.ordered_congr (same.map _)
+    (ValidatorState.validMembers_iff.mp (validators_valid identityLossless valid)).2.1
+
 private theorem weights_ordered (identity : ValidatorIdentity) (members : List Member) :
     (cometWeights (ValidatorState.ordered (identity.validators members))).Perm
       (weights identity members) := by
   simpa [cometWeights, weights, ValidatorIdentity.validators, Function.comp_def] using
     (ValidatorState.ordered_perm (identity.validators members)).map fun v ↦ (v.key, v.power)
+
+private theorem power_le_sum : ∀ {members : List Member} {member : Member},
+    member ∈ members → member.power ≤ (members.map Member.power).sum
+  | head :: rest, member, listed => by
+    simp only [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp listed with rfl | inRest
+    · omega
+    · have := power_le_sum inRest; omega
+
+/-- The stock `validators_hash`, a digest of `stockLeaves`, meets the hash premise of the landing
+theorems. `collisionFree` says that leaves with valid keys and powers from 1 to MAX share their
+digest with no other list, and `addresses` that two valid keys never share an address. -/
+theorem stock_hash_binds_sets {rules : PerBlockGuest.BoundaryRules} {address : Hash → Nat}
+    {digest : List (Hash × Nat) → Hash}
+    (stock : ∀ members, rules.hashValidatorSet members = digest (stockLeaves address members))
+    (collisionFree : ∀ leaves, (∀ leaf ∈ leaves, validKey rules.committee leaf.1 = true ∧
+      0 < leaf.2 ∧ leaf.2 ≤ PerBlockCommittee.maxPower) →
+        ∀ other, digest leaves = digest other → leaves = other)
+    (addresses : ∀ key other, validKey rules.committee key = true →
+      validKey rules.committee other = true → address key = address other → key = other) :
+    ∀ members others, PerBlockCommittee.validMembers rules.committee members = true →
+      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others) := by
+  intro members others valid
+  simp only [PerBlockCommittee.validMembers, Bool.and_eq_true, decide_eq_true_eq,
+    List.all_eq_true, bne_iff_ne, ne_eq] at valid
+  obtain ⟨⟨-, -, keys, sized⟩, each⟩ := valid
+  rw [stock, stock]
+  constructor
+  · intro same
+    have leaves : stockLeaves address members = stockLeaves address others := by
+      refine collisionFree _ (fun leaf listed ↦ ?_) _ same
+      obtain ⟨m, member, rfl⟩ :=
+        List.mem_map.mp ((weights_ordered ⟨id, address⟩ members).mem_iff.mp listed)
+      exact ⟨(each m member).2, Nat.pos_of_ne_zero (each m member).1,
+        Nat.le_trans (power_le_sum member) sized⟩
+    have listed := (weights_ordered ⟨id, address⟩ members).symm.trans
+      ((show cometWeights _ = cometWeights _ from leaves) ▸ weights_ordered ⟨id, address⟩ others)
+    simpa [weights, Function.comp_def] using
+      listed.map fun entry : Hash × Nat ↦ (⟨entry.1, entry.2⟩ : Member)
+  · intro same
+    have distinct : ((ValidatorIdentity.validators ⟨id, address⟩ members).map
+        ValidatorState.Validator.address).Nodup := by
+      simp only [ValidatorIdentity.validators, List.map_map]
+      exact nodup_map_of_injOn (ValidatorState.nodup_of_nodup_map keys) fun a ha b hb equal ↦
+        ValidatorState.inj_of_nodup_map keys ha hb (addresses _ _ (each a ha).2 (each b hb).2 equal)
+    exact congrArg (fun set ↦ digest (cometWeights set))
+      (ValidatorState.ordered_congr (same.symm.map _) distinct).symm
 
 /-- The node's state committed at h holds the 4.3 sets for h (above the origin), h + 1 and h + 2 in
 CometBFT order. -/
@@ -588,10 +644,7 @@ theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlo
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : nodeRun rules.committee identity origin chainGeneration staking genesis blocks =
       some trace)
-    (setHashInjective : ∀ members others,
-      PerBlockCommittee.validMembers rules.committee members = true →
-      PerBlockCommittee.validMembers rules.committee others = true →
-      rules.hashValidatorSet members = rules.hashValidatorSet others → members = others)
+    (setHashBinds : rules.SetHashBinds)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -610,7 +663,7 @@ theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlo
           some members ∧
         ∃ s ∈ genesis :: trace.map NodeBlock.validators, s.height + 1 = blk.header.height ∧
           (cometWeights s.current).Perm (weights identity members) := by
-  obtain ⟨⟨members, -, guestSet, -⟩, -⟩ := LandingSegment.landed_run_covered setHashInjective
+  obtain ⟨⟨members, -, guestSet, -⟩, -⟩ := LandingSegment.landed_run_covered setHashBinds
     postStateOpening fromOrigin chained accepted landed
   have nodeSet := signingSet_input guestSet fun input read ↦ by
     obtain ⟨b, member, height, rfl⟩ := landedInput_some read
