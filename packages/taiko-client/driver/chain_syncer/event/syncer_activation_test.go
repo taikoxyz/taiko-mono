@@ -81,6 +81,7 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 		name        string
 		l1Head      int64
 		newL1Block  bool
+		dropL1Head  bool
 		origins     map[string]*rawdb.L1Origin
 		lostL2Block int64
 		want        []string
@@ -111,6 +112,13 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			l1Head:     2,
 			newL1Block: true,
 			origins:    proposal3In(6, common.Hash{1}),
+			want:       []string{"0x1"},
+		},
+		{
+			name:       "L1 node is behind, its head block with proposal 2 is reorged before the first sync",
+			l1Head:     3,
+			dropL1Head: true,
+			origins:    derived,
 			want:       []string{"0x1"},
 		},
 		{
@@ -161,10 +169,13 @@ func TestProcessL1BlocksAfterRestart(t *testing.T) {
 			defer cancel()
 			chain := &reorgedChain{origins: maps.Clone(tt.origins), newL1Block: tt.newL1Block, lostL2Block: tt.lostL2Block}
 			syncer := newReorgedChainSyncer(ctx, t, chain, tt.l1Head)
+			if tt.dropL1Head {
+				chain.l1[tt.l1Head] = &types.Header{Number: big.NewInt(tt.l1Head), Difficulty: common.Big1}
+			}
 
 			require.NoError(t, syncer.ProcessL1Blocks(ctx))
 			require.Equal(t, tt.want, chain.inserted)
-			require.Equal(t, chain.l1[tt.l1Head].Hash(), syncer.state.GetL1Current().Hash())
+			require.Equal(t, syncer.state.GetL1Head().Hash(), syncer.state.GetL1Current().Hash())
 		})
 	}
 }
@@ -211,7 +222,8 @@ func l1Header(number int64) *types.Header {
 	return &types.Header{Number: big.NewInt(number), Difficulty: common.Big0}
 }
 
-// proposalL1Blocks maps the proposals on the canonical L1 chain to their L1 blocks.
+// proposalL1Blocks maps the proposals on the canonical L1 chain to their L1 blocks. If a block is reorged, its
+// proposal is gone.
 var proposalL1Blocks = map[int64]int64{1: 1, 2: 3, 3: 5}
 
 // reorgedChain serves the canonical L1 chain up to the head of the L1 node, and an L2 execution engine in
@@ -235,7 +247,7 @@ func (c *reorgedChain) Call(args map[string]any, at gethrpc.BlockNumberOrHash) (
 		}
 		nextProposalID, lastProposalBlock := int64(1), int64(1)
 		for _, height := range proposalL1Blocks {
-			if height <= l1Block {
+			if height <= l1Block && c.hasProposal(height) {
 				nextProposalID++
 				lastProposalBlock = max(lastProposalBlock, height)
 			}
@@ -257,11 +269,15 @@ func (c *reorgedChain) Call(args map[string]any, at gethrpc.BlockNumberOrHash) (
 	}
 }
 
+func (c *reorgedChain) hasProposal(height int64) bool {
+	return c.l1[height].Hash() == l1Header(height).Hash()
+}
+
 func (c *reorgedChain) GetLogs(query struct{ FromBlock, ToBlock gethrpc.BlockNumber }) ([]types.Log, error) {
 	event := encoding.ShastaInboxABI.Events["Proposed"]
 	logs := []types.Log{}
 	for id, height := range proposalL1Blocks {
-		if height < query.FromBlock.Int64() || height > query.ToBlock.Int64() {
+		if height < query.FromBlock.Int64() || height > query.ToBlock.Int64() || !c.hasProposal(height) {
 			continue
 		}
 		data, err := event.Inputs.NonIndexed().Pack(
