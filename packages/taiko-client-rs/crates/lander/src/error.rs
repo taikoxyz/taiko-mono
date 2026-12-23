@@ -24,8 +24,8 @@ pub enum LanderError {
     /// The landing account cannot pay for the transaction.
     #[error("the landing account has insufficient funds")]
     InsufficientFunds,
-    /// The landing was not mined for another reason.
-    #[error("landing not mined: {0}")]
+    /// The landing was not confirmed for another reason.
+    #[error("landing not confirmed: {0}")]
     Transaction(String),
     /// Blocks do not fit one landing or one proof.
     #[error("lander capacity exceeded: {0}")]

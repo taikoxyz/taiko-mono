@@ -31,7 +31,7 @@ impl LanderMetrics {
         set_u64(&METRICS.payload_bytes, u64::try_from(payload_bytes).unwrap_or(u64::MAX));
     }
 
-    /// Count a mined landing by its outcome, and what it paid on L1.
+    /// Count a confirmed landing by its outcome, and what it paid on L1.
     pub fn landing(receipt: &LandingReceipt) {
         let outcome = if receipt.success { "settled" } else { "reverted" };
         METRICS.landings.with_label_values(&[outcome]).inc();
@@ -101,11 +101,11 @@ struct Metrics {
     batch_blobs: IntGauge,
     /// Encoded V6 payload size before blob field-element coding.
     payload_bytes: IntGauge,
-    /// Mined landings by outcome.
+    /// Confirmed landings by outcome.
     landings: IntCounterVec,
-    /// ETH that mined landings paid on L1.
+    /// ETH that confirmed landings paid on L1.
     l1_fees_eth: Counter,
-    /// Landing transactions replaced with higher fees.
+    /// Timed replacements with higher fees.
     tx_gas_bumps: IntCounter,
     /// Publishes that got no answer or an RPC error.
     tx_publish_errors: IntCounter,
@@ -134,7 +134,7 @@ static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
     }
     let landings = register(
         IntCounterVec::new(
-            Opts::new("lander_landings_total", "Mined landings by outcome"),
+            Opts::new("lander_landings_total", "Confirmed landings by outcome"),
             &["outcome"],
         )
         .expect("valid landing metric"),
@@ -157,13 +157,13 @@ static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
         l1_fees_eth: register(
             Counter::new(
                 "lander_l1_fees_eth_total",
-                "ETH that mined landings paid on L1, reverted ones included",
+                "ETH that confirmed landings paid on L1, reverted ones included",
             )
             .expect("valid fee metric"),
         ),
         tx_gas_bumps: counter(
             "lander_tx_gas_bumps_total",
-            "Landing transactions replaced with higher fees",
+            "Timed replacements of landing transactions with higher fees",
         ),
         tx_publish_errors: counter(
             "lander_tx_publish_errors_total",
@@ -217,7 +217,7 @@ mod tests {
         for (reason, error) in [
             ("proof", LanderError::Proof("late".into())),
             ("insufficient_funds", LanderError::InsufficientFunds),
-            ("transaction", LanderError::Transaction("not mined".into())),
+            ("transaction", LanderError::Transaction("not confirmed".into())),
         ] {
             assert!(error.is_retryable(), "{error}");
             let sample = format!("lander_retries_total{{reason=\"{reason}\"}}");

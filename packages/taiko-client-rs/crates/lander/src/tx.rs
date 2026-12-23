@@ -203,12 +203,12 @@ mod tests {
             tx_error(TxManagerError::InsufficientFunds),
             LanderError::InsufficientFunds
         ));
-        for unmined in [
+        for unconfirmed in [
             TxManagerError::NonceTooLow,
             TxManagerError::MempoolDeadlineExpired,
             TxManagerError::FeeLimitExceeded { fee: 2, ceiling: 1 },
         ] {
-            assert!(matches!(tx_error(unmined), LanderError::Transaction(_)));
+            assert!(matches!(tx_error(unconfirmed), LanderError::Transaction(_)));
         }
     }
 

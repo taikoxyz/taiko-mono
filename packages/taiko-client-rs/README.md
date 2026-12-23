@@ -746,12 +746,15 @@ cannot show it. These series tell why a running process makes no progress:
   waits without it. A full node does not export it.
 - `lander_retries_total{reason}` counts failed attempts. `proof` means that the prover failed or
   missed `--proof.timeout`, `insufficient_funds` that the L1 node refused the landing for lack of
-  funds, and `transaction` that the landing was not mined for another reason. A low balance can also
-  revert the gas estimate, which stops the lander, so monitor the landing account's balance too.
-- `lander_landings_total{outcome}` counts mined landings as `settled` or `reverted`, and
-  `lander_l1_fees_eth_total` is the ETH that both paid on L1.
-- `lander_tx_gas_bumps_total` counts landing transactions replaced with higher fees, and
-  `lander_tx_publish_errors_total` sends that got no answer or an RPC error from the L1 node.
+  funds, and `transaction` that the landing was not confirmed for another reason. A low balance can
+  also revert the gas estimate, which stops the lander, so monitor the account's balance too.
+- `lander_landings_total{outcome}` counts confirmed landings as `settled` or `reverted`, and
+  `lander_l1_fees_eth_total` is the ETH that both paid on L1. Neither covers a landing that is mined
+  but that the lander could not confirm before `--tx.send-timeout`.
+- `lander_tx_gas_bumps_total` counts the replacements with higher fees that the lander sends every
+  `--tx.resubmission-timeout`. It does not count a replacement sent at once because the L1 node
+  refused the fees.
+- `lander_tx_publish_errors_total` counts sends that got no answer or an RPC error from the L1 node.
 
 ## Development
 
