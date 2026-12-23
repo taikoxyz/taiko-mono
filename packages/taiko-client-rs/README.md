@@ -656,6 +656,9 @@ well.
   that, restart only a validator that no longer works. Keep the voting power of all validators that
   restart in that height well below 1/3, across all operators. A restart of `abci` counts, because
   CometBFT restarts with it.
+  If more of them must restart, keep them stopped and use
+  [governance recovery](docs/governance-recovery.md) instead. The new generation has its own chain
+  ID, so no old lock applies. The recovery discards the blocks above the latest landed checkpoint.
 - After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
   blocks is bootstrapped anew ([Start decision](#start-decision)).
 - Before it opens its ABCI socket, the app picks the highest state it retains whose block and state
