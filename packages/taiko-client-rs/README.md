@@ -471,6 +471,10 @@ sign, consensus halts until enough of them return or governance recovery replace
    unconditional_peer_ids = "<sentry id>,…"          # the only nodes that may dial it
    ```
 
+   A validator that [joins at a landed checkpoint](#join-at-a-landed-checkpoint) also needs
+   `[statesync]` `rpc_servers`, and may need a longer `trust_period`
+   ([Start decision](#start-decision)).
+
    Keep every other setting that `etna-comet init` wrote. For a validator, `etna-comet start` sets what
    START-10-6 requires, whatever `config.toml` or a `CMT_*` variable says (`fixValidatorSettings` in
    [`start.go`](tools/etna-comet/start.go)). This includes peer exchange off, no inbound slot for
