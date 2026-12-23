@@ -9,6 +9,7 @@ on:
     tags:
       - "taiko-alethia-client-rs-v*"
     paths:
+      - "packages/protocol/contracts/layer1/etna/iface/IEtnaInbox.sol"
       - "packages/taiko-client-rs/**"
       - ".github/workflows/taiko-client-rs--docker.yml"
 
