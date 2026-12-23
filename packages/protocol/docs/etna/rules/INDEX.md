@@ -210,17 +210,17 @@
 | DATA-5.3-8     | rule       | Retry missing inputs and reject candidates that fail authentication                                                                                  | 5.3     | [5.3](vectors/5.3.md#data-53-8)       |
 | DATA-5.3-9     | retired    | Archive authentication; private history is separate                                                                                                  | 5.3     | [5.3](vectors/5.3.md#data-53-9)       |
 | DATA-5.3-9a    | rule       | Continuous public snapshot-to-latest path; separate app history and detection limits                                                                 | 5.3     | [5.3](vectors/5.3.md#data-53-9a)      |
-| DATA-5.4-1     | rule       | Start at a landed checkpoint s above o; at startup the app derives the trust root: s, its slot 257 Comet hash and ELHash(s)                          | 5.4     | [5.4](vectors/5.4.md#data-54-1)       |
+| DATA-5.4-1     | rule       | Start two blocks below a landed checkpoint s more than two above o; at startup the app derives the trust root: s and its slot 257 Comet hash         | 5.4     | [5.4](vectors/5.4.md#data-54-1)       |
 | DATA-5.4-2     | retired    | Authenticate the gossip and anchor window and EL ancestors; s+1 set from header(s), s+2 set from the state at s; missBitmap checked from s+1         | 5.4     | [5.4](vectors/5.4.md#data-54-2)       |
-| DATA-5.4-2a    | rule       | App state after s: genesis document and everything else derived from its own EL and finalized L1                                                     | 5.4     | [5.4](vectors/5.4.md#data-54-2a)      |
+| DATA-5.4-2a    | rule       | App state after s − 2: genesis document and everything else derived from its own EL and finalized L1                                                 | 5.4     | [5.4](vectors/5.4.md#data-54-2a)      |
 | DATA-5.4-3     | retired    | Derive priorities and proposers from header(s)'s app_hash; rebuild app metadata and stock stores of the window                                       | 5.4     | [5.4](vectors/5.4.md#data-54-3)       |
-| DATA-5.4-3a    | rule       | CometBFT state after s from its own offline bootstrap, priorities included; the set that signs s from s+1's LastCommit                               | 5.4     | [5.4](vectors/5.4.md#data-54-3a)      |
-| DATA-5.4-4     | rule       | EL at s first, synced from its peers or installed, with canonical indexes max(o,s-U+1)..s, checked by the app at startup; Info reports ELHash(s)     | 5.4     | [5.4](vectors/5.4.md#data-54-4)       |
+| DATA-5.4-3a    | rule       | CometBFT state after s − 2 from its own offline bootstrap, priorities included; the set that signs s − 2 from the LastCommit of s − 1                | 5.4     | [5.4](vectors/5.4.md#data-54-3a)      |
+| DATA-5.4-4     | rule       | EL at s first, synced from its peers or installed, with canonical indexes max(o,s-U-1)..s, checked by the app at startup; Info reports ELHash(s − 2) | 5.4     | [5.4](vectors/5.4.md#data-54-4)       |
 | DATA-5.4-5     | retired    | Durable import; reject bad candidates, safety-halt on authenticated contradictions                                                                   | 5.4     | [5.4](vectors/5.4.md#data-54-5)       |
 | DATA-5.4-5a    | rule       | Wait on missing material, halt on contradictions; a failed startup check is operator error; a failed or interrupted bootstrap starts over            | 5.4     | [5.4](vectors/5.4.md#data-54-5a)      |
-| DATA-5.4-6     | rule       | Stock block sync from s+1 until caught up and latest-target trust checks                                                                             | 5.4     | [5.4](vectors/5.4.md#data-54-6)       |
+| DATA-5.4-6     | rule       | Stock block sync from s − 1 until caught up and latest-target trust checks                                                                           | 5.4     | [5.4](vectors/5.4.md#data-54-6)       |
 | DATA-5.4-7     | rule       | A start never imports, resets or replaces signing state                                                                                              | 5.4     | [5.4](vectors/5.4.md#data-54-7)       |
-| DATA-5.4-8     | rule       | Execution peers or an EL snapshot, RPC servers and suffix for joining nodes; archived history and where replay stops, independent evidence           | 5.4     | [5.4](vectors/5.4.md#data-54-8)       |
+| DATA-5.4-8     | rule       | Execution peers or an EL snapshot, RPC servers and suffix for joining nodes; archived history, blocks no node passes, independent evidence           | 5.4     | [5.4](vectors/5.4.md#data-54-8)       |
 | LAND-6.1-1     | rule       | land is permissionless and nonpayable                                                                                                                | 6.1     | [6.1](vectors/6.1.md#land-61-1)       |
 | LAND-6.1-1a    | rule       | Every other Inbox entry point rejects ETH                                                                                                            | 6.1     | [6.1](vectors/6.1.md#land-61-1a)      |
 | LAND-6.1-2     | rule       | Proofs and blobs cover all of (p,h], parent p to terminal h                                                                                          | 6.1     | [6.1](vectors/6.1.md#land-61-2)       |
@@ -783,7 +783,7 @@
 | 5.1     | 3   | 11      | 2                |
 | 5.2     | 9   | 35      | 1                |
 | 5.3     | 10  | 70      | 4                |
-| 5.4     | 8   | 84      | 2                |
+| 5.4     | 8   | 70      | 2                |
 | 6.1     | 15  | 54      | 4                |
 | 6.2     | 46  | 234     | 6                |
 | 6.3     | 14  | 54      | 3                |
