@@ -148,7 +148,7 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
             assert_eq!(canonical_restarted_hash, recovered_committed_hash);
             restarted.stop().await?;
             ensure!(
-                installed.app.join(abci::store::STATE_FILE).is_file(),
+                abci::Store::new(installed.app.clone()).load()?.is_some(),
                 "real recovered app store"
             );
             Ok(())

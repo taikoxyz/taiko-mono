@@ -24,14 +24,11 @@ use crate::{
     l1::{L1Error, L1Source},
     metrics::{AbciMetrics, publish_signers, set_u64},
     rules::{RuleViolation, check_chain_id},
-    server::ConnectionEpoch,
     store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
 };
 
 /// Checkpoint ancestry of anchor witnesses against the local chain.
 mod checkpoint;
-/// Recovery of committed execution payloads after an EL restart.
-mod execution_recovery;
 /// The `FinalizeBlock` and `Commit` handlers.
 mod finalize;
 /// `Info`, `Query` and `CheckTx` handlers.
@@ -222,19 +219,10 @@ pub enum AbciError {
     /// An own-L1 block the start needs is not final yet.
     #[error("waiting for own L1 finality: {0}")]
     L1Pending(String),
-    /// The EL lacks the committed head and the input to re-execute `missing` is unavailable.
-    #[error(
-        "execution engine lacks committed block {head}; the input to re-execute height {missing} \
-         is unavailable: {detail}"
-    )]
-    ExecutionInputMissing {
-        /// The committed head the EL must serve.
-        head: u64,
-        /// The lowest height whose execution input is unavailable.
-        missing: u64,
-        /// What the node is waiting for.
-        detail: String,
-    },
+    /// The EL lost the committed head under the running app. The process exits; the next start
+    /// resumes at the highest state whose block the EL holds, and CometBFT replays the rest.
+    #[error("execution engine lost committed block {0}; restart the node to replay it")]
+    ExecutionLost(u64),
     /// An external call exceeded its deadline.
     #[error("{what} timed out after {after:?}")]
     Timeout {
@@ -301,11 +289,6 @@ pub struct App<L: L1Source, E: Engine> {
     /// The liveness-pause label reported by `/status`; cleared by an accepted or built proposal
     /// and by `Commit`.
     halt: Option<String>,
-    /// The [`App::connections`] count read when the last successful EL reconcile started
-    /// ([`App::reconcile_el_once`]). While it is current, `Info` answers without EL I/O.
-    el_reconciled_epoch: Option<u64>,
-    /// The count of ABCI connections the server accepted.
-    connections: ConnectionEpoch,
     /// This process's checkpoint progress.
     trust: trust::Trust,
 }
@@ -358,7 +341,6 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
         AbciError::Timeout { .. } |
         AbciError::ElBlockMissing(_) |
         AbciError::L1Pending(_) |
-        AbciError::ExecutionInputMissing { .. } |
         AbciError::GenesisNotFinal { .. } |
         AbciError::ElSync(ElSyncError::Timeout { .. }) => ErrorClass::MissingData,
         AbciError::Recovery(
@@ -366,13 +348,9 @@ pub(super) fn classify(error: &AbciError) -> ErrorClass {
             RecoveryError::Superseded { .. } |
             RecoveryError::ConfigMismatch { .. },
         ) |
-        AbciError::Store(
-            StoreError::Corrupt { .. } |
-            StoreError::CometConflict(_) |
-            StoreError::CometCorrupt { .. } |
-            StoreError::ExecutionConflict(_) |
-            StoreError::BootstrapConflict,
-        ) => ErrorClass::Contradiction,
+        AbciError::Store(StoreError::Corrupt { .. } | StoreError::BootstrapConflict) => {
+            ErrorClass::Contradiction
+        }
         AbciError::L1(error) if error.is_integrity_failure() => ErrorClass::Contradiction,
         AbciError::L1(_) => ErrorClass::MissingData,
         AbciError::Engine(error) | AbciError::ElSync(ElSyncError::Engine(error)) => {
@@ -436,8 +414,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             verdicts: Verdicts::default(),
             preparation_cache: Mutex::default(),
             halt: None,
-            el_reconciled_epoch: None,
-            connections: ConnectionEpoch::default(),
             trust: trust::Trust::default(),
         };
         app.publish_state_metrics();
@@ -447,16 +423,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// The committed state; `None` before `InitChain`.
     pub fn state(&self) -> Option<&AppState> {
         self.state.as_ref()
-    }
-
-    /// The count of accepted ABCI connections this app shares with its server.
-    pub(crate) fn connections(&self) -> &ConnectionEpoch {
-        &self.connections
-    }
-
-    /// Whether the EL was reconciled since the server accepted its latest ABCI connection.
-    fn el_reconciled(&self) -> bool {
-        self.el_reconciled_epoch == Some(self.connections.current())
     }
 
     /// The node's own L1 source, which derefs to `L`.
@@ -830,10 +796,6 @@ mod classify_tests {
             ),
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
-            (
-                AbciError::ExecutionInputMissing { head: 7, missing: 6, detail: "sync".into() },
-                MissingData,
-            ),
             (AbciError::GenesisNotFinal { number: 1, hash }, MissingData),
             (
                 AbciError::ElSync(ElSyncError::Timeout {
@@ -879,8 +841,6 @@ mod classify_tests {
                 StoreError::Corrupt { path: PathBuf::from("s"), source: json() }.into(),
                 Contradiction,
             ),
-            (StoreError::CometConflict(1).into(), Contradiction),
-            (StoreError::CometCorrupt { height: 1, reason: "x".into() }.into(), Contradiction),
             (StoreError::BootstrapConflict.into(), Contradiction),
             (AbciError::Recovery(RecoveryError::Invalid("forged".into())), Contradiction),
             (GenesisError::Recovery(RecoveryError::Invalid("forged".into())).into(), Contradiction),
@@ -911,6 +871,7 @@ mod classify_tests {
             // Neither: startup fails the request, the trust worker retries with the reason.
             (AbciError::Trust("not final".into()), Other),
             (AbciError::NothingToCommit, Other),
+            (AbciError::ExecutionLost(7), Other),
             (AbciError::Uninitialized("FinalizeBlock"), Other),
             (AbciError::AlreadyInitialized, Other),
             (GenesisError::UnsupportedRecovery("x".into()).into(), Other),

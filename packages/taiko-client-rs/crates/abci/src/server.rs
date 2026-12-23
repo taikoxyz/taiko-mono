@@ -1,8 +1,7 @@
 //! The ABCI socket server.
 //!
 //! All of CometBFT's connections feed one sequential app worker, so the app needs no
-//! consensus-state locking. Each accepted connection bumps [`ConnectionEpoch`] so a reconnecting
-//! CometBFT's handshake reconciles the EL again.
+//! consensus-state locking.
 //!
 //! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
 //! sees a misaligned app. A safety halt runs the [`HaltHook`] and stops the worker.
@@ -12,10 +11,6 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
 };
 
 use crate::wire::{Request, Response};
@@ -125,32 +120,8 @@ impl<F: Fn(&str) + Send + 'static> HaltHook for F {
     }
 }
 
-/// The number of ABCI connections the server accepted, shared with the [`App`].
-///
-/// A change since the last EL reconciliation tells the app the next `Info` is a new handshake;
-/// RPC `/abci_info` reuses a connection and does not change it.
-#[derive(Clone, Debug, Default)]
-pub struct ConnectionEpoch(Arc<AtomicU64>);
-
-impl ConnectionEpoch {
-    /// Counts one more accepted ABCI connection.
-    pub fn bump(&self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// The number of ABCI connections accepted so far.
-    pub fn current(&self) -> u64 {
-        self.0.load(Ordering::SeqCst)
-    }
-}
-
 /// Something that answers ABCI requests one at a time: the [`App`], or a test double.
 pub trait AbciHandler: Send + 'static {
-    /// The connection count the server bumps for every accepted ABCI connection.
-    fn connection_epoch(&self) -> Option<ConnectionEpoch> {
-        None
-    }
-
     /// Looks for the latest landed checkpoint between requests, about once a second.
     fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         async { Ok(()) }
@@ -169,11 +140,6 @@ pub trait AbciHandler: Send + 'static {
 }
 
 impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
-    /// Shares the app's connection count, so that a new handshake reconciles the EL again.
-    fn connection_epoch(&self) -> Option<ConnectionEpoch> {
-        Some(self.connections().clone())
-    }
-
     fn refresh_trust(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         App::refresh_trust(self)
     }
@@ -239,7 +205,6 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
     if let ListenAddr::Unix(path) = &listen_addr {
         remove_stale_socket(addr, path).await?;
     }
-    let epoch = handler.connection_epoch().unwrap_or_default();
     if let Err(error) = handler.align_before_serving().await {
         let message = format!("before opening the ABCI socket: {error}");
         if matches!(error, AbciError::SafetyHalt(_)) {
@@ -253,7 +218,7 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
         return Err(ServerError::Alignment(message));
     }
     let (service, worker) = AppService::spawn(handler, halt);
-    let listen = listen_native(listen_addr, service, epoch);
+    let listen = listen_native(listen_addr, service);
     tokio::select! {
         result = listen => Err(ServerError::Listen {
             addr: addr.to_string(),
@@ -320,6 +285,9 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
             job = queue.recv() => job,
             _ = refresh.tick() => {
                 if let Err(error) = handler.refresh_trust().await {
+                    if matches!(error, AbciError::ExecutionLost(_)) {
+                        return error.to_string();
+                    }
                     let message = format!("checkpoint trust failed: {error}");
                     tracing::error!(
                         %message,
@@ -349,6 +317,11 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
                 let message = format!("safety halt in {method}: {reason}");
                 let _ = reply.send(Err(message.clone().into()));
                 halt.halt(&message);
+                return message;
+            }
+            Err(lost @ AbciError::ExecutionLost(_)) => {
+                let message = lost.to_string();
+                let _ = reply.send(Err(Box::new(lost)));
                 return message;
             }
             Err(error) => {
@@ -389,12 +362,7 @@ mod tests;
 const MAX_ABCI_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 
 /// Accepts independent Comet connections and cancels every connection on listener shutdown.
-/// Each accepted connection bumps `epoch` before its first request can reach the worker.
-async fn listen_native(
-    addr: ListenAddr,
-    service: AppService,
-    epoch: ConnectionEpoch,
-) -> Result<(), BoxError> {
+async fn listen_native(addr: ListenAddr, service: AppService) -> Result<(), BoxError> {
     let mut connections = tokio::task::JoinSet::new();
     match addr {
         ListenAddr::Tcp(addr) => {
@@ -403,7 +371,6 @@ async fn listen_native(
                 tokio::select! {
                     accepted = listener.accept() => {
                         let (socket, _) = accepted?;
-                        epoch.bump();
                         connections.spawn(native_connection(socket, service.clone()));
                     }
                     _ = connections.join_next(), if !connections.is_empty() => {}
@@ -416,7 +383,6 @@ async fn listen_native(
                 tokio::select! {
                     accepted = listener.accept() => {
                         let (socket, _) = accepted?;
-                        epoch.bump();
                         connections.spawn(native_connection(socket, service.clone()));
                     }
                     _ = connections.join_next(), if !connections.is_empty() => {}

@@ -52,7 +52,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             "installed the start state"
         );
         self.state = Some(state);
-        self.el_reconciled_epoch = Some(self.connections.current());
         self.publish_state_metrics();
         Ok(())
     }

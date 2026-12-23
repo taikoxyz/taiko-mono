@@ -43,18 +43,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// A cached `ProcessProposal` verdict is reused; without one the block is validated cold.
     /// Only after execution do its post-state and anchor decide the set signing `height + 2`.
     /// State stays pending until `Commit`. Invalid decisions halt; EL and L1 failures retry.
-    ///
-    /// A store with an execution floor reconciles first, so no block executes over an unchecked
-    /// one.
     pub(super) async fn finalize_block(
         &mut self,
         req: request::FinalizeBlock,
     ) -> Result<response::FinalizeBlock, AbciError> {
         let _timer = AbciMetrics::finalize_seconds().start_timer();
         let height = req.height.value();
-        if self.state.as_ref().is_some_and(|state| state.execution_floor.is_some()) {
-            self.reconcile_el_once("FinalizeBlock reconciliation").await?;
-        }
         let Some(state) = &self.state else {
             return Err(AbciError::Uninitialized("FinalizeBlock"));
         };
@@ -82,8 +76,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let hash = next.parent.hash;
         self.check_trust_candidate(height, hash, next.last_comet_hash)?;
         let finalized = next.anchor.inbox.last_checkpoint_hash;
-        self.settle(&validated.block, finalized, !cold).await?;
-        self.store.save_execution_block(&validated.block)?;
+        self.settle(state, &validated.block, finalized, !cold).await?;
 
         // CometBFT applies these updates at height + 2, so they are the diff from the set signing
         // height + 1.
@@ -187,6 +180,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             match self.miss_bitmap(state, missing).await {
                 Ok(bitmap) => return Ok(bitmap),
                 Err(wait) if wait.retryable_dependency() && !wait.requires_dependency_repair() => {
+                    self.check_committed_head(state).await?;
                     backoff.wait(SEAT_WORD_READ, &wait.to_string()).await;
                 }
                 Err(error) => {
@@ -277,6 +271,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(_) => format!("timed out after {limit:?}"),
             };
             backoff.wait(STAKING_WORD_READ, &reason).await;
+            if let Err(AbciError::ElBlockMissing(lost)) = self.el_header(height).await {
+                return Err(AbciError::ExecutionLost(lost));
+            }
         }
     }
 
@@ -335,21 +332,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Handles `Commit`: persists the pending state and makes it the committed state.
     ///
-    /// Per-height records are saved before the state; records below a raised
-    /// [`AppState::comet_history_floor`] are pruned after it is durable (a failed prune only
-    /// logs and is retried at the next raise). Answers `retain_height = 0`.
+    /// States below a raised [`AppState::retained_floor`] are pruned after it is durable (a failed
+    /// prune only logs and is retried at the next raise). Answers `retain_height = 0`.
     pub(super) fn commit(&mut self) -> Result<response::Commit, AbciError> {
         let pending = self.pending.as_ref().ok_or(AbciError::NothingToCommit)?;
-        self.store.save_comet_hash(pending.last_height, pending.last_comet_hash)?;
         self.store.save(pending)?;
-        let floor = pending.comet_history_floor();
-        if self.state.as_ref().is_none_or(|state| state.comet_history_floor() < floor) {
-            if let Err(error) = self.store.prune_comet_hashes(floor) {
-                tracing::warn!(%error, floor, "could not prune committed Comet history");
-            }
-            if let Err(error) = self.store.prune_execution_blocks(floor) {
-                tracing::warn!(%error, floor, "could not prune committed execution blocks");
-            }
+        let floor = pending.retained_floor();
+        if self.state.as_ref().is_none_or(|state| state.retained_floor() < floor) &&
+            let Err(error) = self.store.prune_states(floor)
+        {
+            tracing::warn!(%error, floor, "could not prune committed states");
         }
         tracing::info!(height = pending.last_height, hash = %pending.parent.hash, "block committed");
         self.state = self.pending.take();
@@ -364,10 +356,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Retries until it does: `FinalizeBlock` must not answer before the EL holds the block.
     ///
     /// FCU `SYNCING` means the EL lost the block, so the payload is re-sent. Payload `SYNCING`
-    /// means it lacks ancestry, which it only backfills once an FCU names a head, so the block is
-    /// sent as head before the payload is retried. `INVALID` and non-retryable errors halt.
+    /// means it lacks the parent. `INVALID` and non-retryable errors halt.
     async fn settle(
         &self,
+        state: &AppState,
         block: &ExecutionBlock,
         finalized: B256,
         mut executed: bool,
@@ -401,29 +393,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         continue;
                     }
                     Settled::Syncing => {
-                        // The EL may have lost the committed suffix since ACCEPT: re-feed it
-                        // from the execution archive when the store has one.
-                        if let Some(state) = &self.state &&
-                            matches!(
-                                self.store.load_execution_block(state.last_height)?,
-                                crate::store::Record::Valid(_)
-                            )
-                        {
-                            self.nudge_committed_head(height, state).await?;
-                        }
-                        let nudge =
-                            self.engine.forkchoice(hash, self.trusted_safe(hash), finalized);
-                        let reason = match self.el_call(height, FCU, nudge).await? {
-                            Settled::Valid => return Ok(()),
-                            Settled::Syncing => {
-                                "the execution engine is syncing; pointed it at the block".into()
-                            }
-                            Settled::Retry(error) => format!(
-                                "the execution engine is syncing; pointing it at the block failed: \
-                                 {error}"
-                            ),
-                        };
-                        (method, reason)
+                        self.check_committed_head(state).await?;
+                        (method, "the execution engine is syncing".to_string())
                     }
                     Settled::Retry(reason) => (method, reason),
                 }
@@ -474,9 +445,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Confirms that an unjudged block's anchor `lastCheckpoint` names a local block; a conflict
     /// is a safety halt.
-    ///
-    /// An EL missing the block only backfills once an FCU names a head, which `settle` sends only
-    /// after this check, so each wait first points the EL at the committed parent.
     async fn confirm_checkpoint(
         &self,
         state: &AppState,
@@ -490,11 +458,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 Err(conflict) if conflict.is_checkpoint_conflict() => {
                     return Err(invalid_block(height, &conflict));
                 }
-                Err(missing @ Rejection::LocalBlockMissing(_)) => {
-                    let nudge = self.nudge_committed_head(height, state).await?;
-                    format!("{missing}; {nudge}")
-                }
                 Err(wait) if wait.retryable_dependency() && !wait.requires_dependency_repair() => {
+                    self.check_committed_head(state).await?;
                     wait.to_string()
                 }
                 Err(error) => {
@@ -507,45 +472,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             };
             backoff.wait("checkpoint ancestry", &reason).await;
         }
-    }
-
-    /// Restores committed execution and points the EL at the committed parent, describing the
-    /// answer. `INVALID` and non-retryable errors halt.
-    pub(super) async fn nudge_committed_head(
-        &self,
-        height: u64,
-        state: &AppState,
-    ) -> Result<String, AbciError> {
-        match self.restore_committed_execution(state).await {
-            Ok(_) => {}
-            Err(error) if super::classify(&error) == super::ErrorClass::MissingData => {
-                tracing::warn!(height, %error, "committed execution recovery waiting for EL");
-            }
-            Err(error) if super::classify(&error) == super::ErrorClass::Contradiction => {
-                return Err(super::contradiction_halt(error));
-            }
-            Err(error) => return Err(error),
-        }
-        self.point_committed_head(height, state).await
-    }
-
-    /// Sends only the committed-head FCU, with unknown safe and finalized. Prepare waiters call
-    /// it themselves so no background task can race a later decided head.
-    pub(super) async fn point_committed_head(
-        &self,
-        height: u64,
-        state: &AppState,
-    ) -> Result<String, AbciError> {
-        let nudge = self.engine.forkchoice(state.parent.hash, B256::ZERO, B256::ZERO);
-        Ok(match self.el_call(height, FCU, nudge).await? {
-            Settled::Valid => "pointed the execution engine at the committed head".into(),
-            Settled::Syncing => {
-                "the execution engine is syncing to the committed head it was pointed at".into()
-            }
-            Settled::Retry(error) => {
-                format!("pointing the execution engine at the committed head failed: {error}")
-            }
-        })
     }
 
     /// One read of the own L1 about the anchor `header`. Above the own finalized block, L1

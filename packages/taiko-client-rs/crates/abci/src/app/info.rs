@@ -7,14 +7,10 @@ use tendermint::{
 };
 
 use super::{
-    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, at_generation_start, classify,
-    cometbft_height, execution_recovery::SuffixRestore, within,
+    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, at_generation_start,
+    check_stored_state, classify, cometbft_height, contradiction_halt, finalize::Backoff, within,
 };
-use crate::{
-    engine::Engine,
-    l1::L1Source,
-    store::{AppState, ExecutionFloor},
-};
+use crate::{engine::Engine, l1::L1Source, store::AppState};
 
 /// Response code of a rejected `CheckTx` and of a failed `Query`.
 pub const CODE_REJECTED: u32 = 1;
@@ -28,18 +24,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Reports height 0 while no block of this generation is committed, so CometBFT re-sends
     /// `InitChain`.
     ///
-    /// The first `Info` on a new connection set reconciles the EL again, so `Info` never reports
-    /// a height the EL lacks. Later calls (e.g. RPC `/abci_info`, on the consensus
-    /// worker) answer from the committed state, so an EL hiccup cannot delay consensus.
+    /// The EL held the reported block when the app opened its socket. One that lost it since stops
+    /// the process ([`AbciError::ExecutionLost`]).
     pub(super) async fn info(&mut self, _req: request::Info) -> Result<response::Info, AbciError> {
-        let handshake = !self.el_reconciled();
-        self.reconcile_el_once("startup Info").await?;
-        if handshake && let Some(state) = &self.state {
+        if let Some(state) = &self.state {
+            self.check_committed_head(state).await?;
             // Logged for an operator diagnosing a CometBFT AppHash mismatch.
             tracing::info!(
                 height = state.last_height,
                 app_hash = %state.parent.hash,
-                "handshake Info answers the committed app hash"
+                "Info answers the committed app hash"
             );
         }
         let (last_block_height, last_block_app_hash) = match &self.state {
@@ -57,127 +51,91 @@ impl<L: L1Source, E: Engine> App<L, E> {
         })
     }
 
-    /// Makes the EL serve the committed head before the server accepts any ABCI connection, so
-    /// CometBFT's handshake never meets a misaligned app. A contradiction is a
-    /// recorded safety halt. A no-op before `InitChain`.
+    /// Resumes at the highest committed state whose block the EL holds, before the server accepts
+    /// any ABCI connection, so CometBFT's handshake replays the blocks the EL lost. An EL that
+    /// holds none of them syncs to the committed head from its peers. A contradiction is a recorded
+    /// safety halt. A no-op before the start is installed.
     pub async fn align_startup(&mut self) -> Result<(), AbciError> {
-        let result = self.reconcile_el_once("startup alignment").await;
-        match &result {
-            Ok(()) => {
-                if let Some(state) = &self.state {
-                    tracing::info!(
-                        height = state.last_height,
-                        el_hash = %state.parent.hash,
-                        "the EL serves the committed boundary; opening the ABCI socket"
-                    );
-                }
-            }
-            Err(error) => {
-                self.record_fatal_failure(error);
-            }
+        let result = self.resume_where_the_el_is().await;
+        if let Err(error) = &result {
+            self.record_fatal_failure(error);
         }
         result
     }
 
-    /// Reconciles the EL with the committed state once per set of ABCI connections, retrying
-    /// missing data.
-    ///
-    /// Success records the count read before the reconcile started, so a connection accepted
-    /// meanwhile makes the next `Info` reconcile again.
-    pub(super) async fn reconcile_el_once(&mut self, what: &'static str) -> Result<(), AbciError> {
-        let Some(state) = &self.state else { return Ok(()) };
-        if self.el_reconciled() {
+    /// [`App::align_startup`], retrying missing data.
+    async fn resume_where_the_el_is(&mut self) -> Result<(), AbciError> {
+        let Some(newest) = self.state.as_ref().map(|state| (state.last_height, state.parent.hash))
+        else {
             return Ok(());
-        }
-        let epoch = self.connections.current();
-        let mut backoff = super::finalize::Backoff::startup(what, state.last_height);
-        while let Err(error) = self.reconcile_el(state).await {
-            self.await_startup_input(&mut backoff, "EL reconciliation", error).await?;
-        }
-        self.el_reconciled_epoch = Some(epoch);
+        };
+        let mut backoff = Backoff::startup("startup alignment", newest.0);
+        let state = loop {
+            let attempt = match self.newest_held_state().await {
+                Ok(Some(state)) => break state,
+                Ok(None) => {
+                    self.sync_el_to("EL sync to the committed head", newest.0, newest.1).await
+                }
+                Err(error) => Err(error),
+            };
+            let error = attempt.err().unwrap_or(AbciError::ElBlockMissing(newest.0));
+            self.await_startup_input(&mut backoff, "EL alignment", error).await?;
+        };
+        tracing::info!(
+            height = state.last_height,
+            committed = newest.0,
+            el_hash = %state.parent.hash,
+            "the EL holds this committed block; opening the ABCI socket"
+        );
+        self.state = Some(state);
+        self.publish_state_metrics();
         Ok(())
     }
 
-    /// Makes sure the EL serves any execution floor, then the committed head.
-    ///
-    /// A missing head is re-executed from retained bodies, else synced from peers. An EL ahead
-    /// of the state is fine: CometBFT replays and `FinalizeBlock` re-executes idempotently.
-    async fn reconcile_el(&self, state: &AppState) -> Result<(), AbciError> {
-        if let Some(floor) = state.execution_floor {
-            self.check_execution_floor(floor).await?;
+    /// The highest retained state whose block the EL holds with its state.
+    async fn newest_held_state(&self) -> Result<Option<AppState>, AbciError> {
+        let read = self.engine.latest_header();
+        let head = within("EL head read", self.opts.engine_timeout, read).await?;
+        let head = head.map_or(0, |header| header.number);
+        for height in self.store.state_heights()?.into_iter().rev().filter(|h| *h <= head) {
+            let Some(state) = self.store.load_at(height)? else { continue };
+            check_stored_state(&state, &self.params)?;
+            let read = self.engine.historical_state_available(state.parent.hash);
+            if self.el_holds(&state).await? &&
+                within("EL state read", self.opts.engine_timeout, read).await?
+            {
+                return Ok(Some(state));
+            }
         }
+        Ok(None)
+    }
+
+    /// Whether the EL's canonical chain holds the head of `state`; another block there is a safety
+    /// halt.
+    async fn el_holds(&self, state: &AppState) -> Result<bool, AbciError> {
         let (number, hash) = (state.last_height, state.parent.hash);
-        let opts = self.opts;
-        match within("EL header read", opts.engine_timeout, self.engine.header_by_number(number))
-            .await?
-        {
-            Some(header) if header.hash_slow() == hash => Ok(()),
+        let read = self.engine.header_by_number(number);
+        match within("EL header read", self.opts.engine_timeout, read).await? {
+            Some(header) if header.hash_slow() == hash => Ok(true),
             Some(header) => Err(AbciError::SafetyHalt(format!(
                 "execution engine serves {} at committed height {number}, the app state has {hash}",
                 header.hash_slow()
             ))),
-            None => {
-                tracing::info!(
-                    number,
-                    %hash,
-                    "execution engine lacks the committed head; re-executing the retained committed \
-                     blocks"
-                );
-                let (missing, detail) = match self.restore_committed_execution(state).await? {
-                    SuffixRestore::Restored => {
-                        return self.sync_el_to("EL sync to the committed head", number, hash).await
-                    }
-                    SuffixRestore::Missing(missing) => {
-                        (missing, "waiting for the EL to acquire it")
-                    }
-                    SuffixRestore::Syncing(missing) => (missing, "the EL is syncing below it"),
-                };
-                let pending = AbciError::ExecutionInputMissing {
-                    head: number,
-                    missing,
-                    detail: detail.into(),
-                };
-                tracing::warn!(number, missing, %hash, "{pending}");
-                self.sync_el_to("EL sync to the committed head", number, hash).await.map_err(
-                    |error| match classify(&error) {
-                        ErrorClass::MissingData => AbciError::ExecutionInputMissing {
-                            head: number,
-                            missing,
-                            detail: error.to_string(),
-                        },
-                        _ => error,
-                    },
-                )
-            }
+            None => Ok(false),
         }
     }
 
-    /// Makes sure the own EL serves a store's execution floor and still holds its state. Another
-    /// block there is a safety halt; a missing one is missing data.
-    pub(super) async fn check_execution_floor(
-        &self,
-        floor: ExecutionFloor,
-    ) -> Result<(), AbciError> {
-        let ExecutionFloor { number, hash } = floor;
-        let timeout = self.opts.engine_timeout;
-        match within("EL execution floor read", timeout, self.engine.header_by_number(number))
-            .await?
-        {
-            Some(header) if header.hash_slow() == hash => {}
-            Some(header) => {
-                return Err(AbciError::SafetyHalt(format!(
-                    "execution engine serves {} at execution floor {number}, the app store has \
-                     {hash}",
-                    header.hash_slow()
-                )));
-            }
-            None => return Err(AbciError::ElBlockMissing(number)),
-        }
-        let state = self.engine.historical_state_available(hash);
-        if within("EL execution floor state read", timeout, state).await? {
-            Ok(())
-        } else {
-            Err(AbciError::ElBlockMissing(number))
+    /// Fails with [`AbciError::ExecutionLost`] once the EL answers that it lacks the committed
+    /// head. An EL that cannot answer now keeps the caller's own retry.
+    pub(super) async fn check_committed_head(&self, state: &AppState) -> Result<(), AbciError> {
+        match self.el_holds(state).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AbciError::ExecutionLost(state.last_height)),
+            Err(error) => match classify(&error) {
+                ErrorClass::MissingData => Ok(()),
+                ErrorClass::Contradiction => Err(contradiction_halt(error)),
+                ErrorClass::Other => Err(error),
+            },
         }
     }
 

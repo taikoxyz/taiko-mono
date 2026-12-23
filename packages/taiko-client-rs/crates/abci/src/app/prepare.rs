@@ -52,11 +52,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
                         Ok(selection) => selection,
                         Err(rejection) => return Ok::<_, AbciError>(Err(rejection)),
                     };
-                    if self.execution_parent_ready(state).await? {
-                        Ok(self.propose(state, &req, selection).await)
-                    } else {
-                        Ok(Err(Rejection::LocalBlockMissing(state.last_height)))
-                    }
+                    self.check_committed_head(state).await?;
+                    Ok(self.propose(state, &req, selection).await)
                 };
                 match tokio::time::timeout_at(prepare_deadline, preparation).await {
                     Ok(result) => result?,

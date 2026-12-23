@@ -260,33 +260,6 @@ async fn snapshot_requests_are_declined_and_keep_the_socket_open() {
     server.abort();
 }
 
-/// Each new connection, not each request, bumps the connection epoch.
-#[tokio::test]
-async fn every_accepted_connection_bumps_the_app_connection_epoch() {
-    let dir = tempfile::tempdir().unwrap();
-    let (hook, _halts) = recording_hook();
-    let app = fixture_app(dir.path());
-    let connections = app.connections().clone();
-    assert_eq!(connections.current(), 0);
-    let (server, mut first) = start(app, hook).await;
-    let addr = first.peer_addr().unwrap();
-    let mut buf = Vec::new();
-    for _ in 0..3 {
-        send(&mut first, &[pb_info()]).await;
-        assert!(matches!(recv_value(&mut first, &mut buf).await, pb::response::Value::Info(_)));
-    }
-    assert_eq!(connections.current(), 1, "requests on one connection count it once");
-
-    for count in 2..=5 {
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        let mut buf = Vec::new();
-        send(&mut stream, &[pb_echo("again")]).await;
-        assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Echo(_)));
-        assert_eq!(connections.current(), count);
-    }
-    assert!(!server.is_finished());
-}
-
 async fn connect_unix(
     path: &Path,
     server: &JoinHandle<Result<(), ServerError>>,

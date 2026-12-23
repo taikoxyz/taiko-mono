@@ -1,8 +1,7 @@
 //! The persisted app state and its atomic file store.
 //!
-//! `Commit` saves [`AppState`] by write, fsync, rename and directory fsync, so a crash leaves the
-//! old or the new state. Per-height records live in [`HeightLog`]s pruned below the anchor's
-//! checkpoint.
+//! `Commit` saves one [`AppState`] file per height by write, fsync, rename and directory fsync, so
+//! a crash leaves the old or the new state. States below the anchor's checkpoint are pruned.
 
 use std::{
     collections::BTreeMap,
@@ -23,19 +22,11 @@ use crate::{
     types::{AnchorState, GenesisRecord, ParentInfo},
 };
 
-/// Execution blocks retained for local EL crash recovery.
-mod execution;
-/// The per-height records.
-mod height_log;
+/// The directory of the committed states inside the data directory, one file per height.
+pub const STATES_DIR: &str = "state";
 
-pub(crate) use height_log::HeightLog;
-
-/// File name of the persisted state inside the data directory.
-pub const STATE_FILE: &str = "abci-state.json";
-
-/// File name [`Store::save`] writes before renaming it to [`STATE_FILE`]; a leftover one is an
-/// interrupted save and is discarded by [`Store::load`].
-pub const TMP_FILE: &str = "abci-state.json.tmp";
+/// The staging file of a save; no height is named like it.
+const STATE_TMP: &str = "tmp";
 
 /// File name of the generation's immutable original genesis document.
 const ORIGINAL_GENESIS_FILE: &str = "original-genesis.json";
@@ -45,7 +36,7 @@ const ORIGINAL_GENESIS_FILE: &str = "original-genesis.json";
 pub const START_DIR: &str = "comet";
 
 /// The one [`AppState`] schema; a state file of any other schema is refused, never migrated.
-pub const STATE_SCHEMA_VERSION: u32 = 28;
+pub const STATE_SCHEMA_VERSION: u32 = 29;
 
 /// The app's committed state, persisted at every `Commit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,9 +257,8 @@ impl AppState {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
-    /// The lowest height whose Comet block ID checkpoint trust may still read: the committed
-    /// anchor's checkpoint.
-    pub fn comet_history_floor(&self) -> u64 {
+    /// The lowest height whose state is retained: the committed anchor's checkpoint.
+    pub fn retained_floor(&self) -> u64 {
         self.anchor.inbox.last_checkpoint_height
     }
 
@@ -306,20 +296,6 @@ pub enum StoreError {
         #[source]
         source: serde_json::Error,
     },
-    /// Replaying a committed height produced a different Comet block ID.
-    #[error("conflicting durable Comet block hash at height {0}")]
-    CometConflict(u64),
-    /// A committed Comet block ID record does not load; never read as absence.
-    #[error("corrupt durable Comet block hash at height {height}: {reason}")]
-    CometCorrupt {
-        /// The height of the record.
-        height: u64,
-        /// Why it does not load.
-        reason: String,
-    },
-    /// Replaying a finalized height produced a different execution block.
-    #[error("conflicting durable execution block at height {0}")]
-    ExecutionConflict(u64),
     /// The original genesis document already exists with different contents.
     #[error("conflicting immutable bootstrap record")]
     BootstrapConflict,
@@ -328,28 +304,10 @@ pub enum StoreError {
     Encode(#[source] serde_json::Error),
 }
 
-/// A per-height record as the store finds it on disk.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Record<T> {
-    /// No record exists at that height.
-    Missing,
-    /// A record, or one a derived value needs, does not load. Missing data, never a
-    /// contradiction.
-    Corrupt(String),
-    /// A well-formed record of that height.
-    Valid(T),
-}
-
-/// Decode one exact durable image of the single [`AppState`] schema, with no migration.
-pub(crate) fn decode_journal(bytes: &[u8], path: &Path) -> Result<AppState, StoreError> {
-    serde_json::from_slice(bytes)
-        .map_err(|source| StoreError::Corrupt { path: path.to_owned(), source })
-}
-
-/// Atomic JSON file store for [`AppState`] in one data directory.
+/// Atomic JSON file store for [`AppState`]s in one data directory.
 #[derive(Clone, Debug)]
 pub struct Store {
-    /// The data directory holding [`STATE_FILE`]; created on the first save.
+    /// The data directory; created on the first save.
     dir: PathBuf,
     /// Whether saves fsync the file and its directory. Only [`Store::volatile`] clears it.
     durable: bool,
@@ -420,55 +378,44 @@ impl Store {
         Ok(())
     }
 
-    /// Loads the persisted state, or `Ok(None)` when none was ever saved. A leftover
-    /// [`TMP_FILE`] is removed first.
+    /// The newest committed state, or `None` when none was ever saved.
     pub fn load(&self) -> Result<Option<AppState>, StoreError> {
-        let tmp = self.dir.join(TMP_FILE);
-        match fs::remove_file(&tmp) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(source) => return Err(StoreError::Io { op: "remove", path: tmp, source }),
+        match self.state_heights()?.last() {
+            Some(&height) => self.load_at(height),
+            None => Ok(None),
         }
+    }
 
-        let path = self.dir.join(STATE_FILE);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(StoreError::Io { op: "read", path, source }),
+    /// The state committed at `height`, if retained.
+    pub fn load_at(&self, height: u64) -> Result<Option<AppState>, StoreError> {
+        self.load_json(&format!("{STATES_DIR}/{height}"))
+    }
+
+    /// The heights of the retained states, ascending.
+    pub(crate) fn state_heights(&self) -> Result<Vec<u64>, StoreError> {
+        let dir = self.dir.join(STATES_DIR);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(source) => return Err(io_err("list", &dir, source)),
         };
-        let state = decode_journal(&bytes, &path)?;
-        Ok(Some(state))
+        let mut heights = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(|source| io_err("list", &dir, source))?.file_name();
+            heights.extend(name.to_str().and_then(|name| name.parse::<u64>().ok()));
+        }
+        heights.sort_unstable();
+        Ok(heights)
     }
 
-    /// The committed Comet block IDs.
-    pub(crate) fn comet_hashes(&self) -> HeightLog {
-        self.log("comet-hash", StoreError::CometConflict)
-    }
-
-    /// The records of `kind` in the data directory.
-    fn log(&self, kind: &'static str, conflict: fn(u64) -> StoreError) -> HeightLog {
-        HeightLog { dir: self.dir.join(kind), durable: self.durable, conflict }
-    }
-
-    /// Reads committed Comet history. Absence keeps checkpoint trust closed; entries above the
-    /// committed height are never evidence of a commit; a bad record is an error, never absence.
-    pub fn load_comet_hash(&self, height: u64) -> Result<Option<B256>, StoreError> {
-        let Some(body) = self.comet_hashes().read(height)? else { return Ok(None) };
-        B256::try_from(body.as_slice()).map(Some).map_err(|_| StoreError::CometCorrupt {
-            height,
-            reason: format!("it holds {} bytes", body.len()),
-        })
-    }
-
-    /// Durably records one immutable Comet block ID before publishing its committed AppState:
-    /// an equal record succeeds unchanged, another is [`StoreError::CometConflict`].
-    pub fn save_comet_hash(&self, height: u64, hash: B256) -> Result<(), StoreError> {
-        self.comet_hashes().append(height, hash.as_slice())
-    }
-
-    /// Deletes the Comet block IDs below `floor` and returns how many.
-    pub fn prune_comet_hashes(&self, floor: u64) -> Result<usize, StoreError> {
-        self.comet_hashes().prune_below(floor)
+    /// Deletes the states below `floor`. No directory fsync: a deletion lost to a crash is redone
+    /// by the next pruning.
+    pub(crate) fn prune_states(&self, floor: u64) -> Result<(), StoreError> {
+        for height in self.state_heights()?.into_iter().take_while(|height| *height < floor) {
+            let path = self.dir.join(STATES_DIR).join(height.to_string());
+            fs::remove_file(&path).map_err(|source| io_err("remove", &path, source))?;
+        }
+        Ok(())
     }
 
     /// Reads sticky fatal evidence. Its presence requires explicit operator repair before restart.
@@ -530,10 +477,17 @@ impl Store {
         self.save_bytes(&bytes, name, &format!("{name}.tmp"))
     }
 
-    /// Persists `s` atomically, replacing any previous state.
+    /// Persists `s` atomically as the state of its height.
     pub fn save(&self, s: &AppState) -> Result<(), StoreError> {
-        let json = serde_json::to_vec_pretty(s).map_err(StoreError::Encode)?;
-        self.save_bytes(&json, STATE_FILE, TMP_FILE)
+        let json = serde_json::to_vec(s).map_err(StoreError::Encode)?;
+        let dir = self.dir.join(STATES_DIR);
+        if !dir.exists() {
+            fs::create_dir_all(&dir).map_err(|source| io_err("create", &dir, source))?;
+            if self.durable {
+                sync_dir(&self.dir)?;
+            }
+        }
+        write_atomic(&dir, &s.last_height.to_string(), STATE_TMP, &json, self.durable)
     }
 
     /// Fsyncs and atomically replaces one bounded file in the data directory.
@@ -675,8 +629,8 @@ mod tests {
         let store = Store::new(dir.path().to_path_buf());
         let s = state();
         store.save(&s).expect("saves");
-        assert!(dir.path().join(STATE_FILE).is_file());
-        assert!(!dir.path().join(TMP_FILE).exists(), "save leaves no temp file");
+        assert!(dir.path().join(STATES_DIR).join(s.last_height.to_string()).is_file());
+        assert!(!dir.path().join(STATES_DIR).join(STATE_TMP).exists(), "no temp file is left");
         assert_eq!(store.load().expect("loads"), Some(s));
     }
 
@@ -770,22 +724,26 @@ mod tests {
                 .and_then(|value| value.as_object_mut())
                 .and_then(|value| value.remove(field))
                 .unwrap_or_else(|| panic!("{object}/{field} is saved"));
-            fs::write(dir.path().join(STATE_FILE), serde_json::to_vec(&json).unwrap()).unwrap();
+            fs::create_dir_all(dir.path().join(STATES_DIR)).unwrap();
+            fs::write(dir.path().join("state/105"), serde_json::to_vec(&json).unwrap()).unwrap();
             let err = store.load().expect_err("a state without the field must not load");
             assert!(matches!(err, StoreError::Corrupt { .. }), "{field}: {err:?}");
         }
     }
 
     #[test]
-    fn save_replaces_the_previous_state() {
+    fn each_height_keeps_its_state_until_pruned() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = Store::new(dir.path().to_path_buf());
-        let mut s = state();
-        store.save(&s).expect("first save");
-        s.last_height += 1;
-        s.parent.number += 1;
-        store.save(&s).expect("second save");
-        assert_eq!(store.load().expect("loads"), Some(s));
+        let at = |height| AppState { last_height: height, ..state() };
+        for height in 98..=105 {
+            store.save(&at(height)).expect("saves");
+        }
+        assert_eq!(store.load().unwrap(), Some(at(105)), "numeric order, not name order");
+        store.prune_states(101).unwrap();
+        assert_eq!(store.state_heights().unwrap(), [101, 102, 103, 104, 105]);
+        assert_eq!(store.load_at(100).unwrap(), None);
+        assert_eq!(store.load_at(101).unwrap(), Some(at(101)));
     }
 
     #[test]
@@ -804,70 +762,23 @@ mod tests {
     }
 
     #[test]
-    fn leftover_temp_file_is_ignored_and_removed() {
+    fn a_leftover_temp_file_is_ignored() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = Store::new(dir.path().to_path_buf());
-        let tmp = dir.path().join(TMP_FILE);
-
-        fs::write(&tmp, b"{\"half-written").expect("writes tmp");
-        assert_eq!(store.load().expect("loads"), None);
-        assert!(!tmp.exists(), "load removes the leftover temp file");
-
         store.save(&state()).expect("saves");
-        fs::write(&tmp, b"garbage").expect("writes tmp");
+        fs::write(dir.path().join(STATES_DIR).join(STATE_TMP), b"garbage").expect("writes tmp");
         assert_eq!(store.load().expect("loads"), Some(state()));
-        assert!(!tmp.exists(), "load removes the leftover temp file");
     }
 
     #[test]
     fn corrupt_state_file_is_an_error() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = Store::new(dir.path().to_path_buf());
+        fs::create_dir_all(dir.path().join(STATES_DIR)).unwrap();
         for bad in [&b"{not json"[..], b"", b"{\"chain_id\":\"x\"}"] {
-            fs::write(dir.path().join(STATE_FILE), bad).expect("writes state");
+            fs::write(dir.path().join("state/105"), bad).expect("writes state");
             let err = store.load().expect_err("corrupt file must not load");
             assert!(matches!(err, StoreError::Corrupt { .. }), "{err:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod record_tests {
-    use super::*;
-
-    #[test]
-    fn durable_comet_hashes_are_immutable_and_corruption_is_not_absence() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().into());
-        assert_eq!(store.load_comet_hash(6).unwrap(), None);
-        let hash = B256::repeat_byte(6);
-        store.save_comet_hash(6, hash).unwrap();
-        let reopened = Store::new(dir.path().into());
-        assert_eq!(reopened.load_comet_hash(6).unwrap(), Some(hash));
-        reopened.save_comet_hash(6, hash).unwrap();
-        assert!(matches!(
-            reopened.save_comet_hash(6, B256::repeat_byte(7)),
-            Err(StoreError::CometConflict(6))
-        ));
-        reopened.comet_hashes().replace(6, b"short");
-        assert!(matches!(
-            reopened.load_comet_hash(6),
-            Err(StoreError::CometCorrupt { height: 6, .. })
-        ));
-    }
-
-    #[test]
-    fn pruning_removes_only_records_below_the_floor() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::volatile(dir.path().into());
-        for height in 5..=12 {
-            store.save_comet_hash(height, B256::repeat_byte(height as u8)).unwrap();
-        }
-        assert_eq!(store.prune_comet_hashes(9).unwrap(), 4);
-        for height in 5..=12 {
-            let hash = (height >= 9).then(|| B256::repeat_byte(height as u8));
-            assert_eq!(store.load_comet_hash(height).unwrap(), hash, "height {height}");
-        }
-        assert_eq!(store.prune_comet_hashes(9).unwrap(), 0, "pruning again finds nothing");
     }
 }

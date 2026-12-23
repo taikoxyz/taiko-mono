@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::time::Duration;
 
 use abci::app::trust::TrustPhase;
 use alloy_primitives::B256;
@@ -43,9 +43,7 @@ async fn a_node_below_the_landed_checkpoint_never_signs() -> Result<()> {
     devnet.wait_for_height(0, 4, WAIT).await?;
     devnet.lander_pause().await;
     devnet.node_stop(0).await;
-    let saved: abci::AppState =
-        serde_json::from_slice(&fs::read(devnet.app_data_dir(0).join(abci::store::STATE_FILE))?)?;
-    let head = saved.last_height;
+    let head = devnet.app_state(0)?.last_height;
     let before = devnet.signing_state(0)?;
     devnet
         .planter()
@@ -72,9 +70,8 @@ async fn a_node_below_the_landed_checkpoint_never_signs() -> Result<()> {
 async fn a_replay_that_contradicts_the_landed_checkpoint_halts_unsigned() -> Result<()> {
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 2, WAIT).await?;
-    let file = devnet.app_data_dir(0).join(abci::store::STATE_FILE);
-    let saved = fs::read(&file)?;
-    let target = serde_json::from_slice::<abci::AppState>(&saved)?.last_height + 2;
+    let saved = devnet.app_state(0)?.last_height;
+    let target = saved + 2;
     devnet.wait_for_height(0, target + 4, WAIT).await?;
     devnet.lander_pause().await;
     devnet.node_stop(0).await;
@@ -89,15 +86,13 @@ async fn a_replay_that_contradicts_the_landed_checkpoint_halts_unsigned() -> Res
         .await?;
     tokio::time::sleep(Duration::from_secs(4)).await;
     // Only the app's state is rolled back below the target; Comet's data and the signing state
-    // stay intact. A store without state would not replay: the start decision would wait for a
-    // landing at the EL's head.
-    fs::write(&file, saved)?;
+    // stay intact.
+    devnet.app_rollback(0, saved)?;
     devnet.app_start(0).await?;
     devnet.cmt_restart_begin(0)?;
     wait_until("checkpoint mismatch halt", WAIT, POLL, || async { Ok(devnet.app_halt(0)) }).await?;
     assert_eq!(before, devnet.signing_state(0)?);
-    let state: abci::AppState = serde_json::from_slice(&fs::read(file)?)?;
-    assert!(state.last_height < target, "mismatching target must never be durable");
+    assert!(devnet.app_state(0)?.last_height < target, "mismatching target must never be durable");
     devnet.stop().await
 }
 

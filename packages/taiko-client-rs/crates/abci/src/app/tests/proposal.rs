@@ -428,7 +428,7 @@ fn stored_state_with_another_config_hash_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::volatile(dir.path().to_path_buf());
     store.save(&state).unwrap();
-    let file = dir.path().join(crate::store::STATE_FILE);
+    let file = dir.path().join(format!("state/{}", state.last_height));
     let before = std::fs::read(&file).unwrap();
     let options = crate::test_utils::test_options();
     let result = App::new(fx.l1(), fx.engine(), fx.params.clone(), store, options);

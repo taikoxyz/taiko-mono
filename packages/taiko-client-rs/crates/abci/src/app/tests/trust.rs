@@ -30,16 +30,20 @@ fn target(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64, hash: B256) 
         last_checkpoint_comet_hash: if height == 0 {
             B256::ZERO
         } else {
-            app.store.load_comet_hash(height).unwrap().unwrap_or_else(|| {
-                if next() {
-                    let env = next_envelope(app, fx);
-                    B256::from_slice(
-                        process_req(app, height, bft_time(app), vec![env.encode()]).hash.as_bytes(),
-                    )
-                } else {
-                    B256::repeat_byte(8)
-                }
-            })
+            app.store.load_at(height).unwrap().map(|state| state.last_comet_hash).unwrap_or_else(
+                || {
+                    if next() {
+                        let env = next_envelope(app, fx);
+                        B256::from_slice(
+                            process_req(app, height, bft_time(app), vec![env.encode()])
+                                .hash
+                                .as_bytes(),
+                        )
+                    } else {
+                        B256::repeat_byte(8)
+                    }
+                },
+            )
         },
         ..fx.inbox.clone()
     };
@@ -217,36 +221,11 @@ async fn a_newer_checkpoint_replaces_the_pending_target_until_matched() {
 }
 
 #[tokio::test]
-async fn restart_checks_contiguous_ancestry_not_presence_of_genuine_checkpoint() {
+async fn a_checkpoint_block_the_el_does_not_serve_yet_retries() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
-    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-    finalize(&mut app, finalize_req(&req)).await.unwrap();
-    commit(&mut app).await.unwrap();
-    target(&app, &fx, 0, fx.genesis_hash());
-    app.refresh_trust().await.unwrap();
-    assert!(app.trust.is_ready());
-    let mut broken = env.block.header.clone();
-    broken.parent_hash = B256::repeat_byte(3);
-    let mut state = app.state().unwrap().clone();
-    state.parent.hash = broken.hash_slow();
-    Store::volatile(dir.path().into()).save(&state).unwrap();
-    let engine = app.engine().reopen();
-    engine.state().chain.insert(1, broken);
-    let mut restarted =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    target(&restarted, &fx, 0, fx.genesis_hash());
-    assert!(!restarted.trust.is_ready());
-    assert!(matches!(restarted.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
-}
-
-#[tokio::test]
-async fn missing_ancestry_retries() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
+    commit_to(&mut app, &fx, 1).await;
     target(&app, &fx, 0, fx.genesis_hash());
     let header = app.engine().state().chain.remove(&0).unwrap();
     app.refresh_trust().await.unwrap();
@@ -298,14 +277,11 @@ async fn failed_commit_never_authorizes_and_keeps_original_durable_head() {
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
     finalize(&mut app, finalize_req(&req)).await.unwrap();
     // An occupied temp path causes the actual atomic store write to fail.
-    std::fs::create_dir(dir.path().join(crate::store::TMP_FILE)).unwrap();
+    std::fs::create_dir(dir.path().join("state/tmp")).unwrap();
     assert!(matches!(commit(&mut app).await, Err(AbciError::Store(_))));
     assert!(!app.trust.is_ready());
     assert_eq!(app.state().unwrap().last_height, 0);
-    let saved: crate::store::AppState =
-        serde_json::from_slice(&std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap())
-            .unwrap();
-    assert_eq!(saved.last_height, 0);
+    assert_eq!(app.store.load().unwrap().unwrap().last_height, 0);
 }
 
 fn store_files(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
@@ -336,7 +312,7 @@ async fn generation_zero_startup_supersession_records_generic_fatal() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
-    let original = std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap();
+    let original = std::fs::read(dir.path().join("state/0")).unwrap();
     let before = store_files(dir.path());
     let mut app = fx.app(dir.path());
     let inbox = InboxStorage { recovery_generation: 1, ..fx.inbox.clone() };
@@ -345,36 +321,7 @@ async fn generation_zero_startup_supersession_records_generic_fatal() {
     assert!(matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
     assert!(app.store.fatal_evidence().unwrap().is_some());
     assert_superseded_store(&fx, dir.path(), &before);
-    assert_eq!(std::fs::read(dir.path().join(crate::store::STATE_FILE)).unwrap(), original);
-}
-
-#[tokio::test]
-async fn trust_forkchoice_invalid_state_halts_but_transient_replies_retry() {
-    for code in [-38002, -32603, -32000] {
-        let fx = Fixture::genesis(1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = initialized(&fx, dir.path()).await;
-        target(&app, &fx, 0, fx.genesis_hash());
-        app.engine().state().chain.clear();
-        app.engine().state().forkchoice_script.push_back(Err(crate::EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV4".into(),
-            code,
-            message: "fixture refusal".into(),
-        }));
-        let result = app.refresh_trust().await;
-        if code == -38002 {
-            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-            assert!(dir.path().join("fatal-evidence.txt").is_file());
-        } else {
-            result.unwrap();
-            assert!(!app.trust.is_ready());
-            assert!(!dir.path().join("fatal-evidence.txt").exists());
-            for _ in 0..2 {
-                app.refresh_trust().await.unwrap();
-            }
-            assert!(app.trust.is_ready(), "code {code}");
-        }
-    }
+    assert_eq!(std::fs::read(dir.path().join("state/0")).unwrap(), original);
 }
 
 #[tokio::test]
@@ -445,22 +392,6 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     let result = app.refresh_trust().await;
     assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert!(app.store.fatal_evidence().unwrap().is_some());
-}
-
-#[tokio::test]
-async fn closed_reconnect_recovers_only_committed_head_without_jumping_to_future_target() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    target(&app, &fx, 2, B256::repeat_byte(8));
-    app.engine().state().chain.remove(&0);
-    let before = app.engine().calls().len();
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.is_ready());
-    assert!(app.engine().calls()[before..].iter().any(|call| matches!(call,
-        EngineCall::Forkchoice { head, safe, finalized } if *head == fx.genesis_hash() && safe.is_zero() && finalized.is_zero())));
-    assert!(!app.engine().calls()[before..].iter().any(|call| matches!(call,
-        EngineCall::Forkchoice { head, .. } if *head == B256::repeat_byte(8))));
 }
 
 #[tokio::test]
@@ -731,7 +662,7 @@ async fn unavailable_staking_implementation_keeps_trust_closed() {
 }
 
 #[tokio::test]
-async fn restart_equal_and_above_checkpoint_require_fresh_proof_and_linked_history() {
+async fn restart_equal_and_above_checkpoint_require_a_fresh_proof() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -750,23 +681,6 @@ async fn restart_equal_and_above_checkpoint_require_fresh_proof_and_linked_histo
         restarted.refresh_trust().await.unwrap();
         assert!(restarted.trust.is_ready());
     }
-    let mut restarted = app_with(
-        fx.l1(),
-        app.engine().reopen(),
-        fx.params.clone(),
-        dir.path(),
-        crate::test_utils::test_options(),
-    );
-    target(&restarted, &fx, 0, fx.genesis_hash());
-    let missing = restarted.engine().state().chain.remove(&1).unwrap();
-    restarted.refresh_trust().await.unwrap();
-    assert!(
-        !restarted.trust.is_ready(),
-        "missing intermediate history does not establish ancestry"
-    );
-    restarted.engine().state().chain.insert(1, missing);
-    restarted.refresh_trust().await.unwrap();
-    assert!(restarted.trust.is_ready());
 }
 
 #[tokio::test]
@@ -877,23 +791,11 @@ async fn authenticated_genesis_landing_requires_zero_comet_hash() {
 }
 
 #[tokio::test]
-async fn committed_comet_history_is_required_and_survives_restart() {
+async fn committed_comet_hash_survives_restart() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    for i in 0..=LANDED {
-        let anchor = (i == 0).then(|| fx.anchor_witness(app.l1(), fx.genesis.l1_0));
-        let env = hand_envelope(&app, anchor);
-        let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-        finalize(&mut app, finalize_req(&req)).await.unwrap();
-        assert!(app.store.load_comet_hash(req.height.value()).unwrap().is_none());
-        commit(&mut app).await.unwrap();
-        assert_eq!(
-            app.store.load_comet_hash(req.height.value()).unwrap(),
-            Some(B256::from_slice(req.hash.as_bytes()))
-        );
-    }
-    let comet = app.store.load_comet_hash(LANDED).unwrap().unwrap();
+    commit_to(&mut app, &fx, LANDED + 1).await;
     let el = app.engine().state().chain[&LANDED].hash_slow();
     let mut restarted = app_with(
         fx.l1(),
@@ -903,13 +805,8 @@ async fn committed_comet_history_is_required_and_survives_restart() {
         crate::test_utils::test_options(),
     );
     target(&restarted, &fx, LANDED, el);
-    restarted.store.comet_hashes().remove(LANDED).expect("LANDED is committed");
     restarted.refresh_trust().await.unwrap();
-    assert!(!restarted.trust.is_ready());
-    assert!(restarted.trust.reason.as_ref().unwrap().contains("missing committed Comet"));
-    restarted.store.save_comet_hash(LANDED, comet).unwrap();
-    restarted.refresh_trust().await.unwrap();
-    assert!(restarted.trust.is_ready());
+    assert_ready_at(&restarted, LANDED);
 }
 
 #[tokio::test]
@@ -947,7 +844,7 @@ async fn commit_next(app: &mut App<MockL1, MockEngine>, fx: &Fixture, anchor: Op
 /// The Inbox storage landing the committed `height` with the app's own hashes.
 fn landed(app: &App<MockL1, MockEngine>, fx: &Fixture, height: u64) -> InboxStorage {
     InboxStorage {
-        last_checkpoint_comet_hash: app.store.load_comet_hash(height).unwrap().expect("committed"),
+        last_checkpoint_comet_hash: app.store.load_at(height).unwrap().unwrap().last_comet_hash,
         ..fx.inbox_at_checkpoint(height, app.engine().state().chain[&height].hash_slow())
     }
 }
@@ -967,7 +864,7 @@ async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history
     finalize_landing(&app, &fx, 65, LANDED);
     finalize_landing(&app, &fx, 66, 2 * LANDED);
     commit_next(&mut app, &fx, Some(66)).await;
-    assert!(app.state().unwrap().comet_history_floor() > LANDED, "below the anchored checkpoint");
+    assert!(app.state().unwrap().retained_floor() > LANDED, "below the anchored checkpoint");
 
     app.l1().set_finalized(65);
     app.refresh_trust().await.unwrap();
@@ -980,7 +877,7 @@ async fn lagging_own_finality_waits_for_a_checkpoint_with_retained_comet_history
 
 /// A pinned target that fell into pruned Comet history is replaced, not waited on.
 #[tokio::test]
-async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
+async fn pinned_target_below_the_retained_floor_is_reacquired() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -1000,7 +897,7 @@ async fn pinned_target_below_the_comet_history_floor_is_reacquired() {
     commit_to(&mut app, &fx, 2 * LANDED).await;
     finalize_landing(&app, &fx, 66, 2 * LANDED);
     commit_next(&mut app, &fx, Some(66)).await;
-    assert!(app.state().unwrap().comet_history_floor() > LANDED, "below the anchored checkpoint");
+    assert!(app.state().unwrap().retained_floor() > LANDED, "below the anchored checkpoint");
 
     app.refresh_trust().await.unwrap();
     assert_ready_at(&app, 2 * LANDED);
@@ -1043,7 +940,8 @@ async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_compari
         assert_ready_at(&app, checkpoint);
         let target = app.trust.target.as_ref().unwrap();
         assert_eq!(target.hash, app.engine().state().chain[&checkpoint].hash_slow());
-        assert_eq!(target.comet_hash, app.store.load_comet_hash(checkpoint).unwrap());
+        let committed = app.store.load_at(checkpoint).unwrap().unwrap();
+        assert_eq!(target.comet_hash, Some(committed.last_comet_hash));
         assert!(app.store.fatal_evidence().unwrap().is_none());
     }
 }
@@ -1074,73 +972,5 @@ async fn landing_record_with_a_reserved_bit_is_invalid() {
         assert!(matches!(error, AbciError::SafetyHalt(_)), "{error}");
         assert!(error.to_string().contains("invalid checkpoint landing record"), "{error}");
         assert!(!app.trust.is_ready());
-    }
-}
-
-/// Restarts `app` as if it had started at a landed checkpoint: the EL is not reconciled.
-fn restart_at_landed_floor(app: &mut App<MockL1, MockEngine>) -> crate::store::ExecutionFloor {
-    let state = app.state.as_mut().expect("initialized");
-    let floor = crate::store::ExecutionFloor { number: state.last_height, hash: state.parent.hash };
-    state.execution_floor = Some(floor);
-    app.el_reconciled_epoch = None;
-    floor
-}
-
-/// A node started at a landed checkpoint stays untrusted until the handshake checks its execution
-/// floor.
-#[tokio::test]
-async fn trust_stays_closed_until_the_execution_floor_is_checked() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    commit_to(&mut app, &fx, LANDED).await;
-    let floor = restart_at_landed_floor(&mut app);
-    target(&app, &fx, LANDED, floor.hash);
-    app.engine().state().historical_state.insert(floor.hash);
-
-    app.refresh_trust().await.unwrap();
-    assert!(!app.trust.is_ready());
-    assert!(app.trust.reason.as_ref().unwrap().contains("execution floor"));
-
-    info(&mut app).await.expect("the EL serves the floor and its state");
-    app.refresh_trust().await.unwrap();
-    assert_ready_at(&app, LANDED);
-}
-
-/// `FinalizeBlock` before any `Info` still checks the execution floor.
-#[tokio::test]
-async fn finalize_block_first_checks_the_execution_floor() {
-    for matching in [false, true] {
-        let fx = Fixture::genesis(1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = initialized(&fx, dir.path()).await;
-        commit_to(&mut app, &fx, LANDED).await;
-        let env = next_envelope(&app, &fx);
-        let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
-        let floor = restart_at_landed_floor(&mut app);
-        app.engine().state().historical_state.insert(floor.hash);
-        if !matching {
-            let mut engine = app.engine().state();
-            let other = engine.chain.get_mut(&LANDED).unwrap();
-            other.gas_used += 1;
-        }
-        app.engine().state().calls.clear();
-
-        let result = finalize(&mut app, finalize_req(&req)).await;
-        assert_eq!(
-            app.engine().calls().first(),
-            Some(&EngineCall::HeaderByNumber(LANDED)),
-            "the floor check comes first"
-        );
-        if matching {
-            result.expect("the EL serves the floor and its state");
-            assert!(app.pending.is_some());
-            assert!(app.el_reconciled());
-        } else {
-            let error = result.expect_err("the EL contradicts the execution floor");
-            assert!(matches!(error, AbciError::SafetyHalt(ref m) if m.contains("execution floor")));
-            assert!(app.pending.is_none());
-            assert_eq!(app.engine().calls().len(), 1);
-        }
     }
 }

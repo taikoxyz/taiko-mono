@@ -47,7 +47,6 @@ async fn a_replayed_recovery_init_keeps_the_trust_at_the_start() {
     app.refresh_trust().await.unwrap();
     assert!(app.trust.is_ready());
     // At the start c only the EL hash is compared; no Comet block exists.
-    assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
     init_chain(&mut app, request(&doc)).await.unwrap();
     app.refresh_trust().await.unwrap();
     assert!(app.trust.is_ready());
@@ -193,7 +192,6 @@ async fn recovery_init_start_trust_uses_retained_boundary_without_fabricating_co
     init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
     app.refresh_trust().await.unwrap();
     assert!(app.trust.is_ready());
-    assert_eq!(app.store.load_comet_hash(6).unwrap(), None);
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
 }
 
@@ -248,7 +246,6 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     replay.refresh_trust().await.unwrap();
     assert!(replay.trust.is_ready());
     replay.trust = Default::default();
-    replay.store.comet_hashes().remove(12).expect("12 is committed");
     replay.state.as_mut().unwrap().last_comet_hash = B256::repeat_byte(0xff);
     assert!(matches!(replay.refresh_trust().await, Err(AbciError::SafetyHalt(_))));
     assert!(!replay.trust.is_ready());
@@ -408,30 +405,6 @@ async fn recovery_init_needs_no_proof_at_the_old_anchor_of_c() {
 }
 
 #[tokio::test]
-async fn recovery_init_never_trusts_an_old_generation_header_above_the_start() {
-    use super::proposal::{decide, judge, propose};
-    let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-    checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-    let env = propose(&mut app).await;
-    let (_, req) = judge(&mut app, &env).await;
-    decide(&mut app, &req).await;
-    // A coherent old suffix must not pass merely because it descends from the genuine start.
-    let mut old = env.block.header;
-    old.extra_data = crate::test_utils::extra_data(0, 120);
-    app.state.as_mut().unwrap().parent.hash = old.hash_slow();
-    app.engine.state().chain.insert(7, old);
-    app.store.save(app.state().unwrap()).unwrap();
-    assert!(
-        matches!(app.refresh_trust().await, Err(AbciError::SafetyHalt(reason)) if reason.contains("old-generation"))
-    );
-    assert!(!app.trust.is_ready());
-}
-
-#[tokio::test]
 async fn recovery_init_engine_integrity_errors_halt_without_publishing_state() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
     engine
@@ -471,7 +444,7 @@ fn recovered_state() -> (Fixture, crate::store::AppState) {
 /// Only the recovery start distinguishes generation zero from a recovery generation.
 #[test]
 fn stored_state_has_one_schema_and_a_consistent_recovery_start() {
-    use crate::store::{STATE_FILE, STATE_SCHEMA_VERSION};
+    use crate::store::STATE_SCHEMA_VERSION;
     let (fx, recovered) = recovered_state();
     let check =
         |state: &crate::store::AppState| super::super::check_stored_state(state, &fx.params);
@@ -487,7 +460,8 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_start() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         store.save(state).unwrap();
-        let on_disk = std::fs::read(dir.path().join(STATE_FILE)).unwrap();
+        let on_disk =
+            std::fs::read(dir.path().join(format!("state/{}", state.last_height))).unwrap();
         // The key is always written, `null` at generation zero.
         let json: serde_json::Value = serde_json::from_slice(&on_disk).unwrap();
         assert!(json.as_object().unwrap().contains_key("recovery"));
@@ -495,7 +469,10 @@ fn stored_state_has_one_schema_and_a_consistent_recovery_start() {
         let loaded = store.load().unwrap().unwrap();
         assert_eq!(&loaded, state);
         store.save(&loaded).unwrap();
-        assert_eq!(std::fs::read(dir.path().join(STATE_FILE)).unwrap(), on_disk);
+        assert_eq!(
+            std::fs::read(dir.path().join(format!("state/{}", state.last_height))).unwrap(),
+            on_disk
+        );
     }
     let mut wrong = recovered.clone();
     wrong.recovery = None;
@@ -549,52 +526,6 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
             l1_start: 100
         })
     );
-}
-
-/// The trust worker halts only on another generation; later-ruleset bytes are not read.
-#[tokio::test]
-async fn trust_reads_only_the_extra_data_prefix_of_headers_above_the_recovery_start() {
-    use crate::rules::{ExtraData, encode_extra_data};
-    for (generation, extra_len, halts) in
-        [(1, 29, false), (1, 30, false), (1, 13, false), (0, 30, true)]
-    {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6, 1);
-        checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app =
-            app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-        init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
-        let mut extra = encode_extra_data(&ExtraData {
-            basefee_sharing_pctg: crate::rules::BASEFEE_SHARING_PCTG,
-            generation,
-            anchor: 100,
-            miss_bitmap: 0,
-        })
-        .unwrap()
-        .to_vec();
-        extra.resize(extra_len, 0xab);
-        let header = alloy_consensus::Header {
-            number: 7,
-            parent_hash: w.el_header.hash_slow(),
-            extra_data: extra.into(),
-            ..alloy_consensus::Header::default()
-        };
-        app.engine().state().chain.insert(7, header.clone());
-        let state = app.state.as_mut().unwrap();
-        state.last_height = 7;
-        state.parent.number = 7;
-        state.parent.hash = header.hash_slow();
-        let result = app.refresh_trust().await;
-        if halts {
-            assert!(
-                matches!(&result, Err(AbciError::SafetyHalt(m)) if m.contains("old-generation header")),
-                "generation {generation}: {result:?}"
-            );
-        } else {
-            result.unwrap();
-            assert!(app.trust.is_ready(), "{extra_len} bytes");
-        }
-    }
 }
 
 /// Its own 5400 s, not generation 0's 7200 s.

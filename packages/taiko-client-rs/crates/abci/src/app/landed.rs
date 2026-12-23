@@ -43,8 +43,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         state.signers = Signers { next: None, after };
         state.fallback_keys = kept_fallback_keys(&state, anchored);
         check_stored_state(&state, &self.params)?;
-        // The latest finalized checkpoint may be s itself, whose Comet block ID trust compares.
-        self.store.save_comet_hash(s, trust.hash)?;
         self.install(genesis, state)
     }
 

@@ -40,7 +40,7 @@ pub(crate) struct AppConfig {
     pub params: ChainParams,
     /// The Engine API JWT secret file.
     pub jwt: PathBuf,
-    /// Its store directory (`abci-state.json`), kept across restarts.
+    /// Its store directory kept across restarts.
     pub store_dir: PathBuf,
     /// The host port it listens on (all interfaces), kept across restarts.
     pub port: u16,

@@ -515,12 +515,13 @@ impl MockEngine {
         Self::default()
     }
 
-    /// An engine whose canonical chain (and known set) is `headers`.
+    /// An engine whose canonical chain (and known set) is `headers`, with their states.
     pub(crate) fn with_chain(headers: impl IntoIterator<Item = Header>) -> Self {
         let engine = Self::new();
         {
             let mut state = engine.state();
             for header in headers {
+                state.historical_state.insert(header.hash_slow());
                 state.known.insert(header.hash_slow(), header.clone());
                 state.chain.insert(header.number, header);
             }
@@ -559,9 +560,11 @@ impl MockEngine {
         }
     }
 
-    /// Adds `header` to the known (not canonical) blocks.
+    /// Adds `header` and its state to the known (not canonical) blocks.
     pub(crate) fn insert_known(&self, header: Header) {
-        self.state().known.insert(header.hash_slow(), header);
+        let mut state = self.state();
+        state.historical_state.insert(header.hash_slow());
+        state.known.insert(header.hash_slow(), header);
     }
 
     /// Locks the state for scripting or inspection.
@@ -633,6 +636,7 @@ impl Engine for MockEngine {
         };
         let verdict = state.new_payload_script.pop_front().unwrap_or(Ok(default))?;
         if verdict == PayloadVerdict::Valid {
+            state.historical_state.insert(hash);
             state.known.insert(hash, block.header.clone());
         }
         Ok(verdict)
@@ -659,6 +663,7 @@ impl Engine for MockEngine {
             None if known.is_some() => PayloadVerdict::Valid,
             None => {
                 for (number, header) in std::mem::take(&mut state.backfill) {
+                    state.historical_state.insert(header.hash_slow());
                     state.known.insert(header.hash_slow(), header.clone());
                     state.chain.insert(number, header);
                 }

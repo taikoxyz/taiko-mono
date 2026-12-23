@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use abci::{AppState, ChainParams, GenesisRecord, Status, store::STATE_FILE};
+use abci::{AppState, ChainParams, GenesisRecord, Status, store::Store};
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::B256;
 use alloy_provider::{Provider, RootProvider};
@@ -20,7 +20,7 @@ use crate::{
     boot::{POLL, RPC_TIMEOUT, RethNode, boot},
     comet_node::CometNode,
     cometbft::{CmtClient, CmtStatus},
-    docker::DockerEnv,
+    docker::{DockerEnv, docker},
     keys::ValidatorKey,
     l1::set_interval_mining,
     lander::Lander,
@@ -281,6 +281,25 @@ impl Devnet {
         self.apps[i].halt()
     }
 
+    /// Whether app `i` ended on its own.
+    pub fn app_exited(&self, i: usize) -> bool {
+        self.apps[i].exited()
+    }
+
+    /// Kills alethia-reth `i` with SIGKILL and starts it again on its database; returns the head
+    /// it recovers.
+    pub async fn el_crash(&self, i: usize) -> Result<u64> {
+        let name = format!("abci-{}-reth-{i}", self.id);
+        docker(&["kill", "--signal", "KILL", &name]).await?;
+        docker(&["start", &name]).await?;
+        let l2 = self.l2_provider(i);
+        let l2 = &l2;
+        wait_until(&format!("{name} RPC after its crash"), RPC_TIMEOUT, POLL, || async move {
+            Ok(Some(l2.get_block_number().await?))
+        })
+        .await
+    }
+
     /// Stops app `i`, modelling a crash (CometBFT may stay stuck); see [`Devnet::node_stop`].
     pub async fn app_stop(&mut self, i: usize) {
         self.apps[i].stop().await;
@@ -291,29 +310,39 @@ impl Devnet {
         self.apps[i].launch().await
     }
 
-    /// Crash-replays validator `i` after its app state is rolled back to the earlier `saved`
-    /// state file; returns the persisted and the rebuilt state. A store without state is not
-    /// replayed: with the EL ahead, the start decision waits for a landing at the EL's head. The
-    /// lander stays paused so `lastCheckpoint` is frozen during the replay.
+    /// The newest committed state of app `i`.
+    pub fn app_state(&self, i: usize) -> Result<AppState> {
+        Store::new(self.app_data_dir(i)).load()?.context("no committed app state")
+    }
+
+    /// Deletes the states of the stopped app `i` above `height`.
+    pub fn app_rollback(&self, i: usize, height: u64) -> Result<()> {
+        for lost in height + 1..=self.app_state(i)?.last_height {
+            fs::remove_file(self.app_data_dir(i).join("state").join(lost.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Crash-replays validator `i` after its app loses the states above `height`; returns the
+    /// persisted and the rebuilt state. The lander stays paused so `lastCheckpoint` is frozen
+    /// during the replay.
     pub async fn replay_after_rollback(
         &mut self,
         i: usize,
-        saved: &[u8],
+        height: u64,
     ) -> Result<(AppState, AppState)> {
         self.lander_pause().await;
         self.node_stop(i).await;
-        let file = self.app_data_dir(i).join(STATE_FILE);
-        let before: AppState = serde_json::from_slice(&fs::read(&file)?)?;
+        let before = self.app_state(i)?;
         let old_head = before.last_height;
         let old_hashes = self.l2_block_hashes(i, old_head).await?;
-        let rolled_back: AppState = serde_json::from_slice(saved)?;
-        ensure!(rolled_back.last_height < old_head, "app {i} would replay nothing");
-        fs::write(&file, saved)?;
+        ensure!(height < old_head, "app {i} would replay nothing");
+        self.app_rollback(i, height)?;
 
         self.app_start(i).await?;
         self.cmt_restart(i).await?;
         self.wait_for_height(i, old_head, Duration::from_secs(60)).await?;
-        let restored: AppState = serde_json::from_slice(&fs::read(&file)?)?;
+        let restored = self.app_state(i)?;
         ensure!(
             restored.last_height >= old_head,
             "app {i} replayed to {}, below its old head {old_head}",

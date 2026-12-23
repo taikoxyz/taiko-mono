@@ -30,7 +30,7 @@ app trusts the chain (see [Run a validator](#run-a-validator)).
       taiko-client abci  ── Engine API (JWT) + eth RPC ──▶  alethia-reth
           │     │
           │     └── own L1 execution node: headers, eth_getProof, eth_getLogs, `finalized`
-          └── --data-dir: abci-state.json
+          └── --data-dir: state/<height>
 ```
 
 - **CometBFT** runs consensus among the current signing set (native secp256k1eth keys: the members
@@ -100,32 +100,25 @@ Validators sign with stock CometBFT v0.40.1 `secp256k1eth` consensus keys; node 
 separate Ed25519 identities. The CometBFT chain ID is the 48-byte `etna-` deployment domain that
 `abci-genesis` writes.
 
-Never reset signed state or Comet history to force a start. The app keeps two records of each
-height, each in a file named by the height: the Comet block hash in `comet-hash/` and the execution
-block's RLP in `execution-block/`, both under the app data directory. It writes each file under a
-temporary name, fsyncs and renames it, and fsyncs the directory, before it saves the app state of
-that height. When a commit raises the checkpoint that the committed anchor proves, the app deletes
-the files below that checkpoint. Do not delete or edit these files by hand: without the Comet hash
-of the checkpoint, trust stays closed, and a damaged Comet hash or an execution block that
-contradicts the committed chain stops the node. Repair a damaged record by starting a fresh node at
-a landed checkpoint ([Join at a landed checkpoint](#join-at-a-landed-checkpoint)). `abci-state.json` also holds
-the fallback key lists the node keeps by hash (the committed anchor's and a recovery start's), the
-set that signs the height after next (`next_validators`) and where the sets of the next two heights
-come from (`signers`).
+Never reset signed state or Comet history to force a start. At each `Commit` the app writes its
+state to `state/<height>` under the app data directory: a temporary file, an fsync, a rename and an
+fsync of the directory. When a commit raises the checkpoint that the committed anchor proves, the
+app deletes the states below that checkpoint. Do not delete or edit these files by hand: trust
+reads the Comet hash of the checkpoint from its state. Replace a damaged store by starting a fresh
+node at a landed checkpoint ([Join at a landed checkpoint](#join-at-a-landed-checkpoint)). Each
+state also holds the fallback key lists the node keeps by hash (the committed anchor's and a
+recovery start's), the set that signs the height after next (`next_validators`) and where the sets
+of the next two heights come from (`signers`).
 `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
 unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
 shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
 safety halt: upgrade the client.
 
-The app saves the execution block before it acknowledges `FinalizeBlock`. After an EL restart,
-startup and proposal retries can re-feed a lost suffix from these local bodies without peers.
-Recovery authenticates the chain backward from the committed EL hash and replays forward with
-bounded memory; it never makes an uncommitted proposal canonical. An EL that lost blocks below the
-checkpoint that the committed anchor proves needs them from peers or a snapshot, since the
-local bodies are gone. A recovery or a start at a landed checkpoint sets a new boundary in a fresh app
-directory; keep older directories under the existing recovery retention policy. Missing or corrupt
-auxiliary bodies keep the request pending; missing state at the generation start or at the
-checkpoint the store started from must be restored separately.
+After an EL crash the app resumes at the highest state whose block the EL still holds, and
+CometBFT's handshake replays the later blocks from its own store ([Restarts](#restarts)). An EL that
+holds none of the retained states syncs to the committed head from its peers or a snapshot. A
+recovery or a start at a landed checkpoint uses a fresh app directory; keep older directories under
+the existing recovery retention policy.
 
 The `app_hash` after a height is the hash of its EL block (spec CONS-3.1-8). A block whose header
 carries another app_hash for its parent stops this node's consensus without a process exit (spec
@@ -167,7 +160,7 @@ Serves the ABCI++ application to a CometBFT node.
 | --------------------------------------- | ---------------------- | ------------------------------------------------------------------------------ |
 | `--abci.addr`                           | `ABCI_ADDR`            | Socket CometBFT's `proxy_app` connects to (default `tcp://127.0.0.1:26658`)    |
 | `--fee-recipient`                       | `ABCI_FEE_RECIPIENT`   | Required explicit local execution beneficiary; receives all base fees and tips |
-| `--data-dir`                            | `ABCI_DATA_DIR`        | Directory of the persisted app state (`abci-state.json`), required             |
+| `--data-dir`                            | `ABCI_DATA_DIR`        | Directory of the persisted app states (`state/<height>`), required              |
 | `--chain-config`                        | `ABCI_CHAIN_CONFIG`    | Optional TOML overriding the built-in chain parameters (devnet only)           |
 | `--l1.http`                             | `L1_HTTP`              | The operator's own L1 node, HTTP(S) only, required (see L1 node requirements)  |
 | `--l2.http`                             | `L2_HTTP`              | alethia-reth's JSON-RPC endpoint, required                                     |
@@ -691,32 +684,14 @@ well.
   so that the normal handshake can recover.
 - After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
   blocks is bootstrapped anew ([Start decision](#start-decision)).
-- Before it opens its ABCI socket, the app establishes the boundary it reports (CONS-3.1-9),
-  independently of `Info` and every other CometBFT callback and with signing closed: it
-  re-executes the committed blocks alethia-reth lacks from the execution bodies it retains,
-  starting at the last state alethia-reth holds, and compares alethia-reth's canonical hash at
-  the committed head with its own (and, for a store started at a landed checkpoint, the block and
-  state at `execution_floor`). When a retained body, or alethia-reth's own state at the generation start
-  or that floor, is unavailable, the app points alethia-reth at the head so that it can sync
-  the blocks from its peers, names the height that lacks material in its log, and retries without
-  opening the socket. A
-  contradiction (alethia-reth serving or accepting another block at a committed height) is a
-  safety halt: the app records fatal evidence and exits 2 before CometBFT can connect. So the
-  handshake of a CometBFT started with the app never meets a misaligned app. The handshake
-  `Info` of each later set of ABCI connections, as after a CometBFT restart under a running
-  app, checks again as a defense, from the same retained inputs and never waiting for
-  CometBFT; RPC `/abci_info` calls on the open connections answer from the committed state.
-  The app answers requests one at a time and finishes each one even after CometBFT has
-  disconnected, so a CometBFT-only restart is re-checked only when the app is not stuck in a
-  request: the new handshake's `Info` waits until the request in progress has been answered.
-- If alethia-reth loses its recent execution tail while the app remains running, preparation,
-  proposal validation and cold/cached finalization repair the committed parent before retrying
-  execution. Startup `Info` uses the same local execution archive before peer sync. A Prepare
-  deadline cancels only its waiter: context-bound payload recovery continues across rounds.
-  The owned task never sends forkchoice; a live handler checks its result and canonicalizes the
-  committed head. Commit, context replacement and app drop abort obsolete work. Retries are
-  logged with backoff. `ProcessProposal` points forkchoice only at the trusted committed head;
-  it never makes an undecided peer proposal canonical to repair missing history.
+- Before it opens its ABCI socket, the app picks the highest state it retains whose block and state
+  alethia-reth holds, and `Info` reports that height, so the handshake replays the blocks
+  alethia-reth lost (CONS-3.1-9). When alethia-reth holds none of them, the app points it at the
+  committed head so that it can sync from its peers, and retries without opening the socket. A
+  contradiction (alethia-reth serving another block at a committed height) is a safety halt: the
+  app records fatal evidence and exits 2 before CometBFT can connect.
+- When alethia-reth loses the committed head while the app runs, the app exits 1 without fatal
+  evidence and `etna-comet start` ends with it. Start the pair again.
 - Replay and block sync need the own L1 node. For each block the node never judged whose
   envelope carries an anchor witness, `FinalizeBlock` requires the own L1 to have finalized that
   very header (plus the extra finality depth), as `ProcessProposal` does. So the L1 node must

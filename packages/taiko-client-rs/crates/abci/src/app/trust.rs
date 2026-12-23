@@ -133,6 +133,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         self.trust.reason = match self.try_trust().await {
             Ok(()) => None,
+            Err(lost @ AbciError::ExecutionLost(_)) => return Err(lost),
             Err(error) if classify(&error) == ErrorClass::Contradiction => {
                 let error = contradiction_halt(error);
                 self.record_fatal_failure(&error);
@@ -166,22 +167,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         self.trust.target =
             Some(CheckpointTarget { comet_hash: Some(comet_hash), ..target.clone() });
-        // The handshake reconciliation checks a store's execution floor, not this worker.
-        if state.execution_floor.is_some() && !self.el_reconciled() {
-            return Err(AbciError::Trust("waiting for the startup execution floor check".into()));
-        }
-        if !self.reconcile_trust_head(state).await? {
-            return Err(AbciError::Trust(
-                "execution engine is recovering the committed head".into(),
-            ));
-        }
+        self.check_committed_head(state).await?;
         if state.last_height < target.height {
             return Err(AbciError::Trust("committed head is below the checkpoint".into()));
-        }
-        if state.start_height() < target.height && target.height < state.comet_history_floor() {
-            return Err(AbciError::Trust(
-                "own finalized checkpoint precedes the retained Comet history".into(),
-            ));
         }
         self.verify_link(state, &target).await?;
         // No Comet block of this generation exists at its start.
@@ -346,93 +334,23 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Ok(header)
     }
 
-    /// Checks the EL holds the committed head; a missing head gets a forkchoice sync nudge.
-    async fn reconcile_trust_head(&self, state: &AppState) -> Result<bool, AbciError> {
-        let header = within(
-            "trust committed head",
-            self.opts.engine_timeout,
-            self.engine.header_by_number(state.last_height),
-        )
-        .await?;
-        match header {
-            Some(header)
-                if header.number == state.last_height &&
-                    header.hash_slow() == state.parent.hash =>
-            {
-                Ok(true)
-            }
-            Some(_) => Err(AbciError::SafetyHalt(
-                "execution engine contradicts durable committed head".into(),
-            )),
-            None => {
-                let verdict = within(
-                    "trust committed head sync",
-                    self.opts.engine_timeout,
-                    self.engine.forkchoice(state.parent.hash, B256::ZERO, B256::ZERO),
-                )
-                .await?;
-                if let crate::engine::PayloadVerdict::Invalid(reason) = verdict {
-                    return Err(AbciError::SafetyHalt(format!(
-                        "execution engine rejected committed head: {reason}"
-                    )));
-                }
-                // Even VALID is checked through the canonical header on the next bounded pass.
-                Ok(false)
-            }
-        }
-    }
-
-    /// Follows parent hashes from the durable head down to the target. Another EL hash there or a
-    /// broken ancestry is a safety halt; missing history retries.
+    /// Checks the EL's canonical block at the target. The EL holds the committed head, so its
+    /// canonical chain is the committed one. Another hash there is a safety halt; missing history
+    /// retries.
     async fn verify_link(
         &self,
         state: &AppState,
         target: &CheckpointTarget,
     ) -> Result<(), AbciError> {
-        if state.last_height == target.height && state.parent.hash != target.hash {
-            return Err(AbciError::SafetyHalt(format!(
-                "durable checkpoint hash mismatch at {}",
-                target.height
-            )));
-        }
         if target.height < state.start_height() {
             return Err(AbciError::SafetyHalt("checkpoint precedes fixed generation start".into()));
         }
-        if let Some(recovery) = &state.recovery &&
-            target.height == recovery.height &&
-            target.hash != recovery.el_hash
-        {
-            return Err(AbciError::SafetyHalt("checkpoint contradicts retained start".into()));
-        }
-        let mut expected = state.parent.hash;
-        for number in (target.height..=state.last_height).rev() {
-            let header = within(
-                "trust committed ancestry",
-                self.opts.engine_timeout,
-                self.engine.header_by_number(number),
-            )
-            .await?
-            .ok_or(AbciError::ElBlockMissing(number))?;
-            if header.number != number || header.hash_slow() != expected {
-                return Err(AbciError::SafetyHalt(format!(
-                    "committed checkpoint ancestry conflicts at {number}"
-                )));
-            }
-            if number == target.height && expected != target.hash {
-                return Err(AbciError::SafetyHalt(format!(
-                    "committed checkpoint hash mismatch at {number}"
-                )));
-            }
-            if state.recovery.is_some() &&
-                number > state.start_height() &&
-                crate::rules::decode_extra_data_prefix(&header.extra_data)
-                    .map_or(true, |extra| extra.generation != state.generation)
-            {
-                return Err(AbciError::SafetyHalt(
-                    "old-generation header beyond recovery start".into(),
-                ));
-            }
-            expected = header.parent_hash;
+        let found = self.el_header(target.height).await?.hash_slow();
+        if found != target.hash {
+            return Err(AbciError::SafetyHalt(format!(
+                "committed checkpoint hash mismatch at {}: {found}, not {}",
+                target.height, target.hash
+            )));
         }
         Ok(())
     }
@@ -443,8 +361,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Ok(state.last_comet_hash);
         }
         self.store
-            .load_comet_hash(height)?
-            .ok_or_else(|| AbciError::Trust(format!("missing committed Comet hash at {height}")))
+            .load_at(height)?
+            .map(|state| state.last_comet_hash)
+            .ok_or_else(|| AbciError::Trust(format!("no committed state is retained at {height}")))
     }
 
     /// Checks a decided block at the pending target height against the target's hashes.

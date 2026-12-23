@@ -102,6 +102,7 @@ async fn a_fresh_node_away_from_the_etna_start_is_refused() {
     assert!(reason.contains("restore or roll the EL back"), "{reason}");
     // The start without its state.
     let app = fx.app(dir.path());
+    app.engine().state().historical_state.clear();
     assert!(refused(&app).await.contains("lacks the state at its block 0"));
     // No EL head at all.
     let app = fx.app(dir.path());

@@ -39,10 +39,12 @@ pub(crate) const RETH_IMAGE: &str = "alethia-reth:etna-f022efafb2517716c692f7c05
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
 /// alethia-reth's command line after the image. The proof window is reth's maximum because
-/// tests read `eth_getProof` at past L2 blocks.
+/// tests read `eth_getProof` at past L2 blocks. The devnet settles its blocks sooner than reth's
+/// default threshold of 50 persists them.
 pub(crate) const RETH_CMD: &str = "./alethia-reth node --chain /genesis.json --devnet-etna-timestamp 0 --http \
     --http.addr 0.0.0.0 --http.api eth,net,debug --rpc.eth-proof-window 1209600 \
-    --authrpc.addr 0.0.0.0 --authrpc.jwtsecret /jwt.hex --disable-discovery";
+    --authrpc.addr 0.0.0.0 --authrpc.jwtsecret /jwt.hex --disable-discovery \
+    --engine.persistence-threshold 2";
 
 /// Deadline for a container's RPC to come up.
 pub(crate) const RPC_TIMEOUT: Duration = Duration::from_secs(90);
@@ -109,17 +111,15 @@ pub(crate) async fn boot(
     let jwt_mount = format!("{}:/jwt.hex:ro", jwt.display());
     let reth_names: Vec<String> = (0..n).map(|i| format!("abci-{id}-reth-{i}")).collect();
     for name in &reth_names {
-        let mut args = vec![
-            "-p",
-            "127.0.0.1::8545",
-            "-p",
-            "127.0.0.1::8551",
-            "-v",
-            &jwt_mount,
-            "-v",
-            &genesis_mount,
-            &reth_image,
-        ];
+        // Fixed host ports survive a container restart. Both are bound before either is released,
+        // so they differ.
+        let (http, auth) = {
+            let free = || std::net::TcpListener::bind("127.0.0.1:0");
+            let (http, auth) = (free()?, free()?);
+            (format!("{}:8545", http.local_addr()?), format!("{}:8551", auth.local_addr()?))
+        };
+        let mut args =
+            vec!["-p", &http, "-p", &auth, "-v", &jwt_mount, "-v", &genesis_mount, &reth_image];
         args.extend(RETH_CMD.split_whitespace());
         docker.run(name, &args).await?;
     }

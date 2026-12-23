@@ -146,8 +146,9 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     )
     .await?;
     let local_hash = history
-        .load_comet_hash(first_height)?
-        .with_context(|| format!("peer 3 holds no Comet block ID at {first_height}"))?;
+        .load_at(first_height)?
+        .with_context(|| format!("peer 3 holds no state at {first_height}"))?
+        .last_comet_hash;
     ensure!(
         local_hash == first.input.lastCometHash,
         "peer 3 holds {local_hash} at {first_height}, landing commits {}",
@@ -162,7 +163,6 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     let old_height = old_state["height"].as_str().context("signed height")?.parse::<u64>()?;
     let key_path = f.key_storage.path().join("3/key.json");
     let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
-    assert_eq!(history.load_comet_hash(first_height)?, Some(local_hash));
     let wal = c.comet_home(3).join("data/cs.wal/wal");
     ensure!(wal.is_file(), "Comet WAL must survive node stop");
     c.wait_for_height(old_height + 8).await?;
@@ -188,20 +188,17 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
         "registered key changed across peer 3 restart at {}",
         key_path.display()
     );
-    // Commits delete a Comet block ID only after saving the state past it: read the record first.
-    match history.load_comet_hash(first_height)? {
-        Some(hash) => assert_eq!(hash, local_hash),
+    // Commits delete a state only after saving the state past it: read the record first.
+    match history.load_at(first_height)? {
+        Some(state) => assert_eq!(state.last_comet_hash, local_hash),
         None => {
-            let state: abci::store::AppState = serde_json::from_slice(&std::fs::read(
-                c.app_dir(3).join(abci::store::STATE_FILE),
-            )?)?;
-            let floor = state.comet_history_floor();
+            let floor = history.load()?.context("peer 3's state")?.retained_floor();
             ensure!(floor > first.input.lastHeight.to::<u64>(), "pruned at floor {floor}");
         }
     }
     ensure!(
-        history.load_comet_hash(second.input.lastHeight.to::<u64>())?.is_some(),
-        "the latest landed checkpoint keeps its Comet block ID"
+        history.load_at(second.input.lastHeight.to::<u64>())?.is_some(),
+        "the latest landed checkpoint keeps its state"
     );
     assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
     c.stop().await?;

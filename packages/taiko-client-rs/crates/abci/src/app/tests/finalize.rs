@@ -51,24 +51,19 @@ async fn anchor_moving(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
 }
 
 #[tokio::test]
-async fn commit_prunes_comet_history_below_the_committed_anchor_checkpoint() {
+async fn commit_prunes_states_below_the_committed_anchor_checkpoint() {
     let fx = started_at(20, GenesisSpec::new(2));
     let dir = tempfile::tempdir().unwrap();
     let mut app = anchor_moving(&fx, dir.path()).await;
     let b = fx.genesis.genesis_height;
     for height in b + 1..=b + 5 {
-        app.store.save_comet_hash(height, B256::repeat_byte(height as u8)).unwrap();
+        app.store.save(&AppState { last_height: height, ..app.state().unwrap().clone() }).unwrap();
     }
 
     step(&mut app).await;
 
     assert_eq!(app.state().unwrap().anchor.inbox.last_checkpoint_height, b + 3);
-    for height in b + 1..b + 3 {
-        assert_eq!(app.store.load_comet_hash(height).unwrap(), None, "height {height}");
-    }
-    for height in b + 3..=b + 6 {
-        assert!(app.store.load_comet_hash(height).unwrap().is_some(), "height {height}");
-    }
+    assert_eq!(app.store.state_heights().unwrap(), (b + 3..=b + 6).collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -199,60 +194,6 @@ async fn finalize_without_process_revalidates_and_executes() {
     assert_eq!(pending.anchor, fx.anchor_state(proposer.l1(), 66));
 
     assert_eq!(finalize(&mut proposer, req).await.expect("finalizes"), out, "same response");
-    assert_eq!(proposer.pending, validator.pending, "same next state");
-}
-
-/// The EL backfills only once a forkchoice update names a head.
-#[tokio::test(start_paused = true)]
-async fn cold_finalize_points_an_el_missing_the_checkpoint_block_at_the_committed_head() {
-    let fx = Fixture::genesis(2);
-    let (proposer_dir, validator_dir) =
-        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut proposer = anchor_moving(&fx, proposer_dir.path()).await;
-    let env = propose(&mut proposer).await;
-    let (_, req) = judge(&mut proposer, &env).await;
-
-    let mut validator = anchor_moving(&fx, validator_dir.path()).await;
-    let checkpoint_height = fx.genesis.genesis_height + 3;
-    let parent = validator.state().unwrap().parent.hash;
-    {
-        let mut engine = validator.engine().state();
-        let lost = engine.chain.split_off(&checkpoint_height);
-        assert!(lost.contains_key(&checkpoint_height), "the checkpoint block is lost");
-        for header in lost.values() {
-            engine.known.remove(&header.hash_slow());
-        }
-        assert!(!engine.known.contains_key(&parent), "the EL does not hold the committed parent");
-        engine.backfill = lost;
-        engine.forkchoice_script.push_back(Err(EngineError::Transport("down".into())));
-    }
-    let before = validator.engine().calls().len();
-    let finalizing = finalize(&mut validator, finalize_req(&req));
-    let out = tokio::time::timeout(FINALIZE_RETRY_ESCALATE, finalizing)
-        .await
-        .expect("the EL backfills once pointed at the committed head")
-        .expect("finalizes");
-
-    let nudge = EngineCall::Forkchoice { head: parent, safe: B256::ZERO, finalized: B256::ZERO };
-    let hash = env.block.header.hash_slow();
-    let checkpoint = fx.inbox_with(checkpoint_height).last_checkpoint_hash;
-    assert_eq!(
-        engine_calls_since(&validator, before),
-        [
-            EngineCall::HeaderByNumber(checkpoint_height),
-            EngineCall::HeaderByNumber(validator.state().unwrap().last_height),
-            nudge.clone(),
-            EngineCall::HeaderByNumber(checkpoint_height),
-            EngineCall::HeaderByNumber(validator.state().unwrap().last_height),
-            nudge,
-            EngineCall::HeaderByNumber(checkpoint_height),
-            EngineCall::NewPayload(hash),
-            EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: checkpoint },
-        ],
-        "missing, nudge fails; missing, nudge backfills; then checked and executed"
-    );
-    assert!(validator.halt.is_none(), "a missing local block is waited for, never halted on");
-    assert_eq!(finalize(&mut proposer, finalize_req(&req)).await.expect("finalizes"), out);
     assert_eq!(proposer.pending, validator.pending, "same next state");
 }
 
@@ -889,7 +830,7 @@ async fn syncing_and_transport_errors_are_retried_with_backoff() {
         let mut engine = app.engine().state();
         engine.new_payload_script.push_back(Ok(PayloadVerdict::Syncing));
         engine.new_payload_script.push_back(Err(EngineError::Transport("refused".into())));
-        for _ in 0..7 {
+        for _ in 0..6 {
             engine.forkchoice_script.push_back(Ok(PayloadVerdict::Syncing));
         }
     }
@@ -903,74 +844,7 @@ async fn syncing_and_transport_errors_are_retried_with_backoff() {
     let calls = engine_calls_since(&app, before);
     let count = |pred: fn(&EngineCall) -> bool| calls.iter().filter(|c| pred(c)).count();
     assert_eq!(count(|c| matches!(c, EngineCall::NewPayload(_))), 3 + 6);
-    assert_eq!(count(|c| matches!(c, EngineCall::Forkchoice { .. })), 1 + 7);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_syncing_payload_is_followed_by_a_forkchoice_nudge() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let hash = env.block.header.hash_slow();
-    let finalized = app.state().unwrap().anchor.inbox.last_checkpoint_hash;
-    let fcu = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized };
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-
-    // This node built the block, so drop it from the mock EL.
-    {
-        let mut engine = app.engine().state();
-        engine.known.remove(&hash);
-        engine
-            .new_payload_script
-            .extend([Ok(PayloadVerdict::Syncing), Ok(PayloadVerdict::Syncing)]);
-    }
-    let before = app.engine().calls().len();
-    finalize(&mut app, req.clone()).await.expect("finalizes once the EL is ready");
-    let payload = EngineCall::NewPayload(hash);
-    assert_eq!(
-        engine_calls_since(&app, before),
-        [payload.clone(), fcu.clone(), payload.clone(), fcu.clone(), payload.clone(), fcu.clone(),]
-    );
-
-    {
-        let mut engine = app.engine().state();
-        engine.new_payload_script.push_back(Ok(PayloadVerdict::Syncing));
-        engine.forkchoice_script.push_back(Ok(PayloadVerdict::Valid));
-    }
-    let before = app.engine().calls().len();
-    finalize(&mut app, req).await.expect("finalizes on the nudge");
-    assert_eq!(engine_calls_since(&app, before), [payload, fcu]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_failed_forkchoice_nudge_logs_its_own_error() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let hash = env.block.header.hash_slow();
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    let slow = app.opts.engine_timeout + Duration::from_secs(1);
-    {
-        let mut engine = app.engine().state();
-        engine.known.remove(&hash);
-        engine.new_payload_script.extend((0..3).map(|_| Ok(PayloadVerdict::Syncing)));
-        engine.forkchoice_script.push_back(Err(EngineError::Transport("connection reset".into())));
-        engine.delay_script.extend([Duration::ZERO, Duration::ZERO, Duration::ZERO, slow]);
-    }
-    let logs = LogCapture::start();
-    finalize(&mut app, req).await.expect("finalizes once the EL executes the block");
-
-    let retries = logs.at("WARN");
-    assert_eq!(retries.len(), 3, "{}", logs.text());
-    for (line, error) in retries[..2].iter().zip(["connection reset", "timed out"]) {
-        assert!(line.contains("pointing it at the block failed") && line.contains(error), "{line}");
-        assert!(!line.contains("pointed it at the block"), "{line}");
-    }
-    assert!(retries[2].contains("pointed it at the block"), "{}", retries[2]);
+    assert_eq!(count(|c| matches!(c, EngineCall::Forkchoice { .. })), 1 + 6);
 }
 
 #[tokio::test(start_paused = true)]

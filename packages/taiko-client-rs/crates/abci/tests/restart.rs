@@ -49,7 +49,7 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     let old_head = l2.get_block_number().await?;
     let old_hashes = devnet.l2_block_hashes(0, old_head).await?;
     eprintln!("node stopped at L2 head {old_head} after {:?}", started.elapsed());
-    let saved = std::fs::read(devnet.app_data_dir(0).join(abci::store::STATE_FILE))?;
+    let saved = devnet.app_state(0)?.last_height;
 
     devnet.app_start(0).await?;
     devnet.cmt_restart(0).await?;
@@ -87,7 +87,7 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
         .context("missing EL finalized block")?;
     assert!(finalized.header.number > 0, "the EL checkpoint must have advanced");
 
-    let (before, restored) = devnet.replay_after_rollback(0, &saved).await?;
+    let (before, restored) = devnet.replay_after_rollback(0, saved).await?;
     assert!(restored.last_height >= before.last_height);
     assert_eq!(restored.genesis, before.genesis);
     assert_eq!(restored.next_validators, before.next_validators);
@@ -97,4 +97,44 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
 
     devnet.stop().await?;
     Ok(())
+}
+
+/// alethia-reth loses the blocks it had not persisted. A running app ends, a stopped one resumes
+/// lower, and CometBFT's handshake replays the lost blocks unchanged.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "docker"]
+async fn blocks_lost_by_an_el_crash_are_replayed_by_the_handshake() -> anyhow::Result<()> {
+    let mut devnet = Devnet::start(DevnetSpec::default()).await?;
+    let mut lost = 0;
+    for (height, running) in [(8, true), (16, false), (24, true), (32, false)] {
+        let head = devnet.wait_for_height(0, height, Duration::from_secs(90)).await?;
+        if !running {
+            devnet.node_stop(0).await;
+        }
+        let hashes = devnet.l2_block_hashes(0, head - 1).await?;
+        let recovered = devnet.el_crash(0).await?;
+        let committed = devnet.app_state(0)?.last_height;
+        eprintln!("round running={running} committed={committed} EL={recovered}");
+        lost += committed.saturating_sub(recovered);
+        if running {
+            if recovered < committed {
+                let devnet = &devnet;
+                wait_until(
+                    "the app to end",
+                    Duration::from_secs(60),
+                    Duration::from_millis(100),
+                    || async move { Ok(devnet.app_exited(0).then_some(())) },
+                )
+                .await?;
+            }
+            devnet.node_stop(0).await;
+        }
+        devnet.app_start(0).await?;
+        devnet.cmt_restart(0).await?;
+        devnet.wait_for_height(0, committed + 3, Duration::from_secs(60)).await?;
+        assert_eq!(devnet.l2_block_hashes(0, head - 1).await?, hashes);
+        assert_eq!(devnet.app_halt(0), None);
+    }
+    assert!(lost > 0, "no crash lost a block, so nothing was replayed");
+    devnet.stop().await
 }

@@ -359,7 +359,7 @@ async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
     assert!(app.verdicts.is_empty());
 }
 
-/// A missing block, a transport error and a timeout all wait.
+/// A transport error and a timeout both wait.
 #[tokio::test(start_paused = true)]
 async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
     let fx = Fixture::genesis(1);
@@ -371,7 +371,7 @@ async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
     {
         let mut engine = app.engine().state();
         engine.delay_script.push_back(app.opts.engine_timeout + Duration::from_secs(1));
-        engine.header_script.extend([Ok(None), Err(EngineError::Transport("down".into()))]);
+        engine.header_script.push_back(Err(EngineError::Transport("down".into())));
     }
     let before = app.engine().calls().len();
     let (resp, _) = judge(&mut app, &env).await;
@@ -380,8 +380,8 @@ async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
     // The mock records a read once its delay ends, so the timed-out one is not listed.
     assert_eq!(
         header_reads_since(&app, before),
-        [5, 5, 5, 3],
-        "timed-out checkpoint, missing parent, recovery read down, parent and checkpoint served"
+        [5, 3],
+        "after the timed-out checkpoint read: the head read is down, then the checkpoint served"
     );
 }
 

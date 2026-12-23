@@ -1,7 +1,8 @@
 //! The EL is aligned with the committed head before the ABCI socket opens.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
+use alloy_consensus::Header;
 use prost::Message;
 use tendermint_proto::v0_38::abci as pb;
 use tokio::{
@@ -24,13 +25,13 @@ fn free_port() -> u16 {
 }
 
 /// Commits three blocks, then reopens the app on a peerless EL that lost every block above
-/// `keep`; returns the app and its committed state.
+/// `keep`; returns the app, its committed state and the lost headers.
 async fn lagging_el(
     fx: &Fixture,
     dir: &Path,
     keep: impl FnOnce(&AppState) -> u64,
     opts: AppOptions,
-) -> (App<MockL1, MockEngine>, AppState) {
+) -> (App<MockL1, MockEngine>, AppState, BTreeMap<u64, Header>) {
     let mut app = initialized(fx, dir).await;
     for _ in 0..3 {
         step(&mut app).await;
@@ -38,17 +39,18 @@ async fn lagging_el(
     let committed = app.state().unwrap().clone();
     let keep = keep(&committed);
     let engine = app.engine().reopen();
-    {
+    let lost = {
         let mut state = engine.state();
-        state.chain.retain(|number, _| *number <= keep);
+        let lost = state.chain.split_off(&(keep + 1));
         state.known.retain(|_, header| header.number <= keep);
         let ancestor = state.chain[&keep].hash_slow();
         state.historical_state.insert(ancestor);
         state.require_payload_parent = true;
         assert!(state.backfill.is_empty(), "no peer-provided blocks");
-    }
+        lost
+    };
     drop(app);
-    (app_with(fx.l1(), engine, fx.params.clone(), dir, opts), committed)
+    (app_with(fx.l1(), engine, fx.params.clone(), dir, opts), committed, lost)
 }
 
 /// Connects to `port` once; `None` while nothing listens.
@@ -82,83 +84,27 @@ async fn handshake_info(stream: &mut TcpStream) -> pb::ResponseInfo {
     }
 }
 
-/// The two lost blocks are re-executed from retained bodies, signing closed.
+/// An EL that holds no retained state's block syncs from its peers before the socket opens.
 #[tokio::test]
-async fn startup_re_executes_a_lagging_el_before_the_abci_socket_opens() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let (app, committed) =
-        lagging_el(&fx, dir.path(), |s| s.last_height - 2, crate::test_utils::test_options()).await;
-    // Slow EL calls, so a socket bound too early would accept a connection.
-    app.engine().state().delay = Some(Duration::from_millis(200));
-    let engine = Arc::clone(&app.engine);
-    let port = free_port();
-    let addr = format!("tcp://127.0.0.1:{port}");
-    let server = tokio::spawn(async move { serve_with(app, &addr, |_: &str| {}).await });
-
-    let deadline = tokio::time::Instant::now() + WAIT;
-    let (mut stream, refused) = {
-        let mut refused = 0;
-        loop {
-            if let Some(stream) = try_connect(port).await {
-                break (stream, refused);
-            }
-            assert!(!server.is_finished(), "server stopped early: {:?}", server.await);
-            assert!(tokio::time::Instant::now() < deadline, "the ABCI socket never opened");
-            refused += 1;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    assert!(refused > 0, "the socket must stay closed while the EL is re-executed");
-    {
-        let state = engine.state();
-        assert_eq!(state.chain[&committed.last_height].hash_slow(), committed.parent.hash);
-        let replayed: Vec<_> = state
-            .calls
-            .iter()
-            .filter(|call| matches!(call, EngineCall::NewPayload(_)))
-            .cloned()
-            .collect();
-        assert_eq!(replayed.len(), 2, "{:?}", state.calls);
-    }
-    let info = handshake_info(&mut stream).await;
-    assert_eq!(u64::try_from(info.last_block_height).unwrap(), committed.last_height);
-    assert_eq!(info.last_block_app_hash.as_ref(), crate::app::app_hash(&committed).as_bytes());
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
-    server.abort();
-}
-
-/// A lost body is reported and retried outside any handshake.
-#[tokio::test]
-async fn startup_reports_the_missing_height_and_retries_without_serving() {
+async fn startup_waits_for_el_peers_when_no_retained_state_is_held() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let opts = AppOptions {
         elsync_timeout: Duration::from_millis(500),
         ..crate::test_utils::test_options()
     };
-    let (app, committed) = lagging_el(&fx, dir.path(), |s| s.last_height - 2, opts).await;
-    let missing = committed.last_height - 1;
-    let saved = app.store.execution_blocks().remove(missing).expect("the body is retained");
-    let store = app.store.clone();
+    let (app, committed, lost) = lagging_el(&fx, dir.path(), |s| s.last_height - 2, opts).await;
+    app.store.prune_states(committed.last_height).unwrap();
+    let engine = Arc::clone(&app.engine);
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(app, &addr, |_: &str| {}).await });
-
-    let logs = crate::test_utils::LogCapture::start();
-    let reported = format!("re-execute height {missing} is unavailable");
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while !logs.text().contains(&reported) {
-        assert!(tokio::time::Instant::now() < deadline, "{}", logs.text());
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    // Several retries later.
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(try_connect(port).await.is_none(), "an unaligned app must not serve the handshake");
     assert!(!server.is_finished());
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 
-    store.execution_blocks().append(missing, &saved).unwrap();
+    engine.state().backfill.extend(lost);
     let deadline = tokio::time::Instant::now() + WAIT;
     let mut stream = loop {
         if let Some(stream) = try_connect(port).await {
@@ -174,11 +120,42 @@ async fn startup_reports_the_missing_height_and_retries_without_serving() {
     server.abort();
 }
 
+/// The process ends, so its supervisor restarts it and CometBFT.
+#[tokio::test]
+async fn the_server_stops_once_the_el_lost_the_committed_head() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (app, ..) =
+        lagging_el(&fx, dir.path(), |s| s.last_height, crate::test_utils::test_options()).await;
+    let engine = Arc::clone(&app.engine);
+    let port = free_port();
+    let addr = format!("tcp://127.0.0.1:{port}");
+    let server = tokio::spawn(async move { serve_with(app, &addr, |_: &str| {}).await });
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut stream = loop {
+        if let Some(stream) = try_connect(port).await {
+            break stream;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the ABCI socket never opened");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    handshake_info(&mut stream).await;
+    engine.state().chain.retain(|number, _| *number <= 1);
+    let request = pb::Request { value: Some(pb::request::Value::Info(Default::default())) };
+    stream.write_all(&request.encode_length_delimited_to_vec()).await.unwrap();
+    let result = tokio::time::timeout(WAIT, server).await.unwrap().unwrap();
+    assert!(
+        matches!(&result, Err(ServerError::WorkerStopped(reason)) if reason.contains("lost")),
+        "{result:?}"
+    );
+    assert!(!dir.path().join("fatal-evidence.txt").exists());
+}
+
 #[tokio::test]
 async fn startup_stops_on_a_contradicting_el() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
-    let (app, committed) =
+    let (app, committed, _) =
         lagging_el(&fx, dir.path(), |s| s.last_height, crate::test_utils::test_options()).await;
     {
         let mut engine = app.engine().state();

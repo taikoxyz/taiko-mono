@@ -11,7 +11,7 @@ use crate::{
     test_utils::{EngineCall, Fixture, MockEngine, MockL1},
 };
 
-mod execution_recovery;
+mod el_loss;
 mod finalize;
 mod handle;
 mod info;
@@ -60,6 +60,12 @@ async fn info(app: &mut App<MockL1, MockEngine>) -> Result<response::Info, AbciE
         Response::Info(r) => Ok(r),
         other => panic!("Info answered {other:?}"),
     }
+}
+
+/// Aligns the app with its EL as the server does before it listens, then sends `Info`.
+async fn start_and_info(app: &mut App<MockL1, MockEngine>) -> Result<response::Info, AbciError> {
+    app.align_startup().await?;
+    info(app).await
 }
 
 /// Sends `Query(path)` through [`App::handle`].

@@ -24,12 +24,12 @@ pub struct AbciArgs {
         help = "ABCI socket CometBFT's proxy_app connects to: tcp://<host>:<port> or unix://<path>"
     )]
     pub addr: String,
-    /// Directory of the persisted app state (`abci-state.json`); created when missing.
+    /// Directory of the persisted app states; created when missing.
     #[clap(
         long = "data-dir",
         env = "ABCI_DATA_DIR",
         required = true,
-        help = "Directory of the persisted app state (abci-state.json); created when missing"
+        help = "Directory of the persisted app states; created when missing"
     )]
     pub data_dir: PathBuf,
     /// Optional TOML file overriding the built-in chain parameters (devnet only).

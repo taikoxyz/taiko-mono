@@ -37,7 +37,7 @@ async fn info_before_init_chain_reports_height_zero() {
     assert_eq!(resp.app_version, APP_VERSION);
     assert_eq!(resp.last_block_height.value(), 0);
     assert!(resp.last_block_app_hash.as_bytes().is_empty());
-    assert!(app.engine().calls().is_empty(), "nothing to reconcile before InitChain");
+    assert!(app.engine().calls().is_empty(), "nothing to check before InitChain");
 }
 
 /// CometBFT's empty store accepts only height 0; `InitChain` already checked the EL.
@@ -54,123 +54,18 @@ async fn info_at_genesis_reports_height_zero() {
     let resp = info(&mut app).await.expect("Info succeeds");
     assert_eq!(resp.last_block_height.value(), 0);
     assert!(resp.last_block_app_hash.as_bytes().is_empty());
-    assert_eq!(app.engine().calls(), [], "InitChain reconciled the EL already");
 }
 
 #[tokio::test(start_paused = true)]
-async fn info_retries_transient_engine_failure_on_the_same_abci_request() {
+async fn startup_retries_a_transient_engine_failure() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
     let mut app = fx.app(dir.path());
     app.engine().state().delay_script.push_back(Duration::from_secs(60));
-    let response = info(&mut app).await.expect("temporary EL timeout must not fail ABCI");
+    let response = start_and_info(&mut app).await.expect("temporary EL timeout must not fail ABCI");
     assert_eq!(response.last_block_height.value(), 0);
     assert!(!dir.path().join("fatal-evidence.txt").exists());
-}
-
-/// Only the handshake `Info` of each connection set reconciles the EL, since RPC `/abci_info`
-/// calls share the consensus worker.
-#[tokio::test(start_paused = true)]
-async fn info_reconciles_the_el_again_after_comet_reconnects() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let b_star = fx.el_chain.last().unwrap().clone();
-    let first = Header {
-        number: b_star.number + 1,
-        parent_hash: b_star.hash_slow(),
-        timestamp: b_star.timestamp + 2,
-        ..b_star.clone()
-    };
-    let mut state = fx.expected_state();
-    state.last_height = first.number;
-    state.parent = ParentInfo {
-        number: first.number,
-        hash: first.hash_slow(),
-        grandparent_timestamp: b_star.timestamp,
-        timestamp: first.timestamp,
-        ..state.parent
-    };
-    Store::volatile(dir.path().to_path_buf()).save(&state).unwrap();
-    let mut chain = fx.el_chain.clone();
-    chain.push(first.clone());
-    let engine = MockEngine::with_chain(chain);
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-
-    app.connections().bump();
-    let handshake = info(&mut app).await.expect("the handshake Info reconciles");
-    assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(first.number)]);
-
-    app.engine().state().calls.clear();
-    app.engine().state().delay = Some(Duration::from_secs(3_600));
-    for _ in 0..3 {
-        let later = info(&mut app).await.expect("a later Info answers from the state");
-        assert_eq!(later, handshake);
-        assert_eq!(later.last_block_height.value(), first.number);
-        assert_eq!(later.last_block_app_hash, crate::app::app_hash(&state));
-    }
-    assert_eq!(app.engine().calls(), [], "later Info calls make no engine call");
-
-    // CometBFT reconnects.
-    app.engine().state().delay = None;
-    app.connections().bump();
-    let again = info(&mut app).await.expect("the new handshake Info reconciles");
-    assert_eq!(again, handshake);
-    assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(first.number)]);
-    app.engine().state().calls.clear();
-    assert_eq!(info(&mut app).await.expect("a later Info"), handshake);
-    assert_eq!(app.engine().calls(), [], "the new connections reconciled already");
-
-    // The EL lost the committed head before the next reconnect.
-    {
-        let mut engine = app.engine().state();
-        engine.chain.remove(&first.number);
-        engine.known.remove(&first.hash_slow());
-    }
-    app.connections().bump();
-    assert!(
-        tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err(),
-        "Info reported {} while the EL lacks it",
-        first.number
-    );
-    assert!(
-        app.engine().calls().contains(&EngineCall::Forkchoice {
-            head: first.hash_slow(),
-            safe: B256::ZERO,
-            finalized: B256::ZERO
-        }),
-        "the EL is pointed at the committed head: {:?}",
-        app.engine().calls()
-    );
-    app.engine().state().backfill.insert(first.number, first.clone());
-    let synced = info(&mut app).await.expect("Info answers once the EL synced the head");
-    assert_eq!(synced, handshake);
-}
-
-/// Cancelling a pending reconcile cannot mark it successful; the next `Info` retries it.
-#[tokio::test(start_paused = true)]
-async fn info_retries_a_failed_reconcile() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    let opts =
-        AppOptions { elsync_timeout: Duration::from_secs(30), ..crate::test_utils::test_options() };
-    let mut app = app_with(fx.l1(), MockEngine::new(), fx.params.clone(), dir.path(), opts);
-    assert!(tokio::time::timeout(Duration::from_secs(40), info(&mut app)).await.is_err());
-    {
-        let mut state = app.engine().state();
-        for header in &fx.el_chain {
-            state.known.insert(header.hash_slow(), header.clone());
-            state.chain.insert(header.number, header.clone());
-        }
-    }
-    let resp = info(&mut app).await.expect("the pending reconcile succeeds");
-    assert_eq!(resp.last_block_height.value(), 0, "still at genesis");
-    app.engine().state().calls.clear();
-    info(&mut app).await.expect("Info succeeds");
-    assert_eq!(app.engine().calls(), [], "the successful reconcile is remembered");
 }
 
 #[tokio::test]
@@ -219,7 +114,7 @@ async fn info_after_the_first_block_reports_the_committed_head() {
 }
 
 #[tokio::test]
-async fn info_syncs_an_el_missing_the_committed_block() {
+async fn startup_syncs_an_el_missing_the_committed_block() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
@@ -231,7 +126,7 @@ async fn info_syncs_an_el_missing_the_committed_block() {
     }
     let mut app =
         app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let resp = info(&mut app).await.expect("Info succeeds after the EL sync");
+    let resp = start_and_info(&mut app).await.expect("Info succeeds after the EL sync");
     assert_eq!(resp.last_block_height.value(), 0, "still at genesis");
     let h = fx.genesis_hash();
     assert!(
@@ -246,7 +141,7 @@ async fn info_syncs_an_el_missing_the_committed_block() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn info_stays_pending_when_the_el_has_not_reached_the_committed_block() {
+async fn startup_stays_pending_when_the_el_has_not_reached_the_committed_block() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
@@ -254,12 +149,12 @@ async fn info_stays_pending_when_the_el_has_not_reached_the_committed_block() {
     let opts =
         AppOptions { elsync_timeout: Duration::from_secs(30), ..crate::test_utils::test_options() };
     let mut app = app_with(fx.l1(), MockEngine::new(), fx.params.clone(), dir.path(), opts);
-    assert!(tokio::time::timeout(Duration::from_secs(90), info(&mut app)).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_secs(90), start_and_info(&mut app)).await.is_err());
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
 #[tokio::test]
-async fn info_halts_when_the_el_holds_another_committed_block() {
+async fn startup_halts_when_the_el_holds_another_committed_block() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
@@ -269,7 +164,7 @@ async fn info_halts_when_the_el_holds_another_committed_block() {
     let engine = MockEngine::with_chain(other);
     let mut app =
         app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let err = info(&mut app).await.expect_err("EL disagrees with the app state");
+    let err = start_and_info(&mut app).await.expect_err("EL disagrees with the app state");
     assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
     assert!(
         !app.engine().calls().iter().any(|c| matches!(c, EngineCall::Forkchoice { .. })),
@@ -278,7 +173,7 @@ async fn info_halts_when_the_el_holds_another_committed_block() {
 }
 
 #[tokio::test]
-async fn info_halts_when_the_el_rejects_the_committed_block() {
+async fn startup_halts_when_the_el_rejects_the_committed_block() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
@@ -287,12 +182,12 @@ async fn info_halts_when_the_el_rejects_the_committed_block() {
     engine.state().forkchoice_script.push_back(Ok(PayloadVerdict::Invalid("bad".into())));
     let mut app =
         app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let err = info(&mut app).await.expect_err("EL rejects the committed block");
+    let err = start_and_info(&mut app).await.expect_err("EL rejects the committed block");
     assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
 }
 
 #[tokio::test(start_paused = true)]
-async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
+async fn startup_forkchoice_invalid_state_halts_but_transient_replies_recover() {
     for code in [-38002, -32603, -32000] {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
@@ -311,7 +206,7 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
             dir.path(),
             crate::test_utils::test_options(),
         );
-        let result = info(&mut app).await;
+        let result = start_and_info(&mut app).await;
         if code == -38002 {
             assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
             assert!(dir.path().join("fatal-evidence.txt").is_file());
@@ -320,93 +215,6 @@ async fn info_forkchoice_invalid_state_halts_but_transient_replies_recover() {
             assert!(!dir.path().join("fatal-evidence.txt").exists());
         }
     }
-}
-
-/// An app over `state`, which has an execution floor, its EL serving `chain` with the state of
-/// `states`.
-fn synced_app(
-    fx: &Fixture,
-    dir: &std::path::Path,
-    state: &crate::store::AppState,
-    chain: Vec<Header>,
-    states: &[B256],
-) -> App<MockL1, MockEngine> {
-    Store::volatile(dir.into()).save(state).unwrap();
-    let engine = MockEngine::with_chain(chain);
-    engine.state().historical_state.extend(states.iter().copied());
-    app_with(fx.l1(), engine, fx.params.clone(), dir, crate::test_utils::test_options())
-}
-
-/// The floor's block and state are checked once per connection set.
-#[tokio::test]
-async fn info_checks_the_execution_floor_header_and_state_once() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let (state, chain) = fx.landed_state(12, 12);
-    let h12 = state.execution_floor.unwrap().hash;
-    let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12]);
-
-    let resp = info(&mut app).await.expect("the EL serves the floor and the head");
-    assert_eq!(resp.last_block_height.value(), 12);
-    assert_eq!(resp.last_block_app_hash, crate::app::app_hash(&state));
-    assert_eq!(
-        app.engine().calls(),
-        [
-            EngineCall::HeaderByNumber(12),
-            EngineCall::HistoricalState(h12),
-            EngineCall::HeaderByNumber(12)
-        ],
-        "the floor check, then the head check"
-    );
-    app.engine().state().calls.clear();
-    assert_eq!(info(&mut app).await.unwrap(), resp);
-    assert_eq!(app.engine().calls(), [], "the floor is checked once per connection set");
-}
-
-/// This halts even when the EL serves the committed head.
-#[tokio::test]
-async fn info_halts_when_the_el_serves_another_block_at_the_execution_floor() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.landed_state(12, 13);
-    let h12 = state.execution_floor.unwrap().hash;
-    let other = chain.iter_mut().find(|header| header.number == 12).unwrap();
-    other.gas_used += 1;
-    let other = other.hash_slow();
-    let mut app = synced_app(&fx, dir.path(), &state, chain, &[h12, other]);
-
-    let error = info(&mut app).await.expect_err("the EL contradicts the floor");
-    let AbciError::SafetyHalt(message) = &error else { panic!("{error:?}") };
-    assert!(message.contains("execution floor"), "{message}");
-    assert!(message.contains(&other.to_string()) && message.contains(&h12.to_string()));
-    assert!(dir.path().join("fatal-evidence.txt").is_file());
-    assert_eq!(app.engine().calls(), [EngineCall::HeaderByNumber(12)], "the floor comes first");
-}
-
-/// Missing data, not a contradiction.
-#[tokio::test(start_paused = true)]
-async fn info_waits_while_the_el_lacks_the_execution_floor_or_its_state() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let (state, mut chain) = fx.landed_state(12, 12);
-    let h12 = state.execution_floor.unwrap().hash;
-    let floor = chain.pop().unwrap();
-    let mut app = synced_app(&fx, dir.path(), &state, chain, &[]);
-
-    assert!(tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err());
-    assert!(!app.engine().calls().contains(&EngineCall::HistoricalState(h12)));
-    {
-        let mut engine = app.engine().state();
-        engine.known.insert(h12, floor.clone());
-        engine.chain.insert(12, floor);
-    }
-    assert!(tokio::time::timeout(Duration::from_secs(60), info(&mut app)).await.is_err());
-    assert!(app.engine().calls().contains(&EngineCall::HistoricalState(h12)));
-
-    app.engine().state().historical_state.insert(h12);
-    let resp = info(&mut app).await.expect("the EL now holds the floor and its state");
-    assert_eq!(resp.last_block_height.value(), 12);
-    assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
 /// The floor must lie in (start, committed head].

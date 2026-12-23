@@ -36,23 +36,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 loop {
                     let result = self.judge(state, &req).await;
                     if result.as_ref().err().is_some_and(Rejection::retryable_dependency) {
-                        let rejection = result.as_ref().expect_err("retryable rejection");
-                        let reason = if matches!(
-                            rejection,
-                            Rejection::PayloadSyncing | Rejection::LocalBlockMissing(_)
-                        ) {
-                            let nudge = self.nudge_committed_head(height, state).await?;
-                            format!("{rejection}; {nudge}")
-                        } else if matches!(
-                            rejection,
-                            Rejection::Timeout(_) | Rejection::Engine(_) | Rejection::ElState(_)
-                        ) {
-                            let ready = self.execution_parent_ready(state).await?;
-                            format!("{rejection}; committed execution parent available: {ready}")
-                        } else {
-                            rejection.to_string()
-                        };
-                        backoff.wait("ProcessProposal dependency", &reason).await;
+                        let rejection = result.expect_err("retryable rejection");
+                        self.check_committed_head(state).await?;
+                        backoff.wait("ProcessProposal dependency", &rejection.to_string()).await;
                         continue;
                     }
                     break result;
