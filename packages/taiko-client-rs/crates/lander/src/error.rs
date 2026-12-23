@@ -18,6 +18,15 @@ pub enum LanderError {
     /// A temporary endpoint or finality condition; safe to retry.
     #[error("temporary lander failure: {0}")]
     Temporary(String),
+    /// The prover failed temporarily or missed the deadline.
+    #[error("no proof yet: {0}")]
+    Proof(String),
+    /// The landing account cannot pay for the transaction.
+    #[error("the landing account has insufficient funds")]
+    InsufficientFunds,
+    /// The landing was not mined for another reason.
+    #[error("landing not mined: {0}")]
+    Transaction(String),
     /// Blocks do not fit one landing or one proof.
     #[error("lander capacity exceeded: {0}")]
     Capacity(String),
@@ -32,7 +41,15 @@ pub enum LanderError {
 impl LanderError {
     /// Whether the runner may retry this condition with bounded backoff.
     pub const fn is_retryable(&self) -> bool {
-        matches!(self, Self::Temporary(_) | Self::Unavailable(_) | Self::Stale(_))
+        matches!(
+            self,
+            Self::Temporary(_) |
+                Self::Proof(_) |
+                Self::InsufficientFunds |
+                Self::Transaction(_) |
+                Self::Unavailable(_) |
+                Self::Stale(_)
+        )
     }
 }
 

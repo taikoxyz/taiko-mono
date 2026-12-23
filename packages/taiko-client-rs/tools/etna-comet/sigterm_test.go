@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -30,14 +33,13 @@ func TestMain(m *testing.M) {
 type holding struct {
 	abci.BaseApplication
 	starting, held, release chan struct{}
-	// trusted is closed when the app trusts the chain, and Info waits for it.
-	trusted chan struct{}
-	started sync.Once
+	trusted, answering      chan struct{}
+	started                 sync.Once
 }
 
 func (a *holding) Info(context.Context, *abci.RequestInfo) (*abci.ResponseInfo, error) {
 	a.started.Do(func() { close(a.starting) })
-	<-a.trusted
+	<-a.answering
 	return &abci.ResponseInfo{}, nil
 }
 
@@ -70,7 +72,7 @@ func freeAddress(t *testing.T) string {
 }
 
 // startNode runs the only validator of a new chain, whose app trusts it from the start if trusted.
-func startNode(t *testing.T, trusted bool) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
+func startNode(t *testing.T, trusted bool, env ...string) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
 	t.Parallel()
 	binary, err := os.Executable()
 	check(t, err)
@@ -82,7 +84,7 @@ func startNode(t *testing.T, trusted bool) (app *holding, node *exec.Cmd, ended 
 	etnaComet := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(binary, args...)
 		// Stock CometBFT would sign with a remote signer at this address, not with the key.
-		cmd.Env = append(os.Environ(), "RUN_ETNA_COMET=1", "CMT_PRIV_VALIDATOR_LADDR="+freeAddress(t))
+		cmd.Env = append(append(os.Environ(), env...), "RUN_ETNA_COMET=1", "CMT_PRIV_VALIDATOR_LADDR="+freeAddress(t))
 		return cmd
 	}
 	out, err := etnaComet("init", "--home", home).CombinedOutput()
@@ -100,9 +102,10 @@ func startNode(t *testing.T, trusted bool) (app *holding, node *exec.Cmd, ended 
 	check(t, os.MkdirAll(filepath.Join(store, "comet"), 0o700))
 	check(t, document.SaveAs(filepath.Join(store, "comet/genesis.json")))
 
-	app = &holding{starting: make(chan struct{}), held: make(chan struct{}), release: make(chan struct{}), trusted: make(chan struct{})}
+	app = &holding{starting: make(chan struct{}), held: make(chan struct{}), release: make(chan struct{}), trusted: make(chan struct{}), answering: make(chan struct{})}
 	if trusted {
 		close(app.trusted)
+		close(app.answering)
 	}
 	address := freeAddress(t)
 	srv := server.NewSocketServer(address, app)
@@ -135,6 +138,7 @@ func TestSigtermDuringTheStartStopsTheNode(t *testing.T) {
 			if !trusted {
 				time.Sleep(pollInterval / 2)
 				close(app.trusted)
+				close(app.answering)
 			}
 			select {
 			case err := <-ended:
@@ -178,4 +182,32 @@ func TestSigtermEndsTheNodeWhileTheAppHoldsARequest(t *testing.T) {
 			t.Errorf("ignored SIGTERM for 25 s and after the app's answer")
 		}
 	}
+}
+
+func TestMetricsShowWhetherTheNodeRunsWithTheKey(t *testing.T) {
+	address := strings.TrimPrefix(freeAddress(t), "tcp://")
+	app, node, ended, dump := startNode(t, false,
+		"CMT_INSTRUMENTATION_PROMETHEUS=true", "CMT_INSTRUMENTATION_PROMETHEUS_LISTEN_ADDR="+address)
+	defer func() { node.Process.Kill(); <-ended }()
+	close(app.release)
+	await := func(sample string) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			response, err := http.Get("http://" + address + "/metrics")
+			if err != nil {
+				continue
+			}
+			body, err := io.ReadAll(response.Body)
+			response.Body.Close()
+			if err == nil && strings.Contains(string(body), "\n"+sample+"\n") {
+				return
+			}
+		}
+		dump()
+		t.Fatalf("the metrics never showed %q", sample)
+	}
+	close(app.answering)
+	await("etna_comet_validator_key_loaded 0")
+	close(app.trusted)
+	await("etna_comet_validator_key_loaded 1")
 }

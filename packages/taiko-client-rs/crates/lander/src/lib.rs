@@ -19,7 +19,7 @@ pub mod contracts;
 pub mod error;
 /// Hash-pinned Inbox reads and the L1 reference block.
 pub mod l1;
-/// Prometheus gauges for progress, batches and retries.
+/// Prometheus metrics of the lander.
 pub mod metrics;
 /// Asynchronous proof-provider boundary and explicitly dummy implementation.
 pub mod proof;

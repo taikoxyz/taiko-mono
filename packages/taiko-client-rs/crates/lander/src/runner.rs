@@ -230,10 +230,9 @@ impl Runner {
         let proof = match &job.proof {
             Some(proof) => proof.clone(),
             None => {
-                let proved =
-                    timeout(self.config.proof_timeout, self.proofs.prove(batch)).await.map_err(
-                        |_| LanderError::Temporary("proof provider deadline exceeded".into()),
-                    )?;
+                let proved = timeout(self.config.proof_timeout, self.proofs.prove(batch))
+                    .await
+                    .map_err(|_| LanderError::Proof("proof provider deadline exceeded".into()))?;
                 let proof = match proved {
                     Ok(proof) => proof,
                     Err(ProofError::Cancelled(reason)) => {
@@ -247,9 +246,7 @@ impl Runner {
                         self.oversized = Some((CheckpointId::of(&batch.snapshot), blocks));
                         return Ok(StepOutcome::Rebuild);
                     }
-                    Err(ProofError::Temporary(reason)) => {
-                        return Err(LanderError::Temporary(reason))
-                    }
+                    Err(ProofError::Temporary(reason)) => return Err(LanderError::Proof(reason)),
                     Err(ProofError::Rejected(reason)) => {
                         return Err(LanderError::Safety(format!(
                             "proof provider rejected immutable job: {reason}"
@@ -277,6 +274,7 @@ impl Runner {
             }
             Err(error) => return Err(error),
         };
+        LanderMetrics::landing(&receipt);
         if !receipt.success {
             // Estimation passed, so the state changed before inclusion; a deterministic failure
             // would stop at estimation next time.
