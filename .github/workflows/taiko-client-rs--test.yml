@@ -139,13 +139,17 @@ jobs:
 
   docker:
     if: ${{ github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please') }}
-    name: Docker Tests (${{ matrix.lane }})
+    name: Docker Tests (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        lane: [devnet, native]
+        include:
+          - lane: recovery-staking
+            name: recovery, staking
+          - lane: other
+            name: other scenarios
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
       ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
@@ -167,7 +171,7 @@ jobs:
       - uses: ./.github/actions/setup-taiko-client-rs
         with:
           cache-key: taiko-client-rs-docker
-          save-cache: ${{ matrix.lane == 'native' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ matrix.lane == 'recovery-staking' && github.ref == 'refs/heads/main' }}
           nextest: "true"
           go: "true"
       - name: Run serial Docker lane

@@ -762,9 +762,9 @@ just check-features   # the crates that Raiko2 builds, without default features
   switch.
   Each scenario boots its own devnet through the docker CLI (anvil as L1, alethia-reth,
   CometBFT), with phases that need the same history sharing one, so they run one at a time.
-  CI runs two lanes in parallel. The `native` lane runs `taiko-client::governance_recovery`
-  and `abci::staking`. The `devnet` lane runs all other scenarios.
-  Set `TAIKO_CLIENT_RS_TEST_LANE` to `native` or `devnet` to run one lane locally.
+  CI runs two lanes in parallel. The `recovery-staking` lane runs
+  `taiko-client::governance_recovery` and `abci::staking`. The `other` lane runs all other
+  scenarios. Set `TAIKO_CLIENT_RS_TEST_LANE` to one of these names to run one lane locally.
   Extra arguments go to `cargo nextest run`. Use `just test --test staking` for the staking suite.
   Pull requests skip the L1 finality stall. `just test-full` runs every scenario, as CI does
   on main and on manual dispatch.

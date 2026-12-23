@@ -95,11 +95,12 @@ if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
             run = next(row for row in self.run_entrypoint(*args) if row[0] == "cargo")
             return run[run.index("-E") + 1]
 
-        native = "(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))"
+        recovery_staking = "(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))"
         for tier, base in (((), "kind(test) & !test(=stale_l1_finality_pauses_and_resumes_l2)"),
                            (("--full",), "kind(test)")):
             # The lane term must bind to the whole tier filter, whatever operators the tier uses.
-            for lane, expected in (("", base), ("native", f"({base}) & {native}"), ("devnet", f"({base}) & !{native}")):
+            for lane, expected in (("", base), ("recovery-staking", f"({base}) & {recovery_staking}"),
+                                   ("other", f"({base}) & !{recovery_staking}")):
                 with self.subTest(tier=tier, lane=lane):
                     self.env["TAIKO_CLIENT_RS_TEST_LANE"] = lane
                     self.assertEqual(selected(*tier), expected)

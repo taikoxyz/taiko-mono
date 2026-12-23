@@ -12,9 +12,9 @@
 #   ANVIL_IMAGE, LANDER_ANVIL_IMAGE, ALETHIA_RETH_IMAGE override the images.
 #   PULL_POLICY=missing  reuse images already present on the daemon instead of
 #                        pulling them on every run.
-#   TAIKO_CLIENT_RS_TEST_LANE=native|devnet  run one of CI's two lanes within the selected
-#                        tier. `native` runs governance_recovery and staking. `devnet` runs
-#                        the remaining scenarios. Unset runs both.
+#   TAIKO_CLIENT_RS_TEST_LANE=recovery-staking|other  run one of CI's two lanes within the
+#                        selected tier. `recovery-staking` runs governance_recovery and staking.
+#                        `other` runs the remaining scenarios. Unset runs both.
 
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,14 +33,14 @@ if [[ "${1:-}" == "--full" ]]; then
     shift
     filter='kind(test)'
 fi
-# Group the union so nextest applies the tier and the devnet exclusion to both binaries.
-native_lane='(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))'
+# Group the union so nextest applies the tier and the exclusion to both binaries.
+recovery_staking='(binary_id(taiko-client::governance_recovery) | binary_id(abci::staking))'
 case "${TAIKO_CLIENT_RS_TEST_LANE:-}" in
     '') ;;
-    native) filter="($filter) & $native_lane" ;;
-    devnet) filter="($filter) & !$native_lane" ;;
+    recovery-staking) filter="($filter) & $recovery_staking" ;;
+    other) filter="($filter) & !$recovery_staking" ;;
     *)
-        echo "ERROR: TAIKO_CLIENT_RS_TEST_LANE must be native or devnet, not '$TAIKO_CLIENT_RS_TEST_LANE'" >&2
+        echo "ERROR: TAIKO_CLIENT_RS_TEST_LANE must be recovery-staking or other, not '$TAIKO_CLIENT_RS_TEST_LANE'" >&2
         exit 2
         ;;
 esac
