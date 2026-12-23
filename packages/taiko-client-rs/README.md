@@ -648,6 +648,14 @@ well.
 - After an app crash, `etna-comet start` ends CometBFT and exits. Give it at least 20 seconds to stop
   before the process manager kills it. Keep the CometBFT home, the signing state and the app store,
   so that the normal handshake can recover.
+- **While a height stays undecided for long, do not restart many validators.** A running validator
+  keeps its lock in memory, and a restarted one restores it from the WAL. CometBFT keeps 1 GiB of WAL
+  and deletes the oldest files. A validator that restarts after it deleted the start of the height
+  loses its lock and can vote for another block (LIMIT-12-37). The WAL still holds the whole height
+  if its oldest file, `data/cs.wal/wal.*`, was last written before the time of the last block. After
+  that, restart only a validator that no longer works. Keep the voting power of all validators that
+  restart in that height well below 1/3, across all operators. A restart of `abci` counts, because
+  CometBFT restarts with it.
 - After an interrupted join at a landed checkpoint, start the pair again: a Comet home without
   blocks is bootstrapped anew ([Start decision](#start-decision)).
 - Before it opens its ABCI socket, the app picks the highest state it retains whose block and state
