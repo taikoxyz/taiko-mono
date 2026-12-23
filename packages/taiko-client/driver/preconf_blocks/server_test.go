@@ -14,8 +14,10 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/stretchr/testify/require"
@@ -202,6 +204,94 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
+}
+
+func TestTryImportingPayloadCachesBlockThatSkipsAHeight(t *testing.T) {
+	head := &types.Header{Number: big.NewInt(100), Difficulty: common.Big1, Extra: []byte{}}
+	next := &types.Header{Number: big.NewInt(101), Difficulty: common.Big1, Extra: []byte{}, ParentHash: head.Hash()}
+	s := newStatusTestServer(101)
+	useStatusTestEL(t, s, 100, head, next)
+	msg := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+		BlockNumber: 102,
+		BlockHash:   common.Hash{0xb},
+		ParentHash:  head.Hash(),
+		ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+	}}
+
+	cached, err := s.TryImportingPayload(
+		t.Context(), &rawdb.L1Origin{BlockID: head.Number, L2BlockHash: head.Hash()}, msg, "remote",
+	)
+	require.NoError(t, err)
+	require.True(t, cached)
+	require.True(t, s.envelopesCache.hasExact(102, msg.ExecutionPayload.BlockHash))
+}
+
+func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
+	head := &types.Header{Number: big.NewInt(100), Difficulty: common.Big1, Extra: []byte{}}
+	next := &types.Header{Number: big.NewInt(101), Difficulty: common.Big1, Extra: []byte{}, ParentHash: head.Hash()}
+	txList, err := utils.Compress([]byte{0xc0})
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		orphan     *eth.ExecutionPayload
+		wantReplay bool
+	}{
+		{
+			name:   "at head L1 origin",
+			orphan: &eth.ExecutionPayload{BlockNumber: 100, BlockHash: common.Hash{0xa}, ParentHash: head.ParentHash},
+		},
+		{
+			name:       "above head L1 origin",
+			orphan:     &eth.ExecutionPayload{BlockNumber: 101, BlockHash: common.Hash{0xa}, ParentHash: head.Hash()},
+			wantReplay: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newStatusTestServer(101)
+			useStatusTestEL(t, s, 100, head, next)
+			engine := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("unexpected engine write before importing the cached parent")
+			}))
+			t.Cleanup(engine.Close)
+			client, err := rpc.NewJWTEngineClient(engine.URL, common.Hash{1}.Hex())
+			require.NoError(t, err)
+			t.Cleanup(client.Close)
+			s.rpc.L2Engine = client
+
+			requests, err := lru.New[common.Hash, struct{}](maxTrackedPayloads)
+			require.NoError(t, err)
+			s.blockRequestsCache = requests
+			var replayed []*preconf.Envelope
+			s.chainSyncer = insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
+				replayed = envelopes
+				return nil, errors.New("engine unavailable")
+			})
+			tt.orphan.Transactions = []eth.Data{txList}
+			parent := &preconf.Envelope{Payload: tt.orphan}
+			s.envelopesCache.put(uint64(tt.orphan.BlockNumber), parent)
+			child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
+				BlockNumber: tt.orphan.BlockNumber + 1,
+				BlockHash:   common.Hash{0xb},
+				ParentHash:  tt.orphan.BlockHash,
+				ExtraData:   []byte{0, 0, 0, 0, 0, 0, 1},
+			}}
+
+			cached, err := s.TryImportingPayload(
+				t.Context(), &rawdb.L1Origin{BlockID: head.Number, L2BlockHash: head.Hash()}, child, "remote",
+			)
+			require.NoError(t, err)
+			require.True(t, cached)
+			require.True(t, s.envelopesCache.hasExact(
+				uint64(child.ExecutionPayload.BlockNumber), child.ExecutionPayload.BlockHash,
+			))
+			if tt.wantReplay {
+				require.Equal(t, []*preconf.Envelope{parent}, replayed)
+			} else {
+				require.Empty(t, replayed)
+			}
+		})
+	}
 }
 
 type PreconfBlockAPIServerTestSuite struct {
