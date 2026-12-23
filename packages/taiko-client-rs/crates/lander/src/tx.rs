@@ -46,7 +46,7 @@ pub trait LandingSender: Send + Sync {
     /// The signing account.
     fn sender(&self) -> Address;
     /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
-    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()` and a revert without
+    /// estimation is [`LanderError::Reverted`], except `AlreadySettled()` and a revert with empty
     /// data, which are [`LanderError::Transaction`].
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }

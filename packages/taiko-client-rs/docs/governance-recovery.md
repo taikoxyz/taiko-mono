@@ -148,9 +148,10 @@ in a later block's signing set.
   `debug_getRawHeader` the checks need (SYNC-9-16). The start decision checks that the EL holds
   the settled blocks c − 1 and c and the state at c; it never builds a block. The recovered app's
   InitChain checks them again and waits, with trust closed, while they are missing. Keep
-  `--engine.allow-unwind-canonical-header` disabled. An EL whose head is above c is first unwound
-  to c ([step 3](#3-start-the-app)). An EL that holds another block at c, or none, first takes the
-  settled one ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
+  `--engine.allow-unwind-canonical-header` disabled. An EL that still holds the superseded
+  generation's blocks above c is first unwound to c ([step 3](#3-start-the-app)). An EL that holds
+  another block at c, or none, first takes the settled one
+  ([Take the settled EL state at c](#take-the-settled-el-state-at-c)).
 - Never copy, restore or reset signing state (RECOV-8.2-1..3). Only a move to another host takes the
   latest state along, with the old host stopped. CometBFT keeps one signing state per `chain_id`. A
   backup can miss signatures that were already sent, and nothing detects such a rollback. If the
@@ -178,9 +179,11 @@ registered consensus key. `etna-comet start` sets what a validator needs over `c
 
 ## 3. Start the app
 
-Unwind an EL whose head is above c to c, the `checkpointHeight` of the Inbox's `Recovered` event.
-Run this with the EL stopped, on a validator and on a full node, with the `--chain` and `--datadir`
-of its `alethia-reth node` command:
+Unwind an EL that still holds the superseded generation's blocks above c to c, the `checkpointHeight`
+of the Inbox's `Recovered` event. Do not unwind an EL that already holds the new generation's blocks:
+the [start decision](../README.md#start-decision) uses its landed checkpoint. Run this with the EL
+stopped, on a validator and on a full node, with the `--chain` and `--datadir` of its
+`alethia-reth node` command:
 
 ```sh
 alethia-reth stage unwind --chain <chain> --datadir <datadir> to-block <c>
