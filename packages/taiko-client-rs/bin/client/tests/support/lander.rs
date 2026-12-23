@@ -118,8 +118,6 @@ impl CliInputs {
             "10".into(),
             "--tx.resubmission-timeout".into(),
             "1".into(),
-            "--confirmations".into(),
-            "1".into(),
         ]
     }
 }

@@ -1,5 +1,5 @@
 //! Owned real processes with retained diagnostics and bounded shutdown.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -54,13 +54,6 @@ impl Process {
         let status = tokio::time::timeout(Duration::from_secs(40), self.child.wait()).await??;
         ensure!(status.success(), "unclean exit: {}", self.output());
         Ok(())
-    }
-    pub async fn completed(&mut self) -> Result<String> {
-        let status = tokio::time::timeout(Duration::from_secs(130), self.child.wait())
-            .await
-            .context("CLI command timeout")??;
-        ensure!(status.success(), "CLI failed: {}", self.output());
-        Ok(self.output())
     }
 }
 impl Drop for Process {

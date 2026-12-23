@@ -33,8 +33,6 @@ pub struct LandingReceipt {
     pub transaction_hash: B256,
     /// Number of the block containing the receipt.
     pub block_number: u64,
-    /// Hash of that block; a reorg that drops it drops the landing.
-    pub block_hash: B256,
     /// Whether execution succeeded rather than reverted.
     pub success: bool,
 }
@@ -51,7 +49,7 @@ pub trait LandingSender: Send + Sync {
 
 /// Lands through a fresh transaction manager per landing, so each starts from the latest nonce;
 /// a reused manager could keep a stale nonce past a reorg. The manager returns at the first
-/// confirmation; the runner counts the rest.
+/// confirmation; a landing that a reorg drops is built again.
 pub struct TxSender {
     /// L1 provider.
     provider: RootProvider,
@@ -116,7 +114,6 @@ impl LandingSender for TxSender {
         Ok(LandingReceipt {
             transaction_hash: receipt.transaction_hash,
             block_number: receipt.block_number.unwrap_or_default(),
-            block_hash: receipt.block_hash.unwrap_or_default(),
             success: receipt.status(),
         })
     }

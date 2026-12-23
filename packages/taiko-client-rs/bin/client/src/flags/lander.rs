@@ -73,17 +73,6 @@ pub struct LanderArgs {
     /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.
     #[clap(long = "poll.interval", env = "LANDER_POLL_INTERVAL", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..=3_600_000))]
     pub poll_interval_ms: u64,
-    /// Required canonical confirmations, counting the receipt's own block.
-    #[clap(long = "confirmations", env = "LANDER_CONFIRMATIONS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
-    pub confirmations: u64,
-    /// Land at most one batch ending at this L2 height, then exit 0 once a landing that ended
-    /// there is confirmed on the checkpoint's chain of landings, whoever sent it and whenever,
-    /// even before the run or with a later landing past it. Waits while the decided tip is below
-    /// it, without the batch collection wait. Exits nonzero when the checkpoint passes it with no
-    /// landing ending there, or lies more than the batch cap below it. A one-shot command, so it
-    /// has no environment variable.
-    #[clap(long = "land-to", value_name = "HEIGHT", value_parser = clap::value_parser!(u64).range(1..))]
-    pub land_to: Option<u64>,
 }
 
 impl LanderArgs {
@@ -112,7 +101,6 @@ impl LanderArgs {
             max_wait: Duration::from_secs(self.max_batch_wait_secs),
             poll_interval: self.poll_interval(),
             proof_timeout: Duration::from_secs(self.proof_timeout_secs),
-            confirmations: self.confirmations,
         }
     }
 
@@ -168,19 +156,18 @@ mod tests {
     fn flags_map_onto_the_runner_and_transaction_configs() {
         let secs = Duration::from_secs;
         for (extra, expected) in [
-            (&[][..], (1, secs(30), secs(1), secs(300), 1, secs(48), secs(600), secs(30))),
+            (&[][..], (1, secs(30), secs(1), secs(300), secs(48), secs(600), secs(30))),
             (
                 &[
                     "--min-blocks=8",
                     "--max-batch-wait=60",
                     "--poll.interval=2000",
                     "--proof.timeout=900",
-                    "--confirmations=3",
                     "--tx.resubmission-timeout=24",
                     "--tx.send-timeout=120",
                     "--rpc.timeout=5",
                 ],
-                (8, secs(60), secs(2), secs(900), 3, secs(24), secs(120), secs(5)),
+                (8, secs(60), secs(2), secs(900), secs(24), secs(120), secs(5)),
             ),
         ] {
             let args = parse(extra).unwrap();
@@ -191,7 +178,6 @@ mod tests {
                     runner.max_wait,
                     runner.poll_interval,
                     runner.proof_timeout,
-                    runner.confirmations,
                     tx.resubmission_timeout,
                     tx.tx_send_timeout,
                     tx.network_timeout,
@@ -199,7 +185,7 @@ mod tests {
                 expected
             );
             assert_eq!(tx.receipt_query_interval, runner.poll_interval);
-            assert_eq!((args.max_blocks(), args.raiko2(), args.land_to), (120, None, None));
+            assert_eq!((args.max_blocks(), args.raiko2()), (120, None));
         }
     }
 
@@ -228,15 +214,6 @@ mod tests {
                     request_timeout: Duration::from_secs(5),
                 })
             );
-        }
-    }
-
-    #[test]
-    fn land_to_is_an_optional_positive_height() {
-        assert_eq!(parse(&["--land-to=12"]).unwrap().land_to, Some(12));
-        for value in ["0", "-1", "1.5"] {
-            let error = parse(&[&format!("--land-to={value}")]).unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{value}");
         }
     }
 }

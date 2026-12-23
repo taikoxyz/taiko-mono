@@ -59,8 +59,8 @@ pub(crate) fn decided(height: u64, parent: B256, anchor: u64) -> DecidedBlock {
     }
 }
 
-fn l1_hash(number: u64, branch: u64) -> B256 {
-    B256::from(U256::from(number) | (U256::from(branch) << 128))
+pub(crate) fn l1_hash(number: u64) -> B256 {
+    B256::from(U256::from(number))
 }
 
 pub(crate) struct State {
@@ -73,19 +73,12 @@ pub(crate) struct State {
     pub(crate) comet_down: bool,
     pub(crate) finalized: u64,
     pub(crate) reference_current: bool,
-    pub(crate) branch: u64,
-    pub(crate) fork: u64,
-    pub(crate) reorg_after_snapshot: bool,
 }
 
 impl State {
-    pub(crate) fn l1_hash(&self, number: u64) -> B256 {
-        l1_hash(number, if number <= self.fork { 0 } else { self.branch })
-    }
-
     pub(crate) fn at_l1(&mut self, number: u64) {
         self.snapshot.l1_block_number = number;
-        self.snapshot.l1_block_hash = self.l1_hash(number);
+        self.snapshot.l1_block_hash = l1_hash(number);
     }
 
     pub(crate) fn land(&mut self, height: u64) {
@@ -124,7 +117,7 @@ impl Chain {
         let record =
             LandingRecord { parent_height: start, generation: 0, el_hash, comet_hash: B256::ZERO };
         let snapshot = LandingSnapshot {
-            l1_block_hash: l1_hash(20, 0),
+            l1_block_hash: l1_hash(20),
             l1_block_number: 20,
             l1_chain_id: U256::from(1),
             l2_chain_id: params.l2_chain_id,
@@ -146,9 +139,6 @@ impl Chain {
             comet_down: false,
             finalized: 15,
             reference_current: true,
-            branch: 0,
-            fork: 0,
-            reorg_after_snapshot: false,
         }))
     }
 
@@ -206,22 +196,7 @@ impl CometSource for Chain {
 #[async_trait]
 impl LandingSource for Chain {
     async fn snapshot(&self) -> Result<LandingSnapshot> {
-        let mut state = self.state();
-        let snapshot = state.snapshot.clone();
-        if std::mem::take(&mut state.reorg_after_snapshot) {
-            state.branch += 1;
-        }
-        Ok(snapshot)
-    }
-
-    async fn landing(&self, _: &LandingSnapshot, height: u64) -> Result<LandingRecord> {
-        let empty = LandingRecord {
-            parent_height: 0,
-            generation: 0,
-            el_hash: B256::ZERO,
-            comet_hash: B256::ZERO,
-        };
-        Ok(self.state().landings.get(&height).copied().unwrap_or(empty))
+        Ok(self.inbox())
     }
 
     async fn finalized_number(&self) -> Result<u64> {
@@ -233,7 +208,7 @@ impl LandingSource for Chain {
         if number > state.snapshot.l1_block_number {
             return Err(LanderError::Temporary(format!("L1 block {number} not found")));
         }
-        Ok(state.l1_hash(number))
+        Ok(l1_hash(number))
     }
 
     async fn validate_reference(&self, _: &LandingSnapshot, _: u64, _: B256) -> Result<()> {

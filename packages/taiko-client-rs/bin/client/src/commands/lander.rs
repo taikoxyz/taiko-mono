@@ -77,14 +77,12 @@ impl LanderSubCommand {
             .await?,
         );
         let comet = HttpCometSource::new(args.comet_http_endpoint.clone(), args.rpc_timeout())?;
-        let batches = BatchBuilder::new(Arc::new(comet), landing.clone(), max_blocks)
-            .with_land_to(args.land_to);
+        let batches = BatchBuilder::new(Arc::new(comet), landing.clone(), max_blocks);
         info!(
             chain_id,
             inbox = %snapshot.inbox,
             sender = %sender.sender(),
             proof_provider = if raiko2.is_some() { "raiko2-sgx" } else { "dummy" },
-            land_to = args.land_to,
             "running the permissionless Etna lander"
         );
         let proofs: Arc<dyn ProofProvider> = match raiko2 {

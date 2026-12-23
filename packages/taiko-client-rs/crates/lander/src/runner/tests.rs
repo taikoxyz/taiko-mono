@@ -98,7 +98,6 @@ impl LandingSender for Backend {
         Ok(LandingReceipt {
             transaction_hash: B256::repeat_byte(7),
             block_number: LANDED_AT,
-            block_hash: chain.l1_hash(LANDED_AT),
             success,
         })
     }
@@ -107,7 +106,6 @@ impl LandingSender for Backend {
 struct Fixture {
     chain: Arc<Chain>,
     backend: Arc<Backend>,
-    land_to: Option<u64>,
     max_blocks: usize,
     config: RunnerConfig,
 }
@@ -126,14 +124,12 @@ impl Fixture {
         Self {
             backend: Arc::new(Backend { chain: chain.clone(), control: Mutex::new(control) }),
             chain,
-            land_to: None,
             max_blocks: 100,
             config: RunnerConfig {
                 min_blocks: 1,
                 max_wait: Duration::from_secs(60),
                 poll_interval: Duration::from_millis(10),
                 proof_timeout: Duration::from_secs(10),
-                confirmations: 1,
             },
         }
     }
@@ -151,8 +147,7 @@ impl Fixture {
     }
 
     fn with_proofs(&self, proofs: Arc<dyn ProofProvider>) -> Runner {
-        let batches = BatchBuilder::new(self.chain.clone(), self.chain.clone(), self.max_blocks)
-            .with_land_to(self.land_to);
+        let batches = BatchBuilder::new(self.chain.clone(), self.chain.clone(), self.max_blocks);
         Runner::new(batches, self.chain.clone(), self.backend.clone(), proofs, self.config)
     }
 
@@ -275,17 +270,6 @@ async fn checkpoint_identity_change_discards_wait_even_when_following_rpc_fails(
 }
 
 #[tokio::test(start_paused = true)]
-async fn exact_end_skips_the_wait_and_run_returns_once_it_settles() {
-    let mut fixture = Fixture::waiting_for(100, END);
-    fixture.land_to = Some(END);
-    tokio::time::timeout(Duration::from_secs(20), fixture.runner().run())
-        .await
-        .expect("an exact run returns once its landing settles")
-        .unwrap();
-    assert_eq!(fixture.counts(), (1, 1, 1));
-}
-
-#[tokio::test(start_paused = true)]
 async fn run_wakes_at_the_remaining_batch_deadline_before_a_long_poll_interval() {
     for poll_interval in [Duration::from_secs(20), Duration::from_secs(3600)] {
         let mut fixture = Fixture::waiting_for(4, 2);
@@ -332,108 +316,16 @@ async fn progress_during_proving_lands_an_overlapping_batch_and_rebuilds_an_obso
     }
 }
 
-/// Another lander landing the same end ends a `--land-to` run with success, whether it lands
-/// while this one proves, estimates or mines.
-#[tokio::test(start_paused = true)]
-async fn an_identical_landing_by_another_lander_ends_an_exact_run() {
-    for (landing, during_proof) in
-        [(Landing::Success, true), (Landing::EstimateRevert, false), (Landing::Revert, false)]
+#[tokio::test]
+async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_a_single_block() {
     {
         let mut fixture = Fixture::new(END);
-        fixture.land_to = Some(END);
-        {
-            let mut control = fixture.control();
-            control.landing = landing;
-            let competitor: Option<Hook> = Some(Box::new(|chain| chain.land(END)));
-            if during_proof {
-                control.on_prove = competitor;
-            } else {
-                control.on_land = competitor;
-            }
-        }
-        let mut runner = fixture.runner();
-        tokio::time::timeout(Duration::from_secs(60), runner.run())
-            .await
-            .expect("the competitor's landing settles the exact run")
-            .unwrap();
-        assert_eq!(runner.landed, Some(END), "{landing:?}");
-        let (built, proved, _) = fixture.counts();
-        assert_eq!((built, proved), (1, 1), "{landing:?}");
-    }
-}
-
-/// `--land-to 6` exits 0 once a landing ended at 6 on the settled history, whenever it landed
-/// and even after a next one passed it. It fails once the checkpoint passes 6 without one,
-/// a record that a rollback stranded or voided included.
-#[tokio::test(start_paused = true)]
-async fn land_to_settles_any_landing_that_ended_there() {
-    type Landings = &'static [u64];
-    const NONE: Landings = &[];
-    const SIX: Landings = &[6];
-    const SKIP: Landings = &[7];
-    const PAST: Landings = &[6, 7];
-    const VIA_3: Landings = &[3, 6];
-    const ROLLBACK: Landings = &[0, 3, 7];
-    fn apply(chain: &mut State, landings: Landings) {
-        for &height in landings {
-            if height == 0 {
-                chain.checkpoint(0);
-            } else {
-                chain.land(height);
-            }
-        }
-    }
-    // Tip, confirmations, landings before the run, after its first (waiting) step and while
-    // it proves, whether the prover cancels, and whether the run exits 0.
-    for (tip, confirmations, before, waiting, proving, cancel, ok) in [
-        (7, 1, SIX, NONE, NONE, false, true),
-        (7, 1, SKIP, NONE, NONE, false, false),
-        (7, 1, &[3, 6, 0, 3, 7], NONE, NONE, false, false),
-        (5, 1, NONE, SIX, NONE, false, true),
-        (7, 3, VIA_3, ROLLBACK, NONE, false, false),
-        (7, 1, NONE, NONE, SIX, false, true),
-        (7, 1, NONE, NONE, SIX, true, true),
-        (7, 1, NONE, NONE, PAST, false, true),
-        (7, 1, NONE, NONE, SKIP, false, false),
-    ] {
-        let case = format!("{before:?} {waiting:?} {proving:?} cancel={cancel}");
-        let mut fixture = Fixture::new(7);
-        fixture.land_to = Some(6);
-        fixture.config.confirmations = confirmations;
-        {
-            let mut chain = fixture.chain.state();
-            chain.tip = tip;
-            apply(&mut chain, before);
-            let mut control = fixture.control();
-            control.refuse = cancel.then(|| ProofError::Cancelled("task cancelled".into()));
-            control.on_prove = Some(Box::new(move |chain| apply(chain, proving)));
-        }
-        let mut runner = fixture.runner();
-        if !waiting.is_empty() {
-            assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting, "{case}");
-            apply(&mut fixture.chain.state(), waiting);
-        }
-        let result = tokio::time::timeout(Duration::from_secs(30), runner.run()).await.unwrap();
-        if ok {
-            result.unwrap_or_else(|error| panic!("{case}: {error}"));
-        } else {
-            assert!(matches!(result, Err(LanderError::Configuration(_))), "{case}: {result:?}");
-        }
-        assert_eq!(fixture.counts().2, 0, "{case}: another lander reaches the target first");
-    }
-}
-
-#[tokio::test]
-async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_exact_or_single_block() {
-    for end in [None, Some(5)] {
-        let mut fixture = Fixture::new(END);
-        fixture.land_to = end;
         fixture.max_blocks = 5;
         let mut runner = fixture.runner();
         let refuse = || fixture.control().refuse = Some(ProofError::ResourceLimit);
         refuse();
         assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-        if end.is_none() {
+        {
             refuse();
             assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
             // Another lander advances to 6. The old 2-block refusal must not constrain 7..12.
@@ -444,8 +336,7 @@ async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_exact_or_single_
             }
         }
         assert!(matches!(runner.step().await, Err(LanderError::Capacity(_))));
-        let expected = if end.is_none() { vec![5, 2, 5, 2, 1] } else { vec![5] };
-        assert_eq!(fixture.control().proofs, expected);
+        assert_eq!(fixture.control().proofs, [5, 2, 5, 2, 1]);
     }
 }
 
@@ -486,7 +377,7 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
 }
 
 /// A pending landing that covers the batch never stops the lander. The batch is
-/// kept, and counts as landed once that landing mines, or is sent again if it is dropped.
+/// kept: it is dropped once that landing mines, or sent again if that landing is dropped.
 #[tokio::test]
 async fn a_pending_competing_landing_keeps_the_batch() {
     for mined in [true, false] {
@@ -502,8 +393,11 @@ async fn a_pending_competing_landing_keeps_the_batch() {
         } else {
             fixture.control().landing = Landing::Success;
         }
-        assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-        assert_eq!(runner.landed, Some(END));
+        let expected = if mined { StepOutcome::Rebuild } else { StepOutcome::Settled };
+        assert_eq!(runner.step().await.unwrap(), expected);
+        assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
+        // Nothing is left to prove or land.
+        assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
         assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
     }
 }
@@ -536,47 +430,28 @@ async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
     }
 }
 
-/// A timed-out send mined later: depth counts from the first snapshot block that shows it.
+/// A timed-out send mined later: the next step sees the batch's own end as the checkpoint.
 #[tokio::test]
-async fn a_kept_batch_settles_at_its_depth_once_its_own_end_is_the_checkpoint() {
-    let mut fixture = Fixture::new(END);
-    fixture.land_to = Some(END);
-    fixture.config.confirmations = 3;
+async fn a_kept_batch_ends_once_its_own_end_is_the_checkpoint() {
+    let fixture = Fixture::new(END);
     fixture.control().landing = Landing::Temporary;
     let mut runner = fixture.runner();
     assert!(runner.step().await.is_err());
     fixture.chain.state().land(END);
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    fixture.chain.state().at_l1(21);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    assert_eq!(runner.landed, None);
-    fixture.chain.state().at_l1(22);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(runner.landed, Some(END));
-    assert_eq!(fixture.counts().2, 0);
+    assert_eq!(fixture.counts(), (1, 1, 0));
 }
 
-/// A reorg lowering the head below the landing block drops it at once; waiting for the new
-/// branch to regrow would stall the batch.
+/// A reorg that drops a mined landing only costs another proof.
 #[tokio::test]
-async fn landing_settles_at_its_depth_and_is_sent_again_after_a_reorg() {
-    let mut fixture = Fixture::new(END);
-    fixture.config.confirmations = 3;
+async fn a_reorged_landing_is_built_and_sent_again() {
+    let fixture = Fixture::new(END);
     let mut runner = fixture.runner();
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    fixture.chain.state().at_l1(31);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    {
-        let mut chain = fixture.chain.state();
-        chain.branch = 1;
-        chain.checkpoint(0);
-        chain.at_l1(20);
-    }
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    assert_eq!(fixture.counts().2, 2);
-    fixture.chain.state().at_l1(32);
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(fixture.counts(), (1, 1, 2));
+    fixture.chain.state().checkpoint(0);
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+    assert_eq!(fixture.counts(), (2, 2, 2));
 }
 
 #[tokio::test]
@@ -588,70 +463,6 @@ async fn a_cancelled_request_is_rebuilt_on_the_newest_reference() {
     fixture.chain.state().finalized = 16;
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(fixture.counts(), (2, 2, 1));
-}
-
-#[tokio::test]
-async fn a_new_branch_landing_the_same_end_restarts_the_confirmation_count() {
-    let mut fixture = Fixture::new(END);
-    fixture.config.confirmations = 3;
-    fixture.land_to = Some(END);
-    let mut runner = fixture.runner();
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    fixture.chain.state().branch = 1;
-    for (l1, outcome) in
-        [(31, StepOutcome::Waiting), (32, StepOutcome::Waiting), (33, StepOutcome::Settled)]
-    {
-        fixture.chain.state().at_l1(l1);
-        assert_eq!(runner.step().await.unwrap(), outcome, "{l1}");
-    }
-    assert_eq!(runner.landed, Some(END));
-    assert_eq!(fixture.counts().2, 1);
-}
-
-#[tokio::test]
-async fn a_landing_seen_in_a_reorganized_snapshot_does_not_settle() {
-    let mut fixture = Fixture::new(END);
-    fixture.land_to = Some(END);
-    fixture.control().landing = Landing::Temporary;
-    let mut runner = fixture.runner();
-    assert!(runner.step().await.is_err());
-    {
-        let mut chain = fixture.chain.state();
-        chain.land(END);
-        chain.reorg_after_snapshot = true;
-    }
-    assert!(runner.step().await.unwrap_err().is_retryable());
-    assert_eq!(runner.landed, None);
-    {
-        let mut chain = fixture.chain.state();
-        chain.checkpoint(0);
-        chain.at_l1(20);
-    }
-    fixture.control().landing = Landing::Success;
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(runner.landed, Some(END));
-    assert_eq!(fixture.counts(), (1, 1, 1));
-}
-
-#[tokio::test]
-async fn a_landing_does_not_settle_on_a_reorganized_head() {
-    let mut fixture = Fixture::new(END);
-    fixture.config.confirmations = 3;
-    fixture.chain.state().fork = LANDED_AT;
-    let mut runner = fixture.runner();
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    {
-        let mut chain = fixture.chain.state();
-        chain.at_l1(32);
-        chain.reorg_after_snapshot = true;
-    }
-    assert!(runner.step().await.unwrap_err().is_retryable());
-    assert_eq!(runner.landed, None);
-    fixture.chain.state().at_l1(31);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    fixture.chain.state().at_l1(32);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(fixture.counts().2, 1);
 }
 
 /// A checkpoint c inside the interval must recompute the cut leaf at index c - p - 1.

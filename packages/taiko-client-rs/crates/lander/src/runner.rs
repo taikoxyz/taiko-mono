@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout};
 use crate::{
     batch::BatchBuilder,
     error::{LanderError, Result},
-    l1::{LandingSource, landed},
+    l1::LandingSource,
     metrics::LanderMetrics,
     proof::{ProofError, ProofProvider},
     statement::cut_leaf,
@@ -32,18 +32,16 @@ pub struct RunnerConfig {
     pub poll_interval: Duration,
     /// One proof-provider invocation's deadline.
     pub proof_timeout: Duration,
-    /// Required canonical depth of a landing, counting its own block as one.
-    pub confirmations: u64,
 }
 
 /// Observable outcome of one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepOutcome {
-    /// No batch is due yet, or a landing awaits its confirmations.
+    /// No batch is due yet.
     Waiting,
     /// The batch became obsolete before or while landing; the next step rebuilds it.
     Rebuild,
-    /// One landing succeeded at the confirmation depth.
+    /// One landing was mined.
     Settled,
 }
 
@@ -87,18 +85,13 @@ pub struct Runner {
     sender: Arc<dyn LandingSender>,
     /// Proof backend: dummy or Raiko2.
     proofs: Arc<dyn ProofProvider>,
-    /// The batch being proved, landed or confirmed, kept across temporary failures.
+    /// The batch being proved or landed, kept across temporary failures.
     job: Option<Job>,
-    /// The L1 block (number, hash) holding the landing being confirmed ([`Self::confirm`]): the
-    /// receipt's, or the first snapshot block that shows it.
-    landed_at: Option<(u64, B256)>,
     /// Checkpoint and monotonic start of this process's first backlog observation there.
     waiting: Option<(CheckpointId, Instant)>,
     /// The checkpoint and size of the last batch the prover found too large; the next one from
     /// that checkpoint has at most half as many blocks.
     oversized: Option<(CheckpointId, usize)>,
-    /// Terminal height of the last landing this process settled.
-    landed: Option<u64>,
     /// Thresholds and time bounds.
     config: RunnerConfig,
 }
@@ -112,33 +105,16 @@ impl Runner {
         proofs: Arc<dyn ProofProvider>,
         config: RunnerConfig,
     ) -> Self {
-        Self {
-            batches,
-            l1,
-            sender,
-            proofs,
-            job: None,
-            landed_at: None,
-            waiting: None,
-            oversized: None,
-            landed: None,
-            config,
-        }
+        Self { batches, l1, sender, proofs, job: None, waiting: None, oversized: None, config }
     }
 
-    /// Run until dropped or a fatal error; with [`BatchBuilder::land_to`], until a landing that
-    /// ended there settles.
+    /// Run until dropped or a fatal error.
     pub async fn run(&mut self) -> Result<()> {
-        let exact = self.batches.land_to();
         let mut retry_delay = self.config.poll_interval;
         loop {
             match self.step().await {
-                Ok(outcome) => {
+                Ok(_) => {
                     retry_delay = self.config.poll_interval;
-                    if outcome == StepOutcome::Settled && exact.is_some() && self.landed == exact {
-                        tracing::info!(land_to = exact, "lander exact landing settled; exiting");
-                        return Ok(());
-                    }
                     tokio::time::sleep(self.poll_delay()).await;
                 }
                 Err(error) if error.is_retryable() => {
@@ -176,9 +152,6 @@ impl Runner {
             l1_height = snapshot.l1_block_number,
             "lander checkpoint"
         );
-        if let Some(outcome) = self.confirm(&snapshot).await? {
-            return Ok(outcome);
-        }
         let mut job = match self.job.take() {
             Some(job) => match self.current(&snapshot, &job.batch).await {
                 Ok(true) => job,
@@ -196,92 +169,29 @@ impl Runner {
             }
         };
         let outcome = self.prove_and_land(&mut job).await;
-        if outcome.is_err() || self.landed_at.is_some() {
+        if outcome.is_err() {
             self.job = Some(job);
         }
         outcome
     }
 
-    /// Confirm a landing at `confirmations` depth: the job's, by its receipt or once its end is
-    /// the checkpoint, or with `--land-to` any landing that ended there on the settled history,
-    /// whoever sent it and whenever. `None` while the snapshot shows none, so the job goes on; a
-    /// reorged one is sent again.
-    async fn confirm(&mut self, snapshot: &LandingSnapshot) -> Result<Option<StepOutcome>> {
-        let (end, here) = if let Some(end) = self.batches.land_to() {
-            (end, landed(&*self.l1, snapshot, end).await?)
-        } else if let Some(Job { batch, .. }) = &self.job {
-            (batch.last_height(), ends_at(snapshot, batch))
-        } else {
-            return Ok(None);
-        };
-        if !here {
-            // A reorg took the landing, a rollback voided it without one, or, for a job, a later
-            // landing passed its end; its recorded block no longer counts.
-            if self.landed_at.take().is_some() {
-                tracing::warn!(landed_height = end, "lander landing no longer shows on L1");
-            }
-            return Ok(None);
-        }
-        // The first still-canonical of the recorded block and the snapshot's block counts, so a
-        // new branch landing the same end counts from its own block. A rollback that lands the
-        // same end again between two polls keeps the old count; export checks finality itself.
-        let snapshot_block = (snapshot.l1_block_number, snapshot.l1_block_hash);
-        let mut landed_at = None;
-        for (number, hash) in self.landed_at.into_iter().chain([snapshot_block]) {
-            // A block above the head left with a reorg; the RPC would not find it.
-            if number <= snapshot.l1_block_number && self.l1.canonical_hash(number).await? == hash {
-                landed_at = Some((number, hash));
-                break;
-            }
-            tracing::warn!(block_number = number, "lander landing was reorganized out");
-        }
-        self.landed_at = landed_at;
-        let Some((number, _)) = landed_at else {
-            // The snapshot that shows the landing is itself no longer canonical.
-            return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
-        };
-        if snapshot.l1_block_number.saturating_add(1) <
-            number.saturating_add(self.config.confirmations)
-        {
-            return Ok(Some(StepOutcome::Waiting));
-        }
-        // The depth counts up to the snapshot's block, which must still be canonical too.
-        if self.l1.canonical_hash(snapshot.l1_block_number).await? != snapshot.l1_block_hash {
-            return Err(LanderError::Temporary("L1 snapshot was reorganized; retrying".into()));
-        }
-        self.job = None;
-        self.landed_at = None;
-        Ok(Some(self.settle(end)))
-    }
-
-    /// Record a settled landing ending at `last`.
-    fn settle(&mut self, last: u64) -> StepOutcome {
-        self.landed = Some(last);
-        tracing::info!(landed_height = last, "lander landing settled");
-        StepOutcome::Settled
-    }
-
     /// Build a batch once enough blocks are decided, the backlog waited long enough, or the
-    /// prover refused a larger batch from this checkpoint. `--land-to` ignores the first two.
+    /// prover refused a larger batch from this checkpoint.
     async fn prepare(
         &mut self,
         snapshot: LandingSnapshot,
         tip: u64,
     ) -> Result<Option<PreparedBatch>> {
-        let exact = self.batches.land_to().is_some();
         let mut max_blocks = usize::MAX;
         let trigger = if let Some((checkpoint, rejected)) = self.oversized {
-            if exact || rejected <= 1 {
-                let constraint = if exact { "--land-to fixes the end" } else { "single block" };
+            if rejected <= 1 {
                 return Err(LanderError::Capacity(format!(
-                    "prover refused {rejected} blocks above checkpoint {} ({constraint})",
+                    "prover refused a single block above checkpoint {}",
                     checkpoint.height
                 )));
             }
             max_blocks = rejected / 2;
             "proof-capacity"
-        } else if exact {
-            "land-to"
         } else {
             let decided = tip.saturating_sub(snapshot.checkpoint_height);
             if decided == 0 {
@@ -314,7 +224,7 @@ impl Runner {
         Ok(Some(batch))
     }
 
-    /// Prove the job unless it holds its proof, then land it; later steps confirm the landing.
+    /// Prove the job unless it holds its proof, then land it.
     async fn prove_and_land(&mut self, job: &mut Job) -> Result<StepOutcome> {
         let batch = &job.batch;
         let proof = match &job.proof {
@@ -375,12 +285,8 @@ impl Runner {
             return Ok(StepOutcome::Rebuild);
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-            "lander landing mined");
-        if self.config.confirmations > 1 {
-            self.landed_at = Some((receipt.block_number, receipt.block_hash));
-            return Ok(StepOutcome::Waiting);
-        }
-        Ok(self.settle(batch.last_height()))
+            landed_height = batch.last_height(), "lander landing mined");
+        Ok(StepOutcome::Settled)
     }
 
     /// Whether the batch still lands on `snapshot`: the checkpoint is on its range and its
@@ -408,14 +314,6 @@ impl Runner {
     fn wait_elapsed(&self) -> Duration {
         self.waiting.map_or(Duration::ZERO, |(_, started)| started.elapsed())
     }
-}
-
-/// Whether the snapshot's checkpoint is the batch's end, in the batch's generation.
-fn ends_at(snapshot: &LandingSnapshot, batch: &PreparedBatch) -> bool {
-    snapshot.generation == batch.snapshot.generation &&
-        snapshot.checkpoint_height == batch.last_height() &&
-        snapshot.checkpoint_hash == batch.input.lastBlockHash &&
-        snapshot.checkpoint_comet_hash == batch.input.lastCometHash
 }
 
 /// Whether checkpoint c (`current`) still lies on the batch's range from p (`prepared`):

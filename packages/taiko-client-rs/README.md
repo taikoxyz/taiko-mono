@@ -274,15 +274,6 @@ checkpoint; a restart starts the wait again. The lander refuses to start with a 
 batch cap, which no batch could reach. A batch that fills its blobs lands with fewer blocks.
 Batches can cross signing-set changes and switches between the candidate and the fallback keys.
 
-`--land-to HEIGHT` runs the lander once: it lands at most one batch, from the latest checkpoint p
-to HEIGHT, with the same selection and leaves as any batch. It exits 0 once a confirmed landing
-ended at HEIGHT on the chain of parent links from the latest checkpoint, whoever sent that landing
-and whenever, before the run included; a later landing keeps it on that chain, while a record that
-a rollback left off it does not count. It waits while the decided tip is below HEIGHT and ignores
-`--min-blocks` and `--max-batch-wait`. It exits nonzero when the checkpoint is at or above HEIGHT
-with no landing ending there on that chain, when HEIGHT − p exceeds the batch cap, when the blocks
-do not fit one batch, or on a signal. It has no environment variable.
-
 `--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
 uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
 rejected, never truncated. `--rpc.timeout` and `--proof.timeout` accept
@@ -307,13 +298,10 @@ reorg or a send that never reached a mempool cannot outlive one landing. A landi
 `--tx.send-timeout` seconds (default 600) is given up: the lander rechecks the batch and sends it
 again.
 
-The lander keeps the batch, its proof and its receipt in memory: a temporary failure reproves
-nothing while the batch still lands, and a landing settles once its block is `--confirmations` deep
-(default 1, counting its own), or is sent again if a reorg drops that block. A landing that a later
-one passes before then is not waited for: the next batch starts from the new checkpoint. A batch
-whose own end became the checkpoint has landed, as when a send that timed out is mined later: it
-settles at the same depth, counted from the first snapshot block of the current branch that shows
-it. The lander keeps no durable state: after a restart it rebuilds the next batch from L1. A landing
+The lander keeps the batch and its proof in memory: a temporary failure reproves
+nothing while the batch still lands. It drops them once the landing is mined; if a reorg drops that
+block, the next batch starts from the older checkpoint again and needs a new proof. The lander keeps
+no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same parent valid (an
 overlapping landing), or is replaced at its nonce by the new one.
 
@@ -345,8 +333,7 @@ When a task fails with `data.etna.error_code = "resource_limit"`, the lander reb
 checkpoint with at most half as many blocks and requests a new proof over the new blobs and digest.
 The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
 A new checkpoint or recovery generation restores the configured limits. If a single block
-exceeds capacity, or `--land-to` requires the exact end, the lander stops with a capacity error
-unless the checkpoint has moved. After any other failure the lander posts the same job again. A
+exceeds capacity, the lander stops with a capacity error unless the checkpoint has moved. After any other failure the lander posts the same job again. A
 cancelled task stays cancelled, so the lander rebuilds the batch, which becomes a new job once the
 finalized reference moves.
 

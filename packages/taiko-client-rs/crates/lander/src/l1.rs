@@ -2,10 +2,7 @@
 
 use abci::{
     ChainParams,
-    l1::{
-        layout::inbox::LandingRecord,
-        source::{L1Error, L1Source, RpcL1Source},
-    },
+    l1::source::{L1Error, L1Source, RpcL1Source},
 };
 use alloy::contract::Error as ContractError;
 use alloy_eips::BlockId;
@@ -33,8 +30,6 @@ const BLOCKHASH_WINDOW: u64 = 256;
 pub trait LandingSource: Send + Sync {
     /// Reads the checkpoint and the Inbox settings at one canonical L1 block hash.
     async fn snapshot(&self) -> Result<LandingSnapshot>;
-    /// Reads `height`'s landing record at the snapshot's block; all zero when nothing landed.
-    async fn landing(&self, snapshot: &LandingSnapshot, height: u64) -> Result<LandingRecord>;
     /// The finalized L1 block number.
     async fn finalized_number(&self) -> Result<u64>;
     /// The canonical L1 hash at `number`.
@@ -117,22 +112,6 @@ impl LandingSource for RpcLandingSource {
         })
     }
 
-    async fn landing(&self, snapshot: &LandingSnapshot, height: u64) -> Result<LandingRecord> {
-        let record = self
-            .inbox()
-            .landings(U256::from(height))
-            .block(BlockId::hash_canonical(snapshot.l1_block_hash))
-            .call()
-            .await
-            .map_err(view_error)?;
-        Ok(LandingRecord {
-            parent_height: record.parentHeight.to(),
-            generation: record.generation.to(),
-            el_hash: record.elHash,
-            comet_hash: record.cometHash,
-        })
-    }
-
     async fn finalized_number(&self) -> Result<u64> {
         self.blocks.finalized_number().await.map_err(block_error)
     }
@@ -177,30 +156,6 @@ impl LandingSource for RpcLandingSource {
         }
         Ok(())
     }
-}
-
-/// Whether a landing of the snapshot's generation ended at `height` on its settled history: the
-/// checkpoint or an ancestor through the records' parent links, as export requires
-/// (DATA-5.3-4). A rollback can strand an old record off that chain, so a record alone does not
-/// count.
-pub(crate) async fn landed(
-    l1: &dyn LandingSource,
-    snapshot: &LandingSnapshot,
-    height: u64,
-) -> Result<bool> {
-    let mut at = snapshot.checkpoint_height;
-    while at >= height {
-        let record = l1.landing(snapshot, at).await?;
-        // The generation's start: the start write, or a checkpoint an older generation landed.
-        if record.comet_hash.is_zero() || record.generation != snapshot.generation {
-            return Ok(false);
-        }
-        if at == height {
-            return Ok(true);
-        }
-        at = record.parent_height;
-    }
-    Ok(false)
 }
 
 /// An Inbox view failure: a transport error is retried, an address without the Inbox's ABI is not.
@@ -348,19 +303,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn landed_walks_the_parent_links() {
-        let (l1, seen) = l1(inbox(params().config_hash(), B256::repeat_byte(7))).await;
-        let snapshot = l1.snapshot().await.unwrap();
-        for (height, expected, reads) in
-            [(8, false, 0), (7, true, 1), (6, true, 2), (5, false, 2), (2, false, 3)]
-        {
-            seen.lock().unwrap().clear();
-            assert_eq!(landed(&l1, &snapshot, height).await.unwrap(), expected, "{height}");
-            assert_eq!(seen.lock().unwrap().len(), reads, "{height}");
-        }
-    }
-
-    #[tokio::test]
     async fn a_reference_must_be_canonical_and_readable_by_the_inbox() {
         let snapshot = |number| LandingSnapshot {
             l1_block_hash: l1_hash(HEAD),
@@ -406,10 +348,8 @@ mod tests {
         ] {
             let (url, _) = serve(move |_| (status, reply.clone())).await;
             let l1 = RpcLandingSource::new(RootProvider::new_http(url), params());
-            let snapshot = crate::test_utils::chain::Chain::new(0, 0).inbox();
             for error in [
                 l1.snapshot().await.unwrap_err(),
-                l1.landing(&snapshot, 0).await.unwrap_err(),
                 l1.finalized_number().await.unwrap_err(),
                 l1.canonical_hash(1).await.unwrap_err(),
             ] {

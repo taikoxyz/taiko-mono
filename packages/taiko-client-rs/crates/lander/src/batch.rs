@@ -59,8 +59,6 @@ pub struct BatchBuilder {
     l1: Arc<dyn LandingSource>,
     /// The most blocks one batch holds, below the Inbox's own `maxBatchBlocks`.
     max_blocks: usize,
-    /// The exact end of every batch ([`BatchBuilder::with_land_to`]).
-    land_to: Option<u64>,
     /// Payload bounds, which tests lower to reach them with small blocks.
     budgets: Budgets,
 }
@@ -68,18 +66,7 @@ pub struct BatchBuilder {
 impl BatchBuilder {
     /// A builder of batches of at most `max_blocks` blocks.
     pub fn new(comet: Arc<dyn CometSource>, l1: Arc<dyn LandingSource>, max_blocks: usize) -> Self {
-        Self { comet, l1, max_blocks, land_to: None, budgets: Budgets::default() }
-    }
-
-    /// Ends every batch exactly at `height` (`lander --land-to`); `None` keeps normal selection.
-    pub fn with_land_to(mut self, height: Option<u64>) -> Self {
-        self.land_to = height;
-        self
-    }
-
-    /// The height every batch ends at exactly, if any.
-    pub fn land_to(&self) -> Option<u64> {
-        self.land_to
+        Self { comet, l1, max_blocks, budgets: Budgets::default() }
     }
 
     /// The decided height of the snapshot's generation.
@@ -102,56 +89,28 @@ impl BatchBuilder {
         Ok(status.height)
     }
 
-    /// Builds the largest batch of at most `max_blocks` blocks from the checkpoint towards `tip`,
-    /// or the one ending exactly at [`Self::land_to`]. `None` while no such block is decided.
+    /// Builds the largest batch of at most `max_blocks` blocks from the checkpoint towards `tip`;
+    /// `None` while no block above the checkpoint is decided.
     pub async fn prepare(
         &self,
         snapshot: LandingSnapshot,
         tip: u64,
         max_blocks: usize,
     ) -> Result<Option<PreparedBatch>> {
-        let Some(end) = self.range_end(&snapshot, tip, max_blocks)? else {
+        let checkpoint = snapshot.checkpoint_height;
+        let cap = (self.max_blocks.min(max_blocks) as u64).min(snapshot.max_batch_blocks);
+        let end = tip.min(checkpoint.saturating_add(cap));
+        if end <= checkpoint {
             return Ok(None);
-        };
+        }
         let selection = self.select(&snapshot, end).await?;
         self.build(snapshot, selection).await.map(Some)
     }
 
-    /// The last height a batch may reach, or `None` when it would be empty or `--land-to` is not
-    /// decided yet.
-    fn range_end(
-        &self,
-        snapshot: &LandingSnapshot,
-        tip: u64,
-        max_blocks: usize,
-    ) -> Result<Option<u64>> {
-        let checkpoint = snapshot.checkpoint_height;
-        let cap = (self.max_blocks.min(max_blocks) as u64).min(snapshot.max_batch_blocks);
-        let Some(end) = self.land_to else {
-            let end = tip.min(checkpoint.saturating_add(cap));
-            return Ok((end > checkpoint).then_some(end));
-        };
-        if checkpoint >= end {
-            return Err(LanderError::Configuration(format!(
-                "the latest checkpoint {checkpoint} is already at or above --land-to {end}, so \
-                 no landing can end there"
-            )));
-        }
-        if end - checkpoint > cap {
-            return Err(LanderError::Configuration(format!(
-                "--land-to {end} is {} blocks above the latest checkpoint {checkpoint}, beyond \
-                 the {cap}-block batch cap, the lower of --max-blocks and the Inbox \
-                 maxBatchBlocks",
-                end - checkpoint
-            )));
-        }
-        Ok((tip >= end).then_some(end))
-    }
-
     /// Selects whole blocks from the checkpoint up to `end` while they fit one landing.
     ///
-    /// A first block that does not fit is a capacity error, and so is any other before an exact
-    /// end. A list whose worst-case compressed size fits is not deflated until the end.
+    /// A first block that does not fit is a capacity error. A list whose worst-case compressed
+    /// size fits is not deflated until the end.
     async fn select(&self, snapshot: &LandingSnapshot, end: u64) -> Result<Selection> {
         let mut blocks: Vec<(Sealed<Header>, B256)> = Vec::new();
         let mut items = Vec::new();
@@ -193,10 +152,9 @@ impl BatchBuilder {
                 }
             };
             if let Some(reason) = refusal {
-                if blocks.is_empty() || self.land_to.is_some() {
+                if blocks.is_empty() {
                     return Err(LanderError::Capacity(format!(
-                        "blocks {}..={height} do not fit one landing: {reason}",
-                        snapshot.checkpoint_height + 1
+                        "block {height} does not fit one landing: {reason}"
                     )));
                 }
                 items.truncate(accepted);
@@ -286,7 +244,7 @@ mod tests {
 
     use super::*;
     use crate::test_utils::{
-        chain::Chain,
+        chain::{Chain, l1_hash},
         payload::{payload_in, published},
     };
 
@@ -330,7 +288,7 @@ mod tests {
                 .collect();
             assert_eq!(batch.leaves, leaves);
 
-            let reference_hash = chain.state().l1_hash(15);
+            let reference_hash = l1_hash(15);
             assert_eq!(batch.reference_hash, reference_hash);
             let state_root = decided[4].execution.header.state_root;
             let statement = (
@@ -430,37 +388,6 @@ mod tests {
         }
     }
 
-    /// `--land-to` ends the batch exactly at its height, or the batch is refused.
-    #[tokio::test]
-    async fn land_to_ends_the_batch_exactly_at_its_height_or_refuses() {
-        let chain = Arc::new(Chain::new(0, 30));
-        chain.state().land(18);
-        for end in [19, 23, 30] {
-            let exact = builder(&chain, 12).with_land_to(Some(end));
-            assert_eq!(exact.land_to(), Some(end));
-            let batch = prepare(&chain, &exact).await.unwrap().unwrap();
-            assert_eq!(batch.input.parentHeight, U256::from(18));
-            assert_eq!((batch.last_height(), batch.block_count() as u64), (end, end - 18));
-        }
-        let undecided = builder(&chain, 13).with_land_to(Some(31));
-        assert!(prepare(&chain, &undecided).await.unwrap().is_none());
-        for (end, max_blocks, max_batch_blocks, reason) in [
-            (18, 12, 120, "already at or above --land-to 18"),
-            (17, 12, 120, "already at or above --land-to 17"),
-            (31, 12, 120, "13 blocks above the latest checkpoint 18, beyond the 12"),
-            (26, 18, 7, "8 blocks above the latest checkpoint 18, beyond the 7"),
-        ] {
-            chain.state().snapshot.max_batch_blocks = max_batch_blocks;
-            let error = prepare(&chain, &builder(&chain, max_blocks).with_land_to(Some(end)))
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(&error, LanderError::Configuration(r) if r.contains(reason)),
-                "--land-to {end}: {error}"
-            );
-        }
-    }
-
     #[tokio::test]
     async fn selection_stops_at_the_payload_and_list_budgets() {
         let chain = Arc::new(Chain::new(0, 6));
@@ -475,17 +402,10 @@ mod tests {
             builder.budgets = fits;
             let batch = prepare(&chain, &builder).await.unwrap().unwrap();
             assert_eq!(batch.last_height(), 1);
-            let builder = builder.with_land_to(Some(3));
-            let error = prepare(&chain, &builder).await.unwrap_err();
-            assert!(
-                matches!(&error, LanderError::Capacity(r) if r.contains("blocks 1..=2 do not fit")),
-                "{error}"
-            );
-            let mut builder = builder.with_land_to(None);
             builder.budgets = tight;
             let error = prepare(&chain, &builder).await.unwrap_err();
             assert!(
-                matches!(&error, LanderError::Capacity(r) if r.contains("blocks 1..=1 do not fit")),
+                matches!(&error, LanderError::Capacity(r) if r.contains("block 1 does not fit")),
                 "{error}"
             );
         }

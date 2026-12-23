@@ -165,14 +165,6 @@ impl Commands {
         let args = self.lander_args(c.url().as_str(), http, 6);
         Process::spawn(Path::new(CLIENT), &args, self.dir.path().join("original-lander.log"))
     }
-    /// Lands exactly `height` in one batch (`lander --land-to`) and waits for the process to exit.
-    pub async fn land_to(&self, c: &CmtClient, height: u64) -> Result<()> {
-        let mut args = self.lander_args(c.url().as_str(), &self.l2_http, height);
-        args.extend(["--land-to".into(), height.to_string()]);
-        let log = self.dir.path().join(format!("land-to-{height}.log"));
-        Process::spawn(Path::new(CLIENT), &args, log)?.completed().await?;
-        Ok(())
-    }
     fn lander_args(&self, comet: &str, http: &Url, max_blocks: u64) -> Vec<String> {
         let mut args = [
             "lander",
@@ -182,8 +174,6 @@ impl Commands {
             &max_blocks.to_string(),
             "--poll.interval",
             "100",
-            "--confirmations",
-            "1",
             "--tx.resubmission-timeout",
             "1",
         ]

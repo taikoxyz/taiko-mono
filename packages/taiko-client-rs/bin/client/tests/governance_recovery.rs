@@ -278,9 +278,12 @@ async fn recovery_after_replacing_fallback_keys_starts_on_the_new_keys() -> Resu
         c.wait_for_height(6).await?;
         let original = f.fallback_keys.validator_set();
         assert_eq!(c.cmt.signing_set(6).await?, original, "both fallback keys sign 6");
-        let start = 6;
-        commands.land_to(&c.cmt, start).await?;
+        let mut lander = commands.start_lander(&c.cmt, &commands.l2_http)?;
+        wait_checkpoint(&f, &mut lander, 6).await?;
+        lander.stop().await?;
+        // A landing broadcast before the stop is mined before c is read.
         mine_l1_blocks(p, 3).await?;
+        let (start, _) = f.checkpoint().await?;
         c.stop_node(0).await;
         c.stop_node(1).await;
         let replacement = FallbackKeys::new(vec![f.keys[1].pubkey()])?;
