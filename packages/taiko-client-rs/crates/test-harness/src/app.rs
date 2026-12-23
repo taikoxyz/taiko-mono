@@ -5,7 +5,10 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -270,7 +273,16 @@ async fn build_app(c: &AppConfig) -> Result<App<RpcL1Source, RpcEngine>> {
     Ok(App::open(l1, engine, c.params.clone(), store, opts).await?)
 }
 
-/// A free host port (bound on all interfaces, then released).
-pub(crate) fn free_port() -> Result<u16> {
-    Ok(std::net::TcpListener::bind("0.0.0.0:0")?.local_addr()?.port())
+/// A free host port outside the range from which the kernel assigns ports by itself, so that no
+/// outbound connection takes it before the caller's program listens on it.
+pub fn free_port() -> Result<u16> {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    // Tests that run at the same time are separate processes, so the process ID keeps them apart.
+    let first = std::process::id().wrapping_mul(64);
+    (0..1000)
+        .map(|_| {
+            10_000 + (first.wrapping_add(CALLS.fetch_add(1, Ordering::Relaxed)) % 20_000) as u16
+        })
+        .find(|port| std::net::TcpListener::bind(("0.0.0.0", *port)).is_ok())
+        .context("no free host port")
 }

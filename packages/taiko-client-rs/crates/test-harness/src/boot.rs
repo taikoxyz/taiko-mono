@@ -96,7 +96,8 @@ pub(crate) async fn boot(
     // 1. L1 and ELs.
     let anvil = format!("abci-{id}-anvil");
     let anvil_image = image("ANVIL_IMAGE", ANVIL_IMAGE);
-    let mut args = vec!["-p", "127.0.0.1::8545", "--entrypoint", "anvil", &anvil_image];
+    let rpc = format!("127.0.0.1:{}:8545", free_port()?);
+    let mut args = vec!["-p", &rpc, "--entrypoint", "anvil", &anvil_image];
     args.extend(ANVIL_CMD.split_whitespace());
     docker.run(&anvil, &args).await?;
     let l1_http = local_url(host_port(&anvil, 8545).await?)?;
@@ -111,13 +112,9 @@ pub(crate) async fn boot(
     let jwt_mount = format!("{}:/jwt.hex:ro", jwt.display());
     let reth_names: Vec<String> = (0..n).map(|i| format!("abci-{id}-reth-{i}")).collect();
     for name in &reth_names {
-        // Fixed host ports survive a container restart. Both are bound before either is released,
-        // so they differ.
-        let (http, auth) = {
-            let free = || std::net::TcpListener::bind("127.0.0.1:0");
-            let (http, auth) = (free()?, free()?);
-            (format!("{}:8545", http.local_addr()?), format!("{}:8551", auth.local_addr()?))
-        };
+        // Fixed host ports survive a container restart.
+        let http = format!("127.0.0.1:{}:8545", free_port()?);
+        let auth = format!("127.0.0.1:{}:8551", free_port()?);
         let mut args =
             vec!["-p", &http, "-p", &auth, "-v", &jwt_mount, "-v", &genesis_mount, &reth_image];
         args.extend(RETH_CMD.split_whitespace());

@@ -30,6 +30,7 @@ mod staking;
 mod wait;
 
 pub use anvil::StandaloneAnvil;
+pub use app::free_port;
 pub use comet_node::{comet_command, create_validator_key, init_signing_state, signing_state_path};
 pub use cometbft::{CmtClient, CmtStatus, CmtValidator};
 pub use consensus::ContractConsensus;

@@ -8,6 +8,7 @@ use rpc::client::connect_http_with_timeout;
 use url::Url;
 
 use crate::{
+    app::free_port,
     docker::{DockerEnv, host_port},
     wait::wait_until,
 };
@@ -45,7 +46,7 @@ impl StandaloneAnvil {
                 &name,
                 &[
                     "-p",
-                    "127.0.0.1::8545",
+                    &format!("127.0.0.1:{}:8545", free_port()?),
                     "--entrypoint",
                     "anvil",
                     &image,

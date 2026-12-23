@@ -8,12 +8,8 @@ use abci::{
     envelope::ExecutionBlock,
 };
 use anyhow::{Context, Result, ensure};
-use std::{fs, net::TcpListener, path::PathBuf, time::Duration};
-use test_harness::{CmtClient, ContractConsensus, StandaloneReth, mine_l1_blocks};
-
-fn port() -> Result<u16> {
-    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
-}
+use std::{fs, path::PathBuf, time::Duration};
+use test_harness::{CmtClient, ContractConsensus, StandaloneReth, free_port, mine_l1_blocks};
 
 struct FullNode {
     el: StandaloneReth,
@@ -43,8 +39,8 @@ impl FullNode {
         )?;
         let mut config: toml::Table =
             toml::from_str(&fs::read_to_string(c.comet_home(0).join("config/config.toml"))?)?;
-        config.insert("proxy_app".into(), format!("tcp://127.0.0.1:{}", port()?).into());
-        let rpc = format!("127.0.0.1:{}", port()?);
+        config.insert("proxy_app".into(), format!("tcp://127.0.0.1:{}", free_port()?).into());
+        let rpc = format!("127.0.0.1:{}", free_port()?);
         let (mut peers, mut rpc_servers) = (vec![], vec![]);
         for peer in &c.peers {
             let status = peer.call("status", &[]).await?;
@@ -62,7 +58,7 @@ impl FullNode {
         rpc_servers.push(rpc_servers[0].clone());
         for (section, key, value) in [
             ("rpc", "laddr", format!("tcp://{rpc}")),
-            ("p2p", "laddr", format!("tcp://127.0.0.1:{}", port()?)),
+            ("p2p", "laddr", format!("tcp://127.0.0.1:{}", free_port()?)),
             ("p2p", "persistent_peers", peers.join(",")),
             ("statesync", "rpc_servers", rpc_servers.join(",")),
             ("statesync", "trust_period", "168h0m0s".into()),
