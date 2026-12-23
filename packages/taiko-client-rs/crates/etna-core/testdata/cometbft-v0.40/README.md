@@ -24,4 +24,4 @@ the same files for `crates/lander/src/native.rs`. Both bridges' wire types retai
 tag inside foreign evidence. Etna committee authentication uses
 `etna_core::key::ConsensusKey`, `etna_core::validator::validators_hash`, and native
 certificate and quorum validation. Consumers must keep original block and commit bytes private,
-check canonical encoding, and verify the original body, header, evidence, and part-set commitments.
+check canonical encoding, and verify the body, header, and evidence commitments.

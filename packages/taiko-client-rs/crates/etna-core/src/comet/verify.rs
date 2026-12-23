@@ -30,20 +30,6 @@ pub enum BftError {
     /// The block does not hold exactly one transaction.
     #[error("expected exactly one Etna transaction, got {0}")]
     TransactionCount(usize),
-    /// The encoding is empty or has more than `u32::MAX` parts.
-    #[error("invalid native block part-set length")]
-    PartSetLength,
-}
-
-/// A block, its original protobuf and its commit certificate.
-#[derive(Clone, Copy)]
-pub struct CertifiedBlockRef<'a> {
-    /// Decoded block.
-    pub block: &'a Block,
-    /// Original protobuf; evidence is committed from these bytes.
-    pub raw_block: &'a [u8],
-    /// The block's own certificate.
-    pub commit: &'a Commit,
 }
 
 /// The `sha2` SHA-256 behind the SDK's hashing traits, so the guest needs no SDK crypto.
@@ -164,7 +150,7 @@ pub fn verify_native_commit(
 }
 
 /// Tendermint's simple Merkle root.
-fn merkle<T: AsRef<[u8]>>(items: &[T]) -> Hash {
+fn merkle(items: &[Vec<u8>]) -> Hash {
     Hash::Sha256(tendermint::merkle::simple_hash_from_byte_vectors::<sha2::Sha256>(items))
 }
 
@@ -185,54 +171,37 @@ pub fn commit_hash(commit: &Commit) -> Hash {
     )
 }
 
-/// The 64-KiB part-set header of the original block protobuf. Never rebuild the block through
-/// the SDK domain types, which rewrite evidence. Callers must bound untrusted input size.
-pub fn block_parts(block: &RawBlock) -> Result<tendermint::block::parts::Header, BftError> {
-    block_parts_from_bytes(&block.encode_to_vec())
-}
-
-/// Hash borrowed parts of the exact canonical protobuf, including any original evidence.
-fn block_parts_from_bytes(bytes: &[u8]) -> Result<tendermint::block::parts::Header, BftError> {
-    if bytes.is_empty() {
-        return Err(BftError::PartSetLength);
-    }
-    let parts = bytes.chunks(65_536).collect::<Vec<_>>();
-    tendermint::block::parts::Header::new(
-        u32::try_from(parts.len()).map_err(|_| BftError::PartSetLength)?,
-        merkle(&parts),
-    )
-    .map_err(|_| BftError::PartSetLength)
-}
-
 /// Decode canonical block bytes once and perform the same body checks as
 /// [`verify_body_at_origin`]. Both returned views come from the supplied bytes.
-/// Callers must bound the input size and verify the certificate separately with
+/// Callers must bound the input size and verify the block's certificate with
 /// [`verify_native_commit`] against the authorized validator set.
 pub fn decode_and_verify_body_at_origin(
     raw_block: &[u8],
-    commit: &Commit,
     expected_height: u64,
     origin_height: u64,
 ) -> Result<(RawBlock, Block), BftError> {
     let (raw, block) = super::codec::decode_canonical_block(raw_block)?;
     let (first_height, _) = check_body_header(&block, expected_height, origin_height)?;
-    let pair = CertifiedBlockRef { block: &block, raw_block, commit };
-    verify_canonical_body(pair, &raw, first_height)?;
+    verify_canonical_body(&raw, &block, first_height)?;
     Ok((raw, block))
 }
 
 /// Checks the body against the header's commitments and returns its one transaction. The last
 /// commit must be empty at origin + 1 and present after it. A certificate signs only the
 /// header, so landed blocks need this too. `app_hash` is not checked (PROOF-6.2-42).
+///
+/// `raw_block` is the block's canonical protobuf, which can differ from the bytes the validators
+/// certified: stock CometBFT ignores protobuf fields it does not know. So nothing here compares
+/// it with the certificate's part-set header.
 pub fn verify_body_at_origin<'a>(
-    pair: CertifiedBlockRef<'a>,
+    raw_block: &[u8],
+    block: &'a Block,
     expected_height: u64,
     origin_height: u64,
 ) -> Result<&'a [u8], BftError> {
-    let (first_height, transaction) =
-        check_body_header(pair.block, expected_height, origin_height)?;
-    let raw = super::codec::checked_block_proto(pair.raw_block, pair.block)?;
-    verify_canonical_body(pair, &raw, first_height)?;
+    let (first_height, transaction) = check_body_header(block, expected_height, origin_height)?;
+    let raw = super::codec::checked_block_proto(raw_block, block)?;
+    verify_canonical_body(&raw, block, first_height)?;
     Ok(transaction)
 }
 
@@ -263,12 +232,7 @@ fn check_body_header(
 }
 
 /// Check the remaining commitments once both views are bound to the same canonical bytes.
-fn verify_canonical_body(
-    pair: CertifiedBlockRef<'_>,
-    raw: &RawBlock,
-    first_height: u64,
-) -> Result<(), BftError> {
-    let block = pair.block;
+fn verify_canonical_body(raw: &RawBlock, block: &Block, first_height: u64) -> Result<(), BftError> {
     let expected_height = block.header.height.value();
     let evidence = raw
         .evidence
@@ -287,12 +251,9 @@ fn verify_canonical_body(
     if block.header.evidence_hash != Some(merkle(&evidence)) {
         return Err(BftError::Commitment("evidence"));
     }
-    if pair.commit.block_id.part_set_header != block_parts_from_bytes(pair.raw_block)? {
-        return Err(BftError::Commitment("block part set"));
-    }
     match &block.last_commit {
         None if expected_height == first_height => {
-            if block.header.last_commit_hash != Some(merkle::<&[u8]>(&[])) ||
+            if block.header.last_commit_hash != Some(merkle(&[])) ||
                 block.header.last_block_id.is_some()
             {
                 return Err(BftError::Commitment("genesis last commit"));
@@ -313,29 +274,4 @@ fn verify_canonical_body(
         return Err(BftError::Commitment("missing or conflicting previous block/commit"));
     }
     Ok(())
-}
-
-/// [`verify_structure_at_origin`] with origin 0. Does not verify the certificate.
-pub fn verify_structure<'a>(
-    pair: CertifiedBlockRef<'a>,
-    previous: Option<CertifiedBlockRef<'_>>,
-    expected_height: u64,
-) -> Result<&'a [u8], BftError> {
-    verify_structure_at_origin(pair, previous, expected_height, 0)
-}
-
-/// [`verify_body_at_origin`], plus the link to `previous`, which is absent only at origin + 1.
-pub fn verify_structure_at_origin<'a>(
-    pair: CertifiedBlockRef<'a>,
-    previous: Option<CertifiedBlockRef<'_>>,
-    expected_height: u64,
-    origin_height: u64,
-) -> Result<&'a [u8], BftError> {
-    let envelope = verify_body_at_origin(pair, expected_height, origin_height)?;
-    match (&pair.block.last_commit, previous) {
-        (None, None) => {}
-        (Some(last), Some(previous)) if last.block_id == previous.commit.block_id => {}
-        _ => return Err(BftError::Commitment("missing or conflicting previous block/commit")),
-    }
-    Ok(envelope)
 }
