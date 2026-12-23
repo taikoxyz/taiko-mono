@@ -416,7 +416,8 @@ there again only once the chain has committed the last height it signed.
 
 A node that joins this way holds no older CometBFT blocks. To add another node with the
 generation's full history, copy the app and CometBFT data directories of a stopped node that ran from
-the generation's start, together with its EL's datadir. Never copy its key or its signing state.
+the generation's start, together with its EL's datadir. Never copy its key or its signing state, and
+delete `data/cs.wal` from the copy: it names the key but can lack the lock of the key's last signature.
 
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.

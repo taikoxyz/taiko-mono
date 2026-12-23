@@ -199,11 +199,17 @@ func keyMustWait(app abcicli.Client, signer *privval.FilePV, record string, repl
 	if err == nil {
 		err = json.Unmarshal(answer.Value, &status)
 	}
-	if err != nil || status.Trust != "ready" {
-		return "the app does not trust the chain yet"
+	const untrusted = "the app does not trust the chain yet"
+	if err != nil {
+		return untrusted
 	}
 	last := signer.LastSignState.Height
-	if !mayResume(record, signer.GetAddress().String(), last, status.Head, replayed) {
+	// Checked also without trust: block sync can bring old stores to last-1 before the app trusts the chain.
+	resumes := mayResume(record, signer.GetAddress().String(), last, status.Head, replayed)
+	if status.Trust != "ready" {
+		return untrusted
+	}
+	if !resumes {
 		return fmt.Sprintf("the key signed height %d with other stores, and this node has not committed it", last)
 	}
 	return ""

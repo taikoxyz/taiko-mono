@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	abcicli "github.com/cometbft/cometbft/abci/client"
+	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 	"github.com/cometbft/cometbft/privval"
@@ -141,6 +145,38 @@ func TestTheKeyResumesAtAnUndecidedHeightOnlyWithTheStoresItSignedWith(t *testin
 	resumes(5, 3, false)
 	resumes(5, 4, false)
 	resumes(5, 5, true)
+}
+
+type statusApp struct {
+	abci.BaseApplication
+	head  int64
+	trust string
+}
+
+func (a *statusApp) Query(context.Context, *abci.RequestQuery) (*abci.ResponseQuery, error) {
+	return &abci.ResponseQuery{Value: fmt.Appendf(nil, `{"head":%d,"trust_phase":%q}`, a.head, a.trust)}, nil
+}
+
+// Block sync brings stores restored from height 99 to 199 before the app trusts the chain. They still
+// lack the lock of 200, the key's last signature.
+func TestTheKeyDoesNotResumeWithOlderStoresThatCaughtUp(t *testing.T) {
+	app := &statusApp{}
+	signer := privval.NewFilePV(secp256k1eth.GenPrivKey(), "", "")
+	signer.LastSignState.Height = 200
+	record := filepath.Join(t.TempDir(), "validator-key")
+	write(t, record, []byte(signer.GetAddress().String()))
+	waits := func(head int64, trust string, replayed, want bool) {
+		t.Helper()
+		app.head, app.trust = head, trust
+		if reason := keyMustWait(abcicli.NewLocalClient(nil, app), signer, record, replayed); (reason != "") != want {
+			t.Fatalf("head %d, %s: %q", head, trust, reason)
+		}
+	}
+	waits(99, "acquiring", false, true)
+	waits(99, "catching_up", true, true)
+	waits(199, "ready", true, true)
+	waits(199, "ready", false, true)
+	waits(200, "ready", true, false)
 }
 
 func TestStartRequiresAKeyWithItsStates(t *testing.T) {
