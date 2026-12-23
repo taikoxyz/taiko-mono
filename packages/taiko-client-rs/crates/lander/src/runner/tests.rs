@@ -410,25 +410,36 @@ async fn a_pending_competing_landing_keeps_the_batch() {
     }
 }
 
+/// A landing that reverts in its block, as after a competing landing that covers part of its batch,
+/// is sent again with the same proof.
 #[tokio::test]
-async fn mined_revert_rebuilds_and_lands_again() {
+async fn a_mined_revert_keeps_the_proved_batch_while_it_still_lands() {
     const ETHER: u128 = 1_000_000_000_000_000_000;
     let fixture = Fixture::new(END);
     fixture.control().landing = Landing::Revert;
+    fixture.control().on_land = Some(Box::new(|chain| chain.land(END - 1)));
     fixture.control().fee = ETHER / 4;
     let mut runner = fixture.runner();
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+    assert!(matches!(runner.step().await, Err(LanderError::Transaction(_))));
     let exported = exported_metrics();
     assert!(exported.contains("lander_landings_total{outcome=\"reverted\"} 1\n"));
     assert!(exported.contains("lander_l1_fees_eth_total 0.25\n"));
     fixture.control().landing = Landing::Success;
     fixture.control().fee = ETHER / 2;
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    assert_eq!(fixture.counts(), (2, 2, 2));
+    assert_eq!(fixture.counts(), (1, 1, 2));
     let exported = exported_metrics();
     assert!(exported.contains("lander_landings_total{outcome=\"reverted\"} 1\n"));
     assert!(!exported.contains("lander_landings_total{outcome=\"settled\"} 0\n"));
     assert!(exported.contains("lander_l1_fees_eth_total 0.75\n"));
+}
+
+#[tokio::test]
+async fn a_mined_revert_drops_a_batch_that_a_competing_landing_covers() {
+    let fixture = Fixture::new(END);
+    fixture.control().landing = Landing::Revert;
+    fixture.control().on_land = Some(Box::new(|chain| chain.land(END)));
+    assert_eq!(fixture.runner().step().await.unwrap(), StepOutcome::Rebuild);
 }
 
 /// A kept batch that no longer lands is dropped without proving or sending.

@@ -276,11 +276,16 @@ impl Runner {
         };
         LanderMetrics::landing(&receipt);
         if !receipt.success {
-            // Estimation passed, so the state changed before inclusion; a deterministic failure
-            // would stop at estimation next time.
+            // Estimation passed, so the state changed before inclusion, and the landing may only
+            // need more gas now. A batch that still lands is sent again with a new estimate; a
+            // deterministic failure stops there.
             tracing::warn!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
-                "lander landing reverted after estimation; rebuilding");
-            return Ok(StepOutcome::Rebuild);
+                "lander landing reverted after estimation");
+            return if self.current(&self.l1.snapshot().await?, batch).await? {
+                Err(LanderError::Transaction("it reverted in its block".into()))
+            } else {
+                Ok(StepOutcome::Rebuild)
+            };
         }
         tracing::info!(transaction_hash=%receipt.transaction_hash, block_number=receipt.block_number,
             landed_height = batch.last_height(), "lander landing mined");

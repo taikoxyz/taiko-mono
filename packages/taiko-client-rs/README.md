@@ -304,9 +304,11 @@ overlapping landing), or is replaced at its nonce by the new one.
 A gas estimate that reverts stops the lander while the batch is still current; one whose
 checkpoint moved meanwhile is rebuilt. Estimation runs on the pending block, so an
 `AlreadySettled()` revert is temporary: the batch is kept until the pending landing that covers it
-is mined or dropped. A landing mined as a revert after its estimate passed (a
-competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into EIP-2935)
-is rebuilt with a fresh reference.
+is mined or dropped. A revert without data is temporary too: geth answers so when the account's
+balance pays for only part of the gas. A landing can be mined as a revert after its estimate passed,
+because a competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into
+EIP-2935, makes it need more gas. It is then sent again with the same proof while the batch still
+lands, and rebuilt otherwise.
 
 ### Raiko2 SGX proofs
 
@@ -746,8 +748,9 @@ cannot show it. These series tell why a running process makes no progress:
   waits without it. A full node does not export it.
 - `lander_retries_total{reason}` counts failed attempts. `proof` means that the prover failed or
   missed `--proof.timeout`, `insufficient_funds` that the L1 node refused the landing for lack of
-  funds, and `transaction` that the landing was not confirmed for another reason. A low balance can
-  also revert the gas estimate, which stops the lander, so monitor the account's balance too.
+  funds, and `transaction` that the landing reverted or was not confirmed for another reason. A low
+  balance can also revert the gas estimate, which counts as `transaction`, so monitor the account's
+  balance too.
 - `lander_landings_total{outcome}` counts confirmed landings as `settled` or `reverted`, and
   `lander_l1_fees_eth_total` is the ETH that both paid on L1. Neither covers a landing that is mined
   but that the lander could not confirm before `--tx.send-timeout`.
