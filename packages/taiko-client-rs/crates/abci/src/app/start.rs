@@ -210,10 +210,19 @@ impl<L: L1Source, E: Engine> App<L, E> {
             within("L1 finalized read", self.opts.l1_timeout, self.l1.finalized_number()).await?;
         let frontier = self.own_anchor(finalized).await?;
         if frontier.inbox.last_checkpoint_hash.is_zero() {
-            return Err(Blocked::Wait(format!(
-                "the Etna start is not written in Inbox {} at the own finalized L1 block {finalized}",
-                self.params.inbox
-            )));
+            let inbox = self.params.inbox;
+            return Err(match &self.state {
+                Some(state) if finalized >= state.genesis.l1_0 => refuse(format!(
+                    "the app store's chain started at L1 block {}, but Inbox {inbox} has no Etna \
+                     start at the own finalized L1 block {finalized}: check the L1 endpoint and \
+                     the Inbox address",
+                    state.genesis.l1_0
+                )),
+                _ => Blocked::Wait(format!(
+                    "the Etna start is not written in Inbox {inbox} at the own finalized L1 block \
+                     {finalized}"
+                )),
+            });
         }
         match &self.state {
             Some(state) => self.resume(state, &frontier),
