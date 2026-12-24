@@ -7,13 +7,11 @@ package remotesigner
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"math/big"
 
 	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
-	optls "github.com/ethereum-optimism/optimism/op-service/tls"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
 	"github.com/ethereum/go-ethereum/common"
@@ -44,24 +42,12 @@ func NewTxManager(
 // newRemoteConfig is txmgr.NewConfig for a remote signer, with each signed transaction checked.
 // txmgr.NewConfig calls health_status, so a wrong endpoint, CA or client certificate fails here.
 func newRemoteConfig(cfg txmgr.CLIConfig, l log.Logger) (*txmgr.Config, error) {
-	if err := checkClientCert(cfg.SignerCLIConfig.TLSConfig); err != nil {
-		return nil, err
-	}
 	conf, err := txmgr.NewConfig(cfg, l)
 	if err != nil {
 		return nil, err
 	}
 	conf.Signer = checkSigned(conf.Signer, conf.From, conf.ChainID)
 	return conf, nil
-}
-
-// checkClientCert fails when the client certificate and key files cannot be loaded. op-service's
-// signer client would otherwise start without a certificate, and its first TLS handshake would panic.
-func checkClientCert(cfg optls.CLIConfig) error {
-	if _, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey); err != nil {
-		return fmt.Errorf("load remote signer client certificate: %w", err)
-	}
-	return nil
 }
 
 // checkSigned wraps sign so that it returns a transaction only when it recovers to from and has the

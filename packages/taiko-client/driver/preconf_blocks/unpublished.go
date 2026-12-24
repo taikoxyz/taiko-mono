@@ -1,7 +1,6 @@
 package preconfblocks
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,36 +22,13 @@ const unpublishedRetryInterval = 2 * time.Second
 // errBlockReplaced is returned for a block that is not canonical any more once it is signed.
 var errBlockReplaced = errors.New("the preconfirmation block was replaced while the signer answered")
 
-// signedMessage is the p2p.Signer of a gossip message that is already signed, so that publishing it does not
-// call the real signer.
-type signedMessage struct{ signature *[65]byte }
-
-func (m signedMessage) Sign(context.Context, [32]byte, *big.Int, []byte) (*[65]byte, error) {
-	return m.signature, nil
-}
-
-func (signedMessage) Close() error { return nil }
-
-// sign signs a message about a block that this node built: the block's hash, or the gossip message that
-// carries the block.
-func (s *PreconfBlockAPIServer) sign(ctx context.Context, message []byte) (*[65]byte, error) {
-	signature, err := s.p2pSigner.Sign(ctx, p2p.SigningDomainBlocksV1, s.rpc.L2.ChainID, message)
+// sign signs the hash of a block that this node built.
+func (s *PreconfBlockAPIServer) sign(ctx context.Context, hash common.Hash) (*[65]byte, error) {
+	signature, err := s.p2pSigner.Sign(ctx, p2p.SigningDomainBlocksV1, s.rpc.L2.ChainID, hash.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign payload: %w", err)
 	}
 	return signature, nil
-}
-
-// signGossip signs the gossip message that carries a block.
-func (s *PreconfBlockAPIServer) signGossip(
-	ctx context.Context,
-	envelope *eth.ExecutionPayloadEnvelope,
-) (*[65]byte, error) {
-	var message bytes.Buffer
-	if _, err := envelope.MarshalSSZ(&message); err != nil {
-		return nil, fmt.Errorf("failed to encode the preconfirmation block: %w", err)
-	}
-	return s.sign(ctx, message.Bytes())
 }
 
 // ifCanonical runs f if the block is still canonical, or returns errBlockReplaced. The blocks derived from L1 are
@@ -179,9 +155,9 @@ func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) er
 
 		var signature *[65]byte
 		if envelope.Signature == nil {
-			signature, err = s.sign(ctx, hash.Bytes())
+			signature, err = s.sign(ctx, hash)
 		} else {
-			signature, err = s.signGossip(ctx, &late)
+			signature, err = s.p2pNode.GossipOut().SignL2Payload(ctx, &late, s.p2pSigner)
 		}
 		if err != nil {
 			return err
@@ -196,7 +172,7 @@ func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) er
 			if envelope.Signature == nil {
 				return s.storeSignature(ctx, envelope, signature)
 			}
-			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, &late, signedMessage{signature}); err != nil {
+			if err := s.p2pNode.GossipOut().PublishSignedL2Payload(ctx, &late, signature); err != nil {
 				return fmt.Errorf("failed to propagate the preconfirmation block: %w", err)
 			}
 			s.dropUnpublished(hash)

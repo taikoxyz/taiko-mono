@@ -252,7 +252,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			signature, err := s.sign(ctx, header.Hash().Bytes())
+			signature, err := s.sign(ctx, header.Hash())
 			if err == nil {
 				err = s.ifCanonical(ctx, header, func() error { return s.storeSignature(ctx, env, signature) })
 			}
@@ -266,7 +266,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			signature, signErr := s.signGossip(ctx, env)
+			signature, signErr := s.p2pNode.GossipOut().SignL2Payload(ctx, env, s.p2pSigner)
 			err = s.ifCanonical(ctx, header, func() error {
 				if signErr != nil {
 					return signErr
@@ -275,7 +275,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				if endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
 					return fmt.Errorf("epoch %d ended before the signer answered", epoch)
 				}
-				return s.p2pNode.GossipOut().PublishL2Payload(ctx, env, signedMessage{signature})
+				return s.p2pNode.GossipOut().PublishSignedL2Payload(ctx, env, signature)
 			})
 			if errors.Is(err, errBlockReplaced) {
 				return s.returnError(c, http.StatusInternalServerError, err)

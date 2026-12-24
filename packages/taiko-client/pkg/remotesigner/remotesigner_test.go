@@ -172,7 +172,7 @@ func TestRemoteSignerNeedsTrustedClientCertificate(t *testing.T) {
 		dir := t.TempDir()
 		certFile, keyFile := filepath.Join(dir, "missing.crt"), filepath.Join(dir, "missing.key")
 		_, err := newRemoteConfig(txmgrConfig(t, server.remoteConfig(address, certFile, keyFile)), log.Root())
-		require.ErrorContains(t, err, "load remote signer client certificate")
+		require.ErrorContains(t, err, "no certificate loaded from "+certFile)
 	})
 
 	t.Run("certificate from another CA", func(t *testing.T) {

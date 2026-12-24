@@ -23,9 +23,6 @@ type BlockSignerSetup struct {
 
 // SetupSigner implements p2p.SignerSetup.
 func (s *BlockSignerSetup) SetupSigner(context.Context) (p2p.Signer, error) {
-	if err := checkClientCert(s.Config.TLSConfig); err != nil {
-		return nil, err
-	}
 	remote, err := p2p.NewRemoteSigner(log.Root(), s.Config)
 	if err != nil {
 		return nil, fmt.Errorf("remote block signer: %w", err)
