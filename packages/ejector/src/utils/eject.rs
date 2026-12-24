@@ -12,7 +12,7 @@ use crate::{bindings, metrics};
 
 async fn eject_operator_internal(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     operator: Address,
     min_operators: u64,
@@ -95,7 +95,7 @@ async fn eject_operator_internal(
 
 pub async fn eject_operator(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     lookahead: Lookahead,
     min_operators: u64,
@@ -119,7 +119,7 @@ pub async fn eject_operator(
 
 pub async fn eject_operator_by_address(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     operator: Address,
     min_operators: u64,

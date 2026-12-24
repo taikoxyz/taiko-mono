@@ -1,4 +1,11 @@
+use std::path::PathBuf;
+
+use alloy::{network::EthereumWallet, primitives::Address, signers::local::PrivateKeySigner};
 use clap::{ArgAction, Parser};
+use eyre::eyre;
+use url::Url;
+
+use crate::remote_signer::{RemoteSigner, TlsFiles};
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "ejector", version)]
@@ -19,9 +26,29 @@ pub struct Config {
     #[arg(long, env = "EJECT_AFTER_SECONDS", default_value_t = 96u64)]
     pub eject_after_seconds: u64,
 
-    // private key for sending L1 txs, must be set as an ejector on the preconf whitelist contract
+    // private key for sending L1 txs, must be set as an ejector on the preconf whitelist contract.
+    // Set either this or all the REMOTE_SIGNER_* values.
     #[arg(long, env = "PRIVATE_KEY")]
-    pub private_key: String,
+    pub private_key: Option<String>,
+
+    // https JSON-RPC endpoint of an op-signer that signs L1 txs with eth_signTransaction
+    #[arg(long, env = "REMOTE_SIGNER_URL")]
+    pub remote_signer_url: Option<Url>,
+
+    // address the remote signer signs for, must be set as an ejector on the preconf whitelist
+    #[arg(long, env = "REMOTE_SIGNER_ADDRESS")]
+    pub remote_signer_address: Option<Address>,
+
+    // PEM CA certificate(s) trusted for the remote signer's server certificate
+    #[arg(long, env = "REMOTE_SIGNER_TLS_CA")]
+    pub remote_signer_tls_ca: Option<PathBuf>,
+
+    // PEM client certificate and key presented to the remote signer, read again for every call
+    #[arg(long, env = "REMOTE_SIGNER_TLS_CERT")]
+    pub remote_signer_tls_cert: Option<PathBuf>,
+
+    #[arg(long, env = "REMOTE_SIGNER_TLS_KEY")]
+    pub remote_signer_tls_key: Option<PathBuf>,
 
     // beacon client base URL
     #[arg(long, env = "BEACON_URL", default_value = "http://localhost:5052")]
@@ -55,6 +82,37 @@ pub struct Config {
     // list of preconfers that should be present
     #[arg(long, env = "PRECONFER_ADDRESSES")]
     pub preconfer_addresses: Option<String>,
+}
+
+impl Config {
+    /// With a remote signer, this checks the signer answers before returning.
+    pub async fn l1_signer(&self) -> eyre::Result<EthereumWallet> {
+        match (
+            &self.private_key,
+            &self.remote_signer_url,
+            self.remote_signer_address,
+            &self.remote_signer_tls_ca,
+            &self.remote_signer_tls_cert,
+            &self.remote_signer_tls_key,
+        ) {
+            (Some(key), None, None, None, None, None) => {
+                let signer: PrivateKeySigner =
+                    key.parse().map_err(|_| eyre!("invalid PRIVATE_KEY"))?;
+                Ok(signer.into())
+            }
+            (None, Some(_), Some(address), Some(_), Some(_), Some(_)) if address.is_zero() => {
+                Err(eyre!("REMOTE_SIGNER_ADDRESS must not be the zero address"))
+            }
+            (None, Some(endpoint), Some(address), Some(ca), Some(cert), Some(key)) => {
+                let tls = TlsFiles { ca: ca.clone(), cert: cert.clone(), key: key.clone() };
+                Ok(RemoteSigner::connect(endpoint.clone(), address, tls).await?.into())
+            }
+            _ => Err(eyre!(
+                "set either PRIVATE_KEY, or all of REMOTE_SIGNER_URL, REMOTE_SIGNER_ADDRESS, \
+                 REMOTE_SIGNER_TLS_CA, REMOTE_SIGNER_TLS_CERT and REMOTE_SIGNER_TLS_KEY"
+            )),
+        }
+    }
 }
 
 // tests
@@ -96,7 +154,7 @@ mod tests {
         assert_eq!(config.l1_http_url, "http://test-l1-rpc.com");
         assert_eq!(config.eject_after_seconds, 10);
         assert_eq!(config.l2_http_url, "http://test-l2.com");
-        assert_eq!(config.private_key, "0x1234");
+        assert_eq!(config.private_key.as_deref(), Some("0x1234"));
         assert_eq!(config.beacon_url, "http://test-beacon.com");
         assert_eq!(config.handover_slots, 4);
         assert_eq!(config.server_port, 8081);
@@ -171,5 +229,72 @@ mod tests {
         ]);
 
         assert!(result.is_err());
+    }
+
+    const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+
+    fn config_with_signer(signer_args: &[&str]) -> Config {
+        let mut args = vec!["ejector", "--preconf-whitelist-address", "0x1123"];
+        args.extend_from_slice(signer_args);
+        Config::parse_from(args)
+    }
+
+    #[tokio::test]
+    async fn l1_signer_from_private_key() {
+        let wallet = config_with_signer(&["--private-key", TEST_KEY])
+            .l1_signer()
+            .await
+            .expect("private key config should be valid");
+
+        assert_eq!(
+            alloy::network::NetworkWallet::<alloy::network::Ethereum>::default_signer_address(
+                &wallet
+            ),
+            alloy::primitives::address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
+        );
+    }
+
+    #[tokio::test]
+    async fn l1_signer_rejects_both_neither_or_partial_signer_config() {
+        let key: &[&str] = &["--private-key", TEST_KEY];
+        let url: &[&str] = &["--remote-signer-url", "https://localhost:9"];
+        let address: &[&str] =
+            &["--remote-signer-address", "0x0000000000000000000000000000000000000042"];
+        let ca: &[&str] = &["--remote-signer-tls-ca", "ca.crt"];
+        let cert: &[&str] = &["--remote-signer-tls-cert", "tls.crt"];
+        let tls_key: &[&str] = &["--remote-signer-tls-key", "tls.key"];
+        let invalid: [Vec<&str>; 7] = [
+            [key, url, address, ca, cert, tls_key].concat(),
+            vec![],
+            url.to_vec(),
+            address.to_vec(),
+            [url, address].concat(),
+            [url, address, ca, cert].concat(),
+            [key, ca].concat(),
+        ];
+
+        for args in invalid {
+            let err = config_with_signer(&args).l1_signer().await.expect_err("must be rejected");
+            assert!(err.to_string().starts_with("set either PRIVATE_KEY"), "{args:?}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn l1_signer_rejects_zero_remote_signer_address() {
+        let args = [
+            "--remote-signer-url",
+            "https://localhost:9",
+            "--remote-signer-address",
+            "0x0000000000000000000000000000000000000000",
+            "--remote-signer-tls-ca",
+            "ca.crt",
+            "--remote-signer-tls-cert",
+            "tls.crt",
+            "--remote-signer-tls-key",
+            "tls.key",
+        ];
+
+        let err = config_with_signer(&args).l1_signer().await.expect_err("must be rejected");
+        assert_eq!(err.to_string(), "REMOTE_SIGNER_ADDRESS must not be the zero address");
     }
 }

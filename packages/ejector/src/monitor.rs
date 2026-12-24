@@ -94,7 +94,7 @@ where
 
 pub struct Monitor {
     beacon_client: BeaconClient,
-    l1_signer: alloy::signers::local::PrivateKeySigner,
+    l1_signer: alloy::network::EthereumWallet,
     l2_http_url: Url,
     l1_http_url: Url,
     eject_after: Duration,
@@ -109,7 +109,7 @@ pub struct Monitor {
 
 pub struct MonitorParams {
     pub beacon_client: BeaconClient,
-    pub l1_signer: alloy::signers::local::PrivateKeySigner,
+    pub l1_signer: alloy::network::EthereumWallet,
     pub l1_http_url: Url,
     pub l2_http_url: Url,
     pub eject_after_seconds: u64,

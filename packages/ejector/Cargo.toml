@@ -13,6 +13,7 @@ path = "bin/ejector/src/main.rs"
 
 [dependencies]
 # async runtime + utilities
+async-trait = "0.1"
 tokio = { version = "1.45", default-features = false, features = ["full"] }
 futures-util = "0.3.0"
 tokio-stream = "0.1"
@@ -27,7 +28,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # web
 axum = "0.7"
-reqwest = { version = "0.12" }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 event-scanner = "1.1.1"
 robust-provider = { version = "1.0.1", features = ["http-subscription"] }
 
@@ -48,6 +49,13 @@ serde_json = "1"
 
 [dev-dependencies]
 wiremock = "0.6"
+# in-process mTLS fake of the remote signer
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rcgen = "0.13"
+tempfile = "3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 
 [lints.clippy]
 cast_lossless = "deny"
