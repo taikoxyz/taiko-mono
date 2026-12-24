@@ -26,6 +26,7 @@ mod l1;
 mod l2;
 mod lander;
 mod planter;
+mod remote_signer;
 mod staking;
 mod wait;
 
@@ -42,6 +43,7 @@ pub use l2::{
     DEV_KEY, anchor_of, dev_signer, extra_data_of, first_anchored_at, send_transfer, sign_transfer,
 };
 pub use planter::{InboxValues, NextBlock, Planter};
+pub use remote_signer::{FakeSigner, SignerBehavior, SignerTlsFiles, TestCa};
 pub use staking::{
     Bond, IEtnaStaking, Registration, STAKER_KEYS, Staking, StakingParams, next_full_store,
     registration_preimage, staker,

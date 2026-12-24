@@ -136,8 +136,10 @@ toml = "0.9"
 base64 = "0.22"
 ed25519-dalek = "2"
 proptest = { version = "1.11", default-features = false, features = ["std"] }
+rcgen = "0.13"
 tempfile = "3"
 test-log = { version = "0.2", features = ["trace"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [profile.dev]
 debug = "line-tables-only"
