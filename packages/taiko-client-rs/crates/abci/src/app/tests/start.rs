@@ -160,7 +160,9 @@ async fn a_truncated_absence_proof_is_refused() {
     let app = at_genesis(&fx, dir.path());
     finalize_without_inbox(&fx, &app, fx.genesis.l1_0 - 1);
     app.l1().state().proof_override.as_mut().unwrap().account_proof.pop();
-    assert!(refused(&app).await.contains("Inbox proof"));
+    let reason = refused(&app).await;
+    assert!(reason.contains("Inbox proof") && !reason.contains("safety halt"), "{reason}");
+    assert_eq!(Store::volatile(dir.path().into()).fatal_evidence().unwrap(), None);
 }
 
 #[tokio::test]
