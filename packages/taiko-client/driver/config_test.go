@@ -14,6 +14,7 @@ import (
 
 	p2pFlags "github.com/ethereum-optimism/optimism/op-node/flags"
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
@@ -176,6 +177,22 @@ func TestNewConfigFromCliContextRejectsBadBlockSigner(t *testing.T) {
 		_, err := runDriverConfig(required...)
 		require.ErrorContains(t, err, "must both be set")
 	})
+
+	for name, tc := range map[string]struct{ key, wantErr string }{
+		"sequencer key with a trailing newline": {strings.Repeat("11", 32) + "\n", "invalid hex character"},
+		"sequencer key with a missing digit":    {strings.Repeat("1", 63), "invalid hex data"},
+		"empty sequencer key":                   {"", "is set but empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The flags are global and keep the environment of earlier cases, so unset the remote signer.
+			_, err := runDriverConfig(append(required,
+				"--"+opsigner.EndpointFlagName, "",
+				"--"+opsigner.AddressFlagName, "",
+				"--"+p2pFlags.SequencerP2PKeyName, tc.key,
+			)...)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func (s *DriverTestSuite) TestNewConfigFromCliContextJWTError() {

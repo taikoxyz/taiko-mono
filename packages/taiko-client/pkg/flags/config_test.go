@@ -38,6 +38,12 @@ func TestReadSigner(t *testing.T) {
 	}{
 		{name: "neither"},
 		{name: "local key", args: key, wantKey: localKey, wantAddress: crypto.PubkeyToAddress(localKey.PublicKey)},
+		{
+			name:        "local key and an empty TLS file of the unused remote signer",
+			args:        with(key, []string{"--signer.tls.ca", ""}),
+			wantKey:     localKey,
+			wantAddress: crypto.PubkeyToAddress(localKey.PublicKey),
+		},
 		{name: "remote signer", args: remote, wantAddress: signer},
 		{name: "both", args: with(key, remote), wantErr: "cannot both be set"},
 		{name: "endpoint without address", args: endpoint, wantErr: "must both be set"},

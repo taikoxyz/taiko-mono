@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/urfave/cli/v2"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
@@ -100,9 +101,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, errors.New("preconfirmation.jwtSecret is required when preconfirmation.serverPort is enabled")
 	}
 
-	// The preconfirmation operator is the address that signs this driver's blocks: the sequencer P2P
-	// key's, or the remote block signer's. A driver with neither signs nothing.
-	sequencerKey, preconfOperatorAddress, err := pkgFlags.ReadSigner(c, p2pFlags.SequencerP2PKeyName)
+	signerConfigs, preconfOperatorAddress, err := newBlockSigner(c)
 	if err != nil {
 		return nil, fmt.Errorf("invalid preconfirmation block signer: %w", err)
 	}
@@ -136,8 +135,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			JwtSecret:          string(jwtSecret),
 			Timeout:            c.Duration(flags.RPCTimeout.Name),
 		}
-		p2pConfigs    *p2p.Config
-		signerConfigs p2p.SignerSetup
+		p2pConfigs *p2p.Config
 	)
 
 	// Create a new RPC client to get the chain IDs.
@@ -154,14 +152,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("failed to create P2P config: %w", err)
 	}
 
-	// Create a new P2P signer setup.
-	switch {
-	case sequencerKey != nil:
-		signerConfigs = &p2p.PreparedSigner{Signer: p2p.NewLocalSigner(sequencerKey)}
-	case preconfOperatorAddress != (common.Address{}):
-		signerConfigs = &remotesigner.BlockSignerSetup{Config: opsigner.ReadCLIConfig(c), Timeout: clientConfig.Timeout}
-	}
-
 	return &Config{
 		ClientConfig:                  clientConfig,
 		RetryInterval:                 c.Duration(flags.BackOffRetryInterval.Name),
@@ -175,4 +165,27 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		P2PSignerConfigs:              signerConfigs,
 		PreconfOperatorAddress:        preconfOperatorAddress,
 	}, nil
+}
+
+// newBlockSigner returns the setup of the signer of this driver's preconfirmation blocks and the
+// address it signs as, the preconfirmation operator. The signer is the sequencer P2P key or a remote
+// signer. A driver with neither gets a nil setup and signs nothing.
+func newBlockSigner(c *cli.Context) (p2p.SignerSetup, common.Address, error) {
+	key, address, err := pkgFlags.ReadSigner(c, p2pFlags.SequencerP2PKeyName)
+	switch {
+	case err != nil:
+		return nil, common.Address{}, err
+	case key != nil:
+		// op-node rejects a malformed key, which ReadSigner can take for a different one.
+		setup, err := p2pCli.LoadSignerSetup(c, log.Root())
+		return setup, address, err
+	case address != (common.Address{}):
+		return &remotesigner.BlockSignerSetup{
+			Config:  opsigner.ReadCLIConfig(c),
+			Timeout: c.Duration(flags.RPCTimeout.Name),
+		}, address, nil
+	case c.IsSet(p2pFlags.SequencerP2PKeyName):
+		return nil, common.Address{}, fmt.Errorf("--%s is set but empty", p2pFlags.SequencerP2PKeyName)
+	}
+	return nil, common.Address{}, nil
 }

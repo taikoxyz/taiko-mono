@@ -21,8 +21,10 @@ import (
 func ReadSigner(c *cli.Context, keyFlag string) (*ecdsa.PrivateKey, common.Address, error) {
 	key := c.String(keyFlag)
 	remote := opsigner.ReadCLIConfig(c)
-	if err := remote.Check(); err != nil {
-		return nil, common.Address{}, err
+	if remote.Endpoint != "" || remote.Address != "" {
+		if err := remote.Check(); err != nil {
+			return nil, common.Address{}, err
+		}
 	}
 	switch {
 	case key != "" && remote.Enabled():
