@@ -349,10 +349,11 @@ head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that s
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
 its landing records, the anchor of the block to start at), it logs `retrying the start decision` and
-waits. It also waits while the L1 or the EL does not answer. A store or EL that cannot start the
-current generation is an operator error: the process prints `refusing to start: <what to do>` and
-exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
-moved.
+waits. It also waits while the L1 or the EL does not answer, but exits 1 when one answers HTTP 401,
+403 or 404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start
+the current generation is an operator error: the process prints `refusing to start: <what to do>`
+and exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted
+or moved.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
@@ -556,6 +557,10 @@ sign, consensus halts until enough of them return or governance recovery replace
    A sentry or another full node omits the last two flags. The image's entrypoint is the app, so a
    CometBFT container sets `command: ["/app/etna-comet", "start", …]` and mounts the app's data
    directory, which it only reads.
+
+   A safety halt ends the app with status 2 and needs an investigation before a restart. Under
+   systemd, set `RestartPreventExitStatus=2` for the app. A container runtime starts the app again,
+   but the app exits each time while `fatal-evidence.txt` exists.
 
 ### How `etna-comet start` works
 
