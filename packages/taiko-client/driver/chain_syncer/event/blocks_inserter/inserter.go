@@ -336,6 +336,14 @@ func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 	return headers, nil
 }
 
+// WithoutInsertions runs f while neither an L1 nor a preconfirmation block can be inserted. f must not insert
+// blocks itself.
+func (i *Shasta) WithoutInsertions(f func() error) error {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return f()
+}
+
 // sendLatestSeenProposal sends the latest seen proposal to the channel, if it is not nil.
 func (i *Shasta) sendLatestSeenProposal(proposal *encoding.LastSeenProposal) {
 	if i.latestSeenProposalCh != nil {

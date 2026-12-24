@@ -3,6 +3,7 @@ package preconfblocks
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -12,11 +13,15 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 )
 
 // unpublishedRetryInterval defines how often this node tries again to publish the blocks it kept.
 const unpublishedRetryInterval = 2 * time.Second
+
+// errBlockReplaced is returned for a block that is not canonical any more once it is signed.
+var errBlockReplaced = errors.New("the preconfirmation block was replaced while the signer answered")
 
 // signedMessage is the p2p.Signer of a gossip message that is already signed, so that publishing it does not
 // call the real signer.
@@ -48,6 +53,21 @@ func (s *PreconfBlockAPIServer) signGossip(
 		return nil, fmt.Errorf("failed to encode the preconfirmation block: %w", err)
 	}
 	return s.sign(ctx, message.Bytes())
+}
+
+// ifCanonical runs f if the block is still canonical, or returns errBlockReplaced. The blocks derived from L1 are
+// inserted without s.mutex, so f runs while no block can be inserted.
+func (s *PreconfBlockAPIServer) ifCanonical(ctx context.Context, header *types.Header, f func() error) error {
+	return s.chainSyncer.WithoutInsertions(func() error {
+		canonical, err := s.rpc.L2.HeaderByNumber(ctx, header.Number)
+		if err != nil && err.Error() != ethereum.NotFound.Error() {
+			return fmt.Errorf("failed to fetch canonical header: %w", err)
+		}
+		if canonical == nil || canonical.Hash() != header.Hash() {
+			return errBlockReplaced
+		}
+		return f()
+	})
 }
 
 // storeSignature persists the block's signature to its L1 origin, so this node can answer requests for the
@@ -168,19 +188,25 @@ func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) er
 		}
 
 		s.mutex.Lock()
-		next, err := s.nextUnpublished(ctx)
-		if err == nil && next == envelope && s.endsCurrentEpoch(hash) == endOfSequencing {
-			if envelope.Signature == nil {
-				err = s.storeSignature(ctx, envelope, signature)
-			} else if err = s.p2pNode.GossipOut().PublishL2Payload(ctx, &late, signedMessage{signature}); err == nil {
-				s.dropUnpublished(hash)
-				log.Info(
-					"Published an earlier preconfirmation block",
-					"blockID", uint64(envelope.ExecutionPayload.BlockNumber),
-					"hash", hash,
-				)
+		err = s.chainSyncer.WithoutInsertions(func() error {
+			next, err := s.nextUnpublished(ctx)
+			if err != nil || next != envelope || s.endsCurrentEpoch(hash) != endOfSequencing {
+				return err
 			}
-		}
+			if envelope.Signature == nil {
+				return s.storeSignature(ctx, envelope, signature)
+			}
+			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, &late, signedMessage{signature}); err != nil {
+				return fmt.Errorf("failed to propagate the preconfirmation block: %w", err)
+			}
+			s.dropUnpublished(hash)
+			log.Info(
+				"Published an earlier preconfirmation block",
+				"blockID", uint64(envelope.ExecutionPayload.BlockNumber),
+				"hash", hash,
+			)
+			return nil
+		})
 		s.mutex.Unlock()
 		if err != nil {
 			return err

@@ -77,6 +77,8 @@ type preconfBlockChainSyncer interface {
 	// InsertPreconfBlocksFromEnvelopes inserts the envelopes in order. When an insertion fails, it returns
 	// the headers of the blocks inserted before it with the error.
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
+	// WithoutInsertions runs the function while neither an L1 nor a preconfirmation block can be inserted.
+	WithoutInsertions(func() error) error
 }
 
 type gossipSubTopicPeerLister interface {

@@ -254,7 +254,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 
 			signature, err := s.sign(ctx, header.Hash().Bytes())
 			if err == nil {
-				err = s.storeSignature(ctx, env, signature)
+				err = s.ifCanonical(ctx, header, func() error { return s.storeSignature(ctx, env, signature) })
 			}
 			if err != nil {
 				log.Warn(
@@ -266,13 +266,19 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			signature, err = s.signGossip(ctx, env)
-			// Peers would mark the new epoch as ended, so the block goes out without that mark later.
-			if err == nil && endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
-				err = fmt.Errorf("epoch %d ended before the signer answered", epoch)
-			}
-			if err == nil {
-				err = s.p2pNode.GossipOut().PublishL2Payload(ctx, env, signedMessage{signature})
+			signature, signErr := s.signGossip(ctx, env)
+			err = s.ifCanonical(ctx, header, func() error {
+				if signErr != nil {
+					return signErr
+				}
+				// Peers would mark the new epoch as ended, so the block goes out without that mark later.
+				if endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
+					return fmt.Errorf("epoch %d ended before the signer answered", epoch)
+				}
+				return s.p2pNode.GossipOut().PublishL2Payload(ctx, env, signedMessage{signature})
+			})
+			if errors.Is(err, errBlockReplaced) {
+				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 			if err != nil {
 				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", err)
