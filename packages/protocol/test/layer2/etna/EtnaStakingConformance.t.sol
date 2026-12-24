@@ -23,8 +23,6 @@ contract EtnaStakingConformanceTest is EtnaStakingTestBase, EtnaConformanceReade
         "nobody knows the private key that register's proof of possession needs";
     string private constant _INVALID_KEY = "register rejects the key";
     string private constant _INVALID_WORD_2 = "the contract writes zero from bit 72 of word 2 up";
-    string private constant _ZERO_CALLER =
-        "the contract accepts caller 0 here, against STAKE-4.1-40b; no transaction has that sender";
 
     // ---------------------------------------------------------------
     // The CometBFT chain id
@@ -69,7 +67,6 @@ contract EtnaStakingConformanceTest is EtnaStakingTestBase, EtnaConformanceReade
     }
 
     function test_keyAllowed_UpdatesAsTheModel() external {
-        _skip("disabled", _ZERO_CALLER);
         _forEachCase(
             _loadConformance("key_allowed.json", "etna-current-key-allowed-1"),
             ".vectors",

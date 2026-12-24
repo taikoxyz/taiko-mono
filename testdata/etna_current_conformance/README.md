@@ -36,9 +36,6 @@ Not every case can run everywhere:
   call. It cannot hold a record with an invalid key, and a test cannot register a key without its
   private key. The Solidity test skips those cases by id with the reason, so it runs 3 of the 9
   `records` and 9 of the 23 `snapshots`. Rust runs them all.
-- `key_allowed.json` `disabled` is skipped too. `EtnaStaking.setKeyAllowed` accepts caller 0 while
-  `registrar` is 0, but STAKE-4.1-40b rejects every call. No transaction has sender 0.
-  `disabled-owner` checks the rule with a caller that exists.
 - The mapping of `miss_bitmap.json` `unknown-flag-misses` runs in Rust, but the node never decodes
   such a commit. Stock CometBFT refuses a commit with flag 0, and so do the client's decoders.
 
