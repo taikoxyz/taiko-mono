@@ -266,22 +266,24 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			signature, signErr := s.p2pNode.GossipOut().SignL2Payload(ctx, env, s.p2pSigner)
+			signature, gossipErr := s.p2pNode.GossipOut().SignL2Payload(ctx, env, s.p2pSigner)
 			err = s.ifCanonical(ctx, header, func() error {
-				if signErr != nil {
-					return signErr
-				}
 				// Peers would mark the new epoch as ended, so the block goes out without that mark later.
-				if endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
-					return fmt.Errorf("epoch %d ended before the signer answered", epoch)
+				if gossipErr == nil && endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
+					gossipErr = fmt.Errorf("epoch %d ended before the signer answered", epoch)
 				}
-				return s.p2pNode.GossipOut().PublishSignedL2Payload(ctx, env, signature)
+				if gossipErr == nil {
+					gossipErr = s.p2pNode.GossipOut().PublishSignedL2Payload(ctx, env, signature)
+				}
+				return nil
 			})
-			if errors.Is(err, errBlockReplaced) {
+			if err != nil {
+				// The block was or may have been replaced, so it must not count as built. The retry checks it again.
+				s.keepUnpublished(env)
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
-			if err != nil {
-				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", err)
+			if gossipErr != nil {
+				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", gossipErr)
 				s.keepUnpublished(env)
 			} else {
 				s.dropUnpublished(header.Hash())
