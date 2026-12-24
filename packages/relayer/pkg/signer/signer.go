@@ -5,31 +5,25 @@ package signer
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
-	"net/http"
 	"net/url"
-	"os"
 	"time"
 
 	opcrypto "github.com/ethereum-optimism/optimism/op-service/crypto"
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
-	"github.com/ethereum-optimism/optimism/op-service/tls/certman"
+	optls "github.com/ethereum-optimism/optimism/op-service/tls"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/rpc"
 )
 
-// callTimeout bounds each call to a remote signer: connecting, the TLS handshake, the request and
-// the response together.
+// callTimeout bounds each signature by a remote signer: connecting, the TLS handshake, the request
+// and the response together.
 const callTimeout = 10 * time.Second
 
 // ErrRemoteSigner wraps every error a remote signer returns for a transaction it was asked to sign:
@@ -70,53 +64,19 @@ func NewLocal(key *ecdsa.PrivateKey) *Signer {
 // signs as address. The connection trusts only files.CA and presents the client certificate in
 // files; when those files are replaced, new connections present the new certificate. files.CA is
 // read once, so a new CA needs a restart. NewRemote fails unless the signer answers health_status.
-func NewRemote(ctx context.Context, endpoint string, address common.Address, files TLSFiles) (*Signer, error) {
+func NewRemote(endpoint string, address common.Address, files TLSFiles) (*Signer, error) {
 	if u, err := url.Parse(endpoint); err != nil || u.Scheme != "https" {
 		return nil, fmt.Errorf("remote signer endpoint %q is not an https URL", endpoint)
 	}
 
-	caPEM, err := os.ReadFile(files.CA)
-	if err != nil {
-		return nil, fmt.Errorf("remote signer CA: %w", err)
-	}
-
-	rootCAs := x509.NewCertPool()
-	if !rootCAs.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("remote signer CA %s holds no PEM certificate", files.CA)
-	}
-
-	// certman reloads the certificate and key a few seconds after either file changes.
-	certs, err := certman.New(log.NewLogger(slog.Default().Handler()), files.Cert, files.Key)
-	if err != nil {
-		return nil, fmt.Errorf("remote signer client certificate: %w", err)
-	}
-
-	if err := certs.Watch(); err != nil {
-		return nil, fmt.Errorf("remote signer client certificate: %w", err)
-	}
-
-	client, err := rpc.DialOptions(ctx, endpoint, rpc.WithHTTPClient(&http.Client{
-		Timeout: callTimeout,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			RootCAs:    rootCAs,
-			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-				// certman has no certificate until a load succeeds, and tls panics on a nil one.
-				cert, _ := certs.GetClientCertificate(nil)
-				if cert == nil {
-					return nil, fmt.Errorf("no client certificate loaded from %s and %s", files.Cert, files.Key)
-				}
-
-				return cert, nil
-			},
-		}},
-	}))
+	client, err := opsigner.NewSignerClient(
+		log.NewLogger(slog.Default().Handler()),
+		endpoint,
+		nil,
+		optls.CLIConfig{Enabled: true, TLSCaCert: files.CA, TLSCert: files.Cert, TLSKey: files.Key},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("remote signer: %w", err)
-	}
-
-	if err := client.CallContext(ctx, nil, "health_status"); err != nil {
-		return nil, fmt.Errorf("remote signer health_status: %w", err)
 	}
 
 	return &Signer{
@@ -142,24 +102,17 @@ func NewRemote(ctx context.Context, endpoint string, address common.Address, fil
 // that is tx signed by address.
 func signRemote(
 	ctx context.Context,
-	client *rpc.Client,
+	client *opsigner.SignerClient,
 	chainID *big.Int,
 	address common.Address,
 	tx *types.Transaction,
 ) (*types.Transaction, error) {
-	var raw hexutil.Bytes
-	if err := client.CallContext(
-		ctx,
-		&raw,
-		"eth_signTransaction",
-		opsigner.NewTransactionArgsFromTransaction(chainID, &address, tx),
-	); err != nil {
-		return nil, fmt.Errorf("eth_signTransaction: %w", err)
-	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 
-	signed := new(types.Transaction)
-	if err := signed.UnmarshalBinary(raw); err != nil {
-		return nil, fmt.Errorf("%w: %w", errBadSignedTx, err)
+	signed, err := client.SignTransaction(ctx, chainID, address, tx)
+	if err != nil {
+		return nil, err
 	}
 
 	txSigner := types.LatestSignerForChainID(chainID)

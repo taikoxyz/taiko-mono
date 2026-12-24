@@ -296,7 +296,7 @@ func TestRemoteSignsTheSameBytesAsLocal(t *testing.T) {
 	local := NewLocal(key)
 
 	server := serveSigner(t, &fakeSigner{key: key})
-	remote, err := NewRemote(t.Context(), server.endpoint, local.Address, server.files)
+	remote, err := NewRemote(server.endpoint, local.Address, server.files)
 	require.NoError(t, err)
 
 	for name, tx := range testTxs() {
@@ -320,7 +320,7 @@ func TestRemoteSignsTheSameBytesAsLocal(t *testing.T) {
 
 func TestRemoteRefusesToSignForAnotherAddress(t *testing.T) {
 	server := serveSigner(t, &fakeSigner{key: testKey(t)})
-	remote, err := NewRemote(t.Context(), server.endpoint, crypto.PubkeyToAddress(testKey(t).PublicKey), server.files)
+	remote, err := NewRemote(server.endpoint, crypto.PubkeyToAddress(testKey(t).PublicKey), server.files)
 	require.NoError(t, err)
 
 	requests := len(server.clientSerials.all())
@@ -359,7 +359,7 @@ func TestRemoteRejectsAnUnexpectedTransaction(t *testing.T) {
 	for name, fake := range fakes {
 		t.Run(name, func(t *testing.T) {
 			server := serveSigner(t, fake)
-			remote, err := NewRemote(t.Context(), server.endpoint, address, server.files)
+			remote, err := NewRemote(server.endpoint, address, server.files)
 			require.NoError(t, err)
 
 			signed, err := remote.ForChain(testChainID)(t.Context(), address, testTxs()["processMessage call"])
@@ -425,7 +425,7 @@ func TestNewRemoteFailsWithoutAWorkingSigner(t *testing.T) {
 			server := serveSigner(t, &tt.fake)
 			tt.change(t, server)
 
-			remote, err := NewRemote(t.Context(), server.endpoint, address, server.files)
+			remote, err := NewRemote(server.endpoint, address, server.files)
 
 			require.Error(t, err)
 			assert.Nil(t, remote)
@@ -439,7 +439,7 @@ func TestRemotePresentsTheClientCertificateOnDisk(t *testing.T) {
 	tx := testTxs()["processMessage call"]
 
 	server := serveSigner(t, &fakeSigner{key: key})
-	remote, err := NewRemote(t.Context(), server.endpoint, address, server.files)
+	remote, err := NewRemote(server.endpoint, address, server.files)
 	require.NoError(t, err)
 
 	sign := remote.ForChain(testChainID)
@@ -498,7 +498,7 @@ func TestRemoteCallsFailWithinTheDeadline(t *testing.T) {
 		}()
 
 		requireFailsInTime(t, func() error {
-			_, err := NewRemote(context.Background(), "https://"+listener.Addr().String(), address, files)
+			_, err := NewRemote("https://"+listener.Addr().String(), address, files)
 			return err
 		})
 	})
@@ -507,7 +507,7 @@ func TestRemoteCallsFailWithinTheDeadline(t *testing.T) {
 		t.Parallel()
 
 		server := serveSigner(t, &fakeSigner{key: key, hang: true})
-		remote, err := NewRemote(context.Background(), server.endpoint, address, server.files)
+		remote, err := NewRemote(server.endpoint, address, server.files)
 		require.NoError(t, err)
 
 		requireFailsInTime(t, func() error {

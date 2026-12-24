@@ -279,7 +279,6 @@ func newProcessorSigner(c *cli.Context) (*signer.Signer, error) {
 		return nil, fmt.Errorf("invalid %s %q", flags.ProcessorRemoteSignerAddress.Name, address)
 	default:
 		return signer.NewRemote(
-			c.Context,
 			c.String(flags.ProcessorRemoteSignerEndpoint.Name),
 			common.HexToAddress(address),
 			signer.TLSFiles{

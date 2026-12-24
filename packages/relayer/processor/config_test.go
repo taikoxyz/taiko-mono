@@ -247,7 +247,7 @@ func TestNewConfigFromCliContext_Signer(t *testing.T) {
 		{
 			name:    "remote signer whose files do not exist",
 			args:    remote,
-			wantErr: "remote signer CA",
+			wantErr: "failed to read tls.ca",
 		},
 	}
 

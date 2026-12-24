@@ -80,7 +80,7 @@ func remoteSignerAnswering(
 		require.NoError(t, os.WriteFile(file, pem.EncodeToMemory(block), 0o600))
 	}
 
-	remote, err := signer.NewRemote(t.Context(), server.URL, address, files)
+	remote, err := signer.NewRemote(server.URL, address, files)
 	require.NoError(t, err)
 
 	return remote
