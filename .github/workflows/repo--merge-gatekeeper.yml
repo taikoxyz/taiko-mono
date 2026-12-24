@@ -26,4 +26,4 @@ jobs:
           timeout: 1800
           interval: 60
           token: ${{ secrets.GITHUB_TOKEN }}
-          ignored: "deepseek-review"
+          ignored: "ai / deepseek, ai / claude, ai / openai"
