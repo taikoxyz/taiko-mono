@@ -33,7 +33,7 @@ pub enum ConfigError {
         /// The chain id found in the TOML.
         got: u64,
     },
-    /// A TOML override changed a consensus constant absent from the authenticated commitment.
+    /// A TOML override changed a parameter that the EL builds in or that the chain fixes.
     #[error("{parameter} is fixed by the built-in chain parameters and cannot be overridden")]
     FixedConsensusParameter {
         /// The consensus constant whose override differed from its built-in value.
@@ -50,8 +50,8 @@ pub trait ChainParamsExt: Sized {
     /// chain is [`ConfigError::NotConfigured`], so Etna cannot start without a staking address.
     fn builtin(l2_chain_id: u64) -> Result<ChainParams, ConfigError>;
 
-    /// Applies optional snake_case TOML fields. The L2 chain id cannot be retargeted and the
-    /// block gas limit stays fixed by the pinned EL. Call validate afterwards.
+    /// Applies optional snake_case TOML fields. The L2 chain id cannot be retargeted, and the
+    /// staking address and block gas limit stay fixed by the pinned EL. Call validate afterwards.
     fn with_overrides(self, toml: &str) -> Result<ChainParams, ConfigError>;
 }
 
@@ -80,13 +80,14 @@ impl ChainParamsExt for ChainParams {
             return Err(ConfigError::ChainIdMismatch { expected: self.l2_chain_id, got });
         }
         let builtin = Self::builtin(self.l2_chain_id)?;
-        let fixed =
-            [("block_gas_limit", o.block_gas_limit.is_some_and(|v| v != builtin.block_gas_limit))];
+        let fixed = [
+            ("staking", o.staking.is_some_and(|v| v != builtin.staking)),
+            ("block_gas_limit", o.block_gas_limit.is_some_and(|v| v != builtin.block_gas_limit)),
+        ];
         if let Some((parameter, _)) = fixed.into_iter().find(|(_, changed)| *changed) {
             return Err(ConfigError::FixedConsensusParameter { parameter });
         }
         self.inbox = o.inbox.unwrap_or(self.inbox);
-        self.staking = o.staking.unwrap_or(self.staking);
         self.l1_chain_id = o.l1_chain_id.map_or(self.l1_chain_id, |v| v.0);
         self.unsettled_limit = o.unsettled_limit.unwrap_or(self.unsettled_limit);
         self.fee_recipient = o.fee_recipient.unwrap_or(self.fee_recipient);
@@ -204,12 +205,13 @@ mod tests {
         assert_ne!(ChainParams { staking: Address::repeat_byte(1), ..p }.config_hash(), expected);
     }
     #[test]
-    fn staking_override_replaces_the_builtin_proxy() {
-        let p = devnet()
+    fn staking_override_must_equal_the_builtin_proxy() {
+        let same = devnet().with_overrides(&format!("staking = '{DEVNET_STAKING}'")).unwrap();
+        assert_eq!(same, devnet());
+        let error = devnet()
             .with_overrides("staking = '0x2222222222222222222222222222222222222222'")
-            .unwrap();
-        assert_eq!(p.staking, Address::repeat_byte(0x22));
-        assert_ne!(p.config_hash(), devnet().config_hash());
+            .unwrap_err();
+        assert!(matches!(error, ConfigError::FixedConsensusParameter { parameter: "staking" }));
         assert!(devnet().with_overrides("staking = '0x1234'").is_err());
     }
     /// U is any integer from 1 to 262,144.
