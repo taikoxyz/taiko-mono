@@ -20,7 +20,7 @@ fork. Until the first landing, every EL behind `--l2.http` must serve proofs of 
 ([below](#ss-state-until-the-first-landing)).
 
 The current built-in Etna parameters are devnet-only. Supply the usual devnet `--chain-config`
-with the correct Inbox, staking proxy and consensus parameters and an additional table:
+with the correct Inbox and consensus parameters and an additional table:
 
 ```toml
 [switch]

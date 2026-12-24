@@ -184,9 +184,9 @@ selects the built-in chain parameters. Only the internal devnet (chain id `16700
 parameters so far, with the `EtnaStaking` proxy `0x1670010000000000000000000000000000010003` and
 U = 151,200; on other chains, mainnet and Hoodi included, `abci` refuses to start. The
 `--chain-config` TOML uses the snake_case names of `abci::ChainParams` (for example
-`unsettled_limit = 3600`, any value from 1 to 262,144, or `staking`); absent keys keep their
-built-in values; unknown keys are rejected. `block_gas_limit` stays fixed by the built-in EL
-parameters. The required
+`unsettled_limit = 3600`, any value from 1 to 262,144); absent keys keep their built-in values;
+unknown keys are rejected. `staking` and `block_gas_limit` must equal the values built into the EL.
+The required
 `--fee-recipient` overrides the local TOML beneficiary. Full uint256 L1 identity is read from
 `--l1.http`; an explicit `l1_chain_id` TOML value must match, while an omitted value uses the RPC
 identity. L2 IDs are checked without truncation and values above uint64 are explicitly refused.
@@ -270,9 +270,10 @@ checkpoint; a restart starts the wait again. The lander refuses to start with a 
 batch cap, which no batch could reach. A batch that fills its blobs lands with fewer blocks.
 Batches can cross signing-set changes and switches between the candidate and the fallback keys.
 
-`--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
-uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
-rejected, never truncated. `--rpc.timeout` and `--proof.timeout` accept
+`--chain-config` uses the same authenticated parameters as ABCI. The L1 and L2 chain ids are read
+from the endpoints, and an explicit `l1_chain_id` must match. Both must fit in uint64, the type that
+the transaction library signs with: the lander cannot read a larger one, and retries.
+`--rpc.timeout` and `--proof.timeout` accept
 1–3600 seconds and default to 30 and 300 seconds. `--poll.interval` is in milliseconds
 (default 1000); it also paces receipt and Raiko2 task polling.
 
@@ -301,15 +302,15 @@ no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same parent valid (an
 overlapping landing), or is replaced at its nonce by the new one.
 
-A gas estimate that reverts stops the lander while the batch is still current; one whose
-checkpoint moved meanwhile is rebuilt. Estimation runs on the pending block, so an
-`AlreadySettled()` revert is temporary: the batch is kept until the pending landing that covers it
-is mined or dropped. A revert whose data the L1 node gives as `0x` is temporary too: geth, and Reth
-from v2.10.0, answer so when the account's balance pays for only part of the gas. An older Reth leaves
-out the data, and the lander stops. A landing can be mined as a revert after its estimate passed,
-because a competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into
-EIP-2935, makes it need more gas. It is then sent again with the same proof while the batch still
-lands, and rebuilt otherwise.
+A gas estimate that reverts stops the lander while the batch is still current; one whose checkpoint
+moved meanwhile, or whose parent landing a reorg dropped, is rebuilt. Estimation runs on the pending
+block, so an `AlreadySettled()` revert is temporary: the batch is kept until the pending landing
+that covers it is mined or dropped. A revert whose data the L1 node gives as `0x` is temporary too:
+geth, and Reth from v2.10.0, answer so when the account's balance pays for only part of the gas. An
+older Reth leaves out the data, and the lander stops. A landing can be mined as a revert after its
+estimate passed, because a competing landing, or a reference that crossed the 256-block `BLOCKHASH`
+window into EIP-2935, makes it need more gas. It is then sent again with the same proof while the
+batch still lands, and rebuilt otherwise.
 
 ### Lander signer
 
@@ -440,9 +441,11 @@ otherwise. For a published trust root it gives a Comet home without blocks the s
 through stock's offline bootstrap, whose light client verifies s from the landed hash, s − 2 back
 from it and s − 1 forward from s − 2, whatever the age of these blocks. A home that holds a block is
 left as it is. A failure refuses the start, and the next one tries again.
-`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). The launcher ignores
-its `trust_period`. Keep `[statesync]` `enable = false`, as `etna-comet init` writes it: the app
-offers and accepts no P2P state-sync snapshot.
+`config.toml` needs `[statesync]` `rpc_servers` (at least two of this chain's). Use only servers that
+you run or trust: they supply the validators' proposer priorities, which no block header commits, and
+a node with wrong priorities can reject valid proposals. The launcher ignores `trust_period`. Keep
+`[statesync]` `enable = false`, as `etna-comet init` writes it: the app offers and accepts no P2P
+state-sync snapshot.
 
 #### Join at a landed checkpoint
 

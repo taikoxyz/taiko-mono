@@ -272,6 +272,7 @@ impl Runner {
                     Ok(StepOutcome::Rebuild)
                 };
             }
+            Err(LanderError::Stale(_)) => return Ok(StepOutcome::Rebuild),
             Err(error) => return Err(error),
         };
         LanderMetrics::landing(&receipt);

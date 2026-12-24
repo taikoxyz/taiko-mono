@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use base_tx_manager::{SimpleTxManager, TxCandidate, TxManager, TxManagerError};
 
 use crate::{
-    contracts::{AlreadySettled, IEtnaInbox::landCall},
+    contracts::{AlreadySettled, IEtnaInbox::landCall, MissingParentLanding},
     error::{LanderError, Result},
     metrics::LanderMetrics,
     types::PreparedBatch,
@@ -47,7 +47,8 @@ pub trait LandingSender: Send + Sync {
     fn sender(&self) -> Address;
     /// Sends the landing with the batch's blobs and waits for its receipt. A reverting gas
     /// estimation is [`LanderError::Reverted`], except `AlreadySettled()` and a revert with empty
-    /// data, which are [`LanderError::Transaction`].
+    /// data, which are [`LanderError::Transaction`], and `MissingParentLanding()`, which is
+    /// [`LanderError::Stale`].
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt>;
 }
 
@@ -152,6 +153,11 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
             if data[..] == AlreadySettled::SELECTOR =>
         {
             LanderError::Transaction("a pending landing already covers the batch".into())
+        }
+        TxManagerError::ExecutionReverted { data: Some(ref data), .. }
+            if data[..] == MissingParentLanding::SELECTOR =>
+        {
+            LanderError::Stale("a reorg dropped the landing at the batch's parent".into())
         }
         // The Inbox's own checks revert with data. geth estimates with no more gas than the balance
         // can pay for, and `land` reverts without data when a call in it runs out of gas.

@@ -179,7 +179,8 @@ impl EngineError {
     /// | ------------------------------------------ | --------- | ------------------------------- |
     /// | [`Transport`](Self::Transport)             | yes       | the exchange itself failed      |
     /// | `ErrorReply` `-38100`                      | no        | parent history pruned; repair  |
-    /// | `ErrorReply` `-38001..=-38005`             | no        | Engine API verdict on the call  |
+    /// | `ErrorReply` `-38001`                      | yes       | the EL lost the payload build   |
+    /// | `ErrorReply` `-38002..=-38005`             | no        | Engine API verdict on the call  |
     /// | `ErrorReply` `-32700`, `-32600..=-32602`   | no        | the call itself is malformed    |
     /// | `ErrorReply` `-32603`                      | yes       | internal error                  |
     /// | `ErrorReply` `-32099..=-32000`             | yes       | implementation-defined error    |
@@ -192,7 +193,7 @@ impl EngineError {
         match self {
             Self::Transport(_) => true,
             Self::ErrorReply { code, .. } => {
-                !matches!(*code, -38100 | -38005..=-38001 | -32700 | -32602..=-32600)
+                !matches!(*code, -38100 | -38005..=-38002 | -32700 | -32602..=-32600)
             }
             _ => false,
         }
@@ -213,10 +214,11 @@ mod tests {
 
     #[test]
     fn is_retryable_follows_the_error_class_table() {
-        for code in [-38001, -38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
+        for code in [-38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
             assert!(!reply(code).is_retryable(), "{code} is a verdict on the call");
         }
         for code in [
+            -38001,
             -32603,
             -32000,
             -32001,

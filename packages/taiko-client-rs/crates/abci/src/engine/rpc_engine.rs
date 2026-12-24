@@ -421,12 +421,14 @@ impl Engine for RpcEngine {
             if computed != hash || block.header.hash != hash {
                 return Err(EngineError::BlockHashMismatch { expected: hash, computed });
             }
-            self.l2
-                .get_balance(Address::ZERO)
-                .block_id(BlockId::hash_canonical(hash))
-                .await
-                .map_err(recovery_read_error)?;
-            Ok(true)
+            let balance =
+                self.l2.get_balance(Address::ZERO).block_id(BlockId::hash_canonical(hash)).await;
+            match balance {
+                Ok(_) => Ok(true),
+                // alethia-reth's code for a block whose state it pruned.
+                Err(RpcError::ErrorResp(error)) if error.code == 4444 => Ok(false),
+                Err(error) => Err(recovery_read_error(error)),
+            }
         })
         .await
         .map_err(|_| EngineError::Transport("historical EL state read deadline".into()))?
@@ -1052,7 +1054,7 @@ mod tests {
                 if call.contains("engine_getPayloadV6")),
             "{err:?}"
         );
-        assert!(!err.is_retryable(), "an unknown payload is a verdict");
+        assert!(err.is_retryable(), "a lost build is no verdict on the block");
 
         push_rebuild(&m.auth);
         m.auth.push(error(-32603, "beacon consensus engine task stopped"));
@@ -1243,7 +1245,11 @@ mod tests {
         assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&block);
         m.l2.push_failure_msg("private provider credential");
-        assert!(m.engine.historical_state_available(hash).await.is_err());
+        assert!(m.engine.historical_state_available(hash).await.unwrap_err().is_retryable());
+        m.l2.push_success(&block);
+        let pruned = json!({"code": 4444, "message": "pruned history unavailable"});
+        m.l2.push_failure(serde_json::from_value(pruned).unwrap());
+        assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&json!({"malformed":"credential-bearing upstream payload"}));
         assert!(matches!(m.engine.latest_header().await, Err(EngineError::BadReply(_))));
         let mut bad = block;
