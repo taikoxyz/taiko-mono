@@ -3,7 +3,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use alloy_primitives::U256;
-use alloy_provider::Provider;
+use alloy_provider::{Provider, network::EthereumWallet};
 use clap::Parser;
 use lander::{
     DummyProofProvider, LanderError, ProofProvider,
@@ -46,7 +46,7 @@ impl LanderSubCommand {
         init_metrics(&self.observability_flags)?;
         let l1 = connect_http_with_timeout(args.l1_http_endpoint.clone(), args.rpc_timeout());
         let l2 = connect_http_with_timeout(args.l2_http_endpoint.clone(), args.rpc_timeout());
-        let signer = signer_from_file(&args.signing_key)?;
+        let wallet = EthereumWallet::from(signer_from_file(&args.signing_key)?);
         let chain_id = retry_bootstrap(args.poll_interval(), || async {
             l2.get_chain_id()
                 .await
@@ -71,7 +71,7 @@ impl LanderSubCommand {
         }
         let sender = Arc::new(
             retry_bootstrap(args.poll_interval(), || {
-                TxSender::new(l1.clone(), signer.clone(), args.tx(), l1_chain_id)
+                TxSender::new(l1.clone(), wallet.clone(), args.tx(), l1_chain_id)
             })
             .await?,
         );

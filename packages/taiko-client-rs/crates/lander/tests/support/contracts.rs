@@ -434,7 +434,8 @@ pub async fn land_as(
         ..Default::default()
     };
     let chain_id = provider.get_chain_id().await?;
-    let sender = lander::tx::TxSender::new(provider.clone(), signer, config, chain_id).await?;
+    let sender =
+        lander::tx::TxSender::new(provider.clone(), signer.into(), config, chain_id).await?;
     let balance = provider.get_balance(sender.sender()).await?;
     let landed = sender.land(batch, &Bytes::from_static(&[0])).await?;
     let paid = balance - provider.get_balance(sender.sender()).await?;
