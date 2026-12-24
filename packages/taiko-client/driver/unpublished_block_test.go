@@ -197,8 +197,17 @@ func (s *DriverTestSuite) requireGossiped(
 	return envelope
 }
 
-func (s *DriverTestSuite) heads() (*types.Header, uint64) {
+// deriveBlocks proposes to L1 and lets the driver derive the proposed blocks. The beacon clock of these tests
+// serves no blobs, so the driver takes them from the test's blob server.
+func (s *DriverTestSuite) deriveBlocks() {
+	clock := s.d.rpc.L1Beacon
+	s.d.rpc.L1Beacon = nil
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
+	s.d.rpc.L1Beacon = clock
+}
+
+func (s *DriverTestSuite) heads() (*types.Header, uint64) {
+	s.deriveBlocks()
 	l1Head, err := s.RPCClient.L1.HeaderByNumber(context.Background(), nil)
 	s.Require().NoError(err)
 	l2Head, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
@@ -357,6 +366,46 @@ func (s *DriverTestSuite) TestNeverSignsBlockDerivedFromL1DuringSignerOutage() {
 	s.publishUnpublished()
 	s.requireGossiped(gossip, next)
 	s.False(signer.hasSigned(derived.Hash()))
+}
+
+func (s *DriverTestSuite) TestDropsNewBlockReplacedByL1WhileItsHashIsSigned() {
+	s.requireDropsBlockReplacedByL1(isBlockHash, signerUp)
+}
+
+func (s *DriverTestSuite) TestDropsNewBlockReplacedByL1WhileItsGossipIsSigned() {
+	s.requireDropsBlockReplacedByL1(func(message []byte) bool { return !isBlockHash(message) }, signerUp)
+}
+
+func (s *DriverTestSuite) TestDropsNewBlockReplacedByL1WhenItsGossipIsNotSigned() {
+	s.requireDropsBlockReplacedByL1(func(message []byte) bool { return !isBlockHash(message) }, signerDownForGossip)
+}
+
+// requireDropsBlockReplacedByL1 builds a block, and derives another one at its height from L1 before the signer
+// answers the first message that matches.
+func (s *DriverTestSuite) requireDropsBlockReplacedByL1(
+	matches func(message []byte) bool,
+	answer func(message []byte) error,
+) {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	var derived atomic.Bool
+	signer.set(func(message []byte) error {
+		if matches(message) && derived.CompareAndSwap(false, true) {
+			s.deriveBlocks()
+		}
+		return answer(message)
+	})
+	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, head+1, l1Head.Time, endOfSequencing)
+	s.Require().True(derived.Load())
+	s.Equal(http.StatusInternalServerError, res.StatusCode())
+	s.Empty(s.originSignature(head + 1))
+	_, ok := s.d.preconfBlockServer.GetSequencingEndedForEpoch(0)
+	s.False(ok)
+
+	// The driver gossips a new block before it answers, so a replaced block would come first.
+	signer.set(signerUp)
+	l1Head, head = s.heads()
+	s.requireGossiped(gossip, s.insertSigned(l1Head, head+1, l1Head.Time))
 }
 
 // insertUnsignedAfter leaves the block after `settled` unsigned too, and then lets the signer sign again. The
