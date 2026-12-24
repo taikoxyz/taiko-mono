@@ -41,6 +41,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client", "http1", "tokio"] }
+jsonrpsee = { version = "0.26", features = ["http-client"] }
 tower = { version = "0.5", features = ["timeout", "util"] }
 
 # ethereum
@@ -68,6 +69,7 @@ alloy-sol-types = { version = "1.6.1", default-features = false }
 alloy-transport = { version = "2.4.2", default-features = false }
 alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
 alloy-trie = { version = "0.9.5", default-features = false }
+base-common-signer = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
 base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
 event-scanner = "1.1.2"
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
@@ -112,6 +114,7 @@ libp2p = { version = "0.56.0", features = [
     "macros",
     "tokio",
 ] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 snap = "1.1"
 ssz = { package = "ethereum_ssz", version = "0.10.4" }
 tower-http = { version = "0.6", features = ["cors"] }

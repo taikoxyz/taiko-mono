@@ -25,6 +25,8 @@ pub mod metrics;
 pub mod proof;
 /// Raiko2 SGX proofs from the main Raiko2 service.
 pub mod raiko2;
+/// Signing through op-signer over mutual TLS.
+pub mod remote_signer;
 /// The collect, prove and land loop.
 pub mod runner;
 /// Exact V1 public statement encoding and hashing.
