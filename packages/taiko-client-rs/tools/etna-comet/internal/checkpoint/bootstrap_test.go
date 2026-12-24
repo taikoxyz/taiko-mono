@@ -342,7 +342,13 @@ func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 		}
 		defer db.Close()
 	}
-	if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
-		t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
+	// Neither without nor with the marker of an earlier attempt.
+	for range 2 {
+		if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
+			t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
+		}
+		if err := os.WriteFile(marker(config), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

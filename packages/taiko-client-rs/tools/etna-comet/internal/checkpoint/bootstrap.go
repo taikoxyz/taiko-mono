@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/libs/tempfile"
@@ -106,7 +107,7 @@ func checkParams(config *cfg.Config) error {
 }
 
 // blockStoreEmpty reports whether the home's block store is absent or holds no block. Opening it
-// fails while CometBFT holds it, when it is damaged, and when a Bootstrap that died left it
+// fails while CometBFT holds its lock, when it is damaged, and when a Bootstrap that died left it
 // incomplete; only the last leaves the marker.
 func blockStoreEmpty(config *cfg.Config) (empty bool, err error) {
 	if _, err = os.Stat(filepath.Join(config.DBDir(), "blockstore.db")); errors.Is(err, os.ErrNotExist) {
@@ -114,7 +115,7 @@ func blockStoreEmpty(config *cfg.Config) (empty bool, err error) {
 	}
 	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
 	if err != nil {
-		if _, missing := os.Stat(marker(config)); missing == nil {
+		if _, missing := os.Stat(marker(config)); missing == nil && !errors.Is(err, syscall.EWOULDBLOCK) {
 			return true, nil
 		}
 		return false, fmt.Errorf("open the block store (is CometBFT stopped?): %w", err)
