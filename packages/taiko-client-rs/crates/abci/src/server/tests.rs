@@ -226,6 +226,24 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     server.abort();
 }
 
+#[tokio::test]
+async fn a_query_path_that_is_not_utf8_is_answered_and_keeps_the_socket_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hook, mut halts) = recording_hook();
+    let (server, mut stream) = start(fixture_app(dir.path()), hook).await;
+    let path_0xff = [0x32, 0x03, 0x12, 0x01, 0xff];
+    stream.write_all(&[path_0xff.len() as u8]).await.unwrap();
+    stream.write_all(&path_0xff).await.unwrap();
+    send(&mut stream, &[pb_echo("alive")]).await;
+    let mut buf = Vec::new();
+    assert!(matches!(recv_value(&mut stream, &mut buf).await,
+        pb::response::Value::Query(answer) if answer.code == 1));
+    assert!(matches!(recv_value(&mut stream, &mut buf).await,
+        pb::response::Value::Echo(value) if value.message == "alive"));
+    assert!(halts.try_recv().is_err());
+    server.abort();
+}
+
 /// The app takes part in no P2P state sync: it lists no snapshot and aborts one it is offered.
 #[tokio::test]
 async fn snapshot_requests_are_declined_and_keep_the_socket_open() {

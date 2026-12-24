@@ -132,6 +132,57 @@ async fn an_unwritten_etna_start_waits() {
     assert!(waits(&app).await.contains("the Etna start is not written"));
 }
 
+pub(super) fn finalize_without_inbox(fx: &Fixture, app: &App<MockL1, MockEngine>, number: u64) {
+    let state = TestState::new(filler_accounts());
+    let proof = state.absent_witness(fx.params.inbox, &inbox::anchor_slots());
+    app.l1().insert_block(l1_header(number, Fixture::l1_timestamp(number)), state);
+    app.l1().set_finalized(number);
+    app.l1().state().proof_override = Some(proof);
+}
+
+#[tokio::test]
+async fn an_inbox_that_is_not_deployed_yet_waits() {
+    let fx = Fixture::genesis(3);
+    let (fresh, stored) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for app in [at_genesis(&fx, fresh.path()), initialized(&fx, stored.path()).await] {
+        finalize_without_inbox(&fx, &app, fx.genesis.l1_0 - 1);
+        assert!(waits(&app).await.contains("the Etna start is not written"));
+        app.l1().state().proof_override = None;
+        app.l1().set_finalized(fx.genesis.l1_0);
+        decided(&app).await;
+    }
+}
+
+#[tokio::test]
+async fn a_truncated_absence_proof_is_refused() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let app = at_genesis(&fx, dir.path());
+    finalize_without_inbox(&fx, &app, fx.genesis.l1_0 - 1);
+    app.l1().state().proof_override.as_mut().unwrap().account_proof.pop();
+    assert!(refused(&app).await.contains("Inbox proof"));
+}
+
+#[tokio::test]
+async fn an_unreachable_engine_api_waits_and_one_without_the_methods_is_refused() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let app = at_genesis(&fx, dir.path());
+    app.engine().state().capabilities = Some(EngineError::Transport("closed".into()));
+    assert!(waits(&app).await.contains("closed"));
+    app.engine().state().capabilities = Some(EngineError::Setup("no Etna methods".into()));
+    assert!(refused(&app).await.contains("no Etna methods"));
+}
+
+#[tokio::test]
+async fn an_l1_that_lost_the_stored_start_is_refused() {
+    let fx = Fixture::genesis(3);
+    let dir = tempfile::tempdir().unwrap();
+    let app = initialized(&fx, dir.path()).await;
+    finalize_without_inbox(&fx, &app, fx.genesis.l1_0);
+    assert!(refused(&app).await.contains("check the L1 endpoint and the Inbox address"));
+}
+
 /// A store of the current generation resumes; one that a recovery superseded is refused with
 /// the operator's steps, and nothing is recorded or moved.
 #[tokio::test]

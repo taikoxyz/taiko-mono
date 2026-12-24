@@ -1,6 +1,6 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{AbciMetrics, App, ChainParams, Engine, RpcEngine, RpcL1Source, Store, serve};
+use abci::{AbciMetrics, App, ChainParams, RpcEngine, RpcL1Source, StartError, Store, serve};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
@@ -75,6 +75,8 @@ impl Subcommand for AbciSubCommand {
         let _engine = super::engine_lease(common)?;
         let flags = &self.abci_flags;
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
+        let store = Store::new(flags.data_dir.clone());
+        store.withdraw_start().map_err(StartError::from)?;
         let mut params = chain_params(
             &common.l1_http_endpoint,
             &common.l2_http_endpoint,
@@ -90,13 +92,11 @@ impl Subcommand for AbciSubCommand {
             &common.l2_auth_jwt_secret,
             opts.engine_timeout,
         )?;
-        engine.check_capabilities().await?;
         // The transport must not cut the longest L1 read (`list_read_timeout`) short.
         let l1 = RpcL1Source::new(connect_http_with_timeout(
             common.l1_http_endpoint.clone(),
             http_timeout_for(opts.list_read_timeout()),
         ));
-        let store = Store::new(flags.data_dir.clone());
         let app = App::open(l1, engine, params, store, opts).await?;
         info!(
             chain_id,
@@ -112,25 +112,69 @@ impl Subcommand for AbciSubCommand {
 
 #[cfg(test)]
 mod endpoint_errors {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
     use super::*;
+    use axum::{Router, http::StatusCode};
+
+    /// An endpoint that answers `first` once and a chain id from then on.
+    async fn endpoint(first: (StatusCode, &'static str)) -> Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicBool::new(false));
+        let router = Router::new().fallback(move || async move {
+            if asked.swap(true, Ordering::Relaxed) {
+                (StatusCode::OK, r#"{"jsonrpc":"2.0","id":1,"result":"0x28c59"}"#)
+            } else {
+                first
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://user-secret:pass-secret@{address}/path-secret?key=query-secret")
+            .parse()
+            .unwrap()
+    }
 
     #[tokio::test]
-    async fn chain_id_failure_does_not_expose_endpoint_credentials() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!(
-            "http://user-secret:pass-secret@{}/path-secret?key=query-secret",
-            listener.local_addr().unwrap()
-        ))
-        .unwrap();
-        drop(listener);
-        let error = l2_chain_id(&url).await.unwrap_err();
-        let rendered = format!("{}\n{error:?}", error.report());
-        for credential in ["user-secret", "pass-secret", "path-secret", "query-secret"] {
-            assert!(!rendered.contains(credential), "chain-id error exposed {credential}");
+    async fn a_refused_or_invalid_chain_id_fails_without_exposing_the_endpoint() {
+        for first in [
+            (StatusCode::UNAUTHORIZED, "body-secret"),
+            (StatusCode::OK, r#"{"jsonrpc":"2.0","id":0,"result":"body-secret"}"#),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"body-secret"}}"#,
+            ),
+        ] {
+            let error = l2_chain_id(&endpoint(first).await).await.unwrap_err();
+            let rendered = format!("{}\n{error:?}", error.report());
+            assert!(!rendered.contains("secret"), "{rendered}");
+            assert!(rendered.contains("l2.http"), "{rendered}");
         }
-        assert!(
-            rendered.contains("l2.http"),
-            "the failed endpoint flag should remain identifiable"
-        );
+    }
+
+    #[tokio::test]
+    async fn a_temporary_failure_is_asked_again() {
+        let mut reads = tokio::task::JoinSet::new();
+        for first in [
+            (StatusCode::TOO_MANY_REQUESTS, ""),
+            (StatusCode::OK, "<html><body>Bad gateway</body></html>"),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32005,"message":"limit exceeded"}}"#,
+            ),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"internal error"}}"#,
+            ),
+        ] {
+            let url = endpoint(first).await;
+            reads.spawn(async move { (first, l2_chain_id(&url).await) });
+        }
+        for (first, read) in reads.join_all().await {
+            assert!(matches!(read, Ok(167_001)), "{first:?}: {read:?}");
+        }
     }
 }

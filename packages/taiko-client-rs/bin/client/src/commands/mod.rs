@@ -1,11 +1,11 @@
 //! Command implementations.
 
-use std::{io::IsTerminal, net::SocketAddr, path::Path};
+use std::{io::IsTerminal, net::SocketAddr, path::Path, time::Duration};
 
-use ::abci::{ChainParams, ChainParamsExt, ConfigError};
+use ::abci::{ChainParams, ChainParamsExt, ConfigError, engine::rpc_engine::transport_error};
 use alloy_primitives::U256;
 use async_trait::async_trait;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
@@ -17,6 +17,9 @@ pub mod abci;
 pub mod driver;
 pub mod lander;
 pub mod whitelist_preconfirmation_driver;
+
+/// The pause between two reads of a chain identifier.
+const CHAIN_ID_RETRY: Duration = Duration::from_secs(3);
 
 /// The chain parameters of `l2_chain_id`: the built-in ones, overridden by the TOML file at
 /// `chain_config` when given, validated, plus an explicitly configured L1 identity if present.
@@ -54,18 +57,26 @@ pub fn bind_l1_chain_id(
     Ok(())
 }
 
-/// Reads the complete chain identifier directly from the configured endpoint. RPC errors
-/// name only the public flag label, never endpoint credentials or untrusted response text.
-pub async fn rpc_chain_id(url: &url::Url, flag: &'static str) -> Result<alloy_primitives::U256> {
+/// Reads the chain identifier from `url`, waiting out the failures that an ordinary EL call
+/// retries. Logs and errors name only `flag`, because an RPC error can carry the endpoint's
+/// response text.
+pub async fn rpc_chain_id(url: &url::Url, flag: &'static str) -> Result<U256> {
     use alloy_provider::Provider;
-    rpc::client::connect_http_with_timeout(url.clone(), rpc::client::DEFAULT_HTTP_TIMEOUT)
-        .raw_request("eth_chainId".into(), ())
-        .await
-        .map_err(|_| {
-            CliError::from(rpc::RpcClientError::RpcMessage(format!(
+    let client =
+        rpc::client::connect_http_with_timeout(url.clone(), rpc::client::DEFAULT_HTTP_TIMEOUT);
+    loop {
+        let error = match client.raw_request("eth_chainId".into(), ()).await {
+            Ok(id) => return Ok(id),
+            Err(error) => error,
+        };
+        if rpc::client::is_refusal(&error) || !transport_error(flag.into(), error).is_retryable() {
+            return Err(CliError::from(rpc::RpcClientError::RpcMessage(format!(
                 "{flag} failed to get a full uint256 chain id"
-            )))
-        })
+            ))));
+        }
+        warn!("{flag} gave no chain id; retrying");
+        tokio::time::sleep(CHAIN_ID_RETRY).await;
+    }
 }
 
 /// Shared behaviour for CLI subcommands.

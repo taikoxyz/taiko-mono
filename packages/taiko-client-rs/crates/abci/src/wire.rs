@@ -13,8 +13,15 @@ pub mod request {
     pub use tendermint_proto::v0_38::abci::{
         RequestApplySnapshotChunk as ApplySnapshotChunk,
         RequestLoadSnapshotChunk as LoadSnapshotChunk, RequestOfferSnapshot as OfferSnapshot,
-        RequestQuery as Query,
     };
+    /// Stock Query, reduced to the field the app reads. Stock CometBFT forwards the bytes of
+    /// `abci_query?path=0x…` unchecked, so the path may not be UTF-8.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Query {
+        /// The queried path.
+        #[prost(bytes = "vec", tag = "2")]
+        pub path: Vec<u8>,
+    }
     /// Stock InitChain with native validator keys.
     #[derive(Clone, Debug, PartialEq)]
     pub struct InitChain {
@@ -345,7 +352,7 @@ enum WireRequestValue {
     InitChain(WireInit),
     /// Stock Query request.
     #[prost(message, tag = "6")]
-    Query(tendermint_proto::v0_38::abci::RequestQuery),
+    Query(request::Query),
     /// Stock CheckTx request.
     #[prost(message, tag = "8")]
     CheckTx(tendermint_proto::v0_38::abci::RequestCheckTx),

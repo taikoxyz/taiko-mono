@@ -179,6 +179,12 @@ pub fn connect_http_with_timeout(url: Url, timeout: Duration) -> RootProvider {
     ProviderBuilder::default().connect_client(RpcClient::new(transport, is_local))
 }
 
+/// Whether the endpoint refused the request for its JWT, API key or path.
+pub fn is_refusal(error: &TransportError) -> bool {
+    matches!(error, TransportError::Transport(TransportErrorKind::HttpError(http))
+        if matches!(http.status, 401 | 403 | 404))
+}
+
 /// Reqwest JSON-RPC transport that keeps endpoint credentials out of errors and tracing spans.
 /// Alloy's standard reqwest transport includes the entire URL in its debug span and error chain.
 #[derive(Clone)]
@@ -337,6 +343,14 @@ mod tests {
     use tracing::instrument::WithSubscriber;
 
     use super::*;
+
+    #[test]
+    fn only_a_wrong_jwt_key_or_path_is_a_refusal() {
+        let refused = |status| is_refusal(&TransportErrorKind::http_error(status, String::new()));
+        assert!([401, 403, 404].into_iter().all(refused));
+        assert!(![408, 429, 500, 502, 503].into_iter().any(refused));
+        assert!(!is_refusal(&TransportErrorKind::backend_gone()));
+    }
 
     #[derive(Clone)]
     struct LogBuffer(Arc<Mutex<Vec<u8>>>);

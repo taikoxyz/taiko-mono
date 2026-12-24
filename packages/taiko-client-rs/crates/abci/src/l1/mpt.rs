@@ -8,7 +8,7 @@ use std::{
     panic::{self, AssertUnwindSafe},
 };
 
-use alloy_primitives::{B256, Bytes, U256, keccak256};
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_rlp::{Decodable, EMPTY_STRING_CODE, Header, PayloadView};
 use alloy_trie::{
     EMPTY_ROOT_HASH, Nibbles, TrieAccount,
@@ -173,6 +173,11 @@ fn verify_storage_value(
     }
 }
 
+/// Whether `proof` proves that `address` has no account under `state_root`.
+pub(crate) fn proves_no_account(state_root: B256, address: Address, proof: &[Bytes]) -> bool {
+    proves_absence(state_root, &Nibbles::unpack(keccak256(address)), proof)
+}
+
 /// Whether `proof` proves that `key` is absent from the trie under `root`.
 ///
 /// `verify_proof` accepts any proof that stops short of `key`, so a truncated proof would prove
@@ -262,7 +267,7 @@ mod tests {
         test_utils::{AccountSpec, TestState},
         types::StorageProof,
     };
-    use alloy_primitives::{Address, address, b256};
+    use alloy_primitives::{address, b256};
     use alloy_trie::{HashBuilder, proof::ProofRetainer};
 
     const INBOX: Address = address!("00000000000000000000000000000000e7a10001");
