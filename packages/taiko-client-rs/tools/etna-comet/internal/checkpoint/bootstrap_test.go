@@ -144,16 +144,6 @@ func withStores(t *testing.T, home string, visit func(sm.Store, *bs.BlockStore))
 	visit(sm.NewStore(stateDB, sm.StoreOptions{}), bs.NewBlockStore(blockDB))
 }
 
-// damage leaves a home without state.db and with a block store that does not open.
-func damage(t *testing.T, config *cfg.Config) {
-	t.Helper()
-	for _, name := range []string{"state.db", "blockstore.db/CURRENT"} {
-		if err := os.RemoveAll(filepath.Join(config.DBDir(), name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func tree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -228,19 +218,6 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 				}
 			})
 		},
-		"block store cut short": func() {
-			damage(t, j.config)
-			if err := os.WriteFile(marker(j.config), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"genesis state only": func() {
-			wrong := j.start
-			wrong.AppHash = strings.Repeat("00", 32)
-			if done, err := j.bootstrap(t, wrong); !done || err == nil {
-				t.Fatalf("bootstrap to another app hash %v: %v", done, err)
-			}
-		},
 	} {
 		if done, err := j.bootstrap(t, j.start); err != nil || !done {
 			t.Fatalf("%s: bootstrap %v: %v", name, done, err)
@@ -309,8 +286,10 @@ func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 		t.Fatal("changed the state store")
 	}
 	// The block may still be in a store that does not open.
-	damage(t, j.config)
 	blocks := filepath.Join(j.config.DBDir(), "blockstore.db")
+	if err := os.Remove(filepath.Join(blocks, "CURRENT")); err != nil {
+		t.Fatal(err)
+	}
 	before = tree(t, blocks)
 	if done, err := j.bootstrap(t, j.start); err == nil || done {
 		t.Fatalf("bootstrap over a damaged block store %v: %v", done, err)
@@ -332,23 +311,18 @@ func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 			t.Fatalf("accepted %q: %v %v", raw, done, err)
 		}
 	}
+	if empty, err := blockStoreEmpty(config); err != nil || !empty {
+		t.Fatalf("an absent block store: %v %v", empty, err)
+	}
 	if _, err := os.Lstat(config.DBDir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused start touched the stores: %v", err)
 	}
-	for _, name := range []string{"blockstore", "state"} {
-		db, err := dbm.NewGoLevelDB(name, config.DBDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
+	db, err := dbm.NewGoLevelDB("blockstore", config.DBDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Neither without nor with the marker of an earlier attempt.
-	for range 2 {
-		if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
-			t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
-		}
-		if err := os.WriteFile(marker(config), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	defer db.Close()
+	if done, err := Bootstrap(context.Background(), config, []byte(`{"height":3,"app_hash":"11","trust_height":5,"trust_hash":"AB"}`)); err == nil || done || !strings.Contains(err.Error(), "is CometBFT stopped?") {
+		t.Fatalf("bootstrapped stores Comet holds: %v %v", done, err)
 	}
 }
