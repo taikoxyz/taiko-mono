@@ -4,7 +4,10 @@
 use std::{
     convert::Infallible,
     fs,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use alloy::{
@@ -97,11 +100,14 @@ pub enum Behavior {
     SignOtherNonce(PrivateKeySigner),
     /// Answers `health_status` but never answers `eth_signTransaction`.
     NeverAnswerSign,
+    /// Refuses the first request as op-signer does when its KMS fails, then signs with this key.
+    FailFirstSign(PrivateKeySigner),
 }
 
 pub struct FakeSigner {
     pub url: Url,
     client_certs: Arc<Mutex<Vec<CertificateDer<'static>>>>,
+    sign_calls: Arc<AtomicUsize>,
 }
 
 impl FakeSigner {
@@ -110,9 +116,15 @@ impl FakeSigner {
         let port = listener.local_addr().expect("local addr").port();
         let acceptor = TlsAcceptor::from(Arc::new(server_config(ca)));
         let client_certs = Arc::new(Mutex::new(Vec::new()));
-        tokio::spawn(serve(listener, acceptor, behavior, client_certs.clone()));
+        let sign_calls = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(serve(listener, acceptor, behavior, client_certs.clone(), sign_calls.clone()));
         let url = format!("https://localhost:{port}").parse().expect("fake signer URL");
-        Self { url, client_certs }
+        Self { url, client_certs, sign_calls }
+    }
+
+    /// The number of `eth_signTransaction` requests received.
+    pub fn sign_calls(&self) -> usize {
+        self.sign_calls.load(Ordering::SeqCst)
     }
 
     /// The client certificate of every completed handshake, oldest first.
@@ -144,15 +156,17 @@ async fn serve(
     acceptor: TlsAcceptor,
     behavior: Behavior,
     client_certs: Arc<Mutex<Vec<CertificateDer<'static>>>>,
+    sign_calls: Arc<AtomicUsize>,
 ) {
     while let Ok((tcp, _)) = listener.accept().await {
-        let (acceptor, behavior, client_certs) =
-            (acceptor.clone(), behavior.clone(), client_certs.clone());
+        let (acceptor, behavior, client_certs, sign_calls) =
+            (acceptor.clone(), behavior.clone(), client_certs.clone(), sign_calls.clone());
         tokio::spawn(async move {
             let Ok(tls) = acceptor.accept(tcp).await else { return };
             let presented = tls.get_ref().1.peer_certificates().expect("client cert is required");
             client_certs.lock().expect("lock").push(presented[0].clone());
-            let service = service_fn(move |request| respond(behavior.clone(), request));
+            let service =
+                service_fn(move |request| respond(behavior.clone(), sign_calls.clone(), request));
             let _ = http1::Builder::new().serve_connection(TokioIo::new(tls), service).await;
         });
     }
@@ -160,16 +174,25 @@ async fn serve(
 
 async fn respond(
     behavior: Behavior,
+    sign_calls: Arc<AtomicUsize>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<hyper::body::Bytes>>, Infallible> {
     let body = request.into_body().collect().await.expect("request body").to_bytes();
     let call: serde_json::Value = serde_json::from_slice(&body).expect("JSON-RPC request");
-    let result = match call["method"].as_str() {
-        Some("health_status") => serde_json::json!(""),
-        Some("eth_signTransaction") => sign(&behavior, &call["params"][0]).await,
+    let mut reply = serde_json::json!({ "jsonrpc": "2.0", "id": call["id"] });
+    match call["method"].as_str() {
+        Some("health_status") => reply["result"] = serde_json::json!(""),
+        Some("eth_signTransaction") => {
+            let earlier_calls = sign_calls.fetch_add(1, Ordering::SeqCst);
+            if matches!(behavior, Behavior::FailFirstSign(_)) && earlier_calls == 0 {
+                reply["error"] =
+                    serde_json::json!({ "code": -32010, "message": "KMS unavailable" });
+            } else {
+                reply["result"] = sign(&behavior, &call["params"][0]).await;
+            }
+        }
         method => panic!("unexpected method {method:?}"),
-    };
-    let reply = serde_json::json!({ "jsonrpc": "2.0", "id": call["id"], "result": result });
+    }
     Ok(Response::new(Full::from(reply.to_string())))
 }
 
@@ -177,7 +200,7 @@ async fn sign(behavior: &Behavior, args: &serde_json::Value) -> serde_json::Valu
     let mut args: TransactionRequest =
         serde_json::from_value(args.clone()).expect("params[0] should be TransactionArgs");
     let key = match behavior {
-        Behavior::Sign(key) => key,
+        Behavior::Sign(key) | Behavior::FailFirstSign(key) => key,
         Behavior::SignOtherNonce(key) => {
             args.nonce = args.nonce.map(|nonce| nonce + 1);
             key

@@ -1,22 +1,32 @@
 mod common;
 
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use alloy::{
-    consensus::{TxEip1559, TxEip4844, TxEnvelope, TxLegacy, TypedTransaction},
+    consensus::{Transaction, TxEip1559, TxEip4844, TxEnvelope, TxLegacy, TypedTransaction},
     eips::{
-        eip2718::Encodable2718,
+        eip2718::{Decodable2718, Encodable2718},
         eip2930::{AccessList, AccessListItem},
     },
     network::{Ethereum, EthereumWallet, NetworkWallet},
     primitives::{Address, B256, Bytes, TxKind, U256},
+    sol_types::{SolCall, SolValue},
 };
 use clap::Parser;
 use common::{Behavior, FakeSigner, TEST_KEY, TestCa, TlsDir, key};
 use ejector::{
+    bindings::IPreconfWhitelist::{
+        operatorCountCall, operatorMappingCall, operatorsCall, removeOperatorCall,
+    },
     config::Config,
     remote_signer::{REMOTE_SIGNER_TIMEOUT, TlsFiles},
+    utils::eject::eject_operator_by_address,
 };
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
 
 const OTHER_KEY: &str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 
@@ -220,4 +230,157 @@ async fn signing_fails_within_the_deadline_when_the_signer_never_answers() {
 
     assert!(result.is_err(), "{result:?}");
     assert!(elapsed >= REMOTE_SIGNER_TIMEOUT, "failed after {elapsed:?}, before the deadline");
+}
+
+const WHITELIST: Address = Address::with_last_byte(0xff);
+const CULPRIT: Address = Address::with_last_byte(1);
+const SECOND: Address = Address::with_last_byte(2);
+const THIRD: Address = Address::with_last_byte(3);
+
+/// An L1 node with the operator whitelist. It mines every transaction at once.
+struct FakeL1 {
+    server: MockServer,
+    /// The active operators, by whitelist index.
+    operators: Arc<Mutex<Vec<Address>>>,
+    sent: Arc<Mutex<Vec<TxEnvelope>>>,
+}
+
+impl FakeL1 {
+    /// With `lose_sends`, the node takes a transaction but its answer does not arrive.
+    async fn start(operators: &[Address], lose_sends: bool) -> Self {
+        let server = MockServer::start().await;
+        let operators = Arc::new(Mutex::new(operators.to_vec()));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let state = (operators.clone(), sent.clone());
+        Mock::given(method("POST"))
+            .respond_with(move |request: &Request| {
+                let call: Value = serde_json::from_slice(&request.body).expect("JSON-RPC request");
+                if call["method"] == "eth_sendRawTransaction" {
+                    let raw: Bytes = serde_json::from_value(call["params"][0].clone()).expect("tx");
+                    let tx = TxEnvelope::decode_2718_exact(&raw).expect("signed transaction");
+                    state.1.lock().expect("lock").push(tx);
+                    if lose_sends {
+                        return ResponseTemplate::new(502);
+                    }
+                }
+                let result = answer(&call, &state.0.lock().expect("lock"));
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }))
+            })
+            .mount(&server)
+            .await;
+        Self { server, operators, sent }
+    }
+
+    async fn eject_culprit(&self, wallet: EthereumWallet, min_operators: u64) -> eyre::Result<()> {
+        let url = self.server.uri().parse().expect("L1 URL");
+        eject_operator_by_address(url, wallet, WHITELIST, CULPRIT, min_operators).await
+    }
+
+    /// The operator index of every `removeOperator` transaction sent.
+    fn removed_indexes(&self) -> Vec<U256> {
+        let sent = self.sent.lock().expect("lock");
+        sent.iter()
+            .map(|tx| {
+                removeOperatorCall::abi_decode(tx.input()).expect("removeOperator")._operatorId
+            })
+            .collect()
+    }
+}
+
+fn answer(call: &Value, operators: &[Address]) -> Value {
+    match call["method"].as_str().expect("method") {
+        "eth_chainId" => json!("0x1"),
+        "eth_getTransactionCount" => json!("0x0"),
+        "eth_estimateGas" => json!("0x186a0"),
+        "eth_feeHistory" => json!({
+            "oldestBlock": "0x1",
+            "baseFeePerGas": ["0x1", "0x1"],
+            "gasUsedRatio": [0.5],
+            "reward": [["0x1"]],
+        }),
+        "eth_sendRawTransaction" => json!(B256::with_last_byte(1)),
+        "eth_getTransactionReceipt" => json!({
+            "transactionHash": call["params"][0],
+            "transactionIndex": "0x0",
+            "blockHash": B256::with_last_byte(2),
+            "blockNumber": "0x1",
+            "from": Address::ZERO,
+            "to": WHITELIST,
+            "cumulativeGasUsed": "0x1",
+            "gasUsed": "0x1",
+            "effectiveGasPrice": "0x1",
+            "contractAddress": null,
+            "logs": [],
+            "logsBloom": format!("0x{}", "0".repeat(512)),
+            "type": "0x2",
+            "status": "0x1",
+        }),
+        "eth_call" => {
+            let data = call["params"][0]["input"].clone();
+            let data: Bytes = serde_json::from_value(data).expect("calldata");
+            json!(Bytes::from(whitelist_call(&data, operators)))
+        }
+        method => panic!("unexpected method {method}"),
+    }
+}
+
+fn whitelist_call(data: &[u8], operators: &[Address]) -> Vec<u8> {
+    if let Ok(call) = operatorsCall::abi_decode(data) {
+        let index = operators.iter().position(|operator| *operator == call.0);
+        let active_since = U256::from(u8::from(index.is_some()));
+        return (active_since, U256::ZERO, U256::from(index.unwrap_or_default()), call.0)
+            .abi_encode();
+    }
+    if let Ok(call) = operatorMappingCall::abi_decode(data) {
+        return operators[call.0.to::<usize>()].abi_encode();
+    }
+    operatorCountCall::abi_decode(data).expect("a whitelist call");
+    U256::from(operators.len()).abi_encode()
+}
+
+/// Ejects the culprit while the first signature fails and the whitelist becomes `operators` before
+/// the next attempt.
+async fn eject_through_a_failed_signature(operators: &[Address], min_operators: u64) -> Vec<U256> {
+    let ca = TestCa::new();
+    let (tls, _) = TlsDir::new(&ca, &ca);
+    let signer = FakeSigner::start(&ca, Behavior::FailFirstSign(key(TEST_KEY))).await;
+    let wallet = remote_wallet(&signer, &tls.files).await.expect("remote signer should start");
+    let l1 = FakeL1::start(&[SECOND, THIRD, CULPRIT], false).await;
+
+    let change_whitelist = async {
+        while signer.sign_calls() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        *l1.operators.lock().expect("lock") = operators.to_vec();
+    };
+    let (ejected, ()) = tokio::join!(l1.eject_culprit(wallet, min_operators), change_whitelist);
+    ejected.expect("the ejection should get past one failed signature");
+    l1.removed_indexes()
+}
+
+#[tokio::test]
+async fn ejects_for_a_reorg_after_a_failed_signature() {
+    // The culprit moved from index 2 to index 0 between the attempts.
+    let removed = eject_through_a_failed_signature(&[CULPRIT, THIRD], 1).await;
+
+    assert_eq!(removed, [U256::ZERO]);
+}
+
+#[tokio::test]
+async fn keeps_min_operators_that_a_failed_signature_delayed() {
+    let removed = eject_through_a_failed_signature(&[CULPRIT, THIRD], 2).await;
+
+    assert!(removed.is_empty(), "{removed:?}");
+}
+
+/// Once the first removal is mined, its index names another operator.
+#[tokio::test]
+async fn never_sends_a_second_removal_when_the_first_may_be_on_its_way() {
+    let l1 = FakeL1::start(&[SECOND, CULPRIT, THIRD], true).await;
+
+    let ejected = l1.eject_culprit(EthereumWallet::from(key(TEST_KEY)), 1).await;
+
+    assert!(ejected.is_err());
+    assert_eq!(l1.removed_indexes(), [U256::from(1)]);
 }
