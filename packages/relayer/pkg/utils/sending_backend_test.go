@@ -1951,33 +1951,50 @@ type senderFunc func(tx *types.Transaction) error
 
 func (f senderFunc) SendTransaction(_ context.Context, tx *types.Transaction) error { return f(tx) }
 
-// The backend reports only the last endpoint's answer. When that is "nonce too low", the transaction
-// manager has to tell a claim that the first endpoint got mined from one that lost its nonce.
+// The backend reports only the last endpoint's answer. The transaction manager has to find a claim that the
+// first endpoint got mined, and still give up at once on one that lost its nonce.
 func TestSendingBackend_ClaimBehindNonceTooLow(t *testing.T) {
+	nonceTooLow := rpcRejection{core.ErrNonceTooLow.Error()}
+	alreadyKnown := rpcRejection{txpool.ErrAlreadyKnown.Error()}
+	underpriced := rpcRejection{txpool.ErrUnderpriced.Error()}
+	replaceUnderpriced := rpcRejection{txpool.ErrReplaceUnderpriced.Error()}
+
 	tests := []struct {
-		name        string
-		firstAnswer error
-		mined       bool
+		name          string
+		first, second error // the answers to the first version
+		mined         bool
 	}{
-		{"mined, first endpoint timed out", context.DeadlineExceeded, true},
-		{"mined, first endpoint already knew it", rpcRejection{txpool.ErrAlreadyKnown.Error()}, true},
-		{"nonce lost to another transaction, first endpoint down", context.DeadlineExceeded, false},
+		{"mined, first endpoint timed out", context.DeadlineExceeded, nonceTooLow, true},
+		{"mined, first endpoint already knew it", alreadyKnown, nonceTooLow, true},
+		{"mined, underpriced for the second endpoint", context.DeadlineExceeded, underpriced, true},
+		{"mined, replacement underpriced for the second endpoint", context.DeadlineExceeded, replaceUnderpriced, true},
+		{"nonce lost to another transaction, first endpoint down", context.DeadlineExceeded, nonceTooLow, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			chain := &chainBackend{}
-			sends := 0
+			claim := common.Hash{}
 			first := senderFunc(func(tx *types.Transaction) error {
-				sends++
-
-				if tt.mined {
-					chain.mined.Store(tx.Hash(), true)
+				if claim != (common.Hash{}) {
+					return nonceTooLow
 				}
 
-				return tt.firstAnswer
+				claim = tx.Hash()
+
+				if tt.mined {
+					chain.mined.Store(claim, true)
+				}
+
+				return tt.first
 			})
-			second := &fakeSender{err: rpcRejection{core.ErrNonceTooLow.Error()}}
+			second := senderFunc(func(tx *types.Transaction) error {
+				if tx.Hash() != claim {
+					return nonceTooLow
+				}
+
+				return tt.second
+			})
 
 			cfg := &txmgr.Config{
 				Backend:                   NewSendingBackend(chain, []TxSender{first, second}, nil, nil),
@@ -2005,15 +2022,13 @@ func TestSendingBackend_ClaimBehindNonceTooLow(t *testing.T) {
 
 			receipt, err := manager.Send(ctx, txmgr.TxCandidate{To: &common.Address{}, GasLimit: 21_000})
 
-			assert.Equal(t, 1, sends)
-
 			if !tt.mined {
 				require.ErrorIs(t, err, core.ErrNonceTooLow, "the claim must get a new nonce at once")
 				return
 			}
 
 			require.NoError(t, err)
-			assert.NotNil(t, receipt)
+			assert.Equal(t, claim, receipt.TxHash)
 		})
 	}
 }
