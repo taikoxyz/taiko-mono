@@ -11,13 +11,14 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
 	p2pCli "github.com/ethereum-optimism/optimism/op-node/p2p/cli"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/urfave/cli/v2"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
+	pkgFlags "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/remotesigner"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -99,6 +100,13 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, errors.New("preconfirmation.jwtSecret is required when preconfirmation.serverPort is enabled")
 	}
 
+	// The preconfirmation operator is the address that signs this driver's blocks: the sequencer P2P
+	// key's, or the remote block signer's. A driver with neither signs nothing.
+	sequencerKey, preconfOperatorAddress, err := pkgFlags.ReadSigner(c, p2pFlags.SequencerP2PKeyName)
+	if err != nil {
+		return nil, fmt.Errorf("invalid preconfirmation block signer: %w", err)
+	}
+
 	// Resolve L1 / L2 endpoints (WS preferred, HTTP fallback).
 	l1Endpoint, err := resolveEndpoints(
 		c.String(flags.L1WSEndpoint.Name),
@@ -147,18 +155,11 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	}
 
 	// Create a new P2P signer setup.
-	if signerConfigs, err = p2pCli.LoadSignerSetup(c, log.Root()); err != nil {
-		return nil, fmt.Errorf("failed to load P2P signer setup: %w", err)
-	}
-
-	var preconfOperatorAddress common.Address
-	if c.IsSet(p2pFlags.SequencerP2PKeyName) {
-		sequencerP2PKey, err := crypto.ToECDSA(common.FromHex(c.String(p2pFlags.SequencerP2PKeyName)))
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse sequencer P2P key: %w", err)
-		}
-
-		preconfOperatorAddress = crypto.PubkeyToAddress(sequencerP2PKey.PublicKey)
+	switch {
+	case sequencerKey != nil:
+		signerConfigs = &p2p.PreparedSigner{Signer: p2p.NewLocalSigner(sequencerKey)}
+	case preconfOperatorAddress != (common.Address{}):
+		signerConfigs = &remotesigner.BlockSignerSetup{Config: opsigner.ReadCLIConfig(c), Timeout: clientConfig.Timeout}
 	}
 
 	return &Config{
