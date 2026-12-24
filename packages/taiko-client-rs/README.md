@@ -302,15 +302,15 @@ no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same parent valid (an
 overlapping landing), or is replaced at its nonce by the new one.
 
-A gas estimate that reverts stops the lander while the batch is still current; one whose
-checkpoint moved meanwhile is rebuilt. Estimation runs on the pending block, so an
-`AlreadySettled()` revert is temporary: the batch is kept until the pending landing that covers it
-is mined or dropped. A revert whose data the L1 node gives as `0x` is temporary too: geth, and Reth
-from v2.10.0, answer so when the account's balance pays for only part of the gas. An older Reth leaves
-out the data, and the lander stops. A landing can be mined as a revert after its estimate passed,
-because a competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into
-EIP-2935, makes it need more gas. It is then sent again with the same proof while the batch still
-lands, and rebuilt otherwise.
+A gas estimate that reverts stops the lander while the batch is still current; one whose checkpoint
+moved meanwhile, or whose parent landing a reorg dropped, is rebuilt. Estimation runs on the pending
+block, so an `AlreadySettled()` revert is temporary: the batch is kept until the pending landing
+that covers it is mined or dropped. A revert whose data the L1 node gives as `0x` is temporary too:
+geth, and Reth from v2.10.0, answer so when the account's balance pays for only part of the gas. An
+older Reth leaves out the data, and the lander stops. A landing can be mined as a revert after its
+estimate passed, because a competing landing, or a reference that crossed the 256-block `BLOCKHASH`
+window into EIP-2935, makes it need more gas. It is then sent again with the same proof while the
+batch still lands, and rebuilt otherwise.
 
 ### Raiko2 SGX proofs
 

@@ -30,7 +30,7 @@ pub enum LanderError {
     /// Blocks do not fit one landing or one proof.
     #[error("lander capacity exceeded: {0}")]
     Capacity(String),
-    /// The batch's L1 reference can no longer be used.
+    /// The batch's L1 reference or parent landing can no longer be used.
     #[error("landing job became stale: {0}")]
     Stale(String),
     /// A transaction reverted without competing progress.

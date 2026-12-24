@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use super::*;
 use crate::{
-    contracts::AlreadySettled,
+    contracts::{AlreadySettled, MissingParentLanding},
     test_utils::{
         chain::{self, Chain, State},
         exported_metrics,
@@ -32,6 +32,8 @@ enum Landing {
     /// Estimation against the pending block reverts `AlreadySettled()`: a landing that covers
     /// the batch is pending, so the latest checkpoint has not moved.
     PendingCompetitor,
+    /// Estimation reverts `MissingParentLanding()`.
+    MissingParent,
     /// The manager gave up for a transient reason.
     Temporary,
 }
@@ -64,6 +66,14 @@ impl ProofProvider for Backend {
     }
 }
 
+/// The error of a gas estimation that reverts with `selector`.
+fn estimate_revert(selector: [u8; 4]) -> LanderError {
+    crate::tx::tx_error(base_tx_manager::TxManagerError::ExecutionReverted {
+        reason: None,
+        data: Some(selector.into()),
+    })
+}
+
 #[async_trait]
 impl LandingSender for Backend {
     fn sender(&self) -> Address {
@@ -80,14 +90,8 @@ impl LandingSender for Backend {
             Landing::EstimateRevert => {
                 return Err(LanderError::Reverted("estimation reverted".into()))
             }
-            Landing::PendingCompetitor => {
-                return Err(crate::tx::tx_error(
-                    base_tx_manager::TxManagerError::ExecutionReverted {
-                        reason: None,
-                        data: Some(AlreadySettled::SELECTOR.into()),
-                    },
-                ))
-            }
+            Landing::PendingCompetitor => return Err(estimate_revert(AlreadySettled::SELECTOR)),
+            Landing::MissingParent => return Err(estimate_revert(MissingParentLanding::SELECTOR)),
             Landing::Temporary => {
                 return Err(LanderError::Transaction("mempool deadline expired".into()))
             }
@@ -477,6 +481,24 @@ async fn a_reorged_landing_is_built_and_sent_again() {
     fixture.chain.state().checkpoint(0);
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(fixture.counts(), (2, 2, 2));
+}
+
+/// A reorg drops the landing at the batch's parent, and a competing landing jumps over it.
+#[tokio::test]
+async fn a_batch_whose_parent_landing_a_reorg_dropped_is_rebuilt() {
+    let fixture = Fixture::new(END);
+    fixture.chain.state().land(4);
+    fixture.control().landing = Landing::MissingParent;
+    fixture.control().on_prove = Some(Box::new(|chain| {
+        chain.landings.remove(&4);
+        chain.checkpoint(0);
+        chain.land(6);
+    }));
+    let mut runner = fixture.runner();
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
+    fixture.control().landing = Landing::Success;
+    assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
+    assert_eq!(fixture.control().proofs, [8, 6]);
 }
 
 #[tokio::test]
