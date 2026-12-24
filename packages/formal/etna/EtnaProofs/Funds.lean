@@ -61,7 +61,7 @@ private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step
 
 /-- Custody (H1'). In every reachable Inbox state, every retained slot 257 record ends a chain
 of certified landings from the record the start write left at S with the start's hash, and so
-does every SignalService checkpoint the Inbox saved, at its landing's terminal height, EL hash
+does every SignalService checkpoint a landing saved, at that landing's terminal height, EL hash
 and state root. A recovery generation's first landing starts at the record retained at c, which
 the chain already reaches, so a recovery adds no root.
 
@@ -110,7 +110,7 @@ theorem reachable_checkpoints_certified {rules : LandRules} {guest : GuestRules}
     · rw [same, sameSignals]
       exact ⟨records, signals⟩
 
-/-- Every SignalService checkpoint a reachable Inbox saved is at or below c. -/
+/-- Every SignalService checkpoint the landings of a reachable Inbox saved is at or below c. -/
 private theorem signals_at_or_below {rules : LandRules} {genesisHeight startHash : Nat}
     {inbox : Inbox} (reachable : Reachable rules genesisHeight startHash inbox) :
     ∀ signal ∈ inbox.signals, signal.height ≤ inbox.checkpoint := by
@@ -130,7 +130,7 @@ private theorem signals_at_or_below {rules : LandRules} {genesisHeight startHash
 
 /-- Checkpoints only grow. From every reachable Inbox state, each modeled call keeps or raises c,
 leaves the slot 257 record at every height at or below c as it was (none is overwritten,
-removed or added there), and keeps every SignalService checkpoint the Inbox saved readable with
+removed or added there), and keeps every SignalService checkpoint a landing saved readable with
 the same height, hash and state root. The modeled calls include no rollback: the spec's single
 exception, the settlement rollback a DAO upgrade executes after verifier failure (RECOV-8-27),
 is outside them. -/
@@ -164,9 +164,10 @@ theorem checkpoints_only_grow {rules : LandRules} {genesisHeight startHash : Nat
     · simpa [Inbox.signalAt, sameSignals] using saved
 
 private theorem run_reachable {rules : LandRules} {config : L2Config}
-    {beacon : Nat → Option Hash} {genesisHeight startHash : Nat} {inbox : Inbox}
+    {beacon : Nat → Option Hash} {atStart : List Saved} {genesisHeight startHash : Nat}
+    {inbox : Inbox}
     {calls : List ((Nat → Option Hash) × Bridge.Call)}
-    (run : Run rules config beacon genesisHeight startHash inbox calls) :
+    (run : Run rules config beacon atStart genesisHeight startHash inbox calls) :
     Reachable rules genesisHeight startHash inbox := by
   induction run with
   | start reachable => exact reachable
@@ -178,12 +179,13 @@ EL and Comet hashes. The first block of the suffix links to that Comet hash, and
 can read the new checkpoint. -/
 theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
     {valid : ExecutionValid}
-    {config : L2Config} {beacon : Nat → Option Hash} {genesisHeight startHash : Nat}
-    {inbox next : Inbox} {calls : List ((Nat → Option Hash) × Bridge.Call)}
+    {config : L2Config} {beacon : Nat → Option Hash} {atStart : List Saved}
+    {genesisHeight startHash : Nat} {inbox next : Inbox}
+    {calls : List ((Nat → Option Hash) × Bridge.Call)}
     {env : L1Env} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
     {generation : Nat} {tip : Checkpoint}
     (sound : VerifierSound rules guest valid)
-    (run : Run rules config beacon genesisHeight startHash inbox calls)
+    (run : Run rules config beacon atStart genesisHeight startHash inbox calls)
     (widths : GuestCutWidths rules valid) (gen : inbox.generation = some generation)
     (atTip : inbox.landingAt inbox.checkpoint = some tip)
     (pBelow : input.parentHeight < inbox.checkpoint)
@@ -205,8 +207,9 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
       next.landings = landedRecord st inbox.checkpoint :: inbox.landings ∧
       (∀ height ≤ inbox.checkpoint, next.landingAt height = inbox.landingAt height) ∧
       (∀ height signal, inbox.signalAt height = some signal → next.signalAt height = some signal) ∧
-      stateRoot config beacon (checkpointStore next) input.lastHeight = some input.lastStateRoot ∧
-      Run rules config beacon genesisHeight startHash next calls := by
+      stateRoot config beacon (checkpointStore atStart next) input.lastHeight =
+        some input.lastStateRoot ∧
+      Run rules config beacon atStart genesisHeight startHash next calls := by
   obtain ⟨g, _, record, current, hGen, _, atOrigin, atCurrent, checks, nextState⟩ :=
     land_spec.mp accepted
   have sameGen : g = generation := Option.some.inj (hGen.symm.trans gen)
@@ -269,7 +272,7 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
     simp only [Option.map_some, atBlock.2 nextWithin, comet]
   have step : Step rules inbox next := .landed accepted
   obtain ⟨_, priorLandings, priorSignals⟩ := checkpoints_only_grow (run_reachable run) step
-  have readable : stateRoot config beacon (checkpointStore next) input.lastHeight =
+  have readable : stateRoot config beacon (checkpointStore atStart next) input.lastHeight =
       some input.lastStateRoot := by
     rw [nextState]
     simp [stateRoot, checkpointStateRoot, checkpointStore, heightBound, rootNonzero]
@@ -281,14 +284,14 @@ theorem overlap_settles_suffix {rules : LandRules} {guest : GuestRules}
   · rw [nextState]
     rfl
 
-/-- Each Bridge call of a run read the checkpoint store of an earlier Inbox state, every
+/-- Each Bridge call of a run read the checkpoint store of an earlier Inbox state, every landing
 checkpoint of which the Inbox still holds with the same values. -/
 private theorem run_roots {rules : LandRules} {config : L2Config} {beacon : Nat → Option Hash}
-    {genesisHeight startHash : Nat} {inbox : Inbox}
+    {atStart : List Saved} {genesisHeight startHash : Nat} {inbox : Inbox}
     {calls : List ((Nat → Option Hash) × Bridge.Call)}
-    (run : Run rules config beacon genesisHeight startHash inbox calls) :
+    (run : Run rules config beacon atStart genesisHeight startHash inbox calls) :
     ∀ entry ∈ calls, ∃ earlier : Inbox,
-      entry.1 = stateRoot config beacon (checkpointStore earlier) ∧
+      entry.1 = stateRoot config beacon (checkpointStore atStart earlier) ∧
       ∀ height signal, earlier.signalAt height = some signal →
         inbox.signalAt height = some signal := by
   induction run with
@@ -306,17 +309,23 @@ private theorem run_roots {rules : LandRules} {config : L2Config} {beacon : Nat 
     · rw [List.mem_singleton.mp new]
       exact ⟨inbox, rfl, fun _ _ saved ↦ saved⟩
 
-/-- A root the L1 store answers is the state root of a checkpoint the Inbox saved there. -/
-private theorem store_root {inbox : Inbox} {blockId : Nat} {root : Hash}
-    (read : checkpointStateRoot (checkpointStore inbox) blockId = some root) :
-    ∃ signal, inbox.signalAt blockId = some signal ∧ signal.stateRoot = root := by
+/-- A root the L1 store answers is the state root of a checkpoint a landing saved there, or one the
+store held at the start. -/
+private theorem store_root {atStart : List Saved} {inbox : Inbox} {blockId : Nat} {root : Hash}
+    (read : checkpointStateRoot (checkpointStore atStart inbox) blockId = some root) :
+    (∃ signal, inbox.signalAt blockId = some signal ∧ signal.stateRoot = root) ∨
+      ⟨blockId, root⟩ ∈ atStart := by
   unfold checkpointStateRoot at read
   split at read
   next =>
-    simp only [checkpointStore, List.find?_map, Option.map_map] at read
-    obtain ⟨found, filtered⟩ := Option.filter_eq_some_iff.mp read
-    obtain ⟨signal, atId, rfl⟩ := Option.map_eq_some_iff.mp found
-    exact ⟨signal, by simpa [Inbox.signalAt, Function.comp_def] using atId, rfl⟩
+    obtain ⟨found, -⟩ := Option.filter_eq_some_iff.mp read
+    obtain ⟨saved, atId, rfl⟩ := Option.map_eq_some_iff.mp found
+    have height : saved.blockId = blockId := by simpa using List.find?_some atId
+    rw [checkpointStore, List.find?_append, Option.or_eq_some_iff, List.find?_map] at atId
+    rcases atId with landed | ⟨-, held⟩
+    · obtain ⟨signal, atHeight, rfl⟩ := Option.map_eq_some_iff.mp landed
+      exact Or.inl ⟨signal, by simpa [Inbox.signalAt, Function.comp_def] using atHeight, rfl⟩
+    · exact Or.inr (height ▸ List.mem_of_find?_eq_some held)
   next => contradiction
 
 /-- An accepted proof names a hop whose root the resolution returns and whose Merkle proof
@@ -344,34 +353,39 @@ private theorem verified_hop {resolveRoot : Nat → Option Hash}
           exact ⟨rfl, checks.2⟩
         next => exact absurd verified (by simp [throw, throwThe, MonadExceptOf.throw])
 
-/-- Bridge funds. Run the Inbox and the L1 Bridge together, the Bridge reading the SignalService
-that holds exactly the checkpoints the Inbox saved, with `usesBeaconRoots` false as on L1
-(START-10-5). Each message that was NEW when the run began and that the Bridge leaves
-RETRIABLE or DONE was processed by a call whose proof names a checkpoint the Inbox still holds
-and whose Merkle proof checks against that checkpoint's state root. That checkpoint is certified
-as in `reachable_checkpoints_certified`: a certified landing at the end of a chain from the start
-write's record saved it.
+/-- Bridge funds. Run the Inbox and the L1 Bridge together, with `usesBeaconRoots` false as on L1
+(START-10-5). Each message that was NEW when the run began and that the Bridge leaves RETRIABLE or
+DONE was processed by a call whose Merkle proof checks against the state root of a checkpoint in the
+SignalService. Either the store held that checkpoint at the start, or the Inbox still holds it and
+it is certified as in `reachable_checkpoints_certified`: a certified landing at the end of a chain
+from the start write's record saved it.
+
+The checkpoints at the start are inputs, and nothing here shows that they are correct. Block 0's is
+the DAO's genesis, and on a switching network the Unzen proofs authenticate the others.
 
 The premises are `VerifierSound`, the start write the run begins with and the L1 flag; none is
 about consensus, so this holds whatever the committee or the fallback key set signs. The
 Bridge part is `Bridge.consumed_message_was_verified`. -/
-theorem consumed_message_proven_against_certified_checkpoint {rules : LandRules}
+theorem consumed_message_proven_against_saved_checkpoint {rules : LandRules}
     {guest : GuestRules} {valid : ExecutionValid} {config : L2Config}
-    {beacon : Nat → Option Hash} {genesisHeight startHash : Nat} {inbox : Inbox}
+    {beacon : Nat → Option Hash} {atStart : List Saved} {genesisHeight startHash : Nat}
+    {inbox : Inbox}
     {calls : List ((Nat → Option Hash) × Bridge.Call)} {adapters : Bridge.Adapters}
     {s : Bridge.Contracts} {message : Hash}
     (sound : VerifierSound rules guest valid) (l1 : config.usesBeaconRoots = false)
-    (run : Run rules config beacon genesisHeight startHash inbox calls)
+    (run : Run rules config beacon atStart genesisHeight startHash inbox calls)
     (fresh : s.status message = .new)
     (consumed : (Bridge.run adapters s calls).status message = .retriable ∨
       (Bridge.run adapters s calls).status message = .done) :
-    ∃ before resolveRoot hop invoked after signal,
+    ∃ before resolveRoot hop invoked after,
       calls = before ++ (resolveRoot, Bridge.Call.processMessage message (some hop) invoked) ::
         after ∧
-      inbox.signalAt hop.blockId = some signal ∧
-      adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message) hop.merkleProof =
-        true ∧
-      CertifiedCheckpoint rules guest valid (startRecord genesisHeight startHash) signal := by
+      ((∃ root, ⟨hop.blockId, root⟩ ∈ atStart ∧
+          adapters.verifyMerkle root (adapters.signalSlot message) hop.merkleProof = true) ∨
+        ∃ signal, inbox.signalAt hop.blockId = some signal ∧
+          adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message)
+            hop.merkleProof = true ∧
+          CertifiedCheckpoint rules guest valid (startRecord genesisHeight startHash) signal) := by
   obtain ⟨before, resolveRoot, proof, invoked, after, split, -, verified⟩ :=
     Bridge.consumed_message_was_verified adapters s calls message fresh consumed
   obtain ⟨hop, rfl, resolved, merkle⟩ := verified_hop verified
@@ -379,13 +393,14 @@ theorem consumed_message_proven_against_certified_checkpoint {rules : LandRules}
     run_roots run _ (by rw [split]; exact List.mem_append_right _ List.mem_cons_self)
   simp only at isResolution
   rw [isResolution] at resolved
-  have read : checkpointStateRoot (checkpointStore earlier) hop.blockId = some hop.rootHash := by
+  have read : checkpointStateRoot (checkpointStore atStart earlier) hop.blockId =
+      some hop.rootHash := by
     simpa [stateRoot, l1] using resolved
-  obtain ⟨signal, savedThen, root⟩ := store_root read
-  have savedNow := kept _ _ savedThen
-  refine ⟨before, resolveRoot, hop, invoked, after, signal, split, savedNow, by rw [root]; exact merkle,
-    ?_⟩
-  exact (reachable_checkpoints_certified sound (run_reachable run)).2 signal
-    (List.mem_of_find?_eq_some savedNow)
+  refine ⟨before, resolveRoot, hop, invoked, after, split, ?_⟩
+  rcases store_root read with ⟨signal, savedThen, root⟩ | held
+  · have savedNow := kept _ _ savedThen
+    exact Or.inr ⟨signal, savedNow, root ▸ merkle, (reachable_checkpoints_certified sound
+      (run_reachable run)).2 signal (List.mem_of_find?_eq_some savedNow)⟩
+  · exact Or.inl ⟨_, held, merkle⟩
 
 end Etna.Design.Funds

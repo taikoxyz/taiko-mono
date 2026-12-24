@@ -11,31 +11,20 @@ open L2StakingProtocol (BlockStartInput StakingCallOutcome ValidatorIdentity adv
 open ValidatorState (CommitState)
 open CheckpointStart
 
-/-- Valid keys have prefix 2 and an x below 2^160, so x serves as key label and address. -/
+/-- Every x below p is a point, so there are more valid keys than 160-bit addresses. -/
 private def rules : Rules where
-  validPoint := fun key ↦ key / limit256 == 2 && key % limit256 < 2^160
+  validPoint := fun _ ↦ true
   hashFallbackKeys := fun keys ↦ (keys.map (· % limit256)).sum
 
 private def identity : ValidatorIdentity where
   keyId := (· % limit256)
-  address := (· % limit256)
-
-private theorem recompose {key : Hash} (keyPrefix : key / limit256 = 2) :
-    key = limit256 * 2 + key % limit256 := by
-  rw [← keyPrefix]
-  exact (Nat.div_add_mod key limit256).symm
-
-/-- The fixture satisfies the node theorems' lossless premise. -/
-private theorem identity_lossless : lossless rules identity := by
-  intro key other valid otherValid
-  simp only [validKey, rules, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at valid otherValid
-  obtain ⟨-, keyPrefix, small⟩ := valid
-  obtain ⟨-, otherPrefix, -⟩ := otherValid
-  have injective : key % limit256 = other % limit256 → key = other := fun same ↦ by
-    rw [recompose keyPrefix, recompose otherPrefix, same]
-  exact ⟨Nat.mod_lt _ (Nat.two_pow_pos 256), small, injective, injective⟩
+  address := (· % 2^160)
 
 private def key (x : Nat) : Hash := compressedKey 2 x
+
+-- Two valid keys share an address, so no theorem may ask for labels lossless on every valid key.
+example : ¬ lossless identity (validKey rules · = true) := fun all ↦
+  absurd ((all (key 1) (key (1 + 2^160)) (by decide) (by decide)).2.2.2 (by decide)) (by decide)
 
 private def floor : Nat := 10^27 / 4
 private def config : L2Staking.Config :=
@@ -84,6 +73,41 @@ private theorem ran : nodeRun rules identity origin 0 stakingState genesisState 
 
 private def states : List CommitState := genesisState :: run.map NodeBlock.validators
 
+private def usedKeys : List Hash := [1, 2, 3, 4, 5].map key
+
+/-- The run's 4.3 sets hold only these keys: the sets at 101 through 108 are computed, and no
+post-state decides a later one. -/
+private theorem signs_used (signer : Hash)
+    (signs : signingKeys rules origin originKeys (nodeInput run) signer) : signer ∈ usedKeys := by
+  obtain ⟨height, members, decided, listed⟩ := signs
+  have early : ∀ height < 109,
+      ∀ members ∈ signingSet rules origin originKeys (nodeInput run) height,
+        ∀ signer ∈ members.map Member.key, signer ∈ usedKeys := by decide +kernel
+  by_cases low : height < 109
+  · exact early height low members decided signer listed
+  · have heights : ∀ b ∈ run, b.validators.height < 107 := by decide +kernel
+    have absent : nodeInput run (height - 2) = none := by
+      rw [nodeInput, List.find?_eq_none.mpr fun b member ↦ ?_]
+      · rfl
+      · have := heights b member
+        simp only [beq_iff_eq]
+        omega
+    have after : ¬ height ≤ origin.height + 2 := by
+      have : origin.height = 100 := rfl
+      omega
+    rw [signingSet, ite_eq_right (by omega), ite_eq_right after, absent] at decided
+    contradiction
+
+/-- The fixture satisfies the node theorems' lossless premise on the run's keys. -/
+private theorem identity_lossless :
+    lossless identity (signingKeys rules origin originKeys (nodeInput run)) := by
+  have used : ∀ key ∈ usedKeys, ∀ other ∈ usedKeys,
+      identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
+        (identity.keyId key = identity.keyId other → key = other) ∧
+        (identity.address key = identity.address other → key = other) := by decide +kernel
+  exact fun key other signs otherSigns ↦ used key (signs_used key signs) other
+    (signs_used other otherSigns)
+
 /-- The height each state's current set signs, that set's keys and powers, and 4.3's. -/
 private def signs (s : CommitState) : Nat × List (Hash × Nat) × Option (List (Hash × Nat)) :=
   (s.height + 1, cometWeights s.current,
@@ -106,7 +130,8 @@ example : ∃ genesis, genesisValidators rules identity origin originKeys = some
     genesis.height = origin.height ∧
     (cometWeights genesis.current).Perm (weights identity [⟨key 5, 1⟩]) ∧
     (cometWeights genesis.next).Perm (weights identity [⟨key 5, 1⟩]) :=
-  node_genesis_accepted identity_lossless (by decide)
+  node_genesis_accepted (fun _ _ listed otherListed ↦ identity_lossless _ _
+    ⟨101, _, (by decide +kernel), listed⟩ ⟨101, _, (by decide +kernel), otherListed⟩) (by decide)
 
 example : states.map CommitState.height = List.range' origin.height (run.length + 1) ∧
     ∀ height, origin.height < height → height ≤ origin.height + run.length + 1 →
@@ -171,7 +196,13 @@ example : (advanceValidators identity genesisState replacement).map
 example : ∃ next, advanceValidators identity genesisState replacement = some next ∧
     next.height = genesisState.height + 1 ∧ next.current = genesisState.next ∧
     (cometWeights next.next).Perm (weights identity replacement) :=
-  node_update_accepted identity_lossless started ran List.mem_cons_self (by decide)
+  node_update_accepted identity_lossless (by
+    have labels : ∀ key ∈ replacement.map Member.key, ∀ other ∈ replacement.map Member.key,
+        identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
+          (identity.keyId key = identity.keyId other → key = other) ∧
+          (identity.address key = identity.address other → key = other) := by decide +kernel
+    exact fun key other listed otherListed ↦ labels key listed other otherListed)
+    started ran List.mem_cons_self (by decide)
 
 set_option exponentiation.threshold 320
 
@@ -205,7 +236,7 @@ private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)}
       (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
       (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
 
-/-- `digest` is collision free on the leaves of valid sets, as `stock_hash_binds_sets` asks. -/
+/-- `digest` is collision free on the leaves of every valid set. -/
 private theorem digest_collisionFree (leaves : List (Nat × Nat))
     (valid : ∀ leaf ∈ leaves, validKey rules leaf.1 = true ∧
       0 < leaf.2 ∧ leaf.2 ≤ PerBlockCommittee.maxPower)
@@ -223,9 +254,10 @@ private theorem digest_collisionFree (leaves : List (Nat × Nat))
   next bounded => exact encodeLeaves_injective fits bounded (Nat.add_left_cancel same)
   next => omega
 
-/-- The stock validator-set hash, with `digest` in place of the Merkle root. -/
+/-- The stock validator-set hash, with `digest` in place of the Merkle root and the whole key in
+place of its address, so that it binds every valid set (`SetHashBinds`). -/
 private def setHash (members : List Member) : Hash :=
-  digest (stockLeaves identity.address members)
+  digest (stockLeaves id members)
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -259,9 +291,28 @@ private def guestRules : BoundaryRules :=
     setHash⟩
 
 private theorem setHash_binds : ∀ members others, validMembers rules members = true →
-    (setHash members = setHash others ↔ members.Perm others) :=
-  stock_hash_binds_sets (rules := guestRules) (fun _ ↦ rfl) digest_collisionFree
-    fun _ _ valid otherValid ↦ (identity_lossless _ _ valid otherValid).2.2.2
+    (setHash members = setHash others ↔ members.Perm others) := fun _ _ valid ↦
+  stock_hash_binds_sets (rules := guestRules) (fun _ ↦ rfl) valid
+    (fun leaves ↦ digest_collisionFree _ leaves _) fun _ _ _ _ ↦ id
+
+/-- The fixture with the stock order, by power and then 160-bit address, under the set hash. -/
+private def stockRules : BoundaryRules :=
+  { guestRules with
+    hashValidatorSet := fun members ↦ digest (stockLeaves identity.address members) }
+
+-- That hash still binds each set of the run: its keys have distinct addresses, though other valid
+-- keys share one.
+example (height : Nat) (members others : List Member)
+    (signs : signingSet rules origin originKeys (nodeInput run) height = some members) :
+    stockRules.hashValidatorSet members = stockRules.hashValidatorSet others ↔
+      members.Perm others :=
+  have valid : validMembers stockRules.committee members = true :=
+    PerBlockCommittee.signingSet_valid signs
+  have distinct : ∀ key ∈ members.map Member.key, ∀ other ∈ members.map Member.key,
+      identity.address key = identity.address other → key = other :=
+    fun key listed other otherListed ↦ (identity_lossless key other ⟨height, members, signs, listed⟩
+      ⟨height, members, signs, otherListed⟩).2.2.2
+  stock_hash_binds_sets (fun _ ↦ rfl) valid (fun leaves ↦ digest_collisionFree _ leaves _) distinct
 
 /-- One landing over (100,106] of the node's blocks. -/
 private def landing : Segment := ⟨⟨100, 0, 0⟩, ⟨[], []⟩, landed⟩
@@ -295,7 +346,7 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     signingSet rules origin originKeys (nodeInput run) blk.header.height = some members ∧
     ∃ s ∈ states, s.height + 1 = blk.header.height ∧
       (cometWeights s.current).Perm (weights identity members) :=
-  fun _ listed ↦ node_signs_landed (verify := verify) (chainId := chainId)
+  fun _ listed ↦ node_signs_landed (rules := guestRules) (verify := verify) (chainId := chainId)
     identity_lossless started ran (fun _ _ valid _ ↦ setHash_binds _ _ valid) terminalOpens rfl
     (by decide) landingAccepted sameExecution listed
 

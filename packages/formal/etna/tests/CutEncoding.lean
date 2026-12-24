@@ -50,6 +50,24 @@ example : hexMatches
     ("ecd9e671d74485bd2f7faf1d6355761e260ae0c7ff8e2792f6c814bb06e65b76" ++
       "c377da52abcb72e78068dc778df867a435af37caa9d078492c51f429bbde1272") := by decide +kernel
 
+/-- A 256-bit adapter that keeps the last word of its input, which is a chainDomain's generation. -/
+private def lastWord : Keccak256 := fun bytes ↦
+  ⟨readBE bytes % Etna.Design.limit256, Nat.mod_lt _ (Nat.two_pow_pos 256)⟩
+
+-- `chainIds_separate_generations` applies to it: generations 0 and 1 get two chain_ids.
+example : cometChainId (lastWord (chainDomainPreimage 1 167 9 0)) ≠
+    cometChainId (lastWord (chainDomainPreimage 1 167 9 1)) := fun same ↦
+  absurd (chainIds_separate_generations (keccak := lastWord)
+    (chainId := fun generation ↦ cometChainId (lastWord (chainDomainPreimage 1 167 9 generation)))
+    (fun _ ↦ rfl) (by decide) (by decide) (by decide)
+    (fun equal ↦ absurd equal (by decide +kernel)) same) (by decide)
+
+-- The premise is needed: the adapter collides on two Inbox addresses, and they share a chain_id.
+example : ¬ KeccakBinds lastWord (chainDomainPreimage 1 167 9 0) (chainDomainPreimage 1 167 8 0) ∧
+    cometChainId (lastWord (chainDomainPreimage 1 167 9 0)) =
+      cometChainId (lastWord (chainDomainPreimage 1 167 8 0)) :=
+  ⟨fun binds ↦ absurd (binds (by decide +kernel)) (by decide +kernel), by decide +kernel⟩
+
 example : anchorItemFits 262144 = true ∧ anchorItemFits 262145 = false ∧
     anchorItemFits 300000 = false := by decide +kernel
 

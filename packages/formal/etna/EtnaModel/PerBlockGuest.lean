@@ -40,8 +40,9 @@ structure BoundaryRules where
   hashValidatorSet : List Member → Hash
 
 /-- The hash separates valid sets and ignores the order their members are listed in. 4.3 lists a
-candidate in seat order, fallback keys ascend, and a header hashes CometBFT's order. Collision
-resistance of the stock hash and of key addresses discharges it. -/
+candidate in seat order, fallback keys ascend, and a header hashes CometBFT's order. It takes the
+hash as ideal, over every pair of valid sets. `NodeRun.stock_hash_binds_sets` derives one pair from
+collision resistance of the stock hash and distinct key addresses. -/
 def BoundaryRules.SetHashBinds (rules : BoundaryRules) : Prop :=
   ∀ members others, validMembers rules.committee members = true →
     validMembers rules.committee others = true →

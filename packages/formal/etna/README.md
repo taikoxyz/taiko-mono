@@ -10,7 +10,8 @@ evidence; [the rule coverage report](reports/current-rule-coverage.md) is genera
 transitions, their local properties, and the landing proof's committee chain over consecutive
 landings. Under named premises they also cover a governance recovery that lands again and fund
 safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
-landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints.
+landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints or
+those the SignalService held at the start.
 For an overlapping landing, the guest's cut at the current L1 checkpoint binds both the EL
 and Comet hashes. The Bridge can read the new checkpoint after settlement. The L2
 staking ledger's invariants hold along every run of modeled calls and block starts, but they
@@ -110,9 +111,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   not modeled: `ChainIdsFrom` states that a chain_id adapter, such as `Land.GuestRules.chainId`,
   applies it to the preimage. Big-endian fields round-trip (`readBE_bytesBE`,
   `bytesBE_readBE`). Every chain_id is 48 ASCII characters (`cometChainId_ascii`) that keep all
-  256 digest bits (`cometChainId_injective`), and with keccak256 collision-free a chain_id
-  binds its chain ids, Inbox address and generation (`cometChainId_binds_domain`,
-  `chainIds_separate_generations`).
+  256 digest bits (`cometChainId_injective`). Where keccak256 does not collide on two chainDomain
+  preimages, equal chain_ids come from equal chain ids, Inbox address and generation
+  (`cometChainId_binds_domain`, `chainIds_separate_generations`).
 - [`PerBlockCommittee`](EtnaModel/PerBlockCommittee.lean) decodes the 29-byte header field
   and the parent LastCommit miss bitmap. It validates all 128 candidate seat records, reads
   the full snapshot height and selects either the candidate or the L1 fallback. The uint256
@@ -156,9 +157,11 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   sets have one validator-set hash exactly when they list the same members in some order, and the
   opening at a terminal block's height and EL hash returns its executed post-state. 4.3 lists a set
   in seat order and a CometBFT header hashes it by power and address, so the hash fixes the
-  members and not the order. `stock_hash_binds_sets` derives the first premise for CometBFT's hash
-  from collision resistance. Regressions cover a candidate-to-fallback switch, its missing commit, a
-  trigger shifted by one block and the generation's first header.
+  members and not the order. The first premise takes the hash as ideal, over every pair of valid
+  sets. `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets, when their
+  leaves do not collide and the set's keys have distinct addresses. Regressions cover a
+  candidate-to-fallback switch, its missing commit, a trigger shifted by one block and the
+  generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
   block-start transition to validator updates. Reverted calls preserve staking state, and a
   no-code call can clear the storage of a touched empty genesis account. The committee
@@ -190,19 +193,21 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
   for each block H its block start on the parent's post-state and the update list
   FinalizeBlock(H) returns, `changesFor` from the set for H + 1 to the 4.3 target. A stated
-  premise says the adapter's key labels and addresses are injective on valid keys and fit
-  CometBFT's widths; address injectivity is cryptographic. Under it, stock
-  CometBFT accepts every target that passes `validMembers`, and the set that signs each height
-  the run reaches holds exactly the keys and powers `signingSet` gives over the run's own
-  post-states. The node and guest agree under a second premise, execution equivalence: each
-  landed block carries the decision words of the node's post-state at its height. Then at every
-  landed height the set the guest checks is the node's 4.3 set, and the node signed that height
-  with a CometBFT set of exactly its keys and powers. Regressions run six blocks that switch to
-  the fallback key set and back, and build an accepted landing from the node's blocks. A landing that
-  opens its first two sets in CometBFT's order instead of seat order is accepted too. CometBFT
-  halts on a repeated key, a zero power or a sum above MAX and accepts 129 members; 4.3's
-  valid-set check rejects all four. EL execution of transactions, the ABCI transport, consensus
-  and the hand-over at a recovery are outside the model.
+  premise says the adapter's key labels and addresses fit CometBFT's widths and are injective
+  on the keys of the run's 4.3 sets (`signingKeys`). It cannot cover every valid key, because
+  there are more of them than 160-bit addresses, and the fixture has two valid keys that share
+  one. Under it, stock CometBFT accepts every target that passes `validMembers`, and the set
+  that signs each height the run reaches holds exactly the keys and powers `signingSet` gives
+  over the run's own post-states. The node and guest agree under a second premise, execution
+  equivalence: each landed block carries the decision words of the node's post-state at its
+  height. Then at every landed height the set the guest checks is the node's 4.3 set, and the
+  node signed that height with a CometBFT set of exactly its keys and powers. Regressions run
+  six blocks that switch to the fallback key set and back, and build an accepted landing from
+  the node's blocks. A landing that opens its first two sets in CometBFT's order instead of
+  seat order is accepted too. CometBFT halts on a repeated key, a zero power or a sum above MAX
+  and accepts 129 members; 4.3's valid-set check rejects all four. EL execution of
+  transactions, the ABCI transport, consensus and the hand-over at a recovery are outside the
+  model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
@@ -210,7 +215,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   the header at s − 1 by a commit, so the model reads no set from it. `start_sets_are_4_3` proves
   that they are the 4.3 sets that sign s − 2, s − 1 and s, up to order, read over the landed
   post-states. The light client does not run 4.3's valid-set check, so the hash premise here
-  compares a valid set with every list. `stock_hash_binds_sets` derives this form too.
+  compares a valid set with every list. `stock_hash_binds_sets` allows such a list too.
   `started_node_agrees` adds the premises of `node_signs_landed`. It proves that the state built
   from the accepted sets is the full node's after s − 2. From the full node's staking state there,
   the run over the following blocks is the rest of the full node's run.
@@ -276,20 +281,23 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   record. Each link is a `CertifiedLanding`, which is what `VerifierSound` concludes: a segment
   that the guest accepts from the link's proof-origin record, with valid execution to the
   terminal block. `Run` runs the Inbox and the L1 Bridge together. The SignalService that the
-  Bridge reads holds exactly the checkpoints that the Inbox saved. Three theorems hold:
+  Bridge reads holds the landings' checkpoints and `atStart`, those saved up to the start write:
+  block 0's on a new network, and the Unzen Inbox's on a switching network (START-10-5). Three
+  theorems hold:
 
   - `reachable_checkpoints_certified`: in every reachable Inbox state, every retained slot 257
     record ends a chain of certified landings from the start write's record at S. So does every
-    saved SignalService checkpoint, with its landing's height, EL hash and state root. A
-    recovery generation's first landing starts at the record retained at c, so a recovery adds
-    no root.
+    SignalService checkpoint that a landing saved, with its landing's height, EL hash and state
+    root. A recovery generation's first landing starts at the record retained at c, so a
+    recovery adds no root.
   - `checkpoints_only_grow`: from every reachable state, each modeled call keeps or raises c.
-    It leaves the record at every height at or below c as it was, and it keeps every saved
-    checkpoint readable with the same values.
-  - `consumed_message_proven_against_certified_checkpoint`: in a joint run with
+    It leaves the record at every height at or below c as it was, and it keeps every checkpoint
+    a landing saved readable with the same values.
+  - `consumed_message_proven_against_saved_checkpoint`: in a joint run with
     `usesBeaconRoots` false, consider a message that the Bridge leaves `RETRIABLE` or `DONE`.
     It was processed with a proof whose Merkle check passes against the state root of a
-    certified checkpoint that the Inbox still holds. The proof composes
+    checkpoint in `atStart`, or of a certified checkpoint that the Inbox still holds. Nothing
+    here shows that the checkpoints in `atStart` are correct. The proof composes
     `consumed_message_was_verified` with the custody theorem.
 
   `land_reuses_proof_at_cut` shows that an initially accepted input, leaf vector, blob list
@@ -317,11 +325,10 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 
   The modeled calls include no upgrade. The single exception to "Finality" in the
   specification is the settlement rollback that a DAO upgrade executes after verifier failure
-  (RECOV-8-27), so it is outside these theorems. The start's own SignalService checkpoint and
-  the Unzen checkpoints at or below S are not in the modeled store. Regressions land twice from
-  S, recover between two landings, and process one Bridge message against a saved checkpoint.
-  They also reject a message whose root is no saved checkpoint, and they show every premise
-  satisfiable on one fixture.
+  (RECOV-8-27), so it is outside these theorems. Regressions land twice from S, recover between
+  two landings, and process one Bridge message against a landing's checkpoint and one against
+  the Unzen checkpoint at S. They also reject a message whose root is no saved checkpoint, and
+  they show every premise satisfiable on one fixture.
 
 - [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
   "Finality" and "Slashing scope"). Who answers for a conflict depends on who signs:
@@ -334,9 +341,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     height. The commits that cover the two blocks there share signers with more than a third of
     that set's power. When those commits share height and round, each common signer double
     signed in one round. Otherwise the case is cross-height or cross-round: the signers are
-    attributable, but STAKE-4.1-32 does not slash them. The corollary `accepted_landings_agree`
-    adds Byzantine power below a third in every signing set and honest members that never
-    precommit two blocks that conflict at one height, and concludes that the runs never conflict.
+    attributable, but STAKE-4.1-32 does not slash them. That the runs never conflict while
+    Byzantine power stays below a third is CometBFT's own safety, which is outside the model.
   - `candidate_double_sign_slashable` traces a member chosen at d to its seated bond at the
     last full store F. The call history through d must have nondecreasing heights. The stored
     power is floor(effStake / vp_unit) at F, even if the bond has since left its seat.
@@ -357,12 +363,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   The premises are named definitions or hypotheses:
 
   - `SetHashBinds` and `postStateOpening`, the premises of `landed_run_covered`:
-    `stock_hash_binds_sets` and the guest's post-state opening discharge them.
-  - Byzantine power below a third and the honesty of the other members: section 1's threat
-    model. Only `accepted_landings_agree` takes them. A validator that restarts in an undecided
-    height without stock WAL replay can lose its lock, so it counts as Byzantine for that height
-    (LIMIT-12-37). The premise uses one Byzantine set for every height, so the set holds each
-    such validator.
+    an ideal hash, which `stock_hash_binds_sets` derives for one pair of sets, and the guest's
+    post-state opening.
   - The history starts from the empty ledger. Each call through the decision has a height
     at most d. Calls between the decision and report have heights in that interval.
   - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr

@@ -278,20 +278,21 @@ theorem cometChainId_injective {a b : Hash} (same : cometChainId a = cometChainI
     Nat.mod_eq_of_lt (Nat.mul_lt_mul_of_pos_left (Nat.mod_lt b positive) (by decide))] at values
   exact Nat.eq_of_mul_eq_mul_left (by decide) values
 
-/-- ENC-A-6, CONS-3.1-5: for a collision-free keccak with 256-bit digests, one chain_id names one
-deployment and generation: equal chain_ids have equal L1 and L2 chain ids, Inbox proxy and
-generation, each below 2^256. -/
-theorem cometChainId_binds_domain {keccak : List UInt8 → Hash}
-    (collisionFree : ∀ x y, keccak x = keccak y → x = y) (digestFits : ∀ x, keccak x < limit256)
+/-- ENC-A-6, CONS-3.1-5: when keccak does not collide on two chainDomain preimages, equal chain_ids
+come from equal L1 and L2 chain ids, Inbox proxy and generation, each below 2^256. `binds` speaks of
+these two preimages only: no 256-bit hash is injective on every byte string. -/
+theorem cometChainId_binds_domain {keccak : Keccak256}
     {l1 l2 inbox generation l1' l2' inbox' generation' : Nat}
     (fits : l1 < limit256 ∧ l2 < limit256 ∧ inbox < limit256 ∧ generation < limit256)
     (fits' : l1' < limit256 ∧ l2' < limit256 ∧ inbox' < limit256 ∧ generation' < limit256)
+    (binds : KeccakBinds keccak (chainDomainPreimage l1 l2 inbox generation)
+      (chainDomainPreimage l1' l2' inbox' generation'))
     (same : cometChainId (keccak (chainDomainPreimage l1 l2 inbox generation)) =
       cometChainId (keccak (chainDomainPreimage l1' l2' inbox' generation'))) :
     l1 = l1' ∧ l2 = l2' ∧ inbox = inbox' ∧ generation = generation' := by
   have digests := cometChainId_injective same
-  rw [Nat.mod_eq_of_lt (digestFits _), Nat.mod_eq_of_lt (digestFits _)] at digests
-  have preimages := collisionFree _ _ digests
+  rw [Nat.mod_eq_of_lt (Fin.isLt _), Nat.mod_eq_of_lt (Fin.isLt _)] at digests
+  have preimages := binds (Fin.ext digests)
   unfold chainDomainPreimage at preimages
   have lengths : ∀ a b c : Nat,
       (tagWord "ETNA_COMET_DOMAIN_V1" ++ word a ++ word b ++ word c).length = 128 := by
@@ -309,19 +310,21 @@ theorem cometChainId_binds_domain {keccak : List UInt8 → Hash}
     equal fits.2.2.1 fits'.2.2.1 third, equal fits.2.2.2 fits'.2.2.2 last⟩
 
 /-- CONS-3.1-5, CONS-3.4-5, ENC-A-6: when a chain_id adapter computes appendix A's chain_ids for
-one deployment under a collision-free keccak with 256-bit digests, two generations below 2^48
-that share a chain_id are the same generation, so a matching chain_id pins the generation. -/
-theorem chainIds_separate_generations {chainId : Nat → String} {keccak : List UInt8 → Hash}
+one deployment and keccak does not collide on the preimages of two generations below 2^48, the two
+share a chain_id only if they are the same generation, so a matching chain_id pins the
+generation. -/
+theorem chainIds_separate_generations {chainId : Nat → String} {keccak : Keccak256}
     {l1 l2 inbox : Nat} (derived : ChainIdsFrom chainId keccak l1 l2 inbox)
-    (collisionFree : ∀ x y, keccak x = keccak y → x = y) (digestFits : ∀ x, keccak x < limit256)
     (deployment : l1 < limit256 ∧ l2 < limit256 ∧ inbox < limit256) {generation generation' : Nat}
     (fits : generation < limit48) (fits' : generation' < limit48)
+    (binds : KeccakBinds keccak (chainDomainPreimage l1 l2 inbox generation)
+      (chainDomainPreimage l1 l2 inbox generation'))
     (same : chainId generation = chainId generation') : generation = generation' := by
   have below : limit48 ≤ limit256 := Nat.pow_le_pow_right (by decide) (by decide)
   rw [derived, derived] at same
-  exact (cometChainId_binds_domain collisionFree digestFits
+  exact (cometChainId_binds_domain
     ⟨deployment.1, deployment.2.1, deployment.2.2, Nat.lt_of_lt_of_le fits below⟩
-    ⟨deployment.1, deployment.2.1, deployment.2.2, Nat.lt_of_lt_of_le fits' below⟩ same).2.2.2
+    ⟨deployment.1, deployment.2.1, deployment.2.2, Nat.lt_of_lt_of_le fits' below⟩ binds same).2.2.2
 
 end Etna.Design.Encoding
 

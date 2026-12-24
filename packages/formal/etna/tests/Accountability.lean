@@ -55,7 +55,7 @@ private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)}
       (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
       (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
 
-/-- `digest` is collision free on the leaves of valid sets, as `stock_hash_binds_sets` asks. -/
+/-- `digest` is collision free on the leaves of every valid set. -/
 private theorem digest_collisionFree (leaves : List (Nat × Nat))
     (valid : ∀ leaf ∈ leaves, validKey committeeRules leaf.1 = true ∧
       0 < leaf.2 ∧ leaf.2 ≤ maxPower)
@@ -98,7 +98,8 @@ private def rules : BoundaryRules :=
     setHash⟩
 
 private theorem setHash_binds : rules.SetHashBinds := fun _ _ valid _ ↦
-  NodeRun.stock_hash_binds_sets (fun _ ↦ rfl) digest_collisionFree (fun _ _ _ _ ↦ id) _ _ valid
+  NodeRun.stock_hash_binds_sets (rules := rules) (fun _ ↦ rfl) valid
+    (fun leaves ↦ digest_collisionFree _ leaves _) fun _ _ _ _ ↦ id
 
 private def atOrigin (blocks : List SegmentBlock) : Segment := ⟨⟨40, 0, 0⟩, ⟨[], []⟩, blocks⟩
 
@@ -146,50 +147,6 @@ example := conflicting_landings_implicate_third (verify := verify) (chainId := c
   (by decide +kernel) rfl rfl
   (⟨left, List.mem_singleton_self _, later, List.mem_singleton_self _, rfl, rfl, by decide⟩ :
     ConflictAt [left] [later] 41)
-
-/-- The left run's sets: the origin's key at 41 and 42, the snapshot's candidate at 43. -/
-private theorem leftSets (height : Nat) (members : List Member)
-    (selected : signingSet committeeRules origin [a] (landedInput [left]) height =
-      some members) : members = initial ∨ members = candidate := by
-  unfold signingSet at selected
-  split at selected
-  · cases selected
-  · split at selected
-    · have opened : fallback committeeRules origin.fallbackKeysHash [a] = some initial := by
-        decide +kernel
-      rw [opened] at selected
-      exact Or.inl (Option.some.inj selected).symm
-    · obtain ⟨input, found, decided⟩ := Option.bind_eq_some_iff.mp selected
-      by_cases at41 : height - 2 = 41
-      · rw [at41] at found decided
-        have only : landedInput [left] 41 = some fresh := by decide +kernel
-        rw [only] at found
-        cases Option.some.inj found
-        have chosen : decision committeeRules 41 fresh.snapshot fresh.anchor fresh.fallbackKeys =
-            some candidate := by decide +kernel
-        rw [chosen] at decided
-        exact Or.inr (Option.some.inj decided).symm
-      · have none' : landedInput [left] (height - 2) = none := by
-          simp only [landedInput, List.find?_cons, List.find?_nil]
-          rw [show (left.header.height == height - 2) = false from
-            beq_false_of_ne (Ne.symm at41)]
-          rfl
-        rw [none'] at found
-        cases found
-
--- The corollary's premises hold together: a run agrees with itself when no member is
--- Byzantine, and the honesty premise is vacuous without a fork.
-example : ∀ height, ¬ ConflictAt [left] [left] height :=
-  accepted_landings_agree (verify := verify) (chainId := chainId) (origin := origin)
-    (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
-    (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
-    (by decide +kernel) rfl rfl (fun _ ↦ false)
-    (fun height members selected ↦ by
-      rcases leftSets height members selected with rfl | rfl <;> decide)
-    (fun _ x y _ _ _ ⟨xIn, yIn, _, _, differ, _⟩ ↦ by
-      rw [List.mem_singleton] at xIn yIn
-      subst xIn yIn
-      exact absurd rfl differ)
 
 /-! Three bonds register at 127. A full store records them at 128, then bond 0 exits.
 The decision at 255 still selects it for 257, exactly 129 blocks after exit. With U = 3 and

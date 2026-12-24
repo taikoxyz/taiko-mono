@@ -187,7 +187,10 @@ private def l1 : L2Config := ⟨11, false⟩
 private def beacon : Nat → Option Hash := fun _ ↦ some 77
 private def adapters : Bridge.Adapters := ⟨fun root slot proof ↦ slot < 10 && proof == root, id⟩
 private def fresh : Bridge.Contracts := ⟨fun _ ↦ .new⟩
-private def resolveB : Nat → Option Hash := stateRoot l1 beacon (checkpointStore landedB)
+
+/-- Two Unzen checkpoints the Inbox forwarded before the start write, the later at S = 100. -/
+private def unzen : List Saved := [⟨100, 500⟩, ⟨99, 499⟩]
+private def resolveB : Nat → Option Hash := stateRoot l1 beacon (checkpointStore unzen landedB)
 
 private theorem matchesCut : MatchesLandingCut rules landedA inputB [leaf101] recordA := by
   unfold MatchesLandingCut
@@ -217,9 +220,10 @@ private theorem replayed : land rules laterEnv landedA inputB [leaf101] [1] = so
 
 private theorem stitched :
     landedB.checkpoint = 102 ∧ landedB.landingAt 101 = some recordA ∧ resolveB 102 = some 502 ∧
-      Run rules l1 beacon 100 900 landedB [] := by
+      Run rules l1 beacon unzen 100 900 landedB [] := by
   have result := overlap_settles_suffix
-    (config := l1) (beacon := beacon) (tip := recordA) (generation := 0) (next := landedB)
+    (config := l1) (beacon := beacon) (atStart := unzen) (tip := recordA) (generation := 0)
+    (next := landedB)
     (input := inputB) (leaves := [leaf101]) (proof := [1]) sound
     (Run.inboxCall (Run.start reachedStart) (.landed (env := env) (input := inputA)
       (leaves := []) (proof := [1]) (by decide))) widths (by decide) (by decide) (by decide) bindsCut replayed
@@ -227,29 +231,39 @@ private theorem stitched :
   exact ⟨height, (keeps 101 (by decide)).trans (by decide), root, run⟩
 
 /-- Message 7 is proven against checkpoint 102's state root 502; message 8 against the root 77
-at block id 103, where the Inbox saved no checkpoint. -/
+at block id 103, where the store holds no checkpoint; message 9 against the Unzen checkpoint at
+S. -/
 private def calls : List ((Nat → Option Hash) × Bridge.Call) :=
   [(resolveB, .processMessage 7 (some ⟨102, 502, 502⟩) true),
-    (resolveB, .processMessage 8 (some ⟨103, 77, 77⟩) true)]
+    (resolveB, .processMessage 8 (some ⟨103, 77, 77⟩) true),
+    (resolveB, .processMessage 9 (some ⟨100, 500, 500⟩) true)]
 
-private theorem joint : Run rules l1 beacon 100 900 landedB calls :=
-  .bridgeCall (.processMessage 8 (some ⟨103, 77, 77⟩) true)
-    (.bridgeCall (.processMessage 7 (some ⟨102, 502, 502⟩) true) stitched.2.2.2)
+private theorem joint : Run rules l1 beacon unzen 100 900 landedB calls :=
+  .bridgeCall (.processMessage 9 (some ⟨100, 500, 500⟩) true)
+    (.bridgeCall (.processMessage 8 (some ⟨103, 77, 77⟩) true)
+      (.bridgeCall (.processMessage 7 (some ⟨102, 502, 502⟩) true) stitched.2.2.2))
 
--- Message 7 is processed. Message 8 reverts and stays NEW: its root is no saved checkpoint, and
--- only an L2 configuration would read the EIP-4788 root.
-example : [7, 8].map (Bridge.run adapters fresh calls).status = [.done, .new] ∧
-    resolveB 102 = some 502 ∧ resolveB 103 = none ∧
-    stateRoot ⟨11, true⟩ beacon (checkpointStore landedB) 103 = some 77 := by decide
+-- Messages 7 and 9 are processed. Message 8 reverts and stays NEW: its root is no saved
+-- checkpoint, and only an L2 configuration would read the EIP-4788 root.
+example : [7, 8, 9].map (Bridge.run adapters fresh calls).status = [.done, .new, .done] ∧
+    resolveB 102 = some 502 ∧ resolveB 103 = none ∧ resolveB 100 = some 500 ∧
+    stateRoot ⟨11, true⟩ beacon (checkpointStore unzen landedB) 103 = some 77 := by decide
 
--- The premises hold, so message 7's proof checked against a certified checkpoint the Inbox
--- still holds.
-example : ∃ before resolveRoot hop invoked after signal,
-    calls = before ++ (resolveRoot, Bridge.Call.processMessage 7 (some hop) invoked) :: after ∧
-      landedB.signalAt hop.blockId = some signal ∧
-      adapters.verifyMerkle signal.stateRoot (adapters.signalSlot 7) hop.merkleProof = true ∧
-      CertifiedCheckpoint rules guest valid startRec signal :=
-  consumed_message_proven_against_certified_checkpoint (s := fresh) sound rfl joint rfl
-    (Or.inr (by decide))
+-- The premises hold for both processed messages.
+example : ∀ message ∈ [7, 9], ∃ before resolveRoot hop invoked after,
+    calls = before ++ (resolveRoot, Bridge.Call.processMessage message (some hop) invoked) ::
+      after ∧
+      ((∃ root, ⟨hop.blockId, root⟩ ∈ unzen ∧
+          adapters.verifyMerkle root (adapters.signalSlot message) hop.merkleProof = true) ∨
+        ∃ signal, landedB.signalAt hop.blockId = some signal ∧
+          adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message)
+            hop.merkleProof = true ∧
+          CertifiedCheckpoint rules guest valid startRec signal) := fun message listed ↦
+  consumed_message_proven_against_saved_checkpoint (s := fresh) sound rfl joint rfl
+    (Or.inr ((by decide : ∀ message ∈ [7, 9],
+      (Bridge.run adapters fresh calls).status message = .done) message listed))
+
+-- The first alternative is needed: no landing saved the checkpoint that message 9 used.
+example : landedB.signalAt 100 = none := by decide
 
 end Etna.FundsRegression

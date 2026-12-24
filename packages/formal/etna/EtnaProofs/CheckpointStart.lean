@@ -7,7 +7,7 @@ open PerBlockCommittee (GenerationOrigin Member signingSet validMembers)
 open PerBlockGuest (BoundaryRules CometHeader VerifyVote)
 open LandingSegment (Segment SegmentBlock acceptSegment consecutive followLinks landedInput)
 open L2StakingProtocol (BlockStartInput ValidatorIdentity genesisValidators)
-open NodeRun (NodeBlock lossless nodeInput nodeRun)
+open NodeRun (NodeBlock lossless nodeInput nodeRun signingKeys)
 open ValidatorState (CommitState)
 
 private theorem lightClientAccepts_iff {rules : BoundaryRules} {s : Nat} {trusted : Hash}
@@ -136,7 +136,8 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     {chainGeneration : Nat} {staking : L2Staking.State} {genesis : CommitState}
     {before after : List BlockStartInput} {trace : List NodeBlock} {start : Segment}
     {run : List Segment} {sets : BootstrapSets}
-    (identityLossless : lossless rules.committee identity)
+    (identityLossless : lossless identity
+      (signingKeys rules.committee origin originKeys (nodeInput trace)))
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : nodeRun rules.committee identity origin chainGeneration staking genesis
       (before ++ after) = some trace)
@@ -181,7 +182,9 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     cases nodeSet
     rw [guestSet] at decided
     cases decided with | some same =>
-    exact (NodeRun.ordered_validators_perm identityLossless
+    exact (NodeRun.ordered_validators_perm
+      (fun key other listed otherListed ↦ identityLossless key other ⟨_, _, nodeAt, listed⟩
+        ⟨_, _, nodeAt, otherListed⟩)
       (PerBlockCommittee.signingSet_valid nodeAt) same.symm).symm
   obtain ⟨b, found, resumed⟩ := nodeRun_resumes ran (before.length - 1)
     (by rw [List.length_append]; omega)

@@ -34,9 +34,9 @@
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
-    "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds exactly the checkpoints the Inbox saved, with usesBeaconRoots false.",
+    "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds the landings’ checkpoints and those saved up to the start write, with usesBeaconRoots false. The latter are inputs: block 0’s on a new network, and on a switching network the Unzen Inbox’s, which the Unzen proofs authenticate.",
     "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
-    "accountable_finality": "Two valid sets have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives from collision resistance, and a terminal block’s post-state opening returns its executed post-state: the premises of landed_run_covered; vote verification is an adapter. Agreement also takes Byzantine power below a third in every signing set and honest members that never precommit two blocks that conflict at one height. A validator that restarts in an undecided height without stock WAL replay can lose its lock, so it counts as Byzantine for that height (LIMIT-12-37); the premise uses one Byzantine set for every height. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
+    "accountable_finality": "Two valid sets have one validator-set hash exactly when they list the same members: an ideal hash, which stock_hash_binds_sets derives for one pair of sets from collision resistance. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report. The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
     "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
   },
@@ -71,12 +71,12 @@
       "id": "ETNA-22425-FUNDS",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "Every slot 257 record and SignalService checkpoint the Inbox holds ends a chain of certified landings from the start write’s record, and every message the L1 Bridge leaves RETRIABLE or DONE was proven against the state root of such a checkpoint, whatever the committee or the fallback key set signs.",
+      "description": "Every slot 257 record and landing checkpoint the Inbox holds ends a chain of certified landings from the start write’s record, and every message the L1 Bridge leaves RETRIABLE or DONE was proven against the state root of such a checkpoint or of one the SignalService held at the start, whatever the committee or the fallback key set signs.",
       "assumptions": ["fund_safety"],
       "evidence": {
         "CURRENT_EN-14d34de087a6d392": [
           "Etna.Design.Funds.reachable_checkpoints_certified",
-          "Etna.Design.Funds.consumed_message_proven_against_certified_checkpoint"
+          "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint"
         ]
       }
     },
@@ -84,7 +84,7 @@
       "id": "ETNA-22425-CHECKPOINT-GROWTH",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "No modeled Inbox call lowers c, changes a slot 257 record at or below c or changes a saved SignalService checkpoint.",
+      "description": "No modeled Inbox call lowers c, changes a slot 257 record at or below c or changes a SignalService checkpoint a landing saved.",
       "assumptions": ["checkpoint_growth"],
       "evidence": {
         "CURRENT_EN-1317186b0c6d9769": [
@@ -96,12 +96,11 @@
       "id": "ETNA-22425-ACCOUNTABLE-FINALITY",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "Two runs of accepted landings that land different blocks at one height implicate members with more than a third of one signing set’s power, each signing both covering commits; with Byzantine power below a third and honest members that never precommit conflicting blocks, accepted landings never conflict.",
+      "description": "Two runs of accepted landings that land different blocks at one height implicate members with more than a third of one signing set’s power, each signing both covering commits.",
       "assumptions": ["accountable_finality"],
       "evidence": {
         "CURRENT_EN-1317186b0c6d9769": [
-          "Etna.Design.Accountability.conflicting_landings_implicate_third",
-          "Etna.Design.Accountability.accepted_landings_agree"
+          "Etna.Design.Accountability.conflicting_landings_implicate_third"
         ]
       }
     },
@@ -623,10 +622,10 @@
       ]
     },
     "RECOV-8-27a": {
-      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the Inbox saved and still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
+      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the SignalService held at the start, or of one the Inbox still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
       "theorems": [
         "Etna.Design.Bridge.consumed_message_was_verified",
-        "Etna.Design.Funds.consumed_message_proven_against_certified_checkpoint"
+        "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint"
       ]
     },
     "RECOV-8-47": {

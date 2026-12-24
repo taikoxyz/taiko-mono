@@ -515,7 +515,8 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
     (recovery : recoverWithFallback inbox caller l1Block timestamp authorization = some recovered)
     {generation : Nat} (current : inbox.generation = some generation)
     (recorded : recovered.originAt (generation + 1) = some origin)
-    (identityLossless : NodeRun.lossless rules.committee identity)
+    (identityLossless : NodeRun.lossless identity
+      (NodeRun.signingKeys rules.committee origin originKeys (NodeRun.nodeInput trace)))
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : NodeRun.nodeRun rules.committee identity origin (generation + 1) staking
       genesis blocks = some trace)

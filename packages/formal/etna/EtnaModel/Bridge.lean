@@ -4,7 +4,7 @@ import EtnaModel.SignalService
 `processMessage` verifies a signal and consumes it in the same call. A retry of a message left
 `RETRIABLE` uses its signal without a proof. Each call reads proof roots through the
 SignalService's root resolution at the moment it runs; `Funds.Run` gives that resolution from
-the checkpoints the Inbox saved. Message invocation is a decoded adapter result. Fees, quotas,
+the checkpoints in the SignalService. Message invocation is a decoded adapter result. Fees, quotas,
 recall, the FAILED and RECALLED statuses, pausing and rollback are outside the model. -/
 namespace Etna.Design.Bridge
 open SignalService

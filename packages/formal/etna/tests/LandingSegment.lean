@@ -57,7 +57,7 @@ private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)}
       (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
       (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
 
-/-- `digest` is collision free on the leaves of valid sets, as `stock_hash_binds_sets` asks. -/
+/-- `digest` is collision free on the leaves of every valid set. -/
 private theorem digest_collisionFree (leaves : List (Nat × Nat))
     (valid : ∀ leaf ∈ leaves, validKey committeeRules leaf.1 = true ∧
       0 < leaf.2 ∧ leaf.2 ≤ maxPower)
@@ -98,8 +98,8 @@ private def rulesFor (known : List SegmentBlock) : BoundaryRules :=
     setHash⟩
 
 private theorem setHash_binds (known : List SegmentBlock) : (rulesFor known).SetHashBinds :=
-  fun _ _ valid _ ↦ NodeRun.stock_hash_binds_sets (rules := rulesFor known) (fun _ ↦ rfl)
-    digest_collisionFree (fun _ _ _ _ ↦ id) _ _ valid
+  fun _ _ valid _ ↦ NodeRun.stock_hash_binds_sets (rules := rulesFor known) (fun _ ↦ rfl) valid
+    (fun leaves ↦ digest_collisionFree _ leaves _) fun _ _ _ _ ↦ id
 
 private def accepts (known : List SegmentBlock) (seg : Segment) : Bool :=
   acceptSegment (rulesFor known) verify chainId origin [a] seg

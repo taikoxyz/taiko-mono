@@ -3,7 +3,8 @@ import EtnaModel.Bridge
 
 /-! Fund safety on L1 (section 1, Funds and Finality): the chains of certified landings that end
 at the Inbox's slot 257 records and SignalService checkpoints, and a run of the Inbox together
-with the L1 Bridge, whose SignalService holds exactly the checkpoints the Inbox saved. -/
+with the L1 Bridge, whose SignalService holds the checkpoints saved up to the start write and those
+the landings saved. -/
 namespace Etna.Design.Funds
 open Land L2StakingProtocol SignalService
 
@@ -45,26 +46,29 @@ def CertifiedCheckpoint (rules : LandRules) (guest : GuestRules) (valid : Execut
     st.parent = ⟨record.height, record.elHash, record.cometHash⟩ ∧
     CertifiedLanding rules guest valid st ∧ signal = savedSignal st
 
-/-- The L1 SignalService's checkpoint store: the state root of each checkpoint the Inbox saved,
-under its height. -/
-def checkpointStore (inbox : Inbox) : List Saved :=
-  inbox.signals.map fun signal ↦ ⟨signal.height, signal.stateRoot⟩
+/-- The L1 SignalService's checkpoint store, newest first: the state root of each checkpoint a
+landing saved, under its height, then `atStart`, the checkpoints it held once the start was written.
+On a new network that is block 0's. On a switching network they are the Unzen Inbox's, which the
+Inbox forwards only while the start is unwritten (START-10-5, START-10-5b). -/
+def checkpointStore (atStart : List Saved) (inbox : Inbox) : List Saved :=
+  inbox.signals.map (fun signal ↦ ⟨signal.height, signal.stateRoot⟩) ++ atStart
 
 /-- The L1 Inbox and Bridge from a reachable Inbox state: the Inbox's modeled calls and the
-Bridge's calls in any order. The SignalService the Bridge reads holds exactly the checkpoints
-the Inbox saved, its only syncer (START-10-5); `config` is its immutables and `beacon` the
-EIP-4788 roots it can read. `calls` lists the Bridge's calls in order, each with the root
-resolution `stateRoot` gives when it runs, and the Bridge's state is `Bridge.run` over them. -/
+Bridge's calls in any order. The Bridge reads `checkpointStore atStart`; the Inbox is its only
+syncer (START-10-5). `config` is the SignalService's immutables and `beacon` the EIP-4788 roots it
+can read. `calls` lists the Bridge's calls in order, each with the root resolution `stateRoot` gives
+when it runs, and the Bridge's state is `Bridge.run` over them. -/
 inductive Run (rules : LandRules) (config : L2Config) (beacon : Nat → Option Hash)
-    (genesisHeight startHash : Nat) : Inbox → List ((Nat → Option Hash) × Bridge.Call) → Prop
+    (atStart : List Saved) (genesisHeight startHash : Nat) :
+    Inbox → List ((Nat → Option Hash) × Bridge.Call) → Prop
   | start {inbox : Inbox} : Reachable rules genesisHeight startHash inbox →
-      Run rules config beacon genesisHeight startHash inbox []
+      Run rules config beacon atStart genesisHeight startHash inbox []
   | inboxCall {inbox next : Inbox} {calls : List ((Nat → Option Hash) × Bridge.Call)} :
-      Run rules config beacon genesisHeight startHash inbox calls → Step rules inbox next →
-      Run rules config beacon genesisHeight startHash next calls
+      Run rules config beacon atStart genesisHeight startHash inbox calls → Step rules inbox next →
+      Run rules config beacon atStart genesisHeight startHash next calls
   | bridgeCall {inbox : Inbox} {calls : List ((Nat → Option Hash) × Bridge.Call)}
-      (call : Bridge.Call) : Run rules config beacon genesisHeight startHash inbox calls →
-      Run rules config beacon genesisHeight startHash inbox
-        (calls ++ [(stateRoot config beacon (checkpointStore inbox), call)])
+      (call : Bridge.Call) : Run rules config beacon atStart genesisHeight startHash inbox calls →
+      Run rules config beacon atStart genesisHeight startHash inbox
+        (calls ++ [(stateRoot config beacon (checkpointStore atStart inbox), call)])
 
 end Etna.Design.Funds

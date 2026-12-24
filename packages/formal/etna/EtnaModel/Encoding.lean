@@ -104,7 +104,7 @@ def cometChainId (chainDomain : Hash) : String :=
 /-- Appendix A's chain_id of every generation of one deployment: `cometChainId` of `keccak` over
 the generation's chainDomain preimage (ENC-A-6, ENC-A-7). It states what a chain_id adapter,
 such as `Land.GuestRules.chainId`, computes. -/
-def ChainIdsFrom (chainId : Nat → String) (keccak : List UInt8 → Hash)
+def ChainIdsFrom (chainId : Nat → String) (keccak : Keccak256)
     (l1ChainId l2ChainId inbox : Nat) : Prop :=
   ∀ generation, chainId generation =
     cometChainId (keccak (chainDomainPreimage l1ChainId l2ChainId inbox generation))

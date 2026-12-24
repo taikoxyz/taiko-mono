@@ -5,14 +5,15 @@ from o + 1 on, H's block start on its parent's post-state and the validator upda
 FinalizeBlock(H) returns. EL execution of the block's transactions, the ABCI transport and
 consensus are outside the model. -/
 namespace Etna.Design.NodeRun
-open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules validKey)
+open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules)
 open L2StakingProtocol (BlockStartInput ValidatorIdentity)
 
-/-- On valid keys, the adapter's key labels and addresses are injective and fit CometBFT's
-widths. Address injectivity is a cryptographic premise, as the set-hash premise is for the
-landing proofs. -/
-def lossless (rules : Rules) (identity : ValidatorIdentity) : Prop :=
-  ∀ key other, validKey rules key = true → validKey rules other = true →
+/-- On `keys`, the adapter's key labels and addresses are injective and fit CometBFT's widths. No
+adapter is injective on every valid key, because there are more of them than 160-bit addresses, so
+each theorem names the keys it needs. That those keys have distinct addresses is a cryptographic
+premise. -/
+def lossless (identity : ValidatorIdentity) (keys : Hash → Prop) : Prop :=
+  ∀ key other, keys key → keys other →
     identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
       (identity.keyId key = identity.keyId other → key = other) ∧
       (identity.address key = identity.address other → key = other)
@@ -54,5 +55,11 @@ def nodeRun (rules : Rules) (identity : ValidatorIdentity) (origin : GenerationO
 /-- The 4.3 decision words of the post-state of the run's block at `height`. -/
 def nodeInput (trace : List NodeBlock) (height : Nat) : Option DecisionInput :=
   (trace.find? (·.validators.height == height)).map (·.input)
+
+/-- The keys of a run: those of every 4.3 set that the origin and the post-states `inputAt` give. -/
+def signingKeys (rules : Rules) (origin : GenerationOrigin) (originKeys : List Hash)
+    (inputAt : Nat → Option DecisionInput) (key : Hash) : Prop :=
+  ∃ height members, PerBlockCommittee.signingSet rules origin originKeys inputAt height =
+    some members ∧ key ∈ members.map Member.key
 
 end Etna.Design.NodeRun
