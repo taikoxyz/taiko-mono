@@ -408,6 +408,51 @@ func (s *DriverTestSuite) requireDropsBlockReplacedByL1(
 	s.requireGossiped(gossip, s.insertSigned(l1Head, head+1, l1Head.Time))
 }
 
+func (s *DriverTestSuite) TestPublishesNewBlockThatCouldNotBeCheckedOnceSigned() {
+	gossip, block := s.insertUnchecked(func() {})
+	s.publishUnpublished()
+	// The builder was told that this block failed, so it did not end the sequencing.
+	s.False(endsSequencing(s.requireGossiped(gossip, block)))
+}
+
+func (s *DriverTestSuite) TestDropsNewBlockReplacedByL1ThatCouldNotBeCheckedOnceSigned() {
+	gossip, _ := s.insertUnchecked(s.deriveBlocks)
+	s.publishUnpublished()
+	l1Head, head := s.heads()
+	s.requireGossiped(gossip, s.insertSigned(l1Head, head+1, l1Head.Time))
+}
+
+// insertUnchecked builds the last block of epoch 0. While its gossip message is signed, meanwhile runs and the
+// L2 node becomes unreachable, so that the driver cannot check whether the block is still canonical. The node is
+// back when insertUnchecked returns what the driver gossips and the block at that height.
+func (s *DriverTestSuite) insertUnchecked(meanwhile func()) (*pubsub.Subscription, *types.Header) {
+	unreachable, err := rpc.NewEthClient(context.Background(), os.Getenv("L2_WS"), 0)
+	s.Require().NoError(err)
+	unreachable.Close()
+
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	l2 := s.d.rpc.L2
+	signer.set(func(message []byte) error {
+		if !isBlockHash(message) {
+			meanwhile()
+			s.d.rpc.L2 = unreachable
+		}
+		return nil
+	})
+	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, head+1, l1Head.Time, endOfSequencing)
+	s.Require().Same(unreachable, s.d.rpc.L2)
+	s.d.rpc.L2 = l2
+	signer.set(signerUp)
+
+	s.Equal(http.StatusInternalServerError, res.StatusCode())
+	_, ok := s.d.preconfBlockServer.GetSequencingEndedForEpoch(0)
+	s.False(ok)
+	block, err := s.RPCClient.L2.HeaderByNumber(context.Background(), new(big.Int).SetUint64(head+1))
+	s.Require().NoError(err)
+	return gossip, block
+}
+
 // insertUnsignedAfter leaves the block after `settled` unsigned too, and then lets the signer sign again. The
 // driver publishes its unsigned blocks oldest first, so once it publishes this one, it is done with `settled`.
 func (s *DriverTestSuite) insertUnsignedAfter(
