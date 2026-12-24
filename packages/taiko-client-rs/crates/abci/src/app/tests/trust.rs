@@ -232,7 +232,7 @@ async fn background_retry_recovers_genesis_without_signed_blocks() {
     let trust_phase = || {
         let service = &service;
         async move {
-            let query = request::Query { path: "/status".into(), ..Default::default() };
+            let query = request::Query { path: "/status".into() };
             let answer = service.call(Request::Query(query)).await.unwrap();
             let Response::Query(answer) = answer else { panic!("{answer:?}") };
             serde_json::from_slice::<crate::Status>(&answer.value).unwrap().trust_phase
