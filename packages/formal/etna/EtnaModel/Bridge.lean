@@ -5,7 +5,8 @@ import EtnaModel.SignalService
 `RETRIABLE` uses its signal without a proof. Each call reads proof roots through the
 SignalService's root resolution at the moment it runs; `Funds.Run` gives that resolution from
 the checkpoints in the SignalService. Message invocation is a decoded adapter result. Fees, quotas,
-recall, the FAILED and RECALLED statuses, pausing and rollback are outside the model. -/
+recall, the FAILED and RECALLED statuses and pausing are outside the model. The revocation that a
+rollback makes is `Settlement.Revokes`. -/
 namespace Etna.Design.Bridge
 open SignalService
 

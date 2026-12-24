@@ -35,8 +35,9 @@
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
     "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds the landings’ checkpoints and those saved up to the start write, with usesBeaconRoots false. The latter are inputs: block 0’s on a new network, and on a switching network the Unzen Inbox’s, which the Unzen proofs authenticate.",
-    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades, including the settlement rollback after verifier failure (RECOV-8-27), are outside them.",
-    "settlement_committee": "Under VerifierSound, each landing’s reference block is on the same L1 chain as the Inbox. A terminal block’s post-state opening returns its executed post-state. Two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set: both hashes are taken as ideal. Vote verification, header opening and the statement encoding are adapters. That the same set signed no conflicting block is accountable_finality, not this claim.",
+    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades are outside them. The settlement rollback after verifier failure (RECOV-8-27) lowers c; verifier_rollback covers it.",
+    "settlement_committee": "Every landing since the last rollback is certified, which VerifierSound gives, and its reference block is on the same L1 chain as the Inbox. A terminal block’s post-state opening returns its executed post-state. Two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set: both hashes are taken as ideal. Vote verification, header opening and the statement encoding are adapters. That the same set signed no conflicting block is accountable_finality, not this claim.",
+    "verifier_rollback": "The rollback is the specification’s, not a contract’s: no contract holds rollback code, and the DAO’s upgrade must do what the model does. It is one atomic step that names the state before the first bad landing as trusted and returns each message left RETRIABLE since then to NEW. Finding that landing, pausing, payments and other contracts’ state derived from bad checkpoints, the staking ledger and node rules are outside. Checkpoints saved up to the start write are inputs. The recovery nonce plus one fits in a uint256.",
     "accountable_finality": "Two valid sets have one validator-set hash exactly when they list the same members: an ideal hash, which stock_hash_binds_sets derives for one pair of sets from collision resistance. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report. The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
     "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
@@ -97,11 +98,25 @@
       "id": "ETNA-22425-SETTLEMENT-SIGNED",
       "status": "proved",
       "scope": "conditional decoded specification property only",
-      "description": "Whatever sequence of landings, recoveries and settings calls the Inbox accepts, every checkpoint it holds above S, and every one a landing saved in the SignalService, was signed by more than two-thirds of the voting power of the set that 4.3 gives its height.",
+      "description": "While every landing the Inbox holds is certified, whatever sequence of landings, recoveries, settings calls and rollbacks led to it, every checkpoint it holds above S, and every one a landing saved in the SignalService, was signed by more than two-thirds of the voting power of the set that 4.3 gives its height.",
       "assumptions": ["settlement_committee"],
       "evidence": {
         "CURRENT_EN-6f1f4c2fc991c6a4": [
           "Etna.Design.Settlement.landed_checkpoints_signed"
+        ]
+      }
+    },
+    {
+      "id": "ETNA-22425-VERIFIER-ROLLBACK",
+      "status": "proved",
+      "scope": "conditional decoded specification property only",
+      "description": "After any landings that a failed verifier accepted, the settlement rollback restores exactly the checkpoint, landing records and landing checkpoints from before the first of them, and leaves no earlier recovery authorization usable. From then on, a message the L1 Bridge completes, on a retry too, is proven against a checkpoint from before the start or one that the 4.3 committee signed.",
+      "assumptions": ["settlement_committee", "verifier_rollback"],
+      "evidence": {
+        "CURRENT_EN-6a2e863778c29ac9": [
+          "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints",
+          "Etna.Design.Settlement.rollback_restores_trusted",
+          "Etna.Design.Settlement.rollback_voids_authorizations"
         ]
       }
     },
@@ -641,10 +656,11 @@
       ]
     },
     "RECOV-8-27a": {
-      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the SignalService held at the start, or of one the Inbox still holds, which a certified landing at the end of a chain from the start record wrote. The rollback, its revocation of RETRIABLE messages, fees and quotas remain outside the model.",
+      "reason": "Over every decoded call sequence, a message the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Run with the Inbox on L1, that root is the state root of a checkpoint the SignalService held at the start, or of one the Inbox still holds, which a certified landing at the end of a chain from the start record wrote. After a rollback that returns each message left RETRIABLE since the first bad landing to NEW, every message the Bridge completes, on a retry too, has a proof against a checkpoint held at that moment, from before the start or signed by its 4.3 committee. That revocation is a premise on the upgrade. Pausing, fees and quotas remain outside the model.",
       "theorems": [
         "Etna.Design.Bridge.consumed_message_was_verified",
-        "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint"
+        "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint",
+        "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints"
       ]
     },
     "RECOV-8-47": {
@@ -683,12 +699,13 @@
       "theorems": ["Etna.Design.L2StakingProtocol.recover_checks_current_state"]
     },
     "RECOV-8.3-12": {
-      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; rollback upgrades are not modeled.",
+      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; only the rollback after verifier failure does, and it keeps the generation.",
       "theorems": [
         "Etna.Design.Funds.checkpoints_only_grow",
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
         "Etna.Design.Land.reachable_recoverWithFallback",
-        "Etna.Design.Land.recovery_lands_again"
+        "Etna.Design.Land.recovery_lands_again",
+        "Etna.Design.Settlement.rollback_restores_trusted"
       ]
     },
     "RECOV-8.3-3": {
@@ -964,6 +981,41 @@
     "COMM-4.3-14": {
       "reason": "In any sequence of landings and recoveries, the sets that sign a recovered generation’s landed blocks follow from its generation record’s fallback keys and that generation’s own landed post-states, never from the old generation’s validator state. That nodes discard the old generation’s pending updates is not modeled.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
+    },
+    "RECOV-8-27": {
+      "reason": "After any calls since the first bad landing, the modeled rollback sets lastCheckpoint, the landing records and the landings’ SignalService checkpoints to exactly those of the state before it. Every later record is gone, so none can be a proof’s parent, and the checkpoints from before the start stay. Snapshot import and how a voided checkpoint is made unusable are not modeled. No contract implements the rollback; its upgrade must.",
+      "theorems": ["Etna.Design.Settlement.rollback_restores_trusted"]
+    },
+    "RECOV-8-28": {
+      "reason": "The rollback’s target is the state before the first bad landing, across generations. When no landing is trusted, that state holds the start write’s record alone, so the rollback restores S and its hash, inside a later generation too. How the DAO finds the first bad landing is not modeled. No contract implements the rollback; its upgrade must.",
+      "theorems": ["Etna.Design.Settlement.rollback_restores_trusted"]
+    },
+    "RECOV-8-31": {
+      "reason": "The rollback raises the current recovery nonce by one, and no recovery authorized with an earlier nonce executes after it, whatever modeled calls come between. No contract implements the rollback; its upgrade must.",
+      "theorems": [
+        "Etna.Design.Settlement.rollback_restores_trusted",
+        "Etna.Design.Settlement.rollback_voids_authorizations"
+      ]
+    },
+    "RECOV-8-32": {
+      "reason": "The rollback leaves the generation, the slot 258 records and the settings as they are. No contract implements the rollback; its upgrade must.",
+      "theorems": ["Etna.Design.Settlement.rollback_restores_trusted"]
+    },
+    "RECOV-8-33": {
+      "reason": "While the generation’s start height is above c, no landing succeeds in it, whatever modeled calls come between and whatever the verifier accepts.",
+      "theorems": ["Etna.Design.Settlement.no_landing_below_start"]
+    },
+    "RECOV-8-34": {
+      "reason": "After the rollback, the owner’s recovery for the restored c and the new nonce succeeds while the counters fit, and the next generation starts at c. That the DAO issues it, and the landing that follows, are not shown here.",
+      "theorems": ["Etna.Design.Settlement.history_recovers_at_checkpoint"]
+    },
+    "RECOV-8.3-10": {
+      "reason": "The rollback keeps the current nonce and adds one to it; it fails when the result does not fit in a uint256. No contract implements the rollback; its upgrade must.",
+      "theorems": ["Etna.Design.Settlement.rollback_restores_trusted"]
+    },
+    "RECOV-8.3-13": {
+      "reason": "An authorization for an earlier nonce fails in every state after the rollback, also when c returns to the value it names. No contract implements the rollback; its upgrade must.",
+      "theorems": ["Etna.Design.Settlement.rollback_voids_authorizations"]
     }
   }
 }

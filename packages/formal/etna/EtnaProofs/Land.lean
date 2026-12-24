@@ -278,7 +278,7 @@ theorem same_nonce_same_generation {rules : LandRules} {initial final : Inbox}
       · contradiction
 
 /-- With every recorded generation at most the current one, recovery records the next. -/
-private theorem recover_succeeds {inbox : Inbox} {settings : FallbackSettings}
+theorem recover_succeeds {inbox : Inbox} {settings : FallbackSettings}
     {generation l1Block timestamp validUntil : Nat}
     (current : inbox.generation = some generation)
     (origins : ∀ entry ∈ inbox.origins, entry.1 ≤ generation)

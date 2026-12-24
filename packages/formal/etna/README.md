@@ -264,8 +264,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   node use the fallback key set at every landed height of the new generation, whatever L2
   staking state c holds. Regressions reject each failing check and accept a valid landing, and a
   fixture whose snapshot a captured committee holds recovers and then lands c + 1 with a
-  fallback commit. Reentrancy, events, voided records and standalone calls to `scheduleRules`
-  and `scheduleStop` are outside the model.
+  fallback commit. Reentrancy, events and standalone calls to `scheduleRules` and `scheduleStop`
+  are outside the model. `Settlement` models voided records.
 
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
@@ -325,30 +325,67 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 
   The modeled calls include no upgrade. The single exception to "Finality" in the
   specification is the settlement rollback that a DAO upgrade executes after verifier failure
-  (RECOV-8-27), so it is outside these theorems. Regressions land twice from S, recover between
+  (RECOV-8-27), which `Settlement` models. Regressions land twice from S, recover between
   two landings, and process one Bridge message against a landing's checkpoint and one against
   the Unzen checkpoint at S. They also reject a message whose root is no saved checkpoint, and
   they show every premise satisfiable on one fixture.
 
-- [`Settlement`](EtnaModel/Settlement.lean) composes the landing, recovery and committee rules.
-  `History` is the start write followed by any sequence of modeled Inbox calls. In every state
-  of a history, `landed_checkpoints_signed` proves that each checkpoint above S was signed by
-  the committee that 4.3 prescribes. A chain of certified landings leads to it from the record
-  at its generation's start. Its block carries a commit of more than two-thirds of the voting
-  power of the set for its height. That set follows from the generation record's fallback keys
-  and the landed blocks' own post-states, across landings with any retained parent and across
-  recoveries. The premises are:
+- [`Settlement`](EtnaModel/Settlement.lean) composes the landing, recovery, committee and Bridge
+  rules, and models the rollback after verifier failure (section 8). `History` is the start write
+  followed by any sequence of Inbox calls, Bridge calls and rollbacks. A landing in it is either
+  certified, or one that a failed verifier accepted and about which nothing is known.
 
-  - `VerifierSound`, as in `Funds`.
+  While every landing the Inbox holds is certified, a rolled-back state included:
+
+  - `landed_checkpoints_signed`: the committee that 4.3 prescribes signed each checkpoint above
+    S. A chain of certified landings leads to the checkpoint from the record at its generation's
+    start. Its block carries a commit of more than two-thirds of the voting power of the set for
+    its height. That set follows from the generation record's fallback keys and the landed
+    blocks' own post-states, across landings with any retained parent, recoveries and rollbacks.
+  - `bridge_pays_for_signed_checkpoints`: a message that was `NEW` at the start write and that the
+    Bridge completes, on a retry too, has a proof against a checkpoint that the SignalService
+    holds at that moment. The checkpoint is from before the start, or a landing saved it and the
+    committee signed it.
+
+  After a failure, whatever calls and bad landings came since:
+
+  - `rollback_restores_trusted`: the rollback restores the checkpoint, the landing records and
+    the SignalService checkpoints of the state before the first bad landing, and changes nothing
+    else but the recovery nonce, which it increments. It voids every later record and loses no
+    trusted one.
+  - `rollback_voids_authorizations`: no recovery authorized before the rollback executes after it.
+  - `no_landing_below_start` and `history_recovers_at_checkpoint`: when a recovery happened above
+    the restored checkpoint, its generation can land nothing. The owner's new recovery from the
+    restored checkpoint succeeds and starts the next generation there.
+
+  The premises are:
+
+  - `VerifierSound`, as in `Funds`, for the landings that `History` calls certified
+    (`accepted_landing_certified`).
   - `ExecutionOpensPostState`: the decision words that a later landing opens at a landed
     terminal block are those its execution produced. The execution proofs discharge it.
-  - Each landing's reference block is on the Inbox's own L1 chain, so the slot 258 record that
-    the guest opens in it is one the Inbox held. `land` reads the block hash from L1 itself.
+  - Each certified landing's reference block is on the Inbox's own L1 chain, so the slot 258
+    record that the guest opens in it is one the Inbox held. `land` reads the block hash from L1
+    itself.
   - `SetHashBinds` and `FallbackHashBinds`: a validator-set hash and a fallback key hash each
     bind one set. Both take the hash as ideal.
+  - The rollback names the state before the first bad landing as trusted, and the same upgrade
+    revokes each message that became `RETRIABLE` since then (`Revokes`, RECOV-8-27a). The DAO
+    discharges both when it writes the upgrade.
 
-  The [regression](tests/Settlement.lean) meets every premise on one history. It lands five
-  times over two generations, with a parent at o, at o + 1, later than that and below c.
+  The contracts hold no rollback code: the specification leaves it to the upgrade. These theorems
+  say what that upgrade must do, not that an implementation does it. Outside the model are the
+  pause (RECOV-8-25), payments made between the bad landing and the rollback, which stay lost
+  (RECOV-8-35), other contracts that read a bad checkpoint, the staking ledger and node rules
+  under a rollback, and the landing that follows the new recovery, which needs the premises of
+  `recovery_lands_again`.
+
+  The [regression](tests/Settlement.lean) meets every premise on one history. It lands four times,
+  with a parent at o, at o + 1, later than that and below c. The verifier then accepts two
+  made-up landings with a recovery between them. The rollback returns to the last trusted
+  landing, a new recovery follows, and the next generation lands. One Bridge message waits for a
+  retry from before the failure and still completes, one must be proven again, and one was paid
+  against a made-up root and stays paid.
 
 - [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
   "Finality" and "Slashing scope"). Who answers for a conflict depends on who signs:
@@ -408,7 +445,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   and the stored proposer belong to CometBFT and are outside the model.
 
 Cryptographic authentication, EVM execution, receipt encoding and refinement to the contracts,
-client or proof guests remain external. Bridge fees, quotas, recall and rollback, the switching
+client or proof guests remain external. Bridge fees, quotas and recall, the switching
 multisig's origin latch and its subsequent node and guest checks are outside the models. The current
 specification treats unbacked L2 TAIKO and false landings separately. An accepted landing can
 still permit an unbacked token withdrawal through the bridge.
@@ -447,12 +484,13 @@ the order and width of two packed leaves.
 ## Coverage
 
 The clause inventory has 79 partial and 535 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 94 partial, 31 supporting and 413 deferred binding rules. It also lists 46 deferred
+has 102 partial, 31 supporting and 405 deferred binding rules. It also lists 46 deferred
 assumptions and limitations and 173 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
-Every theorem cites a clause. The eight claims in `current-coverage.json` cover bitmap decoding,
+Every theorem cites a clause. The nine claims in `current-coverage.json` cover bitmap decoding,
 quorum overlap, fund safety, checkpoint growth, committee signatures on every settled
-checkpoint, accountable finality, candidate slashability and staking ledger invariants.
+checkpoint, the rollback after verifier failure, accountable finality, candidate slashability
+and staking ledger invariants.
 
 ## Review surface
 

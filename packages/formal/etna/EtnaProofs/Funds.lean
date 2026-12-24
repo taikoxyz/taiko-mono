@@ -131,9 +131,9 @@ private theorem signals_at_or_below {rules : LandRules} {genesisHeight startHash
 /-- Checkpoints only grow. From every reachable Inbox state, each modeled call keeps or raises c,
 leaves the slot 257 record at every height at or below c as it was (none is overwritten,
 removed or added there), and keeps every SignalService checkpoint a landing saved readable with
-the same height, hash and state root. The modeled calls include no rollback: the spec's single
+the same height, hash and state root. The modeled calls include no upgrade: the spec's single
 exception, the settlement rollback a DAO upgrade executes after verifier failure (RECOV-8-27),
-is outside them. -/
+is `Settlement.rollback`. -/
 theorem checkpoints_only_grow {rules : LandRules} {genesisHeight startHash : Nat}
     {inbox next : Inbox} (reachable : Reachable rules genesisHeight startHash inbox)
     (step : Step rules inbox next) :
@@ -353,6 +353,22 @@ private theorem verified_hop {resolveRoot : Nat → Option Hash}
           exact ⟨rfl, checks.2⟩
         next => exact absurd verified (by simp [throw, throwThe, MonadExceptOf.throw])
 
+/-- A proof that the L1 SignalService accepts checks against the state root of a checkpoint it
+holds: one it held at the start, or one that a landing saved. -/
+theorem verified_signal_checkpoint {atStart : List Saved} {inbox : Inbox}
+    {verifyMerkle : Hash → Hash → Hash → Bool} {slot : Hash} {proof : Option HopProof}
+    (verified : verifySignalReceived (checkpointStateRoot (checkpointStore atStart inbox))
+      verifyMerkle slot proof = .ok ()) :
+    ∃ hop, proof = some hop ∧
+      ((∃ root, ⟨hop.blockId, root⟩ ∈ atStart ∧ verifyMerkle root slot hop.merkleProof = true) ∨
+        ∃ signal, inbox.signalAt hop.blockId = some signal ∧
+          verifyMerkle signal.stateRoot slot hop.merkleProof = true) := by
+  obtain ⟨hop, isHop, resolved, merkle⟩ := verified_hop verified
+  refine ⟨hop, isHop, ?_⟩
+  rcases store_root resolved with ⟨signal, saved, root⟩ | held
+  · exact Or.inr ⟨signal, saved, root ▸ merkle⟩
+  · exact Or.inl ⟨_, held, merkle⟩
+
 /-- Bridge funds. Run the Inbox and the L1 Bridge together, with `usesBeaconRoots` false as on L1
 (START-10-5). Each message that was NEW when the run began and that the Bridge leaves RETRIABLE or
 DONE was processed by a call whose Merkle proof checks against the state root of a checkpoint in the
@@ -388,19 +404,18 @@ theorem consumed_message_proven_against_saved_checkpoint {rules : LandRules}
           CertifiedCheckpoint rules guest valid (startRecord genesisHeight startHash) signal) := by
   obtain ⟨before, resolveRoot, proof, invoked, after, split, -, verified⟩ :=
     Bridge.consumed_message_was_verified adapters s calls message fresh consumed
-  obtain ⟨hop, rfl, resolved, merkle⟩ := verified_hop verified
   obtain ⟨earlier, isResolution, kept⟩ :=
     run_roots run _ (by rw [split]; exact List.mem_append_right _ List.mem_cons_self)
-  simp only at isResolution
-  rw [isResolution] at resolved
-  have read : checkpointStateRoot (checkpointStore atStart earlier) hop.blockId =
-      some hop.rootHash := by
-    simpa [stateRoot, l1] using resolved
-  refine ⟨before, resolveRoot, hop, invoked, after, split, ?_⟩
-  rcases store_root read with ⟨signal, savedThen, root⟩ | held
+  have onL1 : resolveRoot = checkpointStateRoot (checkpointStore atStart earlier) := by
+    funext blockId
+    simp only at isResolution
+    simp [isResolution, stateRoot, l1]
+  rw [onL1] at verified
+  obtain ⟨hop, rfl, held | ⟨signal, savedThen, merkle⟩⟩ := verified_signal_checkpoint verified
+  · exact ⟨before, resolveRoot, hop, invoked, after, split, Or.inl held⟩
   · have savedNow := kept _ _ savedThen
-    exact Or.inr ⟨signal, savedNow, root ▸ merkle, (reachable_checkpoints_certified sound
-      (run_reachable run)).2 signal (List.mem_of_find?_eq_some savedNow)⟩
-  · exact Or.inl ⟨_, held, merkle⟩
+    exact ⟨before, resolveRoot, hop, invoked, after, split, Or.inr ⟨signal, savedNow, merkle,
+      (reachable_checkpoints_certified sound (run_reachable run)).2 signal
+        (List.mem_of_find?_eq_some savedNow)⟩⟩
 
 end Etna.Design.Funds

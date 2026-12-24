@@ -1,17 +1,19 @@
 import EtnaModel.Settlement
 import EtnaProofs.L2StakingProtocol
+import EtnaProofs.Funds
 import EtnaProofs.Land
 import EtnaProofs.LandingSegment
 import EtnaProofs.PerBlockGuest
 
 namespace Etna.Design.Settlement
 open PerBlockCommittee PerBlockGuest LandingSegment L2StakingProtocol Land Funds
+  SignalService
 
 /-! ### Slot 258 and the order of the records -/
 
-/-- What every state of a history satisfies. Generation 0 starts at S. A record above a
-generation's start belongs to that generation or a later one, and no record or slot 258 entry is of
-a later generation than the current one. -/
+/-- What every Inbox of a history satisfies, trusted or not. Generation 0 starts at S. A record
+above a generation's start belongs to that generation or a later one, and no record or slot 258
+entry is of a later generation than the current one. c has a record, and nothing is above it. -/
 private structure Ordered (genesisHeight : Nat) (inbox : Inbox) : Prop where
   start : ∃ origin, inbox.originAt 0 = some origin ∧ origin.height = genesisHeight
   current : ∃ generation, inbox.generation = some generation ∧
@@ -21,6 +23,10 @@ private structure Ordered (genesisHeight : Nat) (inbox : Inbox) : Prop where
   above : ∀ record ∈ inbox.landings, ∀ generation origin,
     inbox.originAt generation = some origin → origin.height < record.height →
       generation ≤ record.generation
+  saved : ∀ signal ∈ inbox.signals, signal.height ≤ inbox.checkpoint
+  tip : ∃ record, inbox.landingAt inbox.checkpoint = some record ∧
+    record.elHash = inbox.checkpointHash
+  fits : inbox.timing.fitsStorage = true ∧ inbox.checkpoint < limit48
 
 private theorem originAt_mem {inbox : Inbox} {generation : Nat} {origin : GenerationOrigin}
     (found : inbox.originAt generation = some origin) : (generation, origin) ∈ inbox.origins := by
@@ -28,20 +34,20 @@ private theorem originAt_mem {inbox : Inbox} {generation : Nat} {origin : Genera
   have same : entry.1 = generation := by simpa using List.find?_some atGeneration
   exact same ▸ List.mem_of_find?_eq_some atGeneration
 
-/-- What a call other than `land` does to c, the records and slot 258: nothing, or a recovery
-records the next generation at c. -/
-private theorem called_cases {rules : LandRules} {inbox next : Inbox} (step : Step rules inbox next)
-    (kept : next.landings = inbox.landings) :
-    next.signals = inbox.signals ∧ next.checkpoint = inbox.checkpoint ∧
-      ((next.generation = inbox.generation ∧ next.origins = inbox.origins) ∨
-        ∃ generation origin, inbox.generation = some generation ∧
-          next.generation = some (generation + 1) ∧
-          next.origins = (generation + 1, origin) :: inbox.origins ∧
-          origin.height = inbox.checkpoint) := by
+/-- A call is a `land`, or it keeps c, the records and the landing checkpoints. Then it keeps slot
+258 too, or it is a recovery that records the next generation at c. -/
+private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step rules inbox next) :
+    (∃ env input leaves proof, land rules env inbox input leaves proof = some next) ∨
+      (next.landings = inbox.landings ∧ next.signals = inbox.signals ∧
+        next.checkpoint = inbox.checkpoint ∧ next.checkpointHash = inbox.checkpointHash ∧
+        next.timing = inbox.timing ∧
+        ((next.generation = inbox.generation ∧ next.origins = inbox.origins) ∨
+          ∃ generation origin, inbox.generation = some generation ∧
+            next.generation = some (generation + 1) ∧
+            next.origins = (generation + 1, origin) :: inbox.origins ∧
+            origin.height = inbox.checkpoint)) := by
   cases step with
-  | landed accepted =>
-    obtain ⟨_, _, _, _, -, -, -, -, -, rfl⟩ := land_spec.mp accepted
-    exact absurd (congrArg List.length kept) (by simp)
+  | landed accepted => exact Or.inl ⟨_, _, _, _, accepted⟩
   | recover accepted =>
     unfold recover at accepted
     obtain ⟨generation, current, rest⟩ := Option.bind_eq_some_iff.mp accepted
@@ -53,16 +59,31 @@ private theorem called_cases {rules : LandRules} {inbox next : Inbox} (step : St
       split at written
       next =>
         cases Option.some.inj written
-        exact ⟨rfl, rfl, Or.inr ⟨generation, _, current, rfl, rfl, rfl⟩⟩
+        exact Or.inr ⟨rfl, rfl, rfl, rfl, rfl, Or.inr ⟨generation, _, current, rfl, rfl, rfl⟩⟩
       next => contradiction
     next => contradiction
-  | setMinTotalStake _ | setFallbackKeys _ => exact ⟨rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
+  | setMinTotalStake _ | setFallbackKeys _ =>
+    exact Or.inr ⟨rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
   | invalidateRecoveryNonce accepted =>
     unfold invalidateRecoveryNonce at accepted
     split at accepted
     · cases Option.some.inj accepted
-      exact ⟨rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
+      exact Or.inr ⟨rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
     · contradiction
+
+private theorem called_cases {rules : LandRules} {inbox next : Inbox} (step : Step rules inbox next)
+    (kept : next.landings = inbox.landings) :
+    next.signals = inbox.signals ∧ next.checkpoint = inbox.checkpoint ∧
+      next.checkpointHash = inbox.checkpointHash ∧ next.timing = inbox.timing ∧
+      ((next.generation = inbox.generation ∧ next.origins = inbox.origins) ∨
+        ∃ generation origin, inbox.generation = some generation ∧
+          next.generation = some (generation + 1) ∧
+          next.origins = (generation + 1, origin) :: inbox.origins ∧
+          origin.height = inbox.checkpoint) := by
+  rcases step_cases step with ⟨_, _, _, _, accepted⟩ | ⟨-, change⟩
+  · obtain ⟨_, _, _, _, -, -, -, -, -, rfl⟩ := land_spec.mp accepted
+    exact absurd (congrArg List.length kept) (by simp)
+  · exact change
 
 private theorem originAt_cons {inbox next : Inbox} {generation other : Nat}
     {origin : GenerationOrigin} (written : next.origins = (generation, origin) :: inbox.origins) :
@@ -80,7 +101,7 @@ private theorem called_keeps_origins {rules : LandRules} {genesisHeight : Nat} {
     (kept : next.landings = inbox.landings) {generation : Nat} {origin : GenerationOrigin}
     (found : inbox.originAt generation = some origin) :
     next.originAt generation = some origin := by
-  obtain ⟨-, -, ⟨-, same⟩ | ⟨current, _, isCurrent, -, written, -⟩⟩ := called_cases step kept
+  obtain ⟨-, -, -, -, ⟨-, same⟩ | ⟨current, _, isCurrent, -, written, -⟩⟩ := called_cases step kept
   · rw [Inbox.originAt, same]
     exact found
   · obtain ⟨g, isG, origins, -⟩ := ordered.current
@@ -94,7 +115,7 @@ private theorem start_state {owner : Nat} {settings : FallbackSettings} {timing 
     {inbox : Inbox}
     (started : start { owner, settings, timing, schedule, recoveryNonce := nonce }
       genesisHeight l1Block timestamp startHash = some inbox) :
-    Ordered genesisHeight inbox ∧ inbox.checkpoint = genesisHeight ∧
+    Ordered genesisHeight inbox ∧
       inbox.landings = [startRecord genesisHeight startHash] ∧ inbox.signals = [] := by
   unfold start at started
   split at started
@@ -102,10 +123,13 @@ private theorem start_state {owner : Nat} {settings : FallbackSettings} {timing 
     obtain ⟨next, recorded, rfl⟩ := Option.map_eq_some_iff.mp started
     unfold recordOrigin at recorded
     split at recorded
-    next =>
+    next fits =>
       cases Option.some.inj recorded
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at fits
       refine ⟨⟨⟨⟨genesisHeight, l1Block, timestamp, settings.keysHash, timing⟩, rfl, rfl⟩,
-        ⟨0, rfl, ?_, ?_⟩, ?_, ?_⟩, rfl, rfl, rfl⟩
+        ⟨0, rfl, ?_, ?_⟩, ?_, ?_, fun _ listed ↦ absurd listed List.not_mem_nil,
+        ⟨startRecord genesisHeight startHash, by simp [Inbox.landingAt, startRecord], rfl⟩,
+        fits.1.2, fits.2.1⟩, rfl, rfl⟩
       · intro entry listed
         rw [List.mem_singleton.mp listed]
         exact Nat.le_refl _
@@ -126,10 +150,14 @@ private theorem called_ordered {rules : LandRules} {genesisHeight : Nat} {inbox 
     (ordered : Ordered genesisHeight inbox) (step : Step rules inbox next)
     (kept : next.landings = inbox.landings) : Ordered genesisHeight next := by
   obtain ⟨startOrigin, atStart, startHeight⟩ := ordered.start
-  refine ⟨⟨startOrigin, called_keeps_origins ordered step kept atStart, startHeight⟩, ?_, ?_, ?_⟩
+  obtain ⟨sameSignals, sameC, sameHash, sameTiming, change⟩ := called_cases step kept
+  refine ⟨⟨startOrigin, called_keeps_origins ordered step kept atStart, startHeight⟩, ?_, ?_, ?_,
+    by rw [sameSignals, sameC]; exact ordered.saved,
+    by rw [Inbox.landingAt, kept, sameC, sameHash]; exact ordered.tip,
+    by rw [sameTiming, sameC]; exact ordered.fits⟩
   all_goals
-    obtain ⟨-, sameC, ⟨sameGeneration, sameOrigins⟩ | ⟨current, origin, isCurrent, isNext, written,
-      atC⟩⟩ := called_cases step kept
+    obtain ⟨sameGeneration, sameOrigins⟩ | ⟨current, origin, isCurrent, isNext, written, atC⟩ :=
+      change
   · rw [sameGeneration, sameOrigins, kept]
     exact ordered.current
   · obtain ⟨g, isG, origins, records⟩ := ordered.current
@@ -166,7 +194,10 @@ private theorem landed_ordered {rules : LandRules} {genesisHeight : Nat} {env : 
   have same : g = current := Option.some.inj (isG.symm.trans isCurrent)
   have advanced : inbox.checkpoint < input.lastHeight := checks.2.2.1
   refine ⟨ordered.start, ⟨current, isCurrent, origins, fun record listed ↦ ?_⟩,
-    fun record listed ↦ ?_, fun record listed generation origin found higher ↦ ?_⟩
+    fun record listed ↦ ?_, fun record listed generation origin found higher ↦ ?_,
+    fun signal listed ↦ ?_,
+    ⟨⟨input.lastHeight, input.lastBlockHash, input.lastCometHash, g, inbox.checkpoint⟩,
+      by simp [Inbox.landingAt], rfl⟩, ordered.fits.1, checks.2.2.2.1⟩
   · rcases List.mem_cons.mp listed with rfl | old
     · exact Nat.le_of_eq same
     · exact records record old
@@ -178,6 +209,9 @@ private theorem landed_ordered {rules : LandRules} {genesisHeight : Nat} {env : 
       dsimp only at this ⊢
       omega
     · exact ordered.above record old generation origin found higher
+  · rcases List.mem_cons.mp listed with rfl | old
+    · exact Nat.le_refl _
+    · exact Nat.le_trans (ordered.saved signal old) (Nat.le_of_lt advanced)
 
 /-! ### Which landings lead to a record -/
 
@@ -214,20 +248,38 @@ private theorem Lands.mono {rules : LandRules} {guest : GuestRules} {valid : Exe
   obtain ⟨recorded, ⟨base, listed, first⟩, chained, certified, last⟩ := lands
   exact ⟨origins _ _ recorded, ⟨base, records _ listed, first⟩, chained, certified, last⟩
 
+private theorem AllLanded.mono {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
+    {genesisHeight startHash : Nat} {inbox next : Inbox}
+    (all : AllLanded rules guest valid genesisHeight startHash inbox)
+    (origins : ∀ generation origin, inbox.originAt generation = some origin →
+      next.originAt generation = some origin)
+    (sameRecords : next.landings = inbox.landings) (sameSignals : next.signals = inbox.signals) :
+    AllLanded rules guest valid genesisHeight startHash next := by
+  have keeps := fun {origin links record signal}
+      (lands : Lands rules guest valid inbox origin links record signal) ↦
+    lands.mono origins fun _ listed ↦ sameRecords ▸ listed
+  unfold AllLanded
+  rw [sameRecords, sameSignals]
+  refine ⟨fun record listed ↦ (all.1 record listed).imp_right ?_, fun signal listed ↦ ?_⟩
+  · rintro ⟨signal, inSignals, origin, links, lands⟩
+    exact ⟨signal, inSignals, origin, links, keeps lands⟩
+  · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
+    exact ⟨record, inLandings, origin, links, keeps lands⟩
+
 private theorem landed_all {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
     {genesisHeight startHash : Nat} {env : L1Env} {inbox next : Inbox} {input : LandInput}
     {leaves : List Hash} {proof : List UInt8} (ordered : Ordered genesisHeight inbox)
     (all : AllLanded rules guest valid genesisHeight startHash inbox)
-    (accepted : land rules env inbox input leaves proof = some next)
-    (sound : ∀ st, rules.verifyProof (rules.statementHash st) proof = true →
-      CertifiedLanding rules guest valid st)
+    {verifyProof : Hash → List UInt8 → Bool}
+    (accepted : land { rules with verifyProof } env inbox input leaves proof = some next)
+    (certified : LandsCertified rules guest valid env inbox input leaves)
     (reads : ∀ generation origin, guest.openOrigin (env.blockHash input.l1ReferenceBlockNumber)
       generation = some origin → inbox.originAt generation = some origin) :
     AllLanded rules guest valid genesisHeight startHash next := by
   obtain ⟨g, startHeight, parent, _, isG, isStart, atParent, -, checks, rfl⟩ :=
     land_spec.mp accepted
-  obtain ⟨fromStart, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
-  obtain ⟨origin, opened, originKeys, segment, certifies⟩ := sound _ verified
+  obtain ⟨origin, opened, originKeys, segment, certifies⟩ := certified _ _ isG atParent
+  have fromStart := checks.1
   have recorded : inbox.originAt g = some origin := reads _ _ opened
   have height : startHeight = origin.height := by
     simp only [Inbox.generationStartHeight, isG, recorded, Option.bind_eq_bind, Option.bind_some,
@@ -428,85 +480,339 @@ private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : E
     · rw [recordHeight, ← terminalHeight, recordComet, ← terminalComet]
       exact enough
 
+/-! ### The rollback -/
+
+/-- `inbox` holds everything `trusted` held, below what landings added since. -/
+private structure Extends (trusted inbox : Inbox) : Prop where
+  landings : ∃ newer, inbox.landings = newer ++ trusted.landings ∧
+    ∀ record ∈ newer, trusted.checkpoint < record.height
+  signals : ∃ newer, inbox.signals = newer ++ trusted.signals ∧
+    ∀ signal ∈ newer, trusted.checkpoint < signal.height
+  checkpoint : trusted.checkpoint ≤ inbox.checkpoint
+  origins : ∀ generation origin, trusted.originAt generation = some origin →
+    inbox.originAt generation = some origin
+
+private theorem extends_landed {rules : LandRules} {env : L1Env} {trusted inbox next : Inbox}
+    {input : LandInput} {leaves : List Hash} {proof : List UInt8} (grown : Extends trusted inbox)
+    (accepted : land rules env inbox input leaves proof = some next) : Extends trusted next := by
+  obtain ⟨_, _, _, _, -, -, -, -, checks, rfl⟩ := land_spec.mp accepted
+  have advanced : inbox.checkpoint < input.lastHeight := checks.2.2.1
+  have low := grown.checkpoint
+  obtain ⟨records, sameRecords, recordsAbove⟩ := grown.landings
+  obtain ⟨signals, sameSignals, signalsAbove⟩ := grown.signals
+  refine ⟨⟨_ :: records, congrArg _ sameRecords, fun record listed ↦ ?_⟩,
+    ⟨_ :: signals, congrArg _ sameSignals, fun signal listed ↦ ?_⟩, by dsimp only; omega,
+    grown.origins⟩
+  · rcases List.mem_cons.mp listed with rfl | old
+    · exact Nat.lt_of_le_of_lt low advanced
+    · exact recordsAbove record old
+  · rcases List.mem_cons.mp listed with rfl | old
+    · exact Nat.lt_of_le_of_lt low advanced
+    · exact signalsAbove signal old
+
+private theorem extends_called {rules : LandRules} {genesisHeight : Nat}
+    {trusted inbox next : Inbox} (grown : Extends trusted inbox)
+    (ordered : Ordered genesisHeight inbox) (step : Step rules inbox next)
+    (kept : next.landings = inbox.landings) : Extends trusted next := by
+  obtain ⟨sameSignals, sameC, -⟩ := called_cases step kept
+  exact ⟨kept ▸ grown.landings, sameSignals ▸ grown.signals, sameC ▸ grown.checkpoint,
+    fun generation origin found ↦
+      called_keeps_origins ordered step kept (grown.origins generation origin found)⟩
+
+private theorem filter_newer {α : Type} {newer older : List α} {height : α → Nat} {bound : Nat}
+    (above : ∀ entry ∈ newer, bound < height entry) (below : ∀ entry ∈ older, height entry ≤ bound) :
+    (newer ++ older).filter (fun entry ↦ height entry ≤ bound) = older := by
+  rw [List.filter_append, List.filter_eq_nil_iff.mpr, List.nil_append, List.filter_eq_self]
+  · exact fun entry listed ↦ decide_eq_true (below entry listed)
+  · intro entry listed
+    have := above entry listed
+    simpa using this
+
+private theorem rollback_exact {genesisHeight : Nat} {trusted inbox : Inbox}
+    (ordered : Ordered genesisHeight trusted) (grown : Extends trusted inbox)
+    (nonce : inbox.recoveryNonce + 1 < limit256) :
+    rollback inbox trusted.checkpoint = some { inbox with
+      checkpoint := trusted.checkpoint, checkpointHash := trusted.checkpointHash,
+      landings := trusted.landings, signals := trusted.signals,
+      recoveryNonce := inbox.recoveryNonce + 1 } := by
+  obtain ⟨records, sameRecords, recordsAbove⟩ := grown.landings
+  obtain ⟨signals, sameSignals, signalsAbove⟩ := grown.signals
+  obtain ⟨tip, atTip, tipHash⟩ := ordered.tip
+  have found : inbox.landingAt trusted.checkpoint = some tip := by
+    rw [Inbox.landingAt, sameRecords, List.find?_append, List.find?_eq_none.mpr, Option.none_or]
+    · exact atTip
+    · intro record listed
+      have := recordsAbove record listed
+      simp only [beq_iff_eq]
+      omega
+  simp only [rollback, found, Option.bind_eq_bind, Option.bind_some, nonce, ite_true, sameRecords,
+    sameSignals, tipHash, filter_newer (height := Checkpoint.height) recordsAbove ordered.bounded,
+    filter_newer (height := Signal.height) signalsAbove ordered.saved]
+
 /-! ### Every state of a history -/
 
+/-- What `Proven` says before the committee's signatures are read off. -/
+private def Backed (adapters : Bridge.Adapters) (atStart : List Saved) (inbox : Inbox)
+    (message : Hash) : Prop :=
+  Proven adapters atStart inbox (fun _ ↦ True) message
+
+private theorem verified_backed {adapters : Bridge.Adapters} {atStart : List Saved}
+    {inbox : Inbox} {message : Hash} {proof : Option HopProof}
+    (verified : verifySignalReceived (l1StateRoot atStart inbox) adapters.verifyMerkle
+      (adapters.signalSlot message) proof = .ok ()) : Backed adapters atStart inbox message := by
+  obtain ⟨hop, -, ⟨root, held, merkle⟩ | ⟨signal, saved, merkle⟩⟩ :=
+    verified_signal_checkpoint verified
+  · exact Or.inl ⟨_, held, _, merkle⟩
+  · exact Or.inr ⟨signal, List.mem_of_find?_eq_some saved, trivial, _, merkle⟩
+
+/-- A call that leaves a message `RETRIABLE` or `DONE` found it backed, or verified it now. -/
+private theorem call_backed {adapters : Bridge.Adapters} {atStart : List Saved} {inbox : Inbox}
+    {s next : Bridge.Contracts} {call : Bridge.Call} {message : Hash}
+    (accepted : Bridge.step adapters (l1StateRoot atStart inbox) s call = some next)
+    (backed : s.status message = .retriable → Backed adapters atStart inbox message)
+    (open_ : s.status message ≠ .done) (moved : next.status message ≠ .new) :
+    Backed adapters atStart inbox message := by
+  cases before : s.status message with
+  | done => exact absurd before open_
+  | retriable => exact backed before
+  | new =>
+    have ran : Bridge.run adapters s [(l1StateRoot atStart inbox, call)] = next := by
+      simp [Bridge.run, accepted]
+    have consumed : next.status message = .retriable ∨ next.status message = .done := by
+      cases after : next.status message with
+      | new => exact absurd after moved
+      | retriable => exact Or.inl rfl
+      | done => exact Or.inr rfl
+    rw [← ran] at consumed
+    obtain ⟨earlier, _, _, _, _, split, -, verified⟩ :=
+      Bridge.consumed_message_was_verified adapters s _ message before consumed
+    cases earlier with
+    | nil =>
+      obtain ⟨same, -⟩ := List.cons.inj split
+      obtain ⟨rfl, -⟩ := Prod.mk.inj same
+      exact verified_backed verified
+    | cons _ _ => simp at split
+
+/-- A call never takes a message out of `DONE`. -/
+private theorem done_stays {adapters : Bridge.Adapters} {resolveRoot : Nat → Option Hash}
+    {s next : Bridge.Contracts} {call : Bridge.Call} {message : Hash}
+    (accepted : Bridge.step adapters resolveRoot s call = some next)
+    (done : s.status message = .done) : next.status message = .done := by
+  cases call with
+  | processMessage other proof invoked =>
+    simp only [Bridge.step] at accepted
+    split at accepted
+    next isNew =>
+      split at accepted
+      · cases Option.some.inj accepted
+        have : message ≠ other := by rintro rfl; rw [done] at isNew; contradiction
+        simp [Bridge.Contracts.setStatus, this, done]
+      · contradiction
+    next => contradiction
+  | retryMessage other invoked =>
+    simp only [Bridge.step] at accepted
+    split at accepted
+    next =>
+      cases Option.some.inj accepted
+      by_cases same : message = other <;> simp [Bridge.Contracts.setStatus, same, done]
+    next => contradiction
+
+/-- What holds of a state while every landing it holds is certified. A message that was `NEW` in
+the first state of `states` and is `RETRIABLE` now is backed by a checkpoint still held. -/
+private structure Trusted (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
+    (adapters : Bridge.Adapters) (atStart : List Saved) (genesisHeight startHash : Nat)
+    (states : List L1State) (l1 : L1State) : Prop where
+  ordered : Ordered genesisHeight l1.inbox
+  landed : AllLanded rules guest valid genesisHeight startHash l1.inbox
+  backed : ∀ message, (∀ first ∈ states.getLast?, first.bridge.status message = .new) →
+    l1.bridge.status message = .retriable → Backed adapters atStart l1.inbox message
+
 private theorem history_state {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {genesisHeight startHash : Nat} {states : List Inbox}
-    (sound : VerifierSound rules guest valid)
-    (history : History rules guest genesisHeight startHash states) :
-    ∃ inbox past, states = inbox :: past ∧ Ordered genesisHeight inbox ∧
-      AllLanded rules guest valid genesisHeight startHash inbox ∧
-      ∀ earlier ∈ states, ∀ generation origin, earlier.originAt generation = some origin →
-        inbox.originAt generation = some origin := by
+    {adapters : Bridge.Adapters} {atStart : List Saved} {genesisHeight startHash : Nat}
+    {trusted : Option L1State} {states : List L1State}
+    (history : History rules guest valid adapters atStart genesisHeight startHash trusted states) :
+    ∃ l1 past, states = l1 :: past ∧ Ordered genesisHeight l1.inbox ∧
+      (∀ earlier ∈ states, ∀ generation origin,
+        earlier.inbox.originAt generation = some origin →
+          l1.inbox.originAt generation = some origin) ∧
+      Trusted rules guest valid adapters atStart genesisHeight startHash states (trusted.getD l1) ∧
+      ∀ last ∈ trusted, Extends last.inbox l1.inbox := by
+  have grow : ∀ {past : List L1State} {l1 next : L1State},
+      (∀ earlier ∈ l1 :: past, ∀ generation origin,
+        earlier.inbox.originAt generation = some origin →
+          l1.inbox.originAt generation = some origin) →
+      (∀ generation origin, l1.inbox.originAt generation = some origin →
+        next.inbox.originAt generation = some origin) →
+      ∀ earlier ∈ next :: l1 :: past, ∀ generation origin,
+        earlier.inbox.originAt generation = some origin →
+          next.inbox.originAt generation = some origin := by
+    intro past l1 next kept onward earlier listed generation origin found
+    rcases List.mem_cons.mp listed with rfl | old
+    · exact found
+    · exact onward _ _ (kept earlier old generation origin found)
   induction history with
-  | @start _ _ _ _ _ _ _ inbox started =>
-    obtain ⟨ordered, -, records, signals⟩ := start_state started
-    refine ⟨inbox, [], rfl, ordered, ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩,
-      fun earlier listed ↦ ?_⟩
-    · rw [records] at listed
-      exact Or.inl (List.mem_singleton.mp listed)
-    · rw [signals] at listed
-      exact absurd listed List.not_mem_nil
-    · rw [List.mem_singleton.mp listed]
+  | @start _ _ _ _ _ _ _ inbox bridge started =>
+    obtain ⟨ordered, records, signals⟩ := start_state started
+    refine ⟨_, [], rfl, ordered, ?_, ⟨ordered, ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩,
+      fun message isNew retriable ↦ ?_⟩, fun _ listed ↦ absurd listed (by simp)⟩
+    · intro earlier listed
+      rw [List.mem_singleton.mp listed]
       exact fun _ _ ↦ id
-  | @landed inbox next past env input _ _ _ accepted reads ih =>
-    obtain ⟨_, _, same, ordered, all, kept⟩ := ih
+    · rw [Option.getD_none, records] at listed
+      exact Or.inl (List.mem_singleton.mp listed)
+    · rw [Option.getD_none, signals] at listed
+      exact absurd listed List.not_mem_nil
+    · have fresh : bridge.status message = .new := isNew _ rfl
+      exact absurd (fresh.symm.trans retriable) (by decide)
+  | @landed l1 past inbox env input _ _ _ _ accepted certified reads ih =>
+    obtain ⟨_, _, same, ordered, kept, good, -⟩ := ih
     obtain ⟨rfl, rfl⟩ := List.cons.inj same
-    have sameOrigins : next.origins = inbox.origins := by
+    have fields : inbox.origins = l1.inbox.origins ∧
+        ∃ saved, inbox.signals = saved :: l1.inbox.signals := by
       obtain ⟨_, _, _, _, -, -, -, -, -, rfl⟩ := land_spec.mp accepted
-      rfl
-    refine ⟨next, _, rfl, landed_ordered ordered accepted, landed_all ordered all accepted
-      (fun st ↦ sound st _) (fun generation origin opened ↦ ?_),
-      fun earlier listed generation origin found ↦ ?_⟩
+      exact ⟨rfl, _, rfl⟩
+    have after := landed_ordered ordered accepted
+    have onward : ∀ generation origin, l1.inbox.originAt generation = some origin →
+        inbox.originAt generation = some origin := fun _ _ found ↦ by
+      rw [Inbox.originAt, fields.1]
+      exact found
+    refine ⟨_, _, rfl, after, grow kept onward, ⟨after, landed_all ordered good.landed accepted
+      certified fun generation origin opened ↦ ?_, fun message isNew retriable ↦ ?_⟩,
+      fun _ listed ↦ absurd listed (by simp)⟩
     · obtain ⟨earlier, listed, found⟩ := reads generation origin opened
       exact kept earlier listed generation origin found
-    · rcases List.mem_cons.mp listed with rfl | old
-      · exact found
-      · rw [Inbox.originAt, sameOrigins]
-        exact kept earlier old generation origin found
-  | @called inbox next past _ step sameRecords ih =>
-    obtain ⟨_, _, same, ordered, all, kept⟩ := ih
+    · rcases good.backed message (by simpa using isNew) retriable with old |
+        ⟨signal, listed, landed, merkle⟩
+      · exact Or.inl old
+      · obtain ⟨saved, sameSignals⟩ := fields.2
+        exact Or.inr ⟨signal, sameSignals ▸ List.mem_cons_of_mem _ listed, landed, merkle⟩
+  | @failed trusted l1 past inbox _ _ _ _ _ _ accepted ih =>
+    obtain ⟨_, _, same, ordered, kept, good, extends_⟩ := ih
     obtain ⟨rfl, rfl⟩ := List.cons.inj same
-    have sameSignals := (called_cases step sameRecords).1
-    have origins := fun generation origin ↦
+    have sameOrigins : inbox.origins = l1.inbox.origins := by
+      obtain ⟨_, _, _, _, -, -, -, -, -, rfl⟩ := land_spec.mp accepted
+      rfl
+    have grown : Extends (trusted.getD l1).inbox l1.inbox := by
+      cases trusted with
+      | none => exact ⟨⟨[], rfl, by simp⟩, ⟨[], rfl, by simp⟩, Nat.le_refl _, fun _ _ ↦ id⟩
+      | some last => exact extends_ last rfl
+    refine ⟨_, _, rfl, landed_ordered ordered accepted, grow kept fun _ _ found ↦ ?_,
+      ⟨good.ordered, good.landed, fun message isNew ↦ good.backed message (by simpa using isNew)⟩,
+      fun last isLast ↦ ?_⟩
+    · rw [Inbox.originAt, sameOrigins]
+      exact found
+    · obtain rfl := Option.some.inj isLast
+      exact extends_landed grown accepted
+  | @called trusted l1 past inbox _ step sameRecords ih =>
+    obtain ⟨_, _, same, ordered, kept, good, extends_⟩ := ih
+    obtain ⟨rfl, rfl⟩ := List.cons.inj same
+    have after := called_ordered ordered step sameRecords
+    have onward := fun generation origin ↦
       called_keeps_origins (generation := generation) (origin := origin) ordered step sameRecords
-    have records : ∀ record ∈ inbox.landings, record ∈ next.landings := fun _ listed ↦
-      sameRecords ▸ listed
-    refine ⟨next, _, rfl, called_ordered ordered step sameRecords,
-      ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩,
-      fun earlier listed generation origin found ↦ ?_⟩
-    · rcases all.1 record (sameRecords ▸ listed) with isRoot |
-        ⟨signal, inSignals, origin, links, lands⟩
-      · exact Or.inl isRoot
-      · exact Or.inr ⟨signal, sameSignals ▸ inSignals, origin, links, lands.mono origins records⟩
-    · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal (sameSignals ▸ listed)
-      exact ⟨record, records _ inLandings, origin, links, lands.mono origins records⟩
-    · rcases List.mem_cons.mp listed with rfl | old
-      · exact found
-      · exact origins _ _ (kept earlier old generation origin found)
+    refine ⟨_, _, rfl, after, grow kept onward, ?_,
+      fun last isLast ↦ extends_called (extends_ last isLast) ordered step sameRecords⟩
+    cases trusted with
+    | some last =>
+      exact ⟨good.ordered, good.landed, fun message isNew ↦
+        good.backed message (by simpa using isNew)⟩
+    | none =>
+      have sameSignals := (called_cases step sameRecords).1
+      refine ⟨after, ?_, fun message isNew retriable ↦ ?_⟩
+      · exact good.landed.mono onward sameRecords sameSignals
+      · have := good.backed message (by simpa using isNew) retriable
+        unfold Backed Proven at this ⊢
+        simp only [Option.getD_none] at this ⊢
+        rw [sameSignals]
+        exact this
+  | @bridgeCalled trusted l1 past bridge call _ accepted ih =>
+    obtain ⟨_, _, same, ordered, kept, good, extends_⟩ := ih
+    obtain ⟨rfl, rfl⟩ := List.cons.inj same
+    refine ⟨_, _, rfl, ordered, grow kept fun _ _ ↦ id, ?_, extends_⟩
+    cases trusted with
+    | some last =>
+      exact ⟨good.ordered, good.landed, fun message isNew ↦
+        good.backed message (by simpa using isNew)⟩
+    | none =>
+      refine ⟨ordered, good.landed, fun message isNew retriable ↦ ?_⟩
+      simp only [Option.getD_none] at retriable
+      refine call_backed accepted (good.backed message (by simpa using isNew)) (fun done ↦ ?_)
+        (by rw [retriable]; decide)
+      rw [done_stays accepted done] at retriable
+      contradiction
+  | @rolledBack trusted l1 past inbox bridge _ restored revokes ih =>
+    obtain ⟨_, _, same, ordered, kept, good, extends_⟩ := ih
+    obtain ⟨rfl, rfl⟩ := List.cons.inj same
+    simp only [Option.getD_some] at good
+    have grown := extends_ trusted rfl
+    have nonce : l1.inbox.recoveryNonce + 1 < limit256 := by
+      obtain ⟨_, -, rest⟩ := Option.bind_eq_some_iff.mp restored
+      split at rest
+      next fits => exact fits
+      next => contradiction
+    rw [rollback_exact good.ordered grown nonce] at restored
+    obtain rfl := Option.some.inj restored
+    have onward : ∀ entry ∈ trusted.inbox.landings, entry ∈ l1.inbox.landings := by
+      obtain ⟨_, sameRecords, -⟩ := grown.landings
+      exact fun _ listed ↦ sameRecords ▸ List.mem_append_right _ listed
+    have after : Ordered genesisHeight { l1.inbox with
+        checkpoint := trusted.inbox.checkpoint, checkpointHash := trusted.inbox.checkpointHash,
+        landings := trusted.inbox.landings, signals := trusted.inbox.signals,
+        recoveryNonce := l1.inbox.recoveryNonce + 1 } := by
+      obtain ⟨generation, isCurrent, origins, records⟩ := ordered.current
+      exact ⟨ordered.start, ⟨generation, isCurrent, origins,
+        fun record listed ↦ records record (onward record listed)⟩, good.ordered.bounded,
+        fun record listed ↦ ordered.above record (onward record listed), good.ordered.saved,
+        good.ordered.tip, ordered.fits.1, good.ordered.fits.2⟩
+    refine ⟨_, _, rfl, after, grow kept fun _ _ ↦ id, ⟨after,
+      good.landed.mono grown.origins rfl rfl, fun message isNew retriable ↦ ?_⟩,
+      fun _ listed ↦ absurd listed (by simp)⟩
+    rcases revokes message with ⟨-, isRevoked⟩ | ⟨unchanged, already⟩
+    · simp only [Option.getD_none] at retriable
+      rw [isRevoked] at retriable
+      contradiction
+    · simp only [Option.getD_none] at retriable
+      exact good.backed message (by simpa using isNew) (already (unchanged ▸ retriable))
 
-/-- Settlement. Every checkpoint that the Inbox holds above S, and every SignalService checkpoint
-that a landing saved, was signed by the committee that 4.3 prescribes. A chain of certified
-landings of its generation g leads to it from the record held at g's start height, which slot 258
-gives. Its block carries a commit of more than two-thirds of the voting power of the set that
-signs its height under g's chain_id, and each landed block since g's start is an ancestor of a
-block with such a commit. The sets follow from g's fallback keys and the landed blocks' own
-post-states alone, across landings and recoveries.
+/-- A sound verifier certifies every landing that `land` accepts, so `History.landed` covers each
+of them. -/
+theorem accepted_landing_certified {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
+    {env : L1Env} {inbox next : Inbox} {input : LandInput} {leaves : List Hash}
+    {proof : List UInt8} {verifyProof : Hash → List UInt8 → Bool}
+    (sound : VerifierSound { rules with verifyProof } guest valid)
+    (accepted : land { rules with verifyProof } env inbox input leaves proof = some next) :
+    LandsCertified rules guest valid env inbox input leaves := by
+  intro generation parent isCurrent atParent
+  obtain ⟨_, _, _, _, isCurrent', -, atParent', -, checks, -⟩ := land_spec.mp accepted
+  obtain rfl := Option.some.inj (isCurrent'.symm.trans isCurrent)
+  obtain rfl := Option.some.inj (atParent'.symm.trans atParent)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
+  exact sound _ _ verified
 
-Premises: `VerifierSound`; `ExecutionOpensPostState`, which the execution proofs discharge; each
-landing's reference block is on this L1 chain, in `History`; and two ideal hashes, `SetHashBinds`
-and `FallbackHashBinds`. None is about honesty or stake. That the committee did not also sign a
-conflicting block is `Accountability.conflicting_landings_implicate_third`. -/
+/-- Settlement. While every landing the Inbox holds is certified, every checkpoint that it holds
+above S, and every SignalService checkpoint that a landing saved, was signed by the committee that
+4.3 prescribes. A chain of certified landings of its generation g leads to it from the record held
+at g's start height, which slot 258 gives. Its block carries a commit of more than two-thirds of
+the voting power of the set that signs its height under g's chain_id, and each landed block since
+g's start is an ancestor of a block with such a commit. The sets follow from g's fallback keys and
+the landed blocks' own post-states alone, across landings, recoveries and rollbacks.
+
+Premises: `VerifierSound`, for the landings `History` calls certified; `ExecutionOpensPostState`,
+which the execution proofs discharge; each landing's reference block is on this L1 chain, in
+`History`; and two ideal hashes, `SetHashBinds` and `FallbackHashBinds`. None is about honesty or
+stake. That the committee did not also sign a conflicting block is
+`Accountability.conflicting_landings_implicate_third`. -/
 theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {genesisHeight startHash : Nat} {inbox : Inbox} {past : List Inbox}
+    {adapters : Bridge.Adapters} {atStart : List Saved} {genesisHeight startHash : Nat}
+    {l1 : L1State} {past : List L1State}
     (setHashBinds : guest.boundary.SetHashBinds) (fallbackBinds : FallbackHashBinds guest)
-    (opens : ExecutionOpensPostState guest valid) (sound : VerifierSound rules guest valid)
-    (history : History rules guest genesisHeight startHash (inbox :: past)) :
-    (∀ record ∈ inbox.landings, record = startRecord genesisHeight startHash ∨
-      ∃ signal ∈ inbox.signals, Settled rules guest valid inbox record signal) ∧
-    ∀ signal ∈ inbox.signals, ∃ record ∈ inbox.landings,
-      Settled rules guest valid inbox record signal := by
-  obtain ⟨_, _, same, -, all, -⟩ := history_state sound history
+    (opens : ExecutionOpensPostState guest valid)
+    (history : History rules guest valid adapters atStart genesisHeight startHash none
+      (l1 :: past)) :
+    (∀ record ∈ l1.inbox.landings, record = startRecord genesisHeight startHash ∨
+      ∃ signal ∈ l1.inbox.signals, Settled rules guest valid l1.inbox record signal) ∧
+    ∀ signal ∈ l1.inbox.signals, ∃ record ∈ l1.inbox.landings,
+      Settled rules guest valid l1.inbox record signal := by
+  obtain ⟨_, _, same, -, -, ⟨-, all, -⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
   · rcases all.1 record listed with isRoot | ⟨signal, inSignals, origin, links, lands⟩
@@ -516,5 +822,140 @@ theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {vali
   · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
     obtain ⟨originKeys, signed⟩ := lands.signed setHashBinds fallbackBinds opens
     exact ⟨record, inLandings, origin, originKeys, links, lands, signed⟩
+
+/-- Bridge payments. While every landing the Inbox holds is certified, a call that completes a
+message pays for a signal proven against a checkpoint the SignalService holds at that moment: one
+from before the start, or one that a landing saved and the committee signed. A retry carries no
+proof, yet a rollback leaves none that rests on a voided checkpoint (RECOV-8-27a). The message must
+be `NEW` at the start write. A payment made after a bad landing and before the rollback is not
+covered: it cannot be recovered (RECOV-8-35). The premises are those of
+`landed_checkpoints_signed`. -/
+theorem bridge_pays_for_signed_checkpoints {rules : LandRules} {guest : GuestRules}
+    {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
+    {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State} {call : Bridge.Call}
+    {next : Bridge.Contracts} {message : Hash}
+    (setHashBinds : guest.boundary.SetHashBinds) (fallbackBinds : FallbackHashBinds guest)
+    (opens : ExecutionOpensPostState guest valid)
+    (history : History rules guest valid adapters atStart genesisHeight startHash none
+      (l1 :: past))
+    (fresh : ∀ first ∈ (l1 :: past).getLast?, first.bridge.status message = .new)
+    (accepted : Bridge.step adapters (l1StateRoot atStart l1.inbox) l1.bridge call = some next)
+    (unpaid : l1.bridge.status message ≠ .done) (paid : next.status message = .done) :
+    Proven adapters atStart l1.inbox
+      (fun signal ↦ ∃ record ∈ l1.inbox.landings, Settled rules guest valid l1.inbox record signal)
+      message := by
+  have signed := (landed_checkpoints_signed setHashBinds fallbackBinds opens history).2
+  obtain ⟨_, _, same, -, -, ⟨-, -, backed⟩, -⟩ := history_state history
+  obtain ⟨rfl, rfl⟩ := List.cons.inj same
+  rcases call_backed accepted (backed message fresh) unpaid (by rw [paid]; decide) with
+    old | ⟨signal, listed, -, merkle⟩
+  · exact Or.inl old
+  · exact Or.inr ⟨signal, listed, signed signal listed, merkle⟩
+
+/-- The rollback is exact (RECOV-8-27, RECOV-8-28, RECOV-8-31, RECOV-8-32). `trusted` is the
+state before the first bad landing. After any calls since, however many landings the failed
+verifier accepted, the rollback restores its checkpoint, records and landing checkpoints and
+nothing else: no trusted one is lost and no later one stays. The generation, slot 258 and the
+settings keep their current values, and the recovery nonce moves on. It fails only when the nonce
+no longer fits. -/
+theorem rollback_restores_trusted {rules : LandRules} {guest : GuestRules}
+    {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
+    {genesisHeight startHash : Nat} {trusted l1 : L1State} {past : List L1State}
+    (history : History rules guest valid adapters atStart genesisHeight startHash (some trusted)
+      (l1 :: past)) (nonce : l1.inbox.recoveryNonce + 1 < limit256) :
+    rollback l1.inbox trusted.inbox.checkpoint = some { l1.inbox with
+      checkpoint := trusted.inbox.checkpoint, checkpointHash := trusted.inbox.checkpointHash,
+      landings := trusted.inbox.landings, signals := trusted.inbox.signals,
+      recoveryNonce := l1.inbox.recoveryNonce + 1 } := by
+  obtain ⟨_, _, same, -, -, good, extends_⟩ := history_state history
+  obtain ⟨rfl, rfl⟩ := List.cons.inj same
+  exact rollback_exact good.ordered (extends_ trusted rfl) nonce
+
+/-- The rollback consumes the nonce, so no recovery authorized before it can execute after it,
+whatever calls come between (RECOV-8-31). -/
+theorem rollback_voids_authorizations {rules : LandRules} {inbox next later : Inbox}
+    {height caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
+    (rolled : rollback inbox height = some next) (steps : Steps rules next later)
+    (issued : authorization.nonce ≤ inbox.recoveryNonce) :
+    recover later caller l1Block timestamp authorization = none := by
+  have advanced : next.recoveryNonce = inbox.recoveryNonce + 1 := by
+    obtain ⟨_, -, rest⟩ := Option.bind_eq_some_iff.mp rolled
+    split at rest
+    · obtain rfl := Option.some.inj rest
+      rfl
+    · contradiction
+  have onward := (same_nonce_same_generation steps).1
+  cases result : recover later caller l1Block timestamp authorization with
+  | none => rfl
+  | some _ =>
+    have := (recover_checks_current_state result).2.2.2.1
+    omega
+
+/-- When the current generation starts above c, as after a rollback past its recovery, no landing
+succeeds in it, whatever calls come between (RECOV-8-33). -/
+theorem no_landing_below_start {rules : LandRules} {inbox later : Inbox} {start : Nat}
+    {env : L1Env} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
+    (isStart : inbox.generationStartHeight = some start) (below : inbox.checkpoint < start)
+    (steps : Steps rules inbox later) (sameGeneration : later.generation = inbox.generation) :
+    land rules env later input leaves proof = none := by
+  have blocked : ∀ {state : Inbox} {env : L1Env} {input : LandInput} {leaves : List Hash}
+      {proof : List UInt8} {next : Inbox}, state.generationStartHeight = some start →
+      state.checkpoint < start → land rules env state input leaves proof = some next → False := by
+    intro state env input leaves proof next atStart under accepted
+    obtain ⟨_, _, _, _, -, isStart', -, -, checks, -⟩ := land_spec.mp accepted
+    obtain rfl := Option.some.inj (isStart'.symm.trans atStart)
+    omega
+  obtain ⟨g, isG⟩ : ∃ g, inbox.generation = some g := by
+    cases generation : inbox.generation with
+    | none => simp [Inbox.generationStartHeight, generation] at isStart
+    | some g => exact ⟨g, rfl⟩
+  have onward : ∀ {state : Inbox}, Steps rules inbox state →
+      ∃ g', state.generation = some g' ∧ g ≤ g' ∧
+        (g' = g → state.checkpoint < start ∧ state.generationStartHeight = some start) := by
+    intro state steps
+    induction steps with
+    | refl => exact ⟨g, isG, Nat.le_refl _, fun _ ↦ ⟨below, isStart⟩⟩
+    | @step state next _ step ih =>
+      obtain ⟨g', isG', atLeast, stuck⟩ := ih
+      rcases step_cases step with ⟨_, _, _, _, accepted⟩ |
+        ⟨-, -, sameC, -, -, ⟨sameG, sameOrigins⟩ | ⟨current, _, isCurrent, isNext, -, -⟩⟩
+      · refine ⟨g', ?_, atLeast, fun same ↦
+          (blocked (stuck same).2 (stuck same).1 accepted).elim⟩
+        obtain ⟨_, _, _, _, -, -, -, -, -, rfl⟩ := land_spec.mp accepted
+        exact isG'
+      · refine ⟨g', sameG.trans isG', atLeast, fun same ↦ ?_⟩
+        have := stuck same
+        simpa [Inbox.generationStartHeight, Inbox.originAt, sameG, sameOrigins, sameC] using this
+      · have : current = g' := Option.some.inj (isCurrent.symm.trans isG')
+        exact ⟨current + 1, isNext, by omega, fun same ↦ by omega⟩
+  obtain ⟨g', isG', -, stuck⟩ := onward steps
+  obtain ⟨under, atStart⟩ := stuck (Option.some.inj ((isG'.symm.trans sameGeneration).trans isG))
+  cases result : land rules env later input leaves proof with
+  | none => rfl
+  | some _ => exact (blocked atStart under result).elim
+
+/-- In every state of a history, a rolled-back one included, the owner's recovery for the current c
+and nonce succeeds while the counters and R's words fit. The next generation starts at c, so a
+landing can name c as its parent again (RECOV-8-34). `settings` are those that either recovery path
+writes first (RECOV-8-21, RECOV-8-22). -/
+theorem history_recovers_at_checkpoint {rules : LandRules} {guest : GuestRules}
+    {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
+    {genesisHeight startHash : Nat} {trusted : Option L1State} {l1 : L1State}
+    {past : List L1State} {settings : FallbackSettings} {l1Block timestamp validUntil : Nat}
+    (history : History rules guest valid adapters atStart genesisHeight startHash trusted
+      (l1 :: past)) :
+    ∃ generation, l1.inbox.generation = some generation ∧
+      (generation + 1 < limit48 → l1.inbox.recoveryNonce + 1 < limit256 → l1Block < limit256 →
+        timestamp < limit256 → timestamp ≤ validUntil →
+        ∃ next, recover { l1.inbox with settings } l1.inbox.owner l1Block timestamp
+            ⟨l1.inbox.checkpoint, l1.inbox.recoveryNonce, validUntil, 0⟩ = some next ∧
+          next.generation = some (generation + 1) ∧ next.checkpoint = l1.inbox.checkpoint ∧
+          next.generationStartHeight = some l1.inbox.checkpoint) := by
+  obtain ⟨_, _, same, ordered, -⟩ := history_state history
+  obtain ⟨rfl, rfl⟩ := List.cons.inj same
+  obtain ⟨generation, isCurrent, origins, -⟩ := ordered.current
+  refine ⟨generation, isCurrent, fun gBound nBound lBound tBound fresh ↦ ?_⟩
+  exact ⟨_, recover_succeeds isCurrent origins ordered.fits.1 ordered.fits.2 gBound nBound lBound
+    tBound fresh, rfl, rfl, by simp [Inbox.generationStartHeight, Inbox.originAt]⟩
 
 end Etna.Design.Settlement

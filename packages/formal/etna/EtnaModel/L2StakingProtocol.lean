@@ -61,8 +61,8 @@ structure Inbox where
   recoveryNonce : Nat := 0
   origins : List (Nat × GenerationOrigin) := []
   checkpointHash : Hash := 0
-  /-- Slot 257 landing records, newest first. No record is voided: only a verifier-failure
-  rollback (RECOV-8-27), an upgrade outside the model, voids one. -/
+  /-- Slot 257 landing records, newest first. No Inbox call voids a record: only the
+  upgrade after verifier failure does, `Settlement.rollback` (RECOV-8-27). -/
   landings : List Checkpoint := []
   /-- The SignalService checkpoints that landings saved, newest first. -/
   signals : List Signal := []

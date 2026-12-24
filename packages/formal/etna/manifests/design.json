@@ -1162,6 +1162,18 @@
     },
     {
       "module": "EtnaProofs.Land",
+      "declaration": "Etna.Design.Land.recover_succeeds",
+      "type": "∀ {inbox : Etna.Design.L2StakingProtocol.Inbox} {settings : Etna.Design.L2StakingProtocol.FallbackSettings}\n  {generation l1Block timestamp validUntil : Nat},\n  inbox.generation = Option.some generation →\n    (∀ (entry : Nat × Etna.Design.PerBlockCommittee.GenerationOrigin), entry ∈ inbox.origins → entry.fst ≤ generation) →\n      inbox.timing.fitsStorage = Bool.true →\n        inbox.checkpoint < Etna.Design.limit48 →\n          generation + 1 < Etna.Design.limit48 →\n            inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n              l1Block < Etna.Design.limit256 →\n                timestamp < Etna.Design.limit256 →\n                  timestamp ≤ validUntil →\n                    Etna.Design.L2StakingProtocol.recover\n                        { owner := inbox.owner, settings := settings, timing := inbox.timing,\n                          schedule := inbox.schedule, generation := inbox.generation, checkpoint := inbox.checkpoint,\n                          recoveryNonce := inbox.recoveryNonce, origins := inbox.origins,\n                          checkpointHash := inbox.checkpointHash, landings := inbox.landings, signals := inbox.signals }\n                        inbox.owner l1Block timestamp\n                        { checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce, validUntil := validUntil,\n                          rules := 0 } =\n                      Option.some\n                        { owner := inbox.owner, settings := settings, timing := inbox.timing,\n                          schedule :=\n                            have __src := inbox.schedule;\n                            { activeRules := __src.activeRules, nextRules := __src.nextRules,\n                              rulesTime := __src.rulesTime },\n                          generation := Option.some (generation + 1), checkpoint := inbox.checkpoint,\n                          recoveryNonce := inbox.recoveryNonce + 1,\n                          origins :=\n                            (generation + 1,\n                                { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                  fallbackKeysHash := settings.keysHash, timing := inbox.timing }) ::\n                              inbox.origins,\n                          checkpointHash := inbox.checkpointHash, landings := inbox.landings, signals := inbox.signals }",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-343bb2508ac3f3a9"],
+      "scope": "When no recorded generation is above the current one, the owner’s recover for c and the current nonce with rules zero succeeds while the counters and origin words fit, and records the next generation at c."
+    },
+    {
+      "module": "EtnaProofs.Land",
       "declaration": "Etna.Design.Land.reachable_setFallbackKeys_recover",
       "type": "∀ {rules : Etna.Design.Land.LandRules} {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox},\n  Etna.Design.Land.Reachable rules genesisHeight startHash inbox →\n    ∃ generation,\n      inbox.generation = Option.some generation ∧\n        ∀ (committee : Etna.Design.PerBlockCommittee.Rules) (keys : List Etna.Design.Hash)\n          (l1Block timestamp validUntil : Nat),\n          Etna.Design.PerBlockCommittee.validFallbackKeys committee keys = Bool.true →\n            committee.hashFallbackKeys keys < Etna.Design.limit256 →\n              generation + 1 < Etna.Design.limit48 →\n                inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n                  l1Block < Etna.Design.limit256 →\n                    timestamp < Etna.Design.limit256 →\n                      timestamp ≤ validUntil →\n                        ∃ settings next,\n                          Etna.Design.L2StakingProtocol.setFallbackKeys committee inbox.owner inbox.owner inbox.settings\n                                keys =\n                              Option.some settings ∧\n                            Etna.Design.L2StakingProtocol.recover\n                                  { owner := inbox.owner, settings := settings, timing := inbox.timing,\n                                    schedule := inbox.schedule, generation := inbox.generation,\n                                    checkpoint := inbox.checkpoint, recoveryNonce := inbox.recoveryNonce,\n                                    origins := inbox.origins, checkpointHash := inbox.checkpointHash,\n                                    landings := inbox.landings, signals := inbox.signals }\n                                  inbox.owner l1Block timestamp\n                                  { checkpoint := inbox.checkpoint, nonce := inbox.recoveryNonce,\n                                    validUntil := validUntil, rules := 0 } =\n                                Option.some next ∧\n                              next.generation = Option.some (generation + 1) ∧\n                                next.originAt (generation + 1) =\n                                    Option.some\n                                      { height := inbox.checkpoint, l1Block := l1Block, timestamp := timestamp,\n                                        fallbackKeysHash := committee.hashFallbackKeys keys, timing := inbox.timing } ∧\n                                  Etna.Design.PerBlockCommittee.fallback committee (committee.hashFallbackKeys keys)\n                                      keys =\n                                    Option.some (List.map (fun key => { key := key, power := 1 }) keys)",
       "assumptions": [
@@ -1267,6 +1279,18 @@
         "CURRENT_EN-343bb2508ac3f3a9"
       ],
       "scope": "From every reachable Inbox state, every modeled call keeps or raises c, leaves the slot 257 record at every height at or below c unchanged and keeps every SignalService checkpoint a landing saved readable with the same values. Upgrades, including the rollback after verifier failure, are outside the modeled calls."
+    },
+    {
+      "module": "EtnaProofs.Funds",
+      "declaration": "Etna.Design.Funds.verified_signal_checkpoint",
+      "type": "∀ {atStart : List Etna.Design.SignalService.Saved} {inbox : Etna.Design.L2StakingProtocol.Inbox}\n  {verifyMerkle : Etna.Design.Hash → Etna.Design.Hash → Etna.Design.Hash → Bool} {slot : Etna.Design.Hash}\n  {proof : Option Etna.Design.SignalService.HopProof},\n  Etna.Design.SignalService.verifySignalReceived\n        (Etna.Design.SignalService.checkpointStateRoot (Etna.Design.Funds.checkpointStore atStart inbox)) verifyMerkle\n        slot proof =\n      Except.ok () →\n    ∃ hop,\n      proof = Option.some hop ∧\n        ((∃ root,\n            { blockId := hop.blockId, root := root } ∈ atStart ∧ verifyMerkle root slot hop.merkleProof = Bool.true) ∨\n          ∃ signal,\n            inbox.signalAt hop.blockId = Option.some signal ∧\n              verifyMerkle signal.stateRoot slot hop.merkleProof = Bool.true)",
+      "assumptions": [
+        "Decoded Merkle verification and signal slot; the SignalService holds the checkpoints saved up to the start write, which are inputs, and those the landings saved, with usesBeaconRoots false (START-10-5)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9"],
+      "scope": "A proof that the L1 SignalService accepts checks against the state root of a checkpoint it holds: one held at the start, or one a landing saved."
     },
     {
       "module": "EtnaProofs.Funds",
@@ -1429,11 +1453,12 @@
     {
       "module": "EtnaProofs.Settlement",
       "declaration": "Etna.Design.Settlement.landed_checkpoints_signed",
-      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox}\n  {past : List Etna.Design.L2StakingProtocol.Inbox},\n  guest.boundary.SetHashBinds →\n    Etna.Design.Settlement.FallbackHashBinds guest →\n      Etna.Design.Settlement.ExecutionOpensPostState guest valid →\n        Etna.Design.Land.VerifierSound rules guest valid →\n          Etna.Design.Settlement.History rules guest genesisHeight startHash (inbox :: past) →\n            (∀ (record : Etna.Design.Checkpoint),\n                record ∈ inbox.landings →\n                  record = Etna.Design.Funds.startRecord genesisHeight startHash ∨\n                    ∃ signal,\n                      signal ∈ inbox.signals ∧ Etna.Design.Settlement.Settled rules guest valid inbox record signal) ∧\n              ∀ (signal : Etna.Design.Signal),\n                signal ∈ inbox.signals →\n                  ∃ record,\n                    record ∈ inbox.landings ∧ Etna.Design.Settlement.Settled rules guest valid inbox record signal",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {adapters : Etna.Design.Bridge.Adapters} {atStart : List Etna.Design.SignalService.Saved}\n  {genesisHeight startHash : Nat} {l1 : Etna.Design.Settlement.L1State} {past : List Etna.Design.Settlement.L1State},\n  guest.boundary.SetHashBinds →\n    Etna.Design.Settlement.FallbackHashBinds guest →\n      Etna.Design.Settlement.ExecutionOpensPostState guest valid →\n        Etna.Design.Settlement.History rules guest valid adapters atStart genesisHeight startHash Option.none\n            (l1 :: past) →\n          (∀ (record : Etna.Design.Checkpoint),\n              record ∈ l1.inbox.landings →\n                record = Etna.Design.Funds.startRecord genesisHeight startHash ∨\n                  ∃ signal,\n                    signal ∈ l1.inbox.signals ∧\n                      Etna.Design.Settlement.Settled rules guest valid l1.inbox record signal) ∧\n            ∀ (signal : Etna.Design.Signal),\n              signal ∈ l1.inbox.signals →\n                ∃ record,\n                  record ∈ l1.inbox.landings ∧ Etna.Design.Settlement.Settled rules guest valid l1.inbox record signal",
       "assumptions": [
         "Decoded calldata, landed blocks and authenticated L1 state; header opening, validator-set and key-list hashing, vote verification, post-state reads, the statement encoding and the proof verifier are adapters",
-        "History: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation. A landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
-        "Stated premises, none about honesty or stake: VerifierSound; the opening at a landed terminal block’s height and EL hash returns its executed post-state (execution); two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set (ideal hashes)"
+        "History: the start write, then any sequence of Inbox calls, Bridge calls and rollbacks after verifier failure. A certified landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
+        "Stated premises, none about honesty or stake: every landing since the last rollback is certified, which VerifierSound gives; the opening at a landed terminal block’s height and EL hash returns its executed post-state (execution); two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set (ideal hashes)",
+        "A rollback names the state before the first bad landing as trusted, and the same upgrade revokes each message that became RETRIABLE since (RECOV-8-27a); the DAO’s upgrade discharges both, and no contract holds rollback code"
       ],
       "bridge_level": "spec-proved",
       "role": "property",
@@ -1443,7 +1468,88 @@
         "CURRENT_EN-11076f2c9d211f45",
         "CURRENT_EN-a99589378d97c9be"
       ],
-      "scope": "Every slot 257 record above S and every SignalService checkpoint a landing saved is the end of a chain of certified landings of its generation from the record at the generation’s start height, and its block carries a commit of more than two-thirds of the voting power of the 4.3 signing set for its height, derived from the generation record’s fallback keys and the landed blocks’ own post-states."
+      "scope": "While every landing the Inbox holds is certified, a rolled-back state included, every slot 257 record above S and every SignalService checkpoint a landing saved is the end of a chain of certified landings of its generation from the record at the generation’s start height, and its block carries a commit of more than two-thirds of the voting power of the 4.3 signing set for its height, derived from the generation record’s fallback keys and the landed blocks’ own post-states."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.accepted_landing_certified",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {env : Etna.Design.Land.L1Env} {inbox next : Etna.Design.L2StakingProtocol.Inbox} {input : Etna.Design.Land.LandInput}\n  {leaves : List Etna.Design.Hash} {proof : List UInt8} {verifyProof : Etna.Design.Hash → List UInt8 → Bool},\n  Etna.Design.Land.VerifierSound\n      { cutLeaf := rules.cutLeaf, cutHash := rules.cutHash, blobsHash := rules.blobsHash,\n        statementHash := rules.statementHash, verifyProof := verifyProof, maxBatchBlocks := rules.maxBatchBlocks }\n      guest valid →\n    Etna.Design.Land.land\n          { cutLeaf := rules.cutLeaf, cutHash := rules.cutHash, blobsHash := rules.blobsHash,\n            statementHash := rules.statementHash, verifyProof := verifyProof, maxBatchBlocks := rules.maxBatchBlocks }\n          env inbox input leaves proof =\n        Option.some next →\n      Etna.Design.Settlement.LandsCertified rules guest valid env inbox input leaves",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
+        "Stated premise: VerifierSound (both proof systems, their guests and the statement encoding are sound)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-11076f2c9d211f45"],
+      "scope": "Under a sound verifier, every landing that `land` accepts is certified, as History asks of a landing that is no failure."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {adapters : Etna.Design.Bridge.Adapters} {atStart : List Etna.Design.SignalService.Saved}\n  {genesisHeight startHash : Nat} {l1 : Etna.Design.Settlement.L1State} {past : List Etna.Design.Settlement.L1State}\n  {call : Etna.Design.Bridge.Call} {next : Etna.Design.Bridge.Contracts} {message : Etna.Design.Hash},\n  guest.boundary.SetHashBinds →\n    Etna.Design.Settlement.FallbackHashBinds guest →\n      Etna.Design.Settlement.ExecutionOpensPostState guest valid →\n        Etna.Design.Settlement.History rules guest valid adapters atStart genesisHeight startHash Option.none\n            (l1 :: past) →\n          (∀ (first : Etna.Design.Settlement.L1State),\n              first ∈ (l1 :: past).getLast? → first.bridge.status message = Etna.Design.Bridge.Status.new) →\n            Etna.Design.Bridge.step adapters (Etna.Design.Settlement.l1StateRoot atStart l1.inbox) l1.bridge call =\n                Option.some next →\n              l1.bridge.status message ≠ Etna.Design.Bridge.Status.done →\n                next.status message = Etna.Design.Bridge.Status.done →\n                  Etna.Design.Settlement.Proven adapters atStart l1.inbox\n                    (fun signal =>\n                      ∃ record,\n                        record ∈ l1.inbox.landings ∧\n                          Etna.Design.Settlement.Settled rules guest valid l1.inbox record signal)\n                    message",
+      "assumptions": [
+        "Decoded Merkle verification and signal-slot derivation; message invocation results are inputs; usesBeaconRoots is false (START-10-5)",
+        "Decoded calldata, landed blocks and authenticated L1 state; header opening, validator-set and key-list hashing, vote verification, post-state reads, the statement encoding and the proof verifier are adapters",
+        "History: the start write, then any sequence of Inbox calls, Bridge calls and rollbacks after verifier failure. A certified landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
+        "Stated premises, none about honesty or stake: every landing since the last rollback is certified, which VerifierSound gives; the opening at a landed terminal block’s height and EL hash returns its executed post-state (execution); two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set (ideal hashes)",
+        "A rollback names the state before the first bad landing as trusted, and the same upgrade revokes each message that became RETRIABLE since (RECOV-8-27a); the DAO’s upgrade discharges both, and no contract holds rollback code"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9"],
+      "scope": "While every landing the Inbox holds is certified, a rolled-back state included, a call that completes a message, NEW at the start write, pays for a signal with a Merkle proof against a checkpoint the SignalService holds at that moment: one from before the start, or one that a landing saved and the 4.3 committee signed. Payments between a bad landing and the rollback are not covered."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.rollback_restores_trusted",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {adapters : Etna.Design.Bridge.Adapters} {atStart : List Etna.Design.SignalService.Saved}\n  {genesisHeight startHash : Nat} {trusted l1 : Etna.Design.Settlement.L1State}\n  {past : List Etna.Design.Settlement.L1State},\n  Etna.Design.Settlement.History rules guest valid adapters atStart genesisHeight startHash (Option.some trusted)\n      (l1 :: past) →\n    l1.inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n      Etna.Design.Settlement.rollback l1.inbox trusted.inbox.checkpoint =\n        Option.some\n          (have __src := l1.inbox;\n          { owner := __src.owner, settings := __src.settings, timing := __src.timing, schedule := __src.schedule,\n            generation := __src.generation, checkpoint := trusted.inbox.checkpoint,\n            recoveryNonce := l1.inbox.recoveryNonce + 1, origins := __src.origins,\n            checkpointHash := trusted.inbox.checkpointHash, landings := trusted.inbox.landings,\n            signals := trusted.inbox.signals })",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
+        "History: the start write, then any sequence of Inbox calls, Bridge calls and rollbacks after verifier failure. A certified landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
+        "The failure: from the first bad landing on, `land` accepts anything its verifier accepts, and nothing is known about those landings"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9", "CURRENT_EN-343bb2508ac3f3a9"],
+      "scope": "After any calls since the first bad landing, the rollback to the trusted checkpoint sets lastCheckpoint, the slot 257 records and the landings’ SignalService checkpoints to exactly those of the state before that landing, or of the start write when no landing is trusted, increments the recovery nonce and changes nothing else. It fails only when the nonce no longer fits."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.rollback_voids_authorizations",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {inbox next later : Etna.Design.L2StakingProtocol.Inbox}\n  {height caller l1Block timestamp : Nat} {authorization : Etna.Design.L2StakingProtocol.RecoveryAuthorization},\n  Etna.Design.Settlement.rollback inbox height = Option.some next →\n    Etna.Design.Land.Steps rules next later →\n      authorization.nonce ≤ inbox.recoveryNonce →\n        Etna.Design.L2StakingProtocol.recover later caller l1Block timestamp authorization = Option.none",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9", "CURRENT_EN-343bb2508ac3f3a9"],
+      "scope": "No recovery authorized with a nonce up to the one the rollback consumed executes after the rollback, whatever modeled Inbox calls come between."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.no_landing_below_start",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {inbox later : Etna.Design.L2StakingProtocol.Inbox} {start : Nat}\n  {env : Etna.Design.Land.L1Env} {input : Etna.Design.Land.LandInput} {leaves : List Etna.Design.Hash}\n  {proof : List UInt8},\n  inbox.generationStartHeight = Option.some start →\n    inbox.checkpoint < start →\n      Etna.Design.Land.Steps rules inbox later →\n        later.generation = inbox.generation → Etna.Design.Land.land rules env later input leaves proof = Option.none",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9"],
+      "scope": "When the current generation’s start height is above c, no landing succeeds in that generation, whatever modeled Inbox calls come between and whatever the verifier accepts."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.history_recovers_at_checkpoint",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {adapters : Etna.Design.Bridge.Adapters} {atStart : List Etna.Design.SignalService.Saved}\n  {genesisHeight startHash : Nat} {trusted : Option Etna.Design.Settlement.L1State}\n  {l1 : Etna.Design.Settlement.L1State} {past : List Etna.Design.Settlement.L1State}\n  {settings : Etna.Design.L2StakingProtocol.FallbackSettings} {l1Block timestamp validUntil : Nat},\n  Etna.Design.Settlement.History rules guest valid adapters atStart genesisHeight startHash trusted (l1 :: past) →\n    ∃ generation,\n      l1.inbox.generation = Option.some generation ∧\n        (generation + 1 < Etna.Design.limit48 →\n          l1.inbox.recoveryNonce + 1 < Etna.Design.limit256 →\n            l1Block < Etna.Design.limit256 →\n              timestamp < Etna.Design.limit256 →\n                timestamp ≤ validUntil →\n                  ∃ next,\n                    Etna.Design.L2StakingProtocol.recover\n                          (have __src := l1.inbox;\n                          { owner := __src.owner, settings := settings, timing := __src.timing,\n                            schedule := __src.schedule, generation := __src.generation, checkpoint := __src.checkpoint,\n                            recoveryNonce := __src.recoveryNonce, origins := __src.origins,\n                            checkpointHash := __src.checkpointHash, landings := __src.landings,\n                            signals := __src.signals })\n                          l1.inbox.owner l1Block timestamp\n                          { checkpoint := l1.inbox.checkpoint, nonce := l1.inbox.recoveryNonce,\n                            validUntil := validUntil, rules := 0 } =\n                        Option.some next ∧\n                      next.generation = Option.some (generation + 1) ∧\n                        next.checkpoint = l1.inbox.checkpoint ∧\n                          next.generationStartHeight = Option.some l1.inbox.checkpoint)",
+      "assumptions": [
+        "Decoded calldata and authenticated L1 state; keccak256, the statement encoding, cutLeaf, cutHash, blobsHash and the proof verifier are adapters",
+        "History: the start write, then any sequence of Inbox calls, Bridge calls and rollbacks after verifier failure. A certified landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
+        "The failure: from the first bad landing on, `land` accepts anything its verifier accepts, and nothing is known about those landings"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": ["CURRENT_EN-6a2e863778c29ac9"],
+      "scope": "In every state of a history, a rolled-back one included, the owner’s recovery for the current c and nonce with rules zero succeeds while the counters and origin words fit, keeps c and starts the next generation at c."
     },
     {
       "module": "EtnaProofs.PerBlockGuest",

@@ -1,32 +1,104 @@
 import EtnaModel.Funds
 
-/-! The settlement claim that composes the landing, recovery and consensus rules: which landings
-lead to a checkpoint the Inbox holds, and which 4.3 set signed it. -/
+/-! The settlement claims that compose the landing, recovery, committee and Bridge rules, and the
+rollback after verifier failure (section 8). They say which landings lead to a checkpoint the Inbox
+holds, which 4.3 set signed it, and what the Bridge pays for. -/
 namespace Etna.Design.Settlement
-open PerBlockCommittee PerBlockGuest LandingSegment L2StakingProtocol Land Funds
+open PerBlockCommittee PerBlockGuest LandingSegment L2StakingProtocol Land Funds SignalService
 
-/-- An Inbox's states, newest first: the start write, then any sequence of modeled calls. A
-landing's reference block is an earlier block of the same L1 chain, so a slot 258 record that the
-guest opens in it is one that a state in the list held (PROOF-6.2-11). -/
-inductive History (rules : LandRules) (guest : GuestRules) (genesisHeight startHash : Nat) :
-    List Inbox → Prop
+/-- The Inbox, with the SignalService checkpoints its landings saved, and the L1 Bridge. -/
+structure L1State where
+  inbox : Inbox
+  bridge : Bridge.Contracts
+
+/-- `_getStateRoot` of the L1 SignalService, whose `usesBeaconRoots` is false (START-10-5).
+`atStart` holds the checkpoints saved up to the start write. -/
+def l1StateRoot (atStart : List Saved) (inbox : Inbox) : Nat → Option Hash :=
+  checkpointStateRoot (checkpointStore atStart inbox)
+
+/-- The statement that a `land` call proves is a certified landing. `VerifierSound` gives this for
+every call that `land` accepts. -/
+def LandsCertified (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (env : L1Env)
+    (inbox : Inbox) (input : LandInput) (leaves : List Hash) : Prop :=
+  ∀ generation parent, inbox.generation = some generation →
+    inbox.landingAt input.parentHeight = some parent →
+    CertifiedLanding rules guest valid (statement rules env generation input parent leaves)
+
+/-- The Inbox half of the settlement rollback, which a DAO upgrade executes together with a new
+verifier (RECOV-8-26). It restores lastCheckpoint from the record at `height`, voids every later
+record and the SignalService checkpoints they wrote (RECOV-8-27), and increments the recovery
+nonce (RECOV-8-31). The generation and slot 258 stay (RECOV-8-32). -/
+def rollback (inbox : Inbox) (height : Nat) : Option Inbox := do
+  let trusted ← inbox.landingAt height
+  if inbox.recoveryNonce + 1 < limit256 then
+    some { inbox with
+      checkpoint := height, checkpointHash := trusted.elHash,
+      landings := inbox.landings.filter (·.height ≤ height),
+      signals := inbox.signals.filter (·.height ≤ height),
+      recoveryNonce := inbox.recoveryNonce + 1 }
+  else none
+
+/-- The Bridge half (RECOV-8-27a). A message that became `RETRIABLE` since `trusted`, the state
+before the first bad landing, becomes `NEW`, so its signal must be proven again. The upgrade may
+revoke earlier `RETRIABLE` messages too. It changes no other status. -/
+def Revokes (trusted failed next : Bridge.Contracts) : Prop :=
+  ∀ message, (failed.status message = .retriable ∧ next.status message = .new) ∨
+    (next.status message = failed.status message ∧
+      (failed.status message = .retriable → trusted.status message = .retriable))
+
+/-- The L1 states since the start write, newest first. The first index is `none` while every
+landing the Inbox holds is certified. Once the verifier accepts a landing that need not be, it is
+the state before that landing, which holds the last trusted one (RECOV-8-28). Each landing names
+its own verifier, since an upgrade can replace it. -/
+inductive History (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
+    (adapters : Bridge.Adapters) (atStart : List Saved) (genesisHeight startHash : Nat) :
+    Option L1State → List L1State → Prop
   | start {owner : Nat} {settings : FallbackSettings} {timing : GenerationTiming}
-      {schedule : RulesSchedule} {nonce l1Block timestamp : Nat} {inbox : Inbox} :
+      {schedule : RulesSchedule} {nonce l1Block timestamp : Nat} {inbox : Inbox}
+      {bridge : Bridge.Contracts} :
       L2StakingProtocol.start { owner, settings, timing, schedule, recoveryNonce := nonce }
         genesisHeight l1Block timestamp startHash = some inbox →
-      History rules guest genesisHeight startHash [inbox]
-  | landed {inbox next : Inbox} {past : List Inbox} {env : L1Env} {input : LandInput}
-      {leaves : List Hash} {proof : List UInt8} :
-      History rules guest genesisHeight startHash (inbox :: past) →
-      land rules env inbox input leaves proof = some next →
+      History rules guest valid adapters atStart genesisHeight startHash none [⟨inbox, bridge⟩]
+  /-- A certified landing. Its reference block is an earlier block of the same L1 chain, so a slot
+  258 record that the guest opens in it is one that a state in the list held (PROOF-6.2-11). -/
+  | landed {l1 : L1State} {past : List L1State} {inbox : Inbox} {env : L1Env} {input : LandInput}
+      {leaves : List Hash} {proof : List UInt8} {verifyProof : Hash → List UInt8 → Bool} :
+      History rules guest valid adapters atStart genesisHeight startHash none (l1 :: past) →
+      land { rules with verifyProof } env l1.inbox input leaves proof = some inbox →
+      LandsCertified rules guest valid env l1.inbox input leaves →
       (∀ generation origin, guest.openOrigin (env.blockHash input.l1ReferenceBlockNumber)
         generation = some origin →
-        ∃ earlier ∈ inbox :: past, earlier.originAt generation = some origin) →
-      History rules guest genesisHeight startHash (next :: inbox :: past)
-  | called {inbox next : Inbox} {past : List Inbox} :
-      History rules guest genesisHeight startHash (inbox :: past) → Step rules inbox next →
-      next.landings = inbox.landings →
-      History rules guest genesisHeight startHash (next :: inbox :: past)
+        ∃ earlier ∈ l1 :: past, earlier.inbox.originAt generation = some origin) →
+      History rules guest valid adapters atStart genesisHeight startHash none
+        (⟨inbox, l1.bridge⟩ :: l1 :: past)
+  /-- A landing about which nothing is known, the first one or a later one. -/
+  | failed {trusted : Option L1State} {l1 : L1State} {past : List L1State} {inbox : Inbox}
+      {env : L1Env} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
+      {verifyProof : Hash → List UInt8 → Bool} :
+      History rules guest valid adapters atStart genesisHeight startHash trusted (l1 :: past) →
+      land { rules with verifyProof } env l1.inbox input leaves proof = some inbox →
+      History rules guest valid adapters atStart genesisHeight startHash
+        (some (trusted.getD l1)) (⟨inbox, l1.bridge⟩ :: l1 :: past)
+  /-- Any other modeled Inbox call. -/
+  | called {trusted : Option L1State} {l1 : L1State} {past : List L1State} {inbox : Inbox} :
+      History rules guest valid adapters atStart genesisHeight startHash trusted (l1 :: past) →
+      Step rules l1.inbox inbox → inbox.landings = l1.inbox.landings →
+      History rules guest valid adapters atStart genesisHeight startHash trusted
+        (⟨inbox, l1.bridge⟩ :: l1 :: past)
+  | bridgeCalled {trusted : Option L1State} {l1 : L1State} {past : List L1State}
+      {bridge : Bridge.Contracts} {call : Bridge.Call} :
+      History rules guest valid adapters atStart genesisHeight startHash trusted (l1 :: past) →
+      Bridge.step adapters (l1StateRoot atStart l1.inbox) l1.bridge call = some bridge →
+      History rules guest valid adapters atStart genesisHeight startHash trusted
+        (⟨l1.inbox, bridge⟩ :: l1 :: past)
+  | rolledBack {trusted l1 : L1State} {past : List L1State} {inbox : Inbox}
+      {bridge : Bridge.Contracts} :
+      History rules guest valid adapters atStart genesisHeight startHash (some trusted)
+        (l1 :: past) →
+      rollback l1.inbox trusted.inbox.checkpoint = some inbox →
+      Revokes trusted.bridge l1.bridge bridge →
+      History rules guest valid adapters atStart genesisHeight startHash none
+        (⟨inbox, bridge⟩ :: l1 :: past)
 
 /-- One landing: its statement, with the fallback key list and the segment its guest opened. -/
 structure Link where
@@ -76,6 +148,15 @@ def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (i
     (record : Checkpoint) (signal : Signal) : Prop :=
   ∃ origin originKeys links, Lands rules guest valid inbox origin links record signal ∧
     SignedByCommittee guest origin originKeys (landedBlocks links) record
+
+/-- `message`'s signal has a Merkle proof against the state root of a checkpoint that the L1
+SignalService holds: one from before the start, or one that a landing saved. -/
+def Proven (adapters : Bridge.Adapters) (atStart : List Saved) (inbox : Inbox)
+    (landed : Signal → Prop) (message : Hash) : Prop :=
+  (∃ saved ∈ atStart, ∃ proof,
+    adapters.verifyMerkle saved.root (adapters.signalSlot message) proof = true) ∨
+  ∃ signal ∈ inbox.signals, landed signal ∧ ∃ proof,
+    adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message) proof = true
 
 /-- Execution soundness at a landing's end: the decision words that a later landing opens at its
 terminal block's height and EL hash are those its execution produced (PROOF-6.2-12b). -/
