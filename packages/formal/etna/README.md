@@ -330,6 +330,26 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   the Unzen checkpoint at S. They also reject a message whose root is no saved checkpoint, and
   they show every premise satisfiable on one fixture.
 
+- [`Settlement`](EtnaModel/Settlement.lean) composes the landing, recovery and committee rules.
+  `History` is the start write followed by any sequence of modeled Inbox calls. In every state
+  of a history, `landed_checkpoints_signed` proves that each checkpoint above S was signed by
+  the committee that 4.3 prescribes. A chain of certified landings leads to it from the record
+  at its generation's start. Its block carries a commit of more than two-thirds of the voting
+  power of the set for its height. That set follows from the generation record's fallback keys
+  and the landed blocks' own post-states, across landings with any retained parent and across
+  recoveries. The premises are:
+
+  - `VerifierSound`, as in `Funds`.
+  - `ExecutionOpensPostState`: the decision words that a later landing opens at a landed
+    terminal block are those its execution produced. The execution proofs discharge it.
+  - Each landing's reference block is on the Inbox's own L1 chain, so the slot 258 record that
+    the guest opens in it is one the Inbox held. `land` reads the block hash from L1 itself.
+  - `SetHashBinds` and `FallbackHashBinds`: a validator-set hash and a fallback key hash each
+    bind one set. Both take the hash as ideal.
+
+  The [regression](tests/Settlement.lean) meets every premise on one history. It lands five
+  times over two generations, with a parent at o, at o + 1, later than that and below c.
+
 - [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
   "Finality" and "Slashing scope"). Who answers for a conflict depends on who signs:
 
@@ -426,13 +446,13 @@ the order and width of two packed leaves.
 
 ## Coverage
 
-The clause inventory has 78 partial and 536 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 93 partial, 31 supporting and 414 deferred binding rules. It also lists 46 deferred
+The clause inventory has 79 partial and 535 deferred clauses. The [rule map](reports/current-rule-coverage.md)
+has 94 partial, 31 supporting and 413 deferred binding rules. It also lists 46 deferred
 assumptions and limitations and 173 retired IDs. A partial edge covers only the stated
 property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
-Every theorem cites a clause. The seven claims in `current-coverage.json` cover bitmap decoding,
-quorum overlap, fund safety, checkpoint growth, accountable finality, candidate slashability
-and staking ledger invariants.
+Every theorem cites a clause. The eight claims in `current-coverage.json` cover bitmap decoding,
+quorum overlap, fund safety, checkpoint growth, committee signatures on every settled
+checkpoint, accountable finality, candidate slashability and staking ledger invariants.
 
 ## Review surface
 

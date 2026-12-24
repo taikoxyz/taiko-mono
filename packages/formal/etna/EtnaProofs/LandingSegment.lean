@@ -116,8 +116,9 @@ private theorem segmentSet_boundary {rules : BoundaryRules} {origin : Generation
   | none => simp [opened] at selected
   | some sets => exact ⟨sets, rfl⟩
 
-/-- An accepted landing starts at or after the origin, at its first block. -/
-private theorem acceptSegment_first {rules : BoundaryRules} {verify : VerifyVote}
+/-- An accepted landing starts at or after the origin, has a first block, and opens the sets that
+sign p, p + 1 and p + 2. -/
+theorem accepted_segment_boundary {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash} {seg : Segment}
     (accepted : acceptSegment rules verify chainId origin originKeys seg = true) :
     origin.height ≤ seg.checkpoint.height ∧ ∃ first rest, seg.blocks = first :: rest ∧
@@ -143,7 +144,7 @@ theorem accepted_landing_covered {rules : BoundaryRules} {verify : VerifyVote}
     {blk : SegmentBlock} (landed : blk ∈ seg.blocks) :
     coveredByCommit rules verify chainId (segmentSet rules origin originKeys seg) seg.blocks
       blk := by
-  have afterOrigin := (acceptSegment_first accepted).1
+  have afterOrigin := (accepted_segment_boundary accepted).1
   unfold acceptSegment at accepted
   simp only [Bool.and_eq_true] at accepted
   exact acceptBlocks_covered (by omega) accepted.2 blk landed
@@ -469,7 +470,7 @@ theorem accepted_segment_block_at {rules : BoundaryRules} {verify : VerifyVote}
       ∀ (next : index + 1 < seg.blocks.length),
         seg.blocks[index + 1].header.lastBlockHash = some seg.blocks[index].cometHash := by
   have walk := acceptSegment_walk accepted
-  have originLe := (acceptSegment_first accepted).1
+  have originLe := (accepted_segment_boundary accepted).1
   exact ⟨acceptBlocks_height walk index within,
     (acceptBlocks_links (by omega) walk index within).2⟩
 
@@ -501,8 +502,8 @@ theorem accepted_landings_join {rules : BoundaryRules} {verify : VerifyVote}
   have pAt : second.checkpoint.height = last.header.height := by rw [← checkpointIs]
   have pEl : second.checkpoint.elHash = last.elHash := by rw [← checkpointIs]
   have pComet : second.checkpoint.cometHash = last.cometHash := by rw [← checkpointIs]
-  obtain ⟨firstFrom, _, _, firstBlocks, firstSets, firstOpened⟩ := acceptSegment_first firstAccepted
-  obtain ⟨-, _, _, secondBlocks, sets, opened⟩ := acceptSegment_first secondAccepted
+  obtain ⟨firstFrom, _, _, firstBlocks, firstSets, firstOpened⟩ := accepted_segment_boundary firstAccepted
+  obtain ⟨-, _, _, secondBlocks, sets, opened⟩ := accepted_segment_boundary secondAccepted
   have firstWalk := acceptSegment_walk firstAccepted
   have secondWalk := acceptSegment_walk secondAccepted
   have nonempty : 0 < first.blocks.length := by rw [firstBlocks]; simp
@@ -625,7 +626,7 @@ private theorem segmentSet_from_origin {rules : BoundaryRules} {verify : VerifyV
       segmentSet rules origin originKeys seg height =
         signingSet rules.committee origin originKeys (landedInput seg.blocks) height := by
   intro height after within
-  obtain ⟨-, -, -, -, sets, opened⟩ := acceptSegment_first accepted
+  obtain ⟨-, -, -, -, sets, opened⟩ := accepted_segment_boundary accepted
   have initialSets := opened
   rw [boundary_origin rules origin originKeys _ _ fromOrigin] at initialSets
   obtain ⟨initial, initialAt, setsIs⟩ := Option.map_eq_some_iff.mp initialSets
@@ -667,7 +668,7 @@ private theorem run_joins {rules : BoundaryRules} {verify : VerifyVote} {chainId
     have nextAccepted := accepted next (List.mem_cons_of_mem _ List.mem_cons_self)
     obtain ⟨-, -, -, -, -, merged⟩ := accepted_landings_join setHashBinds
       (postStateOpening start List.mem_cons_self) startAccepted nextAccepted chained.1
-    obtain ⟨-, nextHead, nextRest, nextBlocks, -⟩ := acceptSegment_first nextAccepted
+    obtain ⟨-, nextHead, nextRest, nextBlocks, -⟩ := accepted_segment_boundary nextAccepted
     have sameLast : (start.blocks ++ next.blocks).getLast? = next.blocks.getLast? := by
       rw [List.getLast?_append]
       cases nextLast : next.blocks.getLast? with

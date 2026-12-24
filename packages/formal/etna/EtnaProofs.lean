@@ -11,5 +11,6 @@ import EtnaProofs.CheckpointStart
 import EtnaProofs.Land
 import EtnaProofs.Funds
 import EtnaProofs.Accountability
+import EtnaProofs.Settlement
 
 /-! Etna proofs: the theorems about `EtnaModel`. -/

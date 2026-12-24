@@ -13,6 +13,7 @@ import EtnaModel.CheckpointStart
 import EtnaModel.Land
 import EtnaModel.Funds
 import EtnaModel.Accountability
+import EtnaModel.Settlement
 
 /-! Etna model: the definitions, structures and transitions the proofs are stated over. It
 holds no theorems except those listed in `scripts/check_imports.py`. -/

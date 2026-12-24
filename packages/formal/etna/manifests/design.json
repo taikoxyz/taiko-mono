@@ -872,6 +872,18 @@
     },
     {
       "module": "EtnaProofs.LandingSegment",
+      "declaration": "Etna.Design.LandingSegment.accepted_segment_boundary",
+      "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {seg : Etna.Design.LandingSegment.Segment},\n  Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true →\n    origin.height ≤ seg.checkpoint.height ∧\n      ∃ first rest,\n        seg.blocks = first :: rest ∧\n          ∃ sets,\n            Etna.Design.PerBlockGuest.boundarySets rules origin originKeys seg.checkpoint seg.openings =\n              Option.some sets",
+      "assumptions": [
+        "Decoded landing blocks; header opening, validator-set hashing, vote verification and post-state reads are adapters"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "supporting",
+      "sources": ["CURRENT_EN-11076f2c9d211f45"],
+      "scope": "An accepted landing starts at or after the generation origin, has at least one block and opens the sets that sign p, p + 1 and p + 2."
+    },
+    {
+      "module": "EtnaProofs.LandingSegment",
       "declaration": "Etna.Design.LandingSegment.landed_run_covered",
       "type": "∀ {rules : Etna.Design.PerBlockGuest.BoundaryRules} {verify : Etna.Design.PerBlockGuest.VerifyVote} {chainId : String}\n  {origin : Etna.Design.PerBlockCommittee.GenerationOrigin} {originKeys : List Etna.Design.Hash}\n  {start : Etna.Design.LandingSegment.Segment} {run : List Etna.Design.LandingSegment.Segment},\n  rules.SetHashBinds →\n    (∀ (seg : Etna.Design.LandingSegment.Segment),\n        seg ∈ start :: run →\n          ∀ (last : Etna.Design.LandingSegment.SegmentBlock),\n            last ∈ seg.blocks.getLast? →\n              rules.openParentDecision last.header.height last.elHash = Option.some last.input) →\n      start.checkpoint.height = origin.height →\n        Etna.Design.LandingSegment.consecutive (start :: run) = Bool.true →\n          (∀ (seg : Etna.Design.LandingSegment.Segment),\n              seg ∈ start :: run →\n                Etna.Design.LandingSegment.acceptSegment rules verify chainId origin originKeys seg = Bool.true) →\n            ∀ {blk : Etna.Design.LandingSegment.SegmentBlock},\n              blk ∈ List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run) →\n                Etna.Design.LandingSegment.coveredByCommit rules verify chainId\n                  (Etna.Design.PerBlockCommittee.signingSet rules.committee origin originKeys\n                    (Etna.Design.LandingSegment.landedInput\n                      (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run))))\n                  (List.flatMap Etna.Design.LandingSegment.Segment.blocks (start :: run)) blk",
       "assumptions": [
@@ -1413,6 +1425,25 @@
         "CURRENT_EN-f0494e20f505e8af"
       ],
       "scope": "A witness: a ledger reached from its empty state holds one seated bond below the anchor’s threshold, so decision opens the fallback keys. They sign two valid commits for different blocks at one height and round, none has a registered bond, and slashDoubleSign reverts for evidence recovered to a fallback key’s address."
+    },
+    {
+      "module": "EtnaProofs.Settlement",
+      "declaration": "Etna.Design.Settlement.landed_checkpoints_signed",
+      "type": "∀ {rules : Etna.Design.Land.LandRules} {guest : Etna.Design.Land.GuestRules} {valid : Etna.Design.Land.ExecutionValid}\n  {genesisHeight startHash : Nat} {inbox : Etna.Design.L2StakingProtocol.Inbox}\n  {past : List Etna.Design.L2StakingProtocol.Inbox},\n  guest.boundary.SetHashBinds →\n    Etna.Design.Settlement.FallbackHashBinds guest →\n      Etna.Design.Settlement.ExecutionOpensPostState guest valid →\n        Etna.Design.Land.VerifierSound rules guest valid →\n          Etna.Design.Settlement.History rules guest genesisHeight startHash (inbox :: past) →\n            (∀ (record : Etna.Design.Checkpoint),\n                record ∈ inbox.landings →\n                  record = Etna.Design.Funds.startRecord genesisHeight startHash ∨\n                    ∃ signal,\n                      signal ∈ inbox.signals ∧ Etna.Design.Settlement.Settled rules guest valid inbox record signal) ∧\n              ∀ (signal : Etna.Design.Signal),\n                signal ∈ inbox.signals →\n                  ∃ record,\n                    record ∈ inbox.landings ∧ Etna.Design.Settlement.Settled rules guest valid inbox record signal",
+      "assumptions": [
+        "Decoded calldata, landed blocks and authenticated L1 state; header opening, validator-set and key-list hashing, vote verification, post-state reads, the statement encoding and the proof verifier are adapters",
+        "History: the start write, then any sequence of land, recover, setMinTotalStake, setFallbackKeys and recovery-nonce invalidation. A landing’s reference block is on the same L1 chain, so the slot 258 record the guest opens in it is one that an earlier or the current state of the Inbox held",
+        "Stated premises, none about honesty or stake: VerifierSound; the opening at a landed terminal block’s height and EL hash returns its executed post-state (execution); two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set (ideal hashes)"
+      ],
+      "bridge_level": "spec-proved",
+      "role": "property",
+      "sources": [
+        "CURRENT_EN-6f1f4c2fc991c6a4",
+        "CURRENT_EN-5fab0012e8cc3265",
+        "CURRENT_EN-11076f2c9d211f45",
+        "CURRENT_EN-a99589378d97c9be"
+      ],
+      "scope": "Every slot 257 record above S and every SignalService checkpoint a landing saved is the end of a chain of certified landings of its generation from the record at the generation’s start height, and its block carries a commit of more than two-thirds of the voting power of the 4.3 signing set for its height, derived from the generation record’s fallback keys and the landed blocks’ own post-states."
     },
     {
       "module": "EtnaProofs.PerBlockGuest",
