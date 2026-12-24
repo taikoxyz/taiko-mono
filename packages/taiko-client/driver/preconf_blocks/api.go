@@ -157,11 +157,14 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	)
 
 	// Check that the current L1 slot falls inside this operator's sequencing window
-	// (current or next, covering the handover window).
+	// (current or next, covering the handover window). An end of sequencing block ends the epoch of that slot.
+	var epoch uint64
 	if s.rpc.L1Beacon != nil {
-		if err := s.CheckLookaheadHandover(s.rpc.L1Beacon.CurrentSlot()); err != nil {
+		slot := s.rpc.L1Beacon.CurrentSlot()
+		if err := s.CheckLookaheadHandover(slot); err != nil {
 			return s.returnError(c, http.StatusBadRequest, err)
 		}
+		epoch = slot / s.rpc.L1Beacon.SlotsPerEpoch
 	}
 
 	mixHash, err := encoding.CalculateShastaMixHash(
@@ -263,7 +266,15 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, env, s.p2pSigner); err != nil {
+			signature, err = s.signGossip(ctx, env)
+			// Peers would mark the new epoch as ended, so the block goes out without that mark later.
+			if err == nil && endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
+				err = fmt.Errorf("epoch %d ended before the signer answered", epoch)
+			}
+			if err == nil {
+				err = s.p2pNode.GossipOut().PublishL2Payload(ctx, env, signedMessage{signature})
+			}
+			if err != nil {
 				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", err)
 				s.keepUnpublished(env)
 			} else {
@@ -286,13 +297,12 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	}
 
 	if endOfSequencing && s.rpc.L1Beacon != nil {
-		currentEpoch := s.rpc.L1Beacon.CurrentEpoch()
-		s.sequencingEndedForEpochCache.Add(currentEpoch, header.Hash())
+		s.sequencingEndedForEpochCache.Add(epoch, header.Hash())
 		log.Info(
 			"End of sequencing block marker created",
 			"blockID", header.Number.Uint64(),
 			"hash", header.Hash().Hex(),
-			"currentEpoch", currentEpoch,
+			"epoch", epoch,
 		)
 	}
 

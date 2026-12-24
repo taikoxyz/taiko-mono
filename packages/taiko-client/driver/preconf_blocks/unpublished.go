@@ -38,6 +38,18 @@ func (s *PreconfBlockAPIServer) sign(ctx context.Context, message []byte) (*[65]
 	return signature, nil
 }
 
+// signGossip signs the gossip message that carries a block.
+func (s *PreconfBlockAPIServer) signGossip(
+	ctx context.Context,
+	envelope *eth.ExecutionPayloadEnvelope,
+) (*[65]byte, error) {
+	var message bytes.Buffer
+	if _, err := envelope.MarshalSSZ(&message); err != nil {
+		return nil, fmt.Errorf("failed to encode the preconfirmation block: %w", err)
+	}
+	return s.sign(ctx, message.Bytes())
+}
+
 // storeSignature persists the block's signature to its L1 origin, so this node can answer requests for the
 // block, and caches the envelope, so orphan handling does not rely on receiving our own gossip. The caller
 // holds s.mutex.
@@ -97,17 +109,14 @@ func (s *PreconfBlockAPIServer) nextUnpublished(ctx context.Context) (*eth.Execu
 	return nil, nil
 }
 
-// lateEnvelope returns the envelope to gossip for an unpublished block. Peers mark the epoch in which they
-// receive an end of sequencing block, so a late block ends the sequencing only if it did so in this epoch.
-func (s *PreconfBlockAPIServer) lateEnvelope(envelope *eth.ExecutionPayloadEnvelope) *eth.ExecutionPayloadEnvelope {
-	endOfSequencing := false
-	if s.rpc.L1Beacon != nil {
-		hash, ok := s.sequencingEndedForEpochCache.Get(s.rpc.L1Beacon.CurrentEpoch())
-		endOfSequencing = ok && hash == envelope.ExecutionPayload.BlockHash
+// endsCurrentEpoch tells whether this block ended the sequencing of the current epoch. Peers mark the epoch in
+// which they receive an end of sequencing block, so in any other epoch the block must not carry that mark.
+func (s *PreconfBlockAPIServer) endsCurrentEpoch(hash common.Hash) bool {
+	if s.rpc.L1Beacon == nil {
+		return false
 	}
-	late := *envelope
-	late.EndOfSequencing = &endOfSequencing
-	return &late
+	ended, ok := s.sequencingEndedForEpochCache.Get(s.rpc.L1Beacon.CurrentEpoch())
+	return ok && ended == hash
 }
 
 // PublishUnpublishedBlocksLoop is a goroutine that signs and publishes the blocks that BuildPreconfBlock
@@ -132,8 +141,8 @@ func (s *PreconfBlockAPIServer) PublishUnpublishedBlocksLoop(ctx context.Context
 //
 // A block needs two signatures: one of its hash, and then one of the gossip message that carries the first.
 // Each pass makes one of them. It calls the signer without the lock, so a signer that does not answer blocks
-// neither the building nor the import of other blocks. The block can be replaced in the meantime, so the
-// signature is used only if the block is still the next one to publish.
+// neither the building nor the import of other blocks. In the meantime the block can be replaced and the epoch
+// can end, so the signature is used only if the block is still the next one to publish, with the same message.
 func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) error {
 	for {
 		s.mutex.Lock()
@@ -143,31 +152,32 @@ func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) er
 			return err
 		}
 
-		message, late := envelope.ExecutionPayload.BlockHash.Bytes(), s.lateEnvelope(envelope)
-		if envelope.Signature != nil {
-			var buf bytes.Buffer
-			if _, err := late.MarshalSSZ(&buf); err != nil {
-				return fmt.Errorf("failed to encode the preconfirmation block: %w", err)
-			}
-			message = buf.Bytes()
+		hash := envelope.ExecutionPayload.BlockHash
+		endOfSequencing := s.endsCurrentEpoch(hash)
+		late := *envelope
+		late.EndOfSequencing = &endOfSequencing
+
+		var signature *[65]byte
+		if envelope.Signature == nil {
+			signature, err = s.sign(ctx, hash.Bytes())
+		} else {
+			signature, err = s.signGossip(ctx, &late)
 		}
-		signature, err := s.sign(ctx, message)
 		if err != nil {
 			return err
 		}
 
 		s.mutex.Lock()
 		next, err := s.nextUnpublished(ctx)
-		if err == nil && next == envelope {
+		if err == nil && next == envelope && s.endsCurrentEpoch(hash) == endOfSequencing {
 			if envelope.Signature == nil {
 				err = s.storeSignature(ctx, envelope, signature)
-			} else if err = s.p2pNode.GossipOut().PublishL2Payload(ctx, late, signedMessage{signature}); err == nil {
-				payload := envelope.ExecutionPayload
-				s.dropUnpublished(payload.BlockHash)
+			} else if err = s.p2pNode.GossipOut().PublishL2Payload(ctx, &late, signedMessage{signature}); err == nil {
+				s.dropUnpublished(hash)
 				log.Info(
 					"Published an earlier preconfirmation block",
-					"blockID", uint64(payload.BlockNumber),
-					"hash", payload.BlockHash,
+					"blockID", uint64(envelope.ExecutionPayload.BlockNumber),
+					"hash", hash,
 				)
 			}
 		}
