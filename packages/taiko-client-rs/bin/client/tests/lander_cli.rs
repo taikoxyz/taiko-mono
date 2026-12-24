@@ -12,7 +12,10 @@ use contracts_support::{ContractFixture, fixtures::FixtureChain};
 use serde_json::json;
 use support::lander::{CliInputs, CliProcess, FixtureRpc, RpcData};
 use tempfile::TempDir;
-use test_harness::{DEV_KEY, anvil_request, dev_signer, mine_l1_blocks};
+use test_harness::{
+    DEV_KEY, FakeSigner, SignerBehavior, SignerTlsFiles, TestCa, anvil_request, dev_signer,
+    mine_l1_blocks,
+};
 
 const CLIENT: &str = env!("CARGO_BIN_EXE_taiko-client");
 
@@ -34,7 +37,7 @@ fn inputs(fixture: &ContractFixture, rpc: &FixtureRpc, root: &TempDir) -> Result
     Ok(CliInputs {
         l1: fixture.anvil.http.clone(),
         rpc: rpc.url.clone(),
-        key,
+        signer: vec!["--signing-key".into(), key.display().to_string()],
         chain_config,
         max_blocks: 24,
     })
@@ -169,6 +172,61 @@ async fn lander_cli_recovers_from_sigkill_and_resumes_after_sigterm() -> Result<
             "restarted command should stop gracefully"
         );
         assert_key_absent(&third);
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        fixture.anvil.dump_logs();
+    }
+    result
+}
+
+/// A signer outage between two batches is retried by the same process, and the second batch lands
+/// once the signer is back.
+#[tokio::test]
+#[ignore = "docker"]
+async fn lander_cli_lands_through_a_remote_signer_and_outlives_its_outage() -> Result<()> {
+    let fixture = ContractFixture::deploy().await?;
+    let result = async {
+        let mut chain = FixtureChain::new(&fixture)?;
+        chain.extend(&fixture, 6).await?;
+        let rpc = FixtureRpc::start(rpc_data(&chain)).await?;
+        let directory = TempDir::new()?;
+        let ca = TestCa::generate();
+        let files = SignerTlsFiles::new(&ca, &ca);
+        let mut signer = FakeSigner::start(&ca, SignerBehavior::Sign(dev_signer())).await;
+        let port = signer.url.port().context("signer port")?;
+        let mut args = inputs(&fixture, &rpc, &directory)?;
+        args.signer = vec![
+            format!("--signer.url={}", signer.url),
+            format!("--signer.address={}", dev_signer().address()),
+            format!("--signer.tls.ca={}", files.ca.display()),
+            format!("--signer.tls.cert={}", files.cert.display()),
+            format!("--signer.tls.key={}", files.key.display()),
+        ];
+        let mut lander =
+            CliProcess::spawn(Path::new(CLIENT), &args, directory.path().join("lander.log"))?;
+        wait_checkpoint(&fixture, &mut lander, 6).await?;
+
+        signer.stop().await;
+        mine_l1_blocks(&fixture.anvil.provider, 3).await?;
+        chain.extend(&fixture, 12).await?;
+        rpc.replace(rpc_data(&chain)).await;
+        tokio::time::timeout(Duration::from_secs(45), async {
+            while lander.output().matches("Connection refused").count() < 2 {
+                lander.assert_running()?;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            anyhow::Ok(())
+        })
+        .await
+        .with_context(|| format!("no retried signer outage\n{}", lander.output()))??;
+        ensure!(fixture.checkpoint().await?.0 == 6, "a batch landed without its signer");
+
+        let _signer = FakeSigner::start_on(port, &ca, SignerBehavior::Sign(dev_signer())).await;
+        wait_checkpoint(&fixture, &mut lander, 12).await?;
+        ensure!(!lander.output().contains(signer.url.as_str()), "the log shows the signer URL");
+        ensure!(lander.signal(libc::SIGTERM).await?.success(), "SIGTERM should exit cleanly");
         Ok(())
     }
     .await;
