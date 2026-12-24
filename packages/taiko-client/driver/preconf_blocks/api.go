@@ -249,7 +249,7 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			signature, err := s.signBlock(ctx, env)
+			signature, err := s.sign(ctx, header.Hash().Bytes())
 			if err == nil {
 				err = s.storeSignature(ctx, env, signature)
 			}
@@ -262,10 +262,12 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				s.keepUnpublished(env)
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
-			s.dropUnpublished(header.Hash())
 
 			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, env, s.p2pSigner); err != nil {
-				log.Warn("Failed to propagate the preconfirmation block to the P2P network", "error", err)
+				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", err)
+				s.keepUnpublished(env)
+			} else {
+				s.dropUnpublished(header.Hash())
 			}
 		}
 	} else {

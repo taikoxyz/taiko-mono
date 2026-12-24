@@ -1,6 +1,7 @@
 package preconfblocks
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
@@ -14,20 +15,23 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 )
 
-// unpublishedRetryInterval defines how often this node tries again to publish the blocks it could not sign.
+// unpublishedRetryInterval defines how often this node tries again to publish the blocks it kept.
 const unpublishedRetryInterval = 2 * time.Second
 
-// signBlock signs the hash of a block that this node built.
-func (s *PreconfBlockAPIServer) signBlock(
-	ctx context.Context,
-	envelope *eth.ExecutionPayloadEnvelope,
-) (*[65]byte, error) {
-	signature, err := s.p2pSigner.Sign(
-		ctx,
-		p2p.SigningDomainBlocksV1,
-		s.rpc.L2.ChainID,
-		envelope.ExecutionPayload.BlockHash.Bytes(),
-	)
+// signedMessage is the p2p.Signer of a gossip message that is already signed, so that publishing it does not
+// call the real signer.
+type signedMessage struct{ signature *[65]byte }
+
+func (m signedMessage) Sign(context.Context, [32]byte, *big.Int, []byte) (*[65]byte, error) {
+	return m.signature, nil
+}
+
+func (signedMessage) Close() error { return nil }
+
+// sign signs a message about a block that this node built: the block's hash, or the gossip message that
+// carries the block.
+func (s *PreconfBlockAPIServer) sign(ctx context.Context, message []byte) (*[65]byte, error) {
+	signature, err := s.p2pSigner.Sign(ctx, p2p.SigningDomainBlocksV1, s.rpc.L2.ChainID, message)
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign payload: %w", err)
 	}
@@ -51,15 +55,11 @@ func (s *PreconfBlockAPIServer) storeSignature(
 	return nil
 }
 
-// keepUnpublished keeps an inserted block that could not be signed for PublishUnpublishedBlocksLoop. The
+// keepUnpublished keeps an inserted block that could not be published for PublishUnpublishedBlocksLoop. The
 // caller holds s.mutex.
 func (s *PreconfBlockAPIServer) keepUnpublished(envelope *eth.ExecutionPayloadEnvelope) {
 	s.dropUnpublished(envelope.ExecutionPayload.BlockHash)
-	// The builder was told that this block failed, and peers mark the epoch in which they receive an end of
-	// sequencing block, so a late block never ends the sequencing.
-	late := *envelope
-	late.EndOfSequencing = nil
-	s.unpublished = append(s.unpublished, &late)
+	s.unpublished = append(s.unpublished, envelope)
 }
 
 // dropUnpublished forgets an unpublished block. The caller holds s.mutex.
@@ -97,8 +97,21 @@ func (s *PreconfBlockAPIServer) nextUnpublished(ctx context.Context) (*eth.Execu
 	return nil, nil
 }
 
+// lateEnvelope returns the envelope to gossip for an unpublished block. Peers mark the epoch in which they
+// receive an end of sequencing block, so a late block ends the sequencing only if it did so in this epoch.
+func (s *PreconfBlockAPIServer) lateEnvelope(envelope *eth.ExecutionPayloadEnvelope) *eth.ExecutionPayloadEnvelope {
+	endOfSequencing := false
+	if s.rpc.L1Beacon != nil {
+		hash, ok := s.sequencingEndedForEpochCache.Get(s.rpc.L1Beacon.CurrentEpoch())
+		endOfSequencing = ok && hash == envelope.ExecutionPayload.BlockHash
+	}
+	late := *envelope
+	late.EndOfSequencing = &endOfSequencing
+	return &late
+}
+
 // PublishUnpublishedBlocksLoop is a goroutine that signs and publishes the blocks that BuildPreconfBlock
-// inserted but could not sign. Peers cannot import any later block without them.
+// inserted but could not publish. Peers cannot import any later block without them.
 func (s *PreconfBlockAPIServer) PublishUnpublishedBlocksLoop(ctx context.Context) {
 	ticker := time.NewTicker(unpublishedRetryInterval)
 	defer ticker.Stop()
@@ -116,6 +129,11 @@ func (s *PreconfBlockAPIServer) PublishUnpublishedBlocksLoop(ctx context.Context
 }
 
 // publishUnpublishedBlocks publishes the unpublished blocks, oldest first, until one fails.
+//
+// A block needs two signatures: one of its hash, and then one of the gossip message that carries the first.
+// Each pass makes one of them. It calls the signer without the lock, so a signer that does not answer blocks
+// neither the building nor the import of other blocks. The block can be replaced in the meantime, so the
+// signature is used only if the block is still the next one to publish.
 func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) error {
 	for {
 		s.mutex.Lock()
@@ -125,36 +143,37 @@ func (s *PreconfBlockAPIServer) publishUnpublishedBlocks(ctx context.Context) er
 			return err
 		}
 
-		// The signer is called without the lock, so one that does not answer blocks neither the building nor
-		// the import of other blocks.
-		if envelope.Signature == nil {
-			signature, err := s.signBlock(ctx, envelope)
-			if err != nil {
-				return err
+		message, late := envelope.ExecutionPayload.BlockHash.Bytes(), s.lateEnvelope(envelope)
+		if envelope.Signature != nil {
+			var buf bytes.Buffer
+			if _, err := late.MarshalSSZ(&buf); err != nil {
+				return fmt.Errorf("failed to encode the preconfirmation block: %w", err)
 			}
-
-			s.mutex.Lock()
-			next, err := s.nextUnpublished(ctx)
-			if err == nil && next == envelope {
-				err = s.storeSignature(ctx, envelope, signature)
-			}
-			s.mutex.Unlock()
-			if err != nil {
-				return err
-			}
-			if next != envelope {
-				continue
-			}
+			message = buf.Bytes()
+		}
+		signature, err := s.sign(ctx, message)
+		if err != nil {
+			return err
 		}
 
-		if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, envelope, s.p2pSigner); err != nil {
-			return fmt.Errorf("failed to propagate the preconfirmation block: %w", err)
-		}
-
-		payload := envelope.ExecutionPayload
 		s.mutex.Lock()
-		s.dropUnpublished(payload.BlockHash)
+		next, err := s.nextUnpublished(ctx)
+		if err == nil && next == envelope {
+			if envelope.Signature == nil {
+				err = s.storeSignature(ctx, envelope, signature)
+			} else if err = s.p2pNode.GossipOut().PublishL2Payload(ctx, late, signedMessage{signature}); err == nil {
+				payload := envelope.ExecutionPayload
+				s.dropUnpublished(payload.BlockHash)
+				log.Info(
+					"Published an earlier preconfirmation block",
+					"blockID", uint64(payload.BlockNumber),
+					"hash", payload.BlockHash,
+				)
+			}
+		}
 		s.mutex.Unlock()
-		log.Info("Published an earlier preconfirmation block", "blockID", payload.BlockNumber, "hash", payload.BlockHash)
+		if err != nil {
+			return err
+		}
 	}
 }
