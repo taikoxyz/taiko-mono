@@ -395,8 +395,9 @@ first requests, for the two chain ids and the EL's Engine API methods, exit 1 on
 404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start the
 current generation is an operator error: the process prints `refusing to start: <what to do>` and
 exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
-moved. Own-L1 or EL data that fails its checks during the decision, such as an Inbox proof that does
-not verify against the L1 header, is refused the same way, and the next start reads it again.
+moved. Own-L1 or EL data that fails its checks before the app has published the start, such as an
+Inbox proof that does not verify against the L1 header, is refused the same way, and the next start
+reads it again.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
@@ -476,7 +477,7 @@ To save the execution time, start from a copy of the datadir of a stopped EL tha
 The start decision checks its blocks but not that the copied state is theirs.
 
 The app needs no peer data for its own state. Missing L1 or EL material makes it wait. A
-contradiction refuses the start while the app decides where to start, and halts it with
+contradiction refuses the start until the app has published it, and halts the app with
 `fatal-evidence.txt` after that. A validator joins the same way with its registered or fallback key
 and that key's existing signing state. Its CometBFT follows the chain without the key first, so the
 holder of the only fallback key can rejoin too.
