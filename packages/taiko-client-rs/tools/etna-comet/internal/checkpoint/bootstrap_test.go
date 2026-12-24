@@ -144,6 +144,16 @@ func withStores(t *testing.T, home string, visit func(sm.Store, *bs.BlockStore))
 	visit(sm.NewStore(stateDB, sm.StoreOptions{}), bs.NewBlockStore(blockDB))
 }
 
+// damage leaves a home without state.db and with a block store that does not open.
+func damage(t *testing.T, config *cfg.Config) {
+	t.Helper()
+	for _, name := range []string{"state.db", "blockstore.db/CURRENT"} {
+		if err := os.RemoveAll(filepath.Join(config.DBDir(), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func tree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -219,10 +229,9 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 			})
 		},
 		"block store cut short": func() {
-			for _, name := range []string{"state.db", "blockstore.db/CURRENT"} {
-				if err := os.RemoveAll(filepath.Join(j.config.DBDir(), name)); err != nil {
-					t.Fatal(err)
-				}
+			damage(t, j.config)
+			if err := os.WriteFile(marker(j.config), nil, 0o600); err != nil {
+				t.Fatal(err)
 			}
 		},
 		"genesis state only": func() {
@@ -298,6 +307,20 @@ func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 	}
 	if !reflect.DeepEqual(tree(t, state), before) {
 		t.Fatal("changed the state store")
+	}
+	// The block may still be in a store that does not open.
+	damage(t, j.config)
+	blocks := filepath.Join(j.config.DBDir(), "blockstore.db")
+	before = tree(t, blocks)
+	if done, err := j.bootstrap(t, j.start); err == nil || done {
+		t.Fatalf("bootstrap over a damaged block store %v: %v", done, err)
+	}
+	after := tree(t, blocks)
+	// Every attempt to open the store writes its log file.
+	delete(before, "LOG")
+	delete(after, "LOG")
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("changed the damaged block store")
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"reflect"
 
 	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/libs/tempfile"
 	"github.com/cometbft/cometbft/node"
 	sm "github.com/cometbft/cometbft/state"
 	bs "github.com/cometbft/cometbft/store"
@@ -53,6 +54,12 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 	if err != nil || !empty {
 		return false, err
 	}
+	if err = os.MkdirAll(config.DBDir(), 0o700); err != nil {
+		return false, err
+	}
+	if err = tempfile.WriteFileAtomic(marker(config), nil, 0o600); err != nil {
+		return false, err
+	}
 	for _, path := range []string{
 		filepath.Join(config.DBDir(), "state.db"),
 		filepath.Join(config.DBDir(), "blockstore.db"),
@@ -67,7 +74,15 @@ func Bootstrap(ctx context.Context, config *cfg.Config, raw []byte) (bool, error
 	if err = node.BootstrapState(ctx, config, nil, uint64(start.Height), appHash); err != nil {
 		return true, err
 	}
-	return true, checkParams(config)
+	if err = checkParams(config); err != nil {
+		return true, err
+	}
+	return true, os.Remove(marker(config))
+}
+
+// marker names the file that exists while Bootstrap rebuilds stores that it found without a block.
+func marker(config *cfg.Config) string {
+	return filepath.Join(config.DBDir(), "bootstrapping")
 }
 
 // checkParams fails unless the bootstrapped state has the genesis document's consensus params. Stock
@@ -91,13 +106,15 @@ func checkParams(config *cfg.Config) error {
 }
 
 // blockStoreEmpty reports whether the home's block store is absent or holds no block. Opening it
-// fails while CometBFT holds it.
+// fails while CometBFT holds it, when it is damaged, and when a Bootstrap that died left it
+// incomplete; only the last leaves the marker.
 func blockStoreEmpty(config *cfg.Config) (empty bool, err error) {
+	if _, err = os.Stat(filepath.Join(config.DBDir(), "blockstore.db")); errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
 	db, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
 	if err != nil {
-		// Bootstrap removes state.db first and stock creates it last. Without one, an interrupted run
-		// left this block store, and it never held a block.
-		if _, missing := os.Stat(filepath.Join(config.DBDir(), "state.db")); errors.Is(missing, os.ErrNotExist) {
+		if _, missing := os.Stat(marker(config)); missing == nil {
 			return true, nil
 		}
 		return false, fmt.Errorf("open the block store (is CometBFT stopped?): %w", err)
