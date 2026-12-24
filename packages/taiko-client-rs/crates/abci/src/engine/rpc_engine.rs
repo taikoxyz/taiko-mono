@@ -425,8 +425,8 @@ impl Engine for RpcEngine {
                 self.l2.get_balance(Address::ZERO).block_id(BlockId::hash_canonical(hash)).await;
             match balance {
                 Ok(_) => Ok(true),
-                // The EL holds the block and answers, so it pruned the state.
-                Err(RpcError::ErrorResp(_)) => Ok(false),
+                // alethia-reth's code for a block whose state it pruned.
+                Err(RpcError::ErrorResp(error)) if error.code == 4444 => Ok(false),
                 Err(error) => Err(recovery_read_error(error)),
             }
         })
@@ -1244,7 +1244,11 @@ mod tests {
         m.l2.push_success(&Value::Null);
         assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&block);
-        m.l2.push_failure_msg("state at block #1 is pruned");
+        m.l2.push_failure_msg("private provider credential");
+        assert!(m.engine.historical_state_available(hash).await.unwrap_err().is_retryable());
+        m.l2.push_success(&block);
+        let pruned = json!({"code": 4444, "message": "pruned history unavailable"});
+        m.l2.push_failure(serde_json::from_value(pruned).unwrap());
         assert!(!m.engine.historical_state_available(hash).await.unwrap());
         m.l2.push_success(&json!({"malformed":"credential-bearing upstream payload"}));
         assert!(matches!(m.engine.latest_header().await, Err(EngineError::BadReply(_))));
