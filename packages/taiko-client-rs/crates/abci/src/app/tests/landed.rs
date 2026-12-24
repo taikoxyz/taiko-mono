@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use alloy_consensus::Header;
-use alloy_primitives::B256;
+use alloy_primitives::{B256, U256};
 
 use super::{
     finalize::{multi_height_run_of, short_limit},
     proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
-    recovery_init::document,
+    recovery_init::{checkpoint, document, retained},
     start::{landed_s, plant_landings},
     *,
 };
@@ -357,6 +357,59 @@ async fn a_landed_start_waits_for_an_unavailable_l1() {
     assert_eq!(app.state().unwrap().last_height, B);
 }
 
+/// Asserts that an empty store refuses the start over `broken` for `expected`, publishes, stores
+/// and records nothing, and then starts over `sound`.
+async fn assert_refused_until_sound(
+    fx: &Fixture,
+    broken: (MockL1, MockEngine),
+    sound: (MockL1, MockEngine),
+    expected: &str,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let error = open(fx, broken, dir.path()).await.expect_err("the start is refused");
+    assert!(matches!(error, StartError::Refused(_)), "{error:?}");
+    let reason = error.to_string();
+    assert!(reason.contains(expected) && !reason.contains("safety halt"), "{reason}");
+    let store = Store::volatile(dir.path().into());
+    assert_eq!(store.fatal_evidence().unwrap(), None);
+    assert_eq!(store.load().unwrap(), None);
+    assert!(!store.start_dir().exists());
+    open(fx, sound, dir.path()).await.expect("the later start succeeds");
+}
+
+#[tokio::test]
+async fn a_malformed_header_while_genesis_is_installed_is_refused() {
+    let fx = Fixture::genesis(2);
+    let (l1, engine) = (fx.l1(), fx.engine());
+    let start = fx.el_chain.last().unwrap().clone();
+    let malformed = Err(EngineError::BadReply("malformed".into()));
+    engine.state().header_script.extend([Ok(Some(start)), malformed]);
+    assert_refused_until_sound(&fx, (l1, engine), (fx.l1(), fx.engine()), "malformed").await;
+}
+
+#[tokio::test]
+async fn a_recovery_start_whose_parent_the_el_lacks_is_refused() {
+    let parts = || {
+        let (fx, l1, engine, w) = recovery_fixture(1, 6);
+        checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
+        (fx, (l1, engine))
+    };
+    let (fx, broken) = parts();
+    broken.1.state().chain.get_mut(&5).unwrap().gas_limit += 1;
+    assert_refused_until_sound(&fx, broken, parts().1, "another parent").await;
+}
+
+#[tokio::test]
+async fn a_malformed_staking_snapshot_while_a_landed_start_is_installed_is_refused() {
+    let mut fx = short_limit();
+    // A minimum of 2^256 - 1 skips the snapshot.
+    fx.inbox.min_total_stake = U256::from(1);
+    let p = Producer::run(&fx).await;
+    let broken = p.landed(&fx);
+    broken.1.state().storage_script.push_back(Err(EngineError::BadReply("malformed".into())));
+    assert_refused_until_sound(&fx, broken, p.landed(&fx), "staking snapshot").await;
+}
+
 /// A generation-1 producer that recovered at c = 6 and its decided blocks from c + 1 on.
 struct RecoveryProducer {
     fx: Fixture,
@@ -439,7 +492,6 @@ fn plant_recovery_l1(
     landings: &[(u64, u64, B256)],
 ) {
     use crate::l1::layout::inbox;
-    use alloy_primitives::U256;
     let mut inbox = fx.inbox_at_checkpoint(height, hash);
     inbox.recovery_generation = 1;
     inbox.last_checkpoint_comet_hash = RECOVERY_COMET_HASH;

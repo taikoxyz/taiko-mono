@@ -387,14 +387,14 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
     /// Answers one ABCI request.
     ///
-    /// Vote extensions are disabled. A safety halt or store failure is recorded as fatal evidence.
+    /// Vote extensions are disabled. A safety halt is recorded as fatal evidence.
     pub async fn handle(&mut self, req: Request) -> Result<Response, AbciError> {
         self.dispatch(req).await.inspect_err(|error| self.record_fatal_failure(error))
     }
 
-    /// Records fatal evidence when `error` is a safety halt or store failure.
+    /// Records fatal evidence when `error` is a safety halt.
     fn record_fatal_failure(&self, error: &AbciError) {
-        if !matches!(error, AbciError::SafetyHalt(_) | AbciError::Store(_)) {
+        if !matches!(error, AbciError::SafetyHalt(_)) {
             return;
         }
         if let Err(persist) = self.store.record_fatal(&error.to_string()) {

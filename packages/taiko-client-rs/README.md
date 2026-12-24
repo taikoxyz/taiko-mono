@@ -106,9 +106,10 @@ state also holds the fallback key lists the node keeps by hash (the committed an
 recovery start's), the set that signs the height after next (`next_validators`) and where the sets
 of the next two heights come from (`signers`).
 `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
-unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
-shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
-safety halt: upgrade the client.
+unknown-execution-state Engine error (`-38100`); repair its cause before restarting. A failed write
+of the app store is not a safety failure: the call fails, CometBFT stops, and the block is replayed
+when CometBFT starts again. An L1 header shape the node cannot parse makes `ProcessProposal` reject
+and `FinalizeBlock` wait, without a safety halt: upgrade the client.
 
 After an EL crash the app resumes at the highest state whose block the EL still holds, and
 CometBFT's handshake replays the later blocks from its own store ([Restarts](#restarts)). An EL that
@@ -394,7 +395,9 @@ first requests, for the two chain ids and the EL's Engine API methods, exit 1 on
 404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start the
 current generation is an operator error: the process prints `refusing to start: <what to do>` and
 exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
-moved.
+moved. Own-L1 or EL data that fails its checks before the app has published the start, such as an
+Inbox proof that does not verify against the L1 header, is refused the same way, and the next start
+reads it again.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
@@ -473,10 +476,11 @@ lock of the key's last signature.
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.
 
-The app needs no peer data for its own state. Missing L1 or EL material makes it wait, and an
-authenticated contradiction halts it with `fatal-evidence.txt`. A validator joins the same way with
-its registered or fallback key and that key's existing signing state. Its CometBFT follows the chain
-without the key first, so the holder of the only fallback key can rejoin too.
+The app needs no peer data for its own state. Missing L1 or EL material makes it wait. A
+contradiction refuses the start until the app has published it, and halts the app with
+`fatal-evidence.txt` after that. A validator joins the same way with its registered or fallback key
+and that key's existing signing state. Its CometBFT follows the chain without the key first, so the
+holder of the only fallback key can rejoin too.
 
 ### Launch acceptance
 

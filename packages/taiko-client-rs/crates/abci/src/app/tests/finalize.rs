@@ -900,6 +900,29 @@ async fn commit_persists_the_pending_state_and_clears_the_cache() {
 }
 
 #[tokio::test]
+async fn a_failed_state_write_in_commit_leaves_no_fatal_evidence() {
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    let env = propose(&mut app).await;
+    let (_, req) = judge(&mut app, &env).await;
+    let req = finalize_req(&req);
+    finalize(&mut app, req.clone()).await.expect("finalizes");
+    let pending = app.pending.clone().expect("pending state");
+
+    let dir_at_state_tmp = dir.path().join("state/tmp");
+    std::fs::create_dir(&dir_at_state_tmp).unwrap();
+    let error = commit(&mut app).await.expect_err("the state cannot be written");
+    assert!(matches!(error, AbciError::Store(_)), "{error:?}");
+    assert_eq!(app.store.fatal_evidence().unwrap(), None);
+
+    std::fs::remove_dir(&dir_at_state_tmp).unwrap();
+    finalize(&mut app, req).await.expect("the replay finalizes");
+    commit(&mut app).await.expect("commits");
+    assert_eq!(fx.app(dir.path()).state(), Some(&pending), "a restarted app loads it");
+}
+
+#[tokio::test]
 async fn finalize_replays_after_a_crash_before_commit() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
