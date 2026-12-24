@@ -4,8 +4,9 @@
 //! CometBFT bootstraps its stores from, for its Comet launcher.
 //!
 //! A local install that cannot start the current generation is refused with what the operator
-//! must do; nothing is moved or deleted, and no fatal evidence is recorded. Own-L1 input that is
-//! missing or not final yet is waited for.
+//! must do, and so is own-L1 or EL data that fails its checks before the publication; nothing is
+//! moved or deleted, and no fatal evidence is recorded. Own-L1 input that is missing or not final
+//! yet is waited for.
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -67,7 +68,7 @@ pub enum Start {
 /// Why the node does not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    /// The local store or EL cannot start the current generation, or own-L1 data fails its
+    /// The local store or EL cannot start the current generation, or own-L1 or EL data fails its
     /// checks; the value says why.
     #[error("refusing to start: {0}")]
     Refused(String),
@@ -125,11 +126,16 @@ impl From<AbciError> for Blocked {
     fn from(error: AbciError) -> Self {
         match classify(&error) {
             ErrorClass::MissingData => Self::Wait(error.to_string()),
-            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(match error {
-                AbciError::SafetyHalt(reason) => reason,
-                error => error.to_string(),
-            }),
+            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(refusal(error)),
         }
+    }
+}
+
+/// The reason to refuse the start on `error`, which is no safety halt before the publication.
+fn refusal(error: AbciError) -> String {
+    match error {
+        AbciError::SafetyHalt(reason) => reason,
+        error => error.to_string(),
     }
 }
 
@@ -176,11 +182,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let start = app.decide_start().await?;
         match &start {
             Start::Landed { start, trust, anchor, parent } => {
-                app.install_landed(start, *trust, anchor, parent).await.map_err(Box::new)?;
+                app.install_landed(start, *trust, anchor, parent).await
             }
-            Start::Genesis(start) => app.install_start(start).await.map_err(Box::new)?,
-            Start::Resume { .. } => {}
+            Start::Genesis(start) => app.install_start(start).await,
+            Start::Resume { .. } => Ok(()),
         }
+        .map_err(|error| StartError::Refused(refusal(error)))?;
         start.publish(&publication)?;
         info!(
             dir = %publication.start_dir().display(),
