@@ -248,8 +248,8 @@ verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
-Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key`, `--min-blocks`
-and `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
+Supply `--l1.http`, `--l2.http`, `--comet.http`, a [signer](#lander-signer), `--min-blocks` and
+`--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
@@ -310,6 +310,46 @@ out the data, and the lander stops. A landing can be mined as a revert after its
 because a competing landing, or a reference that crossed the 256-block `BLOCKHASH` window into
 EIP-2935, makes it need more gas. It is then sent again with the same proof while the batch still
 lands, and rebuilt otherwise.
+
+### Lander signer
+
+The lander needs exactly one signer: a hex key file in `--signing-key`, or an
+[op-signer](https://github.com/ethereum-optimism/infra/tree/main/op-signer) that holds the key, for
+example in a KMS. For an op-signer, set all five values, as flags or in the environment:
+
+| Flag                | Environment variable     | Value                                                        |
+| ------------------- | ------------------------ | ------------------------------------------------------------ |
+| `--signer.url`      | `LANDER_SIGNER_URL`      | `https` JSON-RPC endpoint                                    |
+| `--signer.address`  | `LANDER_SIGNER_ADDRESS`  | Address of the landing account                               |
+| `--signer.tls.ca`   | `LANDER_SIGNER_TLS_CA`   | PEM file with the only CA certificates trusted for op-signer |
+| `--signer.tls.cert` | `LANDER_SIGNER_TLS_CERT` | PEM client certificate; its first DNS SAN is the client name |
+| `--signer.tls.key`  | `LANDER_SIGNER_TLS_KEY`  | PEM private key of the client certificate                    |
+
+The lander reads the three files again for every call, so you can replace a certificate in place
+without a restart. It never sends the blobs to op-signer, and it checks that the returned
+transaction is the requested one, signed by `--signer.address`. A call fails after 10 seconds.
+
+In op-signer's `auth` entry for the lander, allow only the Inbox and no ETH, because a landing
+transfers none:
+
+```yaml
+toAddresses: ["<Inbox address>"]
+maxValue: "0x0"
+```
+
+At startup the lander calls `health_status`, which does not check that entry, and a TLS file that it
+cannot use stops it. Any other signer failure, at startup or later, is retried with the backoff of a
+failed read. The lander keeps the batch and its proof meanwhile. The warning in its log names the
+cause:
+
+| Text in the warning                                | Cause                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `Connection refused`                               | Nothing listens at `--signer.url`                                                  |
+| `invalid peer certificate`                         | op-signer's certificate is not from `--signer.tls.ca`, expired or for another host |
+| `received fatal alert` or only `connection closed` | op-signer refused the client certificate                                           |
+| `RPC error code -32011`                            | op-signer's policy refused the transaction                                         |
+| `RPC error code -32010`                            | op-signer could not sign: its KMS failed or its key is not `--signer.address`      |
+| `RPC error code -32000`                            | op-signer has no `auth` entry for the client name                                  |
 
 ### Raiko2 SGX proofs
 
@@ -751,9 +791,9 @@ cannot show it. These series tell why a running process makes no progress:
   waits without it. A full node does not export it.
 - `lander_retries_total{reason}` counts failed attempts. `proof` means that the prover failed or
   missed `--proof.timeout`, `insufficient_funds` that the L1 node refused the landing for lack of
-  funds, and `transaction` that the landing reverted or was not confirmed for another reason. A low
-  balance can also revert the gas estimate, which counts as `transaction`, or stops the lander on a
-  Reth before v2.10.0, so monitor the account's balance too.
+  funds, and `transaction` that the landing could not be signed, reverted or was not confirmed for
+  another reason. A low balance can also revert the gas estimate, which counts as `transaction`, or
+  stops the lander on a Reth before v2.10.0, so monitor the account's balance too.
 - `lander_landings_total{outcome}` counts confirmed landings as `settled` or `reverted`, and
   `lander_l1_fees_eth_total` is the ETH that both paid on L1. Neither covers a landing that is mined
   but that the lander could not confirm before `--tx.send-timeout`.
