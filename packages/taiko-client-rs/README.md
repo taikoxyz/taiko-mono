@@ -270,9 +270,10 @@ checkpoint; a restart starts the wait again. The lander refuses to start with a 
 batch cap, which no batch could reach. A batch that fills its blobs lands with fewer blocks.
 Batches can cross signing-set changes and switches between the candidate and the fallback keys.
 
-`--chain-config` uses the same authenticated parameters as ABCI. L1 identity is read as full
-uint256 from the actual endpoint; an explicit `l1_chain_id` must match. L2 IDs above uint64 are
-rejected, never truncated. `--rpc.timeout` and `--proof.timeout` accept
+`--chain-config` uses the same authenticated parameters as ABCI. The L1 and L2 chain ids are read
+from the endpoints, and an explicit `l1_chain_id` must match. Both must fit in uint64, the type that
+the transaction library signs with: the lander cannot read a larger one, and retries.
+`--rpc.timeout` and `--proof.timeout` accept
 1–3600 seconds and default to 30 and 300 seconds. `--poll.interval` is in milliseconds
 (default 1000); it also paces receipt and Raiko2 task polling.
 
