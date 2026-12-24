@@ -29,12 +29,17 @@ pub enum DomainError {
 
 /// The 48-byte `etna-` chain id of `domain`.
 pub fn chain_id(domain: &DeploymentDomain) -> Result<String, DomainError> {
+    chain_domain(domain).map(chain_id_text)
+}
+
+/// The hash that commits to every field of `domain`.
+fn chain_domain(domain: &DeploymentDomain) -> Result<B256, DomainError> {
     if domain.generation > crate::params::UINT48_MAX {
         return Err(DomainError::Generation(domain.generation));
     }
     let mut tag = [0u8; 32];
     tag[..20].copy_from_slice(b"ETNA_COMET_DOMAIN_V1");
-    let hash = keccak256(
+    Ok(keccak256(
         [
             B256::from(tag),
             B256::from(domain.l1_chain_id),
@@ -43,8 +48,12 @@ pub fn chain_id(domain: &DeploymentDomain) -> Result<String, DomainError> {
             B256::from(U256::from(domain.generation)),
         ]
         .concat(),
-    );
-    Ok(format!("etna-{}", URL_SAFE_NO_PAD.encode(hash)))
+    ))
+}
+
+/// The chain id text of a [`chain_domain`].
+fn chain_id_text(chain_domain: B256) -> String {
+    format!("etna-{}", URL_SAFE_NO_PAD.encode(chain_domain))
 }
 
 #[cfg(test)]
@@ -99,6 +108,59 @@ mod protocol_vectors {
                 generation: case["generation"].as_str().unwrap().parse().unwrap(),
             };
             assert_eq!(chain_id(&domain).unwrap(), case["chain_id"].as_str().unwrap());
+        }
+    }
+}
+
+#[cfg(test)]
+mod conformance {
+    use super::*;
+    use crate::test_utils::conformance::{CHAIN_ID, cases};
+    use alloy_primitives::Bytes;
+
+    #[test]
+    fn domains_hash_their_preimage() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            l1_chain_id: U256,
+            l2_chain_id: U256,
+            inbox: Address,
+            generation: u64,
+            expect: Expect,
+        }
+        #[derive(Deserialize)]
+        struct Expect {
+            preimage: Bytes,
+        }
+        for (id, case) in cases::<Case>(CHAIN_ID, "domains") {
+            let domain = DeploymentDomain {
+                l1_chain_id: case.l1_chain_id,
+                l2_chain_id: case.l2_chain_id,
+                inbox: case.inbox,
+                generation: case.generation,
+            };
+            let hash = keccak256(&case.expect.preimage);
+            assert_eq!(chain_domain(&domain), Ok(hash), "{id}");
+            assert_eq!(chain_id(&domain), Ok(chain_id_text(hash)), "{id}");
+        }
+    }
+
+    #[test]
+    fn chain_domains_encode_as_their_chain_id() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            chain_domain: B256,
+            expect: Expect,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Expect {
+            chain_id: String,
+        }
+        for (id, case) in cases::<Case>(CHAIN_ID, "chainIds") {
+            assert_eq!(chain_id_text(case.chain_domain), case.expect.chain_id, "{id}");
         }
     }
 }

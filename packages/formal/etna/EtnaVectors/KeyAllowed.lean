@@ -33,6 +33,7 @@ private def caseOf (name : String) (registrar caller key : Nat) (prior allowed :
 def file : Except String String := do
   let cases ← [
     caseOf "disabled" 0 0 1 true false,
+    caseOf "disabled-owner" 0 20 1 true false,
     caseOf "owner-not-registrar" 7 20 1 false true,
     caseOf "allow" 7 7 (2^160 - 1) false true,
     caseOf "repeat" 7 7 1 true true,

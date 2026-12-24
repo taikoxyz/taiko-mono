@@ -97,7 +97,8 @@ class EncodingVectorTests(unittest.TestCase):
         topic = '0xb00349a2d43d6498408e3264e01b929cab36195bcb35f0eb29944ba148e2e671'
         self.assertIn(topic, SPEC.read_text())
         self.assertEqual([v['id'] for v in data['vectors']],
-                         ['disabled', 'owner-not-registrar', 'allow', 'repeat', 'remove'])
+                         ['disabled', 'disabled-owner', 'owner-not-registrar', 'allow', 'repeat',
+                          'remove'])
         for case in data['vectors']:
             key = word(number(case['ckAddr']))
             flag = word(case['allowed'])

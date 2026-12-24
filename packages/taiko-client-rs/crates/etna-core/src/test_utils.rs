@@ -3,6 +3,8 @@
 use alloy_primitives::Address;
 use alloy_primitives::U256;
 #[cfg(test)]
+pub(crate) mod conformance;
+#[cfg(test)]
 pub(crate) mod vectors;
 /// Deterministic valid consensus key derived from a nonzero test scalar.
 pub(crate) fn test_key(seed: u64) -> crate::key::ConsensusKey {

@@ -74,6 +74,11 @@ def snapshotCase (name : String) (stored : List (Nat × SnapshotSeat)) :
 def seatOf (i power : Nat) : SnapshotSeat :=
   packSnapshotSeat (validKeyAt i / limit256) (validKeyAt i % limit256) power
 
+/-- A record holding the generator G (prefix 2) or its negation (prefix 3) with `power`. Their
+private keys are 1 and n − 1, so a consumer can register them. -/
+def generatorSeat (ckPrefix power : Nat) : SnapshotSeat :=
+  packSnapshotSeat ckPrefix generatorX power
+
 def file : Except String String := do
   ensure keysChecked "snapshot_seats: the key material fails its own checks"
   let records ← [
@@ -87,16 +92,18 @@ def file : Except String String := do
     recordCase "word2-bit-72" ⟨0, 2^72⟩,
     recordCase "word2-bit-255" ⟨generatorX, 2 + 2^8 + 2^255⟩].mapM id
   let snapshots ← [
-    snapshotCase "one-member-seat-0" [(0, seatOf 0 1)],
-    snapshotCase "one-member-seat-127" [(127, seatOf 64 1000)],
+    snapshotCase "one-member-seat-0" [(0, generatorSeat 2 1)],
+    snapshotCase "one-member-seat-127" [(127, generatorSeat 3 1000)],
     snapshotCase "gap" [(0, seatOf 0 10), (5, seatOf 1 20), (127, seatOf 2 30)],
     snapshotCase "all-128-seats" ((List.range 128).map fun s ↦ (s, seatOf s (s + 1))),
-    snapshotCase "same-x-both-parities" [(0, seatOf 0 1), (1, seatOf 64 1)],
-    snapshotCase "power-at-max" [(0, seatOf 0 maxPower)],
-    snapshotCase "power-sum-at-max" [(0, seatOf 0 (maxPower - 1)), (1, seatOf 1 1)],
-    snapshotCase "power-sum-over-max" [(0, seatOf 0 maxPower), (1, seatOf 1 1)],
-    snapshotCase "power-uint64-max" [(0, seatOf 0 (2^64 - 1))],
-    snapshotCase "power-sum-wraps-uint64" [(0, seatOf 0 (2^63)), (1, seatOf 1 (2^63))],
+    snapshotCase "same-x-both-parities" [(0, generatorSeat 2 1), (1, generatorSeat 3 1)],
+    snapshotCase "power-at-max" [(0, generatorSeat 2 maxPower)],
+    snapshotCase "power-sum-at-max"
+      [(0, generatorSeat 2 (maxPower - 1)), (1, generatorSeat 3 1)],
+    snapshotCase "power-sum-over-max" [(0, generatorSeat 2 maxPower), (1, generatorSeat 3 1)],
+    snapshotCase "power-uint64-max" [(0, generatorSeat 2 (2^64 - 1))],
+    snapshotCase "power-sum-wraps-uint64"
+      [(0, generatorSeat 2 (2^63)), (1, generatorSeat 3 (2^63))],
     snapshotCase "no-members" [],
     snapshotCase "zero-power" [(0, seatOf 0 0)],
     snapshotCase "prefix-0" [(0, packSnapshotSeat 0 generatorX 1)],

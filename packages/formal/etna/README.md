@@ -35,7 +35,10 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   events). The model computes every expectation. The
   generator checks each verdict against its own reading of the rule and writes nothing on a
   mismatch. [Python tests](tests/test_encoding_vectors.py) recompute the encoding vectors
-  from the specification.
+  from the specification. The Solidity tests in `packages/protocol` and the Rust tests in
+  `packages/taiko-client-rs` read the files, so a rule change here fails their CI until the
+  implementation follows. The [vector README](../../../testdata/etna_current_conformance/README.md)
+  lists the readers and the cases that one side cannot run.
 
 ## Models
 

@@ -166,10 +166,12 @@ impl From<FallbackKeys> for Vec<ConsensusKey> {
 mod tests {
     use super::*;
     use crate::test_utils::{
+        conformance::{FALLBACK_KEYS, cases},
         vectors,
         vectors::{key_results_at, keys_at},
     };
-    use alloy_primitives::{U256, hex};
+    use alloy_primitives::{Bytes, FixedBytes, U256, hex};
+    use alloy_sol_types::SolValue;
 
     /// The compressed public key of private key 1.
     const K1: [u8; 33] = hex!("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
@@ -276,6 +278,54 @@ mod tests {
                     "{name}"
                 ),
                 other => panic!("{name}: no rejection reason named {other}"),
+            }
+        }
+    }
+
+    #[test]
+    fn conformance_vectors_accept_and_reject_their_lists() {
+        #[derive(Deserialize)]
+        struct Case {
+            keys: Vec<FixedBytes<33>>,
+            expect: Expect,
+        }
+        #[derive(Deserialize)]
+        struct Expect {
+            valid: bool,
+            reasons: Vec<String>,
+            preimage: Option<Bytes>,
+        }
+        for (id, Case { keys, expect }) in cases::<Case>(FALLBACK_KEYS, "vectors") {
+            let entries: Vec<_> = keys
+                .iter()
+                .map(|key| FallbackKey { ckPrefix: key[0], ckX: B256::from_slice(&key[1..]) })
+                .collect();
+            let data = entries.abi_encode();
+            // `from_abi` reports an invalid key as `Abi`.
+            let parsed = keys
+                .iter()
+                .map(|key| ConsensusKey::from_slice(key.as_slice()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| FallbackKeysError::Abi);
+            for list in [parsed.and_then(FallbackKeys::new), FallbackKeys::from_abi(&data)] {
+                assert_eq!(list.is_ok(), expect.valid, "{id}: {list:?}");
+                let list = match list {
+                    Ok(list) => list,
+                    Err(error) => {
+                        let reason = match error {
+                            FallbackKeysError::Empty => "empty",
+                            FallbackKeysError::TooMany(_) => "too-many",
+                            FallbackKeysError::NotAscending(_) => "not-ascending",
+                            FallbackKeysError::Abi => "invalid-key",
+                        };
+                        assert!(expect.reasons.iter().any(|r| r == reason), "{id}: {error}");
+                        continue;
+                    }
+                };
+                let preimage = Bytes::from(list.hash_preimage());
+                assert_eq!(Some(&preimage), expect.preimage.as_ref(), "{id}");
+                assert_eq!(list.hash(), keccak256(&preimage), "{id}");
+                assert_eq!(list.abi_encode(), data, "{id}");
             }
         }
     }

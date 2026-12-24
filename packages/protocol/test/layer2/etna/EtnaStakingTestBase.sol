@@ -113,6 +113,15 @@ abstract contract EtnaStakingTestBase is CommonTest {
         staking.setKeyAllowed(ckAddr, true);
     }
 
+    /// @dev Upgrades `staking` to an implementation that differs from `_config()` only in `registrar`.
+    function _upgradeRegistrar(address _registrar) internal {
+        IEtnaStaking.Config memory cfg = _config();
+        cfg.registrar = _registrar;
+        address next = address(new EtnaStaking(cfg));
+        vm.prank(STAKING_OWNER);
+        staking.upgradeTo(next);
+    }
+
     /// @dev Mints `_amount` to `_staker`, who approves `staking` for any amount.
     function _fund(address _staker, uint256 _amount) internal {
         token.mint(_staker, _amount);
