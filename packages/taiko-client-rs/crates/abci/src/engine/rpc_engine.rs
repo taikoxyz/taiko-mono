@@ -262,6 +262,9 @@ impl Engine for RpcEngine {
             RpcClientError::EngineMethodsUnsupported { .. } => {
                 EngineError::Setup(format!("{}: {e}", self.auth_endpoint))
             }
+            RpcClientError::Rpc(ref error) if rpc::client::is_refusal(error) => {
+                EngineError::Setup(format!("{}: {e}", self.auth_endpoint))
+            }
             e => self.auth_error("engine_exchangeCapabilities", e),
         })
     }
@@ -828,7 +831,7 @@ mod tests {
             json!({"jsonrpc":"2.0","id":null,"error":{"code":-32010,"message":"batch too large"}})
         })
         .await;
-        let html = http_200("text/html", "<html><body>Sign in</body></html>").await;
+        let html = http_reply("200 OK", "text/html", "<html><body>Sign in</body></html>").await;
         let unreachable = mocked();
         for engine in [over_http(&url), over_http(&html), unreachable.engine] {
             let err = engine
@@ -852,6 +855,16 @@ mod tests {
             matches!(&err, EngineError::Setup(msg) if msg.contains("engine_getPayloadV6")),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_jwt_is_a_setup_error_and_a_busy_engine_is_not() {
+        for (status, setup) in [("401 Unauthorized", true), ("503 Service Unavailable", false)] {
+            let engine = over_http(&http_reply(status, "text/plain", "").await);
+            let err = engine.check_capabilities().await.unwrap_err();
+            assert_eq!(matches!(&err, EngineError::Setup(_)), setup, "{status}: {err:?}");
+            assert_eq!(err.is_retryable(), !setup, "{status}: {err:?}");
+        }
     }
 
     #[tokio::test]
@@ -1076,8 +1089,11 @@ mod tests {
         assert!(err.is_retryable(), "a server-range error is transient");
     }
 
-    /// Serves every HTTP request with `200 OK`, `content_type` and `body`, like a proxy page.
-    async fn http_200(content_type: &'static str, body: &'static str) -> Url {
+    async fn http_reply(
+        status: &'static str,
+        content_type: &'static str,
+        body: &'static str,
+    ) -> Url {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1105,7 +1121,7 @@ mod tests {
                         }
                     }
                     let response = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\
+                        "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\
                          connection: close\r\n\r\n{body}",
                         body.len()
                     );
@@ -1131,7 +1147,9 @@ mod tests {
     /// not decode stays [`EngineError::BadReply`].
     #[tokio::test]
     async fn a_non_json_body_is_a_transport_error() {
-        let engine = over_http(&http_200("text/html", "<html><body>Sign in</body></html>").await);
+        let engine = over_http(
+            &http_reply("200 OK", "text/html", "<html><body>Sign in</body></html>").await,
+        );
         let errors = [
             engine.new_payload(&golden_block()).await.unwrap_err(),
             engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err(),
@@ -1149,7 +1167,8 @@ mod tests {
             assert!(err.is_retryable());
         }
 
-        let engine = over_http(&http_200("application/json", r#"{"login":"required"}"#).await);
+        let engine =
+            over_http(&http_reply("200 OK", "application/json", r#"{"login":"required"}"#).await);
         let errors = [
             engine.new_payload(&golden_block()).await.unwrap_err(),
             engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err(),

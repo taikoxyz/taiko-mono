@@ -76,9 +76,8 @@ async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()
                 std::fs::read_to_string(&log)?
             );
             let logged = std::fs::read_to_string(&log)?;
-            if rpc_task.is_none() &&
-                logged.contains("l2.http failed to get a full uint256 chain id")
-            {
+            if rpc_task.is_none() && logged.contains("l2.http does not answer") {
+                ensure!(!stale.exists(), "the earlier start remained published during the wait");
                 let listener = TcpListener::bind(rpc_address).await?;
                 let router = Router::new().route("/", post(rpc));
                 rpc_task = Some(tokio::spawn(async move { axum::serve(listener, router).await }));

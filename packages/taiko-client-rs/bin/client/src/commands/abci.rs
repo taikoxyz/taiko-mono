@@ -1,6 +1,6 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{AbciMetrics, App, ChainParams, RpcEngine, RpcL1Source, Store, serve};
+use abci::{AbciMetrics, App, ChainParams, RpcEngine, RpcL1Source, StartError, Store, serve};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
@@ -39,7 +39,7 @@ impl AbciSubCommand {
 
 /// `eth_chainId` of the L2 execution engine's public endpoint `url`.
 async fn l2_chain_id(url: &Url) -> Result<u64> {
-    super::rpc_chain_id(url, "l2.http").await.try_into().map_err(|_| {
+    super::rpc_chain_id(url, "l2.http").await?.try_into().map_err(|_| {
         CliError::from(RpcClientError::RpcMessage(
             "l2.http chain id exceeds the supported uint64 EVM chain range".into(),
         ))
@@ -49,7 +49,7 @@ async fn l2_chain_id(url: &Url) -> Result<u64> {
 /// Loads the deployment selected by the EL and checks the configured L1 identity.
 async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<ChainParams> {
     let (mut params, expected_l1) = load_chain_params(l2_chain_id(l2).await?, config)?;
-    super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await)?;
+    super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await?)?;
     Ok(params)
 }
 
@@ -75,6 +75,8 @@ impl Subcommand for AbciSubCommand {
         let _engine = super::engine_lease(common)?;
         let flags = &self.abci_flags;
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
+        let store = Store::new(flags.data_dir.clone());
+        store.withdraw_start().map_err(StartError::from)?;
         let mut params = chain_params(
             &common.l1_http_endpoint,
             &common.l2_http_endpoint,
@@ -95,7 +97,6 @@ impl Subcommand for AbciSubCommand {
             common.l1_http_endpoint.clone(),
             http_timeout_for(opts.list_read_timeout()),
         ));
-        let store = Store::new(flags.data_dir.clone());
         let app = App::open(l1, engine, params, store, opts).await?;
         info!(
             chain_id,
@@ -106,5 +107,41 @@ impl Subcommand for AbciSubCommand {
         );
         serve(app, &flags.addr).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod endpoint_errors {
+    use std::time::Duration;
+
+    use super::*;
+    use axum::{Router, http::StatusCode};
+
+    #[tokio::test]
+    async fn a_refused_or_invalid_chain_id_fails_without_exposing_the_endpoint() {
+        let answers = [
+            (StatusCode::UNAUTHORIZED, "body-secret"),
+            (StatusCode::OK, r#"{"jsonrpc":"2.0","id":0,"result":"body-secret"}"#),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"body-secret"}}"#,
+            ),
+        ];
+        for answer in answers {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!(
+                "http://user-secret:pass-secret@{}/path-secret?key=query-secret",
+                listener.local_addr().unwrap()
+            ))
+            .unwrap();
+            let router = Router::new().fallback(move || async move { answer });
+            let server = tokio::spawn(async move { axum::serve(listener, router).await });
+            let read = tokio::time::timeout(Duration::from_secs(2), l2_chain_id(&url)).await;
+            let error = read.expect("a wrong answer is not retried").unwrap_err();
+            server.abort();
+            let rendered = format!("{}\n{error:?}", error.report());
+            assert!(!rendered.contains("secret"), "{rendered}");
+            assert!(rendered.contains("l2.http"), "{rendered}");
+        }
     }
 }
