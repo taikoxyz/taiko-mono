@@ -263,6 +263,23 @@ func TestBootstrapRefusesConsensusParamsOtherThanTheGenesis(t *testing.T) {
 	}
 }
 
+func TestBootstrapToAnotherAppHashChangesNothing(t *testing.T) {
+	j := newJoining(t)
+	if done, err := j.bootstrap(t, j.start); err != nil || !done {
+		t.Fatalf("bootstrap %v: %v", done, err)
+	}
+	state := filepath.Join(j.config.DBDir(), "state.db")
+	before := tree(t, state)
+	wrong := j.start
+	wrong.AppHash = strings.Repeat("00", 32)
+	if done, err := j.bootstrap(t, wrong); err == nil || !done {
+		t.Fatalf("bootstrap to another app hash %v: %v", done, err)
+	}
+	if !reflect.DeepEqual(tree(t, state), before) {
+		t.Fatal("changed the state store")
+	}
+}
+
 func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 	j := newJoining(t)
 	if done, err := j.bootstrap(t, j.start); err != nil || !done {
