@@ -67,8 +67,8 @@ pub enum Start {
 /// Why the node does not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    /// The local store or EL cannot start the current generation; the value says what the
-    /// operator must do.
+    /// The local store or EL cannot start the current generation, or own-L1 data fails its
+    /// checks; the value says why.
     #[error("refusing to start: {0}")]
     Refused(String),
     /// The start could not be published.
@@ -125,7 +125,10 @@ impl From<AbciError> for Blocked {
     fn from(error: AbciError) -> Self {
         match classify(&error) {
             ErrorClass::MissingData => Self::Wait(error.to_string()),
-            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(error.to_string()),
+            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(match error {
+                AbciError::SafetyHalt(reason) => reason,
+                error => error.to_string(),
+            }),
         }
     }
 }
