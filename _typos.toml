@@ -3,6 +3,8 @@
 extend-ignore-re = [
   '--inh-caps\b',
   '"signature": "[A-Za-z0-9+/]{87}="',
+  # Clause identifiers in packages/formal/etna are hex digests.
+  'CURRENT_[A-Z]+-[0-9a-f]{16}',
 ]
 extend-ignore-identifiers-re = [
   "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
@@ -22,10 +24,6 @@ extend-ignore-identifiers-re = [
   '\b(?:DUPn|SWAPn|RETURNs)\b',
   # Lean theorem keyword fragment in packages/formal/etna
   "thm",
-]
-# packages/formal/etna clause identifiers are hex digests
-extend-ignore-re = [
-  "CURRENT_[A-Z]+-[0-9a-f]{16}",
 ]
 
 [files]

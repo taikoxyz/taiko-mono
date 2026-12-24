@@ -66,11 +66,11 @@ private theorem ordered_sorted : ∀ l, (ordered l).Pairwise before
 /-- With distinct addresses, CometBFT order depends only on which validators the set holds. -/
 private theorem ordered_congr {xs ys : List Validator} (perm : xs.Perm ys)
     (addresses : (ys.map Validator.address).Nodup) : ordered xs = ordered ys := by
-  refine List.Perm.eq_of_pairwise (le := before) (fun a b ha hb ab ba ↦ ?_) (ordered_sorted xs)
+  refine List.Perm.eq_of_pairwise (le := before) (fun a b ha hb le ge ↦ ?_) (ordered_sorted xs)
     (ordered_sorted ys) ((ordered_perm xs).trans (perm.trans (ordered_perm ys).symm))
   refine inj_of_nodup_map addresses (perm.mem_iff.mp ((ordered_perm xs).mem_iff.mp ha))
     ((ordered_perm ys).mem_iff.mp hb) ?_
-  unfold before at ab ba
+  unfold before at le ge
   omega
 
 private theorem validMembers_iff {xs : List Validator} : validMembers xs = true ↔
