@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-node/p2p"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -239,44 +238,31 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				"baseFee", header.BaseFee,
 			)
 		} else {
-			// sign the block hash, persist it to L1Origin as the signature
-			sigBytes, err := s.p2pSigner.Sign(
-				ctx,
-				p2p.SigningDomainBlocksV1,
-				s.rpc.L2.ChainID,
-				header.Hash().Bytes(),
-			)
-			if err != nil {
-				log.Warn(
-					"Failed to sign the preconfirmation block payload",
-					"blockHash", executablePayload.BlockHash.Hex(),
-					"blockID", header.Number.Uint64(),
-				)
-				return s.returnError(c, http.StatusInternalServerError, fmt.Errorf("failed to sign payload: %w", err))
-			}
-
-			if _, err = s.rpc.L2Engine.SetL1OriginSignature(ctx, header.Number, *sigBytes); err != nil {
-				return s.returnError(
-					c,
-					http.StatusInternalServerError,
-					fmt.Errorf("failed to update L1 origin signature: %w", err),
-				)
-			}
-
-			// Build envelope once, cache locally, then publish to P2P.
 			env, err := headerToEnvelope(
 				header,
 				[]eth.Data{reqBody.ExecutableData.Transactions},
 				reqBody.EndOfSequencing,
 				&isForcedInclusion,
-				sigBytes,
+				nil,
 			)
 			if err != nil {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			// Cache locally so this node can perform orphan handling without relying on receiving our own gossip.
-			s.tryPutEnvelopeIntoCache(env, s.p2pNode.Host().ID())
+			signature, err := s.signBlock(ctx, env)
+			if err == nil {
+				err = s.storeSignature(ctx, env, signature)
+			}
+			if err != nil {
+				log.Warn(
+					"Failed to sign the preconfirmation block payload, will retry",
+					"blockHash", header.Hash(),
+					"blockID", header.Number.Uint64(),
+				)
+				s.keepUnpublished(env)
+				return s.returnError(c, http.StatusInternalServerError, err)
+			}
+			s.dropUnpublished(header.Hash())
 
 			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, env, s.p2pSigner); err != nil {
 				log.Warn("Failed to propagate the preconfirmation block to the P2P network", "error", err)

@@ -115,6 +115,8 @@ type PreconfBlockAPIServer struct {
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
 	sequencingEndedForEpochCache *lru.Cache[uint64, common.Hash]
 	responseSeenCache            *lru.Cache[common.Hash, time.Time]
+	// Blocks this node inserted but could not sign yet, oldest first
+	unpublished []*eth.ExecutionPayloadEnvelope
 	// ConfigureRoutes
 	preconfOperatorAddress common.Address
 	// Last seen proposal
