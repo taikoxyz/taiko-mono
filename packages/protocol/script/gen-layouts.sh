@@ -87,7 +87,7 @@ update_contract_layout() {
     [ -n "$layout_comments" ] || { echo "❌ Failed: ${contract} (no layout data)"; return 1; }
 
     # Create/overwrite the layout file
-    cat > "$layout_file_path" << EOF
+    if ! cat > "$layout_file_path" << EOF
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
@@ -99,6 +99,10 @@ pragma solidity ^0.8.26;
 // solhint-disable max-line-length
 ${layout_comments}
 EOF
+    then
+        echo "❌ Failed: ${contract} (could not write ${layout_file_path})"
+        return 1
+    fi
 
     echo "✅ Updated: ${layout_file_path}"
 }
@@ -116,7 +120,7 @@ esac
 # Process contracts
 failed=0
 for contract in "${contracts[@]}"; do
-    update_contract_layout "$contract" "$profile" || ((failed++))
+    update_contract_layout "$contract" "$profile" || ((++failed))
 done
 
 # Summary
