@@ -105,9 +105,10 @@ func (s *DriverTestSuite) useFaultySigner() (*faultySigner, *pubsub.Subscription
 	return signer, gossip
 }
 
-// startNextEpoch moves the driver's beacon clock past the epoch that useFaultySigner set.
+// startNextEpoch moves the driver's beacon clock from epoch 0, which useFaultySigner set, to epoch 1.
 func (s *DriverTestSuite) startNextEpoch() {
-	s.d.rpc.L1Beacon = &rpc.BeaconClient{SecondsPerSlot: 1, SlotsPerEpoch: 1}
+	s.d.rpc.L1Beacon = &rpc.BeaconClient{SecondsPerSlot: 1_000_000_000, SlotsPerEpoch: 1}
+	s.Require().Equal(uint64(1), s.d.rpc.L1Beacon.CurrentEpoch())
 }
 
 // publishUnpublished runs the driver's loop until the test ends.
@@ -256,6 +257,54 @@ func (s *DriverTestSuite) TestLateBlockDoesNotEndSequencingOfNextEpoch() {
 	signer.set(signerUp)
 	s.publishUnpublished()
 	s.False(endsSequencing(s.requireGossiped(gossip, block)))
+}
+
+func (s *DriverTestSuite) TestLateBlockDoesNotEndSequencingOfEpochStartedWhileSignerAnswers() {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	signer.set(signerDownForGossip)
+	block := s.insertSigned(l1Head, head+1, l1Head.Time, endOfSequencing)
+
+	asked, letAnswer := signer.hangOnce(func([]byte) bool { return true })
+	defer letAnswer()
+	s.publishUnpublished()
+	s.requireClosed(asked, "the driver never tried to publish the block again")
+
+	s.startNextEpoch()
+	letAnswer()
+	s.False(endsSequencing(s.requireGossiped(gossip, block)))
+}
+
+func (s *DriverTestSuite) TestNewBlockEndsSequencingOfItsEpochWhenSignedInTheNext() {
+	s.requireEndsSequencingOfItsEpoch(signerUp)
+}
+
+func (s *DriverTestSuite) TestNewBlockEndsSequencingOfItsEpochWhenNotSignedUntilTheNext() {
+	s.requireEndsSequencingOfItsEpoch(signerDownForGossip)
+}
+
+// requireEndsSequencingOfItsEpoch builds the last block of epoch 0, and starts epoch 1 before the signer
+// answers for the block's gossip message.
+func (s *DriverTestSuite) requireEndsSequencingOfItsEpoch(answer func(message []byte) error) {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	signer.set(func(message []byte) error {
+		if !isBlockHash(message) {
+			s.startNextEpoch()
+		}
+		return answer(message)
+	})
+	block := s.insertSigned(l1Head, head+1, l1Head.Time, endOfSequencing)
+
+	signer.set(signerUp)
+	s.publishUnpublished()
+	s.False(endsSequencing(s.requireGossiped(gossip, block)))
+
+	ended, ok := s.d.preconfBlockServer.GetSequencingEndedForEpoch(0)
+	s.True(ok)
+	s.Equal(block.Hash(), ended)
+	_, ok = s.d.preconfBlockServer.GetSequencingEndedForEpoch(1)
+	s.False(ok)
 }
 
 func (s *DriverTestSuite) TestNeverSignsBlockReplacedDuringSignerOutage() {
