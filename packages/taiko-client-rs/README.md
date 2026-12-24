@@ -349,11 +349,12 @@ head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that s
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
 its landing records, the anchor of the block to start at), it logs `retrying the start decision` and
-waits. It also waits while the L1 or the EL does not answer, but exits 1 when one answers HTTP 401,
-403 or 404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start
-the current generation is an operator error: the process prints `refusing to start: <what to do>`
-and exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted
-or moved.
+waits. It also waits while the L1 or the EL does not answer or reports a temporary error. Only the
+first requests, for the two chain ids and the EL's Engine API methods, exit 1 on HTTP 401, 403 or
+404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start the
+current generation is an operator error: the process prints `refusing to start: <what to do>` and
+exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
+moved.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
