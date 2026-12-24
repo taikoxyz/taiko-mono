@@ -1,6 +1,6 @@
 //! `abci` subcommand: serves the Etna PoS chain's ABCI++ app to CometBFT.
 
-use abci::{AbciMetrics, App, ChainParams, Engine, RpcEngine, RpcL1Source, Store, serve};
+use abci::{AbciMetrics, App, ChainParams, RpcEngine, RpcL1Source, Store, serve};
 use async_trait::async_trait;
 use clap::Parser;
 use rpc::{
@@ -39,7 +39,7 @@ impl AbciSubCommand {
 
 /// `eth_chainId` of the L2 execution engine's public endpoint `url`.
 async fn l2_chain_id(url: &Url) -> Result<u64> {
-    super::rpc_chain_id(url, "l2.http").await?.try_into().map_err(|_| {
+    super::rpc_chain_id(url, "l2.http").await.try_into().map_err(|_| {
         CliError::from(RpcClientError::RpcMessage(
             "l2.http chain id exceeds the supported uint64 EVM chain range".into(),
         ))
@@ -49,7 +49,7 @@ async fn l2_chain_id(url: &Url) -> Result<u64> {
 /// Loads the deployment selected by the EL and checks the configured L1 identity.
 async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<ChainParams> {
     let (mut params, expected_l1) = load_chain_params(l2_chain_id(l2).await?, config)?;
-    super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await?)?;
+    super::bind_l1_chain_id(&mut params, expected_l1, super::rpc_chain_id(l1, "l1.http").await)?;
     Ok(params)
 }
 
@@ -90,7 +90,6 @@ impl Subcommand for AbciSubCommand {
             &common.l2_auth_jwt_secret,
             opts.engine_timeout,
         )?;
-        engine.check_capabilities().await?;
         // The transport must not cut the longest L1 read (`list_read_timeout`) short.
         let l1 = RpcL1Source::new(connect_http_with_timeout(
             common.l1_http_endpoint.clone(),
@@ -107,30 +106,5 @@ impl Subcommand for AbciSubCommand {
         );
         serve(app, &flags.addr).await?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod endpoint_errors {
-    use super::*;
-
-    #[tokio::test]
-    async fn chain_id_failure_does_not_expose_endpoint_credentials() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!(
-            "http://user-secret:pass-secret@{}/path-secret?key=query-secret",
-            listener.local_addr().unwrap()
-        ))
-        .unwrap();
-        drop(listener);
-        let error = l2_chain_id(&url).await.unwrap_err();
-        let rendered = format!("{}\n{error:?}", error.report());
-        for credential in ["user-secret", "pass-secret", "path-secret", "query-secret"] {
-            assert!(!rendered.contains(credential), "chain-id error exposed {credential}");
-        }
-        assert!(
-            rendered.contains("l2.http"),
-            "the failed endpoint flag should remain identifiable"
-        );
     }
 }

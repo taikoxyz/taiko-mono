@@ -202,14 +202,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// One attempt: the current generation at the own finalized L1 block, then the store.
+    /// One attempt: the EL's capabilities, the current generation at the own finalized L1 block,
+    /// then the store.
     pub(super) async fn try_start(&self) -> Result<Start, Blocked> {
+        self.engine.check_capabilities().await.map_err(AbciError::Engine)?;
         let finalized =
             within("L1 finalized read", self.opts.l1_timeout, self.l1.finalized_number()).await?;
         let frontier = self.own_anchor(finalized).await?;
         if frontier.inbox.last_checkpoint_hash.is_zero() {
             return Err(Blocked::Wait(format!(
-                "the Etna start is not written at the own finalized L1 block {finalized}"
+                "the Etna start is not written in Inbox {} at the own finalized L1 block {finalized}",
+                self.params.inbox
             )));
         }
         match &self.state {

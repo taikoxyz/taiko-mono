@@ -27,8 +27,9 @@ async fn rpc(Json(request): Json<Value>) -> Json<Value> {
 async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()> {
     let rpc_listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", rpc_listener.local_addr()?);
-    let router = Router::new().route("/", post(rpc));
-    let rpc_task = tokio::spawn(async move { axum::serve(rpc_listener, router).await });
+    let rpc_address = rpc_listener.local_addr()?;
+    drop(rpc_listener);
+    let mut rpc_task = None;
     let reservation = TcpListener::bind("127.0.0.1:0").await?;
     let address = reservation.local_addr()?;
     drop(reservation);
@@ -74,7 +75,15 @@ async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()
                 "ABCI exited during the start decision: {}",
                 std::fs::read_to_string(&log)?
             );
-            if std::fs::read_to_string(&log)?.contains("retrying the start decision") {
+            let logged = std::fs::read_to_string(&log)?;
+            if rpc_task.is_none() &&
+                logged.contains("l2.http failed to get a full uint256 chain id")
+            {
+                let listener = TcpListener::bind(rpc_address).await?;
+                let router = Router::new().route("/", post(rpc));
+                rpc_task = Some(tokio::spawn(async move { axum::serve(listener, router).await }));
+            }
+            if logged.contains("retrying the start decision") {
                 return anyhow::Ok(());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -96,6 +105,6 @@ async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()
     )??;
     ensure!(status.success(), "ABCI shutdown failed: {}", std::fs::read_to_string(&log)?);
     ensure!(TcpStream::connect(address).await.is_err(), "ABCI listener remained live");
-    rpc_task.abort();
+    rpc_task.context("the app never waited for its EL")?.abort();
     Ok(())
 }

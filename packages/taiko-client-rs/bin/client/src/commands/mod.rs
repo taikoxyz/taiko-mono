@@ -1,11 +1,11 @@
 //! Command implementations.
 
-use std::{io::IsTerminal, net::SocketAddr, path::Path};
+use std::{io::IsTerminal, net::SocketAddr, path::Path, time::Duration};
 
 use ::abci::{ChainParams, ChainParamsExt, ConfigError};
 use alloy_primitives::U256;
 use async_trait::async_trait;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
@@ -17,6 +17,9 @@ pub mod abci;
 pub mod driver;
 pub mod lander;
 pub mod whitelist_preconfirmation_driver;
+
+/// The pause between two reads of a chain identifier.
+const CHAIN_ID_RETRY: Duration = Duration::from_secs(3);
 
 /// The chain parameters of `l2_chain_id`: the built-in ones, overridden by the TOML file at
 /// `chain_config` when given, validated, plus an explicitly configured L1 identity if present.
@@ -54,18 +57,19 @@ pub fn bind_l1_chain_id(
     Ok(())
 }
 
-/// Reads the complete chain identifier directly from the configured endpoint. RPC errors
-/// name only the public flag label, never endpoint credentials or untrusted response text.
-pub async fn rpc_chain_id(url: &url::Url, flag: &'static str) -> Result<alloy_primitives::U256> {
+/// Reads the chain identifier from `url`, retrying until it answers. The log names only the public
+/// `flag`, because an error can carry the endpoint's response text.
+pub async fn rpc_chain_id(url: &url::Url, flag: &'static str) -> U256 {
     use alloy_provider::Provider;
-    rpc::client::connect_http_with_timeout(url.clone(), rpc::client::DEFAULT_HTTP_TIMEOUT)
-        .raw_request("eth_chainId".into(), ())
-        .await
-        .map_err(|_| {
-            CliError::from(rpc::RpcClientError::RpcMessage(format!(
-                "{flag} failed to get a full uint256 chain id"
-            )))
-        })
+    let client =
+        rpc::client::connect_http_with_timeout(url.clone(), rpc::client::DEFAULT_HTTP_TIMEOUT);
+    loop {
+        if let Ok(id) = client.raw_request("eth_chainId".into(), ()).await {
+            return id;
+        }
+        warn!("{flag} failed to get a full uint256 chain id; retrying");
+        tokio::time::sleep(CHAIN_ID_RETRY).await;
+    }
 }
 
 /// Shared behaviour for CLI subcommands.

@@ -9,9 +9,12 @@ use crate::{
     engine::Engine,
     envelope::AnchorWitness,
     generation::GenerationStart,
-    l1::{L1Source, OwnFinality, header_at, layout::inbox, own_finality, verify_anchor_witness},
+    l1::{
+        L1Source, OwnFinality, header_at, layout::inbox, mpt::proves_no_account, own_finality,
+        verify_anchor_witness, witness::anchor_state,
+    },
     store::{Signers, TrustRoot},
-    types::{AnchorState, ParentInfo},
+    types::{AnchorState, InboxFacts, ParentInfo},
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -58,6 +61,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let slots = inbox::anchor_slots();
         let proof = self.l1.account_witness(self.params.inbox, &slots, number);
         let inbox = within("Inbox proof read", limit, proof).await?;
+        // Every slot of an address without an account is zero, so no start is written there.
+        if proves_no_account(l1_header.state_root(), self.params.inbox, &inbox.account_proof) {
+            return Ok(anchor_state(&l1_header, InboxFacts::default()));
+        }
         verify_anchor_witness(&AnchorWitness { l1_header, inbox }, self.params.inbox).map_err(
             |error| {
                 AbciError::SafetyHalt(format!(

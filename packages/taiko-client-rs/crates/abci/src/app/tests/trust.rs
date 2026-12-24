@@ -362,6 +362,10 @@ async fn own_finality_before_the_inbox_genesis_waits_instead_of_halting() {
     behind(&app);
     app.refresh_trust().await.unwrap();
     waits(&app);
+    super::start::finalize_before_deployment(&fx, &app);
+    app.refresh_trust().await.unwrap();
+    waits(&app);
+    app.l1().state().proof_override = None;
 
     target(&app, &fx, 0, fx.genesis_hash());
     app.refresh_trust().await.unwrap();

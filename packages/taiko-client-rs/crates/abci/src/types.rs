@@ -37,7 +37,7 @@ pub struct AccountWitness {
 }
 
 /// Inbox facts proven by an anchor (or genesis) witness.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxFacts {
     /// Authenticated packed rules schedule (slot 260): four low-order uint48 fields.
