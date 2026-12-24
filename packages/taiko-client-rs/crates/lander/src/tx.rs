@@ -163,7 +163,6 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
         TxManagerError::ExecutionReverted { .. } => {
             LanderError::Reverted(format!("gas estimation rejected land: {error}"))
         }
-        TxManagerError::Sign(_) |
         TxManagerError::InvalidConfig(_) |
         TxManagerError::InvalidSafeAbortNonceTooLowCount |
         TxManagerError::Unsupported(_) => {
@@ -203,14 +202,11 @@ mod tests {
             ));
         }
         assert!(matches!(
-            tx_error(TxManagerError::Sign("bad key".into())),
-            LanderError::Configuration(_)
-        ));
-        assert!(matches!(
             tx_error(TxManagerError::InsufficientFunds),
             LanderError::InsufficientFunds
         ));
         for unconfirmed in [
+            TxManagerError::Sign("remote signer: Connection refused".into()),
             TxManagerError::ExecutionReverted { reason: None, data: Some(Bytes::new()) },
             TxManagerError::NonceTooLow,
             TxManagerError::MempoolDeadlineExpired,
