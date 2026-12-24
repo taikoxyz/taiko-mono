@@ -216,7 +216,7 @@ const BODY_EXCERPT_CHARS: usize = 120;
 /// A failed JSON-RPC exchange as an [`EngineError`]: transport failures and non-JSON bodies are
 /// [`EngineError::Transport`], an error object [`EngineError::ErrorReply`], anything else
 /// [`EngineError::BadReply`].
-fn transport_error(call: String, err: TransportError) -> EngineError {
+pub fn transport_error(call: String, err: TransportError) -> EngineError {
     match err {
         RpcError::Transport(kind) => EngineError::Transport(format!("{call}: {kind}")),
         RpcError::ErrorResp(payload) => {

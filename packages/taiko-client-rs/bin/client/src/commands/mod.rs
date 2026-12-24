@@ -2,7 +2,7 @@
 
 use std::{io::IsTerminal, net::SocketAddr, path::Path, time::Duration};
 
-use ::abci::{ChainParams, ChainParamsExt, ConfigError};
+use ::abci::{ChainParams, ChainParamsExt, ConfigError, engine::rpc_engine::transport_error};
 use alloy_primitives::U256;
 use async_trait::async_trait;
 use tracing::{info, warn};
@@ -57,25 +57,25 @@ pub fn bind_l1_chain_id(
     Ok(())
 }
 
-/// Reads the chain identifier from `url`, waiting while it does not answer. Logs and errors name
-/// only `flag`, because an RPC error can carry the endpoint's response text.
+/// Reads the chain identifier from `url`, waiting out the failures that an ordinary EL call
+/// retries. Logs and errors name only `flag`, because an RPC error can carry the endpoint's
+/// response text.
 pub async fn rpc_chain_id(url: &url::Url, flag: &'static str) -> Result<U256> {
     use alloy_provider::Provider;
     let client =
         rpc::client::connect_http_with_timeout(url.clone(), rpc::client::DEFAULT_HTTP_TIMEOUT);
     loop {
-        match client.raw_request("eth_chainId".into(), ()).await {
+        let error = match client.raw_request("eth_chainId".into(), ()).await {
             Ok(id) => return Ok(id),
-            Err(error) if error.is_transport_error() && !rpc::client::is_refusal(&error) => {
-                warn!("{flag} does not answer; retrying");
-                tokio::time::sleep(CHAIN_ID_RETRY).await;
-            }
-            Err(_) => {
-                return Err(CliError::from(rpc::RpcClientError::RpcMessage(format!(
-                    "{flag} failed to get a full uint256 chain id"
-                ))));
-            }
+            Err(error) => error,
+        };
+        if rpc::client::is_refusal(&error) || !transport_error(flag.into(), error).is_retryable() {
+            return Err(CliError::from(rpc::RpcClientError::RpcMessage(format!(
+                "{flag} failed to get a full uint256 chain id"
+            ))));
         }
+        warn!("{flag} gave no chain id; retrying");
+        tokio::time::sleep(CHAIN_ID_RETRY).await;
     }
 }
 

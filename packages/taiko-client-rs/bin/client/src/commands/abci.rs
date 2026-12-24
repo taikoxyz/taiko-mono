@@ -112,36 +112,69 @@ impl Subcommand for AbciSubCommand {
 
 #[cfg(test)]
 mod endpoint_errors {
-    use std::time::Duration;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     use super::*;
     use axum::{Router, http::StatusCode};
 
+    /// An endpoint that answers `first` once and a chain id from then on.
+    async fn endpoint(first: (StatusCode, &'static str)) -> Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicBool::new(false));
+        let router = Router::new().fallback(move || async move {
+            if asked.swap(true, Ordering::Relaxed) {
+                (StatusCode::OK, r#"{"jsonrpc":"2.0","id":1,"result":"0x28c59"}"#)
+            } else {
+                first
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://user-secret:pass-secret@{address}/path-secret?key=query-secret")
+            .parse()
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn a_refused_or_invalid_chain_id_fails_without_exposing_the_endpoint() {
-        let answers = [
+        for first in [
             (StatusCode::UNAUTHORIZED, "body-secret"),
             (StatusCode::OK, r#"{"jsonrpc":"2.0","id":0,"result":"body-secret"}"#),
             (
                 StatusCode::OK,
                 r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"body-secret"}}"#,
             ),
-        ];
-        for answer in answers {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = Url::parse(&format!(
-                "http://user-secret:pass-secret@{}/path-secret?key=query-secret",
-                listener.local_addr().unwrap()
-            ))
-            .unwrap();
-            let router = Router::new().fallback(move || async move { answer });
-            let server = tokio::spawn(async move { axum::serve(listener, router).await });
-            let read = tokio::time::timeout(Duration::from_secs(2), l2_chain_id(&url)).await;
-            let error = read.expect("a wrong answer is not retried").unwrap_err();
-            server.abort();
+        ] {
+            let error = l2_chain_id(&endpoint(first).await).await.unwrap_err();
             let rendered = format!("{}\n{error:?}", error.report());
             assert!(!rendered.contains("secret"), "{rendered}");
             assert!(rendered.contains("l2.http"), "{rendered}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_temporary_failure_is_asked_again() {
+        let mut reads = tokio::task::JoinSet::new();
+        for first in [
+            (StatusCode::TOO_MANY_REQUESTS, ""),
+            (StatusCode::OK, "<html><body>Bad gateway</body></html>"),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32005,"message":"limit exceeded"}}"#,
+            ),
+            (
+                StatusCode::OK,
+                r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"internal error"}}"#,
+            ),
+        ] {
+            let url = endpoint(first).await;
+            reads.spawn(async move { (first, l2_chain_id(&url).await) });
+        }
+        for (first, read) in reads.join_all().await {
+            assert!(matches!(read, Ok(167_001)), "{first:?}: {read:?}");
         }
     }
 }
