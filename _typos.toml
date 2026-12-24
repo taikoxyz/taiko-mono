@@ -22,8 +22,8 @@ extend-ignore-identifiers-re = [
   "consts",
   # EVM opcode-family notation and the pluralized RETURN opcode.
   '\b(?:DUPn|SWAPn|RETURNs)\b',
-  # Lean theorem keyword fragment in packages/formal/etna
-  "thm",
+  # Lean constructors in the Lean snippets that packages/formal/etna embeds in Python.
+  '^thm(?:Decl|Info)$',
 ]
 
 [files]
