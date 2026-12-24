@@ -1054,7 +1054,7 @@ mod tests {
                 if call.contains("engine_getPayloadV6")),
             "{err:?}"
         );
-        assert!(!err.is_retryable(), "an unknown payload is a verdict");
+        assert!(err.is_retryable(), "a lost build is no verdict on the block");
 
         push_rebuild(&m.auth);
         m.auth.push(error(-32603, "beacon consensus engine task stopped"));
