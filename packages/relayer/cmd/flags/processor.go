@@ -27,8 +27,9 @@ var (
 		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_ADDRESS"},
 	}
 	ProcessorRemoteSignerTLSCA = &cli.StringFlag{
-		Name:     "processorRemoteSignerTlsCa",
-		Usage:    "PEM file of the CA that issued the remote signer's server certificate, the only CA trusted for it",
+		Name: "processorRemoteSignerTlsCa",
+		Usage: "PEM file of the CA that issued the remote signer's server certificate, the only CA " +
+			"trusted for it. It is read once at startup",
 		Category: processorCategory,
 		EnvVars:  []string{"PROCESSOR_REMOTE_SIGNER_TLS_CA"},
 	}

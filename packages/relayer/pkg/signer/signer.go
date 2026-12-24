@@ -68,8 +68,8 @@ func NewLocal(key *ecdsa.PrivateKey) *Signer {
 
 // NewRemote signs through eth_signTransaction on the JSON-RPC signer at the https endpoint, which
 // signs as address. The connection trusts only files.CA and presents the client certificate in
-// files; when those files are replaced, new connections present the new certificate. NewRemote
-// fails unless the signer answers health_status.
+// files; when those files are replaced, new connections present the new certificate. files.CA is
+// read once, so a new CA needs a restart. NewRemote fails unless the signer answers health_status.
 func NewRemote(ctx context.Context, endpoint string, address common.Address, files TLSFiles) (*Signer, error) {
 	if u, err := url.Parse(endpoint); err != nil || u.Scheme != "https" {
 		return nil, fmt.Errorf("remote signer endpoint %q is not an https URL", endpoint)

@@ -1,7 +1,8 @@
 // Package remotesigner lets a key role sign through a remote signer such as op-signer, so the key can
 // live in a KMS-backed signing service instead of the client process. op-service's signer client does
 // the transport: JSON-RPC over mutual TLS, client certificates reloaded from disk, and one
-// health_status call at startup. This package treats what the signer returns as untrusted.
+// health_status call at startup. It reads the CA once, so a new CA needs a restart. This package
+// treats what the signer returns as untrusted.
 package remotesigner
 
 import (
