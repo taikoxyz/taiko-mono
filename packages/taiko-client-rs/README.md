@@ -184,9 +184,9 @@ selects the built-in chain parameters. Only the internal devnet (chain id `16700
 parameters so far, with the `EtnaStaking` proxy `0x1670010000000000000000000000000000010003` and
 U = 151,200; on other chains, mainnet and Hoodi included, `abci` refuses to start. The
 `--chain-config` TOML uses the snake_case names of `abci::ChainParams` (for example
-`unsettled_limit = 3600`, any value from 1 to 262,144, or `staking`); absent keys keep their
-built-in values; unknown keys are rejected. `block_gas_limit` stays fixed by the built-in EL
-parameters. The required
+`unsettled_limit = 3600`, any value from 1 to 262,144); absent keys keep their built-in values;
+unknown keys are rejected. `staking` and `block_gas_limit` must equal the values built into the EL.
+The required
 `--fee-recipient` overrides the local TOML beneficiary. Full uint256 L1 identity is read from
 `--l1.http`; an explicit `l1_chain_id` TOML value must match, while an omitted value uses the RPC
 identity. L2 IDs are checked without truncation and values above uint64 are explicitly refused.
