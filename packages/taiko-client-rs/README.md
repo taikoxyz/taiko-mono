@@ -300,7 +300,8 @@ nothing while the batch still lands. It drops them once the landing is mined; if
 block, the next batch starts from the older checkpoint again and needs a new proof. The lander keeps
 no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same parent valid (an
-overlapping landing), or is replaced at its nonce by the new one.
+overlapping landing), or is replaced at its nonce by a new one that ends above it. If the new batch
+ends at or below it, the lander waits for the pending landing and does not raise that landing's fee.
 
 A gas estimate that reverts stops the lander while the batch is still current; one whose checkpoint
 moved meanwhile, or whose parent landing a reorg dropped, is rebuilt. Estimation runs on the pending
@@ -348,9 +349,10 @@ head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that s
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
 its landing records, the anchor of the block to start at), it logs `retrying the start decision` and
-waits. A store or EL that cannot start the current generation is an operator error: the process
-prints `refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
-`fatal-evidence.txt`. Nothing is deleted or moved.
+waits. It also waits while the L1 or the EL does not answer. A store or EL that cannot start the
+current generation is an operator error: the process prints `refusing to start: <what to do>` and
+exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
+moved.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
@@ -422,8 +424,9 @@ there again only once the chain has committed the last height it signed.
 
 A node that joins this way holds no older CometBFT blocks. To add another node with the
 generation's full history, copy the app and CometBFT data directories of a stopped node that ran from
-the generation's start, together with its EL's datadir. Never copy its key or its signing state, and
-delete `data/cs.wal` from the copy: it names the key but can lack the lock of the key's last signature.
+the generation's start, together with its `config/genesis.json` and its EL's datadir. Never copy its
+key or its signing state, and delete `data/cs.wal` from the copy: it names the key but can lack the
+lock of the key's last signature.
 
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.
@@ -541,8 +544,9 @@ sign, consensus halts until enough of them return or governance recovery replace
    signatures that were already sent, and nothing detects that. If a state is lost, that key must not
    sign its chain again.
 
-7. **Start CometBFT** under a process manager that restarts it, such as systemd or the container
-   runtime:
+7. **Start CometBFT**. Run it and the app under a process manager that restarts them after a few
+   seconds whatever their exit status, such as the container runtime or systemd with `Restart=always`
+   and `RestartSec=5`. CometBFT also exits 0 after the app answers a request with an error:
 
    ```sh
    etna-comet start --home ./cmt --app-store ./abci-data \
