@@ -2,8 +2,11 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use clap::Parser;
-use lander::{raiko2::Raiko2Config, runner::RunnerConfig, tx::TxManagerConfig};
+use alloy_primitives::Address;
+use clap::{ArgGroup, Args, Parser};
+use lander::{
+    raiko2::Raiko2Config, remote_signer::TlsFiles, runner::RunnerConfig, tx::TxManagerConfig,
+};
 use url::Url;
 
 use crate::flags::common::http_url;
@@ -13,6 +16,7 @@ const MAX_TIMEOUT_SECS: u64 = 3_600;
 
 /// Public RPC, transaction and proof arguments for `taiko-client lander`.
 #[derive(Parser, Clone, Debug)]
+#[clap(group(ArgGroup::new("signer").args(["signing_key", "signer_url"]).required(true)))]
 pub struct LanderArgs {
     /// HTTP(S) JSON-RPC endpoint of the operator's own L1 node.
     #[clap(long = "l1.http", env = "L1_HTTP", required = true, value_parser = http_url)]
@@ -24,9 +28,13 @@ pub struct LanderArgs {
     /// blocks.
     #[clap(long = "comet.http", env = "LANDER_COMET_HTTP", required = true, value_parser = http_url)]
     pub comet_http_endpoint: Url,
-    /// File containing the lander's hex-encoded signing key; never a CLI key value.
-    #[clap(long = "signing-key", env = "LANDER_SIGNING_KEY", required = true)]
-    pub signing_key: PathBuf,
+    /// File containing the lander's hex-encoded signing key; never a CLI key value. Give either it
+    /// or all `--signer.*` flags.
+    #[clap(long = "signing-key", env = "LANDER_SIGNING_KEY")]
+    pub signing_key: Option<PathBuf>,
+    /// The remote signer that signs instead of `--signing-key`.
+    #[command(flatten)]
+    pub remote_signer: Option<RemoteSignerArgs>,
     /// Existing chain-parameter TOML override, used for the same chain as the L2 RPC.
     #[clap(long = "chain-config", env = "LANDER_CHAIN_CONFIG")]
     pub chain_config: Option<PathBuf>,
@@ -73,6 +81,41 @@ pub struct LanderArgs {
     /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.
     #[clap(long = "poll.interval", env = "LANDER_POLL_INTERVAL", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..=3_600_000))]
     pub poll_interval_ms: u64,
+}
+
+/// An op-signer that holds the landing key; its flags are only valid together.
+#[derive(Args, Clone, Debug)]
+#[group(requires_all = [
+    "signer_url", "signer_address", "signer_tls_ca", "signer_tls_cert", "signer_tls_key",
+])]
+pub struct RemoteSignerArgs {
+    /// HTTPS JSON-RPC endpoint of the op-signer that signs the landings.
+    #[clap(long = "signer.url", env = "LANDER_SIGNER_URL", required = false, value_parser = https_url)]
+    pub signer_url: Url,
+    /// Address of the landing account whose key op-signer holds.
+    #[clap(long = "signer.address", env = "LANDER_SIGNER_ADDRESS", required = false, value_parser = nonzero_address)]
+    pub signer_address: Address,
+    /// PEM file with the only CA certificates trusted for op-signer's server certificate.
+    #[clap(long = "signer.tls.ca", env = "LANDER_SIGNER_TLS_CA", required = false)]
+    pub signer_tls_ca: PathBuf,
+    /// PEM file with the client certificate that identifies the lander to op-signer. Like the
+    /// other TLS files it is read again for every signature.
+    #[clap(long = "signer.tls.cert", env = "LANDER_SIGNER_TLS_CERT", required = false)]
+    pub signer_tls_cert: PathBuf,
+    /// PEM file with the client certificate's private key.
+    #[clap(long = "signer.tls.key", env = "LANDER_SIGNER_TLS_KEY", required = false)]
+    pub signer_tls_key: PathBuf,
+}
+
+impl RemoteSignerArgs {
+    /// The files of the mutual TLS connection.
+    pub fn tls(&self) -> TlsFiles {
+        TlsFiles {
+            ca: self.signer_tls_ca.clone(),
+            cert: self.signer_tls_cert.clone(),
+            key: self.signer_tls_key.clone(),
+        }
+    }
 }
 
 impl LanderArgs {
@@ -135,22 +178,63 @@ fn positive_usize(value: &str) -> Result<usize, String> {
         .ok_or_else(|| "value must be a positive usize".into())
 }
 
+/// Parse a URL with the `https` scheme.
+fn https_url(value: &str) -> Result<Url, String> {
+    let url = http_url(value)?;
+    if url.scheme() == "https" { Ok(url) } else { Err("the signer URL must be https".into()) }
+}
+
+/// Parse an address other than the zero address.
+fn nonzero_address(value: &str) -> Result<Address, String> {
+    value
+        .parse::<Address>()
+        .ok()
+        .filter(|address| !address.is_zero())
+        .ok_or_else(|| "value must be a nonzero address".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flags::test_env::{ENV_LOCK, EnvGuard};
     use clap::error::ErrorKind;
 
+    /// A value's flag, environment variable and text.
+    type Setting = (&'static str, &'static str, &'static str);
+
+    const LOCAL_SIGNER: Setting = ("--signing-key", "LANDER_SIGNING_KEY", "/key.hex");
+
+    const REMOTE_SIGNER: [Setting; 5] = [
+        ("--signer.url", "LANDER_SIGNER_URL", "https://signer:8080"),
+        ("--signer.address", "LANDER_SIGNER_ADDRESS", "0x0000000000000000000000000000000000000042"),
+        ("--signer.tls.ca", "LANDER_SIGNER_TLS_CA", "/tls/ca.crt"),
+        ("--signer.tls.cert", "LANDER_SIGNER_TLS_CERT", "/tls/tls.crt"),
+        ("--signer.tls.key", "LANDER_SIGNER_TLS_KEY", "/tls/tls.key"),
+    ];
+
     fn parse(extra: &[&str]) -> Result<LanderArgs, clap::Error> {
+        parse_settings(&[LOCAL_SIGNER], &[], extra)
+    }
+
+    fn parse_settings(
+        flags: &[Setting],
+        env: &[Setting],
+        extra: &[&str],
+    ) -> Result<LanderArgs, clap::Error> {
+        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
+        let _env: Vec<_> = env.iter().map(|(_, name, value)| EnvGuard::set(name, value)).collect();
         let required = [
             "lander",
             "--l1.http=http://l1:8545",
             "--l2.http=http://l2:8545",
             "--comet.http=http://comet:26657",
-            "--signing-key=/key.hex",
             "--min-blocks=8",
             "--max-blocks=120",
         ];
-        LanderArgs::try_parse_from(required.iter().chain(extra))
+        let flags = flags.iter().map(|(flag, _, value)| format!("{flag}={value}"));
+        LanderArgs::try_parse_from(
+            required.iter().chain(extra).map(|arg| arg.to_string()).chain(flags),
+        )
     }
 
     #[test]
@@ -214,6 +298,58 @@ mod tests {
                     request_timeout: Duration::from_secs(5),
                 })
             );
+        }
+    }
+
+    #[test]
+    fn a_remote_signer_comes_from_flags_the_environment_or_both() {
+        for from_env in [0, 2, 5] {
+            let (env, flags) = REMOTE_SIGNER.split_at(from_env);
+            let args = parse_settings(flags, env, &[]).unwrap();
+            let signer = args.remote_signer.unwrap();
+            let tls = signer.tls();
+            assert_eq!(args.signing_key, None);
+            assert_eq!(signer.signer_url.as_str(), "https://signer:8080/");
+            assert_eq!(signer.signer_address, Address::with_last_byte(0x42));
+            assert_eq!(
+                [tls.ca, tls.cert, tls.key],
+                ["/tls/ca.crt", "/tls/tls.crt", "/tls/tls.key"].map(PathBuf::from)
+            );
+        }
+    }
+
+    #[test]
+    fn both_signers_neither_or_part_of_one_are_rejected() {
+        let rejected = |settings: &[Setting]| {
+            let error = parse_settings(settings, &[], &[]).unwrap_err();
+            let from_env = parse_settings(&[], settings, &[]).unwrap_err();
+            assert_eq!(from_env.kind(), error.kind());
+            error
+        };
+        assert_eq!(rejected(&[]).kind(), ErrorKind::MissingRequiredArgument);
+        let both = [&[LOCAL_SIGNER], &REMOTE_SIGNER[..]].concat();
+        assert_eq!(rejected(&both).kind(), ErrorKind::ArgumentConflict);
+        let error = parse_settings(&REMOTE_SIGNER, &[LOCAL_SIGNER], &[]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+        for (index, setting) in REMOTE_SIGNER.into_iter().enumerate() {
+            let mut partial = REMOTE_SIGNER.to_vec();
+            partial.remove(index);
+            let error = rejected(&partial);
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+            assert!(error.to_string().contains(setting.0), "{error}");
+            rejected(&[LOCAL_SIGNER, setting]);
+        }
+    }
+
+    #[test]
+    fn a_remote_signer_needs_https_and_a_nonzero_address() {
+        for (index, value) in
+            [(0, "http://signer:8080"), (1, "0x0000000000000000000000000000000000000000")]
+        {
+            let mut settings = REMOTE_SIGNER;
+            settings[index].2 = value;
+            let error = parse_settings(&settings, &[], &[]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{value}");
         }
     }
 }

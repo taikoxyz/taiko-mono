@@ -3,7 +3,7 @@
 use std::{io::Read, path::Path, sync::Arc};
 
 use alloy::{
-    network::EthereumWallet,
+    network::{Ethereum, EthereumWallet, NetworkWallet},
     signers::local::PrivateKeySigner,
     sol_types::{SolCall, SolError},
 };
@@ -59,7 +59,7 @@ pub struct TxSender {
     /// L1 provider.
     provider: RootProvider,
     /// The landing account.
-    signer: PrivateKeySigner,
+    wallet: EthereumWallet,
     /// Fee, resubmission and send-deadline policy.
     config: TxManagerConfig,
     /// L1 chain id the manager checks against the provider.
@@ -70,13 +70,13 @@ impl TxSender {
     /// Checks the configuration and the provider's chain id up front.
     pub async fn new(
         provider: RootProvider,
-        signer: PrivateKeySigner,
+        wallet: EthereumWallet,
         config: TxManagerConfig,
         chain_id: u64,
     ) -> Result<Self> {
         let sender = Self {
             provider,
-            signer,
+            wallet,
             config: TxManagerConfig { num_confirmations: 1, ..config },
             chain_id,
         };
@@ -88,7 +88,7 @@ impl TxSender {
     async fn manager(&self) -> Result<SimpleTxManager<RootProvider>> {
         SimpleTxManager::from_wallet(
             self.provider.clone(),
-            EthereumWallet::from(self.signer.clone()),
+            self.wallet.clone(),
             self.config.clone(),
             self.chain_id,
             Arc::new(LanderMetrics),
@@ -102,7 +102,7 @@ impl TxSender {
 impl LandingSender for TxSender {
     /// The signing key's address.
     fn sender(&self) -> Address {
-        self.signer.address()
+        NetworkWallet::<Ethereum>::default_signer_address(&self.wallet)
     }
 
     /// Sends `land` through base-tx-manager, which estimates gas on the pending block.
@@ -169,7 +169,6 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
         TxManagerError::ExecutionReverted { .. } => {
             LanderError::Reverted(format!("gas estimation rejected land: {error}"))
         }
-        TxManagerError::Sign(_) |
         TxManagerError::InvalidConfig(_) |
         TxManagerError::InvalidSafeAbortNonceTooLowCount |
         TxManagerError::Unsupported(_) => {
@@ -209,14 +208,11 @@ mod tests {
             ));
         }
         assert!(matches!(
-            tx_error(TxManagerError::Sign("bad key".into())),
-            LanderError::Configuration(_)
-        ));
-        assert!(matches!(
             tx_error(TxManagerError::InsufficientFunds),
             LanderError::InsufficientFunds
         ));
         for unconfirmed in [
+            TxManagerError::Sign("remote signer: Connection refused".into()),
             TxManagerError::ExecutionReverted { reason: None, data: Some(Bytes::new()) },
             TxManagerError::NonceTooLow,
             TxManagerError::MempoolDeadlineExpired,

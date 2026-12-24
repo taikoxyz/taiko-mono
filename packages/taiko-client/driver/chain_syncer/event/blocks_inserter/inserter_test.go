@@ -4,11 +4,13 @@ import (
 	"context"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
@@ -44,4 +46,24 @@ func TestTryLastFinalizedCheckpointRequiresProtocolHash(t *testing.T) {
 			require.Equal(t, tt.want, checkpoint)
 		})
 	}
+}
+
+func TestWithoutInsertions(t *testing.T) {
+	inserter := NewBlocksInserter(nil, nil, nil, nil)
+	inserted := make(chan struct{})
+
+	require.NoError(t, inserter.WithoutInsertions(func() error {
+		go func() {
+			defer close(inserted)
+			_, err := inserter.InsertPreconfBlocksFromEnvelopes(context.Background(), nil, false)
+			assert.NoError(t, err)
+		}()
+		select {
+		case <-inserted:
+			t.Error("inserted while insertions were held off")
+		case <-time.After(100 * time.Millisecond):
+		}
+		return nil
+	}))
+	<-inserted
 }

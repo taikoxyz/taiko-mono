@@ -3,7 +3,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use alloy_primitives::U256;
-use alloy_provider::Provider;
+use alloy_provider::{Provider, network::EthereumWallet};
 use clap::Parser;
 use lander::{
     DummyProofProvider, LanderError, ProofProvider,
@@ -12,6 +12,7 @@ use lander::{
     l1::{LandingSource, RpcLandingSource},
     metrics::LanderMetrics,
     raiko2::Raiko2ProofProvider,
+    remote_signer::RemoteSigner,
     runner::{MAX_RETRY_DELAY, Runner},
     tx::{LandingSender, TxSender, signer_from_file},
 };
@@ -46,7 +47,21 @@ impl LanderSubCommand {
         init_metrics(&self.observability_flags)?;
         let l1 = connect_http_with_timeout(args.l1_http_endpoint.clone(), args.rpc_timeout());
         let l2 = connect_http_with_timeout(args.l2_http_endpoint.clone(), args.rpc_timeout());
-        let signer = signer_from_file(&args.signing_key)?;
+        let wallet = match &args.remote_signer {
+            Some(remote) => retry_bootstrap(args.poll_interval(), || {
+                RemoteSigner::connect(
+                    remote.signer_url.clone(),
+                    remote.signer_address,
+                    remote.tls(),
+                )
+            })
+            .await?
+            .into(),
+            None => {
+                let path = args.signing_key.as_ref().expect("clap requires one signer");
+                EthereumWallet::from(signer_from_file(path)?)
+            }
+        };
         let chain_id = retry_bootstrap(args.poll_interval(), || async {
             l2.get_chain_id()
                 .await
@@ -71,7 +86,7 @@ impl LanderSubCommand {
         }
         let sender = Arc::new(
             retry_bootstrap(args.poll_interval(), || {
-                TxSender::new(l1.clone(), signer.clone(), args.tx(), l1_chain_id)
+                TxSender::new(l1.clone(), wallet.clone(), args.tx(), l1_chain_id)
             })
             .await?,
         );

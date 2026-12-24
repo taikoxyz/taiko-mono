@@ -115,6 +115,8 @@ func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
 	return s.headers, s.err
 }
 
+func (*stubPreconfBlockChainSyncer) WithoutInsertions(f func() error) error { return f() }
+
 func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {
 	mismatched := &preconf.Envelope{
 		Payload: &eth.ExecutionPayload{BlockNumber: 2, BlockHash: common.Hash{2}},
@@ -176,6 +178,8 @@ func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
 	}
 	return headers, nil
 }
+
+func (*recordingChainSyncer) WithoutInsertions(f func() error) error { return f() }
 
 func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	newEnvelope := func(id uint64, hash, parentHash common.Hash) *preconf.Envelope {

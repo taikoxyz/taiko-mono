@@ -7,11 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/p2p/enode"
+	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
 	p2pFlags "github.com/ethereum-optimism/optimism/op-node/flags"
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
+	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
@@ -102,6 +105,94 @@ func (s *DriverTestSuite) TestNewConfigFromCliContext() {
 		"--" + p2pFlags.PeerstorePathName, "memory",
 		"--" + p2pFlags.SequencerP2PKeyName, os.Getenv("L1_PROPOSER_PRIVATE_KEY"),
 	}))
+}
+
+// remoteBlockSignerEnv configures only the remote preconfirmation block signer, the way a deployment
+// does: through the PRECONFIRMATION_SIGNER_* variables and no sequencer P2P key.
+func remoteBlockSignerEnv(t *testing.T, address string) {
+	t.Setenv("PRECONFIRMATION_SIGNER_ENDPOINT", "https://signer.example.com")
+	t.Setenv("PRECONFIRMATION_SIGNER_ADDRESS", address)
+}
+
+// runDriverConfig runs NewConfigFromCliContext under the driver's full flag set.
+func runDriverConfig(args ...string) (*Config, error) {
+	var cfg *Config
+	app := cli.NewApp()
+	app.Flags = flags.DriverFlags
+	app.Action = func(c *cli.Context) (err error) {
+		cfg, err = NewConfigFromCliContext(c)
+		return err
+	}
+	return cfg, app.Run(append([]string{"driver"}, args...))
+}
+
+func (s *DriverTestSuite) TestNewConfigFromCliContextRemoteBlockSigner() {
+	const signer = "0x00000000000000000000000000000000000000Cc"
+	remoteBlockSignerEnv(s.T(), signer)
+
+	c, err := runDriverConfig(
+		"--"+flags.L1WSEndpoint.Name, l1Endpoint,
+		"--"+flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
+		"--"+flags.L2WSEndpoint.Name, l2Endpoint,
+		"--"+flags.L2AuthEndpoint.Name, l2EngineEndpoint,
+		"--"+flags.InboxAddress.Name, inbox,
+		"--"+flags.TaikoAnchorAddress.Name, taikoAnchor,
+		"--"+flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
+		"--"+p2pFlags.P2PPrivRawName, testutils.RandomHash().Hex(),
+		"--"+p2pFlags.DiscoveryPathName, "memory",
+		"--"+p2pFlags.PeerstorePathName, "memory",
+	)
+	s.Require().NoError(err)
+	s.Equal(common.HexToAddress(signer), c.PreconfOperatorAddress)
+	s.NotNil(c.P2PSignerConfigs)
+}
+
+func TestNewConfigFromCliContextRejectsBadBlockSigner(t *testing.T) {
+	jwtFile := t.TempDir() + "/jwt.hex"
+	require.NoError(t, os.WriteFile(jwtFile, []byte(strings.Repeat("11", 32)), 0o600))
+	required := []string{
+		"--" + flags.L1WSEndpoint.Name, "ws://localhost:8546",
+		"--" + flags.L1BeaconEndpoint.Name, "http://localhost:5052",
+		"--" + flags.L2WSEndpoint.Name, "ws://localhost:9546",
+		"--" + flags.L2AuthEndpoint.Name, "http://localhost:8551",
+		"--" + flags.InboxAddress.Name, "0x00000000000000000000000000000000000000aa",
+		"--" + flags.TaikoAnchorAddress.Name, "0x00000000000000000000000000000000000000bb",
+		"--" + flags.JWTSecret.Name, jwtFile,
+	}
+
+	t.Run("sequencer key and remote signer", func(t *testing.T) {
+		remoteBlockSignerEnv(t, "0x00000000000000000000000000000000000000cc")
+		_, err := runDriverConfig(append(required, "--"+p2pFlags.SequencerP2PKeyName, testutils.RandomHash().Hex())...)
+		require.ErrorContains(t, err, "cannot both be set")
+	})
+
+	t.Run("zero signer address", func(t *testing.T) {
+		remoteBlockSignerEnv(t, "0x0000000000000000000000000000000000000000")
+		_, err := runDriverConfig(required...)
+		require.ErrorContains(t, err, "invalid --signer.address")
+	})
+
+	t.Run("endpoint without address", func(t *testing.T) {
+		remoteBlockSignerEnv(t, "")
+		_, err := runDriverConfig(required...)
+		require.ErrorContains(t, err, "must both be set")
+	})
+
+	for name, tc := range map[string]struct{ key, wantErr string }{
+		"sequencer key with a trailing newline": {strings.Repeat("11", 32) + "\n", "invalid hex character"},
+		"sequencer key with a missing digit":    {strings.Repeat("1", 63), "invalid hex data"},
+		"empty sequencer key":                   {"", "is set but empty"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The flags are global and keep the environment of earlier cases, so unset the remote signer.
+			_, err := runDriverConfig(append(required,
+				"--"+opsigner.EndpointFlagName, "",
+				"--"+opsigner.AddressFlagName, "",
+				"--"+p2pFlags.SequencerP2PKeyName, tc.key,
+			)...)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func (s *DriverTestSuite) TestNewConfigFromCliContextJWTError() {

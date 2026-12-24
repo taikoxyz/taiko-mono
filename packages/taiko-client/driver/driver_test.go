@@ -1267,6 +1267,7 @@ func (s *DriverTestSuite) insertPreconfBlock(
 	anchoredL1Block *types.Header,
 	l2BlockID uint64,
 	timestamp uint64,
+	edits ...func(*preconfblocks.BuildPreconfBlockRequestBody),
 ) *resty.Response {
 	preconferPrivKey, err := crypto.ToECDSA(common.FromHex(os.Getenv("L1_PROPOSER_PRIVATE_KEY")))
 	s.Nil(err)
@@ -1340,6 +1341,10 @@ func (s *DriverTestSuite) insertPreconfBlock(
 			Transactions:  b,
 			BaseFeePerGas: baseFee.Uint64(),
 		},
+	}
+
+	for _, edit := range edits {
+		edit(reqBody)
 	}
 
 	payload, err := rlp.EncodeToBytes(reqBody)
