@@ -1,11 +1,17 @@
 package checkpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -212,13 +218,6 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 				}
 			})
 		},
-		"genesis state only": func() {
-			wrong := j.start
-			wrong.AppHash = strings.Repeat("00", 32)
-			if done, err := j.bootstrap(t, wrong); !done || err == nil {
-				t.Fatalf("bootstrap to another app hash %v: %v", done, err)
-			}
-		},
 	} {
 		if done, err := j.bootstrap(t, j.start); err != nil || !done {
 			t.Fatalf("%s: bootstrap %v: %v", name, done, err)
@@ -233,6 +232,51 @@ func TestBootstrapRebuildsAnEarlierAttempt(t *testing.T) {
 		if err := j.stockStart(t); err != nil {
 			t.Fatalf("%s: stock startup: %v", name, err)
 		}
+	}
+}
+
+// No header commits the height that enables vote extensions, and stock asks only the first server.
+func TestBootstrapRefusesConsensusParamsOtherThanTheGenesis(t *testing.T) {
+	j := newJoining(t)
+	honest := j.config.StateSync.RPCServers
+	target, err := url.Parse(strings.Replace(honest[0], "tcp://", "http://", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ModifyResponse = func(response *http.Response) error {
+		raw, err := io.ReadAll(response.Body)
+		field := `"vote_extensions_enable_height":`
+		raw = bytes.Replace(raw, []byte(field+`"0"`), []byte(field+`"9"`), 1)
+		response.Body = io.NopCloser(bytes.NewReader(raw))
+		return err
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	j.config.StateSync.RPCServers = []string{server.URL, honest[0]}
+	if _, err := j.bootstrap(t, j.start); err == nil || !strings.Contains(err.Error(), "consensus params from "+server.URL) {
+		t.Fatalf("bootstrapped with another server's consensus params: %v", err)
+	}
+	j.config.StateSync.RPCServers = honest
+	if done, err := j.bootstrap(t, j.start); err != nil || !done {
+		t.Fatalf("bootstrap from honest servers %v: %v", done, err)
+	}
+}
+
+func TestBootstrapToAnotherAppHashChangesNothing(t *testing.T) {
+	j := newJoining(t)
+	if done, err := j.bootstrap(t, j.start); err != nil || !done {
+		t.Fatalf("bootstrap %v: %v", done, err)
+	}
+	state := filepath.Join(j.config.DBDir(), "state.db")
+	before := tree(t, state)
+	wrong := j.start
+	wrong.AppHash = strings.Repeat("00", 32)
+	if done, err := j.bootstrap(t, wrong); err == nil || !done {
+		t.Fatalf("bootstrap to another app hash %v: %v", done, err)
+	}
+	if !reflect.DeepEqual(tree(t, state), before) {
+		t.Fatal("changed the state store")
 	}
 }
 
@@ -258,6 +302,22 @@ func TestBootstrapChangesNothingAboveTheFirstBlock(t *testing.T) {
 	if !reflect.DeepEqual(tree(t, state), before) {
 		t.Fatal("changed the state store")
 	}
+	// The block may still be in a store that does not open.
+	blocks := filepath.Join(j.config.DBDir(), "blockstore.db")
+	if err := os.Remove(filepath.Join(blocks, "CURRENT")); err != nil {
+		t.Fatal(err)
+	}
+	before = tree(t, blocks)
+	if done, err := j.bootstrap(t, j.start); err == nil || done {
+		t.Fatalf("bootstrap over a damaged block store %v: %v", done, err)
+	}
+	after := tree(t, blocks)
+	// Every attempt to open the store writes its log file.
+	delete(before, "LOG")
+	delete(after, "LOG")
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("changed the damaged block store")
+	}
 }
 
 func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
@@ -267,6 +327,9 @@ func TestBootstrapRefusesAMalformedStartAndARunningComet(t *testing.T) {
 		if done, err := Bootstrap(context.Background(), config, []byte(raw)); err == nil || done || !strings.Contains(err.Error(), "the published start") {
 			t.Fatalf("accepted %q: %v %v", raw, done, err)
 		}
+	}
+	if empty, err := blockStoreEmpty(config); err != nil || !empty {
+		t.Fatalf("an absent block store: %v %v", empty, err)
 	}
 	if _, err := os.Lstat(config.DBDir()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused start touched the stores: %v", err)

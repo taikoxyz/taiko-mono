@@ -10,6 +10,8 @@ sol!(
 sol! {
     /// Every block of the batch is already settled.
     error AlreadySettled();
+    /// No landing ended at the batch's parent, as after a reorg that dropped it.
+    error MissingParentLanding();
 }
 
 #[cfg(test)]
