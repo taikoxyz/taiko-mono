@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"math/big"
 	"net/http"
 	"os"
@@ -22,18 +23,19 @@ import (
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 
 	preconfblocks "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/preconf_blocks"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// faultySigner runs fault before each signature. It signs only when fault returns nil.
+// faultySigner runs fault with each message before it signs it. It signs only when fault returns nil.
 type faultySigner struct {
 	p2p.Signer
-	fault atomic.Pointer[func() error]
+	fault atomic.Pointer[func(message []byte) error]
 
 	mutex  sync.Mutex
 	signed []common.Hash
 }
 
-func (f *faultySigner) set(fault func() error) { f.fault.Store(&fault) }
+func (f *faultySigner) set(fault func(message []byte) error) { f.fault.Store(&fault) }
 
 func (f *faultySigner) Sign(
 	ctx context.Context,
@@ -41,7 +43,7 @@ func (f *faultySigner) Sign(
 	chainID *big.Int,
 	message []byte,
 ) (*[65]byte, error) {
-	if err := (*f.fault.Load())(); err != nil {
+	if err := (*f.fault.Load())(message); err != nil {
 		return nil, err
 	}
 	f.mutex.Lock()
@@ -56,8 +58,33 @@ func (f *faultySigner) hasSigned(hash common.Hash) bool {
 	return slices.Contains(f.signed, hash)
 }
 
-func signerDown() error { return errors.New("signer unavailable") }
-func signerUp() error   { return nil }
+func signerUp([]byte) error   { return nil }
+func signerDown([]byte) error { return errors.New("signer unavailable") }
+
+// signerDownForGossip signs block hashes, but not the gossip messages that carry the blocks.
+func signerDownForGossip(message []byte) error {
+	if isBlockHash(message) {
+		return nil
+	}
+	return signerDown(message)
+}
+
+func isBlockHash(message []byte) bool { return len(message) == common.HashLength }
+
+// hangOnce makes the signer keep the first message that matches waiting, and sign all others. It returns a
+// channel that is closed once that message arrives, and a function that lets the signer answer it.
+func (f *faultySigner) hangOnce(matches func(message []byte) bool) (asked <-chan struct{}, letAnswer func()) {
+	arrived, answer := make(chan struct{}), make(chan struct{})
+	var hung atomic.Bool
+	f.set(func(message []byte) error {
+		if matches(message) && hung.CompareAndSwap(false, true) {
+			close(arrived)
+			<-answer
+		}
+		return nil
+	})
+	return arrived, sync.OnceFunc(func() { close(answer) })
+}
 
 // useFaultySigner gives the driver a signer that is down, and makes the driver the current operator, so that
 // the gossip validators accept its blocks. It returns the signer and what the driver gossips.
@@ -65,13 +92,29 @@ func (s *DriverTestSuite) useFaultySigner() (*faultySigner, *pubsub.Subscription
 	signer := &faultySigner{Signer: s.d.p2pSigner}
 	signer.set(signerDown)
 	s.d.preconfBlockServer.SetP2PSigner(signer)
-	s.d.preconfBlockServer.UpdateLookahead(&preconfblocks.Lookahead{CurrOperator: s.operator()})
+	s.d.preconfBlockServer.UpdateLookahead(&preconfblocks.Lookahead{
+		CurrOperator: s.operator(),
+		CurrRanges:   []preconfblocks.SlotRange{{Start: 0, End: math.MaxUint64}},
+	})
+	s.d.rpc.L1Beacon = &rpc.BeaconClient{SecondsPerSlot: math.MaxUint64, SlotsPerEpoch: 32}
 
 	topic := "/taiko/" + s.RPCClient.L2.ChainID.String() + "/0/preconfBlocks"
 	//nolint:staticcheck // the driver already joined the topic, so it cannot be joined again.
 	gossip, err := s.d.p2pNode.GossipSub().Subscribe(topic)
 	s.Require().NoError(err)
 	return signer, gossip
+}
+
+// startNextEpoch moves the driver's beacon clock past the epoch that useFaultySigner set.
+func (s *DriverTestSuite) startNextEpoch() {
+	s.d.rpc.L1Beacon = &rpc.BeaconClient{SecondsPerSlot: 1, SlotsPerEpoch: 1}
+}
+
+// publishUnpublished runs the driver's loop until the test ends.
+func (s *DriverTestSuite) publishUnpublished() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.T().Cleanup(cancel)
+	go s.d.preconfBlockServer.PublishUnpublishedBlocksLoop(ctx)
 }
 
 func (s *DriverTestSuite) operator() common.Address {
@@ -92,6 +135,30 @@ func (s *DriverTestSuite) insertUnsigned(
 	s.Require().NoError(err)
 	s.Require().Empty(s.originSignature(blockID))
 	return header
+}
+
+// insertSigned builds a block whose hash the signer signs, and returns its header.
+func (s *DriverTestSuite) insertSigned(
+	l1Head *types.Header,
+	blockID uint64,
+	timestamp uint64,
+	edits ...func(*preconfblocks.BuildPreconfBlockRequestBody),
+) *types.Header {
+	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, blockID, timestamp, edits...)
+	s.Require().True(res.IsSuccess(), res.String())
+	header, err := s.RPCClient.L2.HeaderByNumber(context.Background(), new(big.Int).SetUint64(blockID))
+	s.Require().NoError(err)
+	s.Require().NotEmpty(s.originSignature(blockID))
+	return header
+}
+
+func endOfSequencing(body *preconfblocks.BuildPreconfBlockRequestBody) {
+	ends := true
+	body.EndOfSequencing = &ends
+}
+
+func endsSequencing(envelope *eth.ExecutionPayloadEnvelope) bool {
+	return envelope.EndOfSequencing != nil && *envelope.EndOfSequencing
 }
 
 func (s *DriverTestSuite) originSignature(blockID uint64) [65]byte {
@@ -149,25 +216,11 @@ func (s *DriverTestSuite) requireClosed(done <-chan struct{}, failure string) {
 func (s *DriverTestSuite) TestPublishesBlockAfterSignerOutage() {
 	l1Head, head := s.heads()
 	signer, gossip := s.useFaultySigner()
+	block := s.insertUnsigned(l1Head, head+1, endOfSequencing)
 
-	endOfSequencing := true
-	block := s.insertUnsigned(l1Head, head+1, func(body *preconfblocks.BuildPreconfBlockRequestBody) {
-		body.EndOfSequencing = &endOfSequencing
-	})
-
-	// The signer now takes requests but does not answer.
-	asked, answer := make(chan struct{}), make(chan struct{})
-	reportAsked := sync.OnceFunc(func() { close(asked) })
-	letAnswer := sync.OnceFunc(func() { close(answer) })
+	asked, letAnswer := signer.hangOnce(func([]byte) bool { return true })
 	defer letAnswer()
-	signer.set(func() error {
-		reportAsked()
-		<-answer
-		return nil
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.d.preconfBlockServer.PublishUnpublishedBlocksLoop(ctx)
+	s.publishUnpublished()
 	s.requireClosed(asked, "the driver never tried to sign the block again")
 
 	served := make(chan struct{})
@@ -178,8 +231,31 @@ func (s *DriverTestSuite) TestPublishesBlockAfterSignerOutage() {
 	s.requireClosed(served, "the preconfirmation server waits for the signer")
 
 	letAnswer()
-	envelope := s.requireGossiped(gossip, block)
-	s.False(envelope.EndOfSequencing != nil && *envelope.EndOfSequencing)
+	// The builder was told that this block failed, so it did not end the sequencing.
+	s.False(endsSequencing(s.requireGossiped(gossip, block)))
+}
+
+func (s *DriverTestSuite) TestPublishesBlockAfterGossipSignerOutage() {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	signer.set(signerDownForGossip)
+	block := s.insertSigned(l1Head, head+1, l1Head.Time, endOfSequencing)
+
+	signer.set(signerUp)
+	s.publishUnpublished()
+	s.True(endsSequencing(s.requireGossiped(gossip, block)))
+}
+
+func (s *DriverTestSuite) TestLateBlockDoesNotEndSequencingOfNextEpoch() {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	signer.set(signerDownForGossip)
+	block := s.insertSigned(l1Head, head+1, l1Head.Time, endOfSequencing)
+
+	s.startNextEpoch()
+	signer.set(signerUp)
+	s.publishUnpublished()
+	s.False(endsSequencing(s.requireGossiped(gossip, block)))
 }
 
 func (s *DriverTestSuite) TestNeverSignsBlockReplacedDuringSignerOutage() {
@@ -188,14 +264,32 @@ func (s *DriverTestSuite) TestNeverSignsBlockReplacedDuringSignerOutage() {
 	replaced := s.insertUnsigned(l1Head, head+1)
 
 	signer.set(signerUp)
-	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, head+1, replaced.Time+1)
-	s.Require().True(res.IsSuccess(), res.String())
-	replacement, err := s.RPCClient.L2.HeaderByNumber(context.Background(), replaced.Number)
-	s.Require().NoError(err)
+	replacement := s.insertSigned(l1Head, head+1, replaced.Time+1)
 	s.Require().NotEqual(replaced.Hash(), replacement.Hash())
 	s.requireGossiped(gossip, replacement)
 
-	s.requireOnlyNextPublished(signer, gossip, l1Head, replaced)
+	next := s.insertUnsignedAfter(signer, l1Head, replaced)
+	s.publishUnpublished()
+	s.requireGossiped(gossip, next)
+	s.False(signer.hasSigned(replaced.Hash()))
+}
+
+func (s *DriverTestSuite) TestNeverPublishesBlockReplacedWhileSignerAnswers() {
+	l1Head, head := s.heads()
+	signer, gossip := s.useFaultySigner()
+	replaced := s.insertUnsigned(l1Head, head+1)
+
+	asked, letAnswer := signer.hangOnce(func(message []byte) bool { return !isBlockHash(message) })
+	defer letAnswer()
+	s.publishUnpublished()
+	s.requireClosed(asked, "the driver never tried to publish the block again")
+
+	replacement := s.insertSigned(l1Head, head+1, replaced.Time+1)
+	s.Require().NotEqual(replaced.Hash(), replacement.Hash())
+	s.requireGossiped(gossip, replacement)
+
+	letAnswer()
+	s.requireGossiped(gossip, s.insertUnsignedAfter(signer, l1Head, replaced))
 }
 
 func (s *DriverTestSuite) TestNeverSignsBlockDerivedFromL1DuringSignerOutage() {
@@ -210,25 +304,21 @@ func (s *DriverTestSuite) TestNeverSignsBlockDerivedFromL1DuringSignerOutage() {
 		s.NoError(err)
 	}()
 
-	s.requireOnlyNextPublished(signer, gossip, l1Head, derived)
+	next := s.insertUnsignedAfter(signer, l1Head, derived)
+	s.publishUnpublished()
+	s.requireGossiped(gossip, next)
+	s.False(signer.hasSigned(derived.Hash()))
 }
 
-// requireOnlyNextPublished leaves the block after `settled` unsigned too, then requires the driver to publish
-// that one and never to sign `settled`. The driver goes through its unsigned blocks oldest first.
-func (s *DriverTestSuite) requireOnlyNextPublished(
+// insertUnsignedAfter leaves the block after `settled` unsigned too, and then lets the signer sign again. The
+// driver publishes its unsigned blocks oldest first, so once it publishes this one, it is done with `settled`.
+func (s *DriverTestSuite) insertUnsignedAfter(
 	signer *faultySigner,
-	gossip *pubsub.Subscription,
 	l1Head *types.Header,
 	settled *types.Header,
-) {
+) *types.Header {
 	signer.set(signerDown)
 	next := s.insertUnsigned(l1Head, settled.Number.Uint64()+1)
-
 	signer.set(signerUp)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.d.preconfBlockServer.PublishUnpublishedBlocksLoop(ctx)
-
-	s.requireGossiped(gossip, next)
-	s.False(signer.hasSigned(settled.Hash()))
+	return next
 }
