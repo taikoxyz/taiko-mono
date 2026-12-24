@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,14 +23,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeL1 struct{}
+// fakeL1 answers what txmgr asks before it sends a transaction, and counts the transactions it gets.
+type fakeL1 struct{ sent atomic.Int32 }
 
-func (fakeL1) ChainId() *hexutil.Big { return (*hexutil.Big)(testChainID) }
+func (*fakeL1) ChainId() *hexutil.Big              { return (*hexutil.Big)(testChainID) }
+func (*fakeL1) MaxPriorityFeePerGas() *hexutil.Big { return (*hexutil.Big)(big.NewInt(1)) }
+func (*fakeL1) BlobBaseFee() *hexutil.Big          { return (*hexutil.Big)(big.NewInt(1)) }
 
-func startFakeL1(t *testing.T) string {
+func (*fakeL1) GetBlockByNumber(rpc.BlockNumber, bool) *types.Header {
+	return &types.Header{Number: big.NewInt(1), Difficulty: new(big.Int), BaseFee: big.NewInt(1)}
+}
+
+func (*fakeL1) Call(map[string]any, rpc.BlockNumberOrHash) hexutil.Bytes { return nil }
+
+func (*fakeL1) GetTransactionCount(common.Address, rpc.BlockNumberOrHash) hexutil.Uint64 { return 0 }
+
+func (l1 *fakeL1) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) {
+	l1.sent.Add(1)
+	tx := new(types.Transaction)
+	return tx.Hash(), tx.UnmarshalBinary(raw)
+}
+
+func startFakeL1(t *testing.T, l1 *fakeL1) string {
 	t.Helper()
 	srv := rpc.NewServer()
-	require.NoError(t, srv.RegisterName("eth", fakeL1{}))
+	require.NoError(t, srv.RegisterName("eth", l1))
 	httpSrv := httptest.NewServer(srv)
 	t.Cleanup(httpSrv.Close)
 	t.Cleanup(srv.Stop)
@@ -38,7 +56,7 @@ func startFakeL1(t *testing.T) string {
 
 func txmgrConfig(t *testing.T, signer opsigner.CLIConfig) txmgr.CLIConfig {
 	return txmgr.CLIConfig{
-		L1RPCURL:                  startFakeL1(t),
+		L1RPCURL:                  startFakeL1(t, new(fakeL1)),
 		SignerCLIConfig:           signer,
 		SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
 		FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
@@ -229,4 +247,28 @@ func TestNewTxManagerSignsAsConfiguredAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, address, txMgr.From())
 	require.EqualValues(t, 1, fake.health.Load())
+}
+
+func TestTxManagerNeverSendsMismatchedTransaction(t *testing.T) {
+	key, address := newKey(t)
+	var asked atomic.Bool
+	fake := &fakeSigner{key: key, tamper: func(args *opsigner.TransactionArgs) {
+		asked.Store(true)
+		nonce := *args.Nonce + 1
+		args.Nonce = &nonce
+	}}
+	server := startSignerServer(t, newTestCA(t), fake)
+	certFile, keyFile := server.ca.newClientCert(t)
+	l1 := new(fakeL1)
+	cfg := txmgrConfig(t, server.remoteConfig(address, certFile, keyFile))
+	cfg.L1RPCURL = startFakeL1(t, l1)
+	txMgr, err := NewTxManager("test", log.Root(), new(metrics.NoopTxMetrics), cfg)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = txMgr.Send(ctx, txmgr.TxCandidate{To: &address, GasLimit: 21_000})
+	require.Error(t, err)
+	require.True(t, asked.Load())
+	require.Zero(t, l1.sent.Load())
 }
