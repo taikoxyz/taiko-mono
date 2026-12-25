@@ -170,7 +170,8 @@ client can stop a process it did not start.
 Move the old app directory and the Comet home's `data/` directory aside, or use new paths, and
 keep them untouched as archives. They are never reused: a superseded generation's app directory
 keeps its fatal evidence, and its records must not count for the new generation. Nothing deletes
-or moves them for you; an app started on the old directory refuses and exits 1 with these steps.
+or moves them for you; an app started on the old directory refuses and exits 1 with these steps, or
+with the fatal evidence of an earlier safety halt.
 
 The new app directory must be absent or empty. The Comet home keeps the node's stock Comet v0.40
 `config.toml` and its existing Ed25519 `node_key.json`; P2P identity is separate from the
@@ -214,8 +215,8 @@ R, and the `fallbackKeysHash` and `maxAnchorAge` of the generation record on own
 c, and builds the generation's genesis document as InitChain verifies it. It then publishes
 `/var/lib/taiko/app-g1/comet/genesis.json` and serves. While own finalized L1 lacks the
 generation's inputs, it logs `retrying the start decision` and waits. It cannot know about a
-`recover` that is not final yet: an empty directory started before that begins the superseded
-generation, and must be set aside again.
+`recover` that is not final yet: an empty directory started before that may begin the superseded
+generation. If it does, set that directory aside again.
 
 The list comes from `getFallbackKeys()` at the finalized L1 block, or at R once the DAO has replaced
 the list since. When that call fails, as on an L1 without archive state at R, it comes from the

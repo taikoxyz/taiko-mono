@@ -22,6 +22,7 @@ use super::{
     AbciError, App, FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, app_hash,
     deadline,
     last_commit::missing_signers,
+    start::SET_STORES_ASIDE,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
     within,
@@ -154,6 +155,17 @@ impl<L: L1Source, E: Engine> App<L, E> {
                     self.confirm_unsupported_rules(state, height, bft_secs, &env).await?;
                     tracing::warn!(height, rules, "waiting for ruleset support; upgrade the node");
                     tokio::time::sleep(FINALIZE_RETRY_MAX).await;
+                }
+                // The block's L1 header is not confirmed yet, so its generation may be forged.
+                Err(error @ Rejection::Superseded { .. }) => {
+                    return Err(safety_halt(
+                        height,
+                        error.label(),
+                        format!(
+                            "invalid block: {error}: only if own finalized L1 also shows it, \
+                             {SET_STORES_ASIDE}"
+                        ),
+                    ));
                 }
                 Err(error) => return Err(invalid_block(height, &error)),
             }
