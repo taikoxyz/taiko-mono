@@ -57,17 +57,19 @@ jobs:
         with:
           team: ${{ secrets.vercel_org_id }}
 
-      - name: Sign in to Vercel with the stored token
-        if: ${{ inputs.github_environment == '' }}
-        env:
-          STORED_VERCEL_TOKEN: ${{ secrets.vercel_token }}
-        run: echo "VERCEL_TOKEN=${STORED_VERCEL_TOKEN}" >> "$GITHUB_ENV"
-
+      # env.VERCEL_TOKEN comes from the OIDC sign-in. Without it, the stored token is used.
       - name: Pull Vercel Environment Information
+        env:
+          VERCEL_TOKEN: ${{ env.VERCEL_TOKEN || secrets.vercel_token }}
         run: vercel pull --yes --environment=${{ inputs.environment }}
 
+      # The build runs project and dependency scripts and needs no token, so it doesn't get one.
       - name: Build Project Artifacts
+        env:
+          VERCEL_TOKEN: ""
         run: vercel build ${{ inputs.flags }}
 
       - name: Deploy Project Artifacts to Vercel
+        env:
+          VERCEL_TOKEN: ${{ env.VERCEL_TOKEN || secrets.vercel_token }}
         run: vercel deploy --prebuilt ${{ inputs.flags }} --force
