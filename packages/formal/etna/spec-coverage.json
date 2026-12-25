@@ -192,7 +192,7 @@
       "theorems": ["Etna.Design.PerBlockCommittee.fallback_opening_unique"]
     },
     "COMM-4.3-19": {
-      "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback, every landed height of the new generation is signed by the fallback key set. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled; the sentinel anchors are a premise.",
+      "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback and the key list the new origin opened, that fallback key set signs every landed height of the new generation. Those anchors are a premise. A regression keeps the sentinel and changes the keys: the new keys sign two blocks after the first anchor that carries their hash. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled.",
       "theorems": ["Etna.Design.Land.recovered_run_signed_by_fallback"]
     },
     "COMM-4.3-3": {
@@ -200,7 +200,7 @@
       "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
     },
     "COMM-4.3-3a": {
-      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it, the guest and the node use the fallback key set at every landed height whatever L2 staking state the run starts from.",
+      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it with the fallback key hash and key list of the recovery, the guest and the node use that fallback key set at every landed height whatever L2 staking state the run starts from.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.PerBlockCommittee.decision_forceFallback",
@@ -586,7 +586,7 @@
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
     "RECOV-8-21": {
-      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While the landed anchors prove the sentinel, every landed height of the new generation is signed by that fallback key set, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. The sentinel in the anchors is a premise.",
+      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While every landed anchor proves the sentinel with that hash and its key list, that fallback key set signs every landed height of the new generation, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. What the anchors prove is a premise.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovered_run_signed_by_fallback",
@@ -620,14 +620,14 @@
       "theorems": ["Etna.Design.L2StakingProtocol.recover_schedule"]
     },
     "RECOV-8-51": {
-      "reason": "After either recovery the landing (c, c + 1] is accepted with c + 1 committed and signed by the keys whose hash the new origin records; the statement takes no L2 staking state, validator set or pending update of the old generation. After recoverWithFallback, while the landed anchors prove the sentinel, the node signs every landed height with exactly those keys at power 1 from any L2 staking state. Rebuilding the EL from c is the ExecutionLive premise.",
+      "reason": "After either recovery the landing (c, c + 1] is accepted with c + 1 committed and signed by the keys whose hash the new origin records; the statement takes no L2 staking state, validator set or pending update of the old generation. After recoverWithFallback, while every landed anchor proves the sentinel with that hash and its key list, the node’s set at every landed height is exactly those keys at power 1 from any L2 staking state. Rebuilding the EL from c is the ExecutionLive premise.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again"
       ]
     },
     "RECOV-8-55": {
-      "reason": "The fallback key list for c + 1 is accepted only when it opens the fallbackKeysHash of the origin record the recovery wrote, which the guest reads under the reference block; the set at each landed height is the list that opens that hash. No theorem input supplies keys or weights from the recovery call.",
+      "reason": "The fallback key list for c + 1 is accepted only when it opens the fallbackKeysHash of the origin record the recovery wrote, which the guest reads under the reference block; after recoverWithFallback, while every landed anchor proves the sentinel with that hash and the same list, the set at each landed height is that list. No theorem input supplies keys or weights from the recovery call.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again"
@@ -681,7 +681,7 @@
       ]
     },
     "RECOV-8.4-9": {
-      "reason": "After recoverWithFallback, while the landed anchors prove the sentinel, the node’s set at every landed height of the new generation holds exactly the keys of the fallback key set whose hash the origin records, at power 1. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2.",
+      "reason": "After recoverWithFallback, while every landed anchor proves the sentinel with the hash the origin records and its key list, the node’s set at every landed height of the new generation holds exactly those keys, at power 1. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again"

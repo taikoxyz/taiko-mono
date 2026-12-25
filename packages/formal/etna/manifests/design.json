@@ -1159,7 +1159,7 @@
         "CURRENT_EN-54db88c1b6d4a906",
         "CURRENT_EN-fa31e77017c991f4"
       ],
-      "scope": "After recoverWithFallback, while the landed anchors prove the sentinel, the guest’s set at every landed height of the new generation is the fallback key set the origin records, and the CometBFT set that the node holds for that height is those keys at power 1, whatever L2 staking state the run starts from."
+      "scope": "After recoverWithFallback, while every landed anchor proves the sentinel with the fallback key hash the origin records and its key list, the guest’s set at every landed height of the new generation is that fallback key set, and the CometBFT set that the node holds for that height is those keys at power 1, whatever L2 staking state the run starts from."
     },
     {
       "module": "EtnaProofs.Bridge",

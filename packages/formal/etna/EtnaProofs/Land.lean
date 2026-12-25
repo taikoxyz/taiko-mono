@@ -501,11 +501,12 @@ private theorem sentinel_decision {rules : Rules} {height : Nat} {input : Decisi
     contradiction
 
 /-- After the owner's `recoverWithFallback`, while every landed block's anchor proves the
-sentinel and the fallback key hash the new origin holds, the guest's set at every landed height
-of the new generation is the fallback key set, and the node holds exactly its keys at power 1 to
-sign that height, whatever L2 staking state the run starts from and whatever its block-start
-calls do (COMM-4.3-3a). It composes `NodeRun.node_signs_landed` with `decision_forceFallback`;
-the other premises are that theorem's. -/
+sentinel and the fallback key hash the new origin holds, with that origin's key list, the guest's
+set at every landed height of the new generation is that fallback key set, and the node holds
+exactly its keys at power 1 to sign that height, whatever L2 staking state the run starts from and
+whatever its block-start calls do (COMM-4.3-3a). A later `setFallbackKeys` keeps the sentinel but
+ends this premise. It composes `NodeRun.node_signs_landed` with `decision_forceFallback`; the other
+premises are that theorem's. -/
 theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {address : Hash → Nat} {inbox recovered : Inbox}
     {caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}

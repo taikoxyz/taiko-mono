@@ -279,12 +279,14 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     carries 1 to 6 blobs, and the SignalService write is permitted. L1 and the lander discharge it.
 
   No premise is about the old generation's staking state, validator set or pending updates. After
-  `recoverWithFallback`, while the landed anchors prove the sentinel, the guest and the node use
-  the fallback key set at every landed height of the new generation, whatever L2 staking state c
-  holds. Regressions reject each failing check and accept a valid landing, and a fixture whose
-  snapshot a captured committee holds recovers and then lands c + 1 with a fallback commit. `Step`
-  includes the owner's `scheduleRules` and `scheduleStop` calls. Reentrancy and events are outside
-  the model. `Settlement` models voided records.
+  `recoverWithFallback`, while every landed anchor proves the sentinel with the fallback key hash
+  of the recovery and its key list, the guest and the node use that fallback key set at every
+  landed height of the new generation, whatever L2 staking state c holds. The sentinel alone does
+  not fix the keys. In a regression an anchor carries new fallback keys under the same sentinel,
+  and they sign from two blocks later. Regressions reject each failing check and accept a valid
+  landing, and a fixture whose snapshot a captured committee holds recovers and then lands c + 1
+  with a fallback commit. `Step` includes the owner's `scheduleRules` and `scheduleStop` calls.
+  Reentrancy and events are outside the model. `Settlement` models voided records.
 
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the

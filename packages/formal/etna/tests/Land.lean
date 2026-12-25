@@ -156,6 +156,18 @@ example : (decision committee 105 (captured 105) ⟨1, 10⟩ [keyA]).map List.le
     landFrom recovered (landInput 104 107) [leaf 105, leaf 106] = some 107 := by
   decide +kernel
 
+private def keyB : Hash := compressedKey 2 18
+
+-- The sentinel does not fix the keys. The anchor at 106 is the first to carry a
+-- `setFallbackKeys [keyB]` that leaves the threshold alone, so keyB signs 108 (COMM-4.3-19).
+example :
+    let inputAt := fun height ↦ some (if height < 106
+      then ⟨captured height, ⟨forceFallback, 10⟩, [keyA]⟩
+      else ⟨captured height, ⟨forceFallback, 12⟩, [keyB]⟩)
+    [105, 106, 107, 108].map (signingSet committee recoveryOrigin [keyA] inputAt) =
+      [some fallbackSet, some fallbackSet, some fallbackSet, some [⟨keyB, 1⟩]] := by
+  decide +kernel
+
 -- Each premise of recovery_lands_again holds on one fixture, which then lands (100, 101].
 
 private def startedAt100 : Inbox :=
