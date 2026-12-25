@@ -14,9 +14,11 @@ start, and that the L1 Bridge accepts proofs only against such checkpoints or th
 SignalService held at the start. For an overlapping landing, the guest's cut at the current L1
 checkpoint binds both the EL and Comet hashes. The Bridge can read the new checkpoint after
 settlement. The L2 staking ledger's invariants hold along every run of modeled calls and block
-starts, but they are not tied to the committee's supply check. Two conflicting landings whose fork
-commits share a height and round make a third of a candidate set slashable. Refinement to the
-contracts, the client and the guests remains open.
+starts, but they are not tied to the committee's supply check. When two conflicting landings have
+commits for the fork that share a height and round, the candidate members that signed both hold
+more than a third of the set's voting power. A report takes the principal that is still in each
+one's bond. That can be zero, so the proofs give no lower bound on the stake that is slashed.
+Refinement to the contracts, the client and the guests remains open.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -209,19 +211,22 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   to the 4.3 target. The next block starts from the state after those calls. A stated premise says
   the adapter's addresses fit 160 bits and are injective on the keys of the run's 4.3 sets
   (`signingKeys`). It cannot cover every valid key, because there are more of them than 160-bit
-  addresses, and the fixture has two valid keys that share one. Under it, stock CometBFT accepts
-  every target that passes `validMembers`, and the set that signs each height the run reaches holds
-  exactly the keys and powers `signingSet` gives over the run's own post-states.
+  addresses, and the fixture has two valid keys that share one. Under it, the CometBFT set for each
+  height the run reaches holds exactly the keys and powers `signingSet` gives over the run's own
+  post-states. Stock CometBFT also accepts every other target that passes `validMembers`, if the
+  addresses are injective on the target's keys too: `validMembers` rejects a repeated key, not two
+  keys that share an address.
   The node and guest agree under a second premise, execution equivalence: each landed block carries
   the decision words of the node's post-state at its height. Then at every landed height the set
-  the guest checks is the node's 4.3 set, and the node signed that height with a CometBFT set of
-  exactly its keys and powers. Regressions run six blocks that switch to the fallback key set and
-  back, and build an accepted landing from the node's blocks. A landing that opens its first two
-  sets in CometBFT's order instead of seat order is accepted too. A key registered in block 127
-  signs from block 130, after the full store at 128. CometBFT halts on a repeated key, a zero power
-  or a sum above MAX and accepts 129 members; 4.3's valid-set check rejects all four. EL execution
-  other than the staking calls, the ABCI transport, consensus and the hand-over at a recovery are
-  outside the model.
+  the guest checks is the node's 4.3 set, and the CometBFT set that the node holds for that height
+  has exactly its keys and powers. The node casts no votes in this model, so nothing here shows
+  that it signed. Regressions run six blocks that switch to the fallback key set and back, and
+  build an accepted landing from the node's blocks. A landing that opens its first two sets in
+  CometBFT's order instead of seat order is accepted too. A key registered in block 127 signs from
+  block 130, after the full store at 128. CometBFT halts on a repeated key, a zero power or a sum
+  above MAX and accepts 129 members; 4.3's valid-set check rejects all four. EL execution other
+  than the staking calls, the ABCI transport, consensus and the hand-over at a recovery are outside
+  the model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
@@ -288,8 +293,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 - [`Bridge`](EtnaModel/Bridge.lean) puts the L1 Bridge on that read path. `processMessage`
   verifies and consumes a signal in one call, and a retry of a `RETRIABLE` message takes no
   proof. Each call runs under the SignalService's root resolution at that moment. Over every
-  call sequence, a message left `RETRIABLE` or `DONE` was verified against the resolution of the
-  call that processed it, so voiding a checkpoint later does not revoke it.
+  call sequence, a message that was `NEW` at the start and is left `RETRIABLE` or `DONE` was
+  verified against the resolution of the call that processed it, so voiding a checkpoint later does
+  not revoke it.
 - [`Funds`](EtnaModel/Funds.lean) states fund safety (H1', section 1 "Funds") and the
   checkpoint half of "Finality". `CertifiedChain` is a chain of certified landings from a root
   record. Each link is a `CertifiedLanding`, which is what `VerifierSound` concludes: a segment
@@ -308,11 +314,14 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     It leaves the record at every height at or below c as it was, and it keeps every checkpoint
     a landing saved readable with the same values.
   - `consumed_message_proven_against_saved_checkpoint`: in a joint run with
-    `usesBeaconRoots` false, consider a message that the Bridge leaves `RETRIABLE` or `DONE`.
-    It was processed with a proof whose Merkle check passes against the state root of a
-    checkpoint in `atStart`, or of a certified checkpoint that the Inbox still holds. Nothing
-    here shows that the checkpoints in `atStart` are correct. The proof composes
-    `consumed_message_was_verified` with the custody theorem.
+    `usesBeaconRoots` false, consider a message that was `NEW` when the run began and that the
+    Bridge leaves `RETRIABLE` or `DONE`. It was processed with a proof whose Merkle check passes
+    against the state root of a checkpoint in `atStart`, or of a certified checkpoint that the
+    Inbox still holds. Nothing here shows that the checkpoints in `atStart` are correct. The proof
+    composes `consumed_message_was_verified` with the custody theorem.
+
+  On a switching network, a message can be `RETRIABLE` already at the start write. Its retry takes
+  no proof, so what authorized it before the switch is outside `Funds` and `Settlement`.
 
   `land_reuses_proof_at_cut` shows that an initially accepted input, leaf vector, blob list
   and proof can be used unchanged at a competing frontier c with p < c < h. It requires the
@@ -412,18 +421,19 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     power. Each common signer has two counted precommits that form STAKE-4.1-32's vote pair.
   - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation
     origin that land different blocks at one height agree on the signing set at the lowest such
-    height. The commits that cover the two blocks there share signers with more than a third of
-    that set's power. When those commits share height and round, each common signer double signed
+    height. Any two commits that cover the two blocks there share signers with more than a third of
+    that set's power. When the two commits share height and round, each common signer double signed
     in one round. Otherwise the case is cross-height or cross-round: the signers are attributable,
     but STAKE-4.1-32 does not slash them. Conflicts are by Comet hash, which commits the EL hash
     only through the execution check of PROOF-6.2-20. That the runs never conflict while Byzantine
     power stays below a third is CometBFT's own safety, which is outside the model.
-  - `conflicting_landings_slashable` joins the two results around it. When a candidate signs the
-    fork height and the two commits share a height and round, the members that signed both hold
-    more than a third of the set's power. Until U plus the evidence window past the fork, a report
-    of each one's two votes takes all the principal its bond still holds. This holds for every
-    ledger that left the landed snapshot words. The regression applies it to two such ledgers that
-    hold different principal.
+  - `conflicting_landings_slashable` joins the two results around it, for any two covering commits
+    that the caller names. When a candidate signs the fork height and the two commits share a height
+    and round, the members that signed both hold more than a third of the set's voting power, as the
+    snapshot recorded it. Until U plus the evidence window past the fork, a report of any double
+    sign by one of their keys takes all the principal its bond still holds, which earlier penalties
+    can have brought to zero. This holds for every ledger that left the landed snapshot words. The
+    regression applies it to two such ledgers that hold different principal.
   - `candidate_double_sign_slashable` traces a member chosen at d to its seated bond at the last
     full store F. The call history through d must have nondecreasing heights. The stored power is
     floor(effStake / vp_unit) at F, even if the bond has since left its seat. Since d < F + 128,

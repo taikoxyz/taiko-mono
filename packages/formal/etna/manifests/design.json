@@ -899,7 +899,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": ["CURRENT_EN-6f1f4c2fc991c6a4", "CURRENT_EN-2910e60474ce4b93"],
-      "scope": "Under execution equivalence, at every landed height the set the guest checks equals the node’s 4.3 set, and the node signed that height with a CometBFT set of exactly its keys and powers."
+      "scope": "Under execution equivalence, at every landed height the set the guest checks equals the node’s 4.3 set, and the CometBFT set that the node holds for that height has exactly its keys and powers. That the node signed is not shown."
     },
     {
       "module": "EtnaProofs.NodeRun",
@@ -1159,7 +1159,7 @@
         "CURRENT_EN-54db88c1b6d4a906",
         "CURRENT_EN-fa31e77017c991f4"
       ],
-      "scope": "After recoverWithFallback, while the landed anchors prove the sentinel, the guest’s set at every landed height of the new generation is the fallback key set the origin records, and the node signs that height with exactly those keys at power 1, whatever L2 staking state the run starts from."
+      "scope": "After recoverWithFallback, while the landed anchors prove the sentinel, the guest’s set at every landed height of the new generation is the fallback key set the origin records, and the CometBFT set that the node holds for that height is those keys at power 1, whatever L2 staking state the run starts from."
     },
     {
       "module": "EtnaProofs.Bridge",
@@ -1174,7 +1174,7 @@
         "CURRENT_EN-6a2e863778c29ac9",
         "CURRENT_ANCHORLESS-0c83492d6b11ae8e"
       ],
-      "scope": "Over every call sequence, each call run under the root resolution of its moment, a message left RETRIABLE or DONE was processed with a proof verified against the resolution of that call."
+      "scope": "Over every call sequence, each call run under the root resolution of its moment, a message that was NEW at the start and is left RETRIABLE or DONE was processed with a proof verified against the resolution of that call."
     },
     {
       "module": "EtnaProofs.Funds",
@@ -1269,7 +1269,7 @@
         "CURRENT_ANCHORLESS-13f6b64cd5a6d5cf",
         "CURRENT_ANCHORLESS-0c83492d6b11ae8e"
       ],
-      "scope": "Run with the Inbox on L1, each message the Bridge leaves RETRIABLE or DONE was processed with a proof whose Merkle check passes against the state root of a checkpoint in the SignalService. Either the store held that checkpoint at the start (block 0’s, or the Unzen Inbox’s on a switching network), or the Inbox still holds it and a certified landing at the end of a chain from the start write’s record saved it. That the start’s checkpoints are correct is not shown."
+      "scope": "Run with the Inbox on L1, each message that was NEW when the run began and that the Bridge leaves RETRIABLE or DONE was processed with a proof whose Merkle check passes against the state root of a checkpoint in the SignalService. Either the store held that checkpoint at the start (block 0’s, or the Unzen Inbox’s on a switching network), or the Inbox still holds it and a certified landing at the end of a chain from the start write’s record saved it. That the start’s checkpoints are correct is not shown."
     },
     {
       "module": "EtnaProofs.LandingSegment",
@@ -1312,7 +1312,7 @@
       "bridge_level": "spec-proved",
       "role": "property",
       "sources": ["CURRENT_EN-1317186b0c6d9769", "CURRENT_EN-345432f8faf9989b"],
-      "scope": "Two runs of accepted landings from the generation origin that land different blocks, by Comet hash, at a height agree on the members of the signing set at the lowest such height, and the commits that cover their two blocks there share signers with more than a third of that set’s power. When the commits share height and round each common signer double signed in one round; otherwise the case is cross-height or cross-round, attributable but outside same-round slashing."
+      "scope": "Two runs of accepted landings from the generation origin that land different blocks, by Comet hash, at a height agree on the members of the signing set at the lowest such height, and any two commits that cover their two blocks there share signers with more than a third of that set’s power. When the two commits share height and round each common signer double signed in one round; otherwise the case is cross-height or cross-round, attributable but outside same-round slashing."
     },
     {
       "module": "EtnaProofs.Accountability",
@@ -1359,7 +1359,7 @@
         "CURRENT_EN-345432f8faf9989b",
         "CURRENT_EN-ccff0561f3428ef9"
       ],
-      "scope": "When two runs of accepted landings land different blocks, a candidate signs the lowest such height and the covering commits share height and round, the signers of both commits hold more than a third of the set’s power, and a report of each one’s two votes takes all the principal its bond still holds until U plus the evidence window past that height. Fallback key sets, commits of different heights or rounds, a signer with address 0 and a governance recovery below the decision are not covered."
+      "scope": "When two runs of accepted landings land different blocks, a candidate signs the lowest such height and any two commits that cover it share height and round, the signers of both commits hold more than a third of the set’s voting power, and a report of any double sign by one of them takes all the principal its bond still holds, which can be zero, until U plus the evidence window past that height. Fallback key sets, commits of different heights or rounds, a signer with address 0 and a governance recovery below the decision are not covered."
     },
     {
       "module": "EtnaProofs.Accountability",

@@ -344,7 +344,7 @@ private theorem sameExecution : ∀ blk ∈ [landing].flatMap Segment.blocks,
   decide +kernel
 
 -- Every premise of node_signs_landed holds, so at each landed height the guest's set is the
--- node's 4.3 set and the CometBFT set the node signed with is that set in CometBFT order.
+-- node's 4.3 set and the CometBFT set the node holds for it is that set in CometBFT order.
 example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     signingSet rules origin originKeys
         (LandingSegment.landedInput ([landing].flatMap Segment.blocks)) blk.header.height =

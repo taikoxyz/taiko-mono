@@ -502,8 +502,8 @@ private theorem sentinel_decision {rules : Rules} {height : Nat} {input : Decisi
 
 /-- After the owner's `recoverWithFallback`, while every landed block's anchor proves the
 sentinel and the fallback key hash the new origin holds, the guest's set at every landed height
-of the new generation is the fallback key set, and the node signed that height with exactly its
-keys at power 1, whatever L2 staking state the run starts from and whatever its block-start
+of the new generation is the fallback key set, and the node holds exactly its keys at power 1 to
+sign that height, whatever L2 staking state the run starts from and whatever its block-start
 calls do (COMM-4.3-3a). It composes `NodeRun.node_signs_landed` with `decision_forceFallback`;
 the other premises are that theorem's. -/
 theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : VerifyVote}

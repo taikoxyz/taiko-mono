@@ -37,15 +37,23 @@ private def commitAt (key : Hash) (height round : Nat) (hash : Hash) : Commit :=
 private def header : CometHeader := ⟨41, none, setHash initial, setHash initial⟩
 private def left : SegmentBlock := ⟨741, 641, header, fresh, some (commitAt a 41 0 741)⟩
 private def right : SegmentBlock := ⟨742, 641, header, fresh, some (commitAt a 41 0 742)⟩
-/-- `right` with its commit in round 1. -/
-private def later : SegmentBlock := { right with commit := some (commitAt a 41 1 742) }
+/-- The block at 42 above `below`. `a` signs it in round 0, and `b` signs 43. -/
+private def above (below hash : Hash) : SegmentBlock :=
+  ⟨hash, 642, ⟨42, some below, setHash initial, setHash candidate⟩,
+    { fresh with snapshot := { fresh.snapshot with heightWord := 42 } },
+    some (commitAt a 42 0 hash)⟩
+/-- Two runs that fork at 41 and carry two commits above the fork each. The right run's commit at 41
+is in round 1. -/
+private def longLeft : List SegmentBlock := [left, above 741 751]
+private def longRight : List SegmentBlock :=
+  [{ right with commit := some (commitAt a 41 1 742) }, above 742 752]
 
 /-- Headers open at their hashes; the post-state opening returns each block's own input. -/
 private def rules : BoundaryRules :=
-  ⟨committeeRules, fun hash ↦ ([left, right].find? (·.cometHash == hash)).map (·.header),
+  let blocks := longLeft ++ longRight
+  ⟨committeeRules, fun hash ↦ (blocks.find? (·.cometHash == hash)).map (·.header),
     fun height hash ↦
-      ([left, right].find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map
-        (·.input),
+      (blocks.find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map (·.input),
     setHash⟩
 
 /-- A landing gives no set to a height more than two past its last block. -/
@@ -84,24 +92,14 @@ private theorem binds_known {rules : BoundaryRules} {origin : GenerationOrigin} 
 
 private def atOrigin (blocks : List SegmentBlock) : Segment := ⟨⟨40, 0, 0⟩, ⟨[], []⟩, blocks⟩
 
--- Each one-block landing is accepted on its own, the round-1 variant too.
-example : acceptSegment rules verify chainId origin [a] (atOrigin [left]) = true ∧
-    acceptSegment rules verify chainId origin [a] (atOrigin [right]) = true ∧
-    acceptSegment rules verify chainId origin [a] (atOrigin [later]) = true := by decide +kernel
+-- Each landing is accepted on its own.
+example : ∀ run ∈ [[left], [right], longLeft, longRight],
+    acceptSegment rules verify chainId origin [a] (atOrigin run) = true := by decide +kernel
 
-private theorem opens {blk : SegmentBlock} (known : blk.header = header ∧ blk.elHash = 641 ∧
-    blk.input = fresh) :
-    ∀ seg ∈ [atOrigin [blk]], ∀ last ∈ seg.blocks.getLast?,
+private theorem opens : ∀ run ∈ [[left], [right], longLeft, longRight], ∀ seg ∈ [atOrigin run],
+    ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input := by
-  intro seg listed last isLast
-  rw [List.mem_singleton] at listed
-  subst listed
-  obtain rfl : blk = last := Option.some.inj isLast
-  rw [known.1, known.2.1, known.2.2]
   decide +kernel
-
-private theorem conflict : ConflictAt [left] [right] 41 :=
-  ⟨left, List.mem_singleton_self _, right, List.mem_singleton_self _, rfl, rfl, by decide⟩
 
 -- Theorem 1 on the two commits: `a` is the whole set, and its votes are a same-round pair.
 example : commonSigners verify chainId initial (commitAt a 41 0 741) (commitAt a 41 0 742) =
@@ -114,32 +112,63 @@ example : ∀ member ∈ commonSigners verify chainId initial (commitAt a 41 0 7
     (first := commitAt a 41 0 741) (second := commitAt a 41 0 742) (by decide +kernel)
     (by decide +kernel) rfl (by decide)).2
 
-private theorem setHash_binds (blk : SegmentBlock)
-    (known : blk ∈ [right, later]) : rules.SetHashBinds (setsRead rules origin [a]
-      [atOrigin [left], atOrigin [blk]]) := by
-  have both : ∀ blk ∈ [right, later], ∀ seg ∈ [atOrigin [left], atOrigin [blk]],
-      seg.checkpoint.height + seg.blocks.length + 2 < 44 ∧
-      seg.openings.current ∈ [[], initial, candidate] ∧
-      seg.openings.next ∈ [[], initial, candidate] ∧ ∀ height < 44,
-        ∀ members ∈ segmentSet rules origin [a] seg height, members ∈ [[], initial, candidate] := by
+private theorem setHash_binds {runs : List SegmentBlock × List SegmentBlock}
+    (known : runs ∈ [([left], [right]), (longLeft, longRight)]) :
+    rules.SetHashBinds (setsRead rules origin [a] [atOrigin runs.1, atOrigin runs.2]) := by
+  have both : ∀ runs ∈ [([left], [right]), (longLeft, longRight)],
+      ∀ seg ∈ [atOrigin runs.1, atOrigin runs.2],
+        seg.checkpoint.height + seg.blocks.length + 2 < 45 ∧
+        seg.openings.current ∈ [[], initial, candidate] ∧
+        seg.openings.next ∈ [[], initial, candidate] ∧ ∀ height < 45,
+          ∀ members ∈ segmentSet rules origin [a] seg height,
+            members ∈ [[], initial, candidate] := by
     decide +kernel
-  exact binds_known [[], initial, candidate] 44 (fun seg listed ↦ (both blk known seg listed).1)
-    (fun seg listed ↦ (both blk known seg listed).2) (by decide +kernel)
+  exact binds_known [[], initial, candidate] 45 (fun seg listed ↦ (both _ known seg listed).1)
+    (fun seg listed ↦ (both _ known seg listed).2) (by decide +kernel)
 
 -- Theorem 2's premises hold together: two accepted runs from the origin conflict at 41.
 example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
   (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := [])
-  (setHash_binds right (by decide)) (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl
-  (by decide +kernel) (by decide +kernel) rfl rfl conflict
+  (setHash_binds (List.mem_cons_self : ([left], [right]) ∈ _)) (opens [left] (by decide))
+  (opens [right] (by decide)) rfl rfl rfl rfl (by decide +kernel) (by decide +kernel) rfl rfl
+  (⟨left, List.mem_singleton_self _, right, List.mem_singleton_self _, rfl, rfl, by decide⟩ :
+    ConflictAt [left] [right] 41)
 
--- The cross-round case: the same fork with the right commit in round 1. Theorem 2 still
--- attributes `a`, but the vote pair spans two rounds.
-example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
-  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := [])
-  (setHash_binds later (by decide)) (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl
-  (by decide +kernel) (by decide +kernel) rfl rfl
-  (⟨left, List.mem_singleton_self _, later, List.mem_singleton_self _, rfl, rfl, by decide⟩ :
-    ConflictAt [left] [later] 41)
+-- Theorem 2 holds for the commits that the caller names. The long runs cover the fork at 41 with
+-- commits at 41 and 42. The pair at 41 spans rounds 0 and 1, so it only attributes `a`. The pair at
+-- 42 shares a round, so `a` double signed.
+example : votingPower initial < 3 * votingPower (commonSigners verify chainId initial
+      (commitAt a 41 0 741) (commitAt a 41 1 742)) ∧
+    ∃ x ∈ (commitAt a 42 0 751).votes, ∃ y ∈ (commitAt a 42 0 752).votes,
+      DoubleSign verify chainId a x y := by
+  obtain ⟨fork, x, y, members, -, ⟨xIn, yIn, atX, atY, -, least⟩, signs, -, -, -, implicates⟩ :=
+    conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
+      (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := [])
+      (setHash_binds (List.mem_cons_of_mem _ List.mem_cons_self : (longLeft, longRight) ∈ _))
+      (opens longLeft (by decide)) (opens longRight (by decide)) rfl rfl rfl rfl
+      (by decide +kernel) (by decide +kernel) rfl rfl
+      (⟨left, by decide, _, List.mem_cons_self, rfl, rfl, by decide⟩ :
+        ConflictAt longLeft longRight 41)
+  have heights : ∀ x ∈ longLeft, x.header.height = 41 ∨ 41 < x.header.height := by decide
+  have lowest : ¬ 41 < fork := fun above ↦ least 41 above
+    ⟨left, by decide, _, List.mem_cons_self, rfl, rfl, by decide⟩
+  obtain rfl : fork = 41 := by have := heights x xIn; omega
+  cases signs.symm.trans (show _ = some initial by decide +kernel)
+  have onlyFork : ∀ x ∈ longLeft, x.header.height = 41 → x = left := by decide
+  have onlyRight : ∀ y ∈ longRight, y.header.height = 41 → y = longRight.head (by decide) := by
+    decide
+  obtain rfl := onlyFork x xIn atX
+  obtain rfl := onlyRight y yIn atY
+  have atFork := implicates (commitAt a 41 0 741) (commitAt a 41 1 742)
+    ⟨left, by decide, by decide, by decide +kernel, rfl, by decide +kernel, by decide +kernel⟩
+    ⟨longRight.head (by decide), by decide, by decide, by decide +kernel, rfl, by decide +kernel,
+      by decide +kernel⟩
+  have aboveFork := implicates (commitAt a 42 0 751) (commitAt a 42 0 752)
+    ⟨above 741 751, by decide, by decide, by decide +kernel, rfl, by decide +kernel,
+      by decide +kernel⟩
+    ⟨above 742 752, by decide, by decide, by decide +kernel, rfl, by decide +kernel,
+      by decide +kernel⟩
+  exact ⟨atFork.1, aboveFork.2 rfl rfl ⟨a, 1⟩ (by decide +kernel)⟩
 
 /-! Three bonds register at 127. A full store records them at 128, then bond 0 exits.
 The decision at 255 still selects it for 257, exactly 129 blocks after exit. With U = 3 and
@@ -313,14 +342,14 @@ private theorem forkOpens : ∀ hash ∈ [741, 742], ∀ seg ∈ [forkRun hash],
       forkRules.openParentDecision last.header.height last.elHash = some last.input := by
   decide +kernel
 
-/-- The composed theorem applies to every ledger that left the landed snapshot words: member 11's two
-votes at the fork take all the principal its bond holds there. -/
+/-- The composed theorem applies to the evidence that the caller names and to every ledger that left
+the landed snapshot words: member 11's two votes at the fork take all the principal its bond holds
+there. -/
 private theorem fork_slashes {staking : L2Staking.State} (ledger : LedgerAt adapters 3 2 255 staking)
     (words : decidedInput.snapshot = L2StakingProtocol.snapshotWords staking.snapshot) :
-    ∃ a b, DoubleSign verify chainId (compressedKey 2 11) a b ∧
-      TakesPrincipal adapters staking (report 261) 0 11 (reportOf a) (reportOf b) := by
-  obtain ⟨fork, x, y, members, first, second, -, ⟨xIn, yIn, atX, atY, differ, -⟩, signs,
-    ⟨signedX, inX, aboveX, -, commitX, -⟩, ⟨signedY, inY, aboveY, -, commitY, -⟩, -, slashes⟩ :=
+    TakesPrincipal adapters staking (report 261) 0 11 (reportOf (guestVote 741))
+      (reportOf (guestVote 742)) := by
+  obtain ⟨fork, x, y, members, -, ⟨xIn, yIn, atX, atY, differ, -⟩, signs, -, -, covers⟩ :=
     conflicting_landings_slashable (rules := forkRules) (verify := verify) (chainId := chainId)
       (origin := forkOrigin) (originKeys := [compressedKey 2 5]) (firstStart := forkRun 741)
       (secondStart := forkRun 742) (firstRun := []) (secondRun := []) (report := reportOf)
@@ -333,19 +362,16 @@ private theorem fork_slashes {staking : L2Staking.State} (ledger : LedgerAt adap
   have atFork : ∀ x ∈ shared ++ [forked 741], ∀ y ∈ shared ++ [forked 742],
       x.header.height = y.header.height → x.cometHash ≠ y.cometHash →
         x = forked 741 ∧ y = forked 742 := by decide +kernel
-  have last : ∀ hash ∈ [741, 742], ∀ blk ∈ shared ++ [forked hash], 257 ≤ blk.header.height →
-      blk = forked hash := by decide +kernel
   obtain ⟨rfl, rfl⟩ := atFork x xIn y yIn (atX.trans atY.symm) differ
   subst atX
-  cases last 741 (by decide) signedX inX aboveX
-  cases last 742 (by decide) signedY inY aboveY
-  cases commitX
-  cases commitY
   cases signs.symm.trans (show _ = some candidateSet by decide +kernel)
-  obtain ⟨a, -, b, -, doubled, takes⟩ := slashes 255 decidedInput rfl (by decide) (by decide +kernel)
-    (by decide +kernel) rfl rfl staking ledger words ⟨compressedKey 2 11, 2⟩ (by decide +kernel)
-    (by decide)
-  exact ⟨a, b, doubled, takes [] (report 261) (by decide) (by decide) rfl (Nat.zero_le _)⟩
+  obtain ⟨-, slashes⟩ := covers (signedBy candidateSet 257 741) (signedBy candidateSet 257 742)
+    ⟨_, xIn, Nat.le_refl _, by decide +kernel, rfl, by decide +kernel, by decide +kernel⟩
+    ⟨_, yIn, Nat.le_refl _, by decide +kernel, rfl, by decide +kernel, by decide +kernel⟩
+  exact (slashes 255 decidedInput rfl (by decide) (by decide +kernel) (by decide +kernel) rfl rfl
+    staking ledger words ⟨compressedKey 2 11, 2⟩ (by decide +kernel) (by decide)).2
+    (guestVote 741) (guestVote 742) ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    [] (report 261) (by decide) (by decide) rfl (Nat.zero_le _)
 
 -- The two ledgers left the same words and hold 2 and 3 units for member 11.
 private def raised : L2Staking.State := L2Staking.onBlockStart (L2Staking.runCalls adapters

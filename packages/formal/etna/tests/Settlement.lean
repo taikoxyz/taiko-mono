@@ -205,7 +205,7 @@ private def forged : L1State := calls (calls lied (process 8 106 506 false)) (pr
 private def moved : L1State := recovers forged 30
 private def liedAgain : L1State := lies moved (inputTo 106 107 997 996 20)
 
-/-- The least that RECOV-8-27a asks of the Bridge. -/
+/-- The least that `Revokes` allows. RECOV-8-27a asks for more. -/
 private def revoke (trusted failed : Bridge.Contracts) : Bridge.Contracts :=
   ⟨fun message ↦ if failed.status message = .retriable ∧ trusted.status message ≠ .retriable then
     .new else failed.status message⟩

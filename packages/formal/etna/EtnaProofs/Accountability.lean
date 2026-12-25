@@ -98,29 +98,32 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
     (secondCovered : ∀ blk ∈ second, coveredByCommit rules verify chainId
       (signingSet rules.committee origin originKeys (landedInput second)) second blk)
     {height : Nat} (conflict : ConflictAt first second height) :
-    ∃ fork x y members firstCommit secondCommit,
+    ∃ fork x y members,
       fork ≤ height ∧ ForkAt first second fork x y ∧
       signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
       Option.Rel List.Perm (some members)
         (signingSet rules.committee origin originKeys (landedInput second) fork) ∧
-      Certifies rules verify chainId members first x firstCommit ∧
-      Certifies rules verify chainId members second y secondCommit ∧
-      votingPower members <
-        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
-      (firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
-        ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
-          ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
-            DoubleSign verify chainId member.key a b) := by
+      (∃ commit, Certifies rules verify chainId members first x commit) ∧
+      (∃ commit, Certifies rules verify chainId members second y commit) ∧
+      ∀ firstCommit secondCommit,
+        Certifies rules verify chainId members first x firstCommit →
+        Certifies rules verify chainId members second y secondCommit →
+        votingPower members <
+          3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+        (firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+          ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+            ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+              DoubleSign verify chainId member.key a b) := by
   obtain ⟨fork, atMost, ⟨x, xIn, y, yIn, xAt, yAt, differ⟩, least⟩ :=
     least_conflict height conflict
   obtain ⟨index, xRange, xIs, xHeight⟩ := chain_index firstChain xIn
   obtain ⟨other, yRange, yIs, yHeight⟩ := chain_index secondChain yIn
   have sameIndex : other = index := by omega
   subst other
-  obtain ⟨⟨members, -, atFirst, -, -, -⟩, signedA, signedAIn, signersA, firstCommit, lowerA,
-    -, opensA, hasA, validA, constantA, linksA⟩ := firstCovered x xIn
-  obtain ⟨⟨others, -, atSecond, -, -, -⟩, signedB, signedBIn, signersB, secondCommit, lowerB,
-    -, opensB, hasB, validB, constantB, linksB⟩ := secondCovered y yIn
+  obtain ⟨⟨members, -, atFirst, -, -, -⟩, coverA, coverAIn, signersA, commitA, aboveA,
+    -, coverAOpens, hasA, validA, constantA, linksA⟩ := firstCovered x xIn
+  obtain ⟨⟨others, -, atSecond, -, -, -⟩, coverB, coverBIn, signersB, commitB, aboveB,
+    -, coverBOpens, hasB, validB, constantB, linksB⟩ := secondCovered y yIn
   rw [xAt] at atFirst
   rw [yAt] at atSecond
   -- The sets that sign the fork height agree: at o + 1 both are the origin's fallback set,
@@ -170,16 +173,16 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
     intro height hash signers commit accepted
     simp only [validCommit, Bool.and_eq_true] at accepted
     exact accepted.1.1
-  have firstValid := validCommit_perm membersValid
-    (sameSigningSet_perm membersValid (signersValid validA) firstSame).symm validA
-  have secondValid := validCommit_perm membersValid
-    (sameSets.trans (sameSigningSet_perm (signingSet_valid atSecond) (signersValid validB)
-      secondSame)).symm validB
-  refine ⟨fork, x, y, members, firstCommit, secondCommit, atMost,
-    ⟨xIn, yIn, xAt, yAt, differ, least⟩, atFirst, atSecond ▸ .some sameSets,
-    ⟨signedA, signedAIn, lowerA, opensA, hasA, firstValid, linksA⟩,
-    ⟨signedB, signedBIn, lowerB, opensB, hasB, secondValid, linksB⟩,
-    validCommits_overlap firstValid secondValid, fun sameHeight sameRound ↦ ?_⟩
+  refine ⟨fork, x, y, members, atMost, ⟨xIn, yIn, xAt, yAt, differ, least⟩, atFirst,
+    atSecond ▸ .some sameSets,
+    ⟨commitA, coverA, coverAIn, aboveA, coverAOpens, hasA, validCommit_perm membersValid
+      (sameSigningSet_perm membersValid (signersValid validA) firstSame).symm validA, linksA⟩,
+    ⟨commitB, coverB, coverBIn, aboveB, coverBOpens, hasB, validCommit_perm membersValid
+      (sameSets.trans (sameSigningSet_perm (signingSet_valid atSecond) (signersValid validB)
+        secondSame)).symm validB, linksB⟩, ?_⟩
+  rintro firstCommit secondCommit ⟨signedA, signedAIn, lowerA, -, -, firstValid, -⟩
+    ⟨signedB, signedBIn, lowerB, -, -, secondValid, -⟩
+  refine ⟨validCommits_overlap firstValid secondValid, fun sameHeight sameRound ↦ ?_⟩
   -- Commits of one height on the two sides sign different blocks: the hash chains below
   -- them would otherwise meet at the fork.
   obtain ⟨firstAt, firstHashIs, -, -⟩ := validCommit_quorum firstValid
@@ -581,15 +584,16 @@ theorem conflicting_landings_slashable : Statements.ConflictingLandingsSlashable
     second adapters address report generation unsettled evidenceWindow height setHashBinds
     firstOpening secondOpening firstFromOrigin secondFromOrigin firstChained secondChained
     firstAccepted secondAccepted firstLanded secondLanded canonical reports fits conflict
-  obtain ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, -, certifiesX,
-    certifiesY, overlap, pairs⟩ := conflicting_landings_implicate_third setHashBinds firstOpening
-      secondOpening firstFromOrigin secondFromOrigin firstChained secondChained firstAccepted
-      secondAccepted firstLanded secondLanded conflict
-  refine ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, certifiesX,
-    certifiesY, overlap, fun decided input decides after landed usable sameHeight sameRound started
-      history words member common addressed ↦ ?_⟩
-  obtain ⟨a, aIn, b, bIn, doubled⟩ := pairs sameHeight sameRound member common
-  refine ⟨a, aIn, b, bIn, doubled, fun calls ctx inRange early notEntered current ↦ ?_⟩
+  obtain ⟨fork, x, y, members, atMost, forks, atFirst, -, coversX, coversY, implicates⟩ :=
+    conflicting_landings_implicate_third setHashBinds firstOpening secondOpening firstFromOrigin
+      secondFromOrigin firstChained secondChained firstAccepted secondAccepted firstLanded
+      secondLanded conflict
+  refine ⟨fork, x, y, members, atMost, forks, atFirst, coversX, coversY,
+    fun firstCommit secondCommit certifiesX certifiesY ↦ ?_⟩
+  obtain ⟨overlap, pairs⟩ := implicates firstCommit secondCommit certifiesX certifiesY
+  refine ⟨overlap, fun decided input decides after landed usable sameHeight sameRound started
+    history words member common addressed ↦ ⟨pairs sameHeight sameRound member common,
+      fun a b doubled calls ctx inRange early notEntered current ↦ ?_⟩⟩
   have listed : member ∈ members :=
     (List.mem_filter.mp (List.mem_filter.mp common).1).1
   obtain ⟨candidate, isCandidate⟩ := Option.isSome_iff_exists.mp usable

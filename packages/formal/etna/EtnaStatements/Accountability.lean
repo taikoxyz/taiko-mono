@@ -23,12 +23,12 @@ def SameRoundDoubleSign : Prop :=
 runs of consecutive accepted landings from the generation origin, under the premises of
 `landed_run_covered`, that land different blocks, by Comet hash, at some height. At the lowest
 such height `fork`, both runs give the same signing set, `members`, up to the order of its list.
-Each run lands a block at or above its fork block whose commit for `members` covers it. The
-members with counted precommits in both commits hold more than a third of the set's power. When
-the two commits share a height and round, each such member signed a same-round pair, the vote
-pair STAKE-4.1-32 slashes. When they differ in height or round, this is the cross-height or
-cross-round case: the two commits attribute the common signers, but STAKE-4.1-32 slashes only a
-same-round pair. -/
+Each run lands a block at or above its fork block whose commit for `members` covers it. Take any
+such commit of each run. The members with counted precommits in both hold more than a third of the
+set's power. When the two commits share a height and round, each such member signed a same-round
+pair, the vote pair STAKE-4.1-32 slashes. When they differ in height or round, this is the
+cross-height or cross-round case: the two commits attribute the common signers, but STAKE-4.1-32
+slashes only a same-round pair. -/
 def ConflictingLandingsImplicateThird : Prop :=
   ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
       {originKeys : List Hash} {firstStart secondStart : Segment}
@@ -50,19 +50,22 @@ def ConflictingLandingsImplicateThird : Prop :=
     (firstStart :: firstRun).flatMap Segment.blocks = first →
     (secondStart :: secondRun).flatMap Segment.blocks = second →
     ConflictAt first second height →
-    ∃ fork x y members firstCommit secondCommit,
+    ∃ fork x y members,
       fork ≤ height ∧ ForkAt first second fork x y ∧
       signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
       Option.Rel List.Perm (some members)
         (signingSet rules.committee origin originKeys (landedInput second) fork) ∧
-      Certifies rules verify chainId members first x firstCommit ∧
-      Certifies rules verify chainId members second y secondCommit ∧
-      votingPower members <
-        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
-      (firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
-        ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
-          ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
-            DoubleSign verify chainId member.key a b)
+      (∃ commit, Certifies rules verify chainId members first x commit) ∧
+      (∃ commit, Certifies rules verify chainId members second y commit) ∧
+      ∀ firstCommit secondCommit,
+        Certifies rules verify chainId members first x firstCommit →
+        Certifies rules verify chainId members second y secondCommit →
+        votingPower members <
+          3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+        (firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+          ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+            ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+              DoubleSign verify chainId member.key a b)
 
 /-- Candidate signers remain accountable even when the decision uses a retained snapshot.
 On one ledger history (`LedgerAt`), each member held its seat at the last full store. It can
@@ -111,12 +114,15 @@ def CandidateDoubleSignSlashable : Prop :=
                 (.slashDoubleSign gen a b sigA sigB) id held.effStake)
 
 /-- Accountable finality (section 1, "Finality" and "Slashing scope"), from the landings to the
-stake. Take two runs of accepted landings as in `conflicting_landings_implicate_third`. Let the set
-that signs the fork height be a candidate, and let the two commits share a height and round. The
-candidate was decided two blocks below the fork, from the ledger after that block's start. Then the
-members that signed both commits hold more than a third of the set's power, and until U plus the
-evidence window past the fork a report of each one's two votes takes all the principal its bond
-still holds. `calls` are the staking calls since that block start, on either side of the fork.
+stake. Take two runs of accepted landings as in `conflicting_landings_implicate_third`, and any
+commit of each run that covers its fork block. Let the set that signs the fork height be a
+candidate, and let the two commits share a height and round. The candidate was decided two blocks
+below the fork, from the ledger after that block's start. Then the members that signed both commits
+hold more than a third of the set's voting power. Each has a double sign in them, and until U plus
+the evidence window past the fork a report of any double sign of its key takes all the principal its
+bond still holds. The third counts the power that the snapshot recorded, not the principal left at
+the report, which can be zero after earlier penalties. `calls` are the staking calls since that
+block start, on either side of the fork.
 
 `started` is any ledger whose snapshot words the landed deciding block carries, because two ledgers
 can leave the same words and hold different principal. That the chain's own ledger left those words
@@ -152,29 +158,33 @@ def ConflictingLandingsSlashable : Prop :=
     ReportsVotes verify chainId generation address adapters.recoverVote report →
     generation < limit48 →
     ConflictAt first second height →
-    ∃ fork x y members firstCommit secondCommit,
+    ∃ fork x y members,
       fork ≤ height ∧ ForkAt first second fork x y ∧
       signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
-      Certifies rules verify chainId members first x firstCommit ∧
-      Certifies rules verify chainId members second y secondCommit ∧
-      votingPower members <
-        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
-      ∀ decided input, fork = decided + 2 → origin.height < decided →
-        landedInput first decided = some input →
-        (usableCandidate rules.committee decided input.anchor.minTotalStake
-          input.snapshot).isSome →
-        firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
-        ∀ started, LedgerAt adapters unsettled evidenceWindow decided started →
-          input.snapshot = L2StakingProtocol.snapshotWords started.snapshot →
-          ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
-            address member.key ≠ 0 →
-            ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
-              DoubleSign verify chainId member.key a b ∧
-              ∀ (calls : List (Nat × L2Staking.Call)) (ctx : L2Staking.Context),
-                (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ ctx.height) →
-                ctx.height < fork + unsettled + evidenceWindow → ctx.entered = false →
-                generation ≤ (runCalls adapters started calls).generation →
-                TakesPrincipal adapters (runCalls adapters started calls) ctx generation
-                  (address member.key) (report a) (report b)
+      (∃ commit, Certifies rules verify chainId members first x commit) ∧
+      (∃ commit, Certifies rules verify chainId members second y commit) ∧
+      ∀ firstCommit secondCommit,
+        Certifies rules verify chainId members first x firstCommit →
+        Certifies rules verify chainId members second y secondCommit →
+        votingPower members <
+          3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+        ∀ decided input, fork = decided + 2 → origin.height < decided →
+          landedInput first decided = some input →
+          (usableCandidate rules.committee decided input.anchor.minTotalStake
+            input.snapshot).isSome →
+          firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+          ∀ started, LedgerAt adapters unsettled evidenceWindow decided started →
+            input.snapshot = L2StakingProtocol.snapshotWords started.snapshot →
+            ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+              address member.key ≠ 0 →
+              (∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+                DoubleSign verify chainId member.key a b) ∧
+              ∀ a b, DoubleSign verify chainId member.key a b →
+                ∀ (calls : List (Nat × L2Staking.Call)) (ctx : L2Staking.Context),
+                  (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ ctx.height) →
+                  ctx.height < fork + unsettled + evidenceWindow → ctx.entered = false →
+                  generation ≤ (runCalls adapters started calls).generation →
+                  TakesPrincipal adapters (runCalls adapters started calls) ctx generation
+                    (address member.key) (report a) (report b)
 
 end Etna.Design.Statements

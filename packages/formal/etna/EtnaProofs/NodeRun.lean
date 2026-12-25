@@ -610,7 +610,8 @@ theorem node_genesis_accepted {rules : Rules} {address : Hash → Nat}
 /-- At every validator state a node's run reaches, a target that passes `validMembers` is
 accepted: FinalizeBlock's update list commits, and the CometBFT set it schedules for H + 2 has
 exactly the target's keys and powers, whether it changes some members or replaces all of them
-(COMM-4.3-8, COMM-4.3-13, COMM-4.3-13a). -/
+(COMM-4.3-8, COMM-4.3-13, COMM-4.3-13a). `targetLossless` is a premise of its own: CometBFT refuses
+two updates of one address, and `validMembers` compares only keys. -/
 theorem node_update_accepted {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis validators : CommitState}
@@ -630,7 +631,7 @@ theorem node_update_accepted {rules : Rules} {address : Hash → Nat}
     valid, rfl, rfl,
     weights_ordered address target⟩
 
-/-- A node's run of one generation signs every height it reaches with the 4.3 set. The run's
+/-- In a node's run of one generation, the 4.3 set signs every height the run reaches. The run's
 states sit at o through o + n. The state at H − 1 holds the CometBFT set that signs H. It is the
 set `signingSet` gives at H in CometBFT order, read over the decision words of the run's own
 post-states: the origin fallback for o + 1 and o + 2, then H − 2's decision for each later H,
@@ -682,9 +683,9 @@ theorem node_state_holds_4_3 {rules : Rules} {address : Hash → Nat}
 
 /-- Under execution equivalence, the guest and the node agree at every landed height: the set
 the guest checks at H, read over the landed post-states, is the node's 4.3 set at H, and the
-node signed H with exactly that set in CometBFT order. Execution equivalence says
-each landed block carries the decision words of the node's post-state at its height. The guest
-premises are those of `landed_run_covered`. -/
+node's state at H − 1 holds exactly that set, in CometBFT order, to sign H. No vote of the node is
+modeled. Execution equivalence says each landed block carries the decision words of the node's
+post-state at its height. The guest premises are those of `landed_run_covered`. -/
 theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
     {chainId : String} {address : Hash → Nat} {origin : GenerationOrigin}
     {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}

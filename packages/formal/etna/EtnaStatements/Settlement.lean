@@ -31,9 +31,9 @@ def LandedCheckpointsSigned : Prop :=
 message pays for a signal proven against a checkpoint the SignalService holds at that moment: one
 from before the start, or one that a landing saved and the committee signed. A retry carries no
 proof, yet a rollback leaves none that rests on a voided checkpoint (RECOV-8-27a). The message must
-be `NEW` at the start write. A payment made after a bad landing and before the rollback is not
-covered: it cannot be recovered (RECOV-8-35). The premises are those of
-`landed_checkpoints_signed`. -/
+be `NEW` at the start write, so one that the Unzen Bridge left `RETRIABLE` is not covered. Neither
+is a payment made after a bad landing and before the rollback: it cannot be recovered (RECOV-8-35).
+The premises are those of `landed_checkpoints_signed`. -/
 def BridgePaysForSignedCheckpoints : Prop :=
   ∀ {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid} {adapters : Bridge.Adapters}
       {atStart : List Saved} {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State}
