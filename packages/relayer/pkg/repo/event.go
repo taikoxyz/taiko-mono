@@ -192,6 +192,8 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 		Update("msg_hash", msgHash).Error
 }
 
+const maxPageSize = 500
+
 func (r *EventRepository) FindAllByAddress(
 	ctx context.Context,
 	req *http.Request,
@@ -231,8 +233,8 @@ func (r *EventRepository) FindAllByAddress(
 	pageNumber, _ := strconv.ParseInt(query.Get("page"), 10, 64)
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
-	// Take only the page and size from the request.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: pageSize}).
+	// Take only the page and size from the request. A size of 0 means the default size.
+	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
 		Response(&[]relayer.Event{})
 	if page.Error {
 		return nil, page.RawError
