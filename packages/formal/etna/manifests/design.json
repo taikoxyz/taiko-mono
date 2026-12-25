@@ -667,7 +667,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "supporting",
-      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-b6db5c0370fd259d"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-0d94fd730fcc6b5a"],
       "scope": "At a non-origin checkpoint the parent and next signing sets open the authenticated header, or use the fixed origin set where it applies. The second successor uses the authenticated EL state and its anchor."
     },
     {
@@ -788,7 +788,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-b6db5c0370fd259d"],
+      "sources": ["CURRENT_EN-11076f2c9d211f45", "CURRENT_EN-0d94fd730fcc6b5a"],
       "scope": "Each index has height p + 1 + index and the next block, when present, links to this block’s Comet hash."
     },
     {
@@ -1243,7 +1243,7 @@
         "CURRENT_EN-41087a3ae1a9f00d",
         "CURRENT_EN-8d4e69da306a2092",
         "CURRENT_EN-11076f2c9d211f45",
-        "CURRENT_EN-b6db5c0370fd259d"
+        "CURRENT_EN-0d94fd730fcc6b5a"
       ],
       "scope": "At the actual checkpoint c, the guest cut matches both saved hashes. The suffix of h − c blocks links to c. The joint run preserves old records and SignalService checkpoints and makes the new root readable by the Bridge."
     },

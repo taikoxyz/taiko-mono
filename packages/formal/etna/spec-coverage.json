@@ -1,12 +1,12 @@
 {
   "schema_version": 5,
-  "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
+  "commit": "9260c6e05622110c7f6528a16f375091a3b8a5e2",
   "sources": {
-    "packages/protocol/docs/etna/SPEC.md": "2d946e000e0af088f8c36060576d9cfcaaef0c940590b6aa0a22978018ab60e8",
+    "packages/protocol/docs/etna/SPEC.md": "de76f6307855008f160f2d594f236e1e6a9e9f0ad7be87d962c1252b5cecc7ea",
     "packages/protocol/docs/etna/ACCEPTANCE.md": "ce99a3fbf596d61c083de18bcb7668516c1f6c73a3f18054822bb6ab3b93e1be",
     "packages/protocol/docs/etna/ANCHORLESS.md": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2",
     "packages/protocol/docs/etna/SWITCH.md": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331",
-    "packages/protocol/docs/etna/rules/INDEX.md": "4acb53cf1c853ed83f65ab3b01cadf3b297a8adcdefc93a55351dfaffc00b716"
+    "packages/protocol/docs/etna/rules/INDEX.md": "9df6de1676fcc56d641a736af20642ddb9d326ba9df102e49b8976fedc4b7439"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
