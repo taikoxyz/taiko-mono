@@ -13,9 +13,10 @@ the landed blocks' own post-states alone, across landings, recoveries and rollba
 
 Premises: `VerifierSound`, for the landings `History` calls certified; `ExecutionOpensPostState`,
 which the execution proofs discharge; each landing's reference block is on this L1 chain, in
-`History`; and, inside `Settled`, that no two sets the landings leading to the record read collide
-(`HashesBind`). None is about honesty or stake. That the committee did not also sign a conflicting
-block is `Accountability.conflicting_landings_implicate_third`. -/
+`History`; and, inside `Settled`, that no two sets that a chain of landings to the record reads
+collide (`HashesBind`). The signature holds for every such chain. None is about honesty or stake.
+That the committee did not also sign a conflicting block is
+`Accountability.conflicting_landings_implicate_third`. -/
 def LandedCheckpointsSigned : Prop :=
   ∀ {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid} {adapters : Bridge.Adapters}
       {atStart : List Saved} {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State},

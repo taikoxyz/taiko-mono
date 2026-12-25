@@ -130,8 +130,8 @@ def scheduleStop (inbox : Inbox) (caller expected time timestamp : Nat) :
   else none
 
 /-- The Inbox after calls of one generation later than L1 time `first` and no later than `last`.
-The schedule calls write slot 260. Any other call that writes it or slot 258 is `recover`, which
-starts a new generation. -/
+The schedule calls write slot 260. After the start write, the only other call that writes it or slot
+258 is `recover`, which starts a new generation. -/
 inductive CallsBetween (first last : Nat) (before : Inbox) : Inbox → Prop
   | refl : CallsBetween first last before before
   | rulesCall {inbox : Inbox} {schedule : RulesSchedule}

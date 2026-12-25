@@ -99,7 +99,7 @@ def SetMinStakeReleaseIff : Prop :=
 bond's stake, it is the block start that counts the bond's seat a further missed signature at a
 multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's key, or
 the DAO's one forfeiture, and `PrincipalLoss` gives the balance left. So principal that is neither
-withdrawn nor forfeited falls only after a missed signature or a double sign. -/
+withdrawn nor forfeited falls only after a counted miss or a double sign. -/
 def PrincipalLossHasCause : Prop :=
   ∀ {adapters : Adapters} {s : State} {id : Nat} {old new : Bond},
     Reachable adapters s →

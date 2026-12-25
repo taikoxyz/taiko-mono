@@ -551,6 +551,13 @@ class PackageCheckTests(unittest.TestCase):
                                    module='EtnaModel.AuditProbe'),
                       'Etna.Design.AuditProbe.hidden in EtnaModel.AuditProbe: EtnaModel holds definitions, not proofs')
 
+    def test_unproved_statement_rejected(self):
+        self.rejected(self.package('import EtnaModel\nnamespace Etna.Design.Statements\n'
+                                   'def Unproved : Prop := (1 : Nat) = 2\nend Etna.Design.Statements\n',
+                                   module='EtnaStatements.AuditProbe'),
+                      'Etna.Design.Statements.Unproved in EtnaStatements.AuditProbe is not the type of a '
+                      'manifested theorem')
+
     def test_proof_definition_in_model_rejected(self):
         # A definition whose type is a proposition is a proof; one of type `Prop` is a predicate.
         self.rejected(self.package('import EtnaModel\nnamespace Etna.Design.AuditProbe\n'

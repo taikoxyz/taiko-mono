@@ -121,10 +121,12 @@ members that signed both commits hold more than a third of the set's power, and 
 evidence window past the fork a report of each one's two votes takes all the principal its bond
 still holds. `calls` are the staking calls since that block start, on either side of the fork.
 
-The ledger premise is about execution: the snapshot words of a landed block whose candidate is usable
-are those its successful block start left. `TakesPrincipal` needs the signer's address to be nonzero and
-the commits' generation not to be past the ledger's. As in `candidate_double_sign_slashable`, a
-governance recovery below the deciding block ends the ledger's history and is not covered. -/
+The ledger premise is about execution: the snapshot words of a landed block whose candidate is
+usable are those its successful block start left. Registration, token payments and the encoding of
+the reports have their stated premises (`CanonicalRegistration`, `PaysOut`, `ReportsVotes`), and the
+commits' generation fits uint48. The slash needs the signer's address to be nonzero and the commits'
+generation not to be past the ledger's. As in `candidate_double_sign_slashable`, a governance
+recovery below the deciding block ends the ledger's history and is not covered. -/
 def ConflictingLandingsSlashable : Prop :=
   ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
       {originKeys : List Hash} {firstStart secondStart : Segment}

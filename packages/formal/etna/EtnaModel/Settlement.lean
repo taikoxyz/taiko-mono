@@ -154,13 +154,14 @@ structure HashesBind (guest : GuestRules) (origin : GenerationOrigin) (links : L
   validatorSets : guest.boundary.SetHashBinds fun members ↦
     ∃ link ∈ links, setsRead guest.boundary origin link.originKeys [link.segment] members
 
-/-- `record` and `signal` come from one landing, and the committee signed it unless two sets that
-the landings leading to it read have one hash. -/
+/-- Consecutive certified landings lead to `record` and `signal`. Whichever landings do, the
+committee signed `record`, unless two sets that those landings read have one hash. -/
 def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (inbox : Inbox)
     (record : Checkpoint) (signal : Signal) : Prop :=
-  ∃ origin links, Lands rules guest valid inbox origin links record signal ∧
-    (HashesBind guest origin links →
-      ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record)
+  (∃ origin links, Lands rules guest valid inbox origin links record signal) ∧
+  ∀ origin links, Lands rules guest valid inbox origin links record signal →
+    HashesBind guest origin links →
+      ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record
 
 /-- `message`'s signal has a Merkle proof against the state root of a checkpoint that the L1
 SignalService holds: one from before the start, or one that a landing saved. -/

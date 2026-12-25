@@ -322,9 +322,9 @@ example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.lan
 example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
     ∃ origin originKeys links, Lands rules guest valid landedE.inbox origin links record signal ∧
       SignedByCommittee guest origin originKeys (landedBlocks links) record := fun signal listed ↦
-  let ⟨record, held, origin, links, lands, signed⟩ :=
+  let ⟨record, held, ⟨origin, links, lands⟩, signed⟩ :=
     (landed_checkpoints_signed opens history).2 signal listed
-  let ⟨originKeys, signed⟩ := signed (hashes_bind origin links)
+  let ⟨originKeys, signed⟩ := signed origin links lands (hashes_bind origin links)
   ⟨record, held, origin, originKeys, links, lands, signed⟩
 
 -- Three landings lead to 105 from S, past the one it overlaps, and the fallback set, which block
@@ -393,7 +393,8 @@ example : (Bridge.step adapters (l1StateRoot unzen landedE.inbox) landedE.bridge
 example : Proven adapters unzen landedE.inbox
     (fun signal ↦ ∃ record ∈ landedE.inbox.landings,
       Settled rules guest valid landedE.inbox record signal) 7 :=
-  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) opens history (by intro first isFirst; cases Option.some.inj isFirst; rfl)
+  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) opens history
+    (by intro first isFirst; cases Option.some.inj isFirst; rfl)
     (ran landedE.bridge (by decide +kernel)) (by decide +kernel) (by decide +kernel)
 
 end Etna.SettlementRegression

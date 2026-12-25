@@ -812,9 +812,9 @@ theorem landed_checkpoints_signed : Statements.LandedCheckpointsSigned := by
   refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
   · rcases all.1 record listed with isRoot | ⟨signal, inSignals, origin, links, lands⟩
     · exact Or.inl isRoot
-    · exact Or.inr ⟨signal, inSignals, origin, links, lands, lands.signed opens⟩
+    · exact Or.inr ⟨signal, inSignals, ⟨origin, links, lands⟩, fun _ _ led ↦ led.signed opens⟩
   · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
-    exact ⟨record, inLandings, origin, links, lands, lands.signed opens⟩
+    exact ⟨record, inLandings, ⟨origin, links, lands⟩, fun _ _ led ↦ led.signed opens⟩
 
 theorem bridge_pays_for_signed_checkpoints : Statements.BridgePaysForSignedCheckpoints := by
   intro rules guest valid adapters atStart genesisHeight startHash l1 past call next message opens

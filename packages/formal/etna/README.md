@@ -381,8 +381,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     record that the guest opens in it is one the Inbox held. `land` reads the block hash from L1
     itself.
   - `HashesBind`: no two different sets that the landings leading to a record read share a
-    validator-set hash or a fallback key hash. `landed_checkpoints_signed` proves the chain of
-    certified landings without it and the committee's signature under it.
+    validator-set hash or a fallback key hash. `landed_checkpoints_signed` proves that a
+    chain of certified landings exists without it. It proves the committee's signature for every
+    such chain whose sets do not collide.
   - The rollback names the state before the first bad landing as trusted, and the same upgrade
     revokes each message that became `RETRIABLE` since then (`Revokes`, RECOV-8-27a). The DAO
     discharges both when it writes the upgrade.
@@ -450,7 +451,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     is the address of the key (STAKE-4.1-4). `PaysOut`: the token pays out held principal.
   - `Config.valid`: the deployment check of `withdrawalDelay` (PARAM-11-11).
   - `ReportsVotes`, a nonzero address and a generation not past the ledger's: the reporter,
-    appendix A's encoding and `ecrecover` discharge them. Only `double_sign_reported` takes them.
+    appendix A's encoding and `ecrecover` discharge them. `double_sign_reported` and
+    `conflicting_landings_slashable` take them.
 
   `Settlement` models the verifier-failure rollback (section 8) of the Inbox. Its effect on the
   staking ledger is outside the model, and the evidence window is a parameter, not a mechanism. At

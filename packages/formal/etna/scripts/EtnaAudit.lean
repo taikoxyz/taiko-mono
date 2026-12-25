@@ -186,6 +186,12 @@ def checkPackage (manifest allowlist modelTheorems : String) : CoreM Unit := do
       if (← findDeclarationRangesCore? n).isSome then
         unless expected.contains (n, owner) do
           throwError "unmanifested public theorem {n} in {owner}"
+  -- 7. Every statement in EtnaStatements is the type of a manifested theorem.
+  let proved := expected.filterMap fun (d, _) => (env.find? d).bind (·.type.constName?)
+  for (info, owner) in constants do
+    if (`EtnaStatements).isPrefixOf owner && (← findDeclarationRangesCore? info.name).isSome then
+      unless proved.contains info.name do
+        throwError "{info.name} in {owner} is not the type of a manifested theorem"
 
 /-- Atoms that run tactics/elaborators, echo other terms' types or skip proofs. `%`
 alone is the modulo operator; `foo%` elaborators such as `type_of%` are rejected. -/
