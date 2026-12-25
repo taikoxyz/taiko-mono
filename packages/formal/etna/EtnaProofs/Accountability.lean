@@ -324,29 +324,20 @@ private theorem candidate_member {rules : Rules} {s : L2Staking.State}
 private theorem slash_succeeds {s : L2Staking.State} {adapters : L2Staking.Adapters}
     {ctx : L2Staking.Context} {id generation : Nat} {a b : L2Staking.Vote}
     {sigA sigB : Hash} {bond : Bond}
-    (paysOut : PaysOut adapters) (notEntered : ctx.entered = false)
-    (bounded : s.config.slashBountyBps < 10000) (found : s.bonds[id]? = some bond)
+    (notEntered : ctx.entered = false) (bounded : s.config.slashBountyBps < 10000)
+    (found : s.bonds[id]? = some bond)
     (unwithdrawn : bond.withdrawn = false) (staked : 0 < bond.effStake)
     (evidence : L2Staking.doubleSign s adapters generation a b sigA sigB = some id) :
-    ∃ result, L2Staking.execute s adapters ctx (.slashDoubleSign generation a b sigA sigB) =
-      some result ∧
-      (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
-      paidOut result.transfers = bond.effStake := by
+    TakesAll adapters s ctx (.slashDoubleSign generation a b sigA sigB) id bond.effStake := by
   have bountyLe : bond.effStake * s.config.slashBountyBps / 10000 ≤ bond.effStake :=
     Nat.div_le_of_le_mul (Nat.mul_comm 10000 bond.effStake ▸
       Nat.mul_le_mul_left _ (Nat.le_of_lt bounded))
-  have pays := paysOut ((if bond.effStake * s.config.slashBountyBps / 10000 = 0 then []
-      else [.pay ctx.caller (bond.effStake * s.config.slashBountyBps / 10000)]) ++
-    [.pay s.config.slashSink (bond.effStake - bond.effStake * s.config.slashBountyBps / 10000)])
-    (by
-      intro transfer listed
-      split at listed <;> simp only [List.nil_append, List.cons_append, List.mem_cons,
-        List.not_mem_nil, or_false] at listed <;> (try rcases listed with rfl | rfl) <;>
-        (try subst listed) <;> exact ⟨_, _, rfl⟩)
+  unfold TakesAll
   simp only [L2Staking.execute, L2Staking.transact, L2Staking.bondAt, notEntered, found,
-    unwithdrawn, staked, evidence, pays, Bool.false_eq_true, ite_false, Option.bind_eq_bind,
-    Option.bind_some, and_self, ite_true, Bool.or_true, Option.pure_def, Option.some.injEq,
-    exists_eq_left']
+    unwithdrawn, staked, evidence, Bool.false_eq_true, ite_false, Option.bind_eq_bind,
+    Option.bind_some, and_self, ite_true, Option.pure_def, Option.some.injEq, exists_eq_left']
+  intro pays
+  simp only [pays, Bool.or_true, ite_true, Option.some.injEq, exists_eq_left']
   refine ⟨?_, ?_⟩
   · rw [releaseSeat_bonds, Array.getElem?_setIfInBounds, ite_eq_left rfl,
       ite_eq_left (Array.getElem?_eq_some_iff.mp found).1]
@@ -466,7 +457,7 @@ private theorem trace_snapshot {adapters : L2Staking.Adapters} {bound : Nat}
 
 theorem candidate_double_sign_slashable : Statements.CandidateDoubleSignSlashable := by
   intro adapters address rules origin originKeys inputAt unsettled evidenceWindow started decided
-    anchor fallbackKeys members canonical paysOut ledger afterOrigin opened anchorFits candidate
+    anchor fallbackKeys members canonical ledger afterOrigin opened anchorFits candidate
   obtain ⟨config, prior, parent, generation, missBitmap, result, built, ordered, before, deployed,
     blockStart, rfl⟩ := ledger
   have reachable : L2Staking.Reachable adapters parent := ⟨config, prior, built⟩
@@ -556,7 +547,7 @@ theorem candidate_double_sign_slashable : Statements.CandidateDoubleSignSlashabl
       omega
   have finalIndex := (L2Staking.reachable_keys_registered finalReachable heldAt).2
   refine ⟨held, heldAt, notWithdrawn, by omega, ?_, fun staked gen a b sigA sigB evidence ↦
-    slash_succeeds paysOut notEntered (by rw [finalConfig]; omega) heldAt notWithdrawn staked
+    slash_succeeds notEntered (by rw [finalConfig]; omega) heldAt notWithdrawn staked
       evidence⟩
   rw [keyIs, ← addressIs, ← heldKey]
   exact finalIndex
@@ -589,16 +580,14 @@ theorem conflicting_landings_slashable : Statements.ConflictingLandingsSlashable
   intro rules verify chainId origin originKeys firstStart secondStart firstRun secondRun first
     second adapters address report generation unsettled evidenceWindow height setHashBinds
     firstOpening secondOpening firstFromOrigin secondFromOrigin firstChained secondChained
-    firstAccepted secondAccepted firstLanded secondLanded canonical paysOut reports fits ledger
-    conflict
+    firstAccepted secondAccepted firstLanded secondLanded canonical reports fits conflict
   obtain ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, -, certifiesX,
     certifiesY, overlap, pairs⟩ := conflicting_landings_implicate_third setHashBinds firstOpening
       secondOpening firstFromOrigin secondFromOrigin firstChained secondChained firstAccepted
       secondAccepted firstLanded secondLanded conflict
   refine ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, certifiesX,
-    certifiesY, overlap, fun decided input decides after landed usable sameHeight sameRound ↦ ?_⟩
-  obtain ⟨started, history, words⟩ := ledger decided input landed usable
-  refine ⟨started, history, words, fun member common addressed ↦ ?_⟩
+    certifiesY, overlap, fun decided input decides after landed usable sameHeight sameRound started
+      history words member common addressed ↦ ?_⟩
   obtain ⟨a, aIn, b, bIn, doubled⟩ := pairs sameHeight sameRound member common
   refine ⟨a, aIn, b, bIn, doubled, fun calls ctx inRange early notEntered current ↦ ?_⟩
   have listed : member ∈ members :=
@@ -615,7 +604,7 @@ theorem conflicting_landings_slashable : Statements.ConflictingLandingsSlashable
     cases Option.some.inj decidedAt
     rw [words] at isCandidate
     obtain ⟨-, -, _, _, -, -, -, -, signers⟩ := candidate_double_sign_slashable
-      (originKeys := originKeys) (fallbackKeys := input.fallbackKeys) canonical paysOut history
+      (originKeys := originKeys) (fallbackKeys := input.fallbackKeys) canonical history
       after (landed.trans (by rw [← words])) anchorFits.2 isCandidate
     obtain ⟨-, id, _, _, -, -, -, -, run⟩ := signers member listed
     obtain ⟨held, heldAt, unwithdrawn, -, registered, slashes⟩ :=

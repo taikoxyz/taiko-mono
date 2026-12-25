@@ -6,7 +6,7 @@ namespace Etna.Design.CheckpointStart
 open PerBlockCommittee (GenerationOrigin Member signingSet validMembers)
 open PerBlockGuest (BoundaryRules CometHeader VerifyVote)
 open LandingSegment (Segment SegmentBlock acceptSegment consecutive followLinks landedInput setsRead)
-open L2StakingProtocol (BlockStartInput ValidatorIdentity genesisValidators)
+open L2StakingProtocol (BlockStartInput cometValidators genesisValidators)
 open NodeRun (NodeBlock lossless nodeInput nodeRun signingKeys)
 open ValidatorState (CommitState)
 
@@ -46,13 +46,13 @@ private theorem landed_ancestors {rules : BoundaryRules} {base : Nat} {blocks : 
 
 /-- Each block of a run extends the state of the block before it: a run resumed from the state at
 any of its blocks gives the rest of the trace. -/
-private theorem nodeRun_resumes {rules : PerBlockCommittee.Rules} {identity : ValidatorIdentity}
+private theorem nodeRun_resumes {rules : PerBlockCommittee.Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {chainGeneration : Nat} :
     ∀ {blocks : List NodeRun.BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
-    nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
+    nodeRun rules address origin chainGeneration staking validators blocks = some trace →
     ∀ index < blocks.length, ∃ b, trace[index]? = some b ∧
-      nodeRun rules identity origin chainGeneration b.staking b.validators
+      nodeRun rules address origin chainGeneration b.staking b.validators
         (blocks.drop (index + 1)) = some (trace.drop (index + 1))
   | [], _, _, _, _, _, absent => absurd absent (Nat.not_lt_zero _)
   | block :: rest, staking, validators, trace, ran, index, inRange => by
@@ -137,14 +137,14 @@ the rest of the full node's run: from s − 1 on, both hold the same validator s
 miss-bitmap inputs and reach the same post-states. The other premises are those of
 `start_sets_are_4_3` and `node_signs_landed`. -/
 theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
-    {identity : ValidatorIdentity} {origin : GenerationOrigin} {originKeys : List Hash}
+    {address : Hash → Nat} {origin : GenerationOrigin} {originKeys : List Hash}
     {chainGeneration : Nat} {staking : L2Staking.State} {genesis : CommitState}
     {before after : List NodeRun.BlockInput} {trace : List NodeBlock} {start : Segment}
     {run : List Segment} {sets : BootstrapSets}
-    (identityLossless : lossless identity
+    (addressLossless : lossless address
       (signingKeys rules.committee origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules.committee identity origin originKeys = some genesis)
-    (ran : nodeRun rules.committee identity origin chainGeneration staking genesis
+    (started : genesisValidators rules.committee address origin originKeys = some genesis)
+    (ran : nodeRun rules.committee address origin chainGeneration staking genesis
       (before ++ after) = some trace)
     (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys (start :: run)))
     (suppliedBinds : ∀ members, setsRead rules origin originKeys (start :: run) members →
@@ -164,9 +164,9 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     (startsAt : origin.height + before.length + 2 = blk.header.height)
     (clientAccepts : lightClientAccepts rules blk.header.height blk.cometHash sets = true) :
     ∃ b, trace[before.length - 1]? = some b ∧
-      b.validators = startState identity blk.header.height sets ∧
-      nodeRun rules.committee identity origin chainGeneration b.staking
-        (startState identity blk.header.height sets) after = some (trace.drop before.length) := by
+      b.validators = startState address blk.header.height sets ∧
+      nodeRun rules.committee address origin chainGeneration b.staking
+        (startState address blk.header.height sets) after = some (trace.drop before.length) := by
   have chain := LandingSegment.landed_run_chain setHashBinds postStateOpening fromOrigin chained
     accepted
   obtain ⟨lastSet, currentSet, nextSet⟩ := start_sets_are_4_3 setHashBinds suppliedBinds postStateOpening
@@ -178,11 +178,11 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
           (some members) →
       signingSet rules.committee origin originKeys (nodeInput trace) (blk.header.height - steps) =
         some node →
-      ValidatorState.ordered (identity.validators node) =
-        ValidatorState.ordered (identity.validators members) := by
+      ValidatorState.ordered (cometValidators address node) =
+        ValidatorState.ordered (cometValidators address members) := by
     intro steps members node small decided nodeAt
     obtain ⟨below, belowLanded, height, -⟩ := landed_ancestors chain landed steps (by omega)
-    obtain ⟨others, guestSet, nodeSet, -⟩ := NodeRun.node_signs_landed identityLossless started ran
+    obtain ⟨others, guestSet, nodeSet, -⟩ := NodeRun.node_signs_landed addressLossless started ran
       setHashBinds postStateOpening fromOrigin chained accepted sameExecution belowLanded
     rw [← height, Nat.add_sub_cancel] at decided nodeAt
     rw [nodeAt] at nodeSet
@@ -190,7 +190,7 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     rw [guestSet] at decided
     cases decided with | some same =>
     exact (NodeRun.ordered_validators_perm
-      (fun key other listed otherListed ↦ identityLossless key other ⟨_, _, nodeAt, listed⟩
+      (fun key other listed otherListed ↦ addressLossless key other ⟨_, _, nodeAt, listed⟩
         ⟨_, _, nodeAt, otherListed⟩)
       (PerBlockCommittee.signingSet_valid nodeAt) same.symm).symm
   obtain ⟨b, found, resumed⟩ := nodeRun_resumes ran (before.length - 1)
@@ -200,19 +200,19 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     List.mem_cons_of_mem _ (List.mem_map_of_mem (List.mem_of_getElem? found))
   have height : b.validators.height = blk.header.height - 2 := by
     have heights := congrArg (·[before.length - 1 + 1]?)
-      (NodeRun.node_signs_4_3 identityLossless started ran).1
+      (NodeRun.node_signs_4_3 addressLossless started ran).1
     have inRange := (List.getElem?_eq_some_iff.mp found).1
     simp only [List.map_cons, List.getElem?_cons_succ, List.getElem?_map, found, Option.map_some,
       List.getElem?_range' (show before.length - 1 + 1 < trace.length + 1 by omega),
       Option.some.injEq] at heights
     omega
   obtain ⟨⟨current, currentAt, sameCurrent⟩, ⟨next, nextAt, sameNext⟩, lastAt⟩ :=
-    NodeRun.node_state_holds_4_3 identityLossless started ran reached
+    NodeRun.node_state_holds_4_3 addressLossless started ran reached
   obtain ⟨last, lastAt, sameLast⟩ := lastAt (by omega)
   rw [height] at currentAt nextAt lastAt
   rw [show blk.header.height - 2 + 1 = blk.header.height - 1 by omega] at currentAt
   rw [show blk.header.height - 2 + 2 = blk.header.height by omega] at nextAt
-  have same : b.validators = startState identity blk.header.height sets := by
+  have same : b.validators = startState address blk.header.height sets := by
     rw [startState, ← onNode (steps := 2) (by omega) lastSet lastAt,
       ← onNode (steps := 1) (by omega) currentSet currentAt,
       ← onNode (steps := 0) (by omega) nextSet nextAt, ← height, ← sameCurrent, ← sameNext,

@@ -30,7 +30,8 @@ structure CommitState where
 
 def total (xs : List Validator) : Nat := (xs.map Validator.power).sum
 
-def fits (v : Validator) : Bool := decide (v.key < limit256 ∧ v.address < 2^160)
+/-- A compressed key has 33 bytes and an address 20. -/
+def fits (v : Validator) : Bool := decide (v.key < 256 * limit256 ∧ v.address < 2^160)
 
 def validMembers (xs : List Validator) : Bool := decide
   (xs ≠ [] ∧ (xs.map Validator.address).Nodup ∧ (xs.map Validator.key).Nodup ∧

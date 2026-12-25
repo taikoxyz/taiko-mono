@@ -13,9 +13,7 @@ private def rules : PerBlockCommittee.Rules where
   validPoint := fun _ ↦ true
   hashFallbackKeys := fun keys ↦ (keys.map (· % limit256)).sum
 
-private def identity : ValidatorIdentity where
-  keyId := (· % limit256)
-  address := (· % limit256)
+private def address : Hash → Nat := (· % limit256)
 
 private def initialInbox : Inbox :=
   { owner := 20, settings := ⟨[initialKey], 1, 1⟩, timing := ⟨1152⟩ }
@@ -178,27 +176,27 @@ private def finalizeFirst (stakingCall : StakingCallOutcome) (bitmap : Nat) : Op
   let inbox ← start initialInbox 100 20 200 1
   let inbox ← switchKey inbox
   let origin ← inbox.originAt 0
-  let validators ← genesisValidators rules identity origin [initialKey]
+  let validators ← genesisValidators rules address origin [initialKey]
   let staking ← register
   let result ← blockStart rules staking origin validators 0
     ⟨extraData 0 bitmap, inbox.settings.anchor, inbox.settings.keys, [], stakingCall⟩
-  advanceValidators identity validators result.target
+  advanceValidators address validators result.target
 
 private def setKeys (validators : CommitState) : List Nat × List Nat :=
   (validators.current.map (·.key), validators.next.map (·.key))
 
 -- At H=101 the first committee update leaves 102 on the fixed origin keys.
 -- The newly written candidate, or the anchor's fallback on failure, signs 103.
-example : (finalizeFirst .applied 0).map setKeys = some ([1], [3]) := by decide +kernel
-example : (finalizeFirst .reverted 0).map setKeys = some ([1], [2]) := by decide +kernel
-example : (finalizeFirst .noCode 0).map setKeys = some ([1], [2]) := by decide +kernel
+example : (finalizeFirst .applied 0).map setKeys = some ([initialKey], [candidateKey]) := by decide +kernel
+example : (finalizeFirst .reverted 0).map setKeys = some ([initialKey], [laterKey]) := by decide +kernel
+example : (finalizeFirst .noCode 0).map setKeys = some ([initialKey], [laterKey]) := by decide +kernel
 example : (finalizeFirst .executionFault 0).isNone = true := by decide +kernel
 example : (finalizeFirst .applied 1).isNone = true := by decide +kernel
 
 private def firstStart (chainGeneration : Nat) (header : List UInt8) : Option Nat := do
   let inbox ← start initialInbox 100 20 200 1
   let origin ← inbox.originAt 0
-  let validators ← genesisValidators rules identity origin [initialKey]
+  let validators ← genesisValidators rules address origin [initialKey]
   let staking ← register
   let result ← blockStart rules staking origin validators chainGeneration
     ⟨header, inbox.settings.anchor, inbox.settings.keys, [], .applied⟩
@@ -215,7 +213,7 @@ private def blockStartWithPrewrittenSnapshot (outcome : StakingCallOutcome) :
     Option (Nat × List Hash) := do
   let inbox ← start initialInbox 100 20 200 1
   let origin ← inbox.originAt 0
-  let validators ← genesisValidators rules identity origin [initialKey]
+  let validators ← genesisValidators rules address origin [initialKey]
   let staking ← register
   let staking := L2Staking.onBlockStart staking 101 L2Staking.systemCaller 0 0 true
   let result ← blockStart rules staking origin validators 0
@@ -242,13 +240,13 @@ private def recoveryMissCounts (firstCall : StakingCallOutcome) (miss : Bool) :
   let origin : PerBlockCommittee.GenerationOrigin :=
     ⟨100, 20, 200, rules.hashFallbackKeys keys, ⟨1152⟩⟩
   let settings : FallbackSettings := ⟨keys, rules.hashFallbackKeys keys, stakeFloor⟩
-  let validators ← genesisValidators rules identity origin keys
+  let validators ← genesisValidators rules address origin keys
   let checkpoint ← checkpointWithMiss
   let first ← blockStart rules checkpoint origin validators 1
     ⟨extraData 1 0, settings.anchor, keys, [], firstCall⟩
-  let validators ← advanceValidators identity validators first.target
+  let validators ← advanceValidators address validators first.target
   let flags := validators.last.map fun member ↦
-    if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
+    if miss && member.key == candidateKey then 1 else PerBlockCommittee.commitFlag
   let second ← blockStart rules first.staking origin validators 1
     ⟨extraData 1 (if miss then 1 else 0), settings.anchor, keys, flags, .applied⟩
   return (seatZeroMisses first.staking, seatZeroMisses second.staking,
@@ -281,27 +279,27 @@ private def finalizeSecond (miss : Bool) (startHeight : Nat := 100)
     ⟨startHeight, 20, 200, rules.hashFallbackKeys keys, ⟨1152⟩⟩
   let settings : FallbackSettings :=
     ⟨[fallbackKey], rules.hashFallbackKeys [fallbackKey], stakeFloor⟩
-  let validators ← genesisValidators rules identity origin keys
+  let validators ← genesisValidators rules address origin keys
   let config := { stakeConfig with missLimit := 1, missReleaseLimit := 1 }
   let registered ← L2Staking.execute (L2Staking.State.empty config) adapters ⟨startHeight, 200, 1, false⟩
     (.register ⟨3, 2, candidateKey % limit256⟩ (2 * stakeFloor) 0)
   let first ← blockStart rules registered.state origin validators 0
     ⟨extraData 0 0, settings.anchor, settings.keys, [], .applied⟩
-  let validators ← advanceValidators identity validators first.target
+  let validators ← advanceValidators address validators first.target
   let flags := validators.last.map fun member ↦
-    if miss && member.key == 3 then 1 else PerBlockCommittee.commitFlag
+    if miss && member.key == candidateKey then 1 else PerBlockCommittee.commitFlag
   let second ← blockStart rules first.staking origin validators 0
     ⟨extraData 0 (if miss then 1 else 0), settings.anchor, settings.keys, flags, .applied⟩
-  let advanced ← advanceValidators identity validators second.target
+  let advanced ← advanceValidators address validators second.target
   return (setKeys advanced, L2Staking.seatForKey second.staking 3)
 
 -- A release changes the live seat immediately. At H=102 the old full store still
 -- selects the candidate for H+2. At H=128 the same release enters the new snapshot.
-example : finalizeSecond true = some (([3], [3]), none) := by decide +kernel
-example : finalizeSecond true 126 = some (([3], [2]), none) := by decide +kernel
-example : finalizeSecond false 126 = some (([3], [3]), some 0) := by decide +kernel
+example : finalizeSecond true = some (([candidateKey], [candidateKey]), none) := by decide +kernel
+example : finalizeSecond true 126 = some (([candidateKey], [laterKey]), none) := by decide +kernel
+example : finalizeSecond false 126 = some (([candidateKey], [candidateKey]), some 0) := by decide +kernel
 -- A released bond's key can still sign H+2 as a fallback key.
-example : finalizeSecond true 126 candidateKey = some (([3], [3]), none) := by decide +kernel
+example : finalizeSecond true 126 candidateKey = some (([candidateKey], [candidateKey]), none) := by decide +kernel
 
 private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
     Option (Nat × List ValidatorState.Validator) := do
@@ -317,17 +315,17 @@ private def penaltyUpdates (stake : Nat) (previousCallApplied : Bool := true) :
   let target ← PerBlockCommittee.decision rules 128 (snapshotWords after.snapshot)
     settings.anchor settings.keys
   return (after.snapshot.totalStake,
-    ValidatorState.changesFor (identity.validators next) (identity.validators target))
+    ValidatorState.changesFor (cometValidators address next) (cometValidators address target))
 
 -- Hold the anchor settings fixed and keep the candidate usable on both heights.
 -- At the boundary a penalty changes the snapshot total even if both snapshots yield the same voting power.
 example : penaltyUpdates (5 * stakeFloor / 4) = some (9 * stakeFloor / 8, []) ∧
-    penaltyUpdates (2 * stakeFloor) = some (9 * stakeFloor / 5, [⟨3, 3, 1⟩]) := by
+    penaltyUpdates (2 * stakeFloor) = some (9 * stakeFloor / 5, [⟨candidateKey, 3, 1⟩]) := by
   decide +kernel
 
 -- After a reverted H-1 call, unchanged candidate power still allows a switch from fallback.
 example : penaltyUpdates (5 * stakeFloor / 4) false =
-    some (9 * stakeFloor / 8, [⟨3, 3, 1⟩, ⟨2, 2, 0⟩]) := by decide +kernel
+    some (9 * stakeFloor / 8, [⟨candidateKey, 3, 1⟩, ⟨laterKey, 2, 0⟩]) := by decide +kernel
 
 private def fallbackMissCounts (childCall : StakingCallOutcome) :
     Option (List (List Nat) × List (Option Nat)) := do
@@ -337,7 +335,7 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
   let floor := 10^27 / 4
   let config := { stakeConfig with nMax := 4, minStake := floor, vpUnit := floor }
   let settings : FallbackSettings := ⟨[laterKey], 2, floor⟩
-  let start ← genesisValidators rules identity origin keys
+  let start ← genesisValidators rules address origin keys
   let registered ← ([3, 1, 2, 4] : List Nat).foldlM (fun staking key ↦ do
     let result ← L2Staking.execute staking adapters ⟨100, 200, key, false⟩
       (.register ⟨key, 2, key⟩ floor 0)
@@ -347,10 +345,10 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
     let (staking, validators) := prior
     let flags := if validators.height = origin.height then [] else
       validators.last.map fun member ↦
-        if bitmap = 1 && member.key == 3 then 1 else PerBlockCommittee.commitFlag
+        if bitmap = 1 && member.key == candidateKey then 1 else PerBlockCommittee.commitFlag
     let result ← blockStart rules staking origin validators 0
       ⟨extraData 0 bitmap, settings.anchor, settings.keys, flags, call⟩
-    let advanced ← advanceValidators identity validators result.target
+    let advanced ← advanceValidators address validators result.target
     return (result.staking, advanced)
   let h101 ← step (registered, start) .applied 0
   let h102 ← step h101 .applied 1
@@ -365,9 +363,11 @@ private def fallbackMissCounts (childCall : StakingCallOutcome) :
 
 -- The first fallback block counts its candidate parent's miss. A fallback parent's zero bit
 -- resets the count only if the call applies, including on the first block back on the candidate.
-example : fallbackMissCounts .applied = some ([[2], [2], [1, 2, 3, 4]], [some 2, some 0, some 0]) ∧
-    fallbackMissCounts .reverted = some ([[2], [2], [1, 2, 3, 4]], [some 2, some 2, some 0]) ∧
-    fallbackMissCounts .noCode = some ([[2], [2], [1, 2, 3, 4]], [some 2, some 2, some 0]) := by
+example :
+    let signers := [[laterKey], [laterKey], [1, 2, 3, 4].map (compressedKey 2)]
+    fallbackMissCounts .applied = some (signers, [some 2, some 0, some 0]) ∧
+    fallbackMissCounts .reverted = some (signers, [some 2, some 2, some 0]) ∧
+    fallbackMissCounts .noCode = some (signers, [some 2, some 2, some 0]) := by
   decide +kernel
 
 example :

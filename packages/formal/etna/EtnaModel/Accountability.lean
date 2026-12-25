@@ -53,13 +53,6 @@ def CanonicalRegistration (adapters : L2Staking.Adapters) (address : Hash → Na
   ∀ caller key pop, adapters.registerOK caller key pop = true →
     key.ckPrefix < 2^8 ∧ key.ckAddr = address (compressedKey key.ckPrefix key.ckX)
 
-/-- Token premise: every list of payments the staking contract makes from the principal it
-holds succeeds. -/
-def PaysOut (adapters : L2Staking.Adapters) : Prop :=
-  ∀ transfers : List L2Staking.Transfer,
-    (∀ transfer ∈ transfers, ∃ to amount, transfer = .pay to amount) →
-      adapters.transfersOK transfers = true
-
 /-- A guest vote as the reporter submits it to `slashDoubleSign`: decoded fields and signature. -/
 structure Report where
   vote : L2Staking.Vote
@@ -93,16 +86,24 @@ def LedgerAt (adapters : L2Staking.Adapters) (unsettled evidenceWindow height : 
     L2Staking.blockStartTransition parent height L2Staking.systemCaller generation missBitmap
       true = some result ∧ result.state = started
 
+/-- `action` takes the whole principal `amount` of bond `id`. The contract accepts the call, and if
+the token makes the transfers that this call orders, the call succeeds, leaves the bond no principal
+and pays out `amount`. -/
+def TakesAll (adapters : L2Staking.Adapters) (ledger : L2Staking.State) (ctx : L2Staking.Context)
+    (action : L2Staking.Action) (id amount : Nat) : Prop :=
+  ∃ ordered, L2Staking.transact ledger adapters ctx action = some ordered ∧
+    (adapters.transfersOK ordered.transfers = true →
+      ∃ result, L2Staking.execute ledger adapters ctx action = some result ∧
+        (L2Staking.bondAt result.state id).map L2Staking.Bond.effStake = some 0 ∧
+        L2Staking.paidOut result.transfers = amount)
+
 /-- The bond registered to `signer` is not withdrawn, and `slashDoubleSign` on the reports `a` and
 `b` takes all the principal it still holds. -/
 def TakesPrincipal (adapters : L2Staking.Adapters) (ledger : L2Staking.State)
     (ctx : L2Staking.Context) (generation signer : Nat) (a b : Report) : Prop :=
   ∃ id held, L2Staking.bondForKey ledger signer = some id ∧
     L2Staking.bondAt ledger id = some held ∧ held.withdrawn = false ∧
-    (0 < held.effStake → ∃ result,
-      L2Staking.execute ledger adapters ctx
-        (.slashDoubleSign generation a.vote b.vote a.signature b.signature) = some result ∧
-      (L2Staking.bondAt result.state id).map L2Staking.Bond.effStake = some 0 ∧
-      L2Staking.paidOut result.transfers = held.effStake)
+    (0 < held.effStake → TakesAll adapters ledger ctx
+      (.slashDoubleSign generation a.vote b.vote a.signature b.signature) id held.effStake)
 
 end Etna.Design.Accountability

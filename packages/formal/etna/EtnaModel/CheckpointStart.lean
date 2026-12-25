@@ -9,7 +9,7 @@ outside the model. -/
 namespace Etna.Design.CheckpointStart
 open PerBlockCommittee (Member)
 open PerBlockGuest (BoundaryRules CometHeader)
-open L2StakingProtocol (ValidatorIdentity)
+open L2StakingProtocol (cometValidators)
 
 /-- The LastValidators, Validators and NextValidators of the state after s − 2: the sets that sign
 s − 2, s − 1 and s. -/
@@ -33,10 +33,10 @@ def lightClientAccepts (rules : BoundaryRules) (s : Nat) (trusted : Hash) (sets 
           below.nextValidatorsHash == rules.hashValidatorSet sets.current
 
 /-- The validator state after s − 2 that the bootstrap writes, each set in CometBFT order. -/
-def startState (identity : ValidatorIdentity) (s : Nat) (sets : BootstrapSets) :
+def startState (address : Hash → Nat) (s : Nat) (sets : BootstrapSets) :
     ValidatorState.CommitState :=
-  ⟨s - 2, ValidatorState.ordered (identity.validators sets.current),
-    ValidatorState.ordered (identity.validators sets.next),
-    ValidatorState.ordered (identity.validators sets.last)⟩
+  ⟨s - 2, ValidatorState.ordered (cometValidators address sets.current),
+    ValidatorState.ordered (cometValidators address sets.next),
+    ValidatorState.ordered (cometValidators address sets.last)⟩
 
 end Etna.Design.CheckpointStart

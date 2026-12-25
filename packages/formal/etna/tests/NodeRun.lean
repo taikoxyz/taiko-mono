@@ -6,7 +6,7 @@ open PerBlockCommittee (Anchor GenerationOrigin Member Rules Snapshot SnapshotSe
   decision fallback packSnapshotSeat signingSet validKey validMembers)
 open PerBlockGuest (BoundaryRules Commit VerifyVote)
 open LandingSegment (Segment SegmentBlock acceptSegment consecutive)
-open L2StakingProtocol (StakingCallOutcome ValidatorIdentity advanceValidators
+open L2StakingProtocol (StakingCallOutcome cometValidators advanceValidators
   genesisValidators)
 open ValidatorState (CommitState)
 open CheckpointStart
@@ -16,15 +16,13 @@ private def rules : Rules where
   validPoint := fun _ ↦ true
   hashFallbackKeys := fun keys ↦ (keys.map (· % limit256)).sum
 
-private def identity : ValidatorIdentity where
-  keyId := (· % limit256)
-  address := (· % 2^160)
+private def address : Hash → Nat := (· % 2^160)
 
 private def key (x : Nat) : Hash := compressedKey 2 x
 
--- Two valid keys share an address, so no theorem may ask for labels lossless on every valid key.
-example : ¬ lossless identity (validKey rules · = true) := fun all ↦
-  absurd ((all (key 1) (key (1 + 2^160)) (by decide) (by decide)).2.2.2 (by decide)) (by decide)
+-- Two valid keys share an address, so no theorem may ask for addresses lossless on every valid key.
+example : ¬ lossless address (validKey rules · = true) := fun all ↦
+  absurd ((all (key 1) (key (1 + 2^160)) (by decide) (by decide)).2 (by decide)) (by decide)
 
 private def floor : Nat := 10^27 / 4
 private def config : L2Staking.Config :=
@@ -63,13 +61,13 @@ private def blocks : List BlockInput :=
     startBlock .applied 4, startBlock .applied 1]
 
 private def genesisState : CommitState :=
-  (genesisValidators rules identity origin originKeys).getD default
+  (genesisValidators rules address origin originKeys).getD default
 private def run : List NodeBlock :=
-  (nodeRun rules identity origin 0 stakingState genesisState blocks).getD []
+  (nodeRun rules address origin 0 stakingState genesisState blocks).getD []
 
-private theorem started : genesisValidators rules identity origin originKeys = some genesisState :=
+private theorem started : genesisValidators rules address origin originKeys = some genesisState :=
   by decide +kernel
-private theorem ran : nodeRun rules identity origin 0 stakingState genesisState blocks = some run :=
+private theorem ran : nodeRun rules address origin 0 stakingState genesisState blocks = some run :=
   by decide +kernel
 
 private def states : List CommitState := genesisState :: run.map NodeBlock.validators
@@ -100,57 +98,55 @@ private theorem signs_used (signer : Hash)
     contradiction
 
 /-- The fixture satisfies the node theorems' lossless premise on the run's keys. -/
-private theorem identity_lossless :
-    lossless identity (signingKeys rules origin originKeys (nodeInput run)) := by
+private theorem address_lossless :
+    lossless address (signingKeys rules origin originKeys (nodeInput run)) := by
   have used : ∀ key ∈ usedKeys, ∀ other ∈ usedKeys,
-      identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
-        (identity.keyId key = identity.keyId other → key = other) ∧
-        (identity.address key = identity.address other → key = other) := by decide +kernel
+      address key < 2^160 ∧ (address key = address other → key = other) := by decide +kernel
   exact fun key other signs otherSigns ↦ used key (signs_used key signs) other
     (signs_used other otherSigns)
 
 /-- The height each state's current set signs, that set's keys and powers, and 4.3's. -/
 private def signs (s : CommitState) : Nat × List (Hash × Nat) × Option (List (Hash × Nat)) :=
   (s.height + 1, cometWeights s.current,
-    (signingSet rules origin originKeys (nodeInput run) (s.height + 1)).map (weights identity))
+    (signingSet rules origin originKeys (nodeInput run) (s.height + 1)).map weights)
 
 -- The origin key signs 101 and 102 at power 1. The candidate signs 103 and 104, the anchor's
 -- fallback key 105, and the candidate again 106 and 107. CometBFT orders each set by power,
 -- 4.3 by seat; the keys and powers agree at every height.
-example : states.map signs =
-    [(101, [(5, 1)], some [(5, 1)]), (102, [(5, 1)], some [(5, 1)]),
-      (103, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)]),
-      (104, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)]),
-      (105, [(2, 1)], some [(2, 1)]),
-      (106, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)]),
-      (107, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)])] := by
-  decide +kernel
+example :
+    let fixed := [(key 5, 1)]
+    let byPower := [(key 3, 3), (key 2, 2), (key 1, 1), (key 4, 1)]
+    let bySeat := [(key 3, 3), (key 1, 1), (key 2, 2), (key 4, 1)]
+    states.map signs = [(101, fixed, some fixed), (102, fixed, some fixed),
+      (103, byPower, some bySeat), (104, byPower, some bySeat),
+      (105, [(key 2, 1)], some [(key 2, 1)]), (106, byPower, some bySeat),
+      (107, byPower, some bySeat)] := by decide +kernel
 
 -- A transaction of the run changes who signs it. A generation starts at 126 with no bond, and block
 -- 127 registers key 3. The full store at 128 copies the bond, so key 3 signs 130.
 private def joined : Option (List NodeBlock) := do
   let origin := { origin with height := 126 }
-  let genesis ← genesisValidators rules identity origin originKeys
-  nodeRun rules identity origin 0 (L2Staking.State.empty config) genesis
+  let genesis ← genesisValidators rules address origin originKeys
+  nodeRun rules address origin 0 (L2Staking.State.empty config) genesis
     [{ startBlock .applied 0 with transactions := [(227, 3, .register ⟨3, 2, 3⟩ floor 0)] },
       startBlock .applied 1, startBlock .applied 1]
 example : joined.map (·.map fun b ↦ (b.validators.height + 1, cometWeights b.validators.current)) =
-    some [(128, [(5, 1)]), (129, [(2, 1)]), (130, [(3, 1)])] := by decide +kernel
+    some [(128, [(key 5, 1)]), (129, [(key 2, 1)]), (130, [(key 3, 1)])] := by decide +kernel
 
 -- The premises of the node theorems hold for this run, so they apply to it.
-example : ∃ genesis, genesisValidators rules identity origin originKeys = some genesis ∧
+example : ∃ genesis, genesisValidators rules address origin originKeys = some genesis ∧
     genesis.height = origin.height ∧
-    (cometWeights genesis.current).Perm (weights identity [⟨key 5, 1⟩]) ∧
-    (cometWeights genesis.next).Perm (weights identity [⟨key 5, 1⟩]) :=
-  node_genesis_accepted (fun _ _ listed otherListed ↦ identity_lossless _ _
+    (cometWeights genesis.current).Perm (weights [⟨key 5, 1⟩]) ∧
+    (cometWeights genesis.next).Perm (weights [⟨key 5, 1⟩]) :=
+  node_genesis_accepted (fun _ _ listed otherListed ↦ address_lossless _ _
     ⟨101, _, (by decide +kernel), listed⟩ ⟨101, _, (by decide +kernel), otherListed⟩) (by decide)
 
 example : states.map CommitState.height = List.range' origin.height (run.length + 1) ∧
     ∀ height, origin.height < height → height ≤ origin.height + run.length + 1 →
       ∃ s ∈ states, s.height + 1 = height ∧
         ∃ members, signingSet rules origin originKeys (nodeInput run) height = some members ∧
-          (cometWeights s.current).Perm (weights identity members) :=
-  node_signs_4_3 identity_lossless started ran
+          s.current = ValidatorState.ordered (cometValidators address members) :=
+  node_signs_4_3 address_lossless started ran
 
 -- 4.3's valid-set predicate rejects a repeated key, a zero power, a 129th member and a power
 -- sum above MAX, and accepts the sets one step inside each bound.
@@ -181,39 +177,37 @@ example : decision rules 101 (snapshotOf [packSnapshotSeat 2 1 1, packSnapshotSe
 
 -- Stock CometBFT halts on the update list of a target with a repeated key, a zero power or a
 -- sum above MAX. It accepts 129 members, so only 4.3's valid-set check keeps them out.
-example : (advanceValidators identity genesisState [⟨key 1, 1⟩, ⟨key 1, 2⟩]).isNone = true ∧
-    (advanceValidators identity genesisState [⟨key 1, 0⟩]).isNone = true ∧
-    (advanceValidators identity genesisState
+example : (advanceValidators address genesisState [⟨key 1, 1⟩, ⟨key 1, 2⟩]).isNone = true ∧
+    (advanceValidators address genesisState [⟨key 1, 0⟩]).isNone = true ∧
+    (advanceValidators address genesisState
       [⟨key 1, PerBlockCommittee.maxPower⟩, ⟨key 2, 1⟩]).isNone = true ∧
-    (advanceValidators identity genesisState (members 129)).isSome = true := by
+    (advanceValidators address genesisState (members 129)).isSome = true := by
   decide +kernel
 
 -- FinalizeBlock's list from the set for H + 1 to the set for H + 2 returns a key that leaves
 -- at power 0 and a new key or a changed power at its new power, and omits an unchanged key.
 -- An unchanged set gives the empty list.
-example : ValidatorState.changesFor (identity.validators [⟨key 1, 1⟩, ⟨key 2, 2⟩, ⟨key 3, 3⟩])
-      (identity.validators [⟨key 2, 4⟩, ⟨key 1, 1⟩, ⟨key 6, 5⟩]) =
-      [⟨2, 2, 4⟩, ⟨6, 6, 5⟩, ⟨3, 3, 0⟩] ∧
-    ValidatorState.changesFor (identity.validators [⟨key 1, 1⟩, ⟨key 2, 2⟩])
-      (identity.validators [⟨key 2, 2⟩, ⟨key 1, 1⟩]) = [] := by
+example : ValidatorState.changesFor (cometValidators address [⟨key 1, 1⟩, ⟨key 2, 2⟩, ⟨key 3, 3⟩])
+      (cometValidators address [⟨key 2, 4⟩, ⟨key 1, 1⟩, ⟨key 6, 5⟩]) =
+      [⟨key 2, 2, 4⟩, ⟨key 6, 6, 5⟩, ⟨key 3, 3, 0⟩] ∧
+    ValidatorState.changesFor (cometValidators address [⟨key 1, 1⟩, ⟨key 2, 2⟩])
+      (cometValidators address [⟨key 2, 2⟩, ⟨key 1, 1⟩]) = [] := by
   decide +kernel
 
 -- A valid target that shares no key with the scheduled set replaces it whole at H + 2 and
 -- leaves the set for H + 1 alone.
 private def replacement : List Member := [⟨key 9, 7⟩, ⟨key 8, 3⟩]
-example : (advanceValidators identity genesisState replacement).map
+example : (advanceValidators address genesisState replacement).map
       (fun next ↦ (next.height, cometWeights next.current, cometWeights next.next)) =
-    some (101, [(5, 1)], [(9, 7), (8, 3)]) := by decide +kernel
+    some (101, [(key 5, 1)], [(key 9, 7), (key 8, 3)]) := by decide +kernel
 
-example : ∃ next, advanceValidators identity genesisState replacement = some next ∧
+example : ∃ next, advanceValidators address genesisState replacement = some next ∧
     next.height = genesisState.height + 1 ∧ next.current = genesisState.next ∧
-    (cometWeights next.next).Perm (weights identity replacement) :=
-  node_update_accepted identity_lossless (by
-    have labels : ∀ key ∈ replacement.map Member.key, ∀ other ∈ replacement.map Member.key,
-        identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
-          (identity.keyId key = identity.keyId other → key = other) ∧
-          (identity.address key = identity.address other → key = other) := by decide +kernel
-    exact fun key other listed otherListed ↦ labels key listed other otherListed)
+    (cometWeights next.next).Perm (weights replacement) :=
+  node_update_accepted address_lossless (by
+    have distinct : ∀ key ∈ replacement.map Member.key, ∀ other ∈ replacement.map Member.key,
+        address key < 2^160 ∧ (address key = address other → key = other) := by decide +kernel
+    exact fun key other listed otherListed ↦ distinct key listed other otherListed)
     started ran List.mem_cons_self (by decide)
 
 set_option exponentiation.threshold 320
@@ -310,7 +304,7 @@ private theorem setHash_binds : ∀ members others, validMembers rules members =
 /-- The fixture with the stock order, by power and then 160-bit address, under the set hash. -/
 private def stockRules : BoundaryRules :=
   { guestRules with
-    hashValidatorSet := fun members ↦ digest (stockLeaves identity.address members) }
+    hashValidatorSet := fun members ↦ digest (stockLeaves address members) }
 
 -- That hash still binds each set of the run: its keys have distinct addresses, though other valid
 -- keys share one.
@@ -321,9 +315,9 @@ example (height : Nat) (members others : List Member)
   have valid : validMembers stockRules.committee members = true :=
     PerBlockCommittee.signingSet_valid signs
   have distinct : ∀ key ∈ members.map Member.key, ∀ other ∈ members.map Member.key,
-      identity.address key = identity.address other → key = other :=
-    fun key listed other otherListed ↦ (identity_lossless key other ⟨height, members, signs, listed⟩
-      ⟨height, members, signs, otherListed⟩).2.2.2
+      address key = address other → key = other :=
+    fun key listed other otherListed ↦ (address_lossless key other ⟨height, members, signs, listed⟩
+      ⟨height, members, signs, otherListed⟩).2
   stock_hash_binds_sets (fun _ ↦ rfl) valid (fun leaves ↦ digest_collisionFree _ leaves _) distinct
 
 /-- One landing over (100,106] of the node's blocks. -/
@@ -350,22 +344,22 @@ private theorem sameExecution : ∀ blk ∈ [landing].flatMap Segment.blocks,
   decide +kernel
 
 -- Every premise of node_signs_landed holds, so at each landed height the guest's set is the
--- node's 4.3 set and the CometBFT set the node signed with has its keys and powers.
+-- node's 4.3 set and the CometBFT set the node signed with is that set in CometBFT order.
 example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     signingSet rules origin originKeys
         (LandingSegment.landedInput ([landing].flatMap Segment.blocks)) blk.header.height =
       some members ∧
     signingSet rules origin originKeys (nodeInput run) blk.header.height = some members ∧
     ∃ s ∈ states, s.height + 1 = blk.header.height ∧
-      (cometWeights s.current).Perm (weights identity members) :=
+      s.current = ValidatorState.ordered (cometValidators address members) :=
   fun _ listed ↦ node_signs_landed (rules := guestRules) (verify := verify) (chainId := chainId)
-    identity_lossless started ran (fun _ _ _ _ valid _ ↦ setHash_binds _ _ valid)
+    address_lossless started ran (fun _ _ _ _ valid _ ↦ setHash_binds _ _ valid)
     terminalOpens rfl
     (by decide) landingAccepted sameExecution listed
 
 /-- `members` in the order CometBFT lists them. -/
 private def cometOrder (members : List Member) : List Member :=
-  (stockLeaves identity.address members).map fun leaf ↦ ⟨leaf.1, leaf.2⟩
+  (stockLeaves address members).map fun leaf ↦ ⟨leaf.1, leaf.2⟩
 
 -- 4.3 lists the sets for 103 and 104 in seat order and CometBFT lists them by power. A landing from
 -- 103 that opens them in either order is accepted, and one that changes a power is not.
@@ -397,12 +391,12 @@ private theorem prefixLength : ∀ blk ∈ [landing].flatMap Segment.blocks,
 example : ∀ blk ∈ [landing].flatMap Segment.blocks, 102 < blk.header.height →
     let before := blocks.take (blk.header.height - 102)
     ∃ b, run[before.length - 1]? = some b ∧
-      b.validators = startState identity blk.header.height (setsAt blk.header.height) ∧
-      nodeRun rules identity origin 0 b.staking
-        (startState identity blk.header.height (setsAt blk.header.height))
+      b.validators = startState address blk.header.height (setsAt blk.header.height) ∧
+      nodeRun rules address origin 0 b.staking
+        (startState address blk.header.height (setsAt blk.header.height))
         (blocks.drop (blk.header.height - 102)) = some (run.drop before.length) :=
   fun blk listed above ↦ started_node_agrees (rules := guestRules) (verify := verify)
-    (chainId := chainId) identity_lossless started
+    (chainId := chainId) address_lossless started
     ((List.take_append_drop _ blocks).symm ▸ ran) (fun _ _ _ _ valid _ ↦ setHash_binds _ _ valid)
     (fun _ _ valid _ _ ↦ (setHash_binds _ _ valid).mp) terminalOpens rfl (by decide)
     landingAccepted sameExecution listed above (prefixLength blk listed above)
@@ -410,11 +404,11 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, 102 < blk.header.height 
 
 -- At s = 104 the start is the full node's state after 102. The client refuses the sets of the state
 -- after 103, one block late; run all the same, they do not give the full node's blocks from 103 on.
-example : startState identity 104 (setsAt 104) = (states.drop 2).headD default ∧
-    startState identity 104 (setsAt 105) ≠ (states.drop 2).headD default ∧
+example : startState address 104 (setsAt 104) = (states.drop 2).headD default ∧
+    startState address 104 (setsAt 105) ≠ (states.drop 2).headD default ∧
     lightClientAccepts guestRules 104 804 (setsAt 105) = false ∧
-    ((run.drop 1).head?.bind fun b ↦ nodeRun rules identity origin 0 b.staking
-      (startState identity 104 (setsAt 105)) (blocks.drop 2)) ≠ some (run.drop 2) := by
+    ((run.drop 1).head?.bind fun b ↦ nodeRun rules address origin 0 b.staking
+      (startState address 104 (setsAt 105)) (blocks.drop 2)) ≠ some (run.drop 2) := by
   decide +kernel
 
 -- The client refuses a changed power, a missing member and another height's set, and a trusted

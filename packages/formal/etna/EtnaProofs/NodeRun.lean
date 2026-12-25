@@ -197,7 +197,7 @@ end Etna.Design.ValidatorState
 namespace Etna.Design.NodeRun
 open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules decision fallback signingSet
   validKey)
-open L2StakingProtocol (BlockStartInput ValidatorIdentity advanceValidators blockStart
+open L2StakingProtocol (BlockStartInput cometValidators advanceValidators blockStart
   genesisValidators snapshotWords)
 open ValidatorState (CommitState)
 
@@ -214,40 +214,48 @@ private theorem nodup_map_of_injOn {α β : Type} {f : α → β} : ∀ {l : Lis
     subst equal
     exact nodup.1 yIn
 
-/-- Labels lossless on a run's keys are lossless on each of its 4.3 sets. -/
-private theorem lossless.on_set {rules : Rules} {identity : ValidatorIdentity}
+/-- Addresses lossless on a run's keys are lossless on each of its 4.3 sets. -/
+private theorem lossless.on_set {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {inputAt : Nat → Option DecisionInput}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys inputAt))
+    (addressLossless : lossless address (signingKeys rules origin originKeys inputAt))
     {height : Nat} {members : List Member}
     (signs : signingSet rules origin originKeys inputAt height = some members) :
-    lossless identity (· ∈ members.map Member.key) := fun key other listed otherListed ↦
-  identityLossless key other ⟨height, members, signs, listed⟩ ⟨height, members, signs, otherListed⟩
+    lossless address (· ∈ members.map Member.key) := fun key other listed otherListed ↦
+  addressLossless key other ⟨height, members, signs, listed⟩ ⟨height, members, signs, otherListed⟩
+
+private theorem validKey_fits {rules : Rules} {key : Hash}
+    (valid : PerBlockCommittee.validKey rules key = true) : key < 256 * limit256 := by
+  simp only [PerBlockCommittee.validKey, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at valid
+  have ckPrefix : key / limit256 < 256 := by
+    rcases valid.1.1 with ckPrefix | ckPrefix <;> rw [ckPrefix] <;> decide
+  exact (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 256)).mp ckPrefix
 
 /-- A valid 4.3 set gives CometBFT a valid set. -/
-private theorem validators_valid {rules : Rules} {identity : ValidatorIdentity}
-    {members : List Member} (identityLossless : lossless identity (· ∈ members.map Member.key))
+private theorem validators_valid {rules : Rules} {address : Hash → Nat}
+    {members : List Member} (addressLossless : lossless address (· ∈ members.map Member.key))
     (valid : PerBlockCommittee.validMembers rules members = true) :
-    ValidatorState.validMembers (identity.validators members) = true := by
+    ValidatorState.validMembers (cometValidators address members) = true := by
   simp only [PerBlockCommittee.validMembers, Bool.and_eq_true, decide_eq_true_eq,
     List.all_eq_true, bne_iff_ne, ne_eq] at valid
   obtain ⟨⟨nonempty, _, keys, sized⟩, each⟩ := valid
   have injective : ∀ f : Hash → Nat, (∀ a b, a ∈ members.map Member.key →
       b ∈ members.map Member.key → f a = f b → a = b) →
-        (members.map fun m ↦ f m.key).Nodup := fun f labels ↦
+        (members.map fun m ↦ f m.key).Nodup := fun f distinct ↦
     nodup_map_of_injOn (ValidatorState.nodup_of_nodup_map keys) fun a ha b hb same ↦
       ValidatorState.inj_of_nodup_map keys ha hb
-        (labels _ _ (List.mem_map_of_mem ha) (List.mem_map_of_mem hb) same)
+        (distinct _ _ (List.mem_map_of_mem ha) (List.mem_map_of_mem hb) same)
   refine ValidatorState.validMembers_iff.mpr ⟨?_, ?_, ?_, ?_, fun v member ↦ ?_⟩
-  · simpa [ValidatorIdentity.validators] using nonempty
-  · simp only [ValidatorIdentity.validators, List.map_map]
-    exact injective identity.address fun a b ha hb ↦ (identityLossless a b ha hb).2.2.2
-  · simp only [ValidatorIdentity.validators, List.map_map]
-    exact injective identity.keyId fun a b ha hb ↦ (identityLossless a b ha hb).2.2.1
-  · simp only [ValidatorState.total, ValidatorIdentity.validators, List.map_map]
+  · simpa [cometValidators] using nonempty
+  · simp only [cometValidators, List.map_map]
+    exact injective address fun a b ha hb ↦ (addressLossless a b ha hb).2
+  · simp only [cometValidators, List.map_map]
+    exact injective id fun _ _ _ _ ↦ id
+  · simp only [ValidatorState.total, cometValidators, List.map_map]
     exact sized
   · obtain ⟨m, mIn, rfl⟩ := List.mem_map.mp member
-    have labels := identityLossless m.key m.key (List.mem_map_of_mem mIn) (List.mem_map_of_mem mIn)
-    exact ⟨decide_eq_true ⟨labels.1, labels.2.1⟩, Nat.pos_of_ne_zero (each m mIn).1⟩
+    have listed := List.mem_map_of_mem (f := Member.key) mIn
+    exact ⟨decide_eq_true ⟨validKey_fits (each m mIn).2, (addressLossless _ _ listed listed).1⟩,
+      Nat.pos_of_ne_zero (each m mIn).1⟩
 
 private theorem sum_ones : ∀ keys : List Hash, (keys.map fun _ ↦ (1 : Nat)).sum = keys.length
   | [] => rfl
@@ -311,20 +319,20 @@ private theorem blockStart_decides {rules : Rules} {staking : L2Staking.State}
         exact decided
 
 /-- CometBFT keeps one list for a valid 4.3 set, whatever order its members are listed in. -/
-theorem ordered_validators_perm {rules : Rules} {identity : ValidatorIdentity}
+theorem ordered_validators_perm {rules : Rules} {address : Hash → Nat}
     {members others : List Member}
-    (identityLossless : lossless identity (· ∈ others.map Member.key))
+    (addressLossless : lossless address (· ∈ others.map Member.key))
     (valid : PerBlockCommittee.validMembers rules others = true) (same : members.Perm others) :
-    ValidatorState.ordered (identity.validators members) =
-      ValidatorState.ordered (identity.validators others) :=
+    ValidatorState.ordered (cometValidators address members) =
+      ValidatorState.ordered (cometValidators address others) :=
   ValidatorState.ordered_congr (same.map _)
-    (ValidatorState.validMembers_iff.mp (validators_valid identityLossless valid)).2.1
+    (ValidatorState.validMembers_iff.mp (validators_valid addressLossless valid)).2.1
 
-private theorem weights_ordered (identity : ValidatorIdentity) (members : List Member) :
-    (cometWeights (ValidatorState.ordered (identity.validators members))).Perm
-      (weights identity members) := by
-  simpa [cometWeights, weights, ValidatorIdentity.validators, Function.comp_def] using
-    (ValidatorState.ordered_perm (identity.validators members)).map fun v ↦ (v.key, v.power)
+private theorem weights_ordered (address : Hash → Nat) (members : List Member) :
+    (cometWeights (ValidatorState.ordered (cometValidators address members))).Perm
+      (weights members) := by
+  simpa [cometWeights, weights, cometValidators, Function.comp_def] using
+    (ValidatorState.ordered_perm (cometValidators address members)).map fun v ↦ (v.key, v.power)
 
 private theorem power_le_sum : ∀ {members : List Member} {member : Member},
     member ∈ members → member.power ≤ (members.map Member.power).sum
@@ -358,17 +366,17 @@ theorem stock_hash_binds_sets {rules : PerBlockGuest.BoundaryRules} {address : H
     have leaves : stockLeaves address members = stockLeaves address others := by
       refine collisionFree (fun leaf listed ↦ ?_) same
       obtain ⟨m, member, rfl⟩ :=
-        List.mem_map.mp ((weights_ordered ⟨id, address⟩ members).mem_iff.mp listed)
+        List.mem_map.mp ((weights_ordered address members).mem_iff.mp listed)
       exact ⟨(each m member).2, Nat.pos_of_ne_zero (each m member).1,
         Nat.le_trans (power_le_sum member) sized⟩
-    have listed := (weights_ordered ⟨id, address⟩ members).symm.trans
-      ((show cometWeights _ = cometWeights _ from leaves) ▸ weights_ordered ⟨id, address⟩ others)
+    have listed := (weights_ordered address members).symm.trans
+      ((show cometWeights _ = cometWeights _ from leaves) ▸ weights_ordered address others)
     simpa [weights, Function.comp_def] using
       listed.map fun entry : Hash × Nat ↦ (⟨entry.1, entry.2⟩ : Member)
   · intro same
-    have distinct : ((ValidatorIdentity.validators ⟨id, address⟩ members).map
+    have distinct : ((cometValidators address members).map
         ValidatorState.Validator.address).Nodup := by
-      simp only [ValidatorIdentity.validators, List.map_map]
+      simp only [cometValidators, List.map_map]
       exact nodup_map_of_injOn (ValidatorState.nodup_of_nodup_map keys) fun a ha b hb equal ↦
         ValidatorState.inj_of_nodup_map keys ha hb
           (addresses _ (List.mem_map_of_mem ha) _ (List.mem_map_of_mem hb) equal)
@@ -377,69 +385,69 @@ theorem stock_hash_binds_sets {rules : PerBlockGuest.BoundaryRules} {address : H
 
 /-- The node's state committed at h holds the 4.3 sets for h (above the origin), h + 1 and h + 2 in
 CometBFT order. -/
-private def Agrees (rules : Rules) (identity : ValidatorIdentity) (origin : GenerationOrigin)
+private def Agrees (rules : Rules) (address : Hash → Nat) (origin : GenerationOrigin)
     (originKeys : List Hash) (inputAt : Nat → Option DecisionInput) (s : CommitState) : Prop :=
   origin.height ≤ s.height ∧
     (origin.height < s.height →
       ∃ last, signingSet rules origin originKeys inputAt s.height = some last ∧
-        s.last = ValidatorState.ordered (identity.validators last)) ∧
+        s.last = ValidatorState.ordered (cometValidators address last)) ∧
     (∃ current, signingSet rules origin originKeys inputAt (s.height + 1) = some current ∧
-      s.current = ValidatorState.ordered (identity.validators current)) ∧
+      s.current = ValidatorState.ordered (cometValidators address current)) ∧
     ∃ next, signingSet rules origin originKeys inputAt (s.height + 2) = some next ∧
-      s.next = ValidatorState.ordered (identity.validators next) ∧
+      s.next = ValidatorState.ordered (cometValidators address next) ∧
       PerBlockCommittee.validMembers rules next = true
 
 /-- At a state whose set for H + 2 comes from a valid set, a valid target is accepted and
 scheduled. -/
-private theorem advance_accepted {rules : Rules} {identity : ValidatorIdentity}
+private theorem advance_accepted {rules : Rules} {address : Hash → Nat}
     {s : CommitState} {next target : List Member}
-    (nextLossless : lossless identity (· ∈ next.map Member.key))
-    (targetLossless : lossless identity (· ∈ target.map Member.key))
-    (scheduled : s.next = ValidatorState.ordered (identity.validators next))
+    (nextLossless : lossless address (· ∈ next.map Member.key))
+    (targetLossless : lossless address (· ∈ target.map Member.key))
+    (scheduled : s.next = ValidatorState.ordered (cometValidators address next))
     (nextValid : PerBlockCommittee.validMembers rules next = true)
     (valid : PerBlockCommittee.validMembers rules target = true) :
-    advanceValidators identity s target = some ⟨s.height + 1, s.next,
-      ValidatorState.ordered (identity.validators target), s.current⟩ :=
+    advanceValidators address s target = some ⟨s.height + 1, s.next,
+      ValidatorState.ordered (cometValidators address target), s.current⟩ :=
   ValidatorState.commit_changesFor scheduled (validators_valid nextLossless nextValid)
     (validators_valid targetLossless valid)
 
-private theorem genesis_accepted {rules : Rules} {identity : ValidatorIdentity}
+private theorem genesis_accepted {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {members : List Member}
-    (identityLossless : lossless identity (· ∈ members.map Member.key))
+    (addressLossless : lossless address (· ∈ members.map Member.key))
     (opened : fallback rules origin.fallbackKeysHash originKeys = some members) :
-    genesisValidators rules identity origin originKeys =
-      some ⟨origin.height, ValidatorState.ordered (identity.validators members),
-        ValidatorState.ordered (identity.validators members), []⟩ := by
+    genesisValidators rules address origin originKeys =
+      some ⟨origin.height, ValidatorState.ordered (cometValidators address members),
+        ValidatorState.ordered (cometValidators address members), []⟩ := by
   unfold genesisValidators
   rw [opened]
-  exact ValidatorState.genesis_changes (validators_valid identityLossless (fallback_valid opened))
+  exact ValidatorState.genesis_changes (validators_valid addressLossless (fallback_valid opened))
 
-private theorem genesis_agrees {rules : Rules} {identity : ValidatorIdentity}
+private theorem genesis_agrees {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {genesis : CommitState}
     {inputAt : Nat → Option DecisionInput}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys inputAt))
-    (started : genesisValidators rules identity origin originKeys = some genesis) :
-    genesis.height = origin.height ∧ Agrees rules identity origin originKeys inputAt genesis := by
+    (addressLossless : lossless address (signingKeys rules origin originKeys inputAt))
+    (started : genesisValidators rules address origin originKeys = some genesis) :
+    genesis.height = origin.height ∧ Agrees rules address origin originKeys inputAt genesis := by
   obtain ⟨members, opened, -⟩ := Option.bind_eq_some_iff.mp started
   have firstTwo := PerBlockCommittee.signingSet_first_two rules origin originKeys inputAt
   rw [opened] at firstTwo
-  rw [genesis_accepted (identityLossless.on_set firstTwo.1) opened] at started
+  rw [genesis_accepted (addressLossless.on_set firstTwo.1) opened] at started
   cases Option.some.inj started
   exact ⟨rfl, Nat.le_refl _, fun above ↦ absurd above (Nat.lt_irrefl _), ⟨members, firstTwo.1, rfl⟩,
     members, firstTwo.2, rfl, fallback_valid opened⟩
 
-private theorem step_agrees {rules : Rules} {identity : ValidatorIdentity}
+private theorem step_agrees {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {inputAt : Nat → Option DecisionInput}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys inputAt))
+    (addressLossless : lossless address (signingKeys rules origin originKeys inputAt))
     {staking : L2Staking.State} {validators next : CommitState} {block : BlockStartInput}
     {result : L2StakingProtocol.BlockStartResult}
-    (agrees : Agrees rules identity origin originKeys inputAt validators)
+    (agrees : Agrees rules address origin originKeys inputAt validators)
     (started : blockStart rules staking origin validators chainGeneration block = some result)
-    (advanced : advanceValidators identity validators result.target = some next)
+    (advanced : advanceValidators address validators result.target = some next)
     (recorded : inputAt next.height =
       some ⟨snapshotWords result.staking.snapshot, block.anchor, block.fallbackKeys⟩) :
-    Agrees rules identity origin originKeys inputAt next := by
+    Agrees rules address origin originKeys inputAt next := by
   obtain ⟨after, -, signing, scheduled, atNext, same, valid⟩ := agrees
   have decided := blockStart_decides started
   have targetValid := decision_valid decided
@@ -448,7 +456,7 @@ private theorem step_agrees {rules : Rules} {identity : ValidatorIdentity}
       some result.target := by
     rw [PerBlockCommittee.signingSet_at_hplus2 _ _ _ _ (Nat.lt_succ_of_le after), recorded]
     exact decided
-  rw [advance_accepted (identityLossless.on_set atNext) (identityLossless.on_set targetAt) same
+  rw [advance_accepted (addressLossless.on_set atNext) (addressLossless.on_set targetAt) same
     valid targetValid] at advanced
   cases Option.some.inj advanced
   exact ⟨Nat.le_succ_of_le after, fun _ ↦ signing, ⟨scheduled, atNext, same⟩, result.target,
@@ -470,11 +478,11 @@ private theorem afterTransactions_snapshot {height : Nat} {block : BlockInput}
     | none => rfl
     | some result => exact (L2Staking.transaction_preserves_snapshot ran).1
 
-private theorem run_heights {rules : Rules} {identity : ValidatorIdentity}
+private theorem run_heights {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {chainGeneration : Nat} :
     ∀ {blocks : List BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
-    nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
+    nodeRun rules address origin chainGeneration staking validators blocks = some trace →
     trace.map (·.validators.height) = List.range' (validators.height + 1) trace.length
   | [], _, _, _, ran => by
     cases Option.some.inj ran
@@ -488,16 +496,16 @@ private theorem run_heights {rules : Rules} {identity : ValidatorIdentity}
     have height := (ValidatorState.commit_pipeline advanced).1
     simp only [List.map_cons, List.length_cons, List.range'_succ, run_heights ranLater, height]
 
-private theorem run_agrees {rules : Rules} {identity : ValidatorIdentity}
+private theorem run_agrees {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {inputAt : Nat → Option DecisionInput}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys inputAt)) :
+    (addressLossless : lossless address (signingKeys rules origin originKeys inputAt)) :
     ∀ {blocks : List BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
-    nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
-    Agrees rules identity origin originKeys inputAt validators →
+    nodeRun rules address origin chainGeneration staking validators blocks = some trace →
+    Agrees rules address origin originKeys inputAt validators →
     (∀ b ∈ trace, inputAt b.validators.height = some b.input) →
-    ∀ b ∈ trace, Agrees rules identity origin originKeys inputAt b.validators
+    ∀ b ∈ trace, Agrees rules address origin originKeys inputAt b.validators
   | [], _, _, _, ran, _, _ => by
     cases Option.some.inj ran
     intro _ absent
@@ -508,12 +516,12 @@ private theorem run_agrees {rules : Rules} {identity : ValidatorIdentity}
     obtain ⟨next, advanced, ran⟩ := Option.bind_eq_some_iff.mp ran
     obtain ⟨later, ranLater, equal⟩ := Option.bind_eq_some_iff.mp ran
     cases Option.some.inj equal
-    have nextAgrees := step_agrees identityLossless agrees started advanced
+    have nextAgrees := step_agrees addressLossless agrees started advanced
       ((recorded _ List.mem_cons_self).trans (by rw [afterTransactions_snapshot]))
     intro b listed
     rcases List.mem_cons.mp listed with same | inLater
     · rw [same]; exact nextAgrees
-    · exact run_agrees identityLossless ranLater nextAgrees
+    · exact run_agrees addressLossless ranLater nextAgrees
         (fun b' listed' ↦ recorded b' (List.mem_cons_of_mem _ listed')) b inLater
 
 private theorem nodeInput_of_mem {trace : List NodeBlock}
@@ -530,18 +538,18 @@ private theorem nodeInput_of_mem {trace : List NodeBlock}
   rfl
 
 /-- Every state of the run agrees with 4.3 over the run's own post-states. -/
-private theorem node_agrees {rules : Rules} {identity : ValidatorIdentity}
+private theorem node_agrees {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules identity origin originKeys = some genesis)
-    (ran : nodeRun rules identity origin chainGeneration staking genesis blocks = some trace) :
+    (addressLossless : lossless address (signingKeys rules origin originKeys (nodeInput trace)))
+    (started : genesisValidators rules address origin originKeys = some genesis)
+    (ran : nodeRun rules address origin chainGeneration staking genesis blocks = some trace) :
     (genesis :: trace.map NodeBlock.validators).map CommitState.height =
         List.range' origin.height (trace.length + 1) ∧
       ∀ s ∈ genesis :: trace.map NodeBlock.validators,
-        Agrees rules identity origin originKeys (nodeInput trace) s := by
-  obtain ⟨height, agrees⟩ := genesis_agrees identityLossless started
+        Agrees rules address origin originKeys (nodeInput trace) s := by
+  obtain ⟨height, agrees⟩ := genesis_agrees addressLossless started
   have heights := run_heights ran
   rw [height] at heights
   have nodup : (trace.map (·.validators.height)).Nodup := heights ▸ List.nodup_range'
@@ -551,7 +559,7 @@ private theorem node_agrees {rules : Rules} {identity : ValidatorIdentity}
   · rcases List.mem_cons.mp listed with same | later
     · rw [same]; exact agrees
     · obtain ⟨b, member, rfl⟩ := List.mem_map.mp later
-      exact run_agrees identityLossless ran agrees
+      exact run_agrees addressLossless ran agrees
         (fun b' member' ↦ nodeInput_of_mem nodup member') b member
 
 private theorem signingSet_input {rules : Rules} {origin : GenerationOrigin}
@@ -586,106 +594,106 @@ private theorem nodeInput_some {trace : List NodeBlock} {height : Nat} {input : 
   have matched := List.find?_some located
   exact ⟨b, List.mem_of_find?_eq_some located, by simpa using matched⟩
 
-/-- With key labels lossless on the origin fallback set, CometBFT accepts the generation's genesis:
+/-- With addresses lossless on the origin fallback set, CometBFT accepts the generation's genesis:
 that set at power 1 is both the set for o + 1 and the set for o + 2 (COMM-4.3-9). -/
-theorem node_genesis_accepted {rules : Rules} {identity : ValidatorIdentity}
+theorem node_genesis_accepted {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {members : List Member}
-    (identityLossless : lossless identity (· ∈ members.map Member.key))
+    (addressLossless : lossless address (· ∈ members.map Member.key))
     (opened : fallback rules origin.fallbackKeysHash originKeys = some members) :
-    ∃ genesis, genesisValidators rules identity origin originKeys = some genesis ∧
+    ∃ genesis, genesisValidators rules address origin originKeys = some genesis ∧
       genesis.height = origin.height ∧
-      (cometWeights genesis.current).Perm (weights identity members) ∧
-      (cometWeights genesis.next).Perm (weights identity members) := by
-  have weights := weights_ordered identity members
-  exact ⟨_, genesis_accepted identityLossless opened, rfl, weights, weights⟩
+      (cometWeights genesis.current).Perm (weights members) ∧
+      (cometWeights genesis.next).Perm (weights members) := by
+  have weights := weights_ordered address members
+  exact ⟨_, genesis_accepted addressLossless opened, rfl, weights, weights⟩
 
 /-- At every validator state a node's run reaches, a target that passes `validMembers` is
 accepted: FinalizeBlock's update list commits, and the CometBFT set it schedules for H + 2 has
 exactly the target's keys and powers, whether it changes some members or replaces all of them
 (COMM-4.3-8, COMM-4.3-13, COMM-4.3-13a). -/
-theorem node_update_accepted {rules : Rules} {identity : ValidatorIdentity}
+theorem node_update_accepted {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis validators : CommitState}
     {blocks : List BlockInput} {trace : List NodeBlock} {target : List Member}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
-    (targetLossless : lossless identity (· ∈ target.map Member.key))
-    (started : genesisValidators rules identity origin originKeys = some genesis)
-    (ran : nodeRun rules identity origin chainGeneration staking genesis blocks = some trace)
+    (addressLossless : lossless address (signingKeys rules origin originKeys (nodeInput trace)))
+    (targetLossless : lossless address (· ∈ target.map Member.key))
+    (started : genesisValidators rules address origin originKeys = some genesis)
+    (ran : nodeRun rules address origin chainGeneration staking genesis blocks = some trace)
     (reached : validators ∈ genesis :: trace.map NodeBlock.validators)
     (valid : PerBlockCommittee.validMembers rules target = true) :
-    ∃ next, advanceValidators identity validators target = some next ∧
+    ∃ next, advanceValidators address validators target = some next ∧
       next.height = validators.height + 1 ∧ next.current = validators.next ∧
-      (cometWeights next.next).Perm (weights identity target) := by
+      (cometWeights next.next).Perm (weights target) := by
   obtain ⟨-, -, -, next, nextAt, scheduled, nextValid⟩ :=
-    (node_agrees identityLossless started ran).2 validators reached
-  exact ⟨_, advance_accepted (identityLossless.on_set nextAt) targetLossless scheduled nextValid
+    (node_agrees addressLossless started ran).2 validators reached
+  exact ⟨_, advance_accepted (addressLossless.on_set nextAt) targetLossless scheduled nextValid
     valid, rfl, rfl,
-    weights_ordered identity target⟩
+    weights_ordered address target⟩
 
 /-- A node's run of one generation signs every height it reaches with the 4.3 set. The run's
-states sit at o through o + n. The state at H − 1 holds the CometBFT set that signs H, and its
-keys and powers are those of `signingSet` at H, read over the decision words of the run's own
+states sit at o through o + n. The state at H − 1 holds the CometBFT set that signs H. It is the
+set `signingSet` gives at H in CometBFT order, read over the decision words of the run's own
 post-states: the origin fallback for o + 1 and o + 2, then H − 2's decision for each later H,
 candidate or fallback (COMM-4.3-1, COMM-4.3-8, COMM-4.3-9, COMM-4.3-16). -/
-theorem node_signs_4_3 {rules : Rules} {identity : ValidatorIdentity}
+theorem node_signs_4_3 {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules identity origin originKeys = some genesis)
-    (ran : nodeRun rules identity origin chainGeneration staking genesis blocks = some trace) :
+    (addressLossless : lossless address (signingKeys rules origin originKeys (nodeInput trace)))
+    (started : genesisValidators rules address origin originKeys = some genesis)
+    (ran : nodeRun rules address origin chainGeneration staking genesis blocks = some trace) :
     (genesis :: trace.map NodeBlock.validators).map CommitState.height =
         List.range' origin.height (trace.length + 1) ∧
       ∀ height, origin.height < height → height ≤ origin.height + trace.length + 1 →
         ∃ s ∈ genesis :: trace.map NodeBlock.validators, s.height + 1 = height ∧
           ∃ members, signingSet rules origin originKeys (nodeInput trace) height = some members ∧
-            (cometWeights s.current).Perm (weights identity members) := by
-  obtain ⟨heights, agrees⟩ := node_agrees identityLossless started ran
+            s.current = ValidatorState.ordered (cometValidators address members) := by
+  obtain ⟨heights, agrees⟩ := node_agrees addressLossless started ran
   refine ⟨heights, fun height after within ↦ ?_⟩
   have listed : height - 1 ∈ (genesis :: trace.map NodeBlock.validators).map CommitState.height := by
     rw [heights, List.mem_range'_1]
     omega
   obtain ⟨s, member, sHeight⟩ := List.mem_map.mp listed
   obtain ⟨-, -, ⟨members, decided, current⟩, -⟩ := agrees s member
-  refine ⟨s, member, by omega, members, ?_, current ▸ weights_ordered identity members⟩
+  refine ⟨s, member, by omega, members, ?_, current⟩
   rw [show height = s.height + 1 by omega]
   exact decided
 
 /-- Every validator state of a node's run holds exactly 4.3's sets in CometBFT order: at height h,
 the set for h + 1, the set for h + 2 and, above the origin, the set that signed h. -/
-theorem node_state_holds_4_3 {rules : Rules} {identity : ValidatorIdentity}
+theorem node_state_holds_4_3 {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis s : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
-    (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules identity origin originKeys = some genesis)
-    (ran : nodeRun rules identity origin chainGeneration staking genesis blocks = some trace)
+    (addressLossless : lossless address (signingKeys rules origin originKeys (nodeInput trace)))
+    (started : genesisValidators rules address origin originKeys = some genesis)
+    (ran : nodeRun rules address origin chainGeneration staking genesis blocks = some trace)
     (reached : s ∈ genesis :: trace.map NodeBlock.validators) :
     (∃ current, signingSet rules origin originKeys (nodeInput trace) (s.height + 1) = some current ∧
-      s.current = ValidatorState.ordered (identity.validators current)) ∧
+      s.current = ValidatorState.ordered (cometValidators address current)) ∧
     (∃ next, signingSet rules origin originKeys (nodeInput trace) (s.height + 2) = some next ∧
-      s.next = ValidatorState.ordered (identity.validators next)) ∧
+      s.next = ValidatorState.ordered (cometValidators address next)) ∧
     (origin.height < s.height →
       ∃ last, signingSet rules origin originKeys (nodeInput trace) s.height = some last ∧
-        s.last = ValidatorState.ordered (identity.validators last)) := by
+        s.last = ValidatorState.ordered (cometValidators address last)) := by
   obtain ⟨-, last, current, next, decided, scheduled, -⟩ :=
-    (node_agrees identityLossless started ran).2 s reached
+    (node_agrees addressLossless started ran).2 s reached
   exact ⟨current, ⟨next, decided, scheduled⟩, last⟩
 
 /-- Under execution equivalence, the guest and the node agree at every landed height: the set
 the guest checks at H, read over the landed post-states, is the node's 4.3 set at H, and the
-node signed H with a CometBFT set of exactly those keys and powers. Execution equivalence says
+node signed H with exactly that set in CometBFT order. Execution equivalence says
 each landed block carries the decision words of the node's post-state at its height. The guest
 premises are those of `landed_run_covered`. -/
 theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
-    {chainId : String} {identity : ValidatorIdentity} {origin : GenerationOrigin}
+    {chainId : String} {address : Hash → Nat} {origin : GenerationOrigin}
     {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}
     {genesis : CommitState} {blocks : List BlockInput} {trace : List NodeBlock}
     {start : LandingSegment.Segment} {run : List LandingSegment.Segment}
-    (identityLossless : lossless identity
+    (addressLossless : lossless address
       (signingKeys rules.committee origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules.committee identity origin originKeys = some genesis)
-    (ran : nodeRun rules.committee identity origin chainGeneration staking genesis blocks =
+    (started : genesisValidators rules.committee address origin originKeys = some genesis)
+    (ran : nodeRun rules.committee address origin chainGeneration staking genesis blocks =
       some trace)
     (setHashBinds : rules.SetHashBinds
       (LandingSegment.setsRead rules origin originKeys (start :: run)))
@@ -706,7 +714,7 @@ theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlo
         signingSet rules.committee origin originKeys (nodeInput trace) blk.header.height =
           some members ∧
         ∃ s ∈ genesis :: trace.map NodeBlock.validators, s.height + 1 = blk.header.height ∧
-          (cometWeights s.current).Perm (weights identity members) := by
+          s.current = ValidatorState.ordered (cometValidators address members) := by
   obtain ⟨⟨members, -, guestSet, -⟩, -⟩ := LandingSegment.landed_run_covered setHashBinds
     postStateOpening fromOrigin chained accepted landed
   have nodeSet := signingSet_input guestSet fun input read ↦ by
@@ -714,15 +722,15 @@ theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlo
     rw [← height]
     exact sameExecution b member
   obtain ⟨c, cIn, cHeight⟩ := nodeInput_some (sameExecution blk landed)
-  obtain ⟨heights, signs⟩ := node_signs_4_3 identityLossless started ran
+  obtain ⟨heights, signs⟩ := node_signs_4_3 addressLossless started ran
   have listed : c.validators.height ∈ (trace.map NodeBlock.validators).map CommitState.height :=
     List.mem_map_of_mem (List.mem_map_of_mem cIn)
   rw [List.map_cons, List.range'_succ] at heights
   rw [(List.cons.inj heights).2, List.mem_range'_1] at listed
-  obtain ⟨s, member, sHeight, others, decided, perm⟩ :=
+  obtain ⟨s, member, sHeight, others, decided, current⟩ :=
     signs blk.header.height (by omega) (by omega)
   rw [nodeSet] at decided
   cases Option.some.inj decided
-  exact ⟨members, guestSet, nodeSet, s, member, sHeight, perm⟩
+  exact ⟨members, guestSet, nodeSet, s, member, sHeight, current⟩
 
 end Etna.Design.NodeRun

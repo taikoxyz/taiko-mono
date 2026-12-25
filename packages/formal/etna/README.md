@@ -132,8 +132,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   strict and inverts encoding (`decodeExtraData_iff`), and seat s is bit s mod 8 of byte
   28 − s/8 (`encodeExtraData_missBit`). Seat records pack and decode back (`decodeSeat_pack`,
   `decodeSeat_canonical`), and a record wider than its fields makes the candidate unusable
-  (`candidateMembers_wide_record`). With the fallback hash keccak256 over the preimage and
-  collision-free, a fallbackKeysHash opens to one key list (`fallback_opening_unique`).
+  (`candidateMembers_wide_record`). When the fallback hash is keccak256 over the preimage, two key
+  lists whose preimages do not collide open one fallbackKeysHash only if they are equal
+  (`fallback_opening_unique`).
 - [`PerBlockGuest`](EtnaModel/PerBlockGuest.lean) models the decoded validator openings at a
   landing's proof origin and checks the required commits at the terminal height and at
   signing-set changes. Two commits that pass that check for one signing set share signers
@@ -206,11 +207,11 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   for each block H its block start on the parent's post-state, the staking calls of its
   transactions, and the update list FinalizeBlock(H) returns, `changesFor` from the set for H + 1
   to the 4.3 target. The next block starts from the state after those calls. A stated premise says
-  the adapter's key labels and addresses fit CometBFT's widths and are injective on the keys of the
-  run's 4.3 sets (`signingKeys`). It cannot cover every valid key, because there are more of them
-  than 160-bit addresses, and the fixture has two valid keys that share one. Under it, stock
-  CometBFT accepts every target that passes `validMembers`, and the set that signs each height the
-  run reaches holds exactly the keys and powers `signingSet` gives over the run's own post-states.
+  the adapter's addresses fit 160 bits and are injective on the keys of the run's 4.3 sets
+  (`signingKeys`). It cannot cover every valid key, because there are more of them than 160-bit
+  addresses, and the fixture has two valid keys that share one. Under it, stock CometBFT accepts
+  every target that passes `validMembers`, and the set that signs each height the run reaches holds
+  exactly the keys and powers `signingSet` gives over the run's own post-states.
   The node and guest agree under a second premise, execution equivalence: each landed block carries
   the decision words of the node's post-state at its height. Then at every landed height the set
   the guest checks is the node's 4.3 set, and the node signed that height with a CometBFT set of
@@ -385,15 +386,16 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     chain of certified landings exists without it. It proves the committee's signature for every
     such chain whose sets do not collide.
   - The rollback names the state before the first bad landing as trusted, and the same upgrade
-    revokes each message that became `RETRIABLE` since then (`Revokes`, RECOV-8-27a). The DAO
-    discharges both when it writes the upgrade.
+    revokes each message that became `RETRIABLE` since then (`Revokes`). The DAO discharges both
+    when it writes the upgrade. RECOV-8-27a asks the upgrade for more: it revokes from the start of
+    the first bad landing's L1 block. `Revokes` allows that, so the theorems cover it.
 
   The contracts hold no rollback code: the specification leaves it to the upgrade. These theorems
-  say what that upgrade must do, not that an implementation does it. Outside the model are the
-  pause (RECOV-8-25), payments made between the bad landing and the rollback, which stay lost
-  (RECOV-8-35), other contracts that read a bad checkpoint, the staking ledger and node rules
-  under a rollback, and the landing that follows the new recovery, which needs the premises of
-  `recovery_lands_again`.
+  say what follows from an upgrade that meets these premises, not that an implementation meets
+  them. Outside the model are the pause (RECOV-8-25), payments made between the bad landing and the
+  rollback, which stay lost (RECOV-8-35), other contracts that read a bad checkpoint, the staking
+  ledger and node rules under a rollback, and the landing that follows the new recovery, which needs
+  the premises of `recovery_lands_again`.
 
   The [regression](tests/Settlement.lean) meets every premise on one history. It lands four times,
   with a parent at o, at o + 1, later than that and below c. The verifier then accepts two
@@ -419,7 +421,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `conflicting_landings_slashable` joins the two results around it. When a candidate signs the
     fork height and the two commits share a height and round, the members that signed both hold
     more than a third of the set's power. Until U plus the evidence window past the fork, a report
-    of each one's two votes takes all the principal its bond still holds.
+    of each one's two votes takes all the principal its bond still holds. This holds for every
+    ledger that left the landed snapshot words. The regression applies it to two such ledgers that
+    hold different principal.
   - `candidate_double_sign_slashable` traces a member chosen at d to its seated bond at the last
     full store F. The call history through d must have nondecreasing heights. The stored power is
     floor(effStake / vp_unit) at F, even if the bond has since left its seat. Since d < F + 128,
@@ -445,10 +449,11 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     discards every L2 block above c, with the registrations and exits in it. A bond registered
     above c is then gone, and an exit there can come earlier on the new chain, so these results do
     not cross a recovery below d (RECOV-8-59, LIMIT-12-25).
-  - For `conflicting_landings_slashable`, the snapshot words of a landed block with a usable
-    candidate are those its block start left. Execution soundness discharges it.
+  - For `conflicting_landings_slashable`, the landed deciding block carries the snapshot words that
+    the ledger's block start left. Execution soundness discharges it for the chain's own ledger.
   - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr
-    is the address of the key (STAKE-4.1-4). `PaysOut`: the token pays out held principal.
+    is the address of the key (STAKE-4.1-4).
+  - `TakesAll`: the slash succeeds when the token makes the payments that this call orders.
   - `Config.valid`: the deployment check of `withdrawalDelay` (PARAM-11-11).
   - `ReportsVotes`, a nonzero address and a generation not past the ledger's: the reporter,
     appendix A's encoding and `ecrecover` discharge them. `double_sign_reported` and
@@ -535,8 +540,7 @@ guards the headline statements:
 Use pinned Lean 4.35.0, Init/Std only. From `packages/formal/etna`, run serially:
 
 ```sh
-python3 scripts/lint_sources.py
-python3 scripts/check_imports.py
+python3 scripts/lint_sources.py                  # includes the library import graph
 python3 scripts/check_spec_coverage.py
 python3 scripts/rule_coverage.py                 # writes .scratch/generated/rule-coverage.md
 lake build

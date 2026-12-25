@@ -518,18 +518,19 @@ private theorem validFallbackKeys_prefix {rules : Rules} {keys : List Hash}
   · rw [three]
     exact Nat.lt_of_lt_of_le (by decide) four
 
-/-- ENC-A-36a, COMM-4.3-18: when the adapter is keccak over the ENC-A-36a preimage and keccak is
-collision-free, at most one key list opens a fallbackKeysHash. -/
-theorem fallback_opening_unique {rules : Rules} {keccak : List UInt8 → Hash} {expectedHash : Hash}
+/-- ENC-A-36a, COMM-4.3-18: when the adapter is keccak over the ENC-A-36a preimage and keccak does
+not collide on the preimages of two key lists, both open a fallbackKeysHash only if they are the
+same list. -/
+theorem fallback_opening_unique {rules : Rules} {keccak : Keccak256} {expectedHash : Hash}
     {first second : List Hash} {firstMembers secondMembers : List Member}
     (hashes : rules.HashesFallbackPreimage keccak)
-    (collisionFree : ∀ x y, keccak x = keccak y → x = y)
+    (binds : KeccakBinds keccak (fallbackKeysPreimage first) (fallbackKeysPreimage second))
     (openedFirst : fallback rules expectedHash first = some firstMembers)
     (openedSecond : fallback rules expectedHash second = some secondMembers) : first = second := by
   obtain ⟨hashFirst, validFirst, -, -⟩ := fallback_unitPower openedFirst
   obtain ⟨hashSecond, validSecond, -, -⟩ := fallback_unitPower openedSecond
-  have preimages := collisionFree _ _
-    ((hashes first).symm.trans (hashFirst.trans (hashSecond.symm.trans (hashes second))))
+  have preimages := binds (Fin.ext
+    ((hashes first).symm.trans (hashFirst.trans (hashSecond.symm.trans (hashes second)))))
   unfold fallbackKeysPreimage at preimages
   have tails := (List.append_inj preimages
     (by simp only [List.length_append, tagWord_length, word_length])).2

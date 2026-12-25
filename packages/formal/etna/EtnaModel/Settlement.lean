@@ -40,7 +40,8 @@ def rollback (inbox : Inbox) (height : Nat) : Option Inbox := do
 
 /-- The Bridge half (RECOV-8-27a). A message that became `RETRIABLE` since `trusted`, the state
 before the first bad landing, becomes `NEW`, so its signal must be proven again. The upgrade may
-revoke earlier `RETRIABLE` messages too. It changes no other status. -/
+revoke earlier `RETRIABLE` messages too. It changes no other status. The specification asks for
+more: its upgrade revokes from the start of that landing's L1 block, which this allows. -/
 def Revokes (trusted failed next : Bridge.Contracts) : Prop :=
   ∀ message, (failed.status message = .retriable ∧ next.status message = .new) ∨
     (next.status message = failed.status message ∧

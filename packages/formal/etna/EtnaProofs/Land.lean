@@ -507,7 +507,7 @@ keys at power 1, whatever L2 staking state the run starts from and whatever its 
 calls do (COMM-4.3-3a). It composes `NodeRun.node_signs_landed` with `decision_forceFallback`;
 the other premises are that theorem's. -/
 theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : VerifyVote}
-    {chainId : String} {identity : ValidatorIdentity} {inbox recovered : Inbox}
+    {chainId : String} {address : Hash → Nat} {inbox recovered : Inbox}
     {caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
     {origin : GenerationOrigin} {originKeys : List Hash} {staking : L2Staking.State}
     {genesis : ValidatorState.CommitState} {blocks : List NodeRun.BlockInput}
@@ -515,10 +515,10 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
     (recovery : recoverWithFallback inbox caller l1Block timestamp authorization = some recovered)
     {generation : Nat} (current : inbox.generation = some generation)
     (recorded : recovered.originAt (generation + 1) = some origin)
-    (identityLossless : NodeRun.lossless identity
+    (addressLossless : NodeRun.lossless address
       (NodeRun.signingKeys rules.committee origin originKeys (NodeRun.nodeInput trace)))
-    (started : genesisValidators rules.committee identity origin originKeys = some genesis)
-    (ran : NodeRun.nodeRun rules.committee identity origin (generation + 1) staking
+    (started : genesisValidators rules.committee address origin originKeys = some genesis)
+    (ran : NodeRun.nodeRun rules.committee address origin (generation + 1) staking
       genesis blocks = some trace)
     (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys (start :: run)))
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
@@ -536,11 +536,11 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
       signingSet rules.committee origin originKeys
           (landedInput ((start :: run).flatMap Segment.blocks)) blk.header.height = some members ∧
       ∃ s ∈ genesis :: trace.map NodeRun.NodeBlock.validators, s.height + 1 = blk.header.height ∧
-        (NodeRun.cometWeights s.current).Perm (NodeRun.weights identity members) := by
-  obtain ⟨members, guestSet, -, s, member, height, perm⟩ := NodeRun.node_signs_landed
-    identityLossless started ran setHashBinds postStateOpening fromOrigin chained accepted
+        s.current = ValidatorState.ordered (cometValidators address members) := by
+  obtain ⟨members, guestSet, -, s, member, height, signed⟩ := NodeRun.node_signs_landed
+    addressLossless started ran setHashBinds postStateOpening fromOrigin chained accepted
     sameExecution landed
-  refine ⟨members, ?_, guestSet, s, member, height, perm⟩
+  refine ⟨members, ?_, guestSet, s, member, height, signed⟩
   have keysHash : origin.fallbackKeysHash = inbox.settings.keysHash := by
     obtain ⟨settings, sentinelSet, accepted⟩ := Option.bind_eq_some_iff.mp recovery
     obtain ⟨g, hg, -, written, -⟩ := recover_origin_at_checkpoint accepted

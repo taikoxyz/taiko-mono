@@ -67,18 +67,17 @@ def ConflictingLandingsImplicateThird : Prop :=
 /-- Candidate signers remain accountable even when the decision uses a retained snapshot.
 On one ledger history (`LedgerAt`), each member held its seat at the last full store. It can
 sign through exit + 129 at the latest. Before the signing height plus the unsettled limit
-and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left.
-Registration, token payments and back-pressure have their stated premises (STAKE-4.1-28a).
-`calls` continue that history, so the result does not cross a governance recovery below `decided`.
-Such a recovery voids a registration above its checkpoint, and on the new ledger the bond can exit
-earlier (RECOV-8-59, LIMIT-12-25). -/
+and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left, if
+the token makes the payments of that slash (`TakesAll`). Registration and back-pressure have their
+stated premises (STAKE-4.1-28a). `calls` continue that history, so the result does not cross a
+governance recovery below `decided`. Such a recovery voids a registration above its checkpoint, and
+on the new ledger the bond can exit earlier (RECOV-8-59, LIMIT-12-25). -/
 def CandidateDoubleSignSlashable : Prop :=
   ∀ {adapters : L2Staking.Adapters} {address : Hash → Nat} {rules : Rules}
       {origin : GenerationOrigin} {originKeys : List Hash} {inputAt : Nat → Option DecisionInput}
       {unsettled evidenceWindow : Nat} {started : L2Staking.State} {decided : Nat} {anchor : Anchor}
       {fallbackKeys : List Hash} {members : List Member},
     CanonicalRegistration adapters address →
-    PaysOut adapters →
     LedgerAt adapters unsettled evidenceWindow decided started →
     origin.height < decided →
     inputAt decided =
@@ -108,10 +107,8 @@ def CandidateDoubleSignSlashable : Prop :=
             (0 < held.effStake → ∀ gen a b sigA sigB,
               L2Staking.doubleSign (runCalls adapters started calls) adapters gen a b sigA
                 sigB = some id →
-              ∃ result, L2Staking.execute (runCalls adapters started calls) adapters report
-                  (.slashDoubleSign gen a b sigA sigB) = some result ∧
-                (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
-                paidOut result.transfers = held.effStake)
+              TakesAll adapters (runCalls adapters started calls) report
+                (.slashDoubleSign gen a b sigA sigB) id held.effStake)
 
 /-- Accountable finality (section 1, "Finality" and "Slashing scope"), from the landings to the
 stake. Take two runs of accepted landings as in `conflicting_landings_implicate_third`. Let the set
@@ -121,12 +118,14 @@ members that signed both commits hold more than a third of the set's power, and 
 evidence window past the fork a report of each one's two votes takes all the principal its bond
 still holds. `calls` are the staking calls since that block start, on either side of the fork.
 
-The ledger premise is about execution: the snapshot words of a landed block whose candidate is
-usable are those its successful block start left. Registration, token payments and the encoding of
-the reports have their stated premises (`CanonicalRegistration`, `PaysOut`, `ReportsVotes`), and the
-commits' generation fits uint48. The slash needs the signer's address to be nonzero and the commits'
-generation not to be past the ledger's. As in `candidate_double_sign_slashable`, a governance
-recovery below the deciding block ends the ledger's history and is not covered. -/
+`started` is any ledger whose snapshot words the landed deciding block carries, because two ledgers
+can leave the same words and hold different principal. That the chain's own ledger left those words
+is a premise about execution. Registration and the encoding of the reports have their stated
+premises (`CanonicalRegistration`, `ReportsVotes`), the token makes the payments of the slash
+(`TakesAll`), and the commits' generation fits uint48. The slash needs the signer's address to be
+nonzero and the commits' generation not to be past the ledger's. As in
+`candidate_double_sign_slashable`, a governance recovery below the deciding block ends the ledger's
+history and is not covered. -/
 def ConflictingLandingsSlashable : Prop :=
   ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
       {originKeys : List Hash} {firstStart secondStart : Segment}
@@ -150,13 +149,8 @@ def ConflictingLandingsSlashable : Prop :=
     (firstStart :: firstRun).flatMap Segment.blocks = first →
     (secondStart :: secondRun).flatMap Segment.blocks = second →
     CanonicalRegistration adapters address →
-    PaysOut adapters →
     ReportsVotes verify chainId generation address adapters.recoverVote report →
     generation < limit48 →
-    (∀ decided input, landedInput first decided = some input →
-      (usableCandidate rules.committee decided input.anchor.minTotalStake input.snapshot).isSome →
-      ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
-        input.snapshot = L2StakingProtocol.snapshotWords started.snapshot) →
     ConflictAt first second height →
     ∃ fork x y members firstCommit secondCommit,
       fork ≤ height ∧ ForkAt first second fork x y ∧
@@ -170,8 +164,8 @@ def ConflictingLandingsSlashable : Prop :=
         (usableCandidate rules.committee decided input.anchor.minTotalStake
           input.snapshot).isSome →
         firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
-        ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
-          input.snapshot = L2StakingProtocol.snapshotWords started.snapshot ∧
+        ∀ started, LedgerAt adapters unsettled evidenceWindow decided started →
+          input.snapshot = L2StakingProtocol.snapshotWords started.snapshot →
           ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
             address member.key ≠ 0 →
             ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,

@@ -90,7 +90,7 @@ def fallback (rules : Rules) (expectedHash : Hash) (keys : List Hash) : Option (
   else none
 
 /-- The adapter is appendix A's fallbackKeysHash: `keccak` applied to the ENC-A-36a preimage. -/
-def Rules.HashesFallbackPreimage (rules : Rules) (keccak : List UInt8 → Hash) : Prop :=
+def Rules.HashesFallbackPreimage (rules : Rules) (keccak : Encoding.Keccak256) : Prop :=
   ∀ keys, rules.hashFallbackKeys keys = keccak (fallbackKeysPreimage keys)
 
 /-- The only two words of the authenticated anchor used in validator derivation. -/

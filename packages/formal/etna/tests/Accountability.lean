@@ -156,12 +156,14 @@ private def adapters : L2Staking.Adapters :=
 private def unit : Nat := 867361738
 private def config : L2Staking.Config := ⟨3, unit, unit, 1, 1, 10000, 134, 1000, 99, 9, 2500, 0⟩
 
-private def history : List (Nat × L2Staking.Call) :=
+/-- The owner of bond 0 sends `action` after the full store at 128. -/
+private def historyWith (action : L2Staking.Action) : List (Nat × L2Staking.Call) :=
   [(127, .transaction 227 1 (.register ⟨11, 2, 11⟩ (2 * unit) 0)),
    (127, .transaction 227 2 (.register ⟨12, 3, 12⟩ (3 * unit) 0)),
    (127, .transaction 227 3 (.register ⟨13, 2, 13⟩ unit 0)),
-   (128, .blockStart 0 0 true), (128, .transaction 228 1 (.requestExit 0)),
+   (128, .blockStart 0 0 true), (128, .transaction 228 1 action),
    (129, .blockStart 0 0 true)]
+private def history := historyWith (.requestExit 0)
 
 private def parent : L2Staking.State :=
   L2Staking.runCalls adapters (L2Staking.State.empty config) history
@@ -189,8 +191,6 @@ example : usableCandidate stakingRules 255 anchor.minTotalStake
 private theorem canonical : CanonicalRegistration adapters address := by
   intro caller key pop accepted
   simpa [adapters] using accepted
-
-private theorem paysOut : PaysOut adapters := fun _ _ ↦ rfl
 
 -- The exit already cleared the live seat. Only the next boundary removes its stored power.
 example : (L2Staking.seatOfBond started.state 0, started.state.snapshot.lastFullStoreHeight,
@@ -221,7 +221,7 @@ example : ∃ held, L2Staking.bondAt started.state 0 = some held ∧ held.withdr
   obtain ⟨-, -, _, _, -, -, -, -, signers⟩ := candidate_double_sign_slashable
     (origin := stakingOrigin) (originKeys := [compressedKey 2 5]) (inputAt := inputAt)
     (anchor := anchor) (fallbackKeys := [compressedKey 2 5]) (members := candidateSet)
-    (rules := stakingRules) canonical paysOut ledger (by decide) rfl (by decide) (by decide +kernel)
+    (rules := stakingRules) canonical ledger (by decide) rfl (by decide) (by decide +kernel)
   obtain ⟨-, id, -, -, registered, -, -, -, run⟩ := signers _ List.mem_cons_self
   have first : L2Staking.bondForKey started.state (address (compressedKey 2 11)) = some 0 := by
     decide +kernel
@@ -313,33 +313,53 @@ private theorem forkOpens : ∀ hash ∈ [741, 742], ∀ seg ∈ [forkRun hash],
       forkRules.openParentDecision last.header.height last.elHash = some last.input := by
   decide +kernel
 
--- The candidate set is usable only for the decision at 255.
-private theorem forkLedger : ∀ decided input,
-    landedInput (shared ++ [forked 741]) decided = some input →
-    (usableCandidate stakingRules decided input.anchor.minTotalStake input.snapshot).isSome →
-    ∃ ledger, LedgerAt adapters 3 2 decided ledger ∧
-      input.snapshot = L2StakingProtocol.snapshotWords ledger.snapshot := by
-  intro decided input landed usable
-  obtain ⟨blk, found, rfl⟩ := Option.map_eq_some_iff.mp landed
-  have height := List.find?_some found
-  have only : ∀ blk ∈ shared ++ [forked 741], (usableCandidate stakingRules blk.header.height
-      blk.input.anchor.minTotalStake blk.input.snapshot).isSome →
-        blk.header.height = 255 ∧ blk.input = decidedInput := by decide +kernel
-  simp only [beq_iff_eq] at height
-  subst height
-  obtain ⟨atDecision, isInput⟩ := only blk (List.mem_of_find?_eq_some found) usable
-  exact ⟨started.state, atDecision ▸ ledger, by rw [isInput]; rfl⟩
+/-- The composed theorem applies to every ledger that left the landed snapshot words: member 11's two
+votes at the fork take all the principal its bond holds there. -/
+private theorem fork_slashes {staking : L2Staking.State} (ledger : LedgerAt adapters 3 2 255 staking)
+    (words : decidedInput.snapshot = L2StakingProtocol.snapshotWords staking.snapshot) :
+    ∃ a b, DoubleSign verify chainId (compressedKey 2 11) a b ∧
+      TakesPrincipal adapters staking (report 261) 0 11 (reportOf a) (reportOf b) := by
+  obtain ⟨fork, x, y, members, first, second, -, ⟨xIn, yIn, atX, atY, differ, -⟩, signs,
+    ⟨signedX, inX, aboveX, -, commitX, -⟩, ⟨signedY, inY, aboveY, -, commitY, -⟩, -, slashes⟩ :=
+    conflicting_landings_slashable (rules := forkRules) (verify := verify) (chainId := chainId)
+      (origin := forkOrigin) (originKeys := [compressedKey 2 5]) (firstStart := forkRun 741)
+      (secondStart := forkRun 742) (firstRun := []) (secondRun := []) (report := reportOf)
+      (generation := 0) (unsettled := 3) (evidenceWindow := 2) (height := 257)
+      (binds_known [[], fallbackSet, candidateSet] 260 (by decide) (by decide +kernel)
+        (by decide +kernel))
+      (forkOpens 741 (by decide)) (forkOpens 742 (by decide)) rfl rfl rfl rfl (by decide +kernel)
+      (by decide +kernel) rfl rfl canonical reports (by decide)
+      ⟨forked 741, by decide +kernel, forked 742, by decide +kernel, rfl, rfl, by decide⟩
+  have atFork : ∀ x ∈ shared ++ [forked 741], ∀ y ∈ shared ++ [forked 742],
+      x.header.height = y.header.height → x.cometHash ≠ y.cometHash →
+        x = forked 741 ∧ y = forked 742 := by decide +kernel
+  have last : ∀ hash ∈ [741, 742], ∀ blk ∈ shared ++ [forked hash], 257 ≤ blk.header.height →
+      blk = forked hash := by decide +kernel
+  obtain ⟨rfl, rfl⟩ := atFork x xIn y yIn (atX.trans atY.symm) differ
+  subst atX
+  cases last 741 (by decide) signedX inX aboveX
+  cases last 742 (by decide) signedY inY aboveY
+  cases commitX
+  cases commitY
+  cases signs.symm.trans (show _ = some candidateSet by decide +kernel)
+  obtain ⟨a, -, b, -, doubled, takes⟩ := slashes 255 decidedInput rfl (by decide) (by decide +kernel)
+    (by decide +kernel) rfl rfl staking ledger words ⟨compressedKey 2 11, 2⟩ (by decide +kernel)
+    (by decide)
+  exact ⟨a, b, doubled, takes [] (report 261) (by decide) (by decide) rfl (Nat.zero_le _)⟩
 
--- Every premise of the composed theorem holds here, and the fork's set is the decided candidate.
-example := conflicting_landings_slashable (rules := forkRules) (verify := verify)
-  (chainId := chainId) (origin := forkOrigin) (originKeys := [compressedKey 2 5])
-  (firstStart := forkRun 741) (secondStart := forkRun 742) (firstRun := []) (secondRun := [])
-  (report := reportOf) (generation := 0) (height := 257)
-  (binds_known [[], fallbackSet, candidateSet] 260 (by decide) (by decide +kernel)
-    (by decide +kernel))
-  (forkOpens 741 (by decide)) (forkOpens 742 (by decide)) rfl rfl rfl rfl (by decide +kernel)
-  (by decide +kernel) rfl rfl canonical paysOut reports (by decide) forkLedger
-  ⟨forked 741, by decide +kernel, forked 742, by decide +kernel, rfl, rfl, by decide⟩
+-- The two ledgers left the same words and hold 2 and 3 units for member 11.
+private def raised : L2Staking.State := L2Staking.onBlockStart (L2Staking.runCalls adapters
+  (L2Staking.State.empty config) (historyWith (.topUp 0 unit))) 255 L2Staking.systemCaller 0 0 true
+private theorem raisedLedger : LedgerAt adapters 3 2 255 raised :=
+  ⟨config, historyWith (.topUp 0 unit), _, 0, 0, { state := raised }, rfl, by decide +kernel,
+    by decide +kernel, by decide +kernel, by decide +kernel, rfl⟩
+example := fork_slashes ledger rfl
+example := fork_slashes raisedLedger (by decide +kernel)
+example : [started.state, raised].map
+      (fun staking ↦ (L2Staking.bondAt staking 0).map L2Staking.Bond.effStake) =
+    [some (2 * unit), some (3 * unit)] := by decide +kernel
+
+-- The fork's set is the decided candidate.
 example : signingSet stakingRules forkOrigin [compressedKey 2 5]
       (landedInput (shared ++ [forked 741])) 257 = some candidateSet ∧
     commonSigners verify chainId candidateSet (signedBy candidateSet 257 741)

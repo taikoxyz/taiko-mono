@@ -24,8 +24,8 @@ example : update [a] [⟨20,1,maxPower-2⟩] = none ∧
     update [a] [⟨20,1,maxPower-3⟩] = some [⟨20,1,maxPower-3⟩,a] := by decide +kernel
 example : genesis 40 [] = none ∧ genesis 40 [a,⟨20,1,0⟩] = none := by decide +kernel
 
--- A key label or an address outside its width is no decoded update.
-example : update initial.next [⟨2^256,3,1⟩] = none ∧ update initial.next [⟨30,2^160,1⟩] = none := by
+-- A key or an address outside its width is no decoded update.
+example : update initial.next [⟨2^264,3,1⟩] = none ∧ update initial.next [⟨30,2^160,1⟩] = none := by
   decide +kernel
 
 end Etna.ValidatorStateRegression

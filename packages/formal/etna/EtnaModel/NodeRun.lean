@@ -6,17 +6,14 @@ the validator update that FinalizeBlock(H) returns. The rest of EL execution, th
 and consensus are outside the model. -/
 namespace Etna.Design.NodeRun
 open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules)
-open L2StakingProtocol (BlockStartInput ValidatorIdentity)
+open L2StakingProtocol (BlockStartInput cometValidators)
 
-/-- On `keys`, the adapter's key labels and addresses are injective and fit CometBFT's widths. No
-adapter is injective on every valid key, because there are more of them than 160-bit addresses, so
-each theorem names the keys it needs. That those keys have distinct addresses is a cryptographic
-premise. -/
-def lossless (identity : ValidatorIdentity) (keys : Hash → Prop) : Prop :=
+/-- On `keys`, the adapter's addresses are injective and fit 160 bits. No adapter is injective on
+every valid key, because there are more of them than 160-bit addresses, so each theorem names the
+keys it needs. That those keys have distinct addresses is a cryptographic premise. -/
+def lossless (address : Hash → Nat) (keys : Hash → Prop) : Prop :=
   ∀ key other, keys key → keys other →
-    identity.keyId key < limit256 ∧ identity.address key < 2^160 ∧
-      (identity.keyId key = identity.keyId other → key = other) ∧
-      (identity.address key = identity.address other → key = other)
+    address key < 2^160 ∧ (address key = address other → key = other)
 
 /-- The keys and powers of a CometBFT validator set. -/
 def cometWeights (set : List ValidatorState.Validator) : List (Hash × Nat) :=
@@ -25,11 +22,11 @@ def cometWeights (set : List ValidatorState.Validator) : List (Hash × Nat) :=
 /-- The leaves of the stock `validators_hash` of a 4.3 set: its keys and powers in CometBFT
 order. -/
 def stockLeaves (address : Hash → Nat) (members : List Member) : List (Hash × Nat) :=
-  cometWeights (ValidatorState.ordered (ValidatorIdentity.validators ⟨id, address⟩ members))
+  cometWeights (ValidatorState.ordered (cometValidators address members))
 
 /-- The keys and powers CometBFT receives for a 4.3 set. -/
-def weights (identity : ValidatorIdentity) (members : List Member) : List (Hash × Nat) :=
-  members.map fun m ↦ (identity.keyId m.key, m.power)
+def weights (members : List Member) : List (Hash × Nat) :=
+  members.map fun m ↦ (m.key, m.power)
 
 /-- Block H of a node's run: H's post-state staking, the validator state committed at H and the
 4.3 decision words of H's post-state. -/
@@ -55,16 +52,16 @@ def afterTransactions (height : Nat) (block : BlockInput) (staking : L2Staking.S
 /-- The blocks after the committed validator state `validators`. Each runs its block start and its
 transactions on its parent's post-state and applies the target to the validator state; a failure
 stops the run. -/
-def nodeRun (rules : Rules) (identity : ValidatorIdentity) (origin : GenerationOrigin)
+def nodeRun (rules : Rules) (address : Hash → Nat) (origin : GenerationOrigin)
     (chainGeneration : Nat) :
     L2Staking.State → ValidatorState.CommitState → List BlockInput → Option (List NodeBlock)
   | _, _, [] => some []
   | staking, validators, block :: rest => do
     let result ← L2StakingProtocol.blockStart rules staking origin validators chainGeneration
       block.toBlockStartInput
-    let next ← L2StakingProtocol.advanceValidators identity validators result.target
+    let next ← L2StakingProtocol.advanceValidators address validators result.target
     let post := afterTransactions (validators.height + 1) block result.staking
-    let later ← nodeRun rules identity origin chainGeneration post next rest
+    let later ← nodeRun rules address origin chainGeneration post next rest
     return ⟨post, next, ⟨L2StakingProtocol.snapshotWords post.snapshot,
       block.anchor, block.fallbackKeys⟩⟩ :: later
 

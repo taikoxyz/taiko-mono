@@ -42,13 +42,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Before any Lean/Lake runs: no build-time code, foreign imports or extra targets.
-      - name: Lint Lean sources and package configuration
+      # Before any Lean/Lake runs: no build-time code, foreign imports or extra targets. Model and
+      # Statements hold no proofs; imports only point down Proofs -> Statements -> Model and
+      # Vectors -> Model.
+      - name: Lint Lean sources, package configuration and the library import graph
         run: python3 scripts/lint_sources.py
-      # Model and Statements hold no proofs; imports only point down Proofs -> Statements -> Model
-      # and Vectors -> Model.
-      - name: Check the library import graph
-        run: python3 scripts/check_imports.py
       # Review the pinned authority bytes and exact rule evidence before expensive builds.
       - name: Check reviewed authorities and exact rule evidence
         run: |
