@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Build an Etna genesis for a new network.
+"""Build an alloc-only Etna genesis for a new network.
 
 Overlays the `pnpm genesis:gen` predeploys and the EIP-4788 and EIP-2935 system contracts on the
-base genesis and drops its stateRoot. Moves the devnet genesis to another chain id without 167001's
-predeploys. Refuses inputs that disagree with each other, or an L2 SignalService without
-`usesBeaconRoots`; `pnpm genesis:gen` checks the rest.
+base genesis and drops its stateRoot. Refuses inputs that disagree with each other, or an L2
+SignalService without `usesBeaconRoots`; `pnpm genesis:gen` checks the rest.
 """
 
 import argparse
@@ -24,7 +23,6 @@ HISTORY_RUNTIME = "0x3373fffffffffffffffffffffffffffffffffffffffe146046576020360
 # alethia-reth rejects any other genesis account key.
 ACCOUNT_FIELDS = ("balance", "nonce", "code", "storage")
 GENERATOR_FIELDS = ("contractName",)
-DEVNET_CHAIN_ID = 167001
 
 
 def address(value):
@@ -73,17 +71,6 @@ def normalized_alloc(alloc):
     return result
 
 
-def relabel_devnet(genesis, chain_id):
-    if genesis.get("config", {}).get("chainId") != DEVNET_CHAIN_ID or chain_id == DEVNET_CHAIN_ID:
-        return
-    genesis["config"]["chainId"] = chain_id
-    devnet_predeploy = re.compile(f"0x0?{DEVNET_CHAIN_ID}0{{20}}")
-    genesis["alloc"] = {
-        key: account for key, account in genesis.get("alloc", {}).items()
-        if not devnet_predeploy.match(address(key))
-    }
-
-
 def check_inputs(base, alloc, config, l1_signal_service, l1_inbox, l1_taiko_token):
     if base.get("config", {}).get("chainId") != config.get("chainId"):
         raise ValueError("predeploy config: chainId differs from the base genesis chain id")
@@ -115,7 +102,6 @@ def check_inputs(base, alloc, config, l1_signal_service, l1_inbox, l1_taiko_toke
 def build(base, predeploys, predeploy_config, l1_signal_service, l1_inbox, l1_taiko_token):
     genesis = copy.deepcopy(base)
     genesis.pop("stateRoot", None)
-    relabel_devnet(genesis, predeploy_config.get("chainId"))
     alloc = normalized_alloc(genesis.get("alloc", {}))
     alloc.update({
         key: genesis_account(account, "predeploy " + key)

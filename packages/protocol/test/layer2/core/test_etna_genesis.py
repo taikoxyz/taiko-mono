@@ -177,28 +177,8 @@ class EtnaGenesisBuilderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, diagnostic):
                 self._build(predeploys=predeploys)
 
-    def test_relabels_the_devnet_base_without_its_predeploys(self):
-        kept = {"0x" + "ab" * 20: {"balance": "1"}, "0x" + "167001" * 6 + "0" * 4: {"balance": "2"}}
-        self.base["alloc"] = {
-            **kept,
-            "1670010000000000000000000000000000000001": {"balance": "3"},
-            "0x0167001000000000000000000000000000010001": {"balance": "4"},
-        }
-        predeploys = self.predeploys
-        self.predeploys = {key.replace("167001", "167100"): account
-                           for key, account in predeploys.items()}
-        self.config["chainId"] = 167100
-        self.config["contractAddresses"] = {
-            name: value.replace("167001", "167100")
-            for name, value in self.config["contractAddresses"].items()
-        }
-        genesis = self._build()
-        self.assertEqual(genesis["config"], {**self.base["config"], "chainId": 167100})
-        self.assertEqual(set(genesis["alloc"]),
-                         {*kept, *self.predeploys, self.builder.ROOTS, self.builder.HISTORY})
-
-    def test_rejects_another_base_for_another_chain(self):
-        self.base["config"]["chainId"] = 167000
+    def test_rejects_predeploys_for_another_chain(self):
+        self.config["chainId"] = 167
         with self.assertRaisesRegex(ValueError, "chainId differs"):
             self._build()
 

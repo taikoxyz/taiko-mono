@@ -570,7 +570,9 @@ sign, consensus halts until enough of them return or governance recovery replace
    protocol addresses. The timestamp override alone does not install these contracts. Build the
    allocation with the Etna genesis builder,
    `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and
-   state root when initializing the Inbox.
+   state root when initializing the Inbox. For a chain id other than 167001, first set
+   `config.chainId` in the builder's base genesis and remove the accounts at 167001's constant
+   addresses.
 
 5. **Start the app**:
 
