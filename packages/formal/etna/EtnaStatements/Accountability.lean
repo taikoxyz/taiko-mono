@@ -1,0 +1,184 @@
+import EtnaModel.Accountability
+
+namespace Etna.Design.Statements
+open PerBlockCommittee PerBlockGuest LandingSegment Accountability
+open L2Staking (Bond bondForKey runCalls paidOut)
+
+/-- Two commits that pass the guest's check for one member list at one height and round, for
+different block ids, share signing members that hold more than a third of its voting power.
+Each of them has two counted precommits, one in each commit: the vote pair STAKE-4.1-32
+accepts. -/
+def SameRoundDoubleSign : Prop :=
+  ∀ {rules : Rules} {verify : VerifyVote} {chainId : String} {height : Nat}
+      {firstHash secondHash : Hash} {members : List Member} {first second : Commit},
+    validCommit rules verify chainId height firstHash members first = true →
+    validCommit rules verify chainId height secondHash members second = true →
+    first.round = second.round →
+    first.blockId ≠ second.blockId →
+    votingPower members < 3 * votingPower (commonSigners verify chainId members first second) ∧
+    ∀ member ∈ commonSigners verify chainId members first second, member ∈ members ∧
+      ∃ a ∈ first.votes, ∃ b ∈ second.votes, DoubleSign verify chainId member.key a b
+
+/-- Conflicting landings implicate a third of one signing set (section 1, "Finality"). Take two
+runs of consecutive accepted landings from the generation origin, under the premises of
+`landed_run_covered`, that land different blocks, by Comet hash, at some height. At the lowest
+such height `fork`, both runs give the same signing set, `members`, up to the order of its list.
+Each run lands a block at or above its fork block whose commit for `members` covers it. The
+members with counted precommits in both commits hold more than a third of the set's power. When
+the two commits share a height and round, each such member signed a same-round pair, the vote
+pair STAKE-4.1-32 slashes. When they differ in height or round, this is the cross-height or
+cross-round case: the two commits attribute the common signers, but STAKE-4.1-32 slashes only a
+same-round pair. -/
+def ConflictingLandingsImplicateThird : Prop :=
+  ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
+      {originKeys : List Hash} {firstStart secondStart : Segment}
+      {firstRun secondRun : List Segment} {first second : List SegmentBlock} {height : Nat},
+    rules.SetHashBinds (setsRead rules origin originKeys
+      ((firstStart :: firstRun) ++ secondStart :: secondRun)) →
+    (∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input) →
+    (∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input) →
+    firstStart.checkpoint.height = origin.height →
+    secondStart.checkpoint.height = origin.height →
+    consecutive (firstStart :: firstRun) = true →
+    consecutive (secondStart :: secondRun) = true →
+    (∀ seg ∈ firstStart :: firstRun,
+      acceptSegment rules verify chainId origin originKeys seg = true) →
+    (∀ seg ∈ secondStart :: secondRun,
+      acceptSegment rules verify chainId origin originKeys seg = true) →
+    (firstStart :: firstRun).flatMap Segment.blocks = first →
+    (secondStart :: secondRun).flatMap Segment.blocks = second →
+    ConflictAt first second height →
+    ∃ fork x y members firstCommit secondCommit,
+      fork ≤ height ∧ ForkAt first second fork x y ∧
+      signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
+      Option.Rel List.Perm (some members)
+        (signingSet rules.committee origin originKeys (landedInput second) fork) ∧
+      Certifies rules verify chainId members first x firstCommit ∧
+      Certifies rules verify chainId members second y secondCommit ∧
+      votingPower members <
+        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+      (firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+        ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+          ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+            DoubleSign verify chainId member.key a b)
+
+/-- Candidate signers remain accountable even when the decision uses a retained snapshot.
+On one ledger history (`LedgerAt`), each member held its seat at the last full store. It can
+sign through exit + 129 at the latest. Before the signing height plus the unsettled limit
+and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left.
+Registration, token payments and back-pressure have their stated premises (STAKE-4.1-28a).
+`calls` continue that history, so the result does not cross a governance recovery below `decided`.
+Such a recovery voids a registration above its checkpoint, and on the new ledger the bond can exit
+earlier (RECOV-8-59, LIMIT-12-25). -/
+def CandidateDoubleSignSlashable : Prop :=
+  ∀ {adapters : L2Staking.Adapters} {address : Hash → Nat} {rules : Rules}
+      {origin : GenerationOrigin} {originKeys : List Hash} {inputAt : Nat → Option DecisionInput}
+      {unsettled evidenceWindow : Nat} {started : L2Staking.State} {decided : Nat} {anchor : Anchor}
+      {fallbackKeys : List Hash} {members : List Member},
+    CanonicalRegistration adapters address →
+    PaysOut adapters →
+    LedgerAt adapters unsettled evidenceWindow decided started →
+    origin.height < decided →
+    inputAt decided =
+      some ⟨L2StakingProtocol.snapshotWords started.snapshot, anchor, fallbackKeys⟩ →
+    anchor.minTotalStake < limit256 ∧ anchor.fallbackKeysHash < limit256 →
+    usableCandidate rules decided anchor.minTotalStake
+      (L2StakingProtocol.snapshotWords started.snapshot) = some members →
+    signingSet rules origin originKeys inputAt (decided + 2) = some members ∧
+    (∀ checkpoint height, decided + 2 + unsettled ≤ height →
+      L2StakingProtocol.withinUnsettled unsettled checkpoint height = true →
+        decided + 2 ≤ checkpoint) ∧
+    ∃ stored since, L2Staking.Reachable adapters stored ∧
+      started = runCalls adapters stored since ∧
+      stored.snapshot = L2Staking.buildSnapshot stored started.snapshot.lastFullStoreHeight ∧
+      started.snapshot = { stored.snapshot with height := decided } ∧
+      ∀ member ∈ members, 0 < member.power ∧
+      ∃ id seat bond, bondForKey started (address member.key) = some id ∧
+        L2Staking.bondInSeat stored seat = some id ∧ L2Staking.bondAt stored id = some bond ∧
+        member.power = bond.effStake / stored.config.vpUnit ∧
+        ∀ (calls : List (Nat × L2Staking.Call)) (report : L2Staking.Context),
+          (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ report.height) →
+          report.height < decided + 2 + unsettled + evidenceWindow → report.entered = false →
+          ∃ held, L2Staking.bondAt (runCalls adapters started calls) id = some held ∧
+            held.withdrawn = false ∧
+            decided + 2 ≤ held.exitHeight + L2Staking.storeInterval + 1 ∧
+            bondForKey (runCalls adapters started calls) (address member.key) = some id ∧
+            (0 < held.effStake → ∀ gen a b sigA sigB,
+              L2Staking.doubleSign (runCalls adapters started calls) adapters gen a b sigA
+                sigB = some id →
+              ∃ result, L2Staking.execute (runCalls adapters started calls) adapters report
+                  (.slashDoubleSign gen a b sigA sigB) = some result ∧
+                (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
+                paidOut result.transfers = held.effStake)
+
+/-- Accountable finality (section 1, "Finality" and "Slashing scope"), from the landings to the
+stake. Take two runs of accepted landings as in `conflicting_landings_implicate_third`. Let the set
+that signs the fork height be a candidate, and let the two commits share a height and round. The
+candidate was decided two blocks below the fork, from the ledger after that block's start. Then the
+members that signed both commits hold more than a third of the set's power, and until U plus the
+evidence window past the fork a report of each one's two votes takes all the principal its bond
+still holds. `calls` are the staking calls since that block start, on either side of the fork.
+
+The ledger premise is about execution: the snapshot words of a landed block whose candidate is usable
+are those its successful block start left. `TakesPrincipal` needs the signer's address to be nonzero and
+the commits' generation not to be past the ledger's. As in `candidate_double_sign_slashable`, a
+governance recovery below the deciding block ends the ledger's history and is not covered. -/
+def ConflictingLandingsSlashable : Prop :=
+  ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
+      {originKeys : List Hash} {firstStart secondStart : Segment}
+      {firstRun secondRun : List Segment} {first second : List SegmentBlock}
+      {adapters : L2Staking.Adapters} {address : Hash → Nat} {report : Vote → Report}
+      {generation unsettled evidenceWindow : Nat} {height : Nat},
+    rules.SetHashBinds (setsRead rules origin originKeys
+      ((firstStart :: firstRun) ++ secondStart :: secondRun)) →
+    (∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input) →
+    (∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input) →
+    firstStart.checkpoint.height = origin.height →
+    secondStart.checkpoint.height = origin.height →
+    consecutive (firstStart :: firstRun) = true →
+    consecutive (secondStart :: secondRun) = true →
+    (∀ seg ∈ firstStart :: firstRun,
+      acceptSegment rules verify chainId origin originKeys seg = true) →
+    (∀ seg ∈ secondStart :: secondRun,
+      acceptSegment rules verify chainId origin originKeys seg = true) →
+    (firstStart :: firstRun).flatMap Segment.blocks = first →
+    (secondStart :: secondRun).flatMap Segment.blocks = second →
+    CanonicalRegistration adapters address →
+    PaysOut adapters →
+    ReportsVotes verify chainId generation address adapters.recoverVote report →
+    generation < limit48 →
+    (∀ decided input, landedInput first decided = some input →
+      (usableCandidate rules.committee decided input.anchor.minTotalStake input.snapshot).isSome →
+      ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
+        input.snapshot = L2StakingProtocol.snapshotWords started.snapshot) →
+    ConflictAt first second height →
+    ∃ fork x y members firstCommit secondCommit,
+      fork ≤ height ∧ ForkAt first second fork x y ∧
+      signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
+      Certifies rules verify chainId members first x firstCommit ∧
+      Certifies rules verify chainId members second y secondCommit ∧
+      votingPower members <
+        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+      ∀ decided input, fork = decided + 2 → origin.height < decided →
+        landedInput first decided = some input →
+        (usableCandidate rules.committee decided input.anchor.minTotalStake
+          input.snapshot).isSome →
+        firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+        ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
+          input.snapshot = L2StakingProtocol.snapshotWords started.snapshot ∧
+          ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+            address member.key ≠ 0 →
+            ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+              DoubleSign verify chainId member.key a b ∧
+              ∀ (calls : List (Nat × L2Staking.Call)) (ctx : L2Staking.Context),
+                (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ ctx.height) →
+                ctx.height < fork + unsettled + evidenceWindow → ctx.entered = false →
+                generation ≤ (runCalls adapters started calls).generation →
+                TakesPrincipal adapters (runCalls adapters started calls) ctx generation
+                  (address member.key) (report a) (report b)
+
+end Etna.Design.Statements

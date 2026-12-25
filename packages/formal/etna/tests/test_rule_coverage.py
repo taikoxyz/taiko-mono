@@ -31,8 +31,8 @@ class RuleCoverageTests(unittest.TestCase):
                 edit_docs(repo)
             config = copy.deepcopy(CONFIG)
             if repin:
-                for key in ('source', 'index_source'):
-                    config[key]['sha256'] = hashlib.sha256((repo/config[key]['path']).read_bytes()).hexdigest()
+                for path in config['sources']:
+                    config['sources'][path] = hashlib.sha256((repo/path).read_bytes()).hexdigest()
             if edit_config:
                 edit_config(config)
             (root/coverage.CONFIG).write_text(json.dumps(config))
@@ -96,14 +96,14 @@ class RuleCoverageTests(unittest.TestCase):
         def edit(repo):
             path = repo/rules.INDEX_PATH
             path.write_text(path.read_text().replace('Proof completeness','Proof soundness',1))
-        with self.assertRaisesRegex(ValueError, 'index digest mismatch'):
+        with self.assertRaisesRegex(ValueError, 'digest mismatch: '+rules.INDEX_PATH):
             self.rows(edit_docs=edit)
 
     def test_marker_only_edit_is_rejected(self):
         def edit(repo):
             path = repo/rules.SPEC_PATH
             path.write_text(path.read_text().replace('**[LAND-6.1-1]**','**[LAND-6.1-1a]**',1))
-        with self.assertRaisesRegex(ValueError, 'spec digest mismatch'):
+        with self.assertRaisesRegex(ValueError, 'digest mismatch: '+rules.SPEC_PATH):
             self.rows(edit_docs=edit)
 
     def test_markers_must_match_index(self):
@@ -114,9 +114,6 @@ class RuleCoverageTests(unittest.TestCase):
             path.write_text(text.replace(row+'\n','',1))
         with self.assertRaisesRegex(ValueError, 'markers and INDEX rows differ'):
             self.rows(edit_docs=edit, repin=True)
-
-    def test_committed_report_is_fresh(self):
-        self.assertEqual((ROOT/rules.REPORT).read_text(), rules.render(rules.rule_rows()))
 
     def test_every_index_id_is_recorded_once(self):
         rows = self.rows()

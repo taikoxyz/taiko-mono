@@ -1,200 +1,152 @@
 {
-  "schema_version": 4,
-  "scope": "conditional decoded specification property only",
-  "source": {
-    "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-25",
-    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
-    "sha256": "2d946e000e0af088f8c36060576d9cfcaaef0c940590b6aa0a22978018ab60e8"
-  },
-  "acceptance_source": {
-    "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-25",
-    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
-    "sha256": "ce99a3fbf596d61c083de18bcb7668516c1f6c73a3f18054822bb6ab3b93e1be"
-  },
-  "anchorless_source": {
-    "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-25",
-    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
-    "sha256": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2"
-  },
-  "switch_source": {
-    "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-25",
-    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
-    "sha256": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331"
-  },
-  "index_source": {
-    "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-25",
-    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
-    "sha256": "4acb53cf1c853ed83f65ab3b01cadf3b297a8adcdefc93a55351dfaffc00b716"
+  "schema_version": 5,
+  "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
+  "sources": {
+    "packages/protocol/docs/etna/SPEC.md": "2d946e000e0af088f8c36060576d9cfcaaef0c940590b6aa0a22978018ab60e8",
+    "packages/protocol/docs/etna/ACCEPTANCE.md": "ce99a3fbf596d61c083de18bcb7668516c1f6c73a3f18054822bb6ab3b93e1be",
+    "packages/protocol/docs/etna/ANCHORLESS.md": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2",
+    "packages/protocol/docs/etna/SWITCH.md": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331",
+    "packages/protocol/docs/etna/rules/INDEX.md": "4acb53cf1c853ed83f65ab3b01cadf3b297a8adcdefc93a55351dfaffc00b716"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
     "weighted_quorum": "Both commits are checked against one supplied list of members and their voting powers. Signature verification, committee authentication and stake backing are external.",
-    "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds the landings’ checkpoints and those saved up to the start write, with usesBeaconRoots false. The latter are inputs: block 0’s on a new network, and on a switching network the Unzen Inbox’s, which the Unzen proofs authenticate.",
-    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings and nonce invalidation. Upgrades are outside them. The settlement rollback after verifier failure (RECOV-8-27) lowers c; verifier_rollback covers it.",
-    "settlement_committee": "Every landing since the last rollback is certified, which VerifierSound gives, and its reference block is on the same L1 chain as the Inbox. A terminal block’s post-state opening returns its executed post-state. Two valid sets have one validator-set hash exactly when they list the same members, and a fallbackKeysHash opens to one set: both hashes are taken as ideal. Vote verification, header opening and the statement encoding are adapters. That the same set signed no conflicting block is accountable_finality, not this claim.",
-    "verifier_rollback": "The rollback is the specification’s, not a contract’s: no contract holds rollback code, and the DAO’s upgrade must do what the model does. It is one atomic step that names the state before the first bad landing as trusted and returns each message left RETRIABLE since then to NEW. Finding that landing, pausing, payments and other contracts’ state derived from bad checkpoints, the staking ledger and node rules are outside. Checkpoints saved up to the start write are inputs. The recovery nonce plus one fits in a uint256.",
-    "accountable_finality": "Two valid sets have one validator-set hash exactly when they list the same members: an ideal hash, which stock_hash_binds_sets derives for one pair of sets from collision resistance. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
-    "candidate_slashing": "Calls from the empty ledger through the decision have nondecreasing heights. Later calls lie between the decision and the report. The ledger is reachable from its empty state, registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
-    "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled."
+    "fund_safety": "VerifierSound is a premise: both proof systems, their guests and the statement encoding are sound. No premise is about consensus. The start write supplies the root (S, hash). The DAO authenticates it at initialization (START-10-5). On a switching network setEtnaGenesis reads it from the Unzen Inbox (LAND-6.1-8a). Hashing, the verifier, Merkle checks, EL execution and L1 reads are adapters, and the L1 SignalService holds the landings’ checkpoints and those saved up to the start write, with usesBeaconRoots false. A message must be NEW when the run begins. The checkpoints saved up to the start write are inputs: block 0’s on a new network, and on a switching network the Unzen Inbox’s, which the Unzen proofs authenticate.",
+    "checkpoint_growth": "The modeled calls are the Inbox’s land, recover, owner settings, schedule calls and nonce invalidation. Upgrades are outside them. The settlement rollback after verifier failure (RECOV-8-27) lowers c; verifier_rollback covers it.",
+    "settlement_committee": "Every landing since the last rollback is certified, which VerifierSound gives, and its reference block is on the same L1 chain as the Inbox. A terminal block’s post-state opening returns its executed post-state. No two different sets that the landings leading to a checkpoint read have one hash, validator sets and opened fallback key lists alike. Vote verification, header opening and the statement encoding are adapters. That the same set signed no conflicting block is accountable_finality, not this claim.",
+    "verifier_rollback": "The rollback is the specification’s, not a contract’s: no contract holds rollback code, and the DAO’s upgrade must do what the model does. It is one atomic step that names the state before the first bad landing as trusted and returns each message left RETRIABLE since then to NEW. Finding that landing, pausing, payments and other contracts’ state derived from bad checkpoints, the staking ledger and node rules are outside. Checkpoints saved up to the start write are inputs, and a message must be NEW at that write. The recovery nonce plus one fits in a uint256.",
+    "accountable_finality": "Two valid sets that the runs read have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives for one pair of sets from collision resistance. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. Runs conflict when their Comet hashes differ; that equal Comet hashes give one EL hash is the execution check of PROOF-6.2-20, which is not modeled. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
+    "candidate_slashing": "The ledger at the decision ends one history of calls in height order from the empty ledger, and later calls lie between the decision and the report. A governance recovery below the decision voids the calls above its checkpoint, so a bond registered there is gone and an exit can come earlier on the new ledger (RECOV-8-59, LIMIT-12-25). That case is not covered. Registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-4), token payments of held principal succeed, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
+    "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture ends the seat only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted. The verifier-failure rollback and governance recovery are not modeled.",
+    "rules_schedule": "The modeled writes of slot 260 are scheduleRules, scheduleStop and recover, and recover starts another generation. Both anchors are fresh for the block, as rule 7 requires. Reading slot 260 at the anchor, deriving the ruleset’s transition function and the enforcement by nodes, guests and L1 are external."
   },
   "design_pending": [],
-  "claims": [
-    {
-      "id": "ETNA-22425-MISS-BITMAP",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "A successful decoded non-initial bitmap sets a bit exactly when a parent validator with a non-COMMIT flag maps to that live seat. Every bit at seat 128 or higher is clear.",
-      "assumptions": ["decoded_bitmap"],
-      "evidence": {
-        "CURRENT_EN-55689b4d3597ab32": [
-          "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
-          "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
-        ]
-      }
+  "claims": {
+    "MissBitmapBitIff": {
+      "statement": "Etna.Design.Statements.MissBitmapBitIff",
+      "theorem": "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
+      "assumptions": ["decoded_bitmap"]
     },
-    {
-      "id": "ETNA-22425-QUORUM-INTERSECTION",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "Two commits that pass the guest’s commit check for one weighted member list have common signing members holding more than one third of its total voting power.",
-      "assumptions": ["weighted_quorum"],
-      "evidence": {
-        "CURRENT_EN-a99589378d97c9be": [
-          "Etna.Design.PerBlockGuest.validCommits_overlap"
-        ]
-      }
+    "MissBitmapHighBitsClear": {
+      "statement": "Etna.Design.Statements.MissBitmapHighBitsClear",
+      "theorem": "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear",
+      "assumptions": ["decoded_bitmap"]
     },
-    {
-      "id": "ETNA-22425-FUNDS",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "Every slot 257 record and landing checkpoint the Inbox holds ends a chain of certified landings from the start write’s record, and every message the L1 Bridge leaves RETRIABLE or DONE was proven against the state root of such a checkpoint or of one the SignalService held at the start, whatever the committee or the fallback key set signs.",
-      "assumptions": ["fund_safety"],
-      "evidence": {
-        "CURRENT_EN-14d34de087a6d392": [
-          "Etna.Design.Funds.reachable_checkpoints_certified",
-          "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint"
-        ]
-      }
+    "ValidCommitsOverlap": {
+      "statement": "Etna.Design.Statements.ValidCommitsOverlap",
+      "theorem": "Etna.Design.PerBlockGuest.validCommits_overlap",
+      "assumptions": ["weighted_quorum"]
     },
-    {
-      "id": "ETNA-22425-CHECKPOINT-GROWTH",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "No modeled Inbox call lowers c, changes a slot 257 record at or below c or changes a SignalService checkpoint a landing saved.",
-      "assumptions": ["checkpoint_growth"],
-      "evidence": {
-        "CURRENT_EN-1317186b0c6d9769": [
-          "Etna.Design.Funds.checkpoints_only_grow"
-        ]
-      }
+    "ReachableSeatBijection": {
+      "statement": "Etna.Design.Statements.ReachableSeatBijection",
+      "theorem": "Etna.Design.L2Staking.reachable_seat_bijection",
+      "assumptions": ["staking_ledger"]
     },
-    {
-      "id": "ETNA-22425-SETTLEMENT-SIGNED",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "While every landing the Inbox holds is certified, whatever sequence of landings, recoveries, settings calls and rollbacks led to it, every checkpoint it holds above S, and every one a landing saved in the SignalService, was signed by more than two-thirds of the voting power of the set that 4.3 gives its height.",
-      "assumptions": ["settlement_committee"],
-      "evidence": {
-        "CURRENT_EN-6f1f4c2fc991c6a4": [
-          "Etna.Design.Settlement.landed_checkpoints_signed"
-        ]
-      }
+    "ReachableSeatedEligible": {
+      "statement": "Etna.Design.Statements.ReachableSeatedEligible",
+      "theorem": "Etna.Design.L2Staking.reachable_seated_eligible",
+      "assumptions": ["staking_ledger"]
     },
-    {
-      "id": "ETNA-22425-VERIFIER-ROLLBACK",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "After any landings that a failed verifier accepted, the settlement rollback restores exactly the checkpoint, landing records and landing checkpoints from before the first of them, and leaves no earlier recovery authorization usable. From then on, a message the L1 Bridge completes, on a retry too, is proven against a checkpoint from before the start or one that the 4.3 committee signed.",
-      "assumptions": ["settlement_committee", "verifier_rollback"],
-      "evidence": {
-        "CURRENT_EN-6a2e863778c29ac9": [
-          "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints",
-          "Etna.Design.Settlement.rollback_restores_trusted",
-          "Etna.Design.Settlement.rollback_voids_authorizations"
-        ]
-      }
+    "BlockStartReleasesMissed": {
+      "statement": "Etna.Design.Statements.BlockStartReleasesMissed",
+      "theorem": "Etna.Design.L2Staking.block_start_releases_missed",
+      "assumptions": ["staking_ledger"]
     },
-    {
-      "id": "ETNA-22425-ACCOUNTABLE-FINALITY",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "Two runs of accepted landings that land different blocks at one height implicate members with more than a third of one signing set’s power, each signing both covering commits.",
-      "assumptions": ["accountable_finality"],
-      "evidence": {
-        "CURRENT_EN-1317186b0c6d9769": [
-          "Etna.Design.Accountability.conflicting_landings_implicate_third"
-        ]
-      }
+    "ReachableSnapshotPower": {
+      "statement": "Etna.Design.Statements.ReachableSnapshotPower",
+      "theorem": "Etna.Design.L2Staking.reachable_snapshot_power",
+      "assumptions": ["staking_ledger"]
     },
-    {
-      "id": "ETNA-22425-CANDIDATE-SLASHABLE",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "A candidate member signed at most 129 blocks after exit. Its bond remains unwithdrawn until U plus the evidence window after the signing height. A valid same-round double-sign report before that bound takes all remaining principal.",
-      "assumptions": ["candidate_slashing"],
-      "evidence": {
-        "CURRENT_EN-f0494e20f505e8af": [
-          "Etna.Design.Accountability.candidate_double_sign_slashable",
-          "Etna.Design.Accountability.same_round_double_sign"
-        ]
-      }
+    "ForfeitedNeverSeated": {
+      "statement": "Etna.Design.Statements.ForfeitedNeverSeated",
+      "theorem": "Etna.Design.L2Staking.forfeited_never_seated",
+      "assumptions": ["staking_ledger"]
     },
-    {
-      "id": "ETNA-22425-STAKING-LEDGER",
-      "status": "proved",
-      "scope": "conditional decoded specification property only",
-      "description": "Over any run of modeled staking calls and block starts from the empty ledger, seats and bonds stay in one-to-one agreement below n_max, a seated bond is unwithdrawn, has no exit and meets the live minStake, minStake stays in the uint256 range at or above vp_unit, an update releases exactly the seats below it, no occupied seat’s miss count reaches missReleaseLimit after a block start, every snapshot power is at least 1 and fits 64 bits, a bond forfeited below height 2^48 − 1 never holds a seat again, and every token taken in is paid out or held as some bond’s principal.",
-      "assumptions": ["staking_ledger"],
-      "evidence": {
-        "CURRENT_EN-9bfc65b2b3a13b6a": [
-          "Etna.Design.L2Staking.forfeited_never_seated",
-          "Etna.Design.L2Staking.reachable_seat_bijection",
-          "Etna.Design.L2Staking.reachable_seated_eligible"
-        ],
-        "CURRENT_EN-8beeae4fe8c1e61a": [
-          "Etna.Design.L2Staking.reachable_seat_bijection"
-        ],
-        "CURRENT_EN-2fea552454487130": [
-          "Etna.Design.L2Staking.reachable_snapshot_power"
-        ],
-        "CURRENT_EN-f231e6e84c4b3083": [
-          "Etna.Design.L2Staking.run_conserves_principal"
-        ],
-        "CURRENT_EN-940f282c2842edb5": [
-          "Etna.Design.L2Staking.block_start_releases_missed",
-          "Etna.Design.L2Staking.run_conserves_principal"
-        ],
-        "CURRENT_EN-4c6772a85c3ff307": [
-          "Etna.Design.L2Staking.forfeited_never_seated"
-        ],
-        "CURRENT_EN-9d76fc34264a6bdb": [
-          "Etna.Design.L2Staking.reachable_snapshot_power"
-        ],
-        "CURRENT_EN-61d9c05c857d75c6": [
-          "Etna.Design.L2Staking.reachable_min_stake",
-          "Etna.Design.L2Staking.set_min_stake_release_iff"
-        ]
-      }
+    "RunConservesPrincipal": {
+      "statement": "Etna.Design.Statements.RunConservesPrincipal",
+      "theorem": "Etna.Design.L2Staking.run_conserves_principal",
+      "assumptions": ["staking_ledger"]
+    },
+    "ReachableMinStake": {
+      "statement": "Etna.Design.Statements.ReachableMinStake",
+      "theorem": "Etna.Design.L2Staking.reachable_min_stake",
+      "assumptions": ["staking_ledger"]
+    },
+    "SetMinStakeReleaseIff": {
+      "statement": "Etna.Design.Statements.SetMinStakeReleaseIff",
+      "theorem": "Etna.Design.L2Staking.set_min_stake_release_iff",
+      "assumptions": ["staking_ledger"]
+    },
+    "PrincipalLossHasCause": {
+      "statement": "Etna.Design.Statements.PrincipalLossHasCause",
+      "theorem": "Etna.Design.L2Staking.principal_loss_has_cause",
+      "assumptions": ["staking_ledger"]
+    },
+    "FreshAnchorsAgreeOnSchedule": {
+      "statement": "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
+      "theorem": "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule",
+      "assumptions": ["rules_schedule"]
+    },
+    "ReachableCheckpointsCertified": {
+      "statement": "Etna.Design.Statements.ReachableCheckpointsCertified",
+      "theorem": "Etna.Design.Funds.reachable_checkpoints_certified",
+      "assumptions": ["fund_safety"]
+    },
+    "CheckpointsOnlyGrow": {
+      "statement": "Etna.Design.Statements.CheckpointsOnlyGrow",
+      "theorem": "Etna.Design.Funds.checkpoints_only_grow",
+      "assumptions": ["checkpoint_growth"]
+    },
+    "ConsumedMessageProvenAgainstSavedCheckpoint": {
+      "statement": "Etna.Design.Statements.ConsumedMessageProvenAgainstSavedCheckpoint",
+      "theorem": "Etna.Design.Funds.consumed_message_proven_against_saved_checkpoint",
+      "assumptions": ["fund_safety"]
+    },
+    "LandedCheckpointsSigned": {
+      "statement": "Etna.Design.Statements.LandedCheckpointsSigned",
+      "theorem": "Etna.Design.Settlement.landed_checkpoints_signed",
+      "assumptions": ["settlement_committee"]
+    },
+    "BridgePaysForSignedCheckpoints": {
+      "statement": "Etna.Design.Statements.BridgePaysForSignedCheckpoints",
+      "theorem": "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints",
+      "assumptions": ["settlement_committee", "verifier_rollback"]
+    },
+    "RollbackRestoresTrusted": {
+      "statement": "Etna.Design.Statements.RollbackRestoresTrusted",
+      "theorem": "Etna.Design.Settlement.rollback_restores_trusted",
+      "assumptions": ["settlement_committee", "verifier_rollback"]
+    },
+    "RollbackVoidsAuthorizations": {
+      "statement": "Etna.Design.Statements.RollbackVoidsAuthorizations",
+      "theorem": "Etna.Design.Settlement.rollback_voids_authorizations",
+      "assumptions": ["settlement_committee", "verifier_rollback"]
+    },
+    "SameRoundDoubleSign": {
+      "statement": "Etna.Design.Statements.SameRoundDoubleSign",
+      "theorem": "Etna.Design.Accountability.same_round_double_sign",
+      "assumptions": ["candidate_slashing"]
+    },
+    "ConflictingLandingsImplicateThird": {
+      "statement": "Etna.Design.Statements.ConflictingLandingsImplicateThird",
+      "theorem": "Etna.Design.Accountability.conflicting_landings_implicate_third",
+      "assumptions": ["accountable_finality"]
+    },
+    "CandidateDoubleSignSlashable": {
+      "statement": "Etna.Design.Statements.CandidateDoubleSignSlashable",
+      "theorem": "Etna.Design.Accountability.candidate_double_sign_slashable",
+      "assumptions": ["candidate_slashing"]
+    },
+    "ConflictingLandingsSlashable": {
+      "statement": "Etna.Design.Statements.ConflictingLandingsSlashable",
+      "theorem": "Etna.Design.Accountability.conflicting_landings_slashable",
+      "assumptions": ["accountable_finality", "candidate_slashing"]
     }
-  ],
+  },
   "evidence": {
     "BACKP-6.4-1": {
       "reason": "A decoded height accepted by the bound check has at most U blocks above the supplied checkpoint. Anchor and checkpoint authentication remain external.",
       "theorems": ["Etna.Design.L2StakingProtocol.bound_caps_unsettled"]
-    },
-    "BACKP-6.4-2": {
-      "reason": "The target constant satisfies the decoded range for U. Encoding and config-hash binding remain external.",
-      "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
-    },
-    "BACKP-6.4-4": {
-      "reason": "The modeled target U = 151200 passes the range check. Deployment selection and time estimates remain external.",
-      "theorems": ["Etna.Design.L2StakingProtocol.target_unsettled_valid"]
     },
     "BATCH-6.3-10": {
       "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the checkpoint write succeeds.",
@@ -204,7 +156,7 @@
       ]
     },
     "COMM-4.3-1": {
-      "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. Over any sequence of landings and recoveries, every checkpoint the Inbox holds above S has a commit of more than two-thirds of that set’s power, under the premises of PROOF-6.2-12, VerifierSound and an ideal fallback key hash. How nodes hand over at a recovery is not modeled.",
+      "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. Over any sequence of landings and recoveries, every checkpoint the Inbox holds above S has a commit of more than two-thirds of that set’s power, under the premises of PROOF-6.2-12, VerifierSound and no collision between the fallback key lists that the landings open. How nodes hand over at a recovery is not modeled.",
       "theorems": [
         "Etna.Design.LandingSegment.landed_run_covered",
         "Etna.Design.NodeRun.node_signs_4_3",
@@ -213,14 +165,14 @@
       ]
     },
     "COMM-4.3-13": {
-      "reason": "FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and over the run each height is signed by signingSet’s set, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths.",
+      "reason": "FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and over the run each height is signed by signingSet’s set, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths.",
       "theorems": [
         "Etna.Design.NodeRun.node_signs_4_3",
         "Etna.Design.NodeRun.node_update_accepted"
       ]
     },
     "COMM-4.3-13a": {
-      "reason": "Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it; a commit by the outgoing set is required where the set changes. In a node’s run one update list moves CometBFT to the whole decided set at H + 2, a target sharing no key with the set for H + 1 included, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. A regression switches to the fallback key set and back.",
+      "reason": "Over consecutive accepted decoded landings, the set that signs each H + 2 is the whole 4.3 decision at H, candidate or fallback, and the header of H + 1 commits it; a commit by the outgoing set is required where the set changes. In a node’s run one update list moves CometBFT to the whole decided set at H + 2, a target sharing no key with the set for H + 1 included, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths. A regression switches to the fallback key set and back.",
       "theorems": [
         "Etna.Design.LandingSegment.landed_run_covered",
         "Etna.Design.NodeRun.node_signs_4_3",
@@ -228,7 +180,7 @@
       ]
     },
     "COMM-4.3-16": {
-      "reason": "In a node’s run the set that signs each H + 2 is signingSet’s, a function of the origin record for o + 1 and o + 2 and of H’s post-state decision words and anchor after that, re-decided at every block with no dependence on earlier sets; stock CometBFT accepts any valid target whatever its power change, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Under execution equivalence the guest derives the same set at every landed height.",
+      "reason": "In a node’s run the set that signs each H + 2 is signingSet’s, a function of the origin record for o + 1 and o + 2 and of H’s post-state decision words and anchor after that, re-decided at every block with no dependence on earlier sets; stock CometBFT accepts any valid target whatever its power change, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths. Under execution equivalence the guest derives the same set at every landed height.",
       "theorems": [
         "Etna.Design.NodeRun.node_signs_4_3",
         "Etna.Design.NodeRun.node_signs_landed",
@@ -236,11 +188,8 @@
       ]
     },
     "COMM-4.3-18": {
-      "reason": "An accepted decoded threshold update requires the configured owner as caller. With fallbackKeysHash keccak256 over the ENC-A-36a preimage and keccak256 collision-free, an accepted key list is the only one under its hash.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.threshold_requires_owner",
-        "Etna.Design.PerBlockCommittee.fallback_opening_unique"
-      ]
+      "reason": "With fallbackKeysHash keccak256 over the ENC-A-36a preimage and keccak256 collision-free, an accepted key list is the only one under its hash.",
+      "theorems": ["Etna.Design.PerBlockCommittee.fallback_opening_unique"]
     },
     "COMM-4.3-19": {
       "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback, every landed height of the new generation is signed by the fallback key set. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled; the sentinel anchors are a premise.",
@@ -263,7 +212,7 @@
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "COMM-4.3-8": {
-      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
+      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
       "theorems": [
         "Etna.Design.NodeRun.node_update_accepted",
         "Etna.Design.PerBlockCommittee.candidateMembers_valid",
@@ -282,7 +231,7 @@
       ]
     },
     "COMM-4.3-9": {
-      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s key labels and addresses are injective on valid keys and fit CometBFT’s widths. After either recovery, the landing of c + 1 committed and signed by the new origin’s fallback keys is accepted.",
+      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s key labels and addresses are injective on the run’s keys and fit CometBFT’s widths. After either recovery, the landing of c + 1 committed and signed by the new origin’s fallback keys is accepted.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again",
@@ -334,11 +283,10 @@
       ]
     },
     "CONS-3.4-7a": {
-      "reason": "Decoded first-block flags are empty and the bitmap is zero. Later bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.",
+      "reason": "After a generation’s first block the bits mark precisely the mapped misses, with every bit at or above seat 128 clear. An accepted block start requires extraData’s decoded bitmap to equal the computed one.",
       "theorems": [
         "Etna.Design.L2StakingProtocol.blockStart_reads_header",
         "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
-        "Etna.Design.PerBlockCommittee.missBitmap_first",
         "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear"
       ]
     },
@@ -461,8 +409,11 @@
       ]
     },
     "FORF-4.4-9": {
-      "reason": "Over a run from the empty ledger of a validated deployment the forfeiture penalty is paid out in full: the transfers in equal the transfers out plus the principal held. That it goes to slashSink is shown by regressions.",
-      "theorems": ["Etna.Design.L2Staking.run_conserves_principal"]
+      "reason": "Over a run from the empty ledger of a validated deployment the forfeiture penalty is paid out in full: the transfers in equal the transfers out plus the principal held. That it goes to slashSink is shown by regressions. The forfeited bond loses exactly the rounded penalty, once.",
+      "theorems": [
+        "Etna.Design.L2Staking.run_conserves_principal",
+        "Etna.Design.L2Staking.principal_loss_has_cause"
+      ]
     },
     "LAND-6.1-1": {
       "reason": "land takes no caller and no value, and land_spec states its acceptance over the Inbox, the input, the leaves, the proof and the L1 environment alone. Calldata decoding and ETH transfer are not modeled.",
@@ -546,7 +497,7 @@
       "theorems": ["Etna.Design.Funds.reachable_checkpoints_certified"]
     },
     "PROOF-6.2-12": {
-      "reason": "Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets hold the earlier landing’s members. Both rest on two stated premises: two valid sets have one validator-set hash exactly when they list the same members, which holds for CometBFT’s hash if its digest is collision-free, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters. The chain of landings from a generation’s start to each checkpoint the Inbox holds meets these premises whichever retained parent each landing names, so its committed sets are signingSet’s too.",
+      "reason": "Over consecutive accepted decoded landings from the generation origin, every landed block’s validator hashes commit the sets signingSet gives it and its successor, each decision read from the landed blocks’ own post-states, and a later landing’s boundary sets hold the earlier landing’s members. Both rest on two stated premises: two valid sets that the landings read have one validator-set hash exactly when they list the same members, which holds for CometBFT’s hash if its digest is collision-free, and the opening at a terminal block’s height and EL hash returns its executed post-state. Anchor, state and header authentication remain adapters. The chain of landings from a generation’s start to each checkpoint the Inbox holds meets these premises whichever retained parent each landing names, so its committed sets are signingSet’s too.",
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landings_join",
         "Etna.Design.LandingSegment.landed_run_covered",
@@ -620,12 +571,6 @@
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.landed_run_covered"
-      ]
-    },
-    "PROOF-6.2-33a": {
-      "reason": "The decoded floor applies to the reference block and every supplied ordinary ancestor. Header authentication and the proof-origin anchor exception remain adapter inputs.",
-      "theorems": [
-        "Etna.Design.PerBlockGuest.accepted_ordinary_header_at_or_after_origin"
       ]
     },
     "PROOF-6.2-41": {
@@ -729,18 +674,10 @@
       ]
     },
     "RECOV-8.4-3": {
-      "reason": "The origin stores the Inbox fallback hash and maxAnchorAge in effect at the write. Recovery records c, the L1 block and its timestamp. Freshness and post-start scheduling use the recorded age. The new generation’s landing chain starts at the record retained at c.",
+      "reason": "Recovery records c, the L1 block and its timestamp. The new generation’s landing chain starts at the record retained at c.",
       "theorems": [
         "Etna.Design.Funds.reachable_checkpoints_certified",
-        "Etna.Design.L2StakingProtocol.recorded_origin_uses_fallback_hash",
-        "Etna.Design.L2StakingProtocol.recorded_origin_uses_timing",
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint"
-      ]
-    },
-    "RECOV-8.4-4": {
-      "reason": "A successful decoded origin write preserves the lookup for every other generation.",
-      "theorems": [
-        "Etna.Design.L2StakingProtocol.recorded_origin_keeps_earlier"
       ]
     },
     "RECOV-8.4-9": {
@@ -806,7 +743,7 @@
       ]
     },
     "STAKE-4.1-21": {
-      "reason": "From a ledger with nondecreasing heights through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "reason": "On one ledger history through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "STAKE-4.1-23a": {
@@ -818,10 +755,11 @@
       "theorems": ["Etna.Design.L2Staking.reachable_call_bond_step"]
     },
     "STAKE-4.1-27": {
-      "reason": "A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger the principal it releases is paid out. The owner check is shown by regressions.",
+      "reason": "A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger the principal it releases is paid out. Only the bond’s owner can release positive principal this way.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_call_bond_step",
-        "Etna.Design.L2Staking.run_conserves_principal"
+        "Etna.Design.L2Staking.run_conserves_principal",
+        "Etna.Design.L2Staking.principal_loss_has_cause"
       ]
     },
     "STAKE-4.1-28": {
@@ -832,10 +770,10 @@
       ]
     },
     "STAKE-4.1-28a": {
-      "reason": "For a candidate decision at d with a nondecreasing ledger history, the signing bond held its seat at the last full store. It can sign through exit + 129 at the latest. The delay of at least U + 129 + EW prevents withdrawal before d + 2 + U + EW. A withdrawal at equality can precede the report. This excludes fallback signatures and verifier-failure rollback.",
+      "reason": "For a candidate decision at d on one ledger history, the signing bond held its seat at the last full store. It can sign through exit + 129 at the latest. The delay of at least U + 129 + EW prevents withdrawal before d + 2 + U + EW. A withdrawal at equality can precede the report. This excludes fallback signatures, the rollback after verifier failure and a governance recovery below d (RECOV-8-59).",
       "theorems": [
         "Etna.Design.Accountability.candidate_double_sign_slashable",
-        "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
+        "Etna.Design.Accountability.conflicting_landings_slashable"
       ]
     },
     "STAKE-4.1-31": {
@@ -843,11 +781,12 @@
       "theorems": ["Etna.Design.Accountability.double_sign_reported"]
     },
     "STAKE-4.1-32": {
-      "reason": "Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which checks one shared generation against the stored generation.",
+      "reason": "Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. Two conflicting runs of accepted landings yield such commits whenever the covering commits share height and round; reported, the pair passes doubleSign, which checks one shared generation against the stored generation. Until U plus the evidence window past that height, such a report against a candidate member takes the principal its bond still holds.",
       "theorems": [
         "Etna.Design.Accountability.conflicting_landings_implicate_third",
         "Etna.Design.Accountability.double_sign_reported",
-        "Etna.Design.Accountability.same_round_double_sign"
+        "Etna.Design.Accountability.same_round_double_sign",
+        "Etna.Design.Accountability.conflicting_landings_slashable"
       ]
     },
     "STAKE-4.1-33": {
@@ -861,7 +800,8 @@
       "reason": "For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
       "theorems": [
         "Etna.Design.Accountability.candidate_double_sign_slashable",
-        "Etna.Design.L2Staking.run_conserves_principal"
+        "Etna.Design.L2Staking.run_conserves_principal",
+        "Etna.Design.Accountability.conflicting_landings_slashable"
       ]
     },
     "STAKE-4.1-4": {
@@ -894,12 +834,12 @@
       "theorems": ["Etna.Design.L2StakingProtocol.blockStart_reads_header"]
     },
     "STAKE-4.2-6": {
-      "reason": "Decoded miss penalties round up and stay within principal. Accepted deployment parameters order the positive penalty interval and release limit and bound the penalty rate. Over a run from the empty ledger the deducted penalties are paid out in full. Regressions exercise when the penalty is applied.",
+      "reason": "Decoded miss penalties round up and stay within principal. Over a run from the empty ledger the deducted penalties are paid out in full. A bond loses exactly the rounded penalty in a block start, and only when its miss count reaches a multiple of missLimit.",
       "theorems": [
         "Etna.Design.L2Staking.rounded_penalty_ceiling",
         "Etna.Design.L2Staking.rounded_penalty_bounded",
         "Etna.Design.L2Staking.run_conserves_principal",
-        "Etna.Design.L2Staking.valid_miss_parameters"
+        "Etna.Design.L2Staking.principal_loss_has_cause"
       ]
     },
     "STAKE-4.2-6a": {
@@ -927,13 +867,6 @@
       "theorems": [
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.reachable_min_stake"
-      ]
-    },
-    "START-10-13": {
-      "reason": "The decoded deployment validates the miss limits, rate and withdrawal delay.",
-      "theorems": [
-        "Etna.Design.L2Staking.valid_miss_parameters",
-        "Etna.Design.L2StakingProtocol.delay_covers_unsettled_and_evidence"
       ]
     },
     "START-10-5b": {
@@ -1016,6 +949,40 @@
     "RECOV-8.3-13": {
       "reason": "An authorization for an earlier nonce fails in every state after the rollback, also when c returns to the value it names. No contract implements the rollback; its upgrade must.",
       "theorems": ["Etna.Design.Settlement.rollback_voids_authorizations"]
+    },
+    "START-10.1-3f": {
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule"
+      ],
+      "reason": "The modeled ruleset of a block is the same at every anchor that is fresh for it within one generation. Reading slot 260 at the anchor is an adapter."
+    },
+    "START-10.1-5a": {
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule"
+      ],
+      "reason": "The modeled call checks the generation, both time bounds and the rules number and promotes nextRules first. Whatever such calls the owner makes between two fresh anchors, both give the block one ruleset. Regressions check each bound."
+    },
+    "START-10.1-5b": {
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule"
+      ],
+      "reason": "The modeled call checks the generation and both time bounds. Whatever such calls the owner makes between two fresh anchors, both give the block one answer on the stop. Regressions check each bound."
+    },
+    "START-10.1-5c": {
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule"
+      ],
+      "reason": "Both modeled calls take maxAnchorAge from the current generation’s slot 258 record, and the agreement of fresh anchors rests on it. The initialization check and the event are outside the model."
+    },
+    "START-10.1-14d": {
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule"
+      ],
+      "reason": "The modeled stop condition on the parent’s timestamp is the same at every anchor that is fresh for the block within one generation."
+    },
+    "STAKE-4.2-5": {
+      "theorems": ["Etna.Design.L2Staking.principal_loss_has_cause"],
+      "reason": "A block start lowers a bond’s principal only when the parent’s live seat of that bond misses another signature. Regressions check the count and its reset."
     }
   }
 }

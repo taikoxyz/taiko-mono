@@ -85,8 +85,3 @@ class EvidencePackageTests(unittest.TestCase):
             result = subprocess.run(command+['--check'],capture_output=True,text=True)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('stale generated artifact',result.stderr)
-
-    def test_execution_plans_are_not_tracked(self):
-        import subprocess
-        paths = subprocess.check_output(['git','ls-files','reports/*-plan.md'],cwd=ROOT,text=True)
-        self.assertEqual(paths,'')

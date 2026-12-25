@@ -1,4 +1,4 @@
-import EtnaModel.Settlement
+import EtnaStatements.Settlement
 import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Funds
 import EtnaProofs.Land
@@ -805,29 +805,8 @@ theorem accepted_landing_certified {rules : LandRules} {guest : GuestRules} {val
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
   exact sound _ _ verified
 
-/-- Settlement. While every landing the Inbox holds is certified, every checkpoint that it holds
-above S, and every SignalService checkpoint that a landing saved, was signed by the committee that
-4.3 prescribes. A chain of certified landings of its generation g leads to it from the record held
-at g's start height, which slot 258 gives. Its block carries a commit of more than two-thirds of
-the voting power of the set that signs its height under g's chain_id, and each landed block since
-g's start is an ancestor of a block with such a commit. The sets follow from g's fallback keys and
-the landed blocks' own post-states alone, across landings, recoveries and rollbacks.
-
-Premises: `VerifierSound`, for the landings `History` calls certified; `ExecutionOpensPostState`,
-which the execution proofs discharge; each landing's reference block is on this L1 chain, in
-`History`; and, inside `Settled`, that no two sets the landings leading to the record read collide
-(`HashesBind`). None is about honesty or stake. That the committee did not also sign a conflicting block is
-`Accountability.conflicting_landings_implicate_third`. -/
-theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {adapters : Bridge.Adapters} {atStart : List Saved} {genesisHeight startHash : Nat}
-    {l1 : L1State} {past : List L1State}
-    (opens : ExecutionOpensPostState guest valid)
-    (history : History rules guest valid adapters atStart genesisHeight startHash none
-      (l1 :: past)) :
-    (∀ record ∈ l1.inbox.landings, record = startRecord genesisHeight startHash ∨
-      ∃ signal ∈ l1.inbox.signals, Settled rules guest valid l1.inbox record signal) ∧
-    ∀ signal ∈ l1.inbox.signals, ∃ record ∈ l1.inbox.landings,
-      Settled rules guest valid l1.inbox record signal := by
+theorem landed_checkpoints_signed : Statements.LandedCheckpointsSigned := by
+  intro rules guest valid adapters atStart genesisHeight startHash l1 past opens history
   obtain ⟨_, _, same, -, -, ⟨-, all, -⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
@@ -837,26 +816,9 @@ theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {vali
   · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
     exact ⟨record, inLandings, origin, links, lands, lands.signed opens⟩
 
-/-- Bridge payments. While every landing the Inbox holds is certified, a call that completes a
-message pays for a signal proven against a checkpoint the SignalService holds at that moment: one
-from before the start, or one that a landing saved and the committee signed. A retry carries no
-proof, yet a rollback leaves none that rests on a voided checkpoint (RECOV-8-27a). The message must
-be `NEW` at the start write. A payment made after a bad landing and before the rollback is not
-covered: it cannot be recovered (RECOV-8-35). The premises are those of
-`landed_checkpoints_signed`. -/
-theorem bridge_pays_for_signed_checkpoints {rules : LandRules} {guest : GuestRules}
-    {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
-    {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State} {call : Bridge.Call}
-    {next : Bridge.Contracts} {message : Hash}
-    (opens : ExecutionOpensPostState guest valid)
-    (history : History rules guest valid adapters atStart genesisHeight startHash none
-      (l1 :: past))
-    (fresh : ∀ first ∈ (l1 :: past).getLast?, first.bridge.status message = .new)
-    (accepted : Bridge.step adapters (l1StateRoot atStart l1.inbox) l1.bridge call = some next)
-    (unpaid : l1.bridge.status message ≠ .done) (paid : next.status message = .done) :
-    Proven adapters atStart l1.inbox
-      (fun signal ↦ ∃ record ∈ l1.inbox.landings, Settled rules guest valid l1.inbox record signal)
-      message := by
+theorem bridge_pays_for_signed_checkpoints : Statements.BridgePaysForSignedCheckpoints := by
+  intro rules guest valid adapters atStart genesisHeight startHash l1 past call next message opens
+    history fresh accepted unpaid paid
   have signed := (landed_checkpoints_signed opens history).2
   obtain ⟨_, _, same, -, -, ⟨-, -, backed⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
@@ -865,32 +827,14 @@ theorem bridge_pays_for_signed_checkpoints {rules : LandRules} {guest : GuestRul
   · exact Or.inl old
   · exact Or.inr ⟨signal, listed, signed signal listed, merkle⟩
 
-/-- The rollback is exact (RECOV-8-27, RECOV-8-28, RECOV-8-31, RECOV-8-32). `trusted` is the
-state before the first bad landing. After any calls since, however many landings the failed
-verifier accepted, the rollback restores its checkpoint, records and landing checkpoints and
-nothing else: no trusted one is lost and no later one stays. The generation, slot 258 and the
-settings keep their current values, and the recovery nonce moves on. It fails only when the nonce
-no longer fits. -/
-theorem rollback_restores_trusted {rules : LandRules} {guest : GuestRules}
-    {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
-    {genesisHeight startHash : Nat} {trusted l1 : L1State} {past : List L1State}
-    (history : History rules guest valid adapters atStart genesisHeight startHash (some trusted)
-      (l1 :: past)) (nonce : l1.inbox.recoveryNonce + 1 < limit256) :
-    rollback l1.inbox trusted.inbox.checkpoint = some { l1.inbox with
-      checkpoint := trusted.inbox.checkpoint, checkpointHash := trusted.inbox.checkpointHash,
-      landings := trusted.inbox.landings, signals := trusted.inbox.signals,
-      recoveryNonce := l1.inbox.recoveryNonce + 1 } := by
+theorem rollback_restores_trusted : Statements.RollbackRestoresTrusted := by
+  intro rules guest valid adapters atStart genesisHeight startHash trusted l1 past history nonce
   obtain ⟨_, _, same, -, -, good, extends_⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   exact rollback_exact good.ordered (extends_ trusted rfl) nonce
 
-/-- The rollback consumes the nonce, so no recovery authorized before it can execute after it,
-whatever calls come between (RECOV-8-31). -/
-theorem rollback_voids_authorizations {rules : LandRules} {inbox next later : Inbox}
-    {height caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
-    (rolled : rollback inbox height = some next) (steps : Steps rules next later)
-    (issued : authorization.nonce ≤ inbox.recoveryNonce) :
-    recover later caller l1Block timestamp authorization = none := by
+theorem rollback_voids_authorizations : Statements.RollbackVoidsAuthorizations := by
+  intro rules inbox next later height caller l1Block timestamp authorization rolled steps issued
   have advanced : next.recoveryNonce = inbox.recoveryNonce + 1 := by
     obtain ⟨_, -, rest⟩ := Option.bind_eq_some_iff.mp rolled
     split at rest

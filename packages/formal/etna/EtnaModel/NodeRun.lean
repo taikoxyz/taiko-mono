@@ -1,9 +1,9 @@
 import EtnaModel.L2StakingProtocol
 
 /-! A node's run of one generation: the CometBFT genesis at the origin o, then for each block H
-from o + 1 on, H's block start on its parent's post-state and the validator update that
-FinalizeBlock(H) returns. EL execution of the block's transactions, the ABCI transport and
-consensus are outside the model. -/
+from o + 1 on, H's block start on its parent's post-state, the staking calls of H's transactions and
+the validator update that FinalizeBlock(H) returns. The rest of EL execution, the ABCI transport
+and consensus are outside the model. -/
 namespace Etna.Design.NodeRun
 open PerBlockCommittee (DecisionInput GenerationOrigin Member Rules)
 open L2StakingProtocol (BlockStartInput ValidatorIdentity)

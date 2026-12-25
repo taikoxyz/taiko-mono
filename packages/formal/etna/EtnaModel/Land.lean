@@ -178,7 +178,8 @@ structure GuestRules where
   openOrigin : Hash → Nat → Option GenerationOrigin
 
 /-- The execution adapter checks EL execution from parentHash to lastBlockHash and lastStateRoot,
-envelopes, anchors under the reference block, and blob binding (PROOF-6.2-20 to PROOF-6.2-45). -/
+the decision words of the blocks in between (PROOF-6.2-12), envelopes, anchors under the reference
+block, and blob binding (PROOF-6.2-20 to PROOF-6.2-45). -/
 abbrev ExecutionValid := Statement → Segment → Prop
 
 /-- Correspondence between the cut hash adapters and the Solidity ABI bytes. -/

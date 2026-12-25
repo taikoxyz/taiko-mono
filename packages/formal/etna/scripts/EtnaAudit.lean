@@ -17,7 +17,7 @@ def rows (data : String) : List (List Name) :=
 
 /-- The package's Lake libraries (scripts/check_imports.py `LIBRARIES`); every module of the
 package is one of these roots or sits under one. -/
-def packageLibraries : List Name := [`EtnaModel, `EtnaProofs, `EtnaVectors]
+def packageLibraries : List Name := [`EtnaModel, `EtnaStatements, `EtnaProofs, `EtnaVectors]
 
 def packageModule (m : Name) : Bool := packageLibraries.any (·.isPrefixOf m)
 
@@ -98,7 +98,7 @@ def shadowing (constants : Array (ConstantInfo × Name)) : CoreM (Array (Name ×
 
 /-- Libraries that hold definitions only (scripts/check_imports.py
 `THEOREM_FREE_LIBRARIES`). -/
-def definitionLibraries : List Name := [`EtnaModel]
+def definitionLibraries : List Name := [`EtnaModel, `EtnaStatements]
 
 /-- A constant that proves something: a theorem other than a structure projection, an axiom,
 an `opaque` constant, or a definition whose type is a proposition. -/
@@ -118,7 +118,7 @@ def kindName : ConstantInfo → String
 declaration range; the ones Lean generates (equation, injectivity and `sizeOf` lemmas,
 `_proof_N`, matchers, recursors) have none, and the source lint rejects every command that
 could add a declaration by metaprogramming.
-- EtnaModel holds no proofs: no source theorem (apart from `modelTheorems`,
+- EtnaModel and EtnaStatements hold no proofs: no source theorem (apart from `modelTheorems`,
   scripts/check_imports.py `ALLOWED_MODEL_THEOREMS`), axiom, `opaque` constant or definition of a
   proof (`proofLike`). `def P : Prop` predicates, inductive predicates and Prop structures with
   their constructors and projections are definitions.
@@ -131,7 +131,7 @@ def checkLibraryContents (constants : Array (ConstantInfo × Name)) (modelTheore
     unless (← findDeclarationRangesCore? n).isSome do continue
     if definitionLibraries.any (·.isPrefixOf owner) then
       if !modelTheorems.contains (userName n) && (← (proofLike info).run') then
-        throwError "{kindName info} {n} in {owner}: EtnaModel holds definitions, not proofs; move \
+        throwError "{kindName info} {n} in {owner}: {owner.getRoot} holds definitions, not proofs; move \
           it to EtnaProofs, or list a theorem a definition needs in ALLOWED_MODEL_THEOREMS \
           (scripts/check_imports.py)"
     else if (`EtnaProofs).isPrefixOf owner && !info.isTheorem && !isPrivateName n then
@@ -216,12 +216,19 @@ partial def eraseMData (e : Expr) : Expr :=
     | .mdata _ b => some (eraseMData b)
     | _ => none
 
-/-- Rule P view of a statement: metadata erased, head beta-reduced and `let`s inlined, so
-`(fun _ => C) x` or `let y := x; C` cannot pass as a use of `x`. -/
-partial def ruleView (e : Expr) : Expr :=
+/-- Rule P view of a statement: metadata erased, head beta-reduced, `let`s inlined and the
+headline statements of EtnaStatements unfolded, so `(fun _ => C) x` or `let y := x; C` cannot
+pass as a use of `x` and a named statement is judged by its content. -/
+partial def ruleView (e : Expr) : CoreM Expr := do
   match (eraseMData e).headBeta with
   | .letE _ _ value body _ => ruleView (body.instantiate1 value)
-  | e => e
+  | e =>
+    let env ← getEnv
+    let .const c levels := e.getAppFn | return e
+    let some (.defnInfo v) := env.find? c | return e
+    let some idx := env.getModuleIdxFor? c | return e
+    unless (`EtnaStatements).isPrefixOf env.header.moduleNames[idx.toNat]! do return e
+    ruleView ((v.value.instantiateLevelParams v.levelParams levels).beta e.getAppArgs)
 
 /-- Rule P trivial atoms: `True`, and `a = a`, `a ↔ a`, `HEq a a` with syntactically
 identical sides. -/
@@ -235,7 +242,7 @@ def triviallyTrue (e : Expr) : Bool :=
 `body` (`y` is not an outer binder), anything else (including `↔`) is an atom. Every atom
 must mention an outer binder and must not be trivially true. -/
 partial def checkConclusion (decl : Name) (outer : Array FVarId) (e : Expr) : MetaM Unit := do
-  let e := ruleView (← instantiateMVars e)
+  let e ← ruleView (← instantiateMVars e)
   match e.getAppFnArgs with
   | (``And, #[a, b]) | (``Or, #[a, b]) =>
     checkConclusion decl outer a
@@ -254,7 +261,7 @@ partial def checkConclusion (decl : Name) (outer : Array FVarId) (e : Expr) : Me
 conclusion with `checkConclusion`. A statement without leading binders has no atom that
 can use one, so it fails too. -/
 partial def checkProperty (decl : Name) (e : Expr) (outer : Array FVarId := #[]) : MetaM Unit := do
-  match ruleView e with
+  match ← ruleView e with
   | .forallE n t body bi =>
     withLocalDecl n bi t fun x => checkProperty decl (body.instantiate1 x) (outer.push x.fvarId!)
   | body => checkConclusion decl outer body
@@ -406,7 +413,7 @@ def checkContract (declaration role source : String) : TermElabM Unit := do
         throwError "role supporting is wrong for a derived Rule P statement: {decl}: derived via \
           {renderChain chain} and passes Rule P (use property)"
   | "constant" =>
-    if (ruleView info.type).isForall then
+    if (← ruleView info.type).isForall then
       throwError "role constant requires a closed statement without leading binders: {decl}"
   | "regression" => pure ()
   | _ => throwError "unknown role {role}: {decl}"

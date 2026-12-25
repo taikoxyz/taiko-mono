@@ -1,0 +1,30 @@
+{
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "statements": [
+    "Etna.Design.Statements.MissBitmapBitIff",
+    "Etna.Design.Statements.MissBitmapHighBitsClear",
+    "Etna.Design.Statements.ValidCommitsOverlap",
+    "Etna.Design.Statements.ReachableSeatBijection",
+    "Etna.Design.Statements.ReachableSeatedEligible",
+    "Etna.Design.Statements.BlockStartReleasesMissed",
+    "Etna.Design.Statements.ReachableSnapshotPower",
+    "Etna.Design.Statements.ForfeitedNeverSeated",
+    "Etna.Design.Statements.RunConservesPrincipal",
+    "Etna.Design.Statements.ReachableMinStake",
+    "Etna.Design.Statements.SetMinStakeReleaseIff",
+    "Etna.Design.Statements.PrincipalLossHasCause",
+    "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
+    "Etna.Design.Statements.ReachableCheckpointsCertified",
+    "Etna.Design.Statements.CheckpointsOnlyGrow",
+    "Etna.Design.Statements.ConsumedMessageProvenAgainstSavedCheckpoint",
+    "Etna.Design.Statements.LandedCheckpointsSigned",
+    "Etna.Design.Statements.BridgePaysForSignedCheckpoints",
+    "Etna.Design.Statements.RollbackRestoresTrusted",
+    "Etna.Design.Statements.RollbackVoidsAuthorizations",
+    "Etna.Design.Statements.SameRoundDoubleSign",
+    "Etna.Design.Statements.ConflictingLandingsImplicateThird",
+    "Etna.Design.Statements.CandidateDoubleSignSlashable",
+    "Etna.Design.Statements.ConflictingLandingsSlashable"
+  ],
+  "sha256": "955879a5a035c7b65e28d2c9f4e0f452f02a8cd3337706c42e8b151b6c818818"
+}

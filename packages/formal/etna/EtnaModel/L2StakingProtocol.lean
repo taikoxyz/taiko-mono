@@ -134,15 +134,15 @@ The schedule calls write slot 260. Any other call that writes it or slot 258 is 
 starts a new generation. -/
 inductive CallsBetween (first last : Nat) (before : Inbox) : Inbox → Prop
   | refl : CallsBetween first last before before
-  | scheduleRules {inbox : Inbox} {schedule : RulesSchedule}
+  | rulesCall {inbox : Inbox} {schedule : RulesSchedule}
       {caller expected rules time timestamp : Nat} :
       CallsBetween first last before inbox → first < timestamp → timestamp ≤ last →
-      L2StakingProtocol.scheduleRules inbox caller expected rules time timestamp = some schedule →
+      scheduleRules inbox caller expected rules time timestamp = some schedule →
       CallsBetween first last before { inbox with schedule }
-  | scheduleStop {inbox : Inbox} {schedule : RulesSchedule}
+  | stopCall {inbox : Inbox} {schedule : RulesSchedule}
       {caller expected time timestamp : Nat} :
       CallsBetween first last before inbox → first < timestamp → timestamp ≤ last →
-      L2StakingProtocol.scheduleStop inbox caller expected time timestamp = some schedule →
+      scheduleStop inbox caller expected time timestamp = some schedule →
       CallsBetween first last before { inbox with schedule }
   | other {inbox next : Inbox} :
       CallsBetween first last before inbox → next.schedule = inbox.schedule →

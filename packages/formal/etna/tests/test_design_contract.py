@@ -13,18 +13,19 @@ SPEC.loader.exec_module(AUDIT)
 
 
 def combined_source(stem):
-    """EtnaModel/<stem>.lean followed by the theorems of EtnaProofs/<stem>.lean in one file
-    (imports hoisted), so a weakened definition must break a theorem proved about it."""
+    """The <stem> modules of EtnaModel, EtnaStatements and EtnaProofs in one file (imports
+    hoisted), so a weakened definition must break a theorem proved about it."""
     imports, bodies = [], []
-    for lib in ('EtnaModel', 'EtnaProofs'):
+    libraries = ('EtnaModel', 'EtnaStatements', 'EtnaProofs')
+    for lib in libraries:
         lines = (ROOT/lib/f'{stem}.lean').read_text().split('\n')
         k = 0
         while k < len(lines) and lines[k].startswith('import '):
             imports.append(lines[k])
             k += 1
         bodies.append('\n'.join(lines[k:]))
-    own = f'import EtnaModel.{stem}'
-    return '\n'.join(dict.fromkeys(i for i in imports if i != own))+'\n'+'\n'.join(bodies)
+    own = {f'import {lib}.{stem}' for lib in libraries}
+    return '\n'.join(dict.fromkeys(i for i in imports if i not in own))+'\n'+'\n'.join(bodies)
 
 
 class ContractTests(unittest.TestCase):

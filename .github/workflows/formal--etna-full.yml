@@ -10,12 +10,14 @@ on:
     types: [labeled, synchronize, reopened]
     paths:
       - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna-full.yml"
   push:
     branches: [main]
     paths:
       - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna-full.yml"
   schedule:
@@ -103,7 +105,7 @@ jobs:
       - name: Check the pinned spec authorities are still current
         run: |
           python3 scripts/check_spec_coverage.py
-          python3 scripts/rule_coverage.py --check
+          python3 scripts/rule_coverage.py
       - name: Require an unmodified tree
         run: |
           dirty="$(git status --porcelain --untracked-files=all -- .)"

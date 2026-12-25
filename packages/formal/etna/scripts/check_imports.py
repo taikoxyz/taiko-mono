@@ -4,18 +4,19 @@
 The package is split so a reviewer reads definitions without proofs:
 
   EtnaModel       definitions, structures, inductives, instances (no theorems)
+  EtnaStatements  the headline statements, as definitions over the model (no theorems)
   EtnaProofs      theorems about the model
   EtnaVectors     the conformance-vector generator (optional; reads only the model)
 
 Each library is one Lake `lean_lib` with root `<Name>.lean` and modules `<Name>/**/*.lean`.
 A module may import Init, Std, its own library and the libraries below it:
-EtnaProofs -> EtnaModel and EtnaVectors -> EtnaModel.
+EtnaProofs -> EtnaStatements -> EtnaModel and EtnaVectors -> EtnaModel.
 This checks the lakefile's library names, every module's imports, that each module is
-reachable from its library root (otherwise Lake would not build it), and that Model
-sources declare no `theorem` outside ALLOWED_MODEL_THEOREMS. The check is on source tokens
+reachable from its library root (otherwise Lake would not build it), and that Model and
+Statements sources declare no `theorem` outside ALLOWED_MODEL_THEOREMS. The check is on source tokens
 (scripts/lint_sources.py's Lean lexer), so it fails before Lean runs; the proof audit
 (scripts/EtnaAudit.lean `checkLibraryContents`) checks the built declarations: no theorem,
-axiom, `opaque` constant or proof-valued definition in Model (apart from
+axiom, `opaque` constant or proof-valued definition in Model or Statements (apart from
 ALLOWED_MODEL_THEOREMS) and no public non-theorem in EtnaProofs.
 """
 import argparse
@@ -29,11 +30,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Library -> libraries its modules may import (besides Init and Std), in canonical order.
 LIBRARIES = {
     'EtnaModel': ('EtnaModel',),
-    'EtnaProofs': ('EtnaProofs', 'EtnaModel'),
+    'EtnaStatements': ('EtnaStatements', 'EtnaModel'),
+    'EtnaProofs': ('EtnaProofs', 'EtnaStatements', 'EtnaModel'),
     'EtnaVectors': ('EtnaVectors', 'EtnaModel'),
 }
-REQUIRED_LIBRARIES = ('EtnaModel', 'EtnaProofs')
-THEOREM_FREE_LIBRARIES = ('EtnaModel',)
+REQUIRED_LIBRARIES = ('EtnaModel', 'EtnaStatements', 'EtnaProofs')
+THEOREM_FREE_LIBRARIES = ('EtnaModel', 'EtnaStatements')
 STANDARD_ROOTS = ('Init', 'Std')
 
 # Theorems a definition genuinely needs (cited by a definition body, a termination proof or
@@ -138,7 +140,7 @@ def theorems(tokens):
 
 
 def graph_errors(root=ROOT, libraries=None):
-    """Import direction, root reachability and theorem-free Model sources."""
+    """Import direction, root reachability and theorem-free Model and Statements sources."""
     if libraries is None:
         try:
             libraries = [n for n in declared_libraries(root) if n in LIBRARIES]
@@ -174,7 +176,7 @@ def graph_errors(root=ROOT, libraries=None):
                     if name in ALLOWED_MODEL_THEOREMS:
                         seen_allowed.add(name)
                     else:
-                        errors.append(f'{where}:{line}: theorem `{name}` in {library}: Model holds no proofs; '
+                        errors.append(f'{where}:{line}: theorem `{name}` in {library}: {library} holds no proofs; '
                                       'move it to EtnaProofs or list it in ALLOWED_MODEL_THEOREMS '
                                       '(scripts/check_imports.py) with the definition that needs it')
         reached, todo = set(), [library]

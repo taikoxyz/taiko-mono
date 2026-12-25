@@ -1,9 +1,12 @@
 name = "etna"
 version = "0.2.0"
-defaultTargets = ["EtnaModel", "EtnaProofs", "EtnaVectors"]
+defaultTargets = ["EtnaModel", "EtnaStatements", "EtnaProofs", "EtnaVectors"]
 
 [[lean_lib]]
 name = "EtnaModel"
+
+[[lean_lib]]
+name = "EtnaStatements"
 
 [[lean_lib]]
 name = "EtnaProofs"

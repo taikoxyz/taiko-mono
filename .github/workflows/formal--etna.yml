@@ -8,12 +8,14 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   push:
     branches: [main]
     paths:
       - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   workflow_dispatch:
@@ -43,14 +45,16 @@ jobs:
       # Before any Lean/Lake runs: no build-time code, foreign imports or extra targets.
       - name: Lint Lean sources and package configuration
         run: python3 scripts/lint_sources.py
-      # Model holds no proofs; imports only point down Proofs -> Model and Vectors -> Model.
+      # Model and Statements hold no proofs; imports only point down Proofs -> Statements -> Model
+      # and Vectors -> Model.
       - name: Check the library import graph
         run: python3 scripts/check_imports.py
       # Review the pinned authority bytes and exact rule evidence before expensive builds.
       - name: Check reviewed authorities and exact rule evidence
         run: |
           python3 scripts/check_spec_coverage.py
-          python3 scripts/rule_coverage.py --check
+          python3 scripts/rule_coverage.py
+          cat .scratch/generated/rule-coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: Install exact Lean toolchain
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,10 +85,10 @@ jobs:
             echo "::error::lake build modified or created non-ignored files"
             exit 1
           fi
-      - name: Check the conformance vectors and the review-surface lock are fresh
+      - name: Check the conformance vectors and the headline statement lock are fresh
         run: |
           python3 scripts/check_current_vectors.py
-          python3 scripts/review_surface.py --check
+          python3 ../scripts/statement_gate.py lock .
       # Kernel-check exact theorem types, theorem roles, standard axioms, library contents and
       # a fresh whole-kernel replay.
       - name: Audit
@@ -94,6 +98,23 @@ jobs:
           python3 scripts/audit_proofs.py
       - name: Run the fast regression and gate tests
         run: python3 -m unittest discover -s tests -v
+      # The checkout is the test merge commit, whose first parent is the base branch. The base
+      # supplies the trusted statements and theorem names; lake comparator judges this branch.
+      - name: Compare the headline statements with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git cat-file -e HEAD^1:./statements.lock.json 2>/dev/null; then
+            echo "The base branch has no Etna headline statements to compare with."
+            exit 0
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/etna | tar -x -C "$base"
+          python3 ../scripts/statement_gate.py compare "$base/packages/formal/etna" .
       - name: Require an unmodified tree after audit and tests
         run: |
           dirty="$(git status --porcelain --untracked-files=all -- .)"

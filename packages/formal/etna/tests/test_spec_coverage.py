@@ -1,4 +1,5 @@
-"""Validate the pinned authorities and the evidence graph through real on-disk mutations."""
+"""Validate the pinned authorities, the evidence graph and the headline claims through real
+on-disk mutations."""
 import json
 from pathlib import Path
 import shutil
@@ -17,8 +18,7 @@ spec.loader.exec_module(coverage)
 ENTRIES = json.loads((ROOT/'manifests/design.json').read_text())['theorems']
 SOURCED = ENTRIES[0]
 PROPERTY = next(e for e in ENTRIES if e['role']=='property' and e['sources'])
-# Every pinned file: (config key, error label).
-PINS = [(key, label) for key, label, _, _ in coverage.SOURCE_INPUTS]+[('index_source', 'index')]
+CLAIM = next(iter(json.loads((ROOT/coverage.CONFIG).read_text())['claims']))
 
 
 def fixture(tmp):
@@ -33,7 +33,7 @@ def fixture(tmp):
 
 
 class PinnedSourceTests(unittest.TestCase):
-    """A redirected pin or an edit to any pinned file must fail before evidence loads."""
+    """A missing or extra pin or an edit to any pinned file must fail before evidence loads."""
     def check_sources(self, mutate=None):
         with tempfile.TemporaryDirectory() as tmp:
             repo, root = fixture(tmp)
@@ -45,18 +45,17 @@ class PinnedSourceTests(unittest.TestCase):
 
     def test_every_authority_has_its_own_inventory(self):
         rows = self.check_sources()
-        for _, _, path, language in coverage.SOURCE_INPUTS:
+        for path, language in coverage.AUTHORITIES.items():
             mine = [r for r in rows if r['path'] == path]
             self.assertTrue(mine, path)
             self.assertTrue(all(r['language'] == language and r['id'].startswith(language.upper()+'-') for r in mine))
-        self.assertEqual({r['source_commit'] for r in rows}, {coverage.CURRENT_COMMIT})
 
     def test_every_pinned_file_rejects_edited_bytes(self):
-        for key, label in PINS:
+        for pinned in coverage.PINNED:
             def edit(repo, value):
-                path = repo/value[key]['path']
+                path = repo/pinned
                 path.write_bytes(path.read_bytes()+b'\n')
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, label+' digest mismatch'):
+            with self.subTest(path=pinned), self.assertRaisesRegex(ValueError, 'digest mismatch: '+pinned):
                 self.check_sources(edit)
 
     def test_digest_pins_include_marker_bytes(self):
@@ -65,35 +64,24 @@ class PinnedSourceTests(unittest.TestCase):
             text = path.read_text()
             self.assertIn('**[MODEL-1-1]** ', text)
             path.write_text(text.replace('**[MODEL-1-1]** ', '', 1))
-        with self.assertRaisesRegex(ValueError, 'spec digest mismatch'):
+        with self.assertRaisesRegex(ValueError, 'digest mismatch: '+coverage.SPEC_PATH):
             self.check_sources(drop_marker)
 
     def test_missing_index_fails_source_validation(self):
         with self.assertRaisesRegex(OSError, 'INDEX.md'):
             self.check_sources(lambda repo, value: (repo/coverage.INDEX_PATH).unlink())
 
-    def test_pin_cannot_redirect_to_identical_bytes(self):
-        for key, label in PINS:
-            def redirect(repo, value):
-                shutil.copyfile(repo/value[key]['path'], repo/'copied.md')
-                value[key]['path'] = 'copied.md'
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, f'the {label} source must be'):
-                self.check_sources(redirect)
+    def test_the_pinned_paths_are_fixed(self):
+        for path in coverage.PINNED:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'sources must pin exactly'):
+                self.check_sources(lambda repo, value: value['sources'].pop(path))
+        with self.assertRaisesRegex(ValueError, 'sources must pin exactly'):
+            self.check_sources(lambda repo, value: value['sources'].update({'copied.md': '0'*64}))
 
-    def test_every_pin_is_required(self):
-        for key, label in PINS:
-            for broken in (lambda value: value.pop(key), lambda value: value.update({key: []})):
-                with self.subTest(key=key), self.assertRaisesRegex(ValueError, label+' reviewed source pin required'):
-                    self.check_sources(lambda repo, value: broken(value))
-
-    def test_pin_metadata_is_validated(self):
-        for key, _ in PINS:
-            for field, bad, diagnostic in [('commit', 'abc', 'full Git commit'),
-                                           ('commit', '0'*40, 'identify the reviewed Etna specification'),
-                                           ('revision', 'yesterday', 'ISO revision date'),
-                                           ('sha256', 'xyz', 'digest mismatch')]:
-                with self.subTest(key=key, field=field, bad=bad), self.assertRaisesRegex(ValueError, diagnostic):
-                    self.check_sources(lambda repo, value: value[key].update({field: bad}))
+    def test_reviewed_commit_is_required(self):
+        for bad in ('abc', ''):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'full Git commit'):
+                self.check_sources(lambda repo, value: value.update(commit=bad))
 
 
 class SpecCoverageTests(unittest.TestCase):
@@ -124,12 +112,8 @@ class SpecCoverageTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode,0,result.stderr)
 
-    def test_claim_cannot_reference_unrecorded_source(self):
-        self.rejected(self.config(lambda x:x['claims'][0].update(evidence={'CURRENT_EN-missing':[PROPERTY['declaration']]})),
-                      'unknown source clause')
-
     def test_claim_cannot_drop_external_boundaries(self):
-        self.rejected(self.config(lambda x:x['claims'][0].update(assumptions=[])),'named boundaries')
+        self.rejected(self.config(lambda x:x['claims'][CLAIM].update(assumptions=[])),'named boundaries')
 
     def test_duplicate_theorem_rejected(self):
         self.rejected(lambda r:self.edit(r,'manifests/design.json',lambda x:x['theorems'].append(x['theorems'][0])),'duplicate theorem')
@@ -151,42 +135,37 @@ class SpecCoverageTests(unittest.TestCase):
                       'empty or duplicate theorem source list: '+SOURCED['declaration'])
 
     def test_spec_bytes_are_pinned(self):
-        self.rejected(lambda r:(r.parents[2]/coverage.SPEC_PATH).write_text('changed'),'spec digest mismatch')
+        self.rejected(lambda r:(r.parents[2]/coverage.SPEC_PATH).write_text('changed'),'digest mismatch: '+coverage.SPEC_PATH)
 
-    def test_claim_edge_not_in_theorem_map_is_rejected(self):
-        # A partial clause and a real property theorem that does not cite it.
-        source = PROPERTY['sources'][0]
-        other = next(e['declaration'] for e in ENTRIES if e['role']=='property' and source not in e['sources'])
-        self.rejected(self.config(lambda x:x['claims'][0].update(evidence={source:[other]})),'claim edge missing')
+    def test_claim_must_link_the_theorem_that_states_it(self):
+        self.rejected(self.config(lambda x:x['claims'][CLAIM].update(theorem='Etna.Design.missing')),'must link')
 
-    def test_claim_cannot_target_deferred_clause(self):
-        source = next(r['id'] for r in coverage.inventory() if r['status']=='deferred')
-        self.rejected(self.config(lambda x:x['claims'][0].update(evidence={source:[PROPERTY['declaration']]})),
-                      'deferred/design-pending')
+    def test_every_headline_statement_needs_a_claim(self):
+        self.rejected(self.config(lambda x:x['claims'].pop(CLAIM)),'claims must name exactly')
 
-    def test_claim_cannot_use_unknown_theorem(self):
-        def change(x):
-            source = next(iter(x['claims'][0]['evidence']))
-            x['claims'][0]['evidence'] = {source:['Etna.Design.missing']}
-        self.rejected(self.config(change),'unknown theorem')
+    def test_claim_needs_a_general_property(self):
+        def demote(x):
+            next(e for e in x['theorems'] if e['type']=='Statements.'+CLAIM).update(role='supporting')
+        self.rejected(lambda r:self.edit(r,'manifests/design.json',demote),'requires a general property theorem')
 
     def test_used_boundary_cannot_disappear(self):
-        self.rejected(self.config(lambda x:x['boundaries'].pop(x['claims'][0]['assumptions'][0])),'named boundaries')
+        self.rejected(self.config(lambda x:x['boundaries'].pop(x['claims'][CLAIM]['assumptions'][0])),'named boundaries')
 
-    def test_concrete_only_clause_cannot_support_proof_claim(self):
-        # A clause backed only by a regression edge stays deferred and cannot back a claim; a
-        # theorem left without sources leaves the graph.
+    def test_regression_edge_leaves_its_clause_deferred(self):
         source = SOURCED['sources'][0]
-        name = SOURCED['declaration']
-        def mutate(root):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, root = fixture(tmp)
             def edit_manifest(x):
                 for e in x['theorems']:
-                    e['sources'] = [s for s in e['sources'] if s != source]
-                    if e['declaration']==name: e.update(role='regression', sources=[source])
-                x['theorems'] = [e for e in x['theorems'] if e['sources']]
+                    if source in e['sources']: e.update(role='regression')
             self.edit(root,'manifests/design.json',edit_manifest)
-            self.edit(root,coverage.CONFIG,lambda x:x['claims'][0].update(evidence={source:[name]}))
-        self.rejected(mutate,'deferred/design-pending')
+            self.edit(root,coverage.CONFIG,lambda x:x.update(claims={}))
+            def drop_headlines(x):
+                x['theorems'] = [e for e in x['theorems'] if not e['type'].startswith('Statements.')]
+            self.edit(root,'manifests/design.json',drop_headlines)
+            row = next(r for r in coverage.inventory(root,repo) if r['id']==source)
+        self.assertTrue(row['theorems'])
+        self.assertEqual(row['status'],'deferred')
 
 
 if __name__ == '__main__':

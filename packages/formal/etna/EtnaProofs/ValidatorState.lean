@@ -12,13 +12,4 @@ theorem commit_pipeline {s t : CommitState} {changes : List Validator}
   cases equal
   exact ⟨rfl,rfl,rfl,updated⟩
 
-/-- H's updated NextValidators become the set signing H+2. Changes returned at H+1 cannot
-move their activation earlier or replace that signing set. -/
-theorem hplus2 {s t u : CommitState} {atH atNext : List Validator}
-    (first : commit s atH = some t) (second : commit t atNext = some u) :
-    t.current = s.next ∧ u.current = t.next ∧ update s.next atH = some u.current := by
-  obtain ⟨_,current,_,updated⟩ := commit_pipeline first
-  have shifted := (commit_pipeline second).2.1
-  exact ⟨current,shifted,shifted ▸ updated⟩
-
 end Etna.Design.ValidatorState

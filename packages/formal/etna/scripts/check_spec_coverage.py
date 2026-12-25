@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the pinned Etna authorities and explicit theorem/claim evidence edges.
+"""Check the pinned Etna authorities, the theorem evidence edges and the headline claims.
 
 The proof audit checks verification results. A clause marked partial has an edge from some
 `property` or `constant` theorem; it is not proved.
@@ -7,13 +7,15 @@ The proof audit checks verification results. A clause marked partial has an edge
 Roles: `property` (Rule P: with every leading `∀`/hypothesis binder stripped, each atom of
 the conclusion, split at `∧`/`∨`/`∃`, uses one of those binders and is not trivially true;
 and derived: the proof uses an induction principle or a derived Etna theorem) and `constant`
-(closed statement) edges make a clause partial; only `property` edges may back proof claims;
-`supporting` (Rule P fails or not derived) and `regression` edges never do.
+(closed statement) edges make a clause partial; `supporting` (Rule P fails or not derived) and
+`regression` edges never do. A headline claim needs a `property` theorem.
 The role text is not trusted: the proof audit (scripts/EtnaAudit.lean, checkContract)
 checks each `property`/`supporting` role both ways against the kernel type and proof term.
 
-The authorities in current-coverage.json (pinned at CURRENT_COMMIT) are checked
-byte for byte in the working tree. Every theorem cites at least one of their clauses.
+spec-coverage.json names the reviewed commit and the SHA-256 of each authority, which is checked
+byte for byte in the working tree. Every theorem cites at least one of their clauses. `claims`
+links each headline statement in EtnaStatements to its theorem;
+packages/formal/scripts/statement_gate.py reads the same links.
 """
 import argparse
 from collections import Counter
@@ -31,16 +33,14 @@ ACCEPTANCE_PATH = SPEC_DIR+'/ACCEPTANCE.md'
 ANCHORLESS_PATH = SPEC_DIR+'/ANCHORLESS.md'
 SWITCH_PATH = SPEC_DIR+'/SWITCH.md'
 INDEX_PATH = SPEC_DIR+'/rules/INDEX.md'
-CONFIG = 'current-coverage.json'
-CURRENT_COMMIT = 'b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9'
-CURRENT_REVISION = '2026-12-25'
-SOURCE_INPUTS = (('source', 'spec', SPEC_PATH, 'current_en'),
-                 ('acceptance_source', 'acceptance', ACCEPTANCE_PATH, 'current_acceptance'),
-                 ('anchorless_source', 'anchorless', ANCHORLESS_PATH, 'current_anchorless'),
-                 ('switch_source', 'switch', SWITCH_PATH, 'current_switch'))
+CONFIG = 'spec-coverage.json'
+STATEMENTS = 'Etna.Design.Statements.'
+# Clause authority -> language tag of its clause IDs.
+AUTHORITIES = {SPEC_PATH: 'current_en', ACCEPTANCE_PATH: 'current_acceptance',
+               ANCHORLESS_PATH: 'current_anchorless', SWITCH_PATH: 'current_switch'}
+PINNED = (*AUTHORITIES, INDEX_PATH)
 ROLES = {'property', 'constant', 'supporting', 'regression'}
 PARTIAL_ROLES = {'property', 'constant'}
-SCOPE = 'conditional decoded specification property only'
 
 
 def digest(data):
@@ -116,51 +116,40 @@ def content_key(identity):
     return '-'.join(identity.split('-')[:2])
 
 
-def pinned_text(repo, pin, path, label):
-    if not isinstance(pin, dict):
-        raise ValueError(f'{label} reviewed source pin required')
-    if pin.get('path') != path:
-        raise ValueError(f'the {label} source must be '+path)
-    commit = pin.get('commit', '')
-    if not re.fullmatch(r'[0-9a-f]{40}', commit):
-        raise ValueError(f'the {label} source requires a full Git commit')
-    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', pin.get('revision', '')):
-        raise ValueError(f'the {label} source requires an ISO revision date')
-    if commit != CURRENT_COMMIT or pin['revision'] != CURRENT_REVISION:
-        raise ValueError(f'{label} source pin must identify the reviewed Etna specification ({CURRENT_COMMIT})')
+def load_config(root=ROOT):
+    config = json.loads((root/CONFIG).read_text())
+    if config.get('schema_version') != 5:
+        raise ValueError('unsupported coverage schema')
+    if not re.fullmatch(r'[0-9a-f]{40}', config.get('commit', '')):
+        raise ValueError('the reviewed specification requires a full Git commit')
+    if set(config.get('sources', {})) != set(PINNED):
+        raise ValueError(f'sources must pin exactly {", ".join(PINNED)}')
+    return config
+
+
+def pinned_text(config, path, repo=REPO):
     data = (repo/path).read_bytes()
-    if digest(data) != pin.get('sha256'):
-        raise ValueError(f'{label} digest mismatch: {path} differs from the reviewed revision '
-                         f'{pin["revision"]} ({commit}); review the source edges and pin')
+    if digest(data) != config['sources'][path]:
+        raise ValueError(f'digest mismatch: {path} differs from the revision reviewed at {config["commit"]}; '
+                         f'review the evidence edges, then update {CONFIG}')
     return data.decode()
 
 
-def source_documents(root=ROOT, repo=REPO):
-    """Return the raw texts of the independently pinned clause authorities."""
-    spec = json.loads((root/CONFIG).read_text())
-    result = {}
-    for key, label, path, language in SOURCE_INPUTS:
-        source = spec.get(key)
-        result[path] = (source, language, pinned_text(repo, source, path, label))
-    pinned_text(repo, spec.get('index_source'), INDEX_PATH, 'index')
-    return result
-
-
 def source_rows(root=ROOT, repo=REPO):
+    config = load_config(root)
+    texts = {path: pinned_text(config, path, repo) for path in PINNED}
     result = []
-    for path, (source, language, text) in source_documents(root, repo).items():
-        rows = clauses(strip_markers(text), language)
+    for path, language in AUTHORITIES.items():
+        rows = clauses(strip_markers(texts[path]), language)
         for row in rows:
-            row.update(path=path, source_commit=source['commit'])
+            row['path'] = path
         result.extend(rows)
     return result
 
 
 def inventory(root=ROOT, repo=REPO):
-    """Validate the authorities and their claim and theorem edges."""
-    spec = json.loads((root/CONFIG).read_text())
-    if spec.get('schema_version') != 4 or spec.get('scope') != SCOPE:
-        raise ValueError('unsupported inventory schema/scope')
+    """Validate the authorities, the theorem edges and the headline claims."""
+    spec = load_config(root)
     rows = source_rows(root, repo)
     ids = {r['id'] for r in rows}
     if len(ids) != len(rows):
@@ -202,35 +191,18 @@ def inventory(root=ROOT, repo=REPO):
         row['theorems'] = sorted(links[row['id']])
         row['status'] = ('design-pending' if row['id'] in pending else
                          'partial' if any(roles[n] in PARTIAL_ROLES for n in row['theorems']) else 'deferred')
-    by_id = {r['id']:r for r in rows}
-    by_name = {e['declaration']:e for e in entries}
-    claim_ids = set()
-    for claim in spec['claims']:
-        cid = claim['id']
-        if cid in claim_ids:
-            raise ValueError(f'duplicate proof claim {cid}')
-        claim_ids.add(cid)
-        if claim['status'] != 'proved' or claim['scope'] != SCOPE or not claim['description'].strip():
-            raise ValueError(f'incorrect proof claim scope: {cid}')
+    headline = {e['type']:e for e in entries if e['type'].startswith('Statements.')}
+    if set(headline) != {'Statements.'+name for name in spec['claims']}:
+        raise ValueError(f'claims must name exactly the theorems stated in EtnaStatements: '
+                         f'{sorted(set(headline)^{"Statements."+name for name in spec["claims"]})}')
+    for name, claim in spec['claims'].items():
+        entry = headline['Statements.'+name]
+        if claim['statement'] != STATEMENTS+name or claim['theorem'] != entry['declaration']:
+            raise ValueError(f'claim {name} must link {STATEMENTS+name} to {entry["declaration"]}')
+        if entry['role'] != 'property':
+            raise ValueError(f'claim {name} requires a general property theorem: {entry["declaration"]} is {entry["role"]}')
         if not claim['assumptions'] or any(b not in spec['boundaries'] for b in claim['assumptions']):
-            raise ValueError(f'named boundaries required in proof claim {cid}')
-        if not claim['evidence']:
-            raise ValueError(f'claim evidence required: {cid}')
-        for source, declarations in claim['evidence'].items():
-            if source not in by_id:
-                raise ValueError(f'unknown source clause in proof claim {cid}: {source}')
-            if by_id[source]['status'] not in {'partial','proved'}:
-                raise ValueError(f'proof claim {cid} targets deferred/design-pending source {source}')
-            if not declarations or len(declarations) != len(set(declarations)):
-                raise ValueError(f'nonempty unique claim evidence required: {cid} {source}')
-            for name in declarations:
-                if name not in by_name:
-                    raise ValueError(f'unknown theorem in proof claim {cid} {source}: {name}')
-                if source not in by_name[name]['sources']:
-                    raise ValueError(f'claim edge missing from theorem source map: {cid} {source} {name}')
-                if by_name[name]['role'] != 'property':
-                    raise ValueError(f'general property evidence required; constants/finite regressions/helpers '
-                                     f'cannot support proof claims: {cid} {source} {name} ({by_name[name]["role"]})')
+            raise ValueError(f'named boundaries required in claim {name}')
     return rows
 
 

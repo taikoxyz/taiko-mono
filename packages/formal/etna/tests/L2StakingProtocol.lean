@@ -100,10 +100,10 @@ private def scheduled : Inbox := running ⟨1, 2, 2153, 2153⟩
 example : scheduled.schedule.rulesetAt 2152 = running.schedule.rulesetAt 2152 ∧
     scheduled.schedule.stopsAfter 2152 = running.schedule.stopsAfter 2152 :=
   have rulesCall : CallsBetween 1000 1001 running (running ⟨1, 2, 2153, 0⟩) :=
-    .scheduleRules (inbox := running) (caller := 20) (expected := 0) (rules := 2) (time := 2153)
+    .rulesCall (inbox := running) (caller := 20) (expected := 0) (rules := 2) (time := 2153)
       (timestamp := 1001) .refl (by decide) (by decide) (by decide)
   have calls : CallsBetween 1000 1001 running scheduled :=
-    .scheduleStop (inbox := running ⟨1, 2, 2153, 0⟩) (caller := 20) (expected := 0) (time := 2153)
+    .stopCall (inbox := running ⟨1, 2, 2153, 0⟩) (caller := 20) (expected := 0) (time := 2153)
       (timestamp := 1001) rulesCall (by decide) (by decide) (by decide)
   fresh_anchors_agree_on_schedule (origin := startOrigin) (generation := 0) (by decide) (by decide)
     (by decide) (by decide) (by decide) calls

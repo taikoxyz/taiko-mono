@@ -1,4 +1,4 @@
-import EtnaModel.PerBlockCommittee
+import EtnaStatements.PerBlockCommittee
 
 namespace Etna.Design.PerBlockCommittee
 
@@ -134,17 +134,8 @@ private theorem seatBitmap_bit_iff (seats : List Nat) (seat : Nat) :
       decide_eq_true_eq, ih, List.mem_cons]
     exact or_congr ⟨Eq.symm, Eq.symm⟩ Iff.rfl
 
-/-- A generation's first block must have empty LastCommit flags and zero miss bits. -/
-theorem missBitmap_first (parentAddresses flags : List Nat) (liveWord : Nat → Nat) :
-    missBitmap true parentAddresses flags liveWord = some 0 ↔ flags = [] := by
-  cases flags <;> simp [missBitmap]
-
-/-- Each bit is the disjunction of the misses for all parent validators mapped to that seat. -/
-theorem missBitmap_bit_iff {parentAddresses flags : List Nat} {liveWord : Nat → Nat}
-    {bitmap : Nat} (accepted : missBitmap false parentAddresses flags liveWord = some bitmap)
-    (seat : Nat) : bitmap.testBit seat = true ↔ ∃ address flag,
-      (address, flag) ∈ parentAddresses.zip flags ∧ flag ≠ commitFlag ∧
-        liveSeat (liveWord address) = some seat := by
+theorem missBitmap_bit_iff : Statements.MissBitmapBitIff := by
+  intro parentAddresses flags liveWord bitmap accepted seat
   simp only [missBitmap, Bool.false_eq_true, ite_false] at accepted
   split at accepted
   · cases Option.some.inj accepted
@@ -159,10 +150,8 @@ theorem missBitmap_bit_iff {parentAddresses flags : List Nat} {liveWord : Nat �
       exact ⟨(address, flag), parentEntry, by simpa [missing] using picked⟩
   · contradiction
 
-/-- The miss bitmap has no set bit outside the 128 real seat positions. -/
-theorem missBitmap_high_bits_clear {parentAddresses flags : List Nat} {liveWord : Nat → Nat}
-    {bitmap seat : Nat} (accepted : missBitmap false parentAddresses flags liveWord = some bitmap)
-    (high : seatCount ≤ seat) : bitmap.testBit seat = false := by
+theorem missBitmap_high_bits_clear : Statements.MissBitmapHighBitsClear := by
+  intro parentAddresses flags liveWord bitmap seat accepted high
   apply Bool.eq_false_of_ne_true
   intro setBit
   obtain ⟨address, _, _, _, picked⟩ := (missBitmap_bit_iff accepted seat).mp setBit

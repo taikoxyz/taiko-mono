@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 from audit_proofs import GRAPH, ROOT, load_shadow_allowlist, render_audit, validate_contract
-from check_spec_coverage import CONFIG, INDEX_PATH, REPO, inventory, source_documents
+from check_spec_coverage import CONFIG, PINNED, REPO, inventory
 
 
 def artifacts(root=ROOT, repo=REPO):
@@ -27,7 +27,7 @@ def artifacts(root=ROOT, repo=REPO):
     for directory, suffixes in [('manifests',{'.json'}),('scripts',{'.py','.lean'}),('tests',{'.py','.lean'})]:
         paths += [p for p in (root/directory).glob('*') if p.suffix in suffixes]
     hashes = {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(paths))}
-    for path in [*source_documents(root, repo), INDEX_PATH]:
+    for path in PINNED:
         hashes[path] = hashlib.sha256((repo/path).read_bytes()).hexdigest()
     report = dict(generated=True,scope='source clauses are not atomic requirements or a coverage percentage',
                   clauses=rows,statuses=dict(Counter(r['status'] for r in rows)),

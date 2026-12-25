@@ -1,4 +1,4 @@
-import EtnaModel.L2Staking
+import EtnaStatements.L2Staking
 
 namespace Etna.Design.L2Staking
 
@@ -15,14 +15,6 @@ theorem rounded_penalty_bounded (balance bps : Nat) (cap : bps ≤ 10000) :
     roundedPenalty balance bps ≤ balance := by
   have mul := Nat.mul_le_mul_left balance cap
   have ceiling := rounded_penalty_ceiling balance bps
-  omega
-
-/-- A validated deployment has a positive penalty interval no larger than the release limit. -/
-theorem valid_miss_parameters (config : Config) (unsettled evidenceWindow : Nat)
-    (accepted : config.valid unsettled evidenceWindow = true) :
-    1 ≤ config.missLimit ∧ config.missLimit ≤ config.missReleaseLimit ∧
-      config.missReleaseLimit ≤ 65535 ∧ 0 < config.missSlashBps ∧ config.missSlashBps ≤ 10000 := by
-  simp only [Config.valid, decide_eq_true_eq] at accepted
   omega
 
 /-- A successful block start stamps H. A full store captures all 128 seats after penalties
@@ -1320,11 +1312,8 @@ private theorem reachable_inv {adapters : Adapters} {s : State}
       next.2.2.2.2.2 held.2.2⟩)
     calls _ (empty_inv adapters config)
 
-/-- Valid deployments keep a uint256 minimum at least as large as the voting power unit. -/
-theorem reachable_min_stake {adapters : Adapters} {s : State} {unsettled evidenceWindow : Nat}
-    (reachable : Reachable adapters s)
-    (valid : s.config.valid unsettled evidenceWindow = true) :
-    s.config.vpUnit ≤ s.minStake ∧ s.minStake < limit256 := by
+theorem reachable_min_stake : Statements.ReachableMinStake := by
+  intro adapters s unsettled evidenceWindow reachable valid
   rcases (reachable_inv reachable).1.minimum with initial | updated
   · rw [initial]
     simp only [Config.valid, decide_eq_true_eq] at valid
@@ -1370,15 +1359,8 @@ theorem reachable_keys_registered {adapters : Adapters} {s : State}
       bondForKey s bond.key.ckAddr = some id :=
   (reachable_inv reachable).1.keys id bond found
 
-/-- The live seat lookups of a reachable ledger agree. Seat `seat` holds bond `id` exactly when
-bond `id` holds seat `seat`, every held seat is below `n_max`, and no bond holds two seats
-(STAKE-4.1-13b, STAKE-4.1-14d). -/
-theorem reachable_seat_bijection {adapters : Adapters} {s : State}
-    (reachable : Reachable adapters s) :
-    (∀ seat id, bondInSeat s seat = some id ↔ seatOfBond s id = some seat) ∧
-    (∀ id seat, seatOfBond s id = some seat → seat < s.config.nMax) ∧
-    ∀ first second id, bondInSeat s first = some id → bondInSeat s second = some id →
-      first = second := by
+theorem reachable_seat_bijection : Statements.ReachableSeatBijection := by
+  intro adapters s reachable
   have core := (reachable_inv reachable).1
   have agree : ∀ seat id, bondInSeat s seat = some id ↔ seatOfBond s id = some seat := by
     intro seat id
@@ -1399,12 +1381,8 @@ theorem reachable_seat_bijection {adapters : Adapters} {s : State}
     rw [(agree second id).mp two] at one
     exact (Option.some.inj one).symm
 
-/-- A bond that holds a seat in a reachable ledger is issued, unwithdrawn and has no exit, and it
-holds at least `minStake` (STAKE-4.1-13b, STAKE-4.1-14c). -/
-theorem reachable_seated_eligible {adapters : Adapters} {s : State}
-    (reachable : Reachable adapters s) {id seat : Nat} {bond : Bond}
-    (seated : seatOfBond s id = some seat) (found : bondAt s id = some bond) :
-    bond.withdrawn = false ∧ bond.exitHeight = noExit ∧ s.minStake ≤ bond.effStake := by
+theorem reachable_seated_eligible : Statements.ReachableSeatedEligible := by
+  intro adapters s id seat bond reachable seated found
   have core := (reachable_inv reachable).1
   obtain ⟨stored, storedAt, held⟩ := Option.bind_eq_some_iff.mp seated
   rw [found] at storedAt
@@ -1413,15 +1391,8 @@ theorem reachable_seated_eligible {adapters : Adapters} {s : State}
   simp only [eligible, decide_eq_true_eq] at ok
   exact ok
 
-/-- Release events match the seat lookup for each previously seated bond, including the
-case where the new minimum equals the bond's balance. -/
-theorem set_min_stake_release_iff {adapters : Adapters} {s : State} {ctx : Context}
-    {value id seat : Nat} {bond : Bond} {result : Result} (reachable : Reachable adapters s)
-    (ok : execute s adapters ctx (.setMinStake value) = some result)
-    (held : seatOfBond s id = some seat) (found : bondAt s id = some bond) :
-    (.seatReleased id seat ∈ result.minStakeEvents ↔ bond.effStake < value) ∧
-    seatOfBond result.state id = (if bond.effStake < value then none else some seat) ∧
-    (value ≤ s.minStake → seatOfBond result.state id = some seat) := by
+theorem set_min_stake_release_iff : Statements.SetMinStakeReleaseIff := by
+  intro adapters s ctx value id seat bond result reachable ok held found
   obtain ⟨-, -, -, -, -, -, events, bonds, -⟩ := set_min_stake_effects ok
   obtain ⟨agree, bounded, -⟩ := reachable_seat_bijection reachable
   have occupied := (agree seat id).mpr held
@@ -1447,28 +1418,15 @@ theorem set_min_stake_release_iff {adapters : Adapters} {s : State} {ctx : Conte
   · intro below
     exact ⟨seat, bounded id seat held, by simp [occupied, belowMinimum, found, below]⟩
 
-/-- After a successful block start on a reachable ledger, no occupied seat's miss count reaches
-`missReleaseLimit`: a seat whose count reaches it is released in the call (STAKE-4.2-6a). -/
-theorem block_start_releases_missed {adapters : Adapters} {parent : State} {result : Result}
-    {height caller generation missBitmap : Nat} {systemSucceeded : Bool}
-    (reachable : Reachable adapters parent)
-    (started : blockStartTransition parent height caller generation missBitmap systemSucceeded =
-      some result)
-    {seat : Nat} {occupant : LiveSeat} (live : liveSeat result.state seat = some occupant) :
-    occupant.misses < result.state.config.missReleaseLimit := by
+theorem block_start_releases_missed : Statements.BlockStartReleasesMissed := by
+  intro adapters parent result height caller generation missBitmap systemSucceeded seat occupant
+    reachable started live
   obtain ⟨-, config, -, -, -, misses, -⟩ := blockStart_spec (reachable_inv reachable).1 started
   rw [config]
   exact misses seat occupant live
 
-/-- Every member of a reachable ledger's snapshot has power at least 1 under a validated
-deployment, since it held at least `minStake ≥ vp_unit` when the snapshot was taken
-(STAKE-4.1-14e, STAKE-4.2-7). Its power fits the 64-bit field, because the block start that
-would write a wider one fails (STOR-B-24, STOR-B-25). -/
-theorem reachable_snapshot_power {adapters : Adapters} {s : State}
-    {unsettled evidenceWindow : Nat} (reachable : Reachable adapters s)
-    (valid : s.config.valid unsettled evidenceWindow = true) {seat : Nat} {member : SeatMember}
-    (listed : (seat, member) ∈ s.snapshot.members) :
-    0 < member.power ∧ member.power < powerLimit := by
+theorem reachable_snapshot_power : Statements.ReachableSnapshotPower := by
+  intro adapters s unsettled evidenceWindow seat member reachable valid listed
   obtain ⟨⟨stake, enough, powerIs⟩, fits⟩ :=
     (reachable_inv reachable).2.2 member (mem_members listed)
   simp only [Config.valid, decide_eq_true_eq] at valid
@@ -1507,16 +1465,8 @@ private theorem run_forfeited {adapters : Adapters} : ∀ (calls : List (Nat × 
         omega
       · omega
 
-/-- A forfeited bond never holds a seat again (FORF-4.4-11, FORF-4.4-21). Take a run of calls
-from the empty ledger, each at a height below 2^48 − 1. Every forfeited bond then has an exit
-set, and a bond with an exit holds no seat (STAKE-4.1-13b). At height 2^48 − 1 a forfeiture sets
-no exit, and a top-up in that block seats the bond again. -/
-theorem forfeited_never_seated {adapters : Adapters} {config : Config}
-    {calls : List (Nat × Call)} (below : ∀ call ∈ calls, call.1 < noExit) {id : Nat} {bond : Bond}
-    (found : bondAt (runCalls adapters (State.empty config) calls) id = some bond)
-    (forfeited : bond.forfeited = true) :
-    bond.exitHeight < noExit ∧
-      seatOfBond (runCalls adapters (State.empty config) calls) id = none := by
+theorem forfeited_never_seated : Statements.ForfeitedNeverSeated := by
+  intro adapters config calls id bond below found forfeited
   have exited := run_forfeited calls _ (empty_inv adapters config).1 below
     (fun _ _ found ↦ by simp [State.empty] at found) id bond found forfeited
   refine ⟨exited, ?_⟩
@@ -1539,20 +1489,8 @@ private theorem run_balance {adapters : Adapters} : ∀ (calls : List (Nat × Ca
     simp only [runTransfers, paidOut_append, paidIn_append]
     omega
 
-/-- Every token the staking contract takes in is paid out or held as some bond's principal. Over
-any run of calls from the empty ledger of a validated deployment, the transfers in equal the
-transfers out plus the principal of all bonds, and a withdrawn bond holds none (STAKE-4.1-16,
-STAKE-4.1-27, STAKE-4.1-28, STAKE-4.1-34, STAKE-4.2-6, FORF-4.4-9). The contract holds at least
-the principal of its unwithdrawn bonds, as far as its own transfers go: tokens sent to it
-outside these calls only add to its balance. -/
-theorem run_conserves_principal {adapters : Adapters} {config : Config}
-    {unsettled evidenceWindow : Nat} (valid : config.valid unsettled evidenceWindow = true)
-    (calls : List (Nat × Call)) :
-    paidOut (runTransfers adapters (State.empty config) calls) +
-        principal (runCalls adapters (State.empty config) calls) =
-      paidIn (runTransfers adapters (State.empty config) calls) ∧
-    ∀ id bond, bondAt (runCalls adapters (State.empty config) calls) id = some bond →
-      bond.withdrawn = true → bond.effStake = 0 := by
+theorem run_conserves_principal : Statements.RunConservesPrincipal := by
+  intro adapters config unsettled evidenceWindow valid calls
   have bounds := valid
   simp only [Config.valid, decide_eq_true_eq] at bounds
   have balance := run_balance calls _ (empty_inv adapters config).1
@@ -1833,16 +1771,8 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
           · rw [written]
             exact set_other (differs live rfl)
 
-/-- Principal leaves a bond only for a stated cause. When one call on a reachable ledger lowers a
-bond's stake, it is the block start that counts the bond's seat a further missed signature at a
-multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's key, or
-the DAO's one forfeiture, and `PrincipalLoss` gives the balance left. So principal that is neither
-withdrawn nor forfeited falls only after a missed signature or a double sign. -/
-theorem principal_loss_has_cause {adapters : Adapters} {s : State}
-    (reachable : Reachable adapters s) (call : Nat × Call) {id : Nat} {old new : Bond}
-    (before : bondAt s id = some old) (after : bondAt (applyCall adapters s call) id = some new)
-    (lost : new.effStake < old.effStake) :
-    PrincipalLoss adapters s id old call new.effStake := by
+theorem principal_loss_has_cause : Statements.PrincipalLossHasCause := by
+  intro adapters s id old new reachable call before after lost
   have core := (reachable_inv reachable).1
   unfold bondAt at before after
   have unchanged : ∀ {t : State}, t = s → t.bonds[id]? = some new → False := by

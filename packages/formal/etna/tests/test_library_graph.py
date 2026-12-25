@@ -1,5 +1,5 @@
-"""The library split: Model holds no proofs and imports only point down the graph
-EtnaProofs -> EtnaModel (EtnaVectors -> EtnaModel)."""
+"""The library split: Model and Statements hold no proofs and imports only point down the graph
+EtnaProofs -> EtnaStatements -> EtnaModel (EtnaVectors -> EtnaModel)."""
 import importlib.util
 from pathlib import Path
 import re
@@ -56,6 +56,18 @@ class LibraryGraphTests(unittest.TestCase):
                  'end Etna.Design')
         self.assertIn('theorem `Etna.Design.Inner.hidden` in EtnaModel', self.errors(mutate))
 
+    def test_theorem_in_statements_rejected(self):
+        end = 'end Etna.Design.Statements'
+        errors = self.errors(lambda r: edit(r/'EtnaStatements/Funds.lean', end,
+                                            'theorem hidden : True := trivial\n'+end))
+        self.assertIn('theorem `Etna.Design.Statements.hidden` in EtnaStatements', errors)
+
+    def test_statements_importing_proofs_rejected(self):
+        errors = self.errors(lambda r: edit(r/'EtnaStatements/Funds.lean', 'import ',
+                                            'import EtnaProofs.Funds\nimport '))
+        self.assertIn('EtnaStatements may import only Init, Std and EtnaStatements, EtnaModel; '
+                      '`EtnaProofs.Funds` is not allowed', errors)
+
     def test_undeclared_library_rejected(self):
         def mutate(root):
             (root/'lakefile.toml').write_text((root/'lakefile.toml').read_text()+'\n[[lean_lib]]\nname = "EtnaExtra"\n')
@@ -75,7 +87,8 @@ class LibraryGraphTests(unittest.TestCase):
 
     def test_nothing_imports_the_vectors_library(self):
         errors = self.errors(lambda r: edit(r/'EtnaProofs.lean', 'import ', 'import EtnaVectors\nimport '))
-        self.assertIn('EtnaProofs may import only Init, Std and EtnaProofs, EtnaModel; `EtnaVectors` is not allowed',
+        self.assertIn('EtnaProofs may import only Init, Std and EtnaProofs, EtnaStatements, EtnaModel; '
+                      '`EtnaVectors` is not allowed',
                       errors)
 
     def test_lint_accepts_the_vectors_library_and_executable(self):

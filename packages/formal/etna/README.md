@@ -1,21 +1,21 @@
 # Etna design verification
 
 Lean 4 models and proofs of the Etna design. The authorities are `SPEC.md`, `ACCEPTANCE.md`,
-`ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna` at
-[`b564d3923`](https://github.com/taikoxyz/taiko-mono/tree/b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9/packages/protocol/docs/etna).
-[`current-coverage.json`](current-coverage.json) pins their bytes and the reviewed rule
-evidence; [the rule coverage report](reports/current-rule-coverage.md) is generated from it.
+`ANCHORLESS.md` and `SWITCH.md` under `packages/protocol/docs/etna`.
+[`spec-coverage.json`](spec-coverage.json) names the reviewed commit, pins the bytes of these files
+and holds the reviewed rule evidence. `scripts/rule_coverage.py` renders the evidence as a table of
+every rule ID, which CI adds to its job summary.
 
-**No end-to-end theorem for the current design exists yet.** The proofs cover decoded
-transitions, their local properties, and the landing proof's committee chain over consecutive
-landings. Under named premises they also cover a governance recovery that lands again and fund
-safety on L1. Fund safety means that every checkpoint the Inbox holds ends a chain of certified
-landings from the start, and that the L1 Bridge accepts proofs only against such checkpoints or
-those the SignalService held at the start.
-For an overlapping landing, the guest's cut at the current L1 checkpoint binds both the EL
-and Comet hashes. The Bridge can read the new checkpoint after settlement. The L2
-staking ledger's invariants hold along every run of modeled calls and block starts, but they
-are not tied to the committee's supply check. Refinement to the
+**No end-to-end theorem for the current design exists yet.** The proofs cover decoded transitions,
+their local properties, and the landing proof's committee chain over consecutive landings. Under
+named premises they also cover a governance recovery that lands again and fund safety on L1. Fund
+safety means that every checkpoint the Inbox holds ends a chain of certified landings from the
+start, and that the L1 Bridge accepts proofs only against such checkpoints or those the
+SignalService held at the start. For an overlapping landing, the guest's cut at the current L1
+checkpoint binds both the EL and Comet hashes. The Bridge can read the new checkpoint after
+settlement. The L2 staking ledger's invariants hold along every run of modeled calls and block
+starts, but they are not tied to the committee's supply check. Two conflicting landings whose fork
+commits share a height and round make a third of a candidate set slashable. Refinement to the
 contracts, the client and the guests remains open.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
@@ -27,6 +27,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 ## Libraries
 
 - `EtnaModel`: definitions, structures and transitions; no theorems.
+- `EtnaStatements`: the 24 headline statements, each a definition of type `Prop`. Review these to
+  see what the package claims.
 - `EtnaProofs`: theorems about the model, each listed in
   [`manifests/design.json`](manifests/design.json) with its exact type, role and clause edges.
 - `EtnaVectors`: `lake exe etna-vectors` writes the conformance vectors in
@@ -97,6 +99,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     no-exit value, and a regression reseats the forfeited bond with a top-up in that block.
   - `run_conserves_principal`: under `Config.valid` the transfers in equal the transfers out
     plus the principal of all bonds, and a withdrawn bond holds none.
+  - `principal_loss_has_cause`: a call that lowers a bond's principal is a counted miss at a
+    multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's
+    key or the DAO's one forfeiture. `PrincipalLoss` gives the balance each leaves.
 
   Snapshot powers are not linked to the supply check of `validMembers`, and the uint256 bound of
   `snapshotTotalStake` is not shown. Regressions run one trace through misses, release and
@@ -150,67 +155,72 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 - [`LandingSegment`](EtnaModel/LandingSegment.lean) models a landing's blocks (p,h]. Each block
   carries its Comet header with the last_block_id hash, the hash that opens the header, its EL
   hash, the 4.3 decision words of its post-state and an optional commit. `acceptSegment` checks
-  consecutive heights and the last_block_id links, which are empty only for the generation's
-  first block. It checks both validator hashes of every block against the sets from
-  `boundarySets` and `decision`, and requires a commit at h and wherever the next block's signing
-  set differs. In an accepted landing every block is an ancestor, through last_block_id links, of
-  a block whose commit passes `validCommit` for its own set, which signs every height between.
-  Consecutive accepted landings join into one, and a run of them from the origin gets the sets
-  `signingSet` gives from the landed post-states. The joins rest on two stated premises. Two valid
-  sets have one validator-set hash exactly when they list the same members in some order, and the
-  opening at a terminal block's height and EL hash returns its executed post-state. 4.3 lists a set
-  in seat order and a CometBFT header hashes it by power and address, so the hash fixes the
-  members and not the order. The first premise takes the hash as ideal, over every pair of valid
-  sets. `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets, when their
-  leaves do not collide and the set's keys have distinct addresses. Regressions cover a
-  candidate-to-fallback switch, its missing commit, a trigger shifted by one block and the
-  generation's first header.
+  consecutive heights and the last_block_id links, which are empty only for the generation's first
+  block. It checks both validator hashes of every block against the sets from `boundarySets` and
+  `decision`, and requires a commit at h and wherever the next block's signing set differs. In an
+  accepted landing every block is an ancestor, through last_block_id links, of a block whose commit
+  passes `validCommit` for its own set, which signs every height between. Consecutive accepted
+  landings join into one, and a run of them from the origin gets the sets `signingSet` gives from
+  the landed post-states. The joins rest on two stated premises. Two valid sets that the run's
+  checks read (`setsRead`) have one validator-set hash exactly when they list the same members in
+  some order, and the opening at a terminal block's height and EL hash returns its executed
+  post-state. 4.3 lists a set in seat order and a CometBFT header hashes it by power and address,
+  so the hash fixes the members and not the order. The first premise covers only the sets of that
+  run, because no 256-bit hash is injective on all valid sets, and the regressions use a hash that
+  collides elsewhere. `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets,
+  when their leaves do not collide and the set's keys have distinct addresses. `landed_sets_read`
+  lists the sets a run reads: its first segment's openings and the 4.3 sets over the landed
+  post-states. Regressions cover a candidate-to-fallback switch, its missing commit, a trigger
+  shifted by one block and the generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
-  block-start transition to validator updates. Reverted calls preserve staking state, and a
-  no-code call can clear the storage of a touched empty genesis account. The committee
-  decision reads the stored post-state snapshot even after a revert. A local EL execution
-  fault prevents the transition. Block start decodes the 29-byte `extraData` field, rejects a
-  generation other than the chain's and passes the decoded generation and miss bitmap to the
-  staking call. The Inbox slice holds the checkpoint height c, which the start write sets to S
-  with S's EL hash and landing record, and which only `land` advances.
+  block-start transition to validator updates. Reverted calls preserve staking state, and a no-code
+  call can clear the storage of a touched empty genesis account. The committee decision reads the
+  stored post-state snapshot even after a revert. A local EL execution fault prevents the
+  transition. Block start decodes the 29-byte `extraData` field, rejects a generation other than
+  the chain's and passes the decoded generation and miss bitmap to the staking call. The Inbox
+  slice holds the checkpoint height c, which the start write sets to S with S's EL hash and landing
+  record, and which only `land` advances.
   `recover(expectedC, expectedRecoveryNonce, validUntil, rules)` starts the next generation at c.
-  `same_nonce_same_generation` proves that matching the nonce also fixes the generation over a
-  run of modeled calls. `recover_schedule` checks that recovery clears the stop in slot 260.
-  Zero keeps pending rules. A nonzero value must activate exactly `nextRules + 1`.
-  The start and recovery copy the fallback hash and the implementation's maximum anchor age
-  into the generation record at slot 258. Freshness and post-start schedule lookups use the
-  recorded age. `anchor_origin_fits` proves that the L1 start block must fit the 48-bit
-  anchor number for any decoded header to reach the generation floor. The model covers
-  the U range of 1 to 262,144 blocks, the target of 151,200 and the withdrawal delay.
-  The [block-start tests](tests/L2StakingProtocol.lean) compare a seat release between stores
-  with the same release at a boundary. Only the latter changes the stored total immediately.
-  With unchanged candidate voting power, the regressions check
-  consecutive heights signed by the candidate and a switch back from fallback. Recovery regressions
-  cover the first staking call applying, reverting or finding no code. A new occupant starts
-  with zero misses even when it takes the seat before the first call that applies.
-  The fallback regression tracks misses across both switches. The first fallback block uses
-  its candidate-signed parent, and the first block back on the candidate still uses its
-  fallback-signed parent. Processing the zero bit resets the count only when the call applies.
+  `same_nonce_same_generation` proves that matching the nonce also fixes the generation over a run
+  of modeled calls. `recover_schedule` checks that recovery clears the stop in slot 260. Zero keeps
+  pending rules. A nonzero value must activate exactly `nextRules + 1`. The start and recovery copy
+  the fallback hash and the implementation's maximum anchor age into the generation record at
+  slot 258. Freshness and post-start schedule lookups use the recorded age.
+  `fresh_anchors_agree_on_schedule` proves that two anchors that are both fresh for a block give it
+  the same ruleset and planned stop, whatever `scheduleRules` and `scheduleStop` calls come between
+  them (section 10.1). A regression shows that a stale anchor can disagree. `anchor_origin_fits`
+  proves that the L1 start block must fit the 48-bit anchor number for any decoded header to reach
+  the generation floor. The model covers the U range of 1 to 262,144 blocks, the target of 151,200
+  and the withdrawal delay. The [block-start tests](tests/L2StakingProtocol.lean) compare a seat
+  release between stores with the same release at a boundary. Only the latter changes the stored
+  total immediately. With unchanged candidate voting power, the regressions check consecutive
+  heights signed by the candidate and a switch back from fallback. Recovery regressions cover the
+  first staking call applying, reverting or finding no code. A new occupant starts with zero misses
+  even when it takes the seat before the first call that applies. The fallback regression tracks
+  misses across both switches. The first fallback block uses its candidate-signed parent, and the
+  first block back on the candidate still uses its fallback-signed parent. Processing the zero bit
+  resets the count only when the call applies.
 
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
   at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
-  for each block H its block start on the parent's post-state and the update list
-  FinalizeBlock(H) returns, `changesFor` from the set for H + 1 to the 4.3 target. A stated
-  premise says the adapter's key labels and addresses fit CometBFT's widths and are injective
-  on the keys of the run's 4.3 sets (`signingKeys`). It cannot cover every valid key, because
-  there are more of them than 160-bit addresses, and the fixture has two valid keys that share
-  one. Under it, stock CometBFT accepts every target that passes `validMembers`, and the set
-  that signs each height the run reaches holds exactly the keys and powers `signingSet` gives
-  over the run's own post-states. The node and guest agree under a second premise, execution
-  equivalence: each landed block carries the decision words of the node's post-state at its
-  height. Then at every landed height the set the guest checks is the node's 4.3 set, and the
-  node signed that height with a CometBFT set of exactly its keys and powers. Regressions run
-  six blocks that switch to the fallback key set and back, and build an accepted landing from
-  the node's blocks. A landing that opens its first two sets in CometBFT's order instead of
-  seat order is accepted too. CometBFT halts on a repeated key, a zero power or a sum above MAX
-  and accepts 129 members; 4.3's valid-set check rejects all four. EL execution of
-  transactions, the ABCI transport, consensus and the hand-over at a recovery are outside the
-  model.
+  for each block H its block start on the parent's post-state, the staking calls of its
+  transactions, and the update list FinalizeBlock(H) returns, `changesFor` from the set for H + 1
+  to the 4.3 target. The next block starts from the state after those calls. A stated premise says
+  the adapter's key labels and addresses fit CometBFT's widths and are injective on the keys of the
+  run's 4.3 sets (`signingKeys`). It cannot cover every valid key, because there are more of them
+  than 160-bit addresses, and the fixture has two valid keys that share one. Under it, stock
+  CometBFT accepts every target that passes `validMembers`, and the set that signs each height the
+  run reaches holds exactly the keys and powers `signingSet` gives over the run's own post-states.
+  The node and guest agree under a second premise, execution equivalence: each landed block carries
+  the decision words of the node's post-state at its height. Then at every landed height the set
+  the guest checks is the node's 4.3 set, and the node signed that height with a CometBFT set of
+  exactly its keys and powers. Regressions run six blocks that switch to the fallback key set and
+  back, and build an accepted landing from the node's blocks. A landing that opens its first two
+  sets in CometBFT's order instead of seat order is accepted too. A key registered in block 127
+  signs from block 130, after the full store at 128. CometBFT halts on a repeated key, a zero power
+  or a sum above MAX and accepts 129 members; 4.3's valid-set check rejects all four. EL execution
+  other than the staking calls, the ABCI transport, consensus and the hand-over at a recovery are
+  outside the model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
@@ -218,10 +228,10 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   the header at s − 1 by a commit, so the model reads no set from it. `start_sets_are_4_3` proves
   that they are the 4.3 sets that sign s − 2, s − 1 and s, up to order, read over the landed
   post-states. The light client does not run 4.3's valid-set check, so the hash premise here
-  compares a valid set with every list. `stock_hash_binds_sets` allows such a list too.
-  `started_node_agrees` adds the premises of `node_signs_landed`. It proves that the state built
-  from the accepted sets is the full node's after s − 2. From the full node's staking state there,
-  the run over the following blocks is the rest of the full node's run.
+  compares each valid set that the run reads with the three supplied lists. `stock_hash_binds_sets`
+  allows such a list too. `started_node_agrees` adds the premises of `node_signs_landed`. It proves
+  that the state built from the accepted sets is the full node's after s − 2. From the full node's
+  staking state there, the run over the following blocks is the rest of the full node's run.
   `start_window_covers_checkpoint` proves that every checkpoint a block from s − 1 on may prove
   under U lies at or above max(o, s − U − 1). Regressions start the `NodeRun` fixture at every
   landed height above o + 2. They refuse sets one block late, altered sets, a wrong trusted hash
@@ -262,13 +272,13 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `L1Live`: the reference block is past, readable and holds the origin record, the transaction
     carries 1 to 6 blobs, and the SignalService write is permitted. L1 and the lander discharge it.
 
-  No premise is about the old generation's staking state, validator set or pending updates.
-  After `recoverWithFallback`, while the landed anchors prove the sentinel, the guest and the
-  node use the fallback key set at every landed height of the new generation, whatever L2
-  staking state c holds. Regressions reject each failing check and accept a valid landing, and a
-  fixture whose snapshot a captured committee holds recovers and then lands c + 1 with a
-  fallback commit. Reentrancy, events and standalone calls to `scheduleRules` and `scheduleStop`
-  are outside the model. `Settlement` models voided records.
+  No premise is about the old generation's staking state, validator set or pending updates. After
+  `recoverWithFallback`, while the landed anchors prove the sentinel, the guest and the node use
+  the fallback key set at every landed height of the new generation, whatever L2 staking state c
+  holds. Regressions reject each failing check and accept a valid landing, and a fixture whose
+  snapshot a captured committee holds recovers and then lands c + 1 with a fallback commit. `Step`
+  includes the owner's `scheduleRules` and `scheduleStop` calls. Reentrancy and events are outside
+  the model. `Settlement` models voided records.
 
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
@@ -370,8 +380,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - Each certified landing's reference block is on the Inbox's own L1 chain, so the slot 258
     record that the guest opens in it is one the Inbox held. `land` reads the block hash from L1
     itself.
-  - `SetHashBinds` and `FallbackHashBinds`: a validator-set hash and a fallback key hash each
-    bind one set. Both take the hash as ideal.
+  - `HashesBind`: no two different sets that the landings leading to a record read share a
+    validator-set hash or a fallback key hash. `landed_checkpoints_signed` proves the chain of
+    certified landings without it and the committee's signature under it.
   - The rollback names the state before the first bad landing as trusted, and the same upgrade
     revokes each message that became `RETRIABLE` since then (`Revokes`, RECOV-8-27a). The DAO
     discharges both when it writes the upgrade.
@@ -399,22 +410,26 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation
     origin that land different blocks at one height agree on the signing set at the lowest such
     height. The commits that cover the two blocks there share signers with more than a third of
-    that set's power. When those commits share height and round, each common signer double
-    signed in one round. Otherwise the case is cross-height or cross-round: the signers are
-    attributable, but STAKE-4.1-32 does not slash them. That the runs never conflict while
-    Byzantine power stays below a third is CometBFT's own safety, which is outside the model.
-  - `candidate_double_sign_slashable` traces a member chosen at d to its seated bond at the
-    last full store F. The call history through d must have nondecreasing heights. The stored
-    power is floor(effStake / vp_unit) at F, even if the bond has since left its seat.
-    Since d < F + 128, the member can sign at d + 2 no later than exit + 129. Its bond stays
-    unwithdrawn before d + 2 + U + EW. A valid same-round double-sign report in this window
-    takes all remaining principal. The proof uses `withdrawalDelay ≥ U + 129 + EW` from
-    `Config.valid`. Under back-pressure, every height at or above d + 2 + U has a checkpoint at or
-    above d + 2. `double_sign_reported` carries the guest's vote pair to the contract's
-    `doubleSign` lookup. `delay_covers_unsettled_and_evidence` only projects the configuration
-    check. The [signing regression](tests/Accountability.lean) includes the member at exit + 129
-    and excludes it at exit + 130. Arithmetic uses `Nat`. Solidity overflow at the withdrawal
-    deadline is outside this result.
+    that set's power. When those commits share height and round, each common signer double signed
+    in one round. Otherwise the case is cross-height or cross-round: the signers are attributable,
+    but STAKE-4.1-32 does not slash them. Conflicts are by Comet hash, which commits the EL hash
+    only through the execution check of PROOF-6.2-20. That the runs never conflict while Byzantine
+    power stays below a third is CometBFT's own safety, which is outside the model.
+  - `conflicting_landings_slashable` joins the two results around it. When a candidate signs the
+    fork height and the two commits share a height and round, the members that signed both hold
+    more than a third of the set's power. Until U plus the evidence window past the fork, a report
+    of each one's two votes takes all the principal its bond still holds.
+  - `candidate_double_sign_slashable` traces a member chosen at d to its seated bond at the last
+    full store F. The call history through d must have nondecreasing heights. The stored power is
+    floor(effStake / vp_unit) at F, even if the bond has since left its seat. Since d < F + 128,
+    the member can sign at d + 2 no later than exit + 129. Its bond stays unwithdrawn before
+    d + 2 + U + EW. A valid same-round double-sign report in this window takes all remaining
+    principal. The proof uses `withdrawalDelay ≥ U + 129 + EW` from `Config.valid`. Under
+    back-pressure, every height at or above d + 2 + U has a checkpoint at or above d + 2.
+    `double_sign_reported` carries the guest's vote pair to the contract's `doubleSign` lookup. The
+    [signing regression](tests/Accountability.lean) includes the member at exit + 129 and excludes
+    it at exit + 130. Arithmetic uses `Nat`. Solidity overflow at the withdrawal deadline is
+    outside this result.
   - `fallback_double_sign_unslashable`: a witness. A ledger reached from its empty state holds
     one seated bond below the anchor's threshold, so the fallback key set signs. Its keys double
     sign at one height and round, none has a registered bond, and `slashDoubleSign` reverts for
@@ -422,24 +437,30 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 
   The premises are named definitions or hypotheses:
 
-  - `SetHashBinds` and `postStateOpening`, the premises of `landed_run_covered`:
-    an ideal hash, which `stock_hash_binds_sets` derives for one pair of sets, and the guest's
-    post-state opening.
-  - The history starts from the empty ledger. Each call through the decision has a height
-    at most d. Calls between the decision and report have heights in that interval.
+  - `SetHashBinds` over the sets that the two runs read, and the guest's post-state opening, as in
+    `landed_run_covered`.
+  - `LedgerAt`: one unbroken history of calls leads from the empty ledger to the state after the
+    block start of d, and the calls up to the report continue it. A governance recovery at c
+    discards every L2 block above c, with the registrations and exits in it. A bond registered
+    above c is then gone, and an exit there can come earlier on the new chain, so these results do
+    not cross a recovery below d (RECOV-8-59, LIMIT-12-25).
+  - For `conflicting_landings_slashable`, the snapshot words of a landed block with a usable
+    candidate are those its block start left. Execution soundness discharges it.
   - `CanonicalRegistration`: the registration adapter accepts only canonical keys whose ckAddr
     is the address of the key (STAKE-4.1-4). `PaysOut`: the token pays out held principal.
   - `Config.valid`: the deployment check of `withdrawalDelay` (PARAM-11-11).
   - `ReportsVotes`, a nonzero address and a generation not past the ledger's: the reporter,
     appendix A's encoding and `ecrecover` discharge them. Only `double_sign_reported` takes them.
 
-  The verifier-failure rollback (section 8) is outside the model, and the evidence window is a
-  parameter, not a mechanism. At exit + `withdrawalDelay` the owner's withdraw can come before a
-  report in the same block, so the window is half-open. Regressions run one fixture per case.
-  They slash at the last admissible block, reject a report one block later after the withdraw,
-  reject a cross-round pair and show every premise satisfiable.
-  [Recovery regressions](tests/Accountability.lean) compare two restarts that discard a slash
-  above the checkpoint. Only the bond without a prior forfeiture can be forfeited on the new chain.
+  `Settlement` models the verifier-failure rollback (section 8) of the Inbox. Its effect on the
+  staking ledger is outside the model, and the evidence window is a parameter, not a mechanism. At
+  exit + `withdrawalDelay` the owner's withdraw can come before a report in the same block, so the
+  window is half-open. Regressions run one fixture per case. They slash at the last admissible
+  block, reject a report one block later after the withdraw, reject a cross-round pair and show
+  every premise satisfiable. [Recovery regressions](tests/Accountability.lean) show a governance
+  recovery that drops a registration and one that lets a bond exit earlier. They also compare two
+  restarts that discard a slash above the checkpoint. Only the bond without a prior forfeiture can
+  be forfeited on the new chain.
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) keeps the three validator sets of stock
   CometBFT v0.40.1 over keys, addresses and powers. `update` applies FinalizeBlock's list. It
@@ -486,24 +507,26 @@ the order and width of two packed leaves.
 
 ## Coverage
 
-The clause inventory has 79 partial and 535 deferred clauses. The [rule map](reports/current-rule-coverage.md)
-has 102 partial, 31 supporting and 405 deferred binding rules. It also lists 46 deferred
-assumptions and limitations and 173 retired IDs. A partial edge covers only the stated
-property or constant. Supporting theorems provide checks that fail Rule P or lack a derivation.
-Every theorem cites a clause. The nine claims in `current-coverage.json` cover bitmap decoding,
-quorum overlap, fund safety, checkpoint growth, committee signatures on every settled
-checkpoint, the rollback after verifier failure, accountable finality, candidate slashability
-and staking ledger invariants.
+The clause inventory has 83 partial and 531 deferred clauses. The rule map has 106 partial, 28
+supporting and 404 deferred binding rules. It also lists 46 deferred assumptions and limitations
+and 173 retired IDs. A partial edge covers only the stated property or constant. Supporting
+theorems provide checks that fail Rule P or lack a derivation. Every theorem cites a clause.
+`claims` in `spec-coverage.json` links each headline statement to its theorem and the named
+boundaries it depends on.
 
-## Review surface
+When the specification changes, review the affected rules and edges. Then update `commit` and
+`sources` in `spec-coverage.json`.
 
-`review-surface.lock.json` records a SHA-256 of the kernel terms of every constant that the
-model roots in `scripts/review_surface.py` and the manifest's sourced theorem statements use,
-excluding proofs. `python3 scripts/review_surface.py --check` fails if the
-lock is stale. The `etna-review-surface` job (`formal--etna-review-surface.yml`) runs on
-`pull_request_target` and compares the lock and the gate files between the merge base and the
-pull request head. Any difference fails the job until a reviewer applies the
-`formal-statement-change` label.
+## Headline statements
+
+[`../scripts/statement_gate.py`](../scripts/statement_gate.py), which the zk gas package also uses,
+guards the headline statements:
+
+- `lock` keeps `statements.lock.json`, a SHA-256 of the exported statements and every definition
+  they use. It changes when a model edit changes what a headline theorem means.
+- `compare` runs `lake comparator` on each pull request. The base branch's headline theorems must
+  exist with the same statements, use only the standard axioms and pass Lean's kernel. A changed
+  statement passes only with a changed lock, which needs code-owner review.
 
 ## Verification
 
@@ -513,10 +536,10 @@ Use pinned Lean 4.35.0, Init/Std only. From `packages/formal/etna`, run serially
 python3 scripts/lint_sources.py
 python3 scripts/check_imports.py
 python3 scripts/check_spec_coverage.py
-python3 scripts/rule_coverage.py --check
+python3 scripts/rule_coverage.py                 # writes .scratch/generated/rule-coverage.md
 lake build
 python3 scripts/check_current_vectors.py
-python3 scripts/review_surface.py --check
+python3 ../scripts/statement_gate.py lock .      # add --write after a statement change
 python3 scripts/generate_artifacts.py
 python3 scripts/generate_artifacts.py --check
 python3 scripts/audit_proofs.py
@@ -524,9 +547,8 @@ python3 -m unittest discover -s tests            # fast suite
 ETNA_FULL_TESTS=1 python3 -m unittest discover -s tests   # adds the slow mutation suite
 ```
 
-The audit checks exact types, mechanical roles, allowed transitive axioms, library contents
-and a fresh whole-kernel replay. `etna-formal` (`.github/workflows/formal--etna.yml`) runs
-these gates with the fast suite on each pull request. `etna-formal-full`
-(`formal--etna-full.yml`) runs the full suite and `lake check --paranoid` (independent
-kernels) nightly, on pushes to main, on manual dispatch and on pull requests labelled
-`formal-full`.
+The audit checks exact types, mechanical roles, allowed transitive axioms, library contents and a
+fresh whole-kernel replay. `etna-formal` (`.github/workflows/formal--etna.yml`) runs these gates,
+the fast suite and `compare` on each pull request. `etna-formal-full`
+(`formal--etna-full.yml`) runs the full suite and `lake check --paranoid` (independent kernels)
+nightly, on pushes to main, on manual dispatch and on pull requests labelled `formal-full`.

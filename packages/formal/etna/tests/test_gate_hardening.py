@@ -30,7 +30,7 @@ ENTRIES = {e['declaration']: e for e in MANIFEST['theorems']}
 SOURCED = MANIFEST['theorems'][0]
 # A derived (induction) property and a closed constant.
 PROPERTY = 'Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length'
-CONSTANT = 'Etna.Design.L2StakingProtocol.target_unsettled_valid'
+CONSTANT = 'Etna.Design.Accountability.fallback_double_sign_unslashable'
 
 
 # A `by decide +kernel` line of tests/ValidatorState.lean that the M10 mutations turn into `sorry`.
@@ -338,7 +338,8 @@ class DerivedRoleTests(unittest.TestCase):
     Rule P statements with shallow proofs are supporting; induction lemmas and their users
     are property. One Lean run per direction, no package copy."""
 
-    SHALLOW = ('Etna.Design.ValidatorState.commit_pipeline', 'Etna.Design.ValidatorState.hplus2')
+    SHALLOW = ('Etna.Design.ValidatorState.commit_pipeline',
+               'Etna.Design.PerBlockCommittee.signingSet_at_hplus2')
     INDUCTION = 'Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length'
     USER = 'Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear'
     WRONG = {**{name: 'property' for name in SHALLOW}, INDUCTION: 'supporting', USER: 'supporting'}
@@ -633,34 +634,22 @@ class CoverageRoleTests(unittest.TestCase):
             next(e for e in manifest['theorems'] if e['declaration'] == name)['role'] = role
         return change
 
-    def test_constant_edge_is_partial_but_cannot_back_claim(self):
-        # Relabel the only partial-role edge of a claimed clause as a constant.
-        claims = json.loads((ROOT/COVERAGE.CONFIG).read_text())['claims']
-        rows = {r['id']: r for r in self.inventory()}
-        cid, source, name = next((c['id'], s, names[0]) for c in claims for s, names in c['evidence'].items()
-                                 if [n for n in rows[s]['theorems'] if ENTRIES[n]['role'] in COVERAGE.PARTIAL_ROLES]
-                                 == names)
-
-        def drop_claim(config):
-            config['claims'] = [c for c in config['claims'] if c['id'] != cid]
-        rows = {r['id']: r for r in self.inventory(self.relabel(name, 'constant'), drop_claim)}
+    def test_constant_edge_is_partial(self):
+        # Relabel the only partial-role edge of a clause as a constant.
+        rows = [(r['id'], [n for n in r['theorems'] if ENTRIES[n]['role'] in COVERAGE.PARTIAL_ROLES])
+                for r in self.inventory()]
+        source, name = next((s, names[0]) for s, names in rows if len(names) == 1
+                            and not ENTRIES[names[0]]['type'].startswith('Statements.'))
+        rows = {r['id']: r for r in self.inventory(self.relabel(name, 'constant'))}
         self.assertEqual(rows[source]['status'], 'partial')
-        with self.assertRaisesRegex(ValueError, f'{cid} {source} {name} \\(constant\\)'):
-            self.inventory(self.relabel(name, 'constant'))
 
-    def test_regression_edge_cannot_back_claim(self):
-        # ManifestTypeTests shows the Lean audit rejects `property` on a closed statement, so
-        # the graph only ever sees `regression` there. A claimed theorem on a clause that other
-        # property edges keep partial is relabelled.
-        rows = {r['id']: r for r in self.inventory()}
+    def test_only_a_property_can_back_a_claim(self):
         claims = json.loads((ROOT/COVERAGE.CONFIG).read_text())['claims']
-        cid, source, name = next((c['id'], s, n) for c in claims for s, names in c['evidence'].items() for n in names
-                                 if sum(ENTRIES[m]['role'] == 'property' for m in rows[s]['theorems']) > 1)
-
-        def only(config):
-            config['claims'] = [{**c, 'evidence': {source: [name]}} for c in config['claims'] if c['id'] == cid]
-        with self.assertRaisesRegex(ValueError, f'{cid} {source} {name} \\(regression\\)'):
-            self.inventory(self.relabel(name, 'regression'), only)
+        claim, name = next((c, v['theorem']) for c, v in claims.items())
+        for role in ('constant', 'supporting', 'regression'):
+            with self.subTest(role=role), self.assertRaisesRegex(
+                    ValueError, f'claim {claim} requires a general property theorem: {name} is {role}'):
+                self.inventory(self.relabel(name, role))
 
     def test_errors_name_clause_and_theorem(self):
         def unknown(m):
@@ -681,7 +670,7 @@ class CoverageRoleTests(unittest.TestCase):
             source = repo/COVERAGE.SPEC_PATH
             text = source.read_text()+'\nAudit duplicate clause.\n\nAudit duplicate clause.\n'
             source.write_text(text)
-            config['source']['sha256'] = COVERAGE.digest(text.encode())
+            config['sources'][COVERAGE.SPEC_PATH] = COVERAGE.digest(text.encode())
             (root/COVERAGE.CONFIG).write_text(json.dumps(config))
             duplicate = [r for r in COVERAGE.clauses(COVERAGE.strip_markers(text), 'current_en')
                          if r['summary'] == 'Audit duplicate clause.']

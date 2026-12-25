@@ -1,13 +1,7 @@
-import EtnaModel.PerBlockGuest
+import EtnaStatements.PerBlockGuest
 
 namespace Etna.Design.PerBlockGuest
 open PerBlockCommittee
-
-theorem accepted_ordinary_header_at_or_after_origin (origin : GenerationOrigin)
-    (referenceBlock : Nat) (ancestors : List Nat) (number : Nat)
-    (accepted : ordinaryHeadersFitOrigin origin referenceBlock ancestors = true)
-    (member : number ∈ referenceBlock :: ancestors) : origin.l1Block ≤ number := by
-  exact of_decide_eq_true (List.all_eq_true.mp accepted number member)
 
 /-- No previous validator set is needed at origin. Both initial sets use its fixed list. -/
 theorem boundary_origin (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys : List Hash)
@@ -96,17 +90,9 @@ private theorem filter_power_overlap (members : List Member) (first second : Mem
       simp only [List.filter_cons, isFirst, isSecond, List.map_cons, List.sum_cons, ite_true,
         ite_false, Bool.false_eq_true] <;> omega
 
-/-- Two commits that pass the guest's check for one signing set share signing members that
-hold more than a third of its voting power. Fallback key power carries no guarantee of
-slashable collateral. -/
-theorem validCommits_overlap {rules : Rules} {verify : VerifyVote} {chainId : String}
-    {firstHeight secondHeight : Nat} {firstHash secondHash : Hash} {members : List Member}
-    {first second : Commit}
-    (firstAccepted : validCommit rules verify chainId firstHeight firstHash members first = true)
-    (secondAccepted :
-      validCommit rules verify chainId secondHeight secondHash members second = true) :
-    votingPower members < 3 * votingPower
-      (signingMembers verify chainId (signingMembers verify chainId members first) second) := by
+theorem validCommits_overlap : Statements.ValidCommitsOverlap := by
+  intro rules verify chainId firstHeight secondHeight firstHash secondHash members first second
+    firstAccepted secondAccepted
   have firstQuorum := (validCommit_quorum firstAccepted).2.2.2
   have secondQuorum := (validCommit_quorum secondAccepted).2.2.2
   have bound := filter_power_overlap members
