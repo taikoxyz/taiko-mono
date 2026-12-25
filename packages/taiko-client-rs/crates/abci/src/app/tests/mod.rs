@@ -69,12 +69,7 @@ async fn start_and_info(app: &mut App<MockL1, MockEngine>) -> Result<response::I
 
 /// Sends `Query(path)` through [`App::handle`].
 async fn query(app: &mut App<MockL1, MockEngine>, path: &str) -> response::Query {
-    let req = request::Query {
-        data: Default::default(),
-        path: path.into(),
-        height: Default::default(),
-        prove: false,
-    };
+    let req = request::Query { path: path.into() };
     match app.handle(Request::Query(req)).await.expect("Query never fails") {
         Response::Query(r) => r,
         other => panic!("Query answered {other:?}"),

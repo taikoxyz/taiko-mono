@@ -142,6 +142,22 @@ impl TestState {
                 .collect(),
         }
     }
+
+    pub(crate) fn absent_witness(&self, address: Address, slots: &[B256]) -> AccountWitness {
+        assert!(!self.has_account(address));
+        let key = keccak256(address);
+        let (_, nodes) = build_trie(&account_leaves(&self.accounts), vec![Nibbles::unpack(key)]);
+        let zero = |slot: &B256| StorageProof { slot: *slot, value: U256::ZERO, proof: vec![] };
+        AccountWitness {
+            address,
+            nonce: 0,
+            balance: U256::ZERO,
+            storage_root: alloy_trie::EMPTY_ROOT_HASH,
+            code_hash: B256::ZERO,
+            account_proof: proof_for(&nodes, key),
+            storage: slots.iter().map(zero).collect(),
+        }
+    }
 }
 
 /// Account-trie leaves: `keccak256(address) -> rlp(TrieAccount)`.

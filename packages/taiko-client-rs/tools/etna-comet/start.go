@@ -184,6 +184,7 @@ func fixValidatorSettings(config *cfg.Config, timeoutCommit time.Duration) {
 	config.Consensus.DoubleSignCheckHeight = 0
 	config.Consensus.BlockTimeTolerance = time.Minute
 	config.Consensus.TimeoutCommit = timeoutCommit
+	config.Consensus.SkipTimeoutCommit = false
 	config.P2P.PexReactor = false
 	config.P2P.Seeds = ""
 	config.P2P.SeedMode = false

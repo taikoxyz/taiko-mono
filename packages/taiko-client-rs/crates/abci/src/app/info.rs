@@ -152,18 +152,18 @@ impl<L: L1Source, E: Engine> App<L, E> {
     }
 
     /// The answer to the query `path`, or the reason it has none.
-    fn query_value(&self, path: &str) -> Result<Vec<u8>, String> {
+    fn query_value(&self, path: &[u8]) -> Result<Vec<u8>, String> {
         let Some(state) = &self.state else {
             return Err("the app is not initialized".into());
         };
-        if path == "/status" {
+        if path == b"/status" {
             let status = self.status().ok_or("the app is not initialized")?;
             return serde_json::to_vec(&status).map_err(|e| e.to_string());
         }
-        if path == "/signers" {
+        if path == b"/signers" {
             return serde_json::to_vec(&state.signers).map_err(|e| e.to_string());
         }
-        Err(format!("unknown query path {path:?}"))
+        Err(format!("unknown query path {:?}", String::from_utf8_lossy(path)))
     }
 
     /// Handles `CheckTx`: rejects every transaction.

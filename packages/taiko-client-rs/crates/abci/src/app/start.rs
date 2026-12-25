@@ -4,8 +4,9 @@
 //! CometBFT bootstraps its stores from, for its Comet launcher.
 //!
 //! A local install that cannot start the current generation is refused with what the operator
-//! must do; nothing is moved or deleted, and no fatal evidence is recorded. Own-L1 input that is
-//! missing or not final yet is waited for.
+//! must do, and so is own-L1 or EL data that fails its checks before the publication; nothing is
+//! moved or deleted, and no fatal evidence is recorded. Own-L1 input that is missing or not final
+//! yet is waited for.
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -67,8 +68,8 @@ pub enum Start {
 /// Why the node does not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    /// The local store or EL cannot start the current generation; the value says what the
-    /// operator must do.
+    /// The local store or EL cannot start the current generation, or own-L1 or EL data fails its
+    /// checks; the value says why.
     #[error("refusing to start: {0}")]
     Refused(String),
     /// The start could not be published.
@@ -125,8 +126,16 @@ impl From<AbciError> for Blocked {
     fn from(error: AbciError) -> Self {
         match classify(&error) {
             ErrorClass::MissingData => Self::Wait(error.to_string()),
-            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(error.to_string()),
+            ErrorClass::Contradiction | ErrorClass::Other => Self::Refuse(refusal(error)),
         }
+    }
+}
+
+/// The reason to refuse the start on `error`, which is no safety halt before the publication.
+fn refusal(error: AbciError) -> String {
+    match error {
+        AbciError::SafetyHalt(reason) => reason,
+        error => error.to_string(),
     }
 }
 
@@ -173,11 +182,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let start = app.decide_start().await?;
         match &start {
             Start::Landed { start, trust, anchor, parent } => {
-                app.install_landed(start, *trust, anchor, parent).await.map_err(Box::new)?;
+                app.install_landed(start, *trust, anchor, parent).await
             }
-            Start::Genesis(start) => app.install_start(start).await.map_err(Box::new)?,
-            Start::Resume { .. } => {}
+            Start::Genesis(start) => app.install_start(start).await,
+            Start::Resume { .. } => Ok(()),
         }
+        .map_err(|error| StartError::Refused(refusal(error)))?;
         start.publish(&publication)?;
         info!(
             dir = %publication.start_dir().display(),
@@ -202,15 +212,27 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
     }
 
-    /// One attempt: the current generation at the own finalized L1 block, then the store.
+    /// One attempt: the EL's capabilities, the current generation at the own finalized L1 block,
+    /// then the store.
     pub(super) async fn try_start(&self) -> Result<Start, Blocked> {
+        self.engine.check_capabilities().await.map_err(AbciError::Engine)?;
         let finalized =
             within("L1 finalized read", self.opts.l1_timeout, self.l1.finalized_number()).await?;
         let frontier = self.own_anchor(finalized).await?;
         if frontier.inbox.last_checkpoint_hash.is_zero() {
-            return Err(Blocked::Wait(format!(
-                "the Etna start is not written at the own finalized L1 block {finalized}"
-            )));
+            let inbox = self.params.inbox;
+            return Err(match &self.state {
+                Some(state) if finalized >= state.genesis.l1_0 => refuse(format!(
+                    "the app store's chain started at L1 block {}, but Inbox {inbox} has no Etna \
+                     start at the own finalized L1 block {finalized}: check the L1 endpoint and \
+                     the Inbox address",
+                    state.genesis.l1_0
+                )),
+                _ => Blocked::Wait(format!(
+                    "the Etna start is not written in Inbox {inbox} at the own finalized L1 block \
+                     {finalized}"
+                )),
+            });
         }
         match &self.state {
             Some(state) => self.resume(state, &frontier),

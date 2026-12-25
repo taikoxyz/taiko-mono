@@ -89,14 +89,15 @@ async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Valu
 pub struct CliInputs {
     pub l1: Url,
     pub rpc: Url,
-    pub key: PathBuf,
+    /// The flags that select the signer.
+    pub signer: Vec<String>,
     pub chain_config: PathBuf,
     pub max_blocks: u64,
 }
 
 impl CliInputs {
     pub fn args(&self) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "lander".into(),
             "--l1.http".into(),
             self.l1.to_string(),
@@ -104,8 +105,6 @@ impl CliInputs {
             self.rpc.to_string(),
             "--comet.http".into(),
             self.rpc.to_string(),
-            "--signing-key".into(),
-            self.key.display().to_string(),
             "--chain-config".into(),
             self.chain_config.display().to_string(),
             "--min-blocks".into(),
@@ -120,7 +119,9 @@ impl CliInputs {
             "10".into(),
             "--tx.resubmission-timeout".into(),
             "1".into(),
-        ]
+        ];
+        args.extend(self.signer.clone());
+        args
     }
 }
 

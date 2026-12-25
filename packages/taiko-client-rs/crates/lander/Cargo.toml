@@ -17,13 +17,16 @@ alloy-provider = { workspace = true }
 alloy-rlp = { workspace = true }
 alloy-rpc-types = { workspace = true }
 async-trait = { workspace = true }
+base-common-signer = { workspace = true }
 base-tx-manager = { workspace = true }
 base64 = { workspace = true }
 flate2 = { workspace = true }
+jsonrpsee = { workspace = true }
 libz-sys = { workspace = true }
 prometheus = { workspace = true }
 protocol = { path = "../protocol" }
 reqwest = { workspace = true }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

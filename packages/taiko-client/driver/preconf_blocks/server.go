@@ -77,6 +77,8 @@ type preconfBlockChainSyncer interface {
 	// InsertPreconfBlocksFromEnvelopes inserts the envelopes in order. When an insertion fails, it returns
 	// the headers of the blocks inserted before it with the error.
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
+	// WithoutInsertions runs the function while neither an L1 nor a preconfirmation block can be inserted.
+	WithoutInsertions(func() error) error
 }
 
 type gossipSubTopicPeerLister interface {
@@ -115,6 +117,8 @@ type PreconfBlockAPIServer struct {
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
 	sequencingEndedForEpochCache *lru.Cache[uint64, common.Hash]
 	responseSeenCache            *lru.Cache[common.Hash, time.Time]
+	// Blocks this node inserted but could not sign yet, oldest first
+	unpublished []*eth.ExecutionPayloadEnvelope
 	// ConfigureRoutes
 	preconfOperatorAddress common.Address
 	// Last seen proposal

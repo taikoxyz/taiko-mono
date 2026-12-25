@@ -106,9 +106,10 @@ state also holds the fallback key lists the node keeps by hash (the committed an
 recovery start's), the set that signs the height after next (`next_validators`) and where the sets
 of the next two heights come from (`signers`).
 `fatal-evidence.txt` survives restarts and records the first safety failure, such as an
-unknown-execution-state Engine error (`-38100`); repair its cause before restarting. An L1 header
-shape the node cannot parse makes `ProcessProposal` reject and `FinalizeBlock` wait, without a
-safety halt: upgrade the client.
+unknown-execution-state Engine error (`-38100`); repair its cause before restarting. A failed write
+of the app store is not a safety failure: the call fails, CometBFT stops, and the block is replayed
+when CometBFT starts again. An L1 header shape the node cannot parse makes `ProcessProposal` reject
+and `FinalizeBlock` wait, without a safety halt: upgrade the client.
 
 After an EL crash the app resumes at the highest state whose block the EL still holds, and
 CometBFT's handshake replays the later blocks from its own store ([Restarts](#restarts)). An EL that
@@ -248,8 +249,8 @@ verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
-Supply `--l1.http`, `--l2.http`, `--comet.http`, a hex key file in `--signing-key`, `--min-blocks`
-and `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
+Supply `--l1.http`, `--l2.http`, `--comet.http`, a [signer](#lander-signer), `--min-blocks` and
+`--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
@@ -300,7 +301,8 @@ nothing while the batch still lands. It drops them once the landing is mined; if
 block, the next batch starts from the older checkpoint again and needs a new proof. The lander keeps
 no durable state: after a restart it rebuilds the next batch from L1. A landing
 still pending from before either lands first, which leaves a batch from the same parent valid (an
-overlapping landing), or is replaced at its nonce by the new one.
+overlapping landing), or is replaced at its nonce by a new one that ends above it. If the new batch
+ends at or below it, the lander waits for the pending landing and does not raise that landing's fee.
 
 A gas estimate that reverts stops the lander while the batch is still current; one whose checkpoint
 moved meanwhile, or whose parent landing a reorg dropped, is rebuilt. Estimation runs on the pending
@@ -311,6 +313,46 @@ older Reth leaves out the data, and the lander stops. A landing can be mined as 
 estimate passed, because a competing landing, or a reference that crossed the 256-block `BLOCKHASH`
 window into EIP-2935, makes it need more gas. It is then sent again with the same proof while the
 batch still lands, and rebuilt otherwise.
+
+### Lander signer
+
+The lander needs exactly one signer: a hex key file in `--signing-key`, or an
+[op-signer](https://github.com/ethereum-optimism/infra/tree/main/op-signer) that holds the key, for
+example in a KMS. For an op-signer, set all five values, as flags or in the environment:
+
+| Flag                | Environment variable     | Value                                                        |
+| ------------------- | ------------------------ | ------------------------------------------------------------ |
+| `--signer.url`      | `LANDER_SIGNER_URL`      | `https` JSON-RPC endpoint                                    |
+| `--signer.address`  | `LANDER_SIGNER_ADDRESS`  | Address of the landing account                               |
+| `--signer.tls.ca`   | `LANDER_SIGNER_TLS_CA`   | PEM file with the only CA certificates trusted for op-signer |
+| `--signer.tls.cert` | `LANDER_SIGNER_TLS_CERT` | PEM client certificate; its first DNS SAN is the client name |
+| `--signer.tls.key`  | `LANDER_SIGNER_TLS_KEY`  | PEM private key of the client certificate                    |
+
+The lander reads the three files again for every call, so you can replace a certificate in place
+without a restart. It never sends the blobs to op-signer, and it checks that the returned
+transaction is the requested one, signed by `--signer.address`. A call fails after 10 seconds.
+
+In op-signer's `auth` entry for the lander, allow only the Inbox and no ETH, because a landing
+transfers none:
+
+```yaml
+toAddresses: ["<Inbox address>"]
+maxValue: "0x0"
+```
+
+At startup the lander calls `health_status`, which does not check that entry, and a TLS file that it
+cannot use stops it. Any other signer failure, at startup or later, is retried with the backoff of a
+failed read. The lander keeps the batch and its proof meanwhile. The warning in its log names the
+cause:
+
+| Text in the warning                                | Cause                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `Connection refused`                               | Nothing listens at `--signer.url`                                                  |
+| `invalid peer certificate`                         | op-signer's certificate is not from `--signer.tls.ca`, expired or for another host |
+| `received fatal alert` or only `connection closed` | op-signer refused the client certificate                                           |
+| `RPC error code -32011`                            | op-signer's policy refused the transaction                                         |
+| `RPC error code -32010`                            | op-signer could not sign: its KMS failed or its key is not `--signer.address`      |
+| `RPC error code -32000`                            | op-signer has no `auth` entry for the client name                                  |
 
 ### Raiko2 SGX proofs
 
@@ -348,9 +390,14 @@ head and own finalized L1 (`crates/abci/src/app/start.rs`), and publishes that s
 launcher. It first removes an earlier process's publication, so a launcher always waits for this
 process's decision. While own finalized L1 lacks what the decision reads (the generation's start,
 its landing records, the anchor of the block to start at), it logs `retrying the start decision` and
-waits. A store or EL that cannot start the current generation is an operator error: the process
-prints `refusing to start: <what to do>` and exits 1, before any ABCI call, without a safety halt or
-`fatal-evidence.txt`. Nothing is deleted or moved.
+waits. It also waits while the L1 or the EL does not answer or reports a temporary error. Only the
+first requests, for the two chain ids and the EL's Engine API methods, exit 1 on HTTP 401, 403 or
+404, because a retry does not fix a wrong secret, key or path. A store or EL that cannot start the
+current generation is an operator error: the process prints `refusing to start: <what to do>` and
+exits 1, before any ABCI call, without a safety halt or `fatal-evidence.txt`. Nothing is deleted or
+moved. Own-L1 or EL data that fails its checks before the app has published the start, such as an
+Inbox proof that does not verify against the L1 header, is refused the same way, and the next start
+reads it again.
 
 An empty store starts two blocks below the landed checkpoint s that the EL is at, or else below the
 latest one. CometBFT's state after a block takes the headers of the next two blocks, and a chain that
@@ -422,16 +469,18 @@ there again only once the chain has committed the last height it signed.
 
 A node that joins this way holds no older CometBFT blocks. To add another node with the
 generation's full history, copy the app and CometBFT data directories of a stopped node that ran from
-the generation's start, together with its EL's datadir. Never copy its key or its signing state, and
-delete `data/cs.wal` from the copy: it names the key but can lack the lock of the key's last signature.
+the generation's start, together with its `config/genesis.json` and its EL's datadir. Never copy its
+key or its signing state, and delete `data/cs.wal` from the copy: it names the key but can lack the
+lock of the key's last signature.
 
 To save the execution time, start from a copy of the datadir of a stopped EL that you run and trust.
 The start decision checks its blocks but not that the copied state is theirs.
 
-The app needs no peer data for its own state. Missing L1 or EL material makes it wait, and an
-authenticated contradiction halts it with `fatal-evidence.txt`. A validator joins the same way with
-its registered or fallback key and that key's existing signing state. Its CometBFT follows the chain
-without the key first, so the holder of the only fallback key can rejoin too.
+The app needs no peer data for its own state. Missing L1 or EL material makes it wait. A
+contradiction refuses the start until the app has published it, and halts the app with
+`fatal-evidence.txt` after that. A validator joins the same way with its registered or fallback key
+and that key's existing signing state. Its CometBFT follows the chain without the key first, so the
+holder of the only fallback key can rejoin too.
 
 ### Launch acceptance
 
@@ -541,8 +590,9 @@ sign, consensus halts until enough of them return or governance recovery replace
    signatures that were already sent, and nothing detects that. If a state is lost, that key must not
    sign its chain again.
 
-7. **Start CometBFT** under a process manager that restarts it, such as systemd or the container
-   runtime:
+7. **Start CometBFT**. Run it and the app under a process manager that restarts them after a few
+   seconds whatever their exit status, such as the container runtime or systemd with `Restart=always`
+   and `RestartSec=5`. CometBFT also exits 0 after the app answers a request with an error:
 
    ```sh
    etna-comet start --home ./cmt --app-store ./abci-data \
@@ -552,6 +602,10 @@ sign, consensus halts until enough of them return or governance recovery replace
    A sentry or another full node omits the last two flags. The image's entrypoint is the app, so a
    CometBFT container sets `command: ["/app/etna-comet", "start", …]` and mounts the app's data
    directory, which it only reads.
+
+   A safety halt ends the app with status 2 and needs an investigation before a restart. Under
+   systemd, set `RestartPreventExitStatus=2` for the app. A container runtime starts the app again,
+   but the app exits each time while `fatal-evidence.txt` exists.
 
 ### How `etna-comet start` works
 
@@ -754,9 +808,9 @@ cannot show it. These series tell why a running process makes no progress:
   waits without it. A full node does not export it.
 - `lander_retries_total{reason}` counts failed attempts. `proof` means that the prover failed or
   missed `--proof.timeout`, `insufficient_funds` that the L1 node refused the landing for lack of
-  funds, and `transaction` that the landing reverted or was not confirmed for another reason. A low
-  balance can also revert the gas estimate, which counts as `transaction`, or stops the lander on a
-  Reth before v2.10.0, so monitor the account's balance too.
+  funds, and `transaction` that the landing could not be signed, reverted or was not confirmed for
+  another reason. A low balance can also revert the gas estimate, which counts as `transaction`, or
+  stops the lander on a Reth before v2.10.0, so monitor the account's balance too.
 - `lander_landings_total{outcome}` counts confirmed landings as `settled` or `reverted`, and
   `lander_l1_fees_eth_total` is the ETH that both paid on L1. Neither covers a landing that is mined
   but that the lander could not confirm before `--tx.send-timeout`.
