@@ -181,9 +181,11 @@ rebuilt payload, including the block access list, to `newPayloadV5`. Allow time 
 rebuild and the import within one `--engine.timeout`, even on the proposer.
 
 The four timeouts accept 1 to 3600 seconds. The L2 chain id is read from `--l2.http` and
-selects the built-in chain parameters. Only the internal devnet (chain id `167001`) has Etna PoS
-parameters so far, with the `EtnaStaking` proxy `0x1670010000000000000000000000000000010003` and
-U = 151,200; on other chains, mainnet and Hoodi included, `abci` refuses to start. The
+selects the built-in chain parameters. Only two devnets have Etna PoS parameters so far, both with
+U = 151,200: the internal devnet (chain id `167001`, `EtnaStaking` proxy
+`0x1670010000000000000000000000000000010003`) and the Hoodi devnet (chain id `167100` on public
+Hoodi, `EtnaStaking` proxy `0x1671000000000000000000000000000000010003`), whose Inbox address has to
+come from `--chain-config`. On other chains, mainnet and Hoodi included, `abci` refuses to start. The
 `--chain-config` TOML uses the snake_case names of `abci::ChainParams` (for example
 `unsettled_limit = 3600`, any value from 1 to 262,144); absent keys keep their built-in values;
 unknown keys are rejected. `staking` and `block_gas_limit` must equal the values built into the EL.
@@ -563,7 +565,8 @@ sign, consensus halts until enough of them return or governance recovery replace
    ```
 
    `etna-l2-genesis.json` must preserve the pinned Alethia devnet genesis fields outside `alloc` and
-   include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage predeploy code at their
+   `config.chainId` (a chain id other than 167001 needs alethia-reth `284fcd7` or later) and include
+   the canonical EIP-4788 beacon-roots and EIP-2935 history-storage predeploy code at their
    protocol addresses. The timestamp override alone does not install these contracts. Build the
    allocation with the Etna genesis builder,
    `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and

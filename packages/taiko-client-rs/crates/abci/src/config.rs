@@ -11,12 +11,24 @@ use serde::{Deserialize, Deserializer, de};
 /// The devnet's (167001) `EtnaStaking` proxy on L2, `getConstantAddress(167001, 10003)`.
 pub const DEVNET_STAKING: Address = address!("1670010000000000000000000000000000010003");
 
+/// L2 chain id of the devnet on public Hoodi.
+pub const HOODI_DEVNET_CHAIN_ID: u64 = 167_100;
+
+/// The Hoodi devnet's `EtnaStaking` proxy on L2.
+pub const HOODI_DEVNET_STAKING: Address = address!("1671000000000000000000000000000000010003");
+
 /// Errors building or validating [`ChainParams`].
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// The L2 chain id has no built-in Etna PoS parameters (mainnet and Hoodi included).
     #[error("no built-in Etna PoS chain parameters for L2 chain id {chain_id}")]
     NotConfigured {
+        /// The requested L2 chain id.
+        chain_id: u64,
+    },
+    /// The chain has no built-in Inbox and the override TOML sets none.
+    #[error("no built-in Inbox for L2 chain id {chain_id}: set `inbox` in the chain config")]
+    MissingInbox {
         /// The requested L2 chain id.
         chain_id: u64,
     },
@@ -46,8 +58,7 @@ pub enum ConfigError {
 
 /// The client's built-in chain parameters and their TOML override.
 pub trait ChainParamsExt: Sized {
-    /// Built-in parameters for `l2_chain_id`. Only the devnet (167001) is configured; every other
-    /// chain is [`ConfigError::NotConfigured`], so Etna cannot start without a staking address.
+    /// Built-in parameters for `l2_chain_id`, else [`ConfigError::NotConfigured`].
     fn builtin(l2_chain_id: u64) -> Result<ChainParams, ConfigError>;
 
     /// Applies optional snake_case TOML fields. The L2 chain id cannot be retargeted, and the
@@ -57,19 +68,24 @@ pub trait ChainParamsExt: Sized {
 
 impl ChainParamsExt for ChainParams {
     fn builtin(l2_chain_id: u64) -> Result<Self, ConfigError> {
-        match l2_chain_id {
-            TAIKO_DEVNET_CHAIN_ID => Ok(Self {
-                l2_chain_id,
-                inbox: address!("00000000000000000000000000000000E7A10001"),
-                staking: DEVNET_STAKING,
-                l1_chain_id: U256::from(1),
-                unsettled_limit: 151_200,
-                fee_recipient: Address::ZERO,
-                block_gas_limit: 45_000_000,
-                switch: None,
-            }),
-            chain_id => Err(ConfigError::NotConfigured { chain_id }),
-        }
+        let (inbox, staking, l1_chain_id) = match l2_chain_id {
+            TAIKO_DEVNET_CHAIN_ID => {
+                (address!("00000000000000000000000000000000E7A10001"), DEVNET_STAKING, 1)
+            }
+            // No Inbox is deployed yet.
+            HOODI_DEVNET_CHAIN_ID => (Address::ZERO, HOODI_DEVNET_STAKING, 560_048),
+            chain_id => return Err(ConfigError::NotConfigured { chain_id }),
+        };
+        Ok(Self {
+            l2_chain_id,
+            inbox,
+            staking,
+            l1_chain_id: U256::from(l1_chain_id),
+            unsettled_limit: 151_200,
+            fee_recipient: Address::ZERO,
+            block_gas_limit: 45_000_000,
+            switch: None,
+        })
     }
 
     fn with_overrides(mut self, toml: &str) -> Result<Self, ConfigError> {
@@ -161,15 +177,35 @@ mod tests {
         p.validate().unwrap();
         assert_eq!(p.unsettled_limit, 151_200);
     }
-    /// The devnet staking proxy is `getConstantAddress(167001, 10003)`.
     #[test]
-    fn devnet_builtin_staking_is_the_constant_address() {
-        let expected = address!("1670010000000000000000000000000000010003");
-        assert_eq!(devnet().staking, expected);
-        assert_eq!(DEVNET_STAKING, expected);
-        let digits = format!("{TAIKO_DEVNET_CHAIN_ID}");
-        let constant = format!("{digits}{}10003", "0".repeat(40 - digits.len() - 5));
-        assert_eq!(alloy_primitives::hex::encode(expected), constant);
+    fn builtin_staking_is_the_constant_address() {
+        for chain in [TAIKO_DEVNET_CHAIN_ID, HOODI_DEVNET_CHAIN_ID] {
+            let staking = ChainParams::builtin(chain).unwrap().staking;
+            let digits = chain.to_string();
+            let constant = format!("{digits}{}10003", "0".repeat(40 - digits.len() - 5));
+            assert_eq!(alloy_primitives::hex::encode(staking), constant);
+            assert_eq!(
+                alethia_reth_primitives::addresses::etna_staking_address(chain),
+                Some(staking)
+            );
+        }
+    }
+    #[test]
+    fn hoodi_devnet_takes_an_inbox_and_no_switch() {
+        let builtin = ChainParams::builtin(HOODI_DEVNET_CHAIN_ID).unwrap();
+        builtin.validate().unwrap();
+        assert_eq!(builtin.l1_chain_id, U256::from(560_048));
+        let inbox = "inbox = '0x1111111111111111111111111111111111111111'\n";
+        assert_eq!(
+            builtin.clone().with_overrides(inbox).unwrap().inbox,
+            Address::repeat_byte(0x11)
+        );
+        let switch = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\
+                      fork_timestamp = 1800000000\n\
+                      signal_service_implementation = '0x0000000000000000000000000000000000000002'\n\
+                      staking_implementation = '0x0000000000000000000000000000000000000003'\n";
+        let error = builtin.with_overrides(&format!("{inbox}{switch}")).unwrap_err();
+        assert!(matches!(error, ConfigError::FixedConsensusParameter { parameter: "switch" }));
     }
     #[test]
     fn mainnet_and_hoodi_are_not_configured() {

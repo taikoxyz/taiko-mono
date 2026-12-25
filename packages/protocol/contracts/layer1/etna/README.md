@@ -103,7 +103,10 @@ references, 21,600 (about one day at 4 s blocks), 100 and 64,800 (about three da
 runs no constructor or `init`, so the generator patches the staking immutables into the
 implementation's code and writes the owner and `minStake` into the proxy's storage; the DAO can
 change `minStake` later with `setMinStake`.
-Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON:
+Then run `GENESIS_CONFIG=<config> pnpm genesis:gen` and build the genesis from the base JSON,
+alethia-reth's `crates/chainspec/src/genesis/devnet.json` for a devnet. For a devnet chain id other
+than 167001 the builder sets the new `chainId` and drops the predeploys at 167001's constant
+addresses, among them its funded Bridge:
 
 ```bash
 python3 script/layer2/build_etna_genesis.py --base <genesis.json> \
