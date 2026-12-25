@@ -9,6 +9,11 @@ on:
       flags:
         type: string
         required: true
+      github_environment:
+        description: "GitHub environment that the Vercel OIDC policy requires. Leave it out to use vercel_token."
+        type: string
+        required: false
+        default: ""
     secrets:
       vercel_project_id:
         description: "Vercel Project ID"
@@ -17,20 +22,19 @@ on:
         description: "Vercel ORG ID"
         required: true
       vercel_token:
-        description: "Vercel TOKEN"
-        required: true
+        description: "Vercel TOKEN, not needed with github_environment"
+        required: false
 
 env:
   VERCEL_ORG_ID: ${{ secrets.vercel_org_id }}
   VERCEL_PROJECT_ID: ${{ secrets.vercel_project_id }}
 
-permissions:
-  contents: read
-
+# No `permissions` here: only the callers that sign in with OIDC grant `id-token: write`.
 jobs:
   build-deploy:
     if: ${{ github.event_name != 'pull_request' || (!startsWith(github.head_ref, 'dependabot') && github.event.pull_request.head.repo.fork == false) }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.github_environment }}
     steps:
       - name: Print Vercel Project ID
         run: |
@@ -47,11 +51,23 @@ jobs:
       - name: Install Vercel CLI
         run: pnpm add --global vercel@69.5.0
 
+      - name: Sign in to Vercel with OIDC
+        if: ${{ inputs.github_environment != '' }}
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        with:
+          team: ${{ secrets.vercel_org_id }}
+
+      - name: Sign in to Vercel with the stored token
+        if: ${{ inputs.github_environment == '' }}
+        env:
+          STORED_VERCEL_TOKEN: ${{ secrets.vercel_token }}
+        run: echo "VERCEL_TOKEN=${STORED_VERCEL_TOKEN}" >> "$GITHUB_ENV"
+
       - name: Pull Vercel Environment Information
-        run: vercel pull --yes --environment=${{ inputs.environment }} --token=${{ secrets.vercel_token }}
+        run: vercel pull --yes --environment=${{ inputs.environment }}
 
       - name: Build Project Artifacts
-        run: vercel build ${{ inputs.flags }} --token=${{ secrets.vercel_token }}
+        run: vercel build ${{ inputs.flags }}
 
       - name: Deploy Project Artifacts to Vercel
-        run: vercel deploy --prebuilt ${{ inputs.flags }} --force --token=${{ secrets.vercel_token }}
+        run: vercel deploy --prebuilt ${{ inputs.flags }} --force
