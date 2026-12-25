@@ -284,7 +284,7 @@
 | PROOF-6.2-40   | rule       | First EL/Comet hashes match the authenticated parent                                                                                                 | 6.2     | [6.2](vectors/6.2.md#proof-62-40)     |
 | PROOF-6.2-41   | rule       | Later cuts come from the real header and execution results                                                                                           | 6.2     | [6.2](vectors/6.2.md#proof-62-41)     |
 | PROOF-6.2-41a  | retired    | Each cut's validator state follows stock CometBFT from the parent or generation genesis                                                              | 6.2     | [6.2](vectors/6.2.md#proof-62-41a)    |
-| PROOF-6.2-42   | rule       | Last cut matches lastBlockHash and lastCometHash. Stock app_hash and LastCommit signature checks stay outside the proof                              | 6.2     | [6.2](vectors/6.2.md#proof-62-42)     |
+| PROOF-6.2-42   | rule       | Last cut matches lastBlockHash and lastCometHash; app version 1, empty evidence. Stock app_hash and LastCommit signatures stay outside               | 6.2     | [6.2](vectors/6.2.md#proof-62-42)     |
 | PROOF-6.2-43   | rule       | cutHash over the cuts at every height strictly inside (p,h)                                                                                          | 6.2     | [6.2](vectors/6.2.md#proof-62-43)     |
 | PROOF-6.2-44   | rule       | Cuts not authenticated by execution must not be accepted                                                                                             | 6.2     | [6.2](vectors/6.2.md#proof-62-44)     |
 | PROOF-6.2-45   | rule       | Every block in (p,h] satisfies anchor, committee and EL rules, and the commit rule where it applies                                                  | 6.2     | [6.2](vectors/6.2.md#proof-62-45)     |
@@ -765,43 +765,3 @@
 | COST-C-10      | assumption | Landings: six blobs, six worst-case blocks, about 150 per hour                                                                                       | C       | [C](vectors/C.md)                     |
 | COST-C-11      | assumption | That is 3 blobs per L1 slot                                                                                                                          | C       | [C](vectors/C.md)                     |
 | COST-C-12      | assumption | Fund the sustained worst case in proving, blob and landing budgets                                                                                   | C       | [C](vectors/C.md)                     |
-
-## Coverage
-
-| Section | IDs | Vectors | Review questions |
-| ------- | --- | ------- | ---------------- |
-| 1       | 3   | 11      | 4                |
-| 2       | 9   | 41      | 3                |
-| 3.1     | 12  | 96      | 2                |
-| 3.2     | 13  | 85      | 1                |
-| 3.3     | 7   | 49      | 4                |
-| 3.4     | 16  | 101     | 5                |
-| 4.1     | 37  | 193     | 2                |
-| 4.2     | 7   | 64      | 0                |
-| 4.3     | 17  | 91      | 0                |
-| 4.4     | 20  | 80      | 3                |
-| 5.1     | 3   | 11      | 2                |
-| 5.2     | 9   | 35      | 1                |
-| 5.3     | 10  | 70      | 4                |
-| 5.4     | 8   | 70      | 2                |
-| 6.1     | 15  | 54      | 4                |
-| 6.2     | 46  | 234     | 6                |
-| 6.3     | 14  | 54      | 3                |
-| 6.4     | 14  | 54      | 4                |
-| 7.1     | 0   | 0       | 0                |
-| 7.2     | 0   | 0       | 0                |
-| 7.3     | 0   | 0       | 0                |
-| 8       | 49  | 220     | 9                |
-| 8.1     | 12  | 56      | 6                |
-| 8.2     | 6   | 34      | 3                |
-| 8.3     | 18  | 47      | 5                |
-| 8.4     | 14  | 46      | 5                |
-| 9       | 19  | 140     | 8                |
-| 9.1     | 10  | 38      | 3                |
-| 10      | 25  | 200     | 7                |
-| 10.1    | 25  | 128     | 0                |
-| 11      | 24  | 110     | 4                |
-| 12      | 35  | 8       | 5                |
-| A       | 59  | 332     | 3                |
-| B       | 28  | 140     | 5                |
-| C       | 11  | 25      | 4                |
