@@ -1,5 +1,4 @@
 import EtnaProofs.Accountability
-import EtnaProofs.NodeRun
 
 namespace Etna.AccountabilityRegression
 open Etna.Design Etna.Design.PerBlockCommittee Etna.Design.PerBlockGuest
@@ -23,59 +22,11 @@ private def candidate : List Member := [⟨b, 3⟩]
 private def fresh : DecisionInput :=
   ⟨⟨41, 120, packSnapshotSeat 2 19 3 :: List.replicate 127 default⟩, ⟨120, 12⟩, [b]⟩
 
-set_option exponentiation.threshold 320
-
-private def encodeLeaves : List (Nat × Nat) → Nat
-  | [] => 0
-  | (key, power) :: rest => key + 2^258 * (power + 2^61 * encodeLeaves rest)
-
-/-- Injective on leaves that fit it. Leaves of a valid set fit, and any other list gives 0. -/
-private def digest (leaves : List (Nat × Nat)) : Nat :=
-  if ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 then 1 + encodeLeaves leaves else 0
-
-private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)},
-    (∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
-    (∀ leaf ∈ others, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
-    encodeLeaves leaves = encodeLeaves others → leaves = others
-  | [], [], _, _, _ => rfl
-  | [], (_, _) :: _, _, bounds, same => by
-    have := bounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same this
-    omega
-  | (_, _) :: _, [], bounds, _, same => by
-    have := bounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same this
-    omega
-  | (key, power) :: rest, (other, otherPower) :: others, bounds, otherBounds, same => by
-    have own := bounds _ List.mem_cons_self
-    have others' := otherBounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same own others'
-    have parts : key = other ∧ power = otherPower ∧ encodeLeaves rest = encodeLeaves others := by omega
-    rw [parts.1, parts.2.1, encodeLeaves_injective
-      (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
-      (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
-
-/-- `digest` is collision free on the leaves of every valid set. -/
-private theorem digest_collisionFree (leaves : List (Nat × Nat))
-    (valid : ∀ leaf ∈ leaves, validKey committeeRules leaf.1 = true ∧
-      0 < leaf.2 ∧ leaf.2 ≤ maxPower)
-    (other : List (Nat × Nat)) (same : digest leaves = digest other) : leaves = other := by
-  have fits : ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 := by
-    intro leaf listed
-    obtain ⟨key, positive, bounded⟩ := valid leaf listed
-    simp only [validKey, limit256, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at key
-    have keyPrefix : (leaf.1 : Nat) / 2^256 = 2 ∨ (leaf.1 : Nat) / 2^256 = 3 := key.1.1
-    simp only [maxPower] at bounded
-    omega
-  unfold digest at same
-  rw [ite_eq_left fits] at same
-  split at same
-  next bounded => exact encodeLeaves_injective fits bounded (Nat.add_left_cancel same)
-  next => omega
-
-/-- The stock validator-set hash, with `digest` in place of the Merkle root. -/
-private def setHash (members : List Member) : Hash :=
-  digest (NodeRun.stockLeaves id members)
+/-- The sum of the keys' x coordinates. Like any hash of bounded length it gives some valid sets one
+hash, but not two sets that the landings below read. -/
+private def setHash (members : List Member) : Hash := (members.map (·.key % limit256)).sum
+example : validMembers committeeRules [⟨a, 1⟩] = true ∧ validMembers committeeRules [⟨a, 2⟩] = true ∧
+    setHash [⟨a, 1⟩] = setHash [⟨a, 2⟩] := by decide +kernel
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -97,9 +48,39 @@ private def rules : BoundaryRules :=
         (·.input),
     setHash⟩
 
-private theorem setHash_binds : rules.SetHashBinds := fun _ _ valid _ ↦
-  NodeRun.stock_hash_binds_sets (rules := rules) (fun _ ↦ rfl) valid
-    (fun leaves ↦ digest_collisionFree _ leaves _) fun _ _ _ _ ↦ id
+/-- A landing gives no set to a height more than two past its last block. -/
+private theorem segmentSet_bounded {rules : BoundaryRules} {origin : GenerationOrigin}
+    {keys : List Hash} {seg : Segment} {height : Nat} {members : List Member}
+    (signs : segmentSet rules origin keys seg height = some members) :
+    height ≤ seg.checkpoint.height + seg.blocks.length + 2 := by
+  obtain ⟨_, -, rest⟩ := Option.bind_eq_some_iff.mp signs
+  split at rest
+  · omega
+  split at rest
+  · omega
+  split at rest
+  · obtain ⟨_, found, -⟩ := Option.bind_eq_some_iff.mp rest
+    have := (List.getElem?_eq_some_iff.mp found).1
+    omega
+  · contradiction
+
+/-- `SetHashBinds` for landings whose sets all belong to a list that the hash separates. -/
+private theorem binds_known {rules : BoundaryRules} {origin : GenerationOrigin} {keys : List Hash}
+    {segments : List Segment} (known : List (List Member)) (bound : Nat)
+    (short : ∀ seg ∈ segments, seg.checkpoint.height + seg.blocks.length + 2 < bound)
+    (reads : ∀ seg ∈ segments, seg.openings.current ∈ known ∧ seg.openings.next ∈ known ∧
+      ∀ height < bound, ∀ members ∈ segmentSet rules origin keys seg height, members ∈ known)
+    (separates : ∀ members ∈ known, ∀ others ∈ known,
+      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others)) :
+    rules.SetHashBinds (setsRead rules origin keys segments) := by
+  have isKnown : ∀ {members}, setsRead rules origin keys segments members → members ∈ known := by
+    rintro members ⟨seg, listed, rfl | rfl | ⟨height, signs⟩⟩
+    · exact (reads seg listed).1
+    · exact (reads seg listed).2.1
+    · exact (reads seg listed).2.2 height
+        (Nat.lt_of_le_of_lt (segmentSet_bounded signs) (short seg listed)) members signs
+  exact fun members others read otherRead _ _ ↦
+    separates members (isKnown read) others (isKnown otherRead)
 
 private def atOrigin (blocks : List SegmentBlock) : Segment := ⟨⟨40, 0, 0⟩, ⟨[], []⟩, blocks⟩
 
@@ -133,18 +114,30 @@ example : ∀ member ∈ commonSigners verify chainId initial (commitAt a 41 0 7
     (first := commitAt a 41 0 741) (second := commitAt a 41 0 742) (by decide +kernel)
     (by decide +kernel) rfl (by decide)).2
 
+private theorem setHash_binds (blk : SegmentBlock)
+    (known : blk ∈ [right, later]) : rules.SetHashBinds (setsRead rules origin [a]
+      [atOrigin [left], atOrigin [blk]]) := by
+  have both : ∀ blk ∈ [right, later], ∀ seg ∈ [atOrigin [left], atOrigin [blk]],
+      seg.checkpoint.height + seg.blocks.length + 2 < 44 ∧
+      seg.openings.current ∈ [[], initial, candidate] ∧
+      seg.openings.next ∈ [[], initial, candidate] ∧ ∀ height < 44,
+        ∀ members ∈ segmentSet rules origin [a] seg height, members ∈ [[], initial, candidate] := by
+    decide +kernel
+  exact binds_known [[], initial, candidate] 44 (fun seg listed ↦ (both blk known seg listed).1)
+    (fun seg listed ↦ (both blk known seg listed).2) (by decide +kernel)
+
 -- Theorem 2's premises hold together: two accepted runs from the origin conflict at 41.
 example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
-  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
-  (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
-  (by decide +kernel) rfl rfl conflict
+  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := [])
+  (setHash_binds right (by decide)) (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl
+  (by decide +kernel) (by decide +kernel) rfl rfl conflict
 
 -- The cross-round case: the same fork with the right commit in round 1. Theorem 2 still
 -- attributes `a`, but the vote pair spans two rounds.
 example := conflicting_landings_implicate_third (verify := verify) (chainId := chainId)
-  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := []) setHash_binds
-  (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl (by decide +kernel)
-  (by decide +kernel) rfl rfl
+  (origin := origin) (originKeys := [a]) (firstRun := []) (secondRun := [])
+  (setHash_binds later (by decide)) (opens ⟨rfl, rfl, rfl⟩) (opens ⟨rfl, rfl, rfl⟩) rfl rfl rfl rfl
+  (by decide +kernel) (by decide +kernel) rfl rfl
   (⟨left, List.mem_singleton_self _, later, List.mem_singleton_self _, rfl, rfl, by decide⟩ :
     ConflictAt [left] [later] 41)
 
@@ -218,16 +211,17 @@ private def voteAt (round : Nat) (hash : Hash) : L2Staking.Vote :=
 private def slash (round : Nat) : L2Staking.Action :=
   .slashDoubleSign 0 (voteAt 0 741) (voteAt round 742) 11 11
 
+private theorem ledger : LedgerAt adapters 3 2 255 started.state :=
+  ⟨config, history, parent, 0, 0, started, rfl, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, rfl⟩
+
 -- At the end of the window the exited member is still registered and unwithdrawn.
 example : ∃ held, L2Staking.bondAt started.state 0 = some held ∧ held.withdrawn = false ∧
     257 ≤ held.exitHeight + 129 := by
   obtain ⟨-, -, _, _, -, -, -, -, signers⟩ := candidate_double_sign_slashable
     (origin := stakingOrigin) (originKeys := [compressedKey 2 5]) (inputAt := inputAt)
-    (unsettled := 3) (evidenceWindow := 2) (parent := parent) (started := started)
-    (decided := 255) (generation := 0) (missBitmap := 0) (anchor := anchor)
-    (fallbackKeys := [compressedKey 2 5]) (members := candidateSet) (rules := stakingRules)
-    canonical paysOut ⟨config, history, rfl, by decide +kernel, by decide +kernel⟩
-    (by decide +kernel) (by decide +kernel) (by decide) rfl (by decide) (by decide +kernel)
+    (anchor := anchor) (fallbackKeys := [compressedKey 2 5]) (members := candidateSet)
+    (rules := stakingRules) canonical paysOut ledger (by decide) rfl (by decide) (by decide +kernel)
   obtain ⟨-, id, -, -, registered, -, -, -, run⟩ := signers _ List.mem_cons_self
   have first : L2Staking.bondForKey started.state (address (compressedKey 2 11)) = some 0 := by
     decide +kernel
@@ -288,6 +282,106 @@ example : L2Staking.doubleSign started.state adapters 0 (reportOf (guestVote 741
   double_sign_reported reports
     ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩ (by decide)
     (by decide +kernel) (by decide) (by decide +kernel)
+
+/-! From the landings to the stake. A generation starts at 254. The ledger above decides the set for
+257 at 255, and that set signs two blocks at 257 in round 0. Block starts at 256 and 257 fail, so
+the fallback key signs 258. -/
+
+private def forkOrigin : GenerationOrigin := ⟨254, 0, 0, 7, ⟨1152⟩⟩
+private def fallbackSet : List Member := [⟨compressedKey 2 5, 1⟩]
+private def signedBy (members : List Member) (height : Nat) (hash : Hash) : Commit :=
+  ⟨height, 0, ⟨hash, 1, 900⟩, members.map fun member ↦
+    ⟨member.key, 2, height, 0, some ⟨hash, 1, 900⟩, 92, [38]⟩⟩
+private def decidedInput : DecisionInput :=
+  ⟨L2StakingProtocol.snapshotWords started.state.snapshot, anchor, [compressedKey 2 5]⟩
+private def shared : List SegmentBlock :=
+  [⟨755, 655, ⟨255, none, setHash fallbackSet, setHash fallbackSet⟩, decidedInput, none⟩,
+    ⟨756, 656, ⟨256, some 755, setHash fallbackSet, setHash candidateSet⟩, decidedInput,
+      some (signedBy fallbackSet 256 756)⟩]
+private def forked (hash : Hash) : SegmentBlock :=
+  ⟨hash, 657, ⟨257, some 756, setHash candidateSet, setHash fallbackSet⟩, decidedInput,
+    some (signedBy candidateSet 257 hash)⟩
+private def forkRules : BoundaryRules :=
+  let blocks := shared ++ [forked 741, forked 742]
+  ⟨stakingRules, fun hash ↦ (blocks.find? (·.cometHash == hash)).map (·.header),
+    fun height hash ↦ (blocks.find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map
+      (·.input), setHash⟩
+private def forkRun (hash : Hash) : Segment := ⟨⟨254, 0, 0⟩, ⟨[], []⟩, shared ++ [forked hash]⟩
+
+private theorem forkOpens : ∀ hash ∈ [741, 742], ∀ seg ∈ [forkRun hash],
+    ∀ last ∈ seg.blocks.getLast?,
+      forkRules.openParentDecision last.header.height last.elHash = some last.input := by
+  decide +kernel
+
+-- The candidate set is usable only for the decision at 255.
+private theorem forkLedger : ∀ decided input,
+    landedInput (shared ++ [forked 741]) decided = some input →
+    (usableCandidate stakingRules decided input.anchor.minTotalStake input.snapshot).isSome →
+    ∃ ledger, LedgerAt adapters 3 2 decided ledger ∧
+      input.snapshot = L2StakingProtocol.snapshotWords ledger.snapshot := by
+  intro decided input landed usable
+  obtain ⟨blk, found, rfl⟩ := Option.map_eq_some_iff.mp landed
+  have height := List.find?_some found
+  have only : ∀ blk ∈ shared ++ [forked 741], (usableCandidate stakingRules blk.header.height
+      blk.input.anchor.minTotalStake blk.input.snapshot).isSome →
+        blk.header.height = 255 ∧ blk.input = decidedInput := by decide +kernel
+  simp only [beq_iff_eq] at height
+  subst height
+  obtain ⟨atDecision, isInput⟩ := only blk (List.mem_of_find?_eq_some found) usable
+  exact ⟨started.state, atDecision ▸ ledger, by rw [isInput]; rfl⟩
+
+-- Every premise of the composed theorem holds here, and the fork's set is the decided candidate.
+example := conflicting_landings_slashable (rules := forkRules) (verify := verify)
+  (chainId := chainId) (origin := forkOrigin) (originKeys := [compressedKey 2 5])
+  (firstStart := forkRun 741) (secondStart := forkRun 742) (firstRun := []) (secondRun := [])
+  (report := reportOf) (generation := 0) (height := 257)
+  (binds_known [[], fallbackSet, candidateSet] 260 (by decide) (by decide +kernel)
+    (by decide +kernel))
+  (forkOpens 741 (by decide)) (forkOpens 742 (by decide)) rfl rfl rfl rfl (by decide +kernel)
+  (by decide +kernel) rfl rfl canonical paysOut reports (by decide) forkLedger
+  ⟨forked 741, by decide +kernel, forked 742, by decide +kernel, rfl, rfl, by decide⟩
+example : signingSet stakingRules forkOrigin [compressedKey 2 5]
+      (landedInput (shared ++ [forked 741])) 257 = some candidateSet ∧
+    commonSigners verify chainId candidateSet (signedBy candidateSet 257 741)
+      (signedBy candidateSet 257 742) = candidateSet := by decide +kernel
+
+/-! A governance recovery ends the history that `LedgerAt` follows (RECOV-8-59). With U = 140 and an
+evidence window of 2, c = 129 is the checkpoint both recoveries restart from. -/
+
+private def slowConfig : L2Staking.Config := { config with withdrawalDelay := 271 }
+example : slowConfig.valid 140 2 = true ∧ slowConfig.valid 140 3 = false := by decide +kernel
+
+private def starts (generation first last : Nat) : List (Nat × L2Staking.Call) :=
+  (List.range' first (last + 1 - first)).map (·, .blockStart generation 0 true)
+private def joins (height x : Nat) : Nat × L2Staking.Call :=
+  (height, .transaction (100 + height) x (.register ⟨x, 2, x⟩ unit 0))
+private def atCheckpoint : L2Staking.State :=
+  L2Staking.runCalls adapters (L2Staking.State.empty slowConfig) (joins 127 11 :: starts 0 128 129)
+private def pair (signer height : Nat) : L2Staking.Action :=
+  .slashDoubleSign 0 { voteAt 0 741 with height } { voteAt 0 742 with height } signer signer
+
+-- Key 12 registers at 130, above c, and signs 258. Its report pays on the old chain. The recovery
+-- voids the registration, so the same report reverts on the new one until the window ends at 400.
+example :
+    let old := L2Staking.runCalls adapters atCheckpoint
+      (starts 0 130 130 ++ joins 130 12 :: starts 0 131 256)
+    let new := L2Staking.runCalls adapters atCheckpoint (starts 1 130 399)
+    (usableCandidate stakingRules 256 unit (L2StakingProtocol.snapshotWords old.snapshot)).map
+        (·.map Member.key) = some [compressedKey 2 11, compressedKey 2 12] ∧
+      (L2Staking.execute old adapters (report 258) (pair 12 258)).isSome = true ∧
+      L2Staking.execute new adapters (report 399) (pair 12 258) = none := by decide +kernel
+
+-- Key 11 keeps its bond at c and signs 264 on the old chain. On the new one it exits at 130 and
+-- withdraws at 401, before its window ends at 264 + 140 + 2 = 406.
+example :
+    let old := L2Staking.runCalls adapters atCheckpoint (starts 0 130 262)
+    let new := L2Staking.runCalls adapters atCheckpoint (starts 1 130 130 ++
+      (130, .transaction 230 11 (.requestExit 0)) :: starts 1 131 401 ++
+      [(401, .transaction 501 11 (.withdraw 0 11))])
+    (usableCandidate stakingRules 262 unit (L2StakingProtocol.snapshotWords old.snapshot)).map
+        (·.map Member.key) = some [compressedKey 2 11] ∧
+      (L2Staking.bondAt new 0).map L2Staking.Bond.withdrawn = some true ∧
+      L2Staking.execute new adapters (report 401) (pair 11 264) = none := by decide +kernel
 
 -- The transaction follows the full store. The key still holds a third of the power for 130.
 private def recorded : L2Staking.State :=

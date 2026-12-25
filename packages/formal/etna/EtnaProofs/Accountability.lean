@@ -97,7 +97,10 @@ private theorem sameSigningSet_perm {rules : Rules} {members others : List Membe
 `landed_run_covered` covers it, conflict at a lowest height where their sets agree. -/
 private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {first second : List SegmentBlock}
-    (setHashBinds : rules.SetHashBinds)
+    (binds : ∀ {height members others},
+      signingSet rules.committee origin originKeys (landedInput first) height = some members →
+      signingSet rules.committee origin originKeys (landedInput second) height = some others →
+      rules.hashValidatorSet members = rules.hashValidatorSet others → members.Perm others)
     (firstChain : Chain rules origin.height first) (secondChain : Chain rules origin.height second)
     (firstCovered : ∀ blk ∈ first, coveredByCommit rules verify chainId
       (signingSet rules.committee origin originKeys (landedInput first)) first blk)
@@ -163,7 +166,7 @@ private theorem fork_implicates {rules : BoundaryRules} {verify : VerifyVote} {c
         Option.some.injEq] at nextBAt
       subst nextA nextB
       rw [sameHeader, nextAHash] at nextBHash
-      exact (setHashBinds _ _ (signingSet_valid atFirst) (signingSet_valid atSecond)).mp nextBHash
+      exact binds atFirst atSecond nextBHash
   have membersValid := signingSet_valid atFirst
   obtain ⟨firstSet, firstSetAt, firstSame⟩ := constantA fork (by omega) (by omega)
   obtain ⟨secondSet, secondSetAt, secondSame⟩ := constantB fork (by omega) (by omega)
@@ -223,7 +226,8 @@ theorem conflicting_landings_implicate_third {rules : BoundaryRules} {verify : V
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
     {firstStart secondStart : Segment} {firstRun secondRun : List Segment}
     {first second : List SegmentBlock}
-    (setHashBinds : rules.SetHashBinds)
+    (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys
+      ((firstStart :: firstRun) ++ secondStart :: secondRun)))
     (firstOpening : ∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (secondOpening : ∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
@@ -253,14 +257,32 @@ theorem conflicting_landings_implicate_third {rules : BoundaryRules} {verify : V
           ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
             DoubleSign verify chainId member.key a b) := by
   subst firstLanded secondLanded
-  exact fork_implicates setHashBinds
-    (landed_run_chain setHashBinds firstOpening firstFromOrigin firstChained firstAccepted)
-    (landed_run_chain setHashBinds secondOpening secondFromOrigin secondChained
-      secondAccepted)
-    (fun _ landed ↦ landed_run_covered setHashBinds firstOpening firstFromOrigin firstChained
+  have inFirst : ∀ {members}, setsRead rules origin originKeys (firstStart :: firstRun) members →
+      setsRead rules origin originKeys ((firstStart :: firstRun) ++ secondStart :: secondRun)
+        members :=
+    fun ⟨seg, listed, reads⟩ ↦ ⟨seg, List.mem_append_left _ listed, reads⟩
+  have inSecond : ∀ {members}, setsRead rules origin originKeys (secondStart :: secondRun) members →
+      setsRead rules origin originKeys ((firstStart :: firstRun) ++ secondStart :: secondRun)
+        members :=
+    fun ⟨seg, listed, reads⟩ ↦ ⟨seg, List.mem_append_right _ listed, reads⟩
+  have firstBinds : rules.SetHashBinds (setsRead rules origin originKeys (firstStart :: firstRun)) :=
+    fun _ _ read otherRead ↦ setHashBinds _ _ (inFirst read) (inFirst otherRead)
+  have secondBinds : rules.SetHashBinds
+      (setsRead rules origin originKeys (secondStart :: secondRun)) :=
+    fun _ _ read otherRead ↦ setHashBinds _ _ (inSecond read) (inSecond otherRead)
+  exact fork_implicates
+    (fun atFirst atSecond ↦ (setHashBinds _ _
+      (inFirst (landed_sets_read firstBinds firstOpening firstFromOrigin firstChained firstAccepted
+        atFirst))
+      (inSecond (landed_sets_read secondBinds secondOpening secondFromOrigin secondChained
+        secondAccepted atSecond))
+      (signingSet_valid atFirst) (signingSet_valid atSecond)).mp)
+    (landed_run_chain firstBinds firstOpening firstFromOrigin firstChained firstAccepted)
+    (landed_run_chain secondBinds secondOpening secondFromOrigin secondChained secondAccepted)
+    (fun _ landed ↦ landed_run_covered firstBinds firstOpening firstFromOrigin firstChained
       firstAccepted landed)
-    (fun _ landed ↦ landed_run_covered setHashBinds secondOpening secondFromOrigin
-      secondChained secondAccepted landed)
+    (fun _ landed ↦ landed_run_covered secondBinds secondOpening secondFromOrigin secondChained
+      secondAccepted landed)
     conflict
 
 /-! ### The staking ledger -/
@@ -492,71 +514,70 @@ private theorem trace_snapshot {adapters : L2Staking.Adapters} {bound : Nat}
       ⟨Nat.le_trans step.1 (later other listed), (within other (List.mem_cons_of_mem _ listed)).2⟩
 
 /-- Candidate signers remain accountable even when the decision uses a retained snapshot.
-For a nondecreasing call history, each member held its seat at the last full store. It can
+On one ledger history (`LedgerAt`), each member held its seat at the last full store. It can
 sign through exit + 129 at the latest. Before the signing height plus the unsettled limit
 and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left.
-Registration, token payments and back-pressure have their stated premises (STAKE-4.1-28a). -/
+Registration, token payments and back-pressure have their stated premises (STAKE-4.1-28a).
+`calls` continue that history, so the result does not cross a governance recovery below `decided`.
+Such a recovery voids a registration above its checkpoint, and on the new ledger the bond can exit
+earlier (RECOV-8-59, LIMIT-12-25). -/
 theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address : Hash → Nat}
     {rules : Rules} {origin : GenerationOrigin} {originKeys : List Hash}
     {inputAt : Nat → Option DecisionInput} {unsettled evidenceWindow : Nat}
-    {parent : L2Staking.State} {started : L2Staking.Result}
-    {decided generation missBitmap : Nat} {anchor : Anchor} {fallbackKeys : List Hash}
+    {started : L2Staking.State} {decided : Nat} {anchor : Anchor} {fallbackKeys : List Hash}
     {members : List Member}
     (canonical : CanonicalRegistration adapters address) (paysOut : PaysOut adapters)
-    (history : ∃ config calls, parent = runCalls adapters (L2Staking.State.empty config) calls ∧
-      calls.Pairwise (fun a b ↦ a.1 ≤ b.1) ∧ ∀ call ∈ calls, call.1 ≤ decided)
-    (deployed : parent.config.valid unsettled evidenceWindow = true)
-    (blockStart : L2Staking.blockStartTransition parent decided L2Staking.systemCaller generation
-      missBitmap true = some started)
+    (ledger : LedgerAt adapters unsettled evidenceWindow decided started)
     (afterOrigin : origin.height < decided)
     (opened : inputAt decided =
-      some ⟨L2StakingProtocol.snapshotWords started.state.snapshot, anchor, fallbackKeys⟩)
+      some ⟨L2StakingProtocol.snapshotWords started.snapshot, anchor, fallbackKeys⟩)
     (anchorFits : anchor.minTotalStake < limit256 ∧ anchor.fallbackKeysHash < limit256)
     (candidate : usableCandidate rules decided anchor.minTotalStake
-      (L2StakingProtocol.snapshotWords started.state.snapshot) = some members) :
+      (L2StakingProtocol.snapshotWords started.snapshot) = some members) :
     signingSet rules origin originKeys inputAt (decided + 2) = some members ∧
     (∀ checkpoint height, decided + 2 + unsettled ≤ height →
       L2StakingProtocol.withinUnsettled unsettled checkpoint height = true →
         decided + 2 ≤ checkpoint) ∧
     ∃ stored since, L2Staking.Reachable adapters stored ∧
-      started.state = runCalls adapters stored since ∧
-      stored.snapshot = L2Staking.buildSnapshot stored started.state.snapshot.lastFullStoreHeight ∧
-      started.state.snapshot = { stored.snapshot with height := decided } ∧
+      started = runCalls adapters stored since ∧
+      stored.snapshot = L2Staking.buildSnapshot stored started.snapshot.lastFullStoreHeight ∧
+      started.snapshot = { stored.snapshot with height := decided } ∧
       ∀ member ∈ members, 0 < member.power ∧
-      ∃ id seat bond, bondForKey started.state (address member.key) = some id ∧
+      ∃ id seat bond, bondForKey started (address member.key) = some id ∧
         L2Staking.bondInSeat stored seat = some id ∧ L2Staking.bondAt stored id = some bond ∧
         member.power = bond.effStake / stored.config.vpUnit ∧
         ∀ (calls : List (Nat × L2Staking.Call)) (report : L2Staking.Context),
           (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ report.height) →
           report.height < decided + 2 + unsettled + evidenceWindow → report.entered = false →
-          ∃ held, L2Staking.bondAt (runCalls adapters started.state calls) id = some held ∧
+          ∃ held, L2Staking.bondAt (runCalls adapters started calls) id = some held ∧
             held.withdrawn = false ∧
             decided + 2 ≤ held.exitHeight + L2Staking.storeInterval + 1 ∧
-            bondForKey (runCalls adapters started.state calls) (address member.key) = some id ∧
+            bondForKey (runCalls adapters started calls) (address member.key) = some id ∧
             (0 < held.effStake → ∀ gen a b sigA sigB,
-              L2Staking.doubleSign (runCalls adapters started.state calls) adapters gen a b sigA
+              L2Staking.doubleSign (runCalls adapters started calls) adapters gen a b sigA
                 sigB = some id →
-              ∃ result, L2Staking.execute (runCalls adapters started.state calls) adapters report
+              ∃ result, L2Staking.execute (runCalls adapters started calls) adapters report
                   (.slashDoubleSign gen a b sigA sigB) = some result ∧
                 (L2Staking.bondAt result.state id).map Bond.effStake = some 0 ∧
                 paidOut result.transfers = held.effStake) := by
-  obtain ⟨config, prior, built, ordered, before⟩ := history
+  obtain ⟨config, prior, parent, generation, missBitmap, result, built, ordered, before, deployed,
+    blockStart, rfl⟩ := ledger
   have reachable : L2Staking.Reachable adapters parent := ⟨config, prior, built⟩
   have startedIs : L2Staking.applyCall adapters parent
-      (decided, .blockStart generation missBitmap true) = started.state := by
+      (decided, .blockStart generation missBitmap true) = result.state := by
     simp only [L2Staking.applyCall, L2Staking.callResult, blockStart, Option.getD_some]
-  have startedReachable : L2Staking.Reachable adapters started.state := by
+  have startedReachable : L2Staking.Reachable adapters result.state := by
     rw [← startedIs]
     exact reachable_step reachable _
-  have startedConfig : started.state.config = parent.config := by
+  have startedConfig : result.state.config = parent.config := by
     rw [← startedIs]
     exact (L2Staking.reachable_call_bond_step reachable _).1
   obtain ⟨stamp, decidedFits, hasStore, age, -⟩ :=
     L2Staking.successful_block_start_snapshot blockStart
-  have source : SnapshotSource adapters started.state decided := by
+  have source : SnapshotSource adapters result.state decided := by
     let last : Nat × L2Staking.Call := (decided, .blockStart generation missBitmap true)
     have ran : runCalls adapters (L2Staking.State.empty config) (prior ++ [last]) =
-        started.state := by
+        result.state := by
       simp only [runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]
       rw [← startedIs, built]
       rfl
@@ -579,7 +600,7 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
   simp only [L2Staking.Config.valid, decide_eq_true_eq] at bounds
   refine ⟨?_, ?_, stored, since, reached, ran, copied, kept, fun member listed ↦ ?_⟩
   · rw [signingSet_at_hplus2 _ _ _ _ afterOrigin, opened]
-    show decision rules decided (L2StakingProtocol.snapshotWords started.state.snapshot) anchor
+    show decision rules decided (L2StakingProtocol.snapshotWords result.state.snapshot) anchor
       fallbackKeys = some members
     unfold decision
     rw [ite_eq_left ⟨decidedFits, anchorFits⟩, candidate]
@@ -616,8 +637,8 @@ theorem candidate_double_sign_slashable {adapters : L2Staking.Adapters} {address
   · rw [keyIs, ← addressIs, ← currentKey]
     exact (L2Staking.reachable_keys_registered startedReachable currentAt).2
   obtain ⟨finalReachable, finalConfig, held, heldAt, heldKey, after, withdrawnLate⟩ :=
-    run_tracks (key := bond.key) (decided := started.state.snapshot.lastFullStoreHeight)
-      (bound := report.height) calls started.state
+    run_tracks (key := bond.key) (decided := result.state.snapshot.lastFullStoreHeight)
+      (bound := report.height) calls result.state
       (fun call listed ↦ ⟨Nat.le_trans upper (inRange call listed).1, (inRange call listed).2⟩)
       startedReachable startedConfig ⟨current, currentAt, currentKey, lower,
         fun withdrawn ↦ by have := late withdrawn; omega⟩
@@ -656,6 +677,104 @@ theorem double_sign_reported {verify : VerifyVote} {chainId : String} {generatio
   rw [aRecovers, bRecovers, aKey, bKey]
   rw [ite_eq_left ⟨by omega, by omega, by omega, by omega, fits, current, distinct⟩]
   exact (ite_eq_left ⟨addressed, rfl⟩).trans registered
+
+/-- Accountable finality (section 1, "Finality" and "Slashing scope"), from the landings to the
+stake. Take two runs of accepted landings as in `conflicting_landings_implicate_third`. Let the set
+that signs the fork height be a candidate, and let the two commits share a height and round. The
+candidate was decided two blocks below the fork, from the ledger after that block's start. Then the
+members that signed both commits hold more than a third of the set's power, and until U plus the
+evidence window past the fork a report of each one's two votes takes all the principal its bond
+still holds. `calls` are the staking calls since that block start, on either side of the fork.
+
+`ledger` is an execution premise: the snapshot words of a landed block whose candidate is usable are
+those its successful block start left. `TakesPrincipal` needs the signer's address to be nonzero and
+the commits' generation not to be past the ledger's. As in `candidate_double_sign_slashable`, a
+governance recovery below the deciding block ends the ledger's history and is not covered. -/
+theorem conflicting_landings_slashable {rules : BoundaryRules} {verify : VerifyVote}
+    {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash}
+    {firstStart secondStart : Segment} {firstRun secondRun : List Segment}
+    {first second : List SegmentBlock} {adapters : L2Staking.Adapters} {address : Hash → Nat}
+    {report : Vote → Report} {generation unsettled evidenceWindow : Nat}
+    (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys
+      ((firstStart :: firstRun) ++ secondStart :: secondRun)))
+    (firstOpening : ∀ seg ∈ firstStart :: firstRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input)
+    (secondOpening : ∀ seg ∈ secondStart :: secondRun, ∀ last ∈ seg.blocks.getLast?,
+      rules.openParentDecision last.header.height last.elHash = some last.input)
+    (firstFromOrigin : firstStart.checkpoint.height = origin.height)
+    (secondFromOrigin : secondStart.checkpoint.height = origin.height)
+    (firstChained : consecutive (firstStart :: firstRun) = true)
+    (secondChained : consecutive (secondStart :: secondRun) = true)
+    (firstAccepted : ∀ seg ∈ firstStart :: firstRun,
+      acceptSegment rules verify chainId origin originKeys seg = true)
+    (secondAccepted : ∀ seg ∈ secondStart :: secondRun,
+      acceptSegment rules verify chainId origin originKeys seg = true)
+    (firstLanded : (firstStart :: firstRun).flatMap Segment.blocks = first)
+    (secondLanded : (secondStart :: secondRun).flatMap Segment.blocks = second)
+    (canonical : CanonicalRegistration adapters address) (paysOut : PaysOut adapters)
+    (reports : ReportsVotes verify chainId generation address adapters.recoverVote report)
+    (fits : generation < limit48)
+    (ledger : ∀ decided input, landedInput first decided = some input →
+      (usableCandidate rules.committee decided input.anchor.minTotalStake input.snapshot).isSome →
+      ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
+        input.snapshot = L2StakingProtocol.snapshotWords started.snapshot)
+    {height : Nat} (conflict : ConflictAt first second height) :
+    ∃ fork x y members firstCommit secondCommit,
+      fork ≤ height ∧ ForkAt first second fork x y ∧
+      signingSet rules.committee origin originKeys (landedInput first) fork = some members ∧
+      Certifies rules verify chainId members first x firstCommit ∧
+      Certifies rules verify chainId members second y secondCommit ∧
+      votingPower members <
+        3 * votingPower (commonSigners verify chainId members firstCommit secondCommit) ∧
+      ∀ decided input, fork = decided + 2 → origin.height < decided →
+        landedInput first decided = some input →
+        (usableCandidate rules.committee decided input.anchor.minTotalStake
+          input.snapshot).isSome →
+        firstCommit.height = secondCommit.height → firstCommit.round = secondCommit.round →
+        ∃ started, LedgerAt adapters unsettled evidenceWindow decided started ∧
+          input.snapshot = L2StakingProtocol.snapshotWords started.snapshot ∧
+          ∀ member ∈ commonSigners verify chainId members firstCommit secondCommit,
+            address member.key ≠ 0 →
+            ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
+              DoubleSign verify chainId member.key a b ∧
+              ∀ (calls : List (Nat × L2Staking.Call)) (ctx : L2Staking.Context),
+                (∀ call ∈ calls, decided ≤ call.1 ∧ call.1 ≤ ctx.height) →
+                ctx.height < fork + unsettled + evidenceWindow → ctx.entered = false →
+                generation ≤ (runCalls adapters started calls).generation →
+                TakesPrincipal adapters (runCalls adapters started calls) ctx generation
+                  (address member.key) (report a) (report b) := by
+  obtain ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, -, certifiesX,
+    certifiesY, overlap, pairs⟩ := conflicting_landings_implicate_third setHashBinds firstOpening
+      secondOpening firstFromOrigin secondFromOrigin firstChained secondChained firstAccepted
+      secondAccepted firstLanded secondLanded conflict
+  refine ⟨fork, x, y, members, firstCommit, secondCommit, atMost, forks, atFirst, certifiesX,
+    certifiesY, overlap, fun decided input decides after landed usable sameHeight sameRound ↦ ?_⟩
+  obtain ⟨started, history, words⟩ := ledger decided input landed usable
+  refine ⟨started, history, words, fun member common addressed ↦ ?_⟩
+  obtain ⟨a, aIn, b, bIn, doubled⟩ := pairs sameHeight sameRound member common
+  refine ⟨a, aIn, b, bIn, doubled, fun calls ctx inRange early notEntered current ↦ ?_⟩
+  have listed : member ∈ members :=
+    (List.mem_filter.mp (List.mem_filter.mp common).1).1
+  obtain ⟨candidate, isCandidate⟩ := Option.isSome_iff_exists.mp usable
+  have decidedAt := atFirst
+  rw [decides, signingSet_at_hplus2 _ _ _ _ after, landed] at decidedAt
+  change decision rules.committee decided input.snapshot input.anchor input.fallbackKeys =
+    some members at decidedAt
+  unfold decision at decidedAt
+  split at decidedAt
+  next anchorFits =>
+    rw [isCandidate] at decidedAt
+    cases Option.some.inj decidedAt
+    rw [words] at isCandidate
+    obtain ⟨-, -, _, _, -, -, -, -, signers⟩ := candidate_double_sign_slashable
+      (originKeys := originKeys) (fallbackKeys := input.fallbackKeys) canonical paysOut history
+      after (landed.trans (by rw [← words])) anchorFits.2 isCandidate
+    obtain ⟨-, id, _, _, -, -, -, -, run⟩ := signers member listed
+    obtain ⟨held, heldAt, unwithdrawn, -, registered, slashes⟩ :=
+      run calls ctx inRange (by omega) notEntered
+    exact ⟨id, held, registered, heldAt, unwithdrawn, fun staked ↦ slashes staked _ _ _ _ _
+      (double_sign_reported reports doubled addressed registered fits current)⟩
+  next => contradiction
 
 /-- `slashDoubleSign` reverts when the first vote's recovered signer has no registered bond. -/
 theorem unbonded_double_sign_reverts {staking : L2Staking.State} {adapters : L2Staking.Adapters}

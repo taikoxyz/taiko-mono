@@ -38,6 +38,13 @@ def segmentSet (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys :
       deciding.input.fallbackKeys
   else none
 
+/-- `members` is a set that the check of one of `segments` reads: one of its two openings, or the set
+that signs one of its heights. -/
+def setsRead (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys : List Hash)
+    (segments : List Segment) (members : List Member) : Prop :=
+  ∃ seg ∈ segments, members = seg.openings.current ∨ members = seg.openings.next ∨
+    ∃ height, segmentSet rules origin originKeys seg height = some members
+
 /-- The header reached from `header` by following `steps` last-block hashes, opening each. -/
 def followLinks (rules : BoundaryRules) (header : CometHeader) : Nat → Option CometHeader
   | 0 => some header

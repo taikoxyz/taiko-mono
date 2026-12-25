@@ -39,13 +39,14 @@ structure BoundaryRules where
   power, then address, before it hashes them, so the list's own order does not matter. -/
   hashValidatorSet : List Member → Hash
 
-/-- The hash separates valid sets and ignores the order their members are listed in. 4.3 lists a
-candidate in seat order, fallback keys ascend, and a header hashes CometBFT's order. It takes the
-hash as ideal, over every pair of valid sets. `NodeRun.stock_hash_binds_sets` derives one pair from
-collision resistance of the stock hash and distinct key addresses. -/
-def BoundaryRules.SetHashBinds (rules : BoundaryRules) : Prop :=
-  ∀ members others, validMembers rules.committee members = true →
-    validMembers rules.committee others = true →
+/-- The hash separates the valid sets among `read` and ignores the order their members are listed
+in. 4.3 lists a candidate in seat order, fallback keys ascend, and a header hashes CometBFT's
+order. No 256-bit hash separates every two valid sets, so each theorem names the sets it reads: the
+premise fails only on a collision between two of them. `NodeRun.stock_hash_binds_sets` derives one
+pair from collision resistance of the stock hash and distinct key addresses. -/
+def BoundaryRules.SetHashBinds (rules : BoundaryRules) (read : List Member → Prop) : Prop :=
+  ∀ members others, read members → read others →
+    validMembers rules.committee members = true → validMembers rules.committee others = true →
     (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others)
 
 structure ValidatorOpenings where

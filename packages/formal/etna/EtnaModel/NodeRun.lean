@@ -39,17 +39,33 @@ structure NodeBlock where
   input : DecisionInput
   deriving DecidableEq
 
-/-- The blocks after the committed validator state `validators`. Each runs its block start on its
-parent's post-state and applies the target to the validator state; a failure stops the run. -/
+/-- One block of a run: its block start and the staking calls its transactions make, each with its
+timestamp and caller. -/
+structure BlockInput extends BlockStartInput where
+  adapters : L2Staking.Adapters
+  transactions : List (Nat × Nat × L2Staking.Action)
+
+/-- The staking state after a block's transactions. A call that reverts changes nothing. -/
+def afterTransactions (height : Nat) (block : BlockInput) (staking : L2Staking.State) :
+    L2Staking.State :=
+  L2Staking.runCalls block.adapters staking
+    (block.transactions.map fun (timestamp, caller, action) ↦
+      (height, .transaction timestamp caller action))
+
+/-- The blocks after the committed validator state `validators`. Each runs its block start and its
+transactions on its parent's post-state and applies the target to the validator state; a failure
+stops the run. -/
 def nodeRun (rules : Rules) (identity : ValidatorIdentity) (origin : GenerationOrigin)
     (chainGeneration : Nat) :
-    L2Staking.State → ValidatorState.CommitState → List BlockStartInput → Option (List NodeBlock)
+    L2Staking.State → ValidatorState.CommitState → List BlockInput → Option (List NodeBlock)
   | _, _, [] => some []
   | staking, validators, block :: rest => do
-    let result ← L2StakingProtocol.blockStart rules staking origin validators chainGeneration block
+    let result ← L2StakingProtocol.blockStart rules staking origin validators chainGeneration
+      block.toBlockStartInput
     let next ← L2StakingProtocol.advanceValidators identity validators result.target
-    let later ← nodeRun rules identity origin chainGeneration result.staking next rest
-    return ⟨result.staking, next, ⟨L2StakingProtocol.snapshotWords result.staking.snapshot,
+    let post := afterTransactions (validators.height + 1) block result.staking
+    let later ← nodeRun rules identity origin chainGeneration post next rest
+    return ⟨post, next, ⟨L2StakingProtocol.snapshotWords post.snapshot,
       block.anchor, block.fallbackKeys⟩⟩ :: later
 
 /-- The 4.3 decision words of the post-state of the run's block at `height`. -/

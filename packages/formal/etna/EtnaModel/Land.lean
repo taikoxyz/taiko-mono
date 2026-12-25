@@ -119,6 +119,14 @@ inductive Step (rules : LandRules) : Inbox → Inbox → Prop
   | invalidateRecoveryNonce {inbox next : Inbox} {caller expected : Nat} :
       L2StakingProtocol.invalidateRecoveryNonce inbox caller expected = some next →
       Step rules inbox next
+  | scheduleRules {inbox : Inbox} {schedule : RulesSchedule}
+      {caller expected ruleset time timestamp : Nat} :
+      L2StakingProtocol.scheduleRules inbox caller expected ruleset time timestamp =
+        some schedule → Step rules inbox { inbox with schedule }
+  | scheduleStop {inbox : Inbox} {schedule : RulesSchedule}
+      {caller expected time timestamp : Nat} :
+      L2StakingProtocol.scheduleStop inbox caller expected time timestamp = some schedule →
+      Step rules inbox { inbox with schedule }
 
 /-- Any sequence of modeled calls after a recovery authorization was issued. -/
 inductive Steps (rules : LandRules) (initial : Inbox) : Inbox → Prop

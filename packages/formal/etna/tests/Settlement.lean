@@ -105,7 +105,7 @@ private def valid : ExecutionValid := fun st segment ↦ (st, segment) ∈ landi
 
 /-! The premises. -/
 
-private theorem setHash_binds : guest.boundary.SetHashBinds := by
+private theorem setHash_binds (read : List Member → Prop) : guest.boundary.SetHashBinds read := by
   have single : ∀ members, validMembers committee members = true →
       ∃ power, members = [⟨a, power⟩] := by
     intro members isValid
@@ -120,12 +120,13 @@ private theorem setHash_binds : guest.boundary.SetHashBinds := by
     | first :: second :: rest, _ =>
       simp [isA first List.mem_cons_self,
         isA second (List.mem_cons_of_mem _ List.mem_cons_self)] at distinct
-  intro members others isValid otherValid
+  intro members others _ _ isValid otherValid
   obtain ⟨power, rfl⟩ := single members isValid
   obtain ⟨other, rfl⟩ := single others otherValid
   simp [guest, setHash]
 
-private theorem fallback_binds : FallbackHashBinds guest := by
+private theorem hashes_bind (origin : GenerationOrigin) (links : List Link) :
+    HashesBind guest origin links := by
   have only : ∀ expected keys members, fallback committee expected keys = some members →
       members = fallbackSet := by
     intro expected keys members opened
@@ -139,8 +140,8 @@ private theorem fallback_binds : FallbackHashBinds guest := by
       · simp only [committee, isA, ite_false] at hashes
         exact absurd (hashes ▸ bounded) (Nat.lt_irrefl _)
     next => contradiction
-  intro expected keys others members otherMembers opened otherOpened
-  rw [only _ _ _ opened, only _ _ _ otherOpened]
+  exact ⟨fun _ _ _ _ _ _ opened otherOpened ↦
+    (only _ _ _ opened).trans (only _ _ _ otherOpened).symm, setHash_binds _⟩
 
 private theorem opens : ExecutionOpensPostState guest valid := by
   have each : ∀ entry ∈ landings, ∀ last ∈ entry.2.blocks.getLast?,
@@ -315,7 +316,16 @@ example : landedE.inbox.landings =
 
 example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
     Settled rules guest valid landedE.inbox record signal :=
-  (landed_checkpoints_signed setHash_binds fallback_binds opens history).2
+  (landed_checkpoints_signed opens history).2
+
+-- No two sets collide here, so the committee signed each of them.
+example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
+    ∃ origin originKeys links, Lands rules guest valid landedE.inbox origin links record signal ∧
+      SignedByCommittee guest origin originKeys (landedBlocks links) record := fun signal listed ↦
+  let ⟨record, held, origin, links, lands, signed⟩ :=
+    (landed_checkpoints_signed opens history).2 signal listed
+  let ⟨originKeys, signed⟩ := signed (hashes_bind origin links)
+  ⟨record, held, origin, originKeys, links, lands, signed⟩
 
 -- Three landings lead to 105 from S, past the one it overlaps, and the fallback set, which block
 -- 103's post-state chose, signed it.
@@ -383,8 +393,7 @@ example : (Bridge.step adapters (l1StateRoot unzen landedE.inbox) landedE.bridge
 example : Proven adapters unzen landedE.inbox
     (fun signal ↦ ∃ record ∈ landedE.inbox.landings,
       Settled rules guest valid landedE.inbox record signal) 7 :=
-  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) setHash_binds fallback_binds
-    opens history (by intro first isFirst; cases Option.some.inj isFirst; rfl)
+  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) opens history (by intro first isFirst; cases Option.some.inj isFirst; rfl)
     (ran landedE.bridge (by decide +kernel)) (by decide +kernel) (by decide +kernel)
 
 end Etna.SettlementRegression

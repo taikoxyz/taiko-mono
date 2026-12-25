@@ -143,11 +143,24 @@ structure SignedByCommittee (guest : GuestRules) (origin : GenerationOrigin)
     (guest.chainId record.generation)
     (signingSet guest.boundary.committee origin originKeys (landedInput blocks)) blocks blk
 
-/-- `record` and `signal` come from one landing that the committee signed. -/
+/-- No two different sets that `links` read collide: neither the fallback key sets their guests
+opened for the origin's fallbackKeysHash (keccak256), nor the validator sets their segments read. -/
+structure HashesBind (guest : GuestRules) (origin : GenerationOrigin) (links : List Link) :
+    Prop where
+  fallbackKeys : ∀ link ∈ links, ∀ other ∈ links, ∀ members otherMembers,
+    fallback guest.boundary.committee origin.fallbackKeysHash link.originKeys = some members →
+    fallback guest.boundary.committee origin.fallbackKeysHash other.originKeys =
+      some otherMembers → members = otherMembers
+  validatorSets : guest.boundary.SetHashBinds fun members ↦
+    ∃ link ∈ links, setsRead guest.boundary origin link.originKeys [link.segment] members
+
+/-- `record` and `signal` come from one landing, and the committee signed it unless two sets that
+the landings leading to it read have one hash. -/
 def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (inbox : Inbox)
     (record : Checkpoint) (signal : Signal) : Prop :=
-  ∃ origin originKeys links, Lands rules guest valid inbox origin links record signal ∧
-    SignedByCommittee guest origin originKeys (landedBlocks links) record
+  ∃ origin links, Lands rules guest valid inbox origin links record signal ∧
+    (HashesBind guest origin links →
+      ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record)
 
 /-- `message`'s signal has a Merkle proof against the state root of a checkpoint that the L1
 SignalService holds: one from before the start, or one that a landing saved. -/
@@ -163,13 +176,5 @@ terminal block's height and EL hash are those its execution produced (PROOF-6.2-
 def ExecutionOpensPostState (guest : GuestRules) (valid : ExecutionValid) : Prop :=
   ∀ st segment, valid st segment → ∀ last ∈ segment.blocks.getLast?,
     guest.boundary.openParentDecision last.header.height last.elHash = some last.input
-
-/-- A fallbackKeysHash opens to one set. This takes keccak256 as ideal, like `SetHashBinds`;
-`PerBlockCommittee.fallback_opening_unique` derives it from a collision-free hash. -/
-def FallbackHashBinds (guest : GuestRules) : Prop :=
-  ∀ expected keys others members otherMembers,
-    fallback guest.boundary.committee expected keys = some members →
-    fallback guest.boundary.committee expected others = some otherMembers →
-    members = otherMembers
 
 end Etna.Design.Settlement

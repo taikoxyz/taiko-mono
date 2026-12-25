@@ -140,6 +140,57 @@ theorem recover_schedule {inbox next : Inbox} {caller l1Block timestamp : Nat}
       exact ⟨successor, fits⟩
   next => contradiction
 
+/-- Within a generation, a block's ruleset depends only on its timestamp and its planned stop only
+on its parent's, not on which anchor the proposer picked (section 10.1). `before` and `after` are
+the Inbox at two anchors that are both fresh for the block (CONS-3.4-8), with any calls of the
+generation between them. An owner call between the anchors comes less than `maxAnchorAge` before the
+block's timestamp, so neither the value it sets nor the value it replaces applies to the block. -/
+theorem fresh_anchors_agree_on_schedule {before after : Inbox}
+    {origin : PerBlockCommittee.GenerationOrigin}
+    {generation firstTime lastTime blockTime parentTime : Nat}
+    (current : before.generation = some generation)
+    (recorded : before.originAt generation = some origin)
+    (firstFresh : anchorFresh origin blockTime firstTime = true)
+    (lastFresh : anchorFresh origin blockTime lastTime = true)
+    (parentFirst : parentTime ≤ blockTime)
+    (calls : CallsBetween firstTime lastTime before after) :
+    after.schedule.rulesetAt blockTime = before.schedule.rulesetAt blockTime ∧
+      after.schedule.stopsAfter parentTime = before.schedule.stopsAfter parentTime := by
+  simp only [anchorFresh, decide_eq_true_eq] at firstFresh lastFresh
+  suffices (after.generation = some generation ∧ after.originAt generation = some origin) ∧
+      after.schedule.rulesetAt blockTime = before.schedule.rulesetAt blockTime ∧
+      after.schedule.stopsAfter parentTime = before.schedule.stopsAfter parentTime from this.2
+  induction calls with
+  | refl => exact ⟨⟨current, recorded⟩, rfl, rfl⟩
+  | scheduleRules _ later earlier accepted ih =>
+    obtain ⟨⟨sameGeneration, sameOrigin⟩, rulesSame, stopSame⟩ := ih
+    refine ⟨⟨sameGeneration, sameOrigin⟩, Eq.trans ?_ rulesSame, Eq.trans ?_ stopSame⟩ <;>
+      simp only [scheduleRules, Inbox.scheduleMaxAnchorAge, sameGeneration, sameOrigin,
+        Option.map_some, Option.bind_eq_bind, Option.bind_some] at accepted <;>
+      split at accepted <;> try contradiction
+    · cases Option.some.inj accepted
+      unfold RulesSchedule.rulesetAt
+      dsimp only
+      rw [ite_eq_right (by omega)]
+      split <;> split <;> first | rfl | omega
+    · cases Option.some.inj accepted
+      rfl
+  | scheduleStop _ later earlier accepted ih =>
+    obtain ⟨⟨sameGeneration, sameOrigin⟩, rulesSame, stopSame⟩ := ih
+    refine ⟨⟨sameGeneration, sameOrigin⟩, Eq.trans ?_ rulesSame, Eq.trans ?_ stopSame⟩ <;>
+      simp only [scheduleStop, Inbox.scheduleMaxAnchorAge, sameGeneration, sameOrigin,
+        Option.map_some, Option.bind_eq_bind, Option.bind_some] at accepted <;>
+      split at accepted <;> try contradiction
+    · cases Option.some.inj accepted
+      rfl
+    · cases Option.some.inj accepted
+      unfold RulesSchedule.stopsAfter
+      dsimp only
+      rw [decide_eq_false (by omega), decide_eq_false (by omega)]
+  | other _ sameSchedule sameGeneration sameOrigins ih =>
+    rw [sameSchedule, sameGeneration, Inbox.originAt, sameOrigins]
+    exact ih
+
 /-- An accepted block start decodes the header field, whose generation is the chain's and whose
 miss bitmap is the one LastCommit gives. An applied staking call receives both. -/
 theorem blockStart_reads_header {rules : PerBlockCommittee.Rules} {staking : L2Staking.State}

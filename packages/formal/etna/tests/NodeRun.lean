@@ -6,7 +6,7 @@ open PerBlockCommittee (Anchor GenerationOrigin Member Rules Snapshot SnapshotSe
   decision fallback packSnapshotSeat signingSet validKey validMembers)
 open PerBlockGuest (BoundaryRules Commit VerifyVote)
 open LandingSegment (Segment SegmentBlock acceptSegment consecutive)
-open L2StakingProtocol (BlockStartInput StakingCallOutcome ValidatorIdentity advanceValidators
+open L2StakingProtocol (StakingCallOutcome ValidatorIdentity advanceValidators
   genesisValidators)
 open ValidatorState (CommitState)
 open CheckpointStart
@@ -52,12 +52,13 @@ private def stakingState : L2Staking.State :=
     return result.state) (L2Staking.State.empty config)).getD (L2Staking.State.empty config)
 
 /-- A block start whose parent commit has `signers` commit flags and no miss. -/
-private def startBlock (call : StakingCallOutcome) (signers : Nat) : BlockStartInput :=
-  ⟨extraData 0 0, anchor, anchorKeys, List.replicate signers PerBlockCommittee.commitFlag, call⟩
+private def startBlock (call : StakingCallOutcome) (signers : Nat) : BlockInput :=
+  ⟨⟨extraData 0 0, anchor, anchorKeys, List.replicate signers PerBlockCommittee.commitFlag, call⟩,
+    adapters, []⟩
 
 -- Blocks 101 through 106. The call at 103 reverts, so its stale snapshot hands 105 to the
 -- anchor's fallback key; the applied call at 104 returns 106 to the candidate.
-private def blocks : List BlockStartInput :=
+private def blocks : List BlockInput :=
   [startBlock .applied 0, startBlock .applied 1, startBlock .reverted 1, startBlock .applied 4,
     startBlock .applied 4, startBlock .applied 1]
 
@@ -124,6 +125,17 @@ example : states.map signs =
       (106, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)]),
       (107, [(3, 3), (2, 2), (1, 1), (4, 1)], some [(3, 3), (1, 1), (2, 2), (4, 1)])] := by
   decide +kernel
+
+-- A transaction of the run changes who signs it. A generation starts at 126 with no bond, and block
+-- 127 registers key 3. The full store at 128 copies the bond, so key 3 signs 130.
+private def joined : Option (List NodeBlock) := do
+  let origin := { origin with height := 126 }
+  let genesis ← genesisValidators rules identity origin originKeys
+  nodeRun rules identity origin 0 (L2Staking.State.empty config) genesis
+    [{ startBlock .applied 0 with transactions := [(227, 3, .register ⟨3, 2, 3⟩ floor 0)] },
+      startBlock .applied 1, startBlock .applied 1]
+example : joined.map (·.map fun b ↦ (b.validators.height + 1, cometWeights b.validators.current)) =
+    some [(128, [(5, 1)]), (129, [(2, 1)]), (130, [(3, 1)])] := by decide +kernel
 
 -- The premises of the node theorems hold for this run, so they apply to it.
 example : ∃ genesis, genesisValidators rules identity origin originKeys = some genesis ∧
@@ -347,7 +359,8 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, ∃ members,
     ∃ s ∈ states, s.height + 1 = blk.header.height ∧
       (cometWeights s.current).Perm (weights identity members) :=
   fun _ listed ↦ node_signs_landed (rules := guestRules) (verify := verify) (chainId := chainId)
-    identity_lossless started ran (fun _ _ valid _ ↦ setHash_binds _ _ valid) terminalOpens rfl
+    identity_lossless started ran (fun _ _ _ _ valid _ ↦ setHash_binds _ _ valid)
+    terminalOpens rfl
     (by decide) landingAccepted sameExecution listed
 
 /-- `members` in the order CometBFT lists them. -/
@@ -390,7 +403,8 @@ example : ∀ blk ∈ [landing].flatMap Segment.blocks, 102 < blk.header.height 
         (blocks.drop (blk.header.height - 102)) = some (run.drop before.length) :=
   fun blk listed above ↦ started_node_agrees (rules := guestRules) (verify := verify)
     (chainId := chainId) identity_lossless started
-    ((List.take_append_drop _ blocks).symm ▸ ran) setHash_binds terminalOpens rfl (by decide)
+    ((List.take_append_drop _ blocks).symm ▸ ran) (fun _ _ _ _ valid _ ↦ setHash_binds _ _ valid)
+    (fun _ _ valid _ _ ↦ (setHash_binds _ _ valid).mp) terminalOpens rfl (by decide)
     landingAccepted sameExecution listed above (prefixLength blk listed above)
     (clientAccepts blk listed above)
 

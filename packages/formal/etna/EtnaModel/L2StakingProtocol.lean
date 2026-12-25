@@ -47,6 +47,15 @@ structure RulesSchedule where
   stopTime : Nat := 0
   deriving DecidableEq, Repr
 
+/-- The ruleset of a block with this timestamp whose anchor holds `schedule` (START-10.1-3f). -/
+def RulesSchedule.rulesetAt (schedule : RulesSchedule) (blockTime : Nat) : Nat :=
+  if schedule.rulesTime ≤ blockTime then schedule.nextRules else schedule.activeRules
+
+/-- A block whose anchor holds `schedule` is invalid when its parent has this timestamp
+(START-10.1-14d). -/
+def RulesSchedule.stopsAfter (schedule : RulesSchedule) (parentTime : Nat) : Bool :=
+  decide (schedule.stopTime ≠ 0 ∧ schedule.stopTime ≤ parentTime)
+
 /-- The authority and settlement slice of the Inbox. `checkpoint` and `checkpointHash` are
 lastCheckpoint (slots 253/254), the height c and EL hash that the start write sets to S and the
 start's hash and each landing (`Land.land`) advances. -/
@@ -90,6 +99,55 @@ def Inbox.scheduleMaxAnchorAge (inbox : Inbox) : Option Nat :=
   match inbox.generation with
   | none => some inbox.timing.maxAnchorAge
   | some generation => (inbox.originAt generation).map (·.timing.maxAnchorAge)
+
+/-- `scheduleRules(expectedGeneration, rules, time)` at L1 time `timestamp` (START-10.1-5a,
+START-10.1-5c). -/
+def scheduleRules (inbox : Inbox) (caller expected rules time timestamp : Nat) :
+    Option RulesSchedule := do
+  let schedule := inbox.schedule
+  let maxAnchorAge ← inbox.scheduleMaxAnchorAge
+  if caller = inbox.owner ∧ expected = inbox.generation.getD 0 ∧
+      (schedule.rulesTime ≤ timestamp ∨ timestamp + maxAnchorAge < schedule.rulesTime) ∧
+      (rules = schedule.nextRules ∨ rules = schedule.nextRules + 1) ∧ rules < limit48 ∧
+      timestamp + maxAnchorAge ≤ time ∧ time < limit48 then
+    some { schedule with
+      activeRules := if schedule.rulesTime ≤ timestamp then schedule.nextRules
+        else schedule.activeRules
+      nextRules := rules
+      rulesTime := time }
+  else none
+
+/-- `scheduleStop(expectedGeneration, time)` at L1 time `timestamp` (START-10.1-5b,
+START-10.1-5c). -/
+def scheduleStop (inbox : Inbox) (caller expected time timestamp : Nat) :
+    Option RulesSchedule := do
+  let schedule := inbox.schedule
+  let maxAnchorAge ← inbox.scheduleMaxAnchorAge
+  if caller = inbox.owner ∧ expected = inbox.generation.getD 0 ∧
+      (schedule.stopTime = 0 ∨ timestamp + maxAnchorAge < schedule.stopTime) ∧
+      (time = 0 ∨ timestamp + maxAnchorAge ≤ time) ∧ time < limit48 then
+    some { schedule with stopTime := time }
+  else none
+
+/-- The Inbox after calls of one generation later than L1 time `first` and no later than `last`.
+The schedule calls write slot 260. Any other call that writes it or slot 258 is `recover`, which
+starts a new generation. -/
+inductive CallsBetween (first last : Nat) (before : Inbox) : Inbox → Prop
+  | refl : CallsBetween first last before before
+  | scheduleRules {inbox : Inbox} {schedule : RulesSchedule}
+      {caller expected rules time timestamp : Nat} :
+      CallsBetween first last before inbox → first < timestamp → timestamp ≤ last →
+      L2StakingProtocol.scheduleRules inbox caller expected rules time timestamp = some schedule →
+      CallsBetween first last before { inbox with schedule }
+  | scheduleStop {inbox : Inbox} {schedule : RulesSchedule}
+      {caller expected time timestamp : Nat} :
+      CallsBetween first last before inbox → first < timestamp → timestamp ≤ last →
+      L2StakingProtocol.scheduleStop inbox caller expected time timestamp = some schedule →
+      CallsBetween first last before { inbox with schedule }
+  | other {inbox next : Inbox} :
+      CallsBetween first last before inbox → next.schedule = inbox.schedule →
+      next.generation = inbox.generation → next.origins = inbox.origins →
+      CallsBetween first last before next
 
 def recordOrigin (inbox : Inbox) (generation height l1Block timestamp : Nat) : Option Inbox :=
   if (inbox.originAt generation).isNone && inbox.timing.fitsStorage &&
@@ -152,6 +210,7 @@ def anchorFitsOrigin (origin : GenerationOrigin) (height anchorNumber : Nat)
   decide (origin.height < height ∧ origin.l1Block ≤ anchorNumber) &&
     (height != origin.height + 1 || carriesWitness)
 
+/-- Rule 7's bound on the age of a block's anchor (CONS-3.4-8). -/
 def anchorFresh (origin : GenerationOrigin) (blockTime anchorTime : Nat) : Bool :=
   decide (anchorTime ≤ blockTime ∧ blockTime - anchorTime ≤ origin.timing.maxAnchorAge)
 

@@ -49,8 +49,8 @@ private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step
         exact ⟨rfl, rfl, rfl⟩
       next => contradiction
     next => contradiction
-  | setMinTotalStake _ => exact Or.inr ⟨rfl, rfl, rfl⟩
-  | setFallbackKeys _ => exact Or.inr ⟨rfl, rfl, rfl⟩
+  | setMinTotalStake _ | setFallbackKeys _ | scheduleRules _ | scheduleStop _ =>
+    exact Or.inr ⟨rfl, rfl, rfl⟩
   | invalidateRecoveryNonce accepted =>
     right
     unfold invalidateRecoveryNonce at accepted

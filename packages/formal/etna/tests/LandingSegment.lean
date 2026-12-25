@@ -1,4 +1,4 @@
-import EtnaProofs.NodeRun
+import EtnaProofs.LandingSegment
 
 namespace Etna.LandingSegmentRegression
 open Etna.Design Etna.Design.PerBlockCommittee Etna.Design.PerBlockGuest
@@ -25,59 +25,11 @@ private def freshAt (height : Nat) : DecisionInput :=
 private def stale : DecisionInput :=
   ⟨⟨0, 120, packSnapshotSeat 2 19 3 :: List.replicate 127 default⟩, ⟨120, 11⟩, [c]⟩
 
-set_option exponentiation.threshold 320
-
-private def encodeLeaves : List (Nat × Nat) → Nat
-  | [] => 0
-  | (key, power) :: rest => key + 2^258 * (power + 2^61 * encodeLeaves rest)
-
-/-- Injective on leaves that fit it. Leaves of a valid set fit, and any other list gives 0. -/
-private def digest (leaves : List (Nat × Nat)) : Nat :=
-  if ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 then 1 + encodeLeaves leaves else 0
-
-private theorem encodeLeaves_injective : ∀ {leaves others : List (Nat × Nat)},
-    (∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
-    (∀ leaf ∈ others, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61) →
-    encodeLeaves leaves = encodeLeaves others → leaves = others
-  | [], [], _, _, _ => rfl
-  | [], (_, _) :: _, _, bounds, same => by
-    have := bounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same this
-    omega
-  | (_, _) :: _, [], bounds, _, same => by
-    have := bounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same this
-    omega
-  | (key, power) :: rest, (other, otherPower) :: others, bounds, otherBounds, same => by
-    have own := bounds _ List.mem_cons_self
-    have others' := otherBounds _ List.mem_cons_self
-    simp only [encodeLeaves] at same own others'
-    have parts : key = other ∧ power = otherPower ∧ encodeLeaves rest = encodeLeaves others := by omega
-    rw [parts.1, parts.2.1, encodeLeaves_injective
-      (fun leaf listed ↦ bounds leaf (List.mem_cons_of_mem _ listed))
-      (fun leaf listed ↦ otherBounds leaf (List.mem_cons_of_mem _ listed)) parts.2.2]
-
-/-- `digest` is collision free on the leaves of every valid set. -/
-private theorem digest_collisionFree (leaves : List (Nat × Nat))
-    (valid : ∀ leaf ∈ leaves, validKey committeeRules leaf.1 = true ∧
-      0 < leaf.2 ∧ leaf.2 ≤ maxPower)
-    (other : List (Nat × Nat)) (same : digest leaves = digest other) : leaves = other := by
-  have fits : ∀ leaf ∈ leaves, leaf.1 < 2^258 ∧ 0 < leaf.2 ∧ leaf.2 < 2^61 := by
-    intro leaf listed
-    obtain ⟨key, positive, bounded⟩ := valid leaf listed
-    simp only [validKey, limit256, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at key
-    have keyPrefix : (leaf.1 : Nat) / 2^256 = 2 ∨ (leaf.1 : Nat) / 2^256 = 3 := key.1.1
-    simp only [maxPower] at bounded
-    omega
-  unfold digest at same
-  rw [ite_eq_left fits] at same
-  split at same
-  next bounded => exact encodeLeaves_injective fits bounded (Nat.add_left_cancel same)
-  next => omega
-
-/-- The stock validator-set hash, with `digest` in place of the Merkle root. -/
-private def setHash (members : List Member) : Hash :=
-  digest (NodeRun.stockLeaves id members)
+/-- The sum of the keys' x coordinates. Like any hash of bounded length it gives some valid sets one
+hash, but not two sets that the landings below read. -/
+private def setHash (members : List Member) : Hash := (members.map (·.key % limit256)).sum
+example : validMembers committeeRules [⟨a, 1⟩] = true ∧ validMembers committeeRules [⟨a, 2⟩] = true ∧
+    setHash [⟨a, 1⟩] = setHash [⟨a, 2⟩] := by decide +kernel
 
 private def chainId := "etna-generation-0"
 private def verify : VerifyVote := fun domain vote ↦ domain == chainId && vote.signature == [38]
@@ -97,9 +49,39 @@ private def rulesFor (known : List SegmentBlock) : BoundaryRules :=
       (known.find? fun blk ↦ blk.header.height == height && blk.elHash == hash).map (·.input),
     setHash⟩
 
-private theorem setHash_binds (known : List SegmentBlock) : (rulesFor known).SetHashBinds :=
-  fun _ _ valid _ ↦ NodeRun.stock_hash_binds_sets (rules := rulesFor known) (fun _ ↦ rfl) valid
-    (fun leaves ↦ digest_collisionFree _ leaves _) fun _ _ _ _ ↦ id
+/-- A landing gives no set to a height more than two past its last block. -/
+private theorem segmentSet_bounded {rules : BoundaryRules} {origin : GenerationOrigin}
+    {keys : List Hash} {seg : Segment} {height : Nat} {members : List Member}
+    (signs : segmentSet rules origin keys seg height = some members) :
+    height ≤ seg.checkpoint.height + seg.blocks.length + 2 := by
+  obtain ⟨_, -, rest⟩ := Option.bind_eq_some_iff.mp signs
+  split at rest
+  · omega
+  split at rest
+  · omega
+  split at rest
+  · obtain ⟨_, found, -⟩ := Option.bind_eq_some_iff.mp rest
+    have := (List.getElem?_eq_some_iff.mp found).1
+    omega
+  · contradiction
+
+/-- `SetHashBinds` for landings whose sets all belong to a list that the hash separates. -/
+private theorem binds_known {rules : BoundaryRules} {origin : GenerationOrigin} {keys : List Hash}
+    {segments : List Segment} (known : List (List Member)) (bound : Nat)
+    (short : ∀ seg ∈ segments, seg.checkpoint.height + seg.blocks.length + 2 < bound)
+    (reads : ∀ seg ∈ segments, seg.openings.current ∈ known ∧ seg.openings.next ∈ known ∧
+      ∀ height < bound, ∀ members ∈ segmentSet rules origin keys seg height, members ∈ known)
+    (separates : ∀ members ∈ known, ∀ others ∈ known,
+      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others)) :
+    rules.SetHashBinds (setsRead rules origin keys segments) := by
+  have isKnown : ∀ {members}, setsRead rules origin keys segments members → members ∈ known := by
+    rintro members ⟨seg, listed, rfl | rfl | ⟨height, signs⟩⟩
+    · exact (reads seg listed).1
+    · exact (reads seg listed).2.1
+    · exact (reads seg listed).2.2 height
+        (Nat.lt_of_le_of_lt (segmentSet_bounded signs) (short seg listed)) members signs
+  exact fun members others read otherRead _ _ ↦
+    separates members (isKnown read) others (isKnown otherRead)
 
 private def accepts (known : List SegmentBlock) (seg : Segment) : Bool :=
   acceptSegment (rulesFor known) verify chainId origin [a] seg
@@ -233,17 +215,22 @@ private theorem terminalsOpen : ∀ seg ∈ [firstLanding, secondLanding],
     obtain rfl : b46 = last := Option.some.inj isLast
     decide +kernel
 
+private theorem setHash_binds : (rulesFor bothLandings).SetHashBinds
+    (setsRead (rulesFor bothLandings) origin [a] [firstLanding, secondLanding]) :=
+  binds_known [[], initial, candidate, anchored] 49 (by decide) (by decide +kernel)
+    (by decide +kernel)
+
 example : acceptSegment (rulesFor bothLandings) verify chainId origin [a]
     ⟨firstLanding.checkpoint, firstLanding.openings, bothLandings⟩ = true :=
   let ⟨_, _, _, _, _, joined⟩ := accepted_landings_join (verify := verify) (chainId := chainId)
     (origin := origin) (originKeys := [a]) (first := firstLanding) (second := secondLanding)
-    (setHash_binds _) (terminalsOpen _ List.mem_cons_self) (by decide +kernel)
+    setHash_binds (terminalsOpen _ List.mem_cons_self) (by decide +kernel)
     (by decide +kernel) rfl
   joined
 
 example : coveredByCommit (rulesFor bothLandings) verify chainId
     (signingSet committeeRules origin [a] (landedInput bothLandings)) bothLandings b41 :=
-  landed_run_covered (start := firstLanding) (run := [secondLanding]) (setHash_binds _)
+  landed_run_covered (start := firstLanding) (run := [secondLanding]) setHash_binds
     terminalsOpen rfl (by decide) (by decide +kernel) (by decide)
 
 end Etna.LandingSegmentRegression

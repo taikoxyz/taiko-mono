@@ -468,4 +468,32 @@ def paidOut : List Transfer → Nat
 /-- The principal of every issued bond. -/
 def principal (s : State) : Nat := (s.bonds.toList.map Bond.effStake).sum
 
+/-- The ways one call takes principal from bond `id`, which stands as `bond` in `s`, and the
+balance each leaves. -/
+inductive PrincipalLoss (adapters : Adapters) (s : State) (id : Nat) (bond : Bond) :
+    Nat × Call → Nat → Prop
+  /-- The bond's seat missed another signature, and its miss count reached a multiple of
+  `missLimit` (STAKE-4.2-5, STAKE-4.2-6). -/
+  | missed {height generation missBitmap seat : Nat} {live : LiveSeat} :
+      liveSeat s seat = some live → live.bondId = id → missBitmap.testBit seat = true →
+      (live.misses + 1) % s.config.missLimit = 0 →
+      PrincipalLoss adapters s id bond (height, .blockStart generation missBitmap true)
+        (bond.effStake - roundedPenalty bond.effStake s.config.missSlashBps)
+  /-- The owner withdrew it after the delay (STAKE-4.1-27). -/
+  | withdrawn {height timestamp recipient : Nat} :
+      bond.exitHeight ≠ noExit → bond.exitHeight + s.config.withdrawalDelay ≤ height →
+      PrincipalLoss adapters s id bond
+        (height, .transaction timestamp bond.owner (.withdraw id recipient)) 0
+  /-- Its key signed two different blocks at one height and round (STAKE-4.1-32). -/
+  | doubleSigned {height timestamp caller generation : Nat} {a b : Vote} {sigA sigB : Hash} :
+      doubleSign s adapters generation a b sigA sigB = some id →
+      PrincipalLoss adapters s id bond
+        (height, .transaction timestamp caller (.slashDoubleSign generation a b sigA sigB)) 0
+  /-- The DAO's one forfeiture of the bond (FORF-4.4-9). -/
+  | forfeited {height timestamp validUntil : Nat} {incidentId : Hash} :
+      bond.forfeited = false → timestamp ≤ validUntil →
+      PrincipalLoss adapters s id bond
+        (height, .transaction timestamp s.config.dao (.forfeit id incidentId validUntil))
+        (bond.effStake - roundedPenalty bond.effStake s.config.forfeitBps)
+
 end Etna.Design.L2Staking

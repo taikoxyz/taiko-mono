@@ -225,8 +225,7 @@ private theorem reachable_invariant {rules : LandRules} {strict : Prop}
     cases step with
     | landed accepted => exact land_invariant hashes ih accepted
     | recover accepted => exact recover_invariant ih accepted
-    | setMinTotalStake _ => exact ih
-    | setFallbackKeys _ => exact ih
+    | setMinTotalStake _ | setFallbackKeys _ | scheduleRules _ | scheduleStop _ => exact ih
     | invalidateRecoveryNonce accepted => exact invalidate_invariant ih accepted
 
 /-- Above the start, a retained parent must belong to the current generation. The start
@@ -269,7 +268,8 @@ theorem same_nonce_same_generation {rules : LandRules} {initial final : Inbox}
     | recover accepted =>
       obtain ⟨_, -, -, -, -, advanced⟩ := recover_origin_at_checkpoint accepted
       exact Or.inl advanced
-    | setMinTotalStake _ | setFallbackKeys _ => exact Or.inr ⟨rfl, rfl⟩
+    | setMinTotalStake _ | setFallbackKeys _ | scheduleRules _ | scheduleStop _ =>
+      exact Or.inr ⟨rfl, rfl⟩
     | invalidateRecoveryNonce accepted =>
       unfold invalidateRecoveryNonce at accepted
       split at accepted
@@ -510,7 +510,7 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
     {chainId : String} {identity : ValidatorIdentity} {inbox recovered : Inbox}
     {caller l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
     {origin : GenerationOrigin} {originKeys : List Hash} {staking : L2Staking.State}
-    {genesis : ValidatorState.CommitState} {blocks : List BlockStartInput}
+    {genesis : ValidatorState.CommitState} {blocks : List NodeRun.BlockInput}
     {trace : List NodeRun.NodeBlock} {start : Segment} {run : List Segment}
     (recovery : recoverWithFallback inbox caller l1Block timestamp authorization = some recovered)
     {generation : Nat} (current : inbox.generation = some generation)
@@ -520,7 +520,7 @@ theorem recovered_run_signed_by_fallback {rules : BoundaryRules} {verify : Verif
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : NodeRun.nodeRun rules.committee identity origin (generation + 1) staking
       genesis blocks = some trace)
-    (setHashBinds : rules.SetHashBinds)
+    (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys (start :: run)))
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)

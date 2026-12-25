@@ -62,7 +62,7 @@ private theorem step_cases {rules : LandRules} {inbox next : Inbox} (step : Step
         exact Or.inr ⟨rfl, rfl, rfl, rfl, rfl, Or.inr ⟨generation, _, current, rfl, rfl, rfl⟩⟩
       next => contradiction
     next => contradiction
-  | setMinTotalStake _ | setFallbackKeys _ =>
+  | setMinTotalStake _ | setFallbackKeys _ | scheduleRules _ | scheduleStop _ =>
     exact Or.inr ⟨rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
   | invalidateRecoveryNonce accepted =>
     unfold invalidateRecoveryNonce at accepted
@@ -360,14 +360,18 @@ private theorem landed_all {rules : LandRules} {guest : GuestRules} {valid : Exe
 
 /-! ### The set that signed it -/
 
-/-- Guests that opened different key lists for one fallbackKeysHash accept the same segment. -/
-private theorem acceptSegment_originKeys {guest : GuestRules} {chainId : String}
+/-- Guests that opened one fallback key set for a fallbackKeysHash read the same sets in a
+segment. -/
+private theorem segmentSet_originKeys {guest : GuestRules} {chainId : String}
     {origin : GenerationOrigin} {keys others : List Hash} {members : List Member}
-    {segment : Segment} (binds : FallbackHashBinds guest)
+    {segment : Segment}
     (opened : fallback guest.boundary.committee origin.fallbackKeysHash keys = some members)
+    (binds : ∀ otherMembers, fallback guest.boundary.committee origin.fallbackKeysHash others =
+      some otherMembers → members = otherMembers)
     (accepted : acceptSegment guest.boundary guest.verifyVote chainId origin others segment =
       true) :
-    acceptSegment guest.boundary guest.verifyVote chainId origin keys segment = true := by
+    segmentSet guest.boundary origin keys segment =
+      segmentSet guest.boundary origin others segment := by
   obtain ⟨originLe, _, _, _, sets, boundary⟩ := accepted_segment_boundary accepted
   have same : boundarySets guest.boundary origin keys segment.checkpoint segment.openings =
       boundarySets guest.boundary origin others segment.checkpoint segment.openings := by
@@ -385,29 +389,24 @@ private theorem acceptSegment_originKeys {guest : GuestRules} {chainId : String}
           rw [ite_eq_left (by omega)] at firstAt
           exact ⟨_, firstAt⟩
       obtain ⟨first, firstAt⟩ := otherOpened
-      have equal := opened.trans ((congrArg some (binds _ _ _ _ _ opened firstAt)).trans
-        firstAt.symm)
+      have equal := opened.trans ((congrArg some (binds _ firstAt)).trans firstAt.symm)
       unfold boundarySets
       simp only [equal]
-  have sameSet : segmentSet guest.boundary origin keys segment =
-      segmentSet guest.boundary origin others segment := by
-    funext height
-    unfold segmentSet
-    rw [same]
-  unfold acceptSegment at accepted ⊢
-  rw [sameSet]
-  exact accepted
+  funext height
+  unfold segmentSet
+  rw [same]
 
-/-- The landings that lead to a record show that the committee signed it. -/
+/-- The landings that lead to a record show that the committee signed it, if no two sets that they
+read collide. -/
 private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
     {inbox : Inbox} {origin : GenerationOrigin} {links : List Link} {record : Checkpoint}
-    {signal : Signal} (setHashBinds : guest.boundary.SetHashBinds)
-    (fallbackBinds : FallbackHashBinds guest) (opens : ExecutionOpensPostState guest valid)
-    (lands : Lands rules guest valid inbox origin links record signal) :
+    {signal : Signal} (opens : ExecutionOpensPostState guest valid)
+    (lands : Lands rules guest valid inbox origin links record signal)
+    (binds : HashesBind guest origin links) :
     ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record := by
   obtain ⟨-, ⟨base, -, baseHeight, first⟩, chained, certified, final, isFinal, recordIs, -⟩ := lands
-  match links, first, chained, certified, isFinal with
-  | head :: rest, first, chained, certified, isFinal =>
+  match links, first, chained, certified, isFinal, binds with
+  | head :: rest, first, chained, certified, isFinal, binds =>
     have headStart : head.segment.checkpoint.height = origin.height := by
       have atBase := congrArg ProofCheckpoint.height (Option.some.inj first)
       exact atBase.trans baseHeight
@@ -421,6 +420,11 @@ private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : E
       intro segment listed
       rw [← List.map_cons] at listed
       exact List.mem_map.mp listed
+    have sameSets : ∀ link ∈ head :: rest,
+        segmentSet guest.boundary origin head.originKeys link.segment =
+          segmentSet guest.boundary origin link.originKeys link.segment := fun link inLinks ↦
+      segmentSet_originKeys opened (fun _ ↦ binds.fallbackKeys head List.mem_cons_self link inLinks
+        _ _ opened) (certified link inLinks).2.1
     have accepted : ∀ segment ∈ head.segment :: rest.map Link.segment,
         acceptSegment guest.boundary guest.verifyVote (guest.chainId record.generation) origin
           head.originKeys segment = true := by
@@ -428,7 +432,20 @@ private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : E
       obtain ⟨link, inLinks, rfl⟩ := segments segment listed
       have own := (certified link inLinks).2.1
       rw [(certified link inLinks).1] at own
-      exact acceptSegment_originKeys fallbackBinds opened own
+      unfold acceptSegment at own ⊢
+      rw [sameSets link inLinks]
+      exact own
+    have read : ∀ {members}, setsRead guest.boundary origin head.originKeys
+        (head.segment :: rest.map Link.segment) members →
+        ∃ link ∈ head :: rest,
+          setsRead guest.boundary origin link.originKeys [link.segment] members := by
+      intro members ⟨segment, listed, reads⟩
+      obtain ⟨link, inLinks, rfl⟩ := segments segment listed
+      rw [sameSets link inLinks] at reads
+      exact ⟨link, inLinks, _, List.mem_cons_self, reads⟩
+    have setHashBinds : guest.boundary.SetHashBinds (setsRead guest.boundary origin head.originKeys
+        (head.segment :: rest.map Link.segment)) :=
+      fun _ _ reads otherReads ↦ binds.validatorSets _ _ (read reads) (read otherReads)
     have postStates : ∀ segment ∈ head.segment :: rest.map Link.segment,
         ∀ last ∈ segment.blocks.getLast?,
           guest.boundary.openParentDecision last.header.height last.elHash = some last.input := by
@@ -798,13 +815,12 @@ the landed blocks' own post-states alone, across landings, recoveries and rollba
 
 Premises: `VerifierSound`, for the landings `History` calls certified; `ExecutionOpensPostState`,
 which the execution proofs discharge; each landing's reference block is on this L1 chain, in
-`History`; and two ideal hashes, `SetHashBinds` and `FallbackHashBinds`. None is about honesty or
-stake. That the committee did not also sign a conflicting block is
+`History`; and, inside `Settled`, that no two sets the landings leading to the record read collide
+(`HashesBind`). None is about honesty or stake. That the committee did not also sign a conflicting block is
 `Accountability.conflicting_landings_implicate_third`. -/
 theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
     {adapters : Bridge.Adapters} {atStart : List Saved} {genesisHeight startHash : Nat}
     {l1 : L1State} {past : List L1State}
-    (setHashBinds : guest.boundary.SetHashBinds) (fallbackBinds : FallbackHashBinds guest)
     (opens : ExecutionOpensPostState guest valid)
     (history : History rules guest valid adapters atStart genesisHeight startHash none
       (l1 :: past)) :
@@ -817,11 +833,9 @@ theorem landed_checkpoints_signed {rules : LandRules} {guest : GuestRules} {vali
   refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
   · rcases all.1 record listed with isRoot | ⟨signal, inSignals, origin, links, lands⟩
     · exact Or.inl isRoot
-    · obtain ⟨originKeys, signed⟩ := lands.signed setHashBinds fallbackBinds opens
-      exact Or.inr ⟨signal, inSignals, origin, originKeys, links, lands, signed⟩
+    · exact Or.inr ⟨signal, inSignals, origin, links, lands, lands.signed opens⟩
   · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
-    obtain ⟨originKeys, signed⟩ := lands.signed setHashBinds fallbackBinds opens
-    exact ⟨record, inLandings, origin, originKeys, links, lands, signed⟩
+    exact ⟨record, inLandings, origin, links, lands, lands.signed opens⟩
 
 /-- Bridge payments. While every landing the Inbox holds is certified, a call that completes a
 message pays for a signal proven against a checkpoint the SignalService holds at that moment: one
@@ -834,7 +848,6 @@ theorem bridge_pays_for_signed_checkpoints {rules : LandRules} {guest : GuestRul
     {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
     {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State} {call : Bridge.Call}
     {next : Bridge.Contracts} {message : Hash}
-    (setHashBinds : guest.boundary.SetHashBinds) (fallbackBinds : FallbackHashBinds guest)
     (opens : ExecutionOpensPostState guest valid)
     (history : History rules guest valid adapters atStart genesisHeight startHash none
       (l1 :: past))
@@ -844,7 +857,7 @@ theorem bridge_pays_for_signed_checkpoints {rules : LandRules} {guest : GuestRul
     Proven adapters atStart l1.inbox
       (fun signal ↦ ∃ record ∈ l1.inbox.landings, Settled rules guest valid l1.inbox record signal)
       message := by
-  have signed := (landed_checkpoints_signed setHashBinds fallbackBinds opens history).2
+  have signed := (landed_checkpoints_signed opens history).2
   obtain ⟨_, _, same, -, -, ⟨-, -, backed⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   rcases call_backed accepted (backed message fresh) unpaid (by rw [paid]; decide) with

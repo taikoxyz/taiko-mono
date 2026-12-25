@@ -1,4 +1,4 @@
-import EtnaModel.L2Staking
+import EtnaProofs.L2Staking
 
 open Etna.Design (limit48 limit256)
 open Etna.Design.L2Staking
@@ -271,6 +271,13 @@ example : runCalls auth vacant (cycle.take 7) = released := by decide +kernel
 example : cycled = releasedTopUp := by decide +kernel
 example : (seatOfBond cycled 1, misses cycled 0, misses cycled 1) = (some 0, some 0, none) :=
   by decide +kernel
+
+-- Block 21 records bond 0's second miss and takes 3 of its 11.
+example : PrincipalLoss auth (runCalls auth vacant (cycle.take 3)) 0
+    { owner := 1, key := keyA, effStake := 11, seat := some 0 } (21, .blockStart 2 3 true) 8 :=
+  principal_loss_has_cause ⟨config, cycle.take 3, rfl⟩ _
+    (new := { owner := 1, key := keyA, effStake := 8 }) (by decide +kernel) (by decide +kernel)
+    (by decide)
 
 -- Every token taken in is paid out or held as principal: 39 in, penalties 9 and 5 out, and 8
 -- plus 17 held. After bond 0 exits and withdraws, its 8 leave and it holds nothing.

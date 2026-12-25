@@ -73,6 +73,47 @@ example : (withSchedule 0).map Inbox.schedule = some ⟨1, 2, 400, 0⟩ ∧
     (withSchedule 3).map Inbox.schedule = some ⟨3, 3, 0, 0⟩ ∧
     withSchedule 2 = none ∧ withSchedule 4 = none := by decide
 
+private def running (schedule : RulesSchedule := ⟨1, 1, 0, 0⟩) : Inbox :=
+  { (start initialInbox 100 20 200 1).getD initialInbox with schedule }
+
+-- A new time is at least maxAnchorAge = 1152 away, and a pending one can move only while it is
+-- farther away than that. The ruleset advances by at most one.
+example :
+    scheduleRules running 20 0 2 2151 1000 = none ∧
+    scheduleRules running 20 0 2 2152 1000 = some ⟨1, 2, 2152, 0⟩ ∧
+    scheduleRules (running ⟨1, 2, 2152, 0⟩) 20 0 2 3000 1000 = none ∧
+    scheduleRules (running ⟨1, 2, 2153, 0⟩) 20 0 3 3000 1000 = some ⟨1, 3, 3000, 0⟩ ∧
+    scheduleRules (running ⟨1, 2, 2152, 0⟩) 20 0 3 4000 2152 = some ⟨2, 3, 4000, 0⟩ ∧
+    scheduleRules running 20 0 3 2152 1000 = none ∧
+    scheduleRules running 21 0 2 2152 1000 = none ∧
+    scheduleRules running 20 1 2 2152 1000 = none := by decide
+example :
+    scheduleStop running 20 0 2151 1000 = none ∧
+    scheduleStop running 20 0 2152 1000 = some ⟨1, 1, 0, 2152⟩ ∧
+    scheduleStop (running ⟨1, 1, 0, 2152⟩) 20 0 0 1000 = none ∧
+    scheduleStop (running ⟨1, 1, 0, 2153⟩) 20 0 0 1000 = some ⟨1, 1, 0, 0⟩ := by decide
+
+private def startOrigin : PerBlockCommittee.GenerationOrigin := ⟨100, 20, 200, 1, ⟨1152⟩⟩
+private def scheduled : Inbox := running ⟨1, 2, 2153, 2153⟩
+
+-- A block at 2152 may use the anchor at 1000 or the one at 1001, after the owner's two calls.
+example : scheduled.schedule.rulesetAt 2152 = running.schedule.rulesetAt 2152 ∧
+    scheduled.schedule.stopsAfter 2152 = running.schedule.stopsAfter 2152 :=
+  have rulesCall : CallsBetween 1000 1001 running (running ⟨1, 2, 2153, 0⟩) :=
+    .scheduleRules (inbox := running) (caller := 20) (expected := 0) (rules := 2) (time := 2153)
+      (timestamp := 1001) .refl (by decide) (by decide) (by decide)
+  have calls : CallsBetween 1000 1001 running scheduled :=
+    .scheduleStop (inbox := running ⟨1, 2, 2153, 0⟩) (caller := 20) (expected := 0) (time := 2153)
+      (timestamp := 1001) rulesCall (by decide) (by decide) (by decide)
+  fresh_anchors_agree_on_schedule (origin := startOrigin) (generation := 0) (by decide) (by decide)
+    (by decide) (by decide) (by decide) calls
+
+-- One second later the anchor at 1000 is stale, and the two anchors disagree on both.
+example : anchorFresh startOrigin 2153 1000 = false ∧
+    running.schedule.rulesetAt 2153 = 1 ∧ scheduled.schedule.rulesetAt 2153 = 2 ∧
+    running.schedule.stopsAfter 2153 = false ∧ scheduled.schedule.stopsAfter 2153 = true := by
+  decide
+
 -- The matching nonce authorizes one recovery even when c stays fixed.
 example : (do
     let inbox ← restarted

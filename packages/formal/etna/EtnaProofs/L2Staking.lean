@@ -1562,4 +1562,386 @@ theorem run_conserves_principal {adapters : Adapters} {config : Config}
   refine ⟨by omega, fun id bond found withdrawn ↦ ?_⟩
   exact (reachable_inv ⟨config, calls, rfl⟩).1.drained id bond found withdrawn
 
+/-! ### What takes a bond's principal -/
+
+/-- A write of one bond lowers only that bond's stake. -/
+private theorem set_lowers {bonds : Array Bond} {id other : Nat} {held placed old new : Bond}
+    (found : bonds[id]? = some held) (before : bonds[other]? = some old)
+    (after : (bonds.setIfInBounds id placed)[other]? = some new)
+    (lost : new.effStake < old.effStake) : other = id ∧ old = held ∧ new = placed := by
+  rcases set_cases after with ⟨rfl, rfl⟩ | ⟨-, same⟩
+  · exact ⟨rfl, Option.some.inj (before.symm.trans found), rfl⟩
+  · rw [before] at same
+    cases same
+    omega
+
+/-- Seating a bond writes that bond alone and keeps the stake it is given. -/
+private theorem seated_bonds {s t : State} {id : Nat} {bond : Bond}
+    (seated : seatEligibleBond s id bond = some t) :
+    ∃ placed, t.bonds = s.bonds.setIfInBounds id placed ∧ placed.effStake = bond.effStake := by
+  unfold seatEligibleBond at seated
+  split at seated
+  · split at seated
+    · cases seated
+    · obtain ⟨_, -, equal⟩ := Option.bind_eq_some_iff.mp seated
+      cases equal
+      exact ⟨_, rfl, rfl⟩
+  · cases seated
+    exact ⟨_, rfl, rfl⟩
+
+private theorem transact_loss {adapters : Adapters} {s : State} {height timestamp caller id : Nat}
+    {action : Action} {result : Result} {old new : Bond}
+    (done : transact s adapters ⟨height, timestamp, caller, false⟩ action = some result)
+    (before : s.bonds[id]? = some old) (after : result.state.bonds[id]? = some new)
+    (lost : new.effStake < old.effStake) :
+    PrincipalLoss adapters s id old (height, .transaction timestamp caller action)
+      new.effStake := by
+  cases action with
+  | setKeyAllowed ckAddr allowed =>
+    simp only [transact] at done
+    split at done
+    · cases done
+      rw [before] at after
+      cases after
+      omega
+    · cases done
+  | setMinStake value =>
+    simp only [transact] at done
+    split at done
+    · cases done
+      rw [stake_bond, before] at after
+      cases after
+      rw [(trimmed_fields value old).2.1] at lost
+      omega
+    · cases done
+  | register key amount pop =>
+    simp only [transact] at done
+    split at done
+    · cases done
+    · obtain ⟨updated, seated, equal⟩ := Option.bind_eq_some_iff.mp done
+      cases equal
+      obtain ⟨placed, bonds, -⟩ := seated_bonds seated
+      have inside := index_lt before
+      rw [bonds, set_other (by omega), Array.getElem?_push, ite_eq_right (by omega), before]
+        at after
+      cases after
+      omega
+  | topUp bondId amount =>
+    obtain ⟨bond, found, rest⟩ := Option.bind_eq_some_iff.mp done
+    dsimp only at rest
+    split at rest
+    · obtain ⟨updated, seated, equal⟩ := Option.bind_eq_some_iff.mp rest
+      cases equal
+      obtain ⟨placed, bonds, stake⟩ := seated_bonds seated
+      rw [bonds] at after
+      obtain ⟨-, rfl, rfl⟩ := set_lowers found before after lost
+      dsimp only at stake
+      omega
+    · cases rest
+  | requestExit bondId =>
+    obtain ⟨bond, found, rest⟩ := Option.bind_eq_some_iff.mp done
+    split at rest
+    · cases rest
+      rw [(releaseSeat_frame _ _ _).1] at after
+      obtain ⟨-, rfl, rfl⟩ := set_lowers found before after lost
+      exact absurd lost (Nat.lt_irrefl _)
+    · cases rest
+  | withdraw bondId recipient =>
+    obtain ⟨bond, found, rest⟩ := Option.bind_eq_some_iff.mp done
+    split at rest
+    next checks =>
+      cases rest
+      obtain ⟨rfl, rfl, rfl⟩ := set_lowers found before after lost
+      obtain ⟨-, exited, late, owner⟩ := checks
+      have owner : caller = old.owner := owner.resolve_left (Nat.ne_of_gt lost)
+      subst owner
+      exact .withdrawn exited late
+    · cases rest
+  | slashDoubleSign generation a b sigA sigB =>
+    obtain ⟨bondId, evidence, rest⟩ := Option.bind_eq_some_iff.mp done
+    obtain ⟨bond, found, rest⟩ := Option.bind_eq_some_iff.mp rest
+    split at rest
+    · cases rest
+      rw [(releaseSeat_frame _ _ _).1] at after
+      obtain ⟨rfl, rfl, rfl⟩ := set_lowers found before after lost
+      exact .doubleSigned evidence
+    · cases rest
+  | forfeit bondId incidentId validUntil =>
+    obtain ⟨bond, found, rest⟩ := Option.bind_eq_some_iff.mp done
+    split at rest
+    next checks =>
+      cases rest
+      rw [(releaseSeat_frame _ _ _).1] at after
+      obtain ⟨rfl, rfl, rfl⟩ := set_lowers found before after lost
+      obtain ⟨dao, -, once, inTime, -⟩ := checks
+      cases dao
+      exact .forfeited once inTime
+    · cases rest
+
+/-- Counting the first `n` seats updates their miss counts and nothing else. -/
+private theorem counted_seats (bitmap : Nat) (s : State) : ∀ n seat,
+    liveSeat ((List.range n).foldl (countMiss bitmap) s) seat =
+      if seat < n then (liveSeat s seat).map fun live ↦
+        { live with misses := if bitmap.testBit seat then live.misses + 1 else 0 }
+      else liveSeat s seat
+  | 0, seat => by simp
+  | n + 1, seat => by
+    have prior := counted_seats bitmap s n
+    simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
+    generalize (List.range n).foldl (countMiss bitmap) s = t at prior
+    have own := prior n
+    rw [ite_eq_right (Nat.lt_irrefl n)] at own
+    by_cases same : seat = n
+    · subst same
+      rw [ite_eq_left (Nat.lt_succ_self _)]
+      unfold countMiss
+      split
+      next empty => rw [empty, ← own, empty]; rfl
+      next live found =>
+        rw [liveSeat_writeSeat, ite_eq_left rfl, ite_eq_left (liveSeat_lt found), ← own, found]
+        rfl
+    · have unchanged : liveSeat (countMiss bitmap t n) seat = liveSeat t seat := by
+        unfold countMiss
+        split
+        · rfl
+        · rw [liveSeat_writeSeat, ite_eq_right (Ne.symm same)]
+      rw [unchanged, prior seat]
+      by_cases below : seat < n
+      · rw [ite_eq_left below, ite_eq_left (by omega)]
+      · rw [ite_eq_right below, ite_eq_right (by omega)]
+
+/-- Penalizing the first `n` seats of a sound ledger lowers a bond's stake only by one miss penalty,
+for the seat it holds. Later seats and the bonds of the first `n` seats' other occupants stay. -/
+private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core adapters s)
+    (transfers : List Transfer) : ∀ n,
+    let t := ((List.range n).foldl penalize (s, transfers)).1
+    t.config = s.config ∧ (∀ seat, n ≤ seat → liveSeat t seat = liveSeat s seat) ∧
+      ∀ (id : Nat) old, s.bonds[id]? = some old →
+        (∀ seat < n, old.seat ≠ some seat) ∧ t.bonds[id]? = some old ∨
+        ∃ seat live new, seat < n ∧ liveSeat s seat = some live ∧ live.bondId = id ∧
+          t.bonds[id]? = some new ∧ (new.effStake = old.effStake ∨
+            live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
+              new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps)
+  | 0 => ⟨rfl, fun _ _ ↦ rfl, fun _ old found ↦ .inl ⟨fun _ below ↦ absurd below (by omega), found⟩⟩
+  | n + 1 => by
+    obtain ⟨config, seats, bonds⟩ := penalized_bonds core transfers n
+    simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
+    generalize (List.range n).foldl penalize (s, transfers) = prior at config seats bonds
+    obtain ⟨t, moved⟩ := prior
+    dsimp only at config seats bonds ⊢
+    have own := seats n (Nat.le_refl n)
+    -- The bond in seat `n` is still untouched when the fold reaches that seat.
+    have untouched : ∀ live, liveSeat s n = some live →
+        ∃ old, s.bonds[live.bondId]? = some old ∧ old.seat = some n ∧
+          t.bonds[live.bondId]? = some old := by
+      intro live found
+      obtain ⟨old, oldAt, held, -⟩ := core.occupied n live found
+      refine ⟨old, oldAt, held, ?_⟩
+      rcases bonds _ old oldAt with ⟨-, same⟩ | ⟨seat, other, _, below, otherAt, sameBond, -⟩
+      · exact same
+      · obtain ⟨bond, bondAt, otherHeld, -⟩ := core.occupied seat other otherAt
+        rw [sameBond, oldAt] at bondAt
+        cases bondAt
+        rw [held] at otherHeld
+        cases otherHeld
+        omega
+    -- A seat that costs nothing extends the claim by itself.
+    have free : (∀ live, liveSeat s n = some live → ∀ old, s.bonds[live.bondId]? = some old →
+        ∃ new, (penalize (t, moved) n).1.bonds[live.bondId]? = some new ∧
+          (new.effStake = old.effStake ∨ live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
+            new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps)) →
+        (∀ (id : Nat), (∀ live, liveSeat s n = some live → live.bondId ≠ id) →
+          (penalize (t, moved) n).1.bonds[id]? = t.bonds[id]?) →
+        ∀ (id : Nat) old, s.bonds[id]? = some old →
+          (∀ seat < n + 1, old.seat ≠ some seat) ∧
+            (penalize (t, moved) n).1.bonds[id]? = some old ∨
+          ∃ seat live new, seat < n + 1 ∧ liveSeat s seat = some live ∧ live.bondId = id ∧
+            (penalize (t, moved) n).1.bonds[id]? = some new ∧ (new.effStake = old.effStake ∨
+              live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
+                new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps) := by
+      intro here elsewhere id old found
+      by_cases holds : old.seat = some n
+      · obtain ⟨live, liveAt, rfl⟩ := core.recorded id old n found holds
+        obtain ⟨new, newAt, change⟩ := here live liveAt old found
+        exact .inr ⟨n, live, new, by omega, liveAt, rfl, newAt, change⟩
+      · have same := elsewhere id fun live liveAt sameBond ↦ by
+          obtain ⟨bond, bondAt, held, -⟩ := core.occupied n live liveAt
+          rw [sameBond, found] at bondAt
+          cases bondAt
+          exact holds held
+        rw [same]
+        rcases bonds id old found with ⟨unseated, kept⟩ | ⟨seat, live, new, below, rest⟩
+        · refine .inl ⟨fun seat below held ↦ ?_, kept⟩
+          rcases Nat.lt_succ_iff_lt_or_eq.mp below with lower | rfl
+          · exact unseated seat lower held
+          · exact holds held
+        · exact .inr ⟨seat, live, new, by omega, rest⟩
+    unfold penalize at free ⊢
+    dsimp only at free ⊢
+    rw [own] at free ⊢
+    cases liveAt : liveSeat s n with
+    | none =>
+      rw [liveAt] at free
+      exact ⟨config, fun seat late ↦ seats seat (by omega),
+        free (fun _ found ↦ by cases found) fun _ _ ↦ rfl⟩
+    | some live =>
+      obtain ⟨old, oldAt, held, kept⟩ := untouched live liveAt
+      rw [liveAt] at free
+      dsimp only at free ⊢
+      have only : ∀ other, some live = some other → other = live := fun _ same ↦
+        (Option.some.inj same).symm
+      split
+      next idle =>
+        rw [ite_eq_left idle] at free
+        refine ⟨config, fun seat late ↦ seats seat (by omega), free (fun other same prior found ↦ ?_)
+          fun _ _ ↦ rfl⟩
+        obtain rfl := only other same
+        rw [oldAt] at found
+        cases found
+        exact ⟨_, kept, .inl rfl⟩
+      next due =>
+        rw [ite_eq_right due] at free
+        have keptAt : bondAt t live.bondId = some old := kept
+        rw [keptAt] at free ⊢
+        dsimp only at free ⊢
+        simp only [Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, not_or,
+          Decidable.not_not, config] at due
+        have inside := index_lt kept
+        split
+        next ok =>
+          rw [ite_eq_left ok] at free
+          refine ⟨config, fun seat late ↦ seats seat (by omega), free
+            (fun other same prior found ↦ ?_) fun id differs ↦ set_other (differs live rfl)⟩
+          obtain rfl := only other same
+          rw [oldAt] at found
+          cases found
+          exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config]⟩⟩
+        next poor =>
+          rw [ite_eq_right poor] at free
+          obtain ⟨written, -, sameConfig, -⟩ := releaseSeat_frame t live.bondId
+            { old with effStake :=
+              old.effStake - roundedPenalty old.effStake t.config.missSlashBps }
+          refine ⟨sameConfig.trans config, fun seat late ↦ ?_, free
+            (fun other same prior found ↦ ?_) fun id differs ↦ ?_⟩
+          · rw [liveSeat_releaseSeat, ite_eq_right (by rw [held]; simp; omega)]
+            exact seats seat (by omega)
+          · obtain rfl := only other same
+            rw [oldAt] at found
+            cases found
+            rw [written]
+            exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config]⟩⟩
+          · rw [written]
+            exact set_other (differs live rfl)
+
+/-- Principal leaves a bond only for a stated cause. When one call on a reachable ledger lowers a
+bond's stake, it is the block start that counts the bond's seat a further missed signature at a
+multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's key, or
+the DAO's one forfeiture, and `PrincipalLoss` gives the balance left. So principal that is neither
+withdrawn nor forfeited falls only after a missed signature or a double sign. -/
+theorem principal_loss_has_cause {adapters : Adapters} {s : State}
+    (reachable : Reachable adapters s) (call : Nat × Call) {id : Nat} {old new : Bond}
+    (before : bondAt s id = some old) (after : bondAt (applyCall adapters s call) id = some new)
+    (lost : new.effStake < old.effStake) :
+    PrincipalLoss adapters s id old call new.effStake := by
+  have core := (reachable_inv reachable).1
+  unfold bondAt at before after
+  have unchanged : ∀ {t : State}, t = s → t.bonds[id]? = some new → False := by
+    rintro _ rfl same
+    rw [before] at same
+    cases same
+    omega
+  obtain ⟨height, call⟩ := call
+  cases call with
+  | transaction timestamp caller action =>
+    simp only [applyCall, callResult] at after
+    cases done : execute s adapters ⟨height, timestamp, caller, false⟩ action with
+    | none =>
+      rw [done] at after
+      exact (unchanged rfl after).elim
+    | some result =>
+      rw [done] at after
+      unfold execute at done
+      obtain ⟨inner, transacted, done⟩ := Option.bind_eq_some_iff.mp done
+      split at done
+      · cases done
+        exact transact_loss transacted before after lost
+      · cases done
+  | blockStart generation bitmap ok =>
+    simp only [applyCall, callResult] at after
+    cases started : blockStartTransition s height systemCaller generation bitmap ok with
+    | none =>
+      rw [started] at after
+      exact (unchanged rfl after).elim
+    | some result =>
+      rw [started] at after
+      unfold blockStartTransition at started
+      split at started
+      next checks =>
+        dsimp only at started
+        split at started
+        · cases started
+          simp only [Bool.and_eq_true] at checks
+          obtain ⟨rfl, -⟩ := checks
+          have counted := foldl_invariant (countMiss bitmap)
+            (fun t ↦ Core adapters t ∧ t.bonds = s.bonds ∧ t.config = s.config)
+            (fun t seat held ↦ by
+              obtain ⟨next, bonds, config⟩ := countMiss_spec bitmap t seat held.1
+              exact ⟨next, bonds.trans held.2.1, config.trans held.2.2⟩)
+            (List.range s.config.nMax) { s with generation }
+            ⟨core_frame core rfl rfl rfl rfl, rfl, rfl⟩
+          have seats := counted_seats bitmap { s with generation } s.config.nMax
+          obtain ⟨-, -, penalized⟩ := penalized_bonds counted.1 [] s.config.nMax
+          obtain ⟨-, countedBonds, countedConfig⟩ := counted
+          -- A release keeps every stake.
+          have released := foldl_invariant releaseMissedSeat
+            (fun t ↦ (t.bonds[id]?).map Bond.effStake = some new.effStake →
+              ((((List.range s.config.nMax).foldl penalize ((List.range s.config.nMax).foldl
+                (countMiss bitmap) { s with generation }, [])).1.bonds[id]?).map Bond.effStake) =
+                  some new.effStake)
+            (fun t seat held stake ↦ held (by
+              unfold releaseMissedSeat at stake
+              split at stake
+              · split at stake
+                · split at stake
+                  next bond found =>
+                    have found : t.bonds[_]? = some bond := found
+                    rw [(releaseSeat_frame _ _ _).1, Array.getElem?_setIfInBounds] at stake
+                    split at stake
+                    next same =>
+                      subst same
+                      rw [ite_eq_left (index_lt found)] at stake
+                      rw [found]
+                      exact stake
+                    · exact stake
+                  · exact stake
+                · exact stake
+              · exact stake))
+            (List.range s.config.nMax) _ (fun same ↦ same)
+          have stake := released (by
+            simp only [Option.getD_some] at after
+            rw [after]
+            rfl)
+          obtain ⟨paid, paidAt, paidStake⟩ := Option.map_eq_some_iff.mp stake
+          rcases penalized id old (by rw [countedBonds]; exact before) with
+            ⟨-, same⟩ | ⟨seat, live, other, below, liveAt, own, otherAt, change⟩
+          · rw [paidAt] at same
+            cases same
+            omega
+          · rw [paidAt] at otherAt
+            cases otherAt
+            rcases change with same | ⟨positive, multiple, left⟩
+            · omega
+            · rw [seats seat, ite_eq_left below] at liveAt
+              obtain ⟨parent, parentAt, rfl⟩ := Option.map_eq_some_iff.mp liveAt
+              rw [countedConfig] at multiple left
+              dsimp only at positive multiple own
+              by_cases hit : bitmap.testBit seat = true
+              · rw [ite_eq_left hit] at multiple
+                rw [← paidStake, left]
+                exact .missed parentAt own hit multiple
+              · rw [ite_eq_right hit] at positive
+                exact absurd rfl positive
+        · cases started
+      · cases started
+
 end Etna.Design.L2Staking

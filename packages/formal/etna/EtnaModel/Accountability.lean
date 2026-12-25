@@ -23,7 +23,8 @@ def DoubleSign (verify : VerifyVote) (chainId : String) (key : Hash) (a b : Vote
     a.height = b.height ∧ a.round = b.round ∧ a.blockId ≠ b.blockId ∧
     verify chainId a = true ∧ verify chainId b = true
 
-/-- Two lists of landed blocks hold different blocks, by Comet hash, at `height`. -/
+/-- Two lists of landed blocks hold different blocks, by Comet hash, at `height`. Equal Comet hashes
+give equal EL hashes only by the execution check of PROOF-6.2-20, which is outside this model. -/
 def ConflictAt (first second : List SegmentBlock) (height : Nat) : Prop :=
   ∃ x ∈ first, ∃ y ∈ second, x.header.height = height ∧ y.header.height = height ∧
     x.cometHash ≠ y.cometHash
@@ -78,5 +79,30 @@ def ReportsVotes (verify : VerifyVote) (chainId : String) (generation : Nat)
       recover generation (report vote).vote (report vote).signature = some (address vote.key)) ∧
   ∀ a b, verify chainId a = true → verify chainId b = true →
     (report a).vote.blockId = (report b).vote.blockId → a.blockId = b.blockId
+
+/-- `started` is the staking ledger after the block start of `height`. One history of calls in
+height order leads to it from the empty contract of a deployment valid for U = `unsettled` and the
+evidence window. A governance recovery at c voids the calls above c (RECOV-8-59), so the ledger of
+the new generation does not continue a history that passes c. -/
+def LedgerAt (adapters : L2Staking.Adapters) (unsettled evidenceWindow height : Nat)
+    (started : L2Staking.State) : Prop :=
+  ∃ config calls parent generation missBitmap result,
+    parent = L2Staking.runCalls adapters (L2Staking.State.empty config) calls ∧
+    calls.Pairwise (fun a b ↦ a.1 ≤ b.1) ∧ (∀ call ∈ calls, call.1 ≤ height) ∧
+    parent.config.valid unsettled evidenceWindow = true ∧
+    L2Staking.blockStartTransition parent height L2Staking.systemCaller generation missBitmap
+      true = some result ∧ result.state = started
+
+/-- The bond registered to `signer` is not withdrawn, and `slashDoubleSign` on the reports `a` and
+`b` takes all the principal it still holds. -/
+def TakesPrincipal (adapters : L2Staking.Adapters) (ledger : L2Staking.State)
+    (ctx : L2Staking.Context) (generation signer : Nat) (a b : Report) : Prop :=
+  ∃ id held, L2Staking.bondForKey ledger signer = some id ∧
+    L2Staking.bondAt ledger id = some held ∧ held.withdrawn = false ∧
+    (0 < held.effStake → ∃ result,
+      L2Staking.execute ledger adapters ctx
+        (.slashDoubleSign generation a.vote b.vote a.signature b.signature) = some result ∧
+      (L2Staking.bondAt result.state id).map L2Staking.Bond.effStake = some 0 ∧
+      L2Staking.paidOut result.transfers = held.effStake)
 
 end Etna.Design.Accountability

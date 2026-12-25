@@ -5,7 +5,7 @@ import EtnaProofs.L2StakingProtocol
 namespace Etna.Design.CheckpointStart
 open PerBlockCommittee (GenerationOrigin Member signingSet validMembers)
 open PerBlockGuest (BoundaryRules CometHeader VerifyVote)
-open LandingSegment (Segment SegmentBlock acceptSegment consecutive followLinks landedInput)
+open LandingSegment (Segment SegmentBlock acceptSegment consecutive followLinks landedInput setsRead)
 open L2StakingProtocol (BlockStartInput ValidatorIdentity genesisValidators)
 open NodeRun (NodeBlock lossless nodeInput nodeRun signingKeys)
 open ValidatorState (CommitState)
@@ -48,7 +48,7 @@ private theorem landed_ancestors {rules : BoundaryRules} {base : Nat} {blocks : 
 any of its blocks gives the rest of the trace. -/
 private theorem nodeRun_resumes {rules : PerBlockCommittee.Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {chainGeneration : Nat} :
-    ∀ {blocks : List BlockStartInput} {staking : L2Staking.State} {validators : CommitState}
+    ∀ {blocks : List NodeRun.BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
     nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
     ∀ index < blocks.length, ∃ b, trace[index]? = some b ∧
@@ -69,14 +69,18 @@ private theorem nodeRun_resumes {rules : PerBlockCommittee.Rules} {identity : Va
 /-- The sets a light client accepts at a landed block s more than two blocks above the generation's
 start o hold exactly the members of the 4.3 sets that sign s − 2, s − 1 and s, read over the landed
 post-states (DATA-5.4-1, DATA-5.4-3a, SYNC-9.1-5). The trusted hash is that block's Comet hash; a
-landed checkpoint is such a block. `setHashBinding` is `SetHashBinds` with nothing asked of the
-second list: the light client does not run 4.3's valid-set check, so the hash of a valid set has to
-exclude every other set. The other premises are those of `landed_run_covered`. -/
+landed checkpoint is such a block. `suppliedBinds` extends `setHashBinds` to the three sets the
+peers supply. The light client does not run 4.3's valid-set check on them, so the hash of a set the
+run reads has to exclude each of them that differs from it. The other premises are those of
+`landed_run_covered`. -/
 theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {origin : GenerationOrigin} {originKeys : List Hash} {start : Segment} {run : List Segment}
     {sets : BootstrapSets}
-    (setHashBinding : ∀ members others, validMembers rules.committee members = true →
-      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others))
+    (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys (start :: run)))
+    (suppliedBinds : ∀ members, setsRead rules origin originKeys (start :: run) members →
+      validMembers rules.committee members = true →
+      ∀ supplied ∈ [sets.last, sets.current, sets.next],
+        rules.hashValidatorSet members = rules.hashValidatorSet supplied → members.Perm supplied)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -95,8 +99,7 @@ theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainI
       Option.Rel List.Perm (signingSet rules.committee origin originKeys
         (landedInput ((start :: run).flatMap Segment.blocks)) blk.header.height)
           (some sets.next) := by
-  have binds : rules.SetHashBinds := fun members others valid _ ↦ setHashBinding members others valid
-  have chain := LandingSegment.landed_run_chain binds postStateOpening fromOrigin chained
+  have chain := LandingSegment.landed_run_chain setHashBinds postStateOpening fromOrigin chained
     accepted
   obtain ⟨index, inRange, rfl⟩ := List.mem_iff_getElem.mp landed
   obtain ⟨-, nextHash, header, linked, -, lastHash, currentHash⟩ :=
@@ -104,24 +107,26 @@ theorem start_sets_are_4_3 {rules : BoundaryRules} {verify : VerifyVote} {chainI
   obtain ⟨below, belowLanded, height, reached⟩ := landed_ancestors chain landed 2 (by omega)
   cases reached.symm.trans linked
   have covered := fun {blk : SegmentBlock} (member : blk ∈ (start :: run).flatMap Segment.blocks) ↦
-    (LandingSegment.landed_run_covered binds postStateOpening fromOrigin chained accepted member).1
+    (LandingSegment.landed_run_covered setHashBinds postStateOpening fromOrigin chained accepted member).1
   -- A header hash that equals the hash of a supplied set gives that set the 4.3 members.
   have signs : ∀ {at_ hash members supplied},
       signingSet rules.committee origin originKeys
         (landedInput ((start :: run).flatMap Segment.blocks)) at_ = some members →
       hash = rules.hashValidatorSet members → hash = rules.hashValidatorSet supplied →
+      supplied ∈ [sets.last, sets.current, sets.next] →
       Option.Rel List.Perm (signingSet rules.committee origin originKeys
         (landedInput ((start :: run).flatMap Segment.blocks)) at_) (some supplied) := by
-    intro at_ hash members supplied decided commits given
+    intro at_ hash members supplied decided commits given listed
     rw [decided]
-    exact .some ((setHashBinding _ _ (PerBlockCommittee.signingSet_valid decided)).mp
+    exact .some (suppliedBinds _ (LandingSegment.landed_sets_read setHashBinds postStateOpening
+      fromOrigin chained accepted decided) (PerBlockCommittee.signingSet_valid decided) _ listed
       (commits.symm.trans given))
   obtain ⟨last, current, lastAt, currentAt, lastCommits, currentCommits⟩ := covered belowLanded
   obtain ⟨next, -, nextAt, -, nextCommits, -⟩ := covered landed
   rw [← height, Nat.add_sub_cancel, show below.header.height + 2 - 1 = below.header.height + 1 by
     omega, height]
-  exact ⟨signs lastAt lastCommits lastHash, signs currentAt currentCommits currentHash,
-    signs nextAt nextCommits nextHash⟩
+  exact ⟨signs lastAt lastCommits lastHash (by simp),
+    signs currentAt currentCommits currentHash (by simp), signs nextAt nextCommits nextHash (by simp)⟩
 
 /-- A node that starts from a landed checkpoint s is the full node from s − 2 on (DATA-5.4-1,
 DATA-5.4-2a, DATA-5.4-3a). Take a full node's run from the generation's genesis over
@@ -134,15 +139,18 @@ miss-bitmap inputs and reach the same post-states. The other premises are those 
 theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chainId : String}
     {identity : ValidatorIdentity} {origin : GenerationOrigin} {originKeys : List Hash}
     {chainGeneration : Nat} {staking : L2Staking.State} {genesis : CommitState}
-    {before after : List BlockStartInput} {trace : List NodeBlock} {start : Segment}
+    {before after : List NodeRun.BlockInput} {trace : List NodeBlock} {start : Segment}
     {run : List Segment} {sets : BootstrapSets}
     (identityLossless : lossless identity
       (signingKeys rules.committee origin originKeys (nodeInput trace)))
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : nodeRun rules.committee identity origin chainGeneration staking genesis
       (before ++ after) = some trace)
-    (setHashBinding : ∀ members others, validMembers rules.committee members = true →
-      (rules.hashValidatorSet members = rules.hashValidatorSet others ↔ members.Perm others))
+    (setHashBinds : rules.SetHashBinds (setsRead rules origin originKeys (start :: run)))
+    (suppliedBinds : ∀ members, setsRead rules origin originKeys (start :: run) members →
+      validMembers rules.committee members = true →
+      ∀ supplied ∈ [sets.last, sets.current, sets.next],
+        rules.hashValidatorSet members = rules.hashValidatorSet supplied → members.Perm supplied)
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
@@ -159,10 +167,9 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
       b.validators = startState identity blk.header.height sets ∧
       nodeRun rules.committee identity origin chainGeneration b.staking
         (startState identity blk.header.height sets) after = some (trace.drop before.length) := by
-  have binds : rules.SetHashBinds := fun members others valid _ ↦ setHashBinding members others valid
-  have chain := LandingSegment.landed_run_chain binds postStateOpening fromOrigin chained
+  have chain := LandingSegment.landed_run_chain setHashBinds postStateOpening fromOrigin chained
     accepted
-  obtain ⟨lastSet, currentSet, nextSet⟩ := start_sets_are_4_3 setHashBinding postStateOpening
+  obtain ⟨lastSet, currentSet, nextSet⟩ := start_sets_are_4_3 setHashBinds suppliedBinds postStateOpening
     fromOrigin chained accepted landed aboveOrigin clientAccepts
   -- The full node's own set for a height of the start gives the CometBFT list the start writes.
   have onNode : ∀ {steps members node}, steps ≤ 2 →
@@ -176,7 +183,7 @@ theorem started_node_agrees {rules : BoundaryRules} {verify : VerifyVote} {chain
     intro steps members node small decided nodeAt
     obtain ⟨below, belowLanded, height, -⟩ := landed_ancestors chain landed steps (by omega)
     obtain ⟨others, guestSet, nodeSet, -⟩ := NodeRun.node_signs_landed identityLossless started ran
-      binds postStateOpening fromOrigin chained accepted sameExecution belowLanded
+      setHashBinds postStateOpening fromOrigin chained accepted sameExecution belowLanded
     rw [← height, Nat.add_sub_cancel] at decided nodeAt
     rw [nodeAt] at nodeSet
     cases nodeSet

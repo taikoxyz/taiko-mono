@@ -1,3 +1,4 @@
+import EtnaProofs.L2Staking
 import EtnaModel.NodeRun
 import EtnaProofs.PerBlockCommittee
 import EtnaProofs.LandingSegment
@@ -453,9 +454,25 @@ private theorem step_agrees {rules : Rules} {identity : ValidatorIdentity}
   exact ⟨Nat.le_succ_of_le after, fun _ ↦ signing, ⟨scheduled, atNext, same⟩, result.target,
     targetAt, rfl, targetValid⟩
 
+/-- A block's transactions keep the snapshot its block start left. -/
+private theorem afterTransactions_snapshot {height : Nat} {block : BlockInput}
+    {staking : L2Staking.State} :
+    (afterTransactions height block staking).snapshot = staking.snapshot := by
+  unfold afterTransactions L2Staking.runCalls
+  generalize block.transactions = transactions
+  induction transactions generalizing staking with
+  | nil => rfl
+  | cons tx rest ih =>
+    rw [List.map_cons, List.foldl_cons, ih]
+    unfold L2Staking.applyCall L2Staking.callResult
+    dsimp only
+    cases ran : L2Staking.execute staking block.adapters ⟨height, tx.1, tx.2.1, false⟩ tx.2.2 with
+    | none => rfl
+    | some result => exact (L2Staking.transaction_preserves_snapshot ran).1
+
 private theorem run_heights {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {chainGeneration : Nat} :
-    ∀ {blocks : List BlockStartInput} {staking : L2Staking.State} {validators : CommitState}
+    ∀ {blocks : List BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
     nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
     trace.map (·.validators.height) = List.range' (validators.height + 1) trace.length
@@ -475,7 +492,7 @@ private theorem run_agrees {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {inputAt : Nat → Option DecisionInput}
     (identityLossless : lossless identity (signingKeys rules origin originKeys inputAt)) :
-    ∀ {blocks : List BlockStartInput} {staking : L2Staking.State} {validators : CommitState}
+    ∀ {blocks : List BlockInput} {staking : L2Staking.State} {validators : CommitState}
       {trace : List NodeBlock},
     nodeRun rules identity origin chainGeneration staking validators blocks = some trace →
     Agrees rules identity origin originKeys inputAt validators →
@@ -492,7 +509,7 @@ private theorem run_agrees {rules : Rules} {identity : ValidatorIdentity}
     obtain ⟨later, ranLater, equal⟩ := Option.bind_eq_some_iff.mp ran
     cases Option.some.inj equal
     have nextAgrees := step_agrees identityLossless agrees started advanced
-      (recorded _ List.mem_cons_self)
+      ((recorded _ List.mem_cons_self).trans (by rw [afterTransactions_snapshot]))
     intro b listed
     rcases List.mem_cons.mp listed with same | inLater
     · rw [same]; exact nextAgrees
@@ -515,7 +532,7 @@ private theorem nodeInput_of_mem {trace : List NodeBlock}
 /-- Every state of the run agrees with 4.3 over the run's own post-states. -/
 private theorem node_agrees {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
-    {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockStartInput}
+    {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
     (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
     (started : genesisValidators rules identity origin originKeys = some genesis)
@@ -589,7 +606,7 @@ exactly the target's keys and powers, whether it changes some members or replace
 theorem node_update_accepted {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis validators : CommitState}
-    {blocks : List BlockStartInput} {trace : List NodeBlock} {target : List Member}
+    {blocks : List BlockInput} {trace : List NodeBlock} {target : List Member}
     (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
     (targetLossless : lossless identity (· ∈ target.map Member.key))
     (started : genesisValidators rules identity origin originKeys = some genesis)
@@ -612,7 +629,7 @@ post-states: the origin fallback for o + 1 and o + 2, then H − 2's decision fo
 candidate or fallback (COMM-4.3-1, COMM-4.3-8, COMM-4.3-9, COMM-4.3-16). -/
 theorem node_signs_4_3 {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
-    {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockStartInput}
+    {staking : L2Staking.State} {genesis : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
     (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
     (started : genesisValidators rules identity origin originKeys = some genesis)
@@ -638,7 +655,7 @@ theorem node_signs_4_3 {rules : Rules} {identity : ValidatorIdentity}
 the set for h + 1, the set for h + 2 and, above the origin, the set that signed h. -/
 theorem node_state_holds_4_3 {rules : Rules} {identity : ValidatorIdentity}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
-    {staking : L2Staking.State} {genesis s : CommitState} {blocks : List BlockStartInput}
+    {staking : L2Staking.State} {genesis s : CommitState} {blocks : List BlockInput}
     {trace : List NodeBlock}
     (identityLossless : lossless identity (signingKeys rules origin originKeys (nodeInput trace)))
     (started : genesisValidators rules identity origin originKeys = some genesis)
@@ -663,14 +680,15 @@ premises are those of `landed_run_covered`. -/
 theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
     {chainId : String} {identity : ValidatorIdentity} {origin : GenerationOrigin}
     {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}
-    {genesis : CommitState} {blocks : List BlockStartInput} {trace : List NodeBlock}
+    {genesis : CommitState} {blocks : List BlockInput} {trace : List NodeBlock}
     {start : LandingSegment.Segment} {run : List LandingSegment.Segment}
     (identityLossless : lossless identity
       (signingKeys rules.committee origin originKeys (nodeInput trace)))
     (started : genesisValidators rules.committee identity origin originKeys = some genesis)
     (ran : nodeRun rules.committee identity origin chainGeneration staking genesis blocks =
       some trace)
-    (setHashBinds : rules.SetHashBinds)
+    (setHashBinds : rules.SetHashBinds
+      (LandingSegment.setsRead rules origin originKeys (start :: run)))
     (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
       rules.openParentDecision last.header.height last.elHash = some last.input)
     (fromOrigin : start.checkpoint.height = origin.height)
