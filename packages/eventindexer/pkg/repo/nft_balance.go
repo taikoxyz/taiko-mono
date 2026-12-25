@@ -187,6 +187,8 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 	return increasedBalance, decreasedBalance, nil
 }
 
+const maxPageSize = 500
+
 func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 	req *http.Request,
 	address string,
@@ -205,8 +207,8 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 	pageNumber, _ := strconv.ParseInt(query.Get("page"), 10, 64)
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
-	// Take only the page and size from the request.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: pageSize}).
+	// Take only the page and size from the request. A size of 0 means the default size.
+	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
 		Response(&[]eventindexer.NFTBalance{})
 
 	return page, nil

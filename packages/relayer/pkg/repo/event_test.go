@@ -448,7 +448,7 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 
 	addr := common.HexToAddress("0x71C7656EC7ab88b098defB751B7401B5f6d8976F")
 
-	for _, msgHash := range []string{"0x1", "0x2"} {
+	for i := 1; i <= 501; i++ {
 		_, err = eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
 			Name:           "name",
 			Data:           "{}",
@@ -456,7 +456,7 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 			DestChainID:    big.NewInt(2),
 			EventType:      relayer.EventTypeSendETH,
 			Amount:         "1",
-			MsgHash:        msgHash,
+			MsgHash:        fmt.Sprintf("0x%x", i),
 			MessageOwner:   addr.Hex(),
 			Event:          relayer.EventNameMessageSent,
 			EmittedBlockID: 1,
@@ -471,7 +471,9 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 		wantItems int
 	}{
 		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
-		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 2},
+		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 100},
+		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500},
+		{"negative size", url.Values{"size": {"-1"}}, 0, 100},
 	}
 
 	for _, tt := range tests {
@@ -487,7 +489,7 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tt.wantPage, page.Page)
 			require.Len(t, *page.Items.(*[]relayer.Event), tt.wantItems)
-			require.EqualValues(t, 2, page.Total)
+			require.EqualValues(t, 501, page.Total)
 		})
 	}
 }

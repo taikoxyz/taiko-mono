@@ -180,7 +180,7 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 	nftBalanceRepo, err := NewNFTBalanceRepository(db)
 	assert.NoError(t, err)
 
-	for _, tokenID := range []int64{1, 2} {
+	for tokenID := int64(1); tokenID <= 501; tokenID++ {
 		_, _, err = nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(context.Background(),
 			testRef(eventindexer.TransferKindNFT, uint(tokenID)),
 			eventindexer.UpdateNFTBalanceOpts{
@@ -201,7 +201,9 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 		wantItems int
 	}{
 		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
-		{"other parameters", url.Values{"filters": {`["token_id",1]`}, "sort": {"no_such_column"}}, 0, 2},
+		{"other parameters", url.Values{"filters": {`["token_id",1]`}, "sort": {"no_such_column"}}, 0, 100},
+		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500},
+		{"negative size", url.Values{"size": {"-1"}}, 0, 100},
 	}
 
 	for _, tt := range tests {
@@ -213,7 +215,7 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, tt.wantPage, page.Page)
 			assert.Len(t, *page.Items.(*[]eventindexer.NFTBalance), tt.wantItems)
-			assert.EqualValues(t, 2, page.Total)
+			assert.EqualValues(t, 501, page.Total)
 		})
 	}
 }
