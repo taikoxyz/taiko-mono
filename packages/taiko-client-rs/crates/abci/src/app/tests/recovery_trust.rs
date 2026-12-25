@@ -139,7 +139,8 @@ async fn a_smaller_generation_at_or_after_r_halts() {
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-/// Asserts that `dir` holds the fatal record and a restart over it refuses.
+/// Asserts that `dir` holds the fatal record and a restart over it refuses with the operator's
+/// steps.
 fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(Store::volatile(dir.into()).fatal_evidence().unwrap().is_some());
     let restart = App::new(
@@ -149,7 +150,11 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
         Store::volatile(dir.into()),
         test_options(),
     );
-    assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
+    let Err(AbciError::SafetyHalt(reason)) = restart else { panic!("the restart is not refused") };
+    assert!(
+        reason.contains("move the app data directory and CometBFT's data directory aside"),
+        "{reason}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

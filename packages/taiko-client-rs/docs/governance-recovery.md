@@ -213,7 +213,9 @@ R, and the `fallbackKeysHash` and `maxAnchorAge` of the generation record on own
 (RECOV-8.2-4), obtains the list with that hash, checks the EL blocks c − 1 and c and the state at
 c, and builds the generation's genesis document as InitChain verifies it. It then publishes
 `/var/lib/taiko/app-g1/comet/genesis.json` and serves. While own finalized L1 lacks the
-generation or its inputs, it logs `retrying the start decision` and waits.
+generation's inputs, it logs `retrying the start decision` and waits. It cannot know about a
+`recover` that is not final yet: an empty directory started before that begins the superseded
+generation, and must be set aside again.
 
 The list comes from `getFallbackKeys()` at the finalized L1 block, or at R once the DAO has replaced
 the list since. When that call fails, as on an L1 without archive state at R, it comes from the

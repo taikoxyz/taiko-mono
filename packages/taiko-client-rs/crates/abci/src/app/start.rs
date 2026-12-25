@@ -37,6 +37,10 @@ pub const TRUST_ROOT_FILE: &str = "bootstrap.json";
 /// b, b + 1 and b + 2, and a chain that halted at s has none above it.
 const START_DEPTH: u64 = 2;
 
+/// What the operator does with the stores of a superseded generation.
+pub(super) const SET_STORES_ASIDE: &str =
+    "move the app data directory and CometBFT's data directory aside, then start again";
+
 /// Where this node starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
@@ -246,8 +250,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         if state.generation < current {
             return Err(refuse(format!(
                 "the app store holds generation {}, which generation {current} superseded on own \
-                 finalized L1: move the app data directory and CometBFT's data directory aside, \
-                 then start again",
+                 finalized L1: {SET_STORES_ASIDE}",
                 state.generation
             )));
         }
