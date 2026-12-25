@@ -13,7 +13,8 @@ structure L2Config where
   usesBeaconRoots : Bool
   deriving DecidableEq, Repr
 
-/-- A saved checkpoint: its L1 block id and state root. -/
+/-- A saved checkpoint: a block height of the counterpart chain and the state root there. The id is
+an L2 height in the L1 SignalService and an L1 height in the L2 one. -/
 structure Saved where
   blockId : Nat
   root : Hash
