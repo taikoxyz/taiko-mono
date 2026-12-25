@@ -10,7 +10,9 @@ use alloy_primitives::{Address, B256};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
-use super::{AbciError, App, ErrorClass, classify, contradiction_halt, within};
+use super::{
+    AbciError, App, ErrorClass, classify, contradiction_halt, start::SET_STORES_ASIDE, within,
+};
 use crate::{
     engine::Engine,
     l1::{
@@ -212,7 +214,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         if facts.recovery_generation > state.generation {
             return Err(AbciError::SafetyHalt(format!(
-                "generation {} superseded by {} on own finalized L1",
+                "generation {} superseded by {} on own finalized L1: {SET_STORES_ASIDE}",
                 state.generation, facts.recovery_generation
             )));
         }

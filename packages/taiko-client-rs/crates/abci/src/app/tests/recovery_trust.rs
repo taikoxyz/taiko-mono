@@ -3,6 +3,9 @@ use std::{path::Path, time::Duration};
 use alloy_primitives::B256;
 
 use super::{
+    proposal::{
+        bft_time, finalize, finalize_req, hand_envelope, mid_epoch, next_height, process_req,
+    },
     recovery_init::{checkpoint, checkpoint_at, document, request, retained},
     *,
 };
@@ -139,7 +142,8 @@ async fn a_smaller_generation_at_or_after_r_halts() {
     assert!(app.store.fatal_evidence().unwrap().is_some());
 }
 
-/// Asserts that `dir` holds the fatal record and a restart over it refuses.
+/// Asserts that `dir` holds the fatal record and a restart over it refuses with the operator's
+/// steps.
 fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(Store::volatile(dir.into()).fatal_evidence().unwrap().is_some());
     let restart = App::new(
@@ -149,7 +153,12 @@ fn assert_restart_refused(fx: &Fixture, dir: &Path) {
         Store::volatile(dir.into()),
         test_options(),
     );
-    assert!(matches!(restart, Err(AbciError::SafetyHalt(_))));
+    let Err(AbciError::SafetyHalt(reason)) = restart else { panic!("the restart is not refused") };
+    assert!(
+        reason.contains("move the app data directory and CometBFT's data directory aside"),
+        "{reason}"
+    );
+    assert!(reason.contains("own finalized L1"), "{reason}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -190,5 +199,21 @@ async fn the_worker_stops_through_its_halt_hook() {
     let stopped = worker.await.unwrap();
     assert!(stopped.starts_with("checkpoint trust failed"), "{stopped}");
     assert_eq!(halts.try_iter().collect::<Vec<_>>(), [stopped]);
+    assert_restart_refused(&fx, dir.path());
+}
+
+/// The generation comes from a header that own finalized L1 has not confirmed.
+#[tokio::test]
+async fn a_decided_block_of_a_larger_generation_halts_and_refuses_a_restart() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let mut inbox = fx.inbox.clone();
+    inbox.recovery_generation = 1;
+    fx.plant_l1_block(app.l1(), 66, &inbox);
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    let result = finalize(&mut app, finalize_req(&req)).await;
+    assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert_restart_refused(&fx, dir.path());
 }
