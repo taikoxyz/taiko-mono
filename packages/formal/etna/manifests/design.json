@@ -1560,7 +1560,7 @@
       ],
       "bridge_level": "spec-proved",
       "role": "property",
-      "sources": ["CURRENT_EN-58cbe00124853df9"],
+      "sources": ["CURRENT_EN-46ad221138258661"],
       "scope": "A valid commit must include positive signed power from every group with at least a third of the voting power at that height. Previously cast votes can count. ABCI waits and retries are outside this result."
     },
     {

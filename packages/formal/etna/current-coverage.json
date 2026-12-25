@@ -3,33 +3,33 @@
   "scope": "conditional decoded specification property only",
   "source": {
     "path": "packages/protocol/docs/etna/SPEC.md",
-    "revision": "2026-12-24",
-    "commit": "80d236a444e172b6c3531ead79ad2d2a17912fae",
-    "sha256": "81b4f216678dcf7c085328de01996995cb94ba247c075c876bfacc5a2f3d700b"
+    "revision": "2026-12-25",
+    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
+    "sha256": "2d946e000e0af088f8c36060576d9cfcaaef0c940590b6aa0a22978018ab60e8"
   },
   "acceptance_source": {
     "path": "packages/protocol/docs/etna/ACCEPTANCE.md",
-    "revision": "2026-12-24",
-    "commit": "80d236a444e172b6c3531ead79ad2d2a17912fae",
+    "revision": "2026-12-25",
+    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
     "sha256": "ce99a3fbf596d61c083de18bcb7668516c1f6c73a3f18054822bb6ab3b93e1be"
   },
   "anchorless_source": {
     "path": "packages/protocol/docs/etna/ANCHORLESS.md",
-    "revision": "2026-12-24",
-    "commit": "80d236a444e172b6c3531ead79ad2d2a17912fae",
+    "revision": "2026-12-25",
+    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
     "sha256": "731d2ba7401f10c34f5e4a585f0d546a5e415b11a25cb52e97205ee8ca7e77d2"
   },
   "switch_source": {
     "path": "packages/protocol/docs/etna/SWITCH.md",
-    "revision": "2026-12-24",
-    "commit": "80d236a444e172b6c3531ead79ad2d2a17912fae",
+    "revision": "2026-12-25",
+    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
     "sha256": "febb00f41b8b80097e2ffcff54e136d95c2bc856f5e165c852c44a46e02de331"
   },
   "index_source": {
     "path": "packages/protocol/docs/etna/rules/INDEX.md",
-    "revision": "2026-12-24",
-    "commit": "80d236a444e172b6c3531ead79ad2d2a17912fae",
-    "sha256": "a6cd34c14895cef4a522c3497e31adb6d6235385be6a5489ff4c4983749ac119"
+    "revision": "2026-12-25",
+    "commit": "b564d392386cb1d74cb74e8c5fe3e9d53bf7a6d9",
+    "sha256": "4acb53cf1c853ed83f65ab3b01cadf3b297a8adcdefc93a55351dfaffc00b716"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
