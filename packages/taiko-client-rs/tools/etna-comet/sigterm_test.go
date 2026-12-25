@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -64,11 +66,18 @@ func (a *holding) FinalizeBlock(_ context.Context, r *abci.RequestFinalizeBlock)
 	return &abci.ResponseFinalizeBlock{TxResults: results}, nil
 }
 
+var ports atomic.Int32
+
+// freeAddress returns each port once, from below the ephemeral range, so that no other socket takes
+// it before the caller listens on it.
 func freeAddress(t *testing.T) string {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	check(t, err)
-	defer l.Close()
-	return "tcp://" + l.Addr().String()
+	for {
+		address := fmt.Sprintf("127.0.0.1:%d", 20000+os.Getpid()%10000+int(ports.Add(1)))
+		if l, err := net.Listen("tcp", address); err == nil {
+			check(t, l.Close())
+			return "tcp://" + address
+		}
+	}
 }
 
 // startNode runs the only validator of a new chain, whose app trusts it from the start if trusted.
