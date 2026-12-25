@@ -83,10 +83,11 @@ jobs:
             echo "::error::lake build modified or created non-ignored files"
             exit 1
           fi
-      - name: Check the conformance vectors and the headline statement lock are fresh
+      - name: Check the conformance vectors, the headline statement lock and STATEMENTS.html are fresh
         run: |
           python3 scripts/check_current_vectors.py
           python3 ../scripts/statement_gate.py lock .
+          python3 scripts/statements_page.py --check
       # Kernel-check exact theorem types, theorem roles, standard axioms, library contents and
       # a fresh whole-kernel replay.
       - name: Audit

@@ -538,6 +538,11 @@ When the specification changes, review the affected rules and edges. Then update
 
 ## Headline statements
 
+[`STATEMENTS.html`](STATEMENTS.html) is the place to read them. Open it in a browser, also offline.
+It puts each claim in words beside its Lean statement, links every name to its definition, and
+shows each spec rule with the theorems that reach it. `scripts/statements_page.py` writes it from
+the Lean sources, the manifests and the pinned `SPEC.md`. Run it after changing any of them.
+
 [`../scripts/statement_gate.py`](../scripts/statement_gate.py), which the zk gas package also uses,
 guards the headline statements:
 
@@ -558,6 +563,7 @@ python3 scripts/rule_coverage.py                 # writes .scratch/generated/rul
 lake build
 python3 scripts/check_current_vectors.py
 python3 ../scripts/statement_gate.py lock .      # add --write after a statement change
+python3 scripts/statements_page.py --check       # drop --check to rewrite STATEMENTS.html
 python3 scripts/generate_artifacts.py
 python3 scripts/generate_artifacts.py --check
 python3 scripts/audit_proofs.py
