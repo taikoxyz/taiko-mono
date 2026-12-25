@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -226,7 +227,13 @@ func (r *EventRepository) FindAllByAddress(
 
 	reqCtx := pg.With(q)
 
-	page := reqCtx.Request(req).Response(&[]relayer.Event{})
+	query := req.URL.Query()
+	pageNumber, _ := strconv.ParseInt(query.Get("page"), 10, 64)
+	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
+
+	// Take only the page and size from the request.
+	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: pageSize}).
+		Response(&[]relayer.Event{})
 	if page.Error {
 		return nil, page.RawError
 	}

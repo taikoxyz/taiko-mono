@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -200,7 +201,13 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 
 	reqCtx := pg.With(q)
 
-	page := reqCtx.Request(req).Response(&[]eventindexer.NFTBalance{})
+	query := req.URL.Query()
+	pageNumber, _ := strconv.ParseInt(query.Get("page"), 10, 64)
+	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
+
+	// Take only the page and size from the request.
+	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: pageSize}).
+		Response(&[]eventindexer.NFTBalance{})
 
 	return page, nil
 }
