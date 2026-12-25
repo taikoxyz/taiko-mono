@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -432,6 +433,61 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 			resp, err := eventRepo.FindAllByAddress(context.Background(), req, tt.opts)
 			assert.Equal(t, tt.wantResp.Items, resp.Items)
 			assert.Equal(t, tt.wantErr, err)
+		})
+	}
+}
+
+func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
+	db, close, err := testMysql(t)
+	require.NoError(t, err)
+
+	defer close()
+
+	eventRepo, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	addr := common.HexToAddress("0x71C7656EC7ab88b098defB751B7401B5f6d8976F")
+
+	for _, msgHash := range []string{"0x1", "0x2"} {
+		_, err = eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Name:           "name",
+			Data:           "{}",
+			ChainID:        big.NewInt(1),
+			DestChainID:    big.NewInt(2),
+			EventType:      relayer.EventTypeSendETH,
+			Amount:         "1",
+			MsgHash:        msgHash,
+			MessageOwner:   addr.Hex(),
+			Event:          relayer.EventNameMessageSent,
+			EmittedBlockID: 1,
+		})
+		require.NoError(t, err)
+	}
+
+	tests := []struct {
+		name      string
+		query     url.Values
+		wantPage  int64
+		wantItems int
+	}{
+		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
+		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "/events?"+tt.query.Encode(), nil)
+			require.NoError(t, err)
+
+			page, err := eventRepo.FindAllByAddress(
+				context.Background(),
+				req,
+				relayer.FindAllByAddressOpts{Address: addr},
+			)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantPage, page.Page)
+			require.Len(t, *page.Items.(*[]relayer.Event), tt.wantItems)
+			require.EqualValues(t, 2, page.Total)
 		})
 	}
 }
