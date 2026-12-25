@@ -9,6 +9,7 @@ on:
     paths:
       - "packages/formal/zk-gas/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/zk_gas_vectors/**"
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"
@@ -17,6 +18,7 @@ on:
     paths:
       - "packages/formal/zk-gas/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/zk_gas_vectors/**"
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"

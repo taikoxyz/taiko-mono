@@ -7,6 +7,10 @@ These propositions describe Unzen source derivation and pre-execution header pla
 claim transaction execution, eventual forced inclusion, or security of the consensus/proof
 system. All parameters range over the executable model; chain-configuration authenticity and the
 authenticity of L1 inputs are outside these claims.
+
+They are meant for one proposal that lands on L1 at or after `UNZEN_FORK_TIME` on top of an Unzen
+parent block. On a Shasta parent, at the activation boundary, they still describe the modeled
+fields, but a derived block can then be a Shasta block.
 -/
 namespace TaikoSpec.Derivation.Statements
 
@@ -20,11 +24,24 @@ structure InitialParentBounds (ctx : ProposalCtx) (p : Parent) : Prop where
   /-- The parent's effective (manifest) gas is at most the protocol maximum. -/
   gasMaximum : effectiveGasLimit p ≤ MAX_BLOCK_GAS_LIMIT
 
-/-- Source bounds and isolation, consecutive numbers, increasing timestamps with bounded
-fallback drift, monotone anchors, and (under initial parent bounds) bounded anchors and gas.
-The cardinality clause includes the exact one-block bound for forced sources. A non-forced
-source is accepted with precisely its input manifest when that manifest passes validation;
-this preserves every metadata field and transaction candidate in its original order. -/
+/-- For any chain parameters, proposal context and parent:
+
+- **Source size.** Each source gives at least one block and at most
+  `UNZEN_DERIVATION_SOURCE_MAX_BLOCKS`. A forced-inclusion source gives exactly one, also when it
+  defaults.
+- **Source isolation.** Deriving some sources and then the rest gives the same blocks as deriving
+  them all. Later sources cannot change a block that an earlier source gave.
+- **Sequence.** Block numbers go up by one from the parent, timestamps strictly increase, and
+  anchor numbers never decrease.
+- **Timestamp drift.** Block `i`, counted from 0, is at most `i + 1` seconds after the latest of
+  the proposal timestamp, the parent's timestamp and the Shasta fork time. A default block can be
+  later than the proposal once the timestamp window is used up.
+- **Bounds.** Under `InitialParentBounds`, no derived anchor is after the proposal's origin block,
+  and the manifest gas stays between the protocol minimum and maximum. Only this clause needs
+  those bounds.
+- **Proposer source.** A non-forced source is accepted exactly when its manifest passes
+  validation. It then gives precisely that manifest, with every metadata field and every
+  transaction candidate in its original order. -/
 def DerivationSafety : Prop :=
   ∀ (c : ChainParams) (ctx : ProposalCtx) (p : Parent),
     (∀ src payload,
@@ -64,10 +81,17 @@ def UnzenHeader (hc : HeaderContext) (h : HeaderPlan) : Prop :=
   h.transactions =
     .anchor h.block.anchorBlockNumber :: h.block.transactions.map TransactionPlanEntry.manifest
 
-/-- Header plans preserve the derived sequence and have the Unzen layout. Each anchor
-transaction leaves the Anchor contract's recorded anchor equal to its block's anchor number, and
-the parent rebuilt from the last header and the recorded anchor is exactly the parent derivation
-continues from. With an Unzen parent, every planned block is an Unzen block. -/
+/-- For any header context, which holds the base fee sharing percentage and the proposal ID:
+
+- The header plans carry exactly the derived blocks, in order, and each has the layout
+  `UnzenHeader`.
+- Each anchor transaction leaves the Anchor contract's recorded anchor equal to its block's anchor
+  number. The contract is trusted to succeed and to record the running maximum.
+- The parent rebuilt from the last header and the recorded anchor is exactly the parent that
+  derivation continues from.
+- With an Unzen parent, every planned block is an Unzen block.
+
+A header plan lists the transaction candidates. That execution includes them all is not claimed. -/
 def HeaderSafety : Prop :=
   ∀ (c : ChainParams) (ctx : ProposalCtx) (hc : HeaderContext) (p : Parent)
     (sources : List (Source × Option ByteArray)),
@@ -80,9 +104,15 @@ def HeaderSafety : Prop :=
     (c.unzenForkTime ≤ p.timestamp →
       ∀ h ∈ deriveHeaders c ctx hc p sources, c.unzenForkTime ≤ h.block.timestamp)
 
-/-- Exact validity condition for the inherited metadata of a one-block forced manifest.
-An exhausted timestamp window, stale/future anchor, or out-of-bounds inherited gas can cause
-fallback. Forced-source metadata is inherited; its original metadata is not this condition. -/
+/-- When a one-block forced manifest is accepted. Its metadata is overwritten with inherited
+values before validation, so the condition is about the parent, not about the submitted metadata:
+
+- The earliest allowed timestamp, `lowerBound`, is not after the proposal timestamp. Otherwise the
+  timestamp window is used up.
+- The parent's anchor is at most `maxAnchorOffset` behind the proposal's origin block and not
+  after it.
+- The parent's effective gas is within its own `gasBounds`. This always holds when that gas is
+  between the protocol minimum and maximum. -/
 def ForcedAcceptance (c : ChainParams) (ctx : ProposalCtx) (p : Parent) : Prop :=
   lowerBound c ctx p.timestamp ≤ ctx.timestamp ∧
   ctx.originBlockNumber - c.maxAnchorOffset ≤ p.anchorBlockNumber ∧
@@ -90,12 +120,17 @@ def ForcedAcceptance (c : ChainParams) (ctx : ProposalCtx) (p : Parent) : Prop :
   (gasBounds (effectiveGasLimit p)).1 ≤ effectiveGasLimit p ∧
   effectiveGasLimit p ≤ (gasBounds (effectiveGasLimit p)).2
 
-/-- A one-block forced manifest is accepted exactly under `ForcedAcceptance`, with inherited
-metadata and precisely its original transaction candidates in their original order; otherwise
-it becomes the precise empty default block. Missing manifests also default. Later sources
-cannot alter the earlier prefix, including forced sources placed before the proposer by the
-inbox. Candidate preservation is pre-execution; no execution, deadline, or eventual inclusion
-conclusion is asserted. -/
+/-- What happens to a forced inclusion:
+
+- A one-block forced manifest is accepted exactly under `ForcedAcceptance`. It then gives the
+  inherited metadata and precisely its original transaction candidates in their original order.
+- Otherwise it becomes exactly the default block, which has no manifest transactions. A missing
+  manifest also becomes the default block.
+- Later sources cannot change the blocks of earlier ones. The Inbox places forced sources before
+  the proposer's, so the proposer's source cannot affect them.
+
+So a forced inclusion can be dropped, for example when the parent's anchor is too old or the
+timestamp window is used up. No execution, deadline or eventual inclusion is claimed. -/
 def ForcedInclusionSafety : Prop :=
   ∀ (c : ChainParams) (ctx : ProposalCtx) (p : Parent),
     (∀ (src : Source) (b : BlockManifest), src.isForcedInclusion = true →

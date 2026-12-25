@@ -30,7 +30,7 @@ FORBIDDEN = set('sorry admit native_decide axiom unsafe partial implemented_by e
 # statement's body.
 STATEMENTS = {
     'DerivationStatements.lean': 'cd7453297be1ca3d243ee18c2985ceeba0f68d6dff0eb8ccd4ce6f806e80f3e4',
-    'DerivationStatements/Claims.lean': '4d3bd026c0b99468397d6d7af3890adbc141c26a0c076c07c6066a1c87927841',
+    'DerivationStatements/Claims.lean': 'dea97b0fb060ab4fddc44491ff920201fe640d730f79916c5db1641be8956354',
 }
 IDENT = re.compile(r'[A-Za-z_][A-Za-z_0-9\'.]*(?:%\b)?')
 

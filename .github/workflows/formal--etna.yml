@@ -9,6 +9,7 @@ on:
     paths:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   push:
@@ -16,6 +17,7 @@ on:
     paths:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   workflow_dispatch:
@@ -87,7 +89,8 @@ jobs:
         run: |
           python3 scripts/check_current_vectors.py
           python3 ../scripts/statement_gate.py lock .
-          python3 scripts/statements_page.py --check
+          python3 ../scripts/statements_page.py --check .
+          python3 -m unittest discover -s ../scripts/tests -p test_statements_page.py -v
       # Kernel-check exact theorem types, theorem roles, standard axioms, library contents and
       # a fresh whole-kernel replay.
       - name: Audit

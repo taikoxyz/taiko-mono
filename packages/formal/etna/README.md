@@ -538,10 +538,12 @@ When the specification changes, review the affected rules and edges. Then update
 
 ## Headline statements
 
-[`STATEMENTS.html`](STATEMENTS.html) is the place to read them. Open it in a browser, also offline.
-It puts each claim in words beside its Lean statement, links every name to its definition, and
-shows each spec rule with the theorems that reach it. `scripts/statements_page.py` writes it from
-the Lean sources, the manifests and the pinned `SPEC.md`. Run it after changing any of them.
+[`../STATEMENTS.html`](../STATEMENTS.html) is the place to read them, together with those of the
+derivation and zk gas packages. Open it in a browser, also offline. It puts each claim in words
+beside its Lean statement, links every name to its definition, and shows each spec rule with the
+theorems that reach it. [`../scripts/statements_page.py`](../scripts/statements_page.py) writes the
+part of one package from its Lean sources, manifests and the pinned `SPEC.md`. Run it after changing
+any of them.
 
 [`../scripts/statement_gate.py`](../scripts/statement_gate.py), which the zk gas package also uses,
 guards the headline statements:
@@ -563,10 +565,11 @@ python3 scripts/rule_coverage.py                 # writes .scratch/generated/rul
 lake build
 python3 scripts/check_current_vectors.py
 python3 ../scripts/statement_gate.py lock .      # add --write after a statement change
-python3 scripts/statements_page.py --check       # drop --check to rewrite STATEMENTS.html
+python3 ../scripts/statements_page.py --check .  # drop --check to rewrite this package's part
 python3 scripts/generate_artifacts.py
 python3 scripts/generate_artifacts.py --check
 python3 scripts/audit_proofs.py
+python3 -m unittest discover -s ../scripts/tests -p test_statements_page.py
 python3 -m unittest discover -s tests            # fast suite
 ETNA_FULL_TESTS=1 python3 -m unittest discover -s tests   # adds the slow mutation suite
 ```

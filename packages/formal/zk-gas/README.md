@@ -234,6 +234,10 @@ Start with [`ZkGasStatements/Claims.lean`](ZkGasStatements/Claims.lean), then
 have exactly the corresponding named proposition as their type; the audit rejects added premises
 or a replacement conclusion at that boundary.
 
+For a browser-friendly reading, open [`../STATEMENTS.html`](../STATEMENTS.html) locally.
+[`../scripts/statements_page.py`](../scripts/statements_page.py) writes it from the docstrings and
+`spec-coverage.json`. Run `python3 ../scripts/statements_page.py .` after changing them.
+
 | Statement                    | Theorem in `TaikoSpec.ZkGas.Proofs` | Proof                                                | What it says                                                                                                                                                            |
 | ---------------------------- | ----------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BlockWithinLimit`           | `block_within_limit`                | [`ZkGasProofs/Claims.lean`](ZkGasProofs/Claims.lean) | A block's total never exceeds the schedule's block limit, whatever its transactions charge.                                                                             |
@@ -466,6 +470,7 @@ python3 scripts/check.py
 python3 -m unittest discover -s scripts/tests -v
 lake build
 python3 ../scripts/statement_gate.py lock .
+python3 ../scripts/statements_page.py --check .
 python3 -m unittest discover -s ../scripts/tests -v
 python3 scripts/test_meter_generator.py
 lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-vectors.json
