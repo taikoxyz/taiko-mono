@@ -86,7 +86,8 @@ jobs:
       - name: Check the links in the build output
         run: |
           out="$(realpath .vercel)/output"
-          if [ -L "$out" ] || find "$out" -type l -exec realpath -m {} + | grep -v "^$out/"; then
+          targets="$(find "$out" -type l -exec realpath -m {} +)"
+          if [ -L "$out" ] || echo "$targets" | grep -v -e "^$out/" -e "^$"; then
             echo "::error::The build output has a link that leaves it."
             exit 1
           fi
