@@ -130,16 +130,10 @@ pub trait L1Source: Send + Sync + 'static {
         &self,
         inbox: Address,
         hash: B256,
-    ) -> Result<Option<B256>, L1Error> {
-        let _ = (inbox, hash);
-        Ok(None)
-    }
+    ) -> Result<Option<B256>, L1Error>;
 
     /// Calls a contract at exactly one canonical own-L1 hash; never falls back to latest state.
-    async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
-        let _ = (address, input, hash);
-        Err(L1Error::Rpc("hash-pinned contract calls are unavailable".into()))
-    }
+    async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error>;
 
     /// The data of `inbox`'s logs with topics `topic0, topic1` in blocks `from..=to`, in order.
     async fn inbox_logs(
@@ -149,10 +143,7 @@ pub trait L1Source: Send + Sync + 'static {
         topic1: B256,
         from: u64,
         to: u64,
-    ) -> Result<Vec<Bytes>, L1Error> {
-        let _ = (inbox, topic0, topic1, from, to);
-        Err(L1Error::Rpc("log queries are unavailable".into()))
-    }
+    ) -> Result<Vec<Bytes>, L1Error>;
 }
 
 /// The own L1 with each read bounded by `limit`; a timeout is an [`L1Error::Rpc`].
