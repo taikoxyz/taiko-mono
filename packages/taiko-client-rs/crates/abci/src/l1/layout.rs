@@ -1,11 +1,8 @@
-//! L1 Inbox storage slots and, from etna-core, the L2 staking contract's layout. No I/O.
+//! L1 Inbox storage slots. No I/O.
 //!
 //! Packed Solidity fields are decoded low-order-first.
 
 use alloy_primitives::U256;
-
-/// The L2 `EtnaStaking` storage layout: candidate snapshot slots and the key-to-seat decoder.
-pub use etna_core::staking;
 
 /// Inbox storage slots (contract address = chain constant `ETNA_INBOX`).
 pub mod inbox {
