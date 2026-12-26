@@ -869,6 +869,10 @@ impl NetworkRuntime {
 
     /// Retry all configured bootnode/static peer addresses.
     fn retry_configured_peers(&mut self) {
+        if self.configured_peer_addrs.is_empty() {
+            return;
+        }
+
         for peer in &self.configured_peer_addrs {
             dial_configured_peer(&mut self.swarm, &self.connected_configured_addrs, peer, "retry");
         }
