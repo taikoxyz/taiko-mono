@@ -514,27 +514,6 @@ mod tests {
         .await
     }
 
-    /// Starts a beacon node stub with the provided timing values in its spec response.
-    async fn start_metadata_beacon(seconds_per_slot: u64, slots_per_epoch: u64) -> TestServer {
-        TestServer::start(move |uri| match uri.path() {
-            "/eth/v1/beacon/genesis" => {
-                (StatusCode::OK, r#"{"data":{"genesis_time":"0"}}"#.to_owned())
-            }
-            "/eth/v1/config/spec" => (
-                StatusCode::OK,
-                serde_json::json!({
-                    "data": {
-                        "SECONDS_PER_SLOT": seconds_per_slot.to_string(),
-                        "SLOTS_PER_EPOCH": slots_per_epoch.to_string(),
-                    }
-                })
-                .to_string(),
-            ),
-            _ => (StatusCode::NOT_FOUND, String::new()),
-        })
-        .await
-    }
-
     #[tokio::test]
     async fn debug_omits_endpoint_credentials() {
         let client = BeaconClient {
@@ -668,27 +647,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_rejects_zero_seconds_per_slot() {
-        let beacon = start_metadata_beacon(0, 32).await;
+    async fn client_rejects_zero_spec_timing_values() {
+        for (key, spec) in [
+            ("SECONDS_PER_SLOT", r#"{"data":{"SECONDS_PER_SLOT":"0","SLOTS_PER_EPOCH":"32"}}"#),
+            ("SLOTS_PER_EPOCH", r#"{"data":{"SECONDS_PER_SLOT":"12","SLOTS_PER_EPOCH":"0"}}"#),
+        ] {
+            let beacon = TestServer::start(move |uri| match uri.path() {
+                "/eth/v1/beacon/genesis" => {
+                    (StatusCode::OK, r#"{"data":{"genesis_time":"0"}}"#.to_owned())
+                }
+                "/eth/v1/config/spec" => (StatusCode::OK, spec.to_owned()),
+                _ => (StatusCode::NOT_FOUND, String::new()),
+            })
+            .await;
 
-        let result = BeaconClient::new(beacon.endpoint()).await;
+            let result = BeaconClient::new(beacon.endpoint()).await;
 
-        assert!(
-            matches!(result, Err(BlobDataError::Parse(ref message)) if message == "SECONDS_PER_SLOT must be greater than zero"),
-            "got {result:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn client_rejects_zero_slots_per_epoch() {
-        let beacon = start_metadata_beacon(12, 0).await;
-
-        let result = BeaconClient::new(beacon.endpoint()).await;
-
-        assert!(
-            matches!(result, Err(BlobDataError::Parse(ref message)) if message == "SLOTS_PER_EPOCH must be greater than zero"),
-            "got {result:?}"
-        );
+            let expected = format!("{key} must be greater than zero");
+            assert!(
+                matches!(&result, Err(BlobDataError::Parse(message)) if *message == expected),
+                "{key}: got {result:?}"
+            );
+        }
     }
 
     /// Paths of the `/eth/v1/beacon/blob*` requests `beacon` received, in order.

@@ -13,9 +13,8 @@ use hyper::{
 use tokio::{
     net::TcpListener,
     runtime::{Builder, Runtime},
-    select, spawn,
-    sync::Notify,
-    task::{JoinHandle, spawn_blocking},
+    spawn,
+    task::spawn_blocking,
     time::timeout,
 };
 use url::Url;
@@ -24,8 +23,6 @@ use url::Url;
 /// for the request URI, and records the URIs it receives.
 pub(crate) struct TestServer {
     endpoint: Url,
-    shutdown: Arc<Notify>,
-    handle: JoinHandle<()>,
     requests: Arc<Mutex<Vec<Uri>>>,
     authorizations: Arc<Mutex<Vec<Option<String>>>>,
 }
@@ -41,50 +38,44 @@ impl TestServer {
         let endpoint =
             Url::parse(&format!("http://{addr}")).expect("test endpoint URL should parse");
 
-        let shutdown = Arc::new(Notify::new());
-        let cancel = shutdown.clone();
         let handler = Arc::new(handler);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
         let authorizations = Arc::new(Mutex::new(Vec::new()));
         let recorded_authorizations = authorizations.clone();
 
-        let handle = spawn(async move {
-            loop {
-                select! {
-                    _ = cancel.notified() => break,
-                    accept_result = listener.accept() => {
-                        let Ok((stream, _)) = accept_result else { continue };
-                        let handler = handler.clone();
-                        let recorded = recorded.clone();
-                        let recorded_authorizations = recorded_authorizations.clone();
-                        spawn(async move {
-                            let io = hyper_util::rt::TokioIo::new(stream);
-                            let service = service_fn(move |request: hyper::Request<_>| {
-                                recorded.lock().unwrap().push(request.uri().clone());
-                                recorded_authorizations.lock().unwrap().push(
-                                    request.headers().get(hyper::header::AUTHORIZATION)
-                                        .map(|value| value.to_str().unwrap().to_owned()),
-                                );
-                                let (status, body) = handler(request.uri());
-                                async move {
-                                    Ok::<_, hyper::Error>(
-                                        hyper::Response::builder()
-                                            .status(status)
-                                            .header(CONTENT_TYPE, "application/json")
-                                            .body(Full::new(HyperBytes::from(body)))
-                                            .expect("test response should build"),
-                                    )
-                                }
-                            });
-                            let _ = Http1Builder::new().serve_connection(io, service).await;
-                        });
-                    }
-                }
+        spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let handler = handler.clone();
+                let recorded = recorded.clone();
+                let recorded_authorizations = recorded_authorizations.clone();
+                spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(stream);
+                    let service = service_fn(move |request: hyper::Request<_>| {
+                        recorded.lock().unwrap().push(request.uri().clone());
+                        recorded_authorizations.lock().unwrap().push(
+                            request
+                                .headers()
+                                .get(hyper::header::AUTHORIZATION)
+                                .map(|value| value.to_str().unwrap().to_owned()),
+                        );
+                        let (status, body) = handler(request.uri());
+                        async move {
+                            Ok::<_, hyper::Error>(
+                                hyper::Response::builder()
+                                    .status(status)
+                                    .header(CONTENT_TYPE, "application/json")
+                                    .body(Full::new(HyperBytes::from(body)))
+                                    .expect("test response should build"),
+                            )
+                        }
+                    });
+                    let _ = Http1Builder::new().serve_connection(io, service).await;
+                });
             }
         });
 
-        Self { endpoint, shutdown, handle, requests, authorizations }
+        Self { endpoint, requests, authorizations }
     }
 
     pub(crate) fn endpoint(&self) -> Url {
@@ -105,13 +96,6 @@ impl TestServer {
     /// Authorization headers recorded from the real client's requests, in request order.
     pub(crate) fn authorization_headers(&self) -> Vec<Option<String>> {
         self.authorizations.lock().unwrap().clone()
-    }
-}
-
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        self.shutdown.notify_waiters();
-        self.handle.abort();
     }
 }
 
