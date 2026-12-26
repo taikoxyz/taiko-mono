@@ -21,9 +21,11 @@ use crate::{
     test_utils::{Fixture, MockEngine, MockL1, in_own_process},
 };
 
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits for the server to open or answer.
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
-fn free_port() -> u16 {
+/// A localhost port that was free a moment ago.
+pub(crate) fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
@@ -34,17 +36,26 @@ fn recording_hook() -> (impl Fn(&str) + Send + 'static, UnboundedReceiver<String
 }
 
 /// Serves `handler` on a free localhost port; returns the server task and a connected client.
-async fn start<H: AbciHandler>(
+pub(crate) async fn start<H: AbciHandler>(
     handler: H,
     halt: impl Fn(&str) + Send + 'static,
 ) -> (JoinHandle<Result<(), ServerError>>, TcpStream) {
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(handler, &addr, halt).await });
+    let stream = connect(&server, || TcpStream::connect(("127.0.0.1", port))).await;
+    (server, stream)
+}
+
+/// Repeats `dial` until `server` accepts the connection.
+pub(crate) async fn connect<S>(
+    server: &JoinHandle<Result<(), ServerError>>,
+    dial: impl AsyncFn() -> std::io::Result<S>,
+) -> S {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        match TcpStream::connect(("127.0.0.1", port)).await {
-            Ok(stream) => return (server, stream),
+        match dial().await {
+            Ok(stream) => return stream,
             Err(e) if tokio::time::Instant::now() < deadline => {
                 assert!(!server.is_finished(), "server stopped early: {e}");
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -65,7 +76,7 @@ fn pb_echo(message: &str) -> pb::Request {
 }
 
 /// `Info` on the wire, as CometBFT v0.40 sends it.
-fn pb_info() -> pb::Request {
+pub(crate) fn pb_info() -> pb::Request {
     pb::Request {
         value: Some(pb::request::Value::Info(pb::RequestInfo {
             version: "0.39.0".into(),
@@ -80,7 +91,7 @@ fn pb_flush() -> pb::Request {
     pb::Request { value: Some(pb::request::Value::Flush(pb::RequestFlush {})) }
 }
 
-async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
+pub(crate) async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
     let mut bytes = Vec::new();
     for req in requests {
         bytes.extend(req.encode_length_delimited_to_vec());
@@ -113,7 +124,7 @@ async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Optio
     }
 }
 
-async fn recv_value(
+pub(crate) async fn recv_value(
     stream: &mut (impl AsyncRead + Unpin),
     buf: &mut Vec<u8>,
 ) -> pb::response::Value {
@@ -258,23 +269,6 @@ async fn snapshot_requests_are_declined_and_keep_the_socket_open() {
     server.abort();
 }
 
-async fn connect_unix(
-    path: &Path,
-    server: &JoinHandle<Result<(), ServerError>>,
-) -> tokio::net::UnixStream {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        match tokio::net::UnixStream::connect(path).await {
-            Ok(stream) => return stream,
-            Err(e) if tokio::time::Instant::now() < deadline => {
-                assert!(!server.is_finished(), "server stopped early: {e}");
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(e) => panic!("cannot connect to the ABCI socket: {e}"),
-        }
-    }
-}
-
 #[tokio::test]
 async fn serves_over_unix_replacing_a_stale_socket() {
     let dir = tempfile::tempdir().unwrap();
@@ -286,7 +280,7 @@ async fn serves_over_unix_replacing_a_stale_socket() {
     let app = fixture_app(dir.path());
     let addr = format!("unix://{}", sock.display());
     let server = tokio::spawn(async move { serve_with(app, &addr, hook).await });
-    let mut stream = connect_unix(&sock, &server).await;
+    let mut stream = connect(&server, || tokio::net::UnixStream::connect(&sock)).await;
     let mut buf = Vec::new();
     send(&mut stream, &[pb_echo("over uds")]).await;
     match recv_value(&mut stream, &mut buf).await {

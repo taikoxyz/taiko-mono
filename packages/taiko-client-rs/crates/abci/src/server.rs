@@ -335,7 +335,7 @@ const fn method_name(req: &Request) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Maximum stock ABCI message size; checked before allocation.
 const MAX_ABCI_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
