@@ -45,7 +45,6 @@ mod tests;
 #[cfg(test)]
 pub(crate) use switch::etnaForkTimeCall;
 
-pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use own_l1::OwnL1;
 use validate::Validated;
 pub use validate::{Rejection, check_execution_size};
@@ -499,30 +498,6 @@ impl Verdicts {
     fn get(&self, hash: &Hash) -> Option<&Validated> {
         self.0.iter().find(|(kept, _)| kept == hash).map(|(_, validated)| validated)
     }
-
-    /// How many verdicts are kept.
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// Whether no verdict is kept.
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Forgets every verdict.
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
-/// Whether no Comet block has been committed in this generation.
-///
-/// CometBFT re-sends `InitChain` while the app reports height 0, so it is idempotent here.
-fn at_generation_start(state: &AppState) -> bool {
-    !state.has_generation_commit()
 }
 
 /// Rejects a persisted state that `params` or the state itself contradicts (see [`App::new`]).

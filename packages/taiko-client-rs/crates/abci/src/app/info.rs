@@ -7,16 +7,13 @@ use tendermint::{
 };
 
 use super::{
-    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, at_generation_start,
-    check_stored_state, classify, cometbft_height, contradiction_halt, finalize::Backoff, within,
+    APP_NAME, APP_VERSION, AbciError, App, ErrorClass, app_hash, check_stored_state, classify,
+    cometbft_height, contradiction_halt, finalize::Backoff, within,
 };
 use crate::{engine::Engine, l1::L1Source, store::AppState};
 
 /// Response code of a rejected `CheckTx` and of a failed `Query`.
-pub const CODE_REJECTED: u32 = 1;
-
-/// The `CheckTx` rejection log: user transactions travel over EL devp2p (Comet mempool `nop`).
-pub const CHECK_TX_LOG: &str = "transactions go to the execution layer";
+const CODE_REJECTED: u32 = 1;
 
 impl<L: L1Source, E: Engine> App<L, E> {
     /// Handles `Info`: the last committed height and its `app_hash`.
@@ -36,7 +33,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             );
         }
         let (last_block_height, last_block_app_hash) = match &self.state {
-            Some(state) if !at_generation_start(state) => {
+            Some(state) if state.has_generation_commit() => {
                 (cometbft_height(state.last_height), app_hash(state))
             }
             _ => (Height::from(0u32), AppHash::default()),
@@ -166,11 +163,12 @@ impl<L: L1Source, E: Engine> App<L, E> {
         Err(format!("unknown query path {:?}", String::from_utf8_lossy(path)))
     }
 
-    /// Handles `CheckTx`: rejects every transaction.
+    /// Handles `CheckTx`: rejects every transaction. User transactions travel over EL devp2p (Comet
+    /// mempool `nop`).
     pub(super) fn check_tx(&self, _req: request::CheckTx) -> response::CheckTx {
         response::CheckTx {
             code: Code::from(CODE_REJECTED),
-            log: CHECK_TX_LOG.to_string(),
+            log: "transactions go to the execution layer".to_string(),
             ..Default::default()
         }
     }

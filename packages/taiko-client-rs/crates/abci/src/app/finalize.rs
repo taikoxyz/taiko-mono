@@ -356,7 +356,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         tracing::info!(height = pending.last_height, hash = %pending.parent.hash, "block committed");
         self.state = self.pending.take();
-        self.verdicts.clear();
+        self.verdicts.0.clear();
         self.prepare_next_height();
         self.clear_halt();
         self.publish_state_metrics();

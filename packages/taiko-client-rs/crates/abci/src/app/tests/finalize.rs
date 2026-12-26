@@ -111,14 +111,14 @@ async fn the_verdict_cache_is_bounded_and_an_evicted_block_still_finalizes() {
         later.hash = Hash::Sha256([u8::try_from(round).unwrap(); 32]);
         assert_eq!(process(&mut app, later).await, response::ProcessProposal::Accept);
     }
-    assert_eq!(app.verdicts.len(), MAX_VERDICTS);
+    assert_eq!(app.verdicts.0.len(), MAX_VERDICTS);
     assert!(app.verdicts.get(&req.hash).is_none(), "the oldest verdict is evicted");
 
     // Processing a kept block again refreshes it instead of adding a second verdict.
     let mut kept = req.clone();
     kept.hash = Hash::Sha256([1; 32]);
     assert_eq!(process(&mut app, kept.clone()).await, response::ProcessProposal::Accept);
-    assert_eq!(app.verdicts.len(), MAX_VERDICTS);
+    assert_eq!(app.verdicts.0.len(), MAX_VERDICTS);
 
     finalize(&mut app, finalize_req(&req)).await.expect("the evicted block finalizes");
     assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(env.block.header.hash_slow()));
@@ -623,7 +623,7 @@ async fn commit_persists_the_pending_state_and_clears_the_cache() {
     let mut other = req.clone();
     other.hash = Hash::Sha256([7; 32]); // a competing proposal of the same height
     assert_eq!(process(&mut app, other).await, response::ProcessProposal::Accept);
-    assert_eq!(app.verdicts.len(), 2);
+    assert_eq!(app.verdicts.0.len(), 2);
 
     finalize(&mut app, finalize_req(&req)).await.expect("finalizes");
     let pending = app.pending.clone().expect("pending state");
@@ -636,7 +636,7 @@ async fn commit_persists_the_pending_state_and_clears_the_cache() {
     assert!(resp.data.is_empty());
     assert_eq!(app.state(), Some(&pending));
     assert_eq!(app.pending, None);
-    assert!(app.verdicts.is_empty(), "the cache is cleared");
+    assert!(app.verdicts.0.is_empty(), "the cache is cleared");
     assert_eq!(app.halt, None);
     assert_eq!(store.load().unwrap(), Some(pending.clone()));
     assert_eq!(fx.app(dir.path()).state(), Some(&pending), "a restarted app loads it");

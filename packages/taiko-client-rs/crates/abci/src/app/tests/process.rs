@@ -329,7 +329,7 @@ async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
             "never executed"
         );
     }
-    assert!(app.verdicts.is_empty());
+    assert!(app.verdicts.0.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -523,7 +523,7 @@ async fn invalid_execution_rejects_but_transient_execution_retries() {
         .new_payload_script
         .push_back(Ok(PayloadVerdict::Invalid("bad root".into())));
     assert_eq!(rejected(&mut app, &env).await, "payload_invalid");
-    assert!(app.verdicts.is_empty());
+    assert!(app.verdicts.0.is_empty());
     for script in [Ok(PayloadVerdict::Syncing), Err(EngineError::Transport("down".into()))] {
         app.engine().state().new_payload_script.push_back(script);
         assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
