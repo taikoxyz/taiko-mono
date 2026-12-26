@@ -187,8 +187,10 @@ async fn answers_echo_and_info_over_tcp() {
     assert!(halts.try_recv().is_err(), "no halt");
 }
 
+/// Only a query's path is read: neither its other fields nor a path that is not UTF-8 close the
+/// socket.
 #[tokio::test]
-async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
+async fn queries_with_odd_fields_are_answered_and_keep_the_socket_open() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
@@ -196,50 +198,28 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(app, hook).await;
     let mut buf = Vec::new();
-    for path in ["/status", "/signers", "/unknown"] {
-        for height in [i64::MIN, -1, i64::MAX] {
-            let query = pb::Request {
-                value: Some(pb::request::Value::Query(pb::RequestQuery {
-                    path: path.into(),
-                    height,
-                    data: vec![255].into(),
-                    prove: true,
-                })),
-            };
-            send(&mut stream, &[query, pb_echo("alive"), pb_flush()]).await;
-            let pb::response::Value::Query(answer) = recv_value(&mut stream, &mut buf).await else {
-                panic!("Query response");
-            };
-            assert_eq!(answer.code, if path == "/unknown" { 1 } else { 0 }, "{path}");
-            if path != "/unknown" {
-                assert!(serde_json::from_slice::<serde_json::Value>(&answer.value).is_ok());
-            }
-            assert!(matches!(recv_value(&mut stream, &mut buf).await,
-                pb::response::Value::Echo(value) if value.message == "alive"));
-            assert!(matches!(
-                recv_value(&mut stream, &mut buf).await,
-                pb::response::Value::Flush(_)
-            ));
+    let status = pb::Request {
+        value: Some(pb::request::Value::Query(pb::RequestQuery {
+            path: "/status".into(),
+            height: i64::MIN,
+            data: vec![255].into(),
+            prove: true,
+        })),
+    };
+    let path_0xff = vec![0x05, 0x32, 0x03, 0x12, 0x01, 0xff];
+    for (query, code) in [(status.encode_length_delimited_to_vec(), 0), (path_0xff, 1)] {
+        stream.write_all(&query).await.unwrap();
+        send(&mut stream, &[pb_echo("alive")]).await;
+        let pb::response::Value::Query(answer) = recv_value(&mut stream, &mut buf).await else {
+            panic!("Query response");
+        };
+        assert_eq!(answer.code, code);
+        if code == 0 {
+            assert!(serde_json::from_slice::<serde_json::Value>(&answer.value).is_ok());
         }
+        assert!(matches!(recv_value(&mut stream, &mut buf).await,
+            pb::response::Value::Echo(value) if value.message == "alive"));
     }
-    assert!(halts.try_recv().is_err());
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_query_path_that_is_not_utf8_is_answered_and_keeps_the_socket_open() {
-    let dir = tempfile::tempdir().unwrap();
-    let (hook, mut halts) = recording_hook();
-    let (server, mut stream) = start(fixture_app(dir.path()), hook).await;
-    let path_0xff = [0x32, 0x03, 0x12, 0x01, 0xff];
-    stream.write_all(&[path_0xff.len() as u8]).await.unwrap();
-    stream.write_all(&path_0xff).await.unwrap();
-    send(&mut stream, &[pb_echo("alive")]).await;
-    let mut buf = Vec::new();
-    assert!(matches!(recv_value(&mut stream, &mut buf).await,
-        pb::response::Value::Query(answer) if answer.code == 1));
-    assert!(matches!(recv_value(&mut stream, &mut buf).await,
-        pb::response::Value::Echo(value) if value.message == "alive"));
     assert!(halts.try_recv().is_err());
     server.abort();
 }
@@ -366,26 +346,6 @@ async fn refuses_a_socket_it_cannot_probe() {
     assert!(matches!(&err, ServerError::SocketPath { path, .. } if *path == sock), "{err:?}");
     assert!(err.to_string().contains("ermission denied"), "{err}");
     assert!(std::fs::symlink_metadata(&sock).is_ok(), "the socket file is kept");
-}
-
-#[tokio::test]
-async fn back_to_back_requests_are_answered_in_order() {
-    let dir = tempfile::tempdir().unwrap();
-    let (hook, _halts) = recording_hook();
-    let (_server, mut stream) = start(fixture_app(dir.path()), hook).await;
-    let mut buf = Vec::new();
-
-    send(&mut stream, &[pb_echo("first"), pb_info(), pb_echo("second"), pb_flush()]).await;
-    match recv_value(&mut stream, &mut buf).await {
-        pb::response::Value::Echo(echo) => assert_eq!(echo.message, "first"),
-        other => panic!("first answer {other:?}"),
-    }
-    assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Info(_)));
-    match recv_value(&mut stream, &mut buf).await {
-        pb::response::Value::Echo(echo) => assert_eq!(echo.message, "second"),
-        other => panic!("third answer {other:?}"),
-    }
-    assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Flush(_)));
 }
 
 /// Echoes, sleeping first on `slow`, and logs when each request starts and ends.

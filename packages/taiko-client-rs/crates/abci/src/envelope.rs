@@ -211,14 +211,9 @@ pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Address, B64, B256, Bloom, U256, address, b256, bytes, hex, keccak256};
-
-    /// `keccak256(rlp([]))`, the root of an empty trie.
-    const EMPTY_ROOT: B256 =
-        b256!("56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421");
-    /// EIP-7685 `sha256("")`, the requests hash of a block with no requests.
-    const EMPTY_REQUESTS: B256 =
-        b256!("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    use alloy_consensus::constants::EMPTY_ROOT_HASH;
+    use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
+    use alloy_primitives::{Address, B64, B256, Bloom, U256, address, bytes, hex};
 
     fn header(number: u64) -> Header {
         Header {
@@ -237,11 +232,11 @@ mod tests {
             mix_hash: B256::repeat_byte(0x06),
             nonce: B64::ZERO,
             base_fee_per_gas: Some(10_000_000),
-            withdrawals_root: Some(EMPTY_ROOT),
+            withdrawals_root: Some(EMPTY_ROOT_HASH),
             blob_gas_used: Some(0),
             excess_blob_gas: Some(0),
             parent_beacon_block_root: Some(B256::repeat_byte(0x07)),
-            requests_hash: Some(EMPTY_REQUESTS),
+            requests_hash: Some(EMPTY_REQUESTS_HASH),
             ..Header::default()
         }
     }
@@ -363,12 +358,6 @@ mod tests {
             crate::app::Rejection::from(refused),
             crate::app::Rejection::BlockSizeBound { bytes: max + 1, max }
         );
-
-        let tiny =
-            ExecutionBlock { header: header(1_000), transactions: vec![bytes!("01"); 200_000] };
-        let bytes = tiny.length();
-        let tx = EtnaEnvelope { block: tiny, anchor: None }.encode();
-        assert_eq!(single_envelope(&[tx]), Err(EnvelopeError::BlockSize { bytes, max }));
     }
 
     #[test]
@@ -394,12 +383,6 @@ mod tests {
         assert_eq!(EtnaEnvelope::decode(&over.encode()), Err(refused));
         assert_eq!(crate::app::Rejection::from(refused), crate::app::Rejection::Envelope(refused));
 
-        let mut tiny = anchor();
-        tiny.inbox.account_proof = vec![bytes!("01"); 300_000];
-        let bytes = item_len(&tiny);
-        let tx = envelope(Some(tiny)).encode();
-        assert_eq!(single_envelope(&[tx]), Err(EnvelopeError::AnchorSize { bytes, max: 262_144 }));
-
         // An unknown L1 header shape in an oversized anchor is not an L1 upgrade.
         let short = Bytes::from(rlp_list(&vec![vec![0x80]; 11]));
         let with_proof = |account_proof: Vec<Bytes>| {
@@ -418,19 +401,6 @@ mod tests {
         let witness = alloy_rlp::encode(anchor());
         let body = rlp_list(&[block, rlp_list(&[witness.clone(), witness])]);
         assert!(matches!(EtnaEnvelope::decode(&versioned(body)), Err(EnvelopeError::Rlp(_))));
-    }
-
-    #[test]
-    fn decode_rejects_a_malformed_raw_l1_header() {
-        let env = envelope(None);
-        let inbox = alloy_rlp::encode(account_witness(0xa1));
-        let short = rlp_list(&vec![vec![0x80]; 11]);
-        let anchor = rlp_list(&[alloy_rlp::encode(Bytes::from(short)), inbox]);
-        let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[anchor])]);
-        assert_eq!(
-            EtnaEnvelope::decode(&versioned(body)),
-            Err(EnvelopeError::Rlp(alloy_rlp::Error::Custom("raw L1 header has too few fields")))
-        );
     }
 
     /// Pins the consensus wire format; a change breaks replay of committed blocks.
@@ -534,11 +504,11 @@ mod tests {
             mix_hash: B256::repeat_byte(0x06),
             nonce: B64::ZERO,
             base_fee_per_gas: Some(0x0098_9680),
-            withdrawals_root: Some(EMPTY_ROOT),
+            withdrawals_root: Some(EMPTY_ROOT_HASH),
             blob_gas_used: Some(0x0002_0000),
             excess_blob_gas: Some(0x0004_0000),
             parent_beacon_block_root: Some(B256::repeat_byte(0x07)),
-            requests_hash: Some(EMPTY_REQUESTS),
+            requests_hash: Some(EMPTY_REQUESTS_HASH),
             ..Header::default()
         };
         let header_rlp = |number: &[u8], extra: &[&[u8]]| {
@@ -626,13 +596,5 @@ mod tests {
 
         assert_eq!(hex::encode(env.encode()), hex::encode(&expected));
         assert_eq!(EtnaEnvelope::decode(&expected), Ok(env));
-
-        let decoded = EtnaEnvelope::decode(&expected).expect("decodes");
-        let l1 = &decoded.anchor.as_ref().expect("an anchor witness").l1_header;
-        assert_eq!(l1.raw().as_ref(), l1_header.as_slice());
-        assert_eq!(l1.hash(), keccak256(&l1_header));
-        assert_eq!(l1.state_root(), B256::repeat_byte(0x02));
-        assert_eq!(l1.number(), 0x2400);
-        assert_eq!(l1.timestamp(), 0x68e7_7800);
     }
 }

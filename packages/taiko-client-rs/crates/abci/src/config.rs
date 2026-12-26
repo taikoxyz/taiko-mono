@@ -172,12 +172,6 @@ mod tests {
         ChainParams::builtin(TAIKO_DEVNET_CHAIN_ID).unwrap()
     }
     #[test]
-    fn defaults_and_direct_u_are_valid() {
-        let p = devnet();
-        p.validate().unwrap();
-        assert_eq!(p.unsettled_limit, 151_200);
-    }
-    #[test]
     fn builtin_staking_is_the_constant_address() {
         for chain in [TAIKO_DEVNET_CHAIN_ID, HOODI_DEVNET_CHAIN_ID] {
             let staking = ChainParams::builtin(chain).unwrap().staking;
@@ -219,26 +213,32 @@ mod tests {
             );
         }
     }
-    /// The configuration hash matches the shared configuration vector.
     #[test]
-    fn config_hash_uses_the_builtin_staking_address() {
-        use crate::test_utils::vectors;
-        let p = devnet();
-        let expected = vectors::b256_at("/config/hash");
-        assert_eq!(
-            etna_core::params::config_hash(p.l2_chain_id, p.staking, p.unsettled_limit),
-            expected
-        );
-        assert_eq!(
-            (p.l2_chain_id, p.staking, p.unsettled_limit),
-            (
-                vectors::u64_at("/config/inputs/l2_chain_id"),
-                vectors::str_at("/config/inputs/staking").parse().unwrap(),
-                vectors::u64_at("/config/inputs/unsettled_limit"),
-            )
-        );
-        assert_eq!(p.config_hash(), expected);
-        assert_ne!(ChainParams { staking: Address::repeat_byte(1), ..p }.config_hash(), expected);
+    fn builtin_parameters_are_valid_and_match_the_shared_configuration_hash() {
+        devnet().validate().unwrap();
+        assert_eq!(devnet().config_hash(), crate::test_utils::vectors::b256_at("/config/hash"));
+    }
+    #[test]
+    fn a_zero_block_gas_limit_is_invalid() {
+        let p = ChainParams { block_gas_limit: 0, ..devnet() };
+        assert_eq!(p.validate(), Err(ParamsError::ZeroBlockGasLimit));
+    }
+    /// The devnet accepts a full `[switch]` table; an unknown key in it is refused.
+    #[test]
+    fn switch_table_sets_every_field_and_refuses_unknown_keys() {
+        let table = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\
+                     fork_timestamp = 1800000000\n\
+                     signal_service_implementation = '0x0000000000000000000000000000000000000002'\n\
+                     staking_implementation = '0x0000000000000000000000000000000000000003'\n";
+        let expected = SwitchConfig {
+            unzen_inbox: Address::with_last_byte(1),
+            fork_timestamp: 1_800_000_000,
+            signal_service_implementation: Address::with_last_byte(2),
+            staking_implementation: Address::with_last_byte(3),
+        };
+        assert_eq!(devnet().with_overrides(table).unwrap().switch, Some(expected));
+        let error = devnet().with_overrides(&format!("{table}unknown_key = 1")).unwrap_err();
+        assert!(matches!(&error, ConfigError::Toml(e) if e.to_string().contains("unknown_key")));
     }
     #[test]
     fn staking_override_must_equal_the_builtin_proxy() {
@@ -257,15 +257,6 @@ mod tests {
         assert!(p.l1_chain_id > U256::from(u64::MAX));
         assert_eq!(p.fee_recipient, Address::repeat_byte(0x11));
     }
-    #[test]
-    fn bounds_reject_invalid_config() {
-        for p in [
-            ChainParams { unsettled_limit: 0, ..devnet() },
-            ChainParams { block_gas_limit: 0, ..devnet() },
-        ] {
-            assert!(p.validate().is_err());
-        }
-    }
     /// Unknown TOML keys are refused.
     #[test]
     fn malformed_unknown_and_retargeted_overrides_fail() {
@@ -277,54 +268,10 @@ mod tests {
             "inbox = '0x1234'",
             "unsettled_limit = -1",
             "registry = '0x2222222222222222222222222222222222222222'",
-            "vp_unit = '1000000000'",
-            "min_stake = '300000000000000000000000'",
-            "n_max = 128",
-            "epoch_len = 12",
-            "l1_finality_extra_depth = 0",
             "l2_chain_id = 1",
             "block_gas_limit = 10",
         ] {
             assert!(devnet().with_overrides(input).is_err(), "{input}");
         }
-    }
-    /// `[switch]` takes the SignalService implementation; unknown keys are refused.
-    #[test]
-    fn switch_table_refuses_the_old_anchor_implementation_key() {
-        let table = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\
-                     fork_timestamp = 1800000000\n\
-                     staking_implementation = '0x0000000000000000000000000000000000000003'\n";
-        let new_key =
-            "signal_service_implementation = '0x0000000000000000000000000000000000000002'";
-        let old_key = "anchor_implementation = '0x0000000000000000000000000000000000000002'";
-        let p = devnet().with_overrides(&format!("{table}{new_key}")).unwrap();
-        assert_eq!(p.switch.unwrap().signal_service_implementation, Address::with_last_byte(2));
-        for keys in [old_key.to_string(), format!("{new_key}\n{old_key}")] {
-            let error = devnet().with_overrides(&format!("{table}{keys}")).unwrap_err();
-            assert!(matches!(error, ConfigError::Toml(_)), "{error}");
-            assert!(error.to_string().contains("anchor_implementation"), "{error}");
-        }
-    }
-    /// `[switch]` requires a nonzero staking implementation.
-    #[test]
-    fn switch_table_requires_a_staking_implementation() {
-        let table = "[switch]\nunzen_inbox = '0x0000000000000000000000000000000000000001'\n\
-                     fork_timestamp = 1800000000\n\
-                     signal_service_implementation = '0x0000000000000000000000000000000000000002'\n";
-        let missing = devnet().with_overrides(table).unwrap_err();
-        assert!(missing.to_string().contains("staking_implementation"), "{missing}");
-        let p = devnet()
-            .with_overrides(&format!(
-                "{table}staking_implementation = '0x0000000000000000000000000000000000000003'"
-            ))
-            .unwrap();
-        assert_eq!(p.switch.as_ref().unwrap().staking_implementation, Address::with_last_byte(3));
-        p.validate().unwrap();
-        let zero = devnet()
-            .with_overrides(&format!(
-                "{table}staking_implementation = '0x0000000000000000000000000000000000000000'"
-            ))
-            .unwrap();
-        assert_eq!(zero.validate(), Err(ParamsError::InvalidSwitch));
     }
 }

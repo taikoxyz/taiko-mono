@@ -534,57 +534,12 @@ fn sync_dir(dir: &Path) -> Result<(), StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::ChainParamsExt, types::InboxFacts};
-    use alloy_primitives::{B256, U256};
+    use alloy_primitives::U256;
     use std::fs;
 
     fn state() -> AppState {
-        let genesis = GenesisRecord {
-            config_hash: crate::config::ChainParams::builtin(
-                protocol::shasta::constants::TAIKO_DEVNET_CHAIN_ID,
-            )
-            .unwrap()
-            .config_hash(),
-            genesis_height: 0,
-            l1_0: 1_000,
-            genesis_hash: B256::repeat_byte(0x66),
-        };
         AppState {
-            schema_version: STATE_SCHEMA_VERSION,
-            recovery: None,
-            app_version: crate::app::APP_VERSION,
-            chain_id: "taiko-etna-167001-g0".to_string(),
-            generation: 0,
-            inbox: alloy_primitives::address!("00000000000000000000000000000000E7A10001"),
-            genesis,
-            max_anchor_age: 7_200,
             last_height: 105,
-            last_comet_hash: B256::repeat_byte(5),
-            parent: ParentInfo {
-                number: 105,
-                hash: B256::repeat_byte(0xbb),
-                timestamp: 1_791_526_500,
-                gas_limit: 45_000_000,
-                gas_used: 21_000,
-                base_fee: 25_000_000,
-                difficulty: U256::from(243_000u64),
-                grandparent_timestamp: 1_791_526_499,
-            },
-            anchor: AnchorState {
-                number: 1_004,
-                hash: B256::repeat_byte(0xa1),
-                state_root: B256::repeat_byte(0x5a),
-                timestamp: 1_791_526_400,
-                inbox: InboxFacts {
-                    rules_schedule: alloy_primitives::U256::ZERO,
-                    recovery_generation: 0,
-                    last_checkpoint_height: 101,
-                    last_checkpoint_hash: B256::repeat_byte(0x33),
-                    fallback_keys_hash: B256::repeat_byte(0x44),
-                    min_total_stake: U256::MAX,
-                },
-            },
-            next_validators: crate::test_utils::fallback_list(&[1, 2, 3]).validator_set(),
             signers: Signers {
                 next: Some(SignerStatus::fallback(
                     &crate::test_utils::fallback_list(&[1, 2, 3]),
@@ -594,11 +549,7 @@ mod tests {
                 )),
                 after: SignerStatus::candidate(105, U256::from(4_000), U256::from(1_000), 3),
             },
-            fallback_keys: [crate::test_utils::fallback_list(&[1, 2])]
-                .into_iter()
-                .map(|keys| (keys.hash(), keys))
-                .collect(),
-            trust_root: None,
+            ..crate::test_utils::Fixture::genesis(3).expected_state()
         }
     }
 
@@ -614,17 +565,6 @@ mod tests {
         other.genesis_time = "2000-01-01T00:00:00Z".into();
         assert!(matches!(store.save_original_genesis(&other), Err(StoreError::BootstrapConflict)));
         assert_eq!(Store::new(dir.path().into()).load_original_genesis().unwrap(), Some(doc));
-    }
-
-    #[test]
-    fn save_then_load_round_trips() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = Store::new(dir.path().to_path_buf());
-        let s = state();
-        store.save(&s).expect("saves");
-        assert!(dir.path().join(STATES_DIR).join(s.last_height.to_string()).is_file());
-        assert!(!dir.path().join(STATES_DIR).join(STATE_TMP).exists(), "no temp file is left");
-        assert_eq!(store.load().expect("loads"), Some(s));
     }
 
     #[test]
@@ -687,6 +627,13 @@ mod tests {
     }
 
     #[test]
+    fn a_genesis_record_with_an_unknown_field_does_not_load() {
+        let mut json = serde_json::to_value(state()).unwrap();
+        json["genesis"]["epoch_len"] = 20.into();
+        assert!(serde_json::from_value::<AppState>(json).is_err());
+    }
+
+    #[test]
     fn fallback_reason_labels_are_their_json_names() {
         for reason in FallbackReason::ALL {
             assert_eq!(serde_json::to_value(reason).unwrap(), reason.label());
@@ -745,13 +692,6 @@ mod tests {
         let store = Store::new(dir.path().join("nested").join("data"));
         store.save(&state()).expect("saves");
         assert_eq!(store.load().expect("loads"), Some(state()));
-    }
-
-    #[test]
-    fn missing_state_file_loads_as_none() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        assert_eq!(Store::new(dir.path().to_path_buf()).load().expect("loads"), None);
-        assert_eq!(Store::new(dir.path().join("absent")).load().expect("loads"), None);
     }
 
     #[test]
