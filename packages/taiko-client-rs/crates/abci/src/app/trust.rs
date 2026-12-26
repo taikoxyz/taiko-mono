@@ -103,16 +103,16 @@ impl Trust {
 
     /// Publishes the trust gauges for a chain committed up to `head`.
     fn publish_metrics(&self, head: u64) {
-        use crate::metrics::{AbciMetrics, set_u64};
-        AbciMetrics::checkpoint_trust_phase().set(match self.phase() {
+        use crate::metrics::{METRICS, set_u64};
+        METRICS.checkpoint_trust_phase.set(match self.phase() {
             TrustPhase::Acquiring => 0,
             TrustPhase::CatchingUp => 1,
             TrustPhase::Ready => 2,
         });
         let (l1_number, height) = self.target.as_ref().map_or((0, 0), |t| (t.l1_number, t.height));
-        set_u64(AbciMetrics::checkpoint_target_l1(), l1_number);
-        set_u64(AbciMetrics::checkpoint_target_l2(), height);
-        set_u64(AbciMetrics::checkpoint_distance(), height.saturating_sub(head));
+        set_u64(&METRICS.checkpoint_target_l1, l1_number);
+        set_u64(&METRICS.checkpoint_target_l2, height);
+        set_u64(&METRICS.checkpoint_distance, height.saturating_sub(head));
     }
 }
 

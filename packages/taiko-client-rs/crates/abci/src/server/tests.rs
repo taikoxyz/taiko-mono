@@ -451,7 +451,7 @@ async fn a_stopped_worker_fails_further_calls() {
     let err = service.call(echo("boom")).await.unwrap_err();
     assert!(err.to_string().contains("boom"), "{err}");
     assert_eq!(tokio::time::timeout(WAIT, worker).await.unwrap().unwrap(), err.to_string());
-    assert_eq!(AbciMetrics::halted().get(), 1, "a safety halt raises the halted gauge");
+    assert_eq!(METRICS.halted.get(), 1, "a safety halt raises the halted gauge");
     let err = service.call(echo("late")).await.unwrap_err();
     assert_eq!(err.to_string(), WorkerGone.to_string());
 }

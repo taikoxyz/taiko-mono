@@ -33,7 +33,7 @@ use crate::{
     envelope::{EtnaEnvelope, ExecutionBlock, single_envelope},
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{L1Source, OwnFinality, RawL1Header, ReadBounded, own_finality},
-    metrics::AbciMetrics,
+    metrics::METRICS,
     store::{AppState, SignerStatus, Signers},
     types::{AnchorState, ParentInfo},
     wire::validators_hash,
@@ -49,7 +49,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &mut self,
         req: request::FinalizeBlock,
     ) -> Result<response::FinalizeBlock, AbciError> {
-        let _timer = AbciMetrics::finalize_seconds().start_timer();
+        let _timer = METRICS.finalize_seconds.start_timer();
         let height = req.height.value();
         let Some(state) = &self.state else {
             return Err(AbciError::Uninitialized("FinalizeBlock"));

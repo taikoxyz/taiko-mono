@@ -13,14 +13,14 @@ use super::{
 };
 use crate::{
     l1::L1Error,
-    metrics::AbciMetrics,
+    metrics::METRICS,
     store::FallbackReason,
     test_utils::{in_own_process, test_key},
 };
 
 /// `abci_process_rejected_total{reason = label}`.
 fn rejected(label: &str) -> u64 {
-    AbciMetrics::process_rejected().with_label_values(&[label]).get()
+    METRICS.process_rejected.with_label_values(&[label]).get()
 }
 
 #[tokio::test]
@@ -32,30 +32,30 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     set_anchor_age(&mut app, 7_100);
-    AbciMetrics::l1_finality_lag().set(-1);
-    AbciMetrics::generation().set(-1);
+    METRICS.l1_finality_lag.set(-1);
+    METRICS.generation.set(-1);
 
     let env = propose(&mut app).await;
     let (resp, req) = judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept);
     decide(&mut app, &req).await;
 
-    assert_eq!(AbciMetrics::proposals_built().get(), 1);
-    assert_eq!(AbciMetrics::process_accepted().get(), 1);
-    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), 1);
-    assert_eq!(AbciMetrics::finalize_seconds().get_sample_count(), 1);
+    assert_eq!(METRICS.proposals_built.get(), 1);
+    assert_eq!(METRICS.process_accepted.get(), 1);
+    assert_eq!(METRICS.process_seconds.get_sample_count(), 1);
+    assert_eq!(METRICS.finalize_seconds.get_sample_count(), 1);
     // The fixture L1 finalizes exactly the committed anchor block.
-    assert_eq!(AbciMetrics::l1_finality_lag().get(), 0);
+    assert_eq!(METRICS.l1_finality_lag.get(), 0);
     let status = app.status().unwrap();
-    assert_eq!(AbciMetrics::head().get(), i64::try_from(status.head).unwrap());
-    assert_eq!(AbciMetrics::generation().get(), i64::try_from(status.generation).unwrap());
+    assert_eq!(METRICS.head.get(), i64::try_from(status.head).unwrap());
+    assert_eq!(METRICS.generation.get(), i64::try_from(status.generation).unwrap());
     assert_eq!(
-        AbciMetrics::unsettled_depth().get(),
+        METRICS.unsettled_depth.get(),
         i64::try_from(status.head - status.last_checkpoint_height).unwrap()
     );
-    assert_eq!(AbciMetrics::anchor_age_seconds().get(), 7_100);
-    assert_eq!(AbciMetrics::max_anchor_age_seconds().get(), 7_200);
-    assert_eq!(AbciMetrics::halted().get(), 0);
+    assert_eq!(METRICS.anchor_age_seconds.get(), 7_100);
+    assert_eq!(METRICS.max_anchor_age_seconds.get(), 7_200);
+    assert_eq!(METRICS.halted.get(), 0);
 }
 
 /// The values of the signing gauges for the `next` and `after` sets.
@@ -69,13 +69,13 @@ struct SigningGauges {
 
 /// The signing gauges as published now; every reason series is 0 or 1.
 fn signing_gauges() -> SigningGauges {
-    let source = |set: &str| AbciMetrics::signing_source().with_label_values(&[set]).get();
+    let source = |set: &str| METRICS.signing_source.with_label_values(&[set]).get();
     let raised = |set: &str| -> Vec<&'static str> {
         FallbackReason::ALL
             .iter()
             .map(|reason| reason.label())
             .filter(|label| {
-                let value = AbciMetrics::fallback_reason().with_label_values(&[set, label]).get();
+                let value = METRICS.fallback_reason.with_label_values(&[set, label]).get();
                 assert!(value == 0 || value == 1, "{set}/{label} = {value}");
                 value == 1
             })
@@ -84,8 +84,8 @@ fn signing_gauges() -> SigningGauges {
     SigningGauges {
         sources: (source("next"), source("after")),
         reasons: (raised("next"), raised("after")),
-        total: AbciMetrics::candidate_total_stake().get(),
-        min: AbciMetrics::min_total_stake().get(),
+        total: METRICS.candidate_total_stake.get(),
+        min: METRICS.min_total_stake.get(),
     }
 }
 
@@ -132,13 +132,13 @@ async fn gauges_follow_a_mode_switch() {
 
     drop(app);
     for set in ["next", "after"] {
-        AbciMetrics::signing_source().with_label_values(&[set]).set(-1);
+        METRICS.signing_source.with_label_values(&[set]).set(-1);
         for reason in FallbackReason::ALL {
-            AbciMetrics::fallback_reason().with_label_values(&[set, reason.label()]).set(1);
+            METRICS.fallback_reason.with_label_values(&[set, reason.label()]).set(1);
         }
     }
-    AbciMetrics::candidate_total_stake().set(-1.0);
-    AbciMetrics::min_total_stake().set(-1.0);
+    METRICS.candidate_total_stake.set(-1.0);
+    METRICS.min_total_stake.set(-1.0);
     let _app = fx.app(dir.path());
     assert_eq!(signing_gauges(), expected, "the restarted app publishes its store's sets");
 }
@@ -155,18 +155,18 @@ async fn refusals_count_by_reason_and_raise_halted() {
     app.l1().state().fail = Some(L1Error::Rpc("down".into()));
     let req = prepare_req(&app, next_height(&app), bft_time(&app));
     assert!(prepare(&mut app, req).await.is_empty());
-    assert_eq!(AbciMetrics::proposals_placeholder().get(), 1);
-    assert_eq!(AbciMetrics::halted().get(), 1);
+    assert_eq!(METRICS.proposals_placeholder.get(), 1);
+    assert_eq!(METRICS.halted.get(), 1);
 
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![]);
     assert_eq!(process(&mut app, req).await, response::ProcessProposal::Reject);
     assert_eq!(rejected("placeholder_proposal"), 1);
-    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), 1);
-    assert_eq!(AbciMetrics::halted().get(), 1);
+    assert_eq!(METRICS.process_seconds.get_sample_count(), 1);
+    assert_eq!(METRICS.halted.get(), 1);
 
     app.l1().state().fail = None;
     let env = propose(&mut app).await;
-    assert_eq!(AbciMetrics::halted().get(), 0);
+    assert_eq!(METRICS.halted.get(), 0);
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
-    assert_eq!(AbciMetrics::halted().get(), 0);
+    assert_eq!(METRICS.halted.get(), 0);
 }

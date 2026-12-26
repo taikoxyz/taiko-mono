@@ -19,7 +19,7 @@ use crate::{
     config::{ChainParams, ConfigError},
     engine::{Engine, EngineError, PayloadVerdict},
     l1::{L1Error, L1Source},
-    metrics::{AbciMetrics, publish_signers, set_u64},
+    metrics::{METRICS, publish_signers, set_u64},
     rules::{RuleViolation, check_chain_id},
     store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
 };
@@ -428,7 +428,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return;
         }
         self.halt = Some(reason.to_string());
-        AbciMetrics::halted().set(1);
+        METRICS.halted.set(1);
     }
 
     /// Points the EL at block `hash` at `number`, which it fetches from its peers and executes. The
@@ -446,23 +446,23 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Clears the liveness-pause reason after an accepted or built proposal or a commit.
     fn clear_halt(&mut self) {
         self.halt = None;
-        AbciMetrics::halted().set(0);
+        METRICS.halted.set(0);
     }
 
     /// Publishes the committed state's gauges (no-op before `InitChain`).
     fn publish_state_metrics(&self) {
         let Some(state) = self.state.as_ref() else { return };
-        set_u64(AbciMetrics::head(), state.last_height);
-        set_u64(AbciMetrics::generation(), state.generation);
+        set_u64(&METRICS.head, state.last_height);
+        set_u64(&METRICS.generation, state.generation);
         set_u64(
-            AbciMetrics::unsettled_depth(),
+            &METRICS.unsettled_depth,
             state.last_height.saturating_sub(state.anchor.inbox.last_checkpoint_height),
         );
         set_u64(
-            AbciMetrics::anchor_age_seconds(),
+            &METRICS.anchor_age_seconds,
             state.parent.timestamp.saturating_sub(state.anchor.timestamp),
         );
-        set_u64(AbciMetrics::max_anchor_age_seconds(), state.max_anchor_age);
+        set_u64(&METRICS.max_anchor_age_seconds, state.max_anchor_age);
         publish_signers(&state.signers);
     }
 }

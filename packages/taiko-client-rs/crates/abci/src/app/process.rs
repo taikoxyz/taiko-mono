@@ -14,7 +14,7 @@ use crate::{
     engine::{Engine, PayloadVerdict},
     envelope::{AnchorWitness, single_envelope},
     l1::{L1Source, OwnFinality, own_finality},
-    metrics::AbciMetrics,
+    metrics::METRICS,
     store::AppState,
 };
 
@@ -27,7 +27,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &mut self,
         req: request::ProcessProposal,
     ) -> Result<response::ProcessProposal, AbciError> {
-        let _timer = AbciMetrics::process_seconds().start_timer();
+        let _timer = METRICS.process_seconds.start_timer();
         let height = req.height.value();
         let verdict = match &self.state {
             None => return Err(AbciError::Uninitialized("ProcessProposal")),
@@ -48,7 +48,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         match verdict {
             Ok(validated) => {
                 tracing::debug!(height, hash = %req.hash, "proposal accepted");
-                AbciMetrics::process_accepted().inc();
+                METRICS.process_accepted.inc();
                 self.clear_halt();
                 self.verdicts.insert(req.hash, validated);
                 Ok(response::ProcessProposal::Accept)
@@ -57,7 +57,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 if rejection.requires_dependency_repair() {
                     return Err(AbciError::SafetyHalt(rejection.to_string()));
                 }
-                AbciMetrics::process_rejected().with_label_values(&[rejection.label()]).inc();
+                METRICS.process_rejected.with_label_values(&[rejection.label()]).inc();
                 self.note_rejection("ProcessProposal", height, &rejection);
                 Ok(response::ProcessProposal::Reject)
             }

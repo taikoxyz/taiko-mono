@@ -23,7 +23,7 @@ use crate::{
     app::{AbciError, App},
     engine::Engine,
     l1::L1Source,
-    metrics::AbciMetrics,
+    metrics::METRICS,
 };
 
 /// The process exit code after a safety halt.
@@ -209,7 +209,7 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
                 %message,
                 "safety halt: stopping the node before serving; an operator must investigate"
             );
-            AbciMetrics::halted().set(1);
+            METRICS.halted.set(1);
             halt.halt(&message);
         }
         return Err(ServerError::Alignment(message));
@@ -290,7 +290,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
                         %message,
                         "safety halt: stopping the node; an operator must investigate"
                     );
-                    AbciMetrics::halted().set(1);
+                    METRICS.halted.set(1);
                     halt.halt(&message);
                     return message;
                 }
@@ -310,7 +310,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
                     %reason,
                     "safety halt: stopping the node; an operator must investigate"
                 );
-                AbciMetrics::halted().set(1);
+                METRICS.halted.set(1);
                 let message = format!("safety halt in {method}: {reason}");
                 let _ = reply.send(Err(message.clone().into()));
                 halt.halt(&message);
