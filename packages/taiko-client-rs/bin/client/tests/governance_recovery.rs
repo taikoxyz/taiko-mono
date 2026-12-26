@@ -53,14 +53,13 @@ async fn governance_recovery_command_produces_and_lands() -> Result<()> {
         c.stop_node(0).await;
         let old_seven =
             f.l2.provider.get_block_by_number(7.into()).await?.context("old block7")?.header.hash;
-        let old_chain = c.chain_id()?;
         let old_signing_path = c.signing_state_path(0);
         let old_signing_state = fs::read(&old_signing_path)?;
         let r = recover_and_finalize(&f, 6).await?;
         let installed = commands.fresh_stores("first")?;
         // The EL keeps the old canonical suffix above c: the start decision takes it as c.
         let mut node = commands.start_recovered(&installed, "first").await?;
-        assert_ne!(installed.genesis()?.chain_id, old_chain);
+        assert_ne!(installed.genesis()?.chain_id, c.chain_id);
         wait_committed(&c.cmt, 7, &mut node).await?;
         let status = c.cmt.abci_status().await?;
         assert_eq!((status.generation, status.trust_phase), (1, TrustPhase::Ready));
