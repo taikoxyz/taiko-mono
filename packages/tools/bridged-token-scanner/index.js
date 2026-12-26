@@ -89,7 +89,7 @@ async function withRetry(fn, retries = 3, delayMs = 1000) {
         }
       }
 
-      const chunkSize = 10000;
+      const chunkSize = 5000;
       let endBlock = toBlock === "latest" ? latestBlock : Number(toBlock);
 
       const csvHeaders = [
