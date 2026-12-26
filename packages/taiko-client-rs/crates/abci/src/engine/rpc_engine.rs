@@ -40,14 +40,10 @@ fn recovery_read_error(error: TransportError) -> EngineError {
 /// [`Engine`] over alethia-reth's JSON-RPC endpoints.
 #[derive(Clone, Debug)]
 pub struct RpcEngine {
-    /// Public L2 JSON-RPC provider.
+    /// Public L2 JSON-RPC provider; errors name it by its flag, `l2.http`.
     l2: RootProvider,
-    /// The public endpoint's flag label, safe to include in errors and Debug output.
-    l2_endpoint: String,
-    /// Engine API client over the JWT-authenticated endpoint.
+    /// Engine API client over the JWT-authenticated endpoint; errors name it `l2.auth`.
     auth: EngineClient,
-    /// The authenticated endpoint's flag label, safe to include in errors and Debug output.
-    auth_endpoint: String,
 }
 
 impl RpcEngine {
@@ -55,10 +51,9 @@ impl RpcEngine {
     async fn header(&self, at: BlockNumberOrTag) -> Result<Option<Header>, EngineError> {
         let requested = at.as_number();
         let block = self.l2.get_block_by_number(at).await.map_err(|error| match requested {
-            Some(number) => transport_error(
-                format!("eth_getBlockByNumber({number}) at {}", self.l2_endpoint),
-                error,
-            ),
+            Some(number) => {
+                transport_error(format!("eth_getBlockByNumber({number}) at l2.http"), error)
+            }
             None => recovery_read_error(error),
         })?;
         let Some(block) = block else {
@@ -110,28 +105,20 @@ impl RpcEngine {
             ))
         })?;
         let timeout = http_timeout_for(call_timeout);
-        let (l2_endpoint, auth_endpoint) = ("l2.http".to_owned(), "l2.auth".to_owned());
         Ok(Self::from_parts(
             connect_http_with_timeout(l2_http, timeout),
-            l2_endpoint,
             build_jwt_http_provider(l2_auth, secret, timeout),
-            auth_endpoint,
         ))
     }
 
     /// Wraps already-built providers; the caller supplies the transport trust boundary.
-    pub fn from_parts(
-        l2: RootProvider,
-        l2_endpoint: String,
-        auth: RootProvider,
-        auth_endpoint: String,
-    ) -> Self {
-        Self { l2, l2_endpoint, auth: EngineClient::new(auth), auth_endpoint }
+    pub fn from_parts(l2: RootProvider, auth: RootProvider) -> Self {
+        Self { l2, auth: EngineClient::new(auth) }
     }
 
     /// The failed Engine API call `method` as an [`EngineError`] ([`client_error`]).
-    fn auth_error(&self, method: &str, err: RpcClientError) -> EngineError {
-        client_error(format!("{method} at {}", self.auth_endpoint), err)
+    fn auth_error(method: &str, err: RpcClientError) -> EngineError {
+        client_error(format!("{method} at l2.auth"), err)
     }
 
     /// `engine_forkchoiceUpdatedV4` with `attrs` on `parent_hash` (must answer `VALID` with a
@@ -153,7 +140,7 @@ impl RpcEngine {
         };
         let updated = match self.auth.engine_forkchoice_updated_v4(state, Some(attrs)).await {
             Ok(updated) => updated,
-            Err(error) => self.repaired_reply::<ForkchoiceUpdated>(
+            Err(error) => Self::repaired_reply::<ForkchoiceUpdated>(
                 "engine_forkchoiceUpdatedV4",
                 error,
                 Some("payloadStatus"),
@@ -167,14 +154,13 @@ impl RpcEngine {
             .auth
             .engine_get_payload_v6(payload_id)
             .await
-            .map_err(|e| self.auth_error("engine_getPayloadV6", e))?;
+            .map_err(|e| Self::auth_error("engine_getPayloadV6", e))?;
         Ok((envelope.execution_payload, root))
     }
 
     /// Accepts a reply alloy refused only when it is an `INVALID` status without diagnostic text
     /// ([`repair_invalid`]); otherwise returns `err` as an integrity error.
     fn repaired_reply<T: serde::de::DeserializeOwned>(
-        &self,
         method: &str,
         err: RpcClientError,
         status_key: Option<&str>,
@@ -184,7 +170,7 @@ impl RpcEngine {
         {
             return Ok(reply);
         }
-        Err(self.auth_error(method, err))
+        Err(Self::auth_error(method, err))
     }
 }
 
@@ -260,12 +246,12 @@ impl Engine for RpcEngine {
     async fn check_capabilities(&self) -> Result<(), EngineError> {
         self.auth.check_engine_capabilities().await.map_err(|e| match e {
             RpcClientError::EngineMethodsUnsupported { .. } => {
-                EngineError::Setup(format!("{}: {e}", self.auth_endpoint))
+                EngineError::Setup(format!("l2.auth: {e}"))
             }
             RpcClientError::Rpc(ref error) if rpc::client::is_refusal(error) => {
-                EngineError::Setup(format!("{}: {e}", self.auth_endpoint))
+                EngineError::Setup(format!("l2.auth: {e}"))
             }
-            e => self.auth_error("engine_exchangeCapabilities", e),
+            e => Self::auth_error("engine_exchangeCapabilities", e),
         })
     }
 
@@ -302,8 +288,7 @@ impl Engine for RpcEngine {
         }
         match self.auth.engine_new_payload_v5(&payload, root).await {
             Ok(status) => Ok(verdict(status.status)),
-            Err(e) => self
-                .repaired_reply::<PayloadStatus>("engine_newPayloadV5", e, None)
+            Err(e) => Self::repaired_reply::<PayloadStatus>("engine_newPayloadV5", e, None)
                 .map(|status| verdict(status.status)),
         }
     }
@@ -322,13 +307,12 @@ impl Engine for RpcEngine {
         };
         match self.auth.engine_forkchoice_updated_v4(state, None).await {
             Ok(updated) => Ok(verdict(updated.payload_status.status)),
-            Err(e) => self
-                .repaired_reply::<ForkchoiceUpdated>(
-                    "engine_forkchoiceUpdatedV4",
-                    e,
-                    Some("payloadStatus"),
-                )
-                .map(|updated| verdict(updated.payload_status.status)),
+            Err(e) => Self::repaired_reply::<ForkchoiceUpdated>(
+                "engine_forkchoiceUpdatedV4",
+                e,
+                Some("payloadStatus"),
+            )
+            .map(|updated| verdict(updated.payload_status.status)),
         }
     }
 
@@ -352,7 +336,7 @@ impl Engine for RpcEngine {
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let call = format!("eth_getStorageAt at {}", self.l2_endpoint);
+        let call = "eth_getStorageAt at l2.http";
         let client = self.l2.client();
         let at = BlockId::hash_canonical(hash);
         let requests = slots
@@ -364,7 +348,7 @@ impl Engine for RpcEngine {
         let mut transport = client.transport().clone();
         let reply = async { transport.ready().await?.call(RequestPacket::Batch(requests)).await }
             .await
-            .map_err(|error| transport_error(call.clone(), error))?;
+            .map_err(|error| transport_error(call.to_owned(), error))?;
         let replies = match reply {
             ResponsePacket::Batch(replies) => replies,
             ResponsePacket::Single(Response {
@@ -466,9 +450,7 @@ mod tests {
         let (l2, auth) = (Asserter::new(), Asserter::new());
         let engine = RpcEngine::from_parts(
             ProviderBuilder::default().connect_mocked_client(l2.clone()),
-            L2.to_string(),
             ProviderBuilder::default().connect_mocked_client(auth.clone()),
-            AUTH.to_string(),
         );
         Mocked { engine, l2, auth }
     }
@@ -964,7 +946,7 @@ mod tests {
             let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
             assert!(
                 matches!(&err, EngineError::BadReply(msg)
-                    if msg.contains(AUTH) && msg.contains("engine_newPayloadV5")),
+                    if msg.contains("l2.auth") && msg.contains("engine_newPayloadV5")),
                 "{reply}: {err:?}"
             );
             assert!(!err.is_retryable(), "{reply}");
@@ -1038,7 +1020,7 @@ mod tests {
         let err = m.engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err();
         assert!(
             matches!(&err, EngineError::ErrorReply { call, code: -38002, message }
-                if call.contains(AUTH) && call.contains("engine_forkchoiceUpdatedV4")
+                if call.contains("l2.auth") && call.contains("engine_forkchoiceUpdatedV4")
                     && message == "Invalid forkchoice state"),
             "{err:?}"
         );
@@ -1077,7 +1059,7 @@ mod tests {
         let err = m.engine.header_by_number(1).await.unwrap_err();
         assert!(
             matches!(&err, EngineError::ErrorReply { call, code: -32000, .. }
-                if call.contains(L2) && call.contains("eth_getBlockByNumber")),
+                if call.contains("l2.http") && call.contains("eth_getBlockByNumber")),
             "{err:?}"
         );
         assert!(err.is_retryable(), "a server-range error is transient");
@@ -1255,7 +1237,7 @@ mod tests {
         let err = m.engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err();
         assert!(
             matches!(&err, EngineError::Transport(msg)
-                if msg.contains(AUTH) && msg.contains("engine_forkchoiceUpdatedV4")),
+                if msg.contains("l2.auth") && msg.contains("engine_forkchoiceUpdatedV4")),
             "{err:?}"
         );
         assert!(err.is_retryable());
@@ -1307,8 +1289,10 @@ mod tests {
         let engine =
             RpcEngine::new(endpoint("http"), endpoint("http"), jwt, Duration::from_secs(1))
                 .unwrap();
-        let call_error = engine
-            .auth_error("engine_getPayloadV6", RpcClientError::RpcMessage("unreachable".into()));
+        let call_error = RpcEngine::auth_error(
+            "engine_getPayloadV6",
+            RpcClientError::RpcMessage("unreachable".into()),
+        );
         let rendered = format!("{error}\n{error:?}\n{engine:?}\n{call_error}\n{call_error:?}");
         for credential in ["user-secret", "pass-secret", "path-secret", "query-secret"] {
             assert!(!rendered.contains(credential), "Engine errors or debug exposed {credential}");

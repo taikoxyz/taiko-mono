@@ -341,9 +341,7 @@ async fn rpc_engine_invalid_without_a_validation_error_is_a_safety_halt() {
     let (l2, auth) = (Asserter::new(), Asserter::new());
     let engine = RpcEngine::from_parts(
         ProviderBuilder::default().connect_mocked_client(l2),
-        "http://l2-http.test/".into(),
         ProviderBuilder::default().connect_mocked_client(auth.clone()),
-        "http://l2-auth.test/".into(),
     );
     auth.push_success(&serde_json::json!({
         "payloadStatus": { "status": "INVALID", "latestValidHash": null, "validationError": null },
