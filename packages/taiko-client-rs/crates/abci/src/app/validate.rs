@@ -438,30 +438,10 @@ pub fn check_execution_size(block: &crate::ExecutionBlock) -> Result<(), Rejecti
 }
 
 #[cfg(test)]
-mod v1_size_tests {
+mod tests {
     use super::*;
     use alloy_primitives::Bytes;
-    use alloy_rlp::Encodable;
-    #[test]
-    fn v1_raw_block_limit_rejects_compressible_overflow() {
-        let mut block = crate::ExecutionBlock {
-            header: Default::default(),
-            transactions: vec![Bytes::from(vec![0; 123400])],
-        };
-        while block.length() < 124000 {
-            block.transactions[0] = Bytes::from(vec![0; block.transactions[0].len() + 1]);
-        }
-        assert_eq!(block.length(), 124000);
-        assert!(check_execution_size(&block).is_ok());
-        block.transactions[0] = Bytes::from(vec![0; block.transactions[0].len() + 1]);
-        assert_eq!(block.length(), 124001);
-        assert!(check_execution_size(&block).is_err());
-    }
-
-    /// RLP header length for a payload of `len` bytes.
-    fn rlp_header_len(len: usize) -> usize {
-        if len < 56 { 1 } else { 1 + (usize::BITS - len.leading_zeros()).div_ceil(8) as usize }
-    }
+    use alloy_rlp::{Encodable, length_of_length};
 
     fn legacy(input: usize) -> Bytes {
         use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
@@ -490,10 +470,10 @@ mod v1_size_tests {
                 header: Default::default(),
                 transactions: vec![tx.clone(), tx.clone()],
             };
-            let item = rlp_header_len(tx.len()) + tx.len();
-            let list = rlp_header_len(2 * item) + 2 * item;
+            let item = length_of_length(tx.len()) + tx.len();
+            let list = length_of_length(2 * item) + 2 * item;
             let payload = alloy_rlp::encode(&block.header).len() + list;
-            assert_eq!(block.length(), rlp_header_len(payload) + payload, "input {input}");
+            assert_eq!(block.length(), length_of_length(payload) + payload, "input {input}");
         }
 
         let mut input = 123_000;
