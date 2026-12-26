@@ -265,8 +265,8 @@ impl Devnet {
     }
 
     /// Resumes the fake lander.
-    pub fn lander_resume(&self) {
-        self.lander.resume();
+    pub async fn lander_resume(&self) {
+        self.lander.resume().await;
     }
 
     /// The reason of app `i`'s safety halt, if it halted.
@@ -344,7 +344,7 @@ impl Devnet {
             self.l2_block_hashes(i, old_head).await? == old_hashes,
             "alethia-reth {i} changed below the old head {old_head}"
         );
-        self.lander_resume();
+        self.lander.resume().await;
         self.wait_for_height(i, old_head + 3, Duration::from_secs(60)).await?;
         Ok((before, restored))
     }

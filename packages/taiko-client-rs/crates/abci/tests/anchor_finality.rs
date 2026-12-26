@@ -148,7 +148,7 @@ async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     .await?;
     mine_l1_blocks(l1, 3).await?;
     devnet.l1_resume().await?;
-    devnet.lander_resume();
+    devnet.lander_resume().await;
     let resumed = Instant::now();
     let resumed_height = stalled_at + 3;
     // Comet publishes its block-store height before ABCI applies the block to the EL.

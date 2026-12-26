@@ -1,12 +1,6 @@
 //! The fake lander advances only the settled checkpoint behind the execution head.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use alloy_eips::BlockNumberOrTag;
 use alloy_provider::{Provider, RootProvider};
@@ -32,41 +26,30 @@ pub(crate) struct LanderCtx {
     pub cmt: crate::CmtClient,
 }
 
-/// The lander's switches, shared with its task.
-#[derive(Debug)]
-struct Switches {
-    /// While set, ticks write nothing.
-    paused: AtomicBool,
-    /// Held for a whole tick so that [`Lander::pause`] can wait out a tick in flight.
-    tick: Mutex<()>,
-}
-
 /// The running lander task.
 #[derive(Debug)]
 pub(crate) struct Lander {
-    /// The switches the task reads every tick.
-    switches: Arc<Switches>,
+    /// While set, ticks write nothing. The task holds the lock for a whole tick.
+    paused: Arc<Mutex<bool>>,
     task: JoinHandle<()>,
 }
 
 impl Lander {
     /// Spawns the checkpoint-only fake lander.
     pub(crate) fn spawn(ctx: LanderCtx) -> Self {
-        let switches = Arc::new(Switches { paused: AtomicBool::new(false), tick: Mutex::new(()) });
-        let task = tokio::spawn(run(ctx, switches.clone()));
-        Self { switches, task }
+        let paused = Arc::new(Mutex::new(false));
+        let task = tokio::spawn(run(ctx, paused.clone()));
+        Self { paused, task }
     }
 
     /// Pauses landing; returns once a tick in flight has finished.
     pub(crate) async fn pause(&self) {
-        self.switches.paused.store(true, Ordering::SeqCst);
-        // A tick that read `paused` before the store holds the lock until it is done.
-        drop(self.switches.tick.lock().await);
+        *self.paused.lock().await = true;
     }
 
     /// Resumes landing.
-    pub(crate) fn resume(&self) {
-        self.switches.paused.store(false, Ordering::SeqCst);
+    pub(crate) async fn resume(&self) {
+        *self.paused.lock().await = false;
     }
 
     pub(crate) fn stop(&self) {
@@ -80,20 +63,13 @@ impl Drop for Lander {
     }
 }
 
-/// What the lander has planted so far.
-#[derive(Debug)]
-struct Landed {
-    /// The planted `lastCheckpoint.height`.
-    height: Option<u64>,
-}
-
 /// The lander loop: one [`tick`] every [`TICK`] unless paused; errors are logged and retried.
-async fn run(ctx: LanderCtx, switches: Arc<Switches>) {
-    let mut landed = Landed { height: None };
+async fn run(ctx: LanderCtx, paused: Arc<Mutex<bool>>) {
+    let mut landed = None;
     loop {
         tokio::time::sleep(TICK).await;
-        let _tick = switches.tick.lock().await;
-        if switches.paused.load(Ordering::SeqCst) {
+        let paused = paused.lock().await;
+        if *paused {
             continue;
         }
         if let Err(e) = tick(&ctx, &mut landed).await {
@@ -102,11 +78,11 @@ async fn run(ctx: LanderCtx, switches: Arc<Switches>) {
     }
 }
 
-/// Advances the checkpoint to `head-TRAIL`; no committee record is published.
-async fn tick(ctx: &LanderCtx, landed: &mut Landed) -> Result<()> {
+/// Advances the checkpoint to `head-TRAIL`; `landed` is the last planted height.
+async fn tick(ctx: &LanderCtx, landed: &mut Option<u64>) -> Result<()> {
     let head = ctx.l2.get_block_number().await.context("L2 eth_blockNumber")?;
     let target = head.saturating_sub(TRAIL);
-    if landed.height.is_none_or(|h| h < target) {
+    if landed.is_none_or(|h| h < target) {
         let block = ctx
             .l2
             .get_block_by_number(BlockNumberOrTag::Number(target))
@@ -126,7 +102,7 @@ async fn tick(ctx: &LanderCtx, landed: &mut Landed) -> Result<()> {
         };
         ctx.planter.plant_inbox(&values).await?;
         tracing::debug!(height = target, "fake lander: lastCheckpoint planted");
-        landed.height = Some(target);
+        *landed = Some(target);
     }
     Ok(())
 }

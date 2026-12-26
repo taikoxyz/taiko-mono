@@ -55,7 +55,7 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     assert_eq!(devnet.l2_provider(0).get_block_number().await?, stop, "the EL moved");
     assert_eq!(devnet.app_halt(0), None);
 
-    devnet.lander_resume();
+    devnet.lander_resume().await;
     let resumed = Instant::now();
     devnet.wait_for_height(0, stop + 3, Duration::from_secs(30)).await?;
     eprintln!("past the unsettled limit {:?} after resuming the lander", resumed.elapsed());
