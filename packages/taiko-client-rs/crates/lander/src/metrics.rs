@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use abci::metrics::set_u64;
 use base_tx_manager::{SendOutcome, TxMetrics};
 use prometheus::{Counter, IntCounter, IntCounterVec, IntGauge, Opts};
 
@@ -191,25 +192,10 @@ fn register<C: prometheus::core::Collector + Clone + 'static>(collector: C) -> C
     collector
 }
 
-/// Saturate a u64 observation at the largest signed Prometheus sample.
-fn set_u64(gauge: &IntGauge, value: u64) {
-    gauge.set(i64::try_from(value).unwrap_or(i64::MAX));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_utils::exported_metrics;
-
-    #[test]
-    fn observations_saturate_without_wrapping() {
-        let gauge =
-            IntGauge::new("lander_local_saturation_test", "Unregistered test gauge").unwrap();
-        set_u64(&gauge, 42);
-        assert_eq!(gauge.get(), 42);
-        set_u64(&gauge, u64::MAX);
-        assert_eq!(gauge.get(), i64::MAX);
-    }
 
     #[test]
     fn a_failure_counts_under_its_own_reason() {

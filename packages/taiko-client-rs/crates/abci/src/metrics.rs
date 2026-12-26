@@ -30,7 +30,7 @@ impl AbciMetrics {
 }
 
 /// Sets `gauge` to `value`, saturating at `i64::MAX`.
-pub(crate) fn set_u64(gauge: &IntGauge, value: u64) {
+pub fn set_u64(gauge: &IntGauge, value: u64) {
     gauge.set(i64::try_from(value).unwrap_or(i64::MAX));
 }
 
