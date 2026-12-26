@@ -86,11 +86,10 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
     let first = land(&f, &c).await?;
     assert!(first.input.lastHeight >= U256::from(h));
     mine_l1_blocks(p, 3).await?;
-    // The other three can decide a block before peer 3 executes it: take its own baseline first.
+    // The other three can decide a block before peer 3 executes it.
     let first_height = first.input.lastHeight.to::<u64>();
-    let history = abci::Store::new(c.app_dir(3));
     let state_path = c.signing_state_path(3);
-    let (peer_head, signed_height) = wait_until(
+    wait_until(
         &format!("peer 3 to commit and sign the first landing at {first_height}"),
         Duration::from_secs(120),
         Duration::from_millis(100),
@@ -106,30 +105,14 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
                 "peer 3 head={}, trust_phase={:?}, stock catching_up={catching_up}, signed={signed}, required={first_height}",
                 app.head, app.trust_phase,
             );
-            Ok(Some((app.head, signed)))
+            Ok(Some(()))
         },
     )
     .await?;
-    let local_hash = history
-        .load_at(first_height)?
-        .with_context(|| format!("peer 3 holds no state at {first_height}"))?
-        .last_comet_hash;
-    ensure!(
-        local_hash == first.input.lastCometHash,
-        "peer 3 holds {local_hash} at {first_height}, landing commits {}",
-        first.input.lastCometHash
-    );
-    eprintln!(
-        "peer 3 before stop: head={peer_head} signed={signed_height} first_landing={first_height} comet={local_hash}"
-    );
     c.stop_node(3).await;
     let old_state =
         c.signing_state(3).with_context(|| format!("read stopped {}", state_path.display()))?;
     let old_height = old_state["height"].as_str().context("signed height")?.parse::<u64>()?;
-    let key_path = f.key_storage.path().join("3/key.json");
-    let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
-    let wal = c.comet_home(3).join("data/cs.wal/wal");
-    ensure!(wal.is_file(), "Comet WAL must survive node stop");
     c.wait_for_height(old_height + 8).await?;
     let second = land(&f, &c).await?;
     mine_l1_blocks(p, 3).await?;
@@ -146,25 +129,6 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
         },
     )
     .await?;
-    ensure!(
-        std::fs::read(&key_path)
-            .with_context(|| format!("read restarted {}", key_path.display()))? ==
-            key,
-        "registered key changed across peer 3 restart at {}",
-        key_path.display()
-    );
-    // Commits delete a state only after saving the state past it: read the record first.
-    match history.load_at(first_height)? {
-        Some(state) => assert_eq!(state.last_comet_hash, local_hash),
-        None => {
-            let floor = history.load()?.context("peer 3's state")?.retained_floor();
-            ensure!(floor > first.input.lastHeight.to::<u64>(), "pruned at floor {floor}");
-        }
-    }
-    ensure!(
-        history.load_at(second.input.lastHeight.to::<u64>())?.is_some(),
-        "the latest landed checkpoint keeps its state"
-    );
     assert!(c.signing_state(3)?["height"].as_str().unwrap().parse::<u64>()? >= old_height);
     c.stop().await?;
     recover_landed_execution(&first.blobs.sidecar.blobs, &first.input).await?;

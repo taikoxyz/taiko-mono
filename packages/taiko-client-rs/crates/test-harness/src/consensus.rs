@@ -90,10 +90,6 @@ impl ContractConsensus {
             .chain(self.extra_el.iter().map(|el| el.provider.clone()))
             .collect()
     }
-    /// Validator `i`'s app store.
-    pub fn app_dir(&self, i: usize) -> PathBuf {
-        self.tmp.path().join(format!("app-{i}"))
-    }
     /// Validator `i`'s Comet home.
     pub fn comet_home(&self, i: usize) -> PathBuf {
         self.tmp.path().join(format!("comet-{i}"))
