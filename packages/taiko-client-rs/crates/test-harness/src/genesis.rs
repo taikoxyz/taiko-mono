@@ -9,7 +9,7 @@ use crate::{
 use alloy::consensus::Header;
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_genesis::{Genesis, GenesisAccount};
-use alloy_primitives::{Address, B256, U256, address, keccak256};
+use alloy_primitives::{Address, B256, U256, keccak256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_trie::{
     EMPTY_ROOT_HASH, TrieAccount,
@@ -20,10 +20,6 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use url::Url;
 
-/// Canonical EIP-4788 roots predeploy.
-pub const ROOTS: Address = address!("000f3df6d732807ef1319fb7b8bb8522d0beac02");
-/// Canonical EIP-2935 historical block-hash predeploy.
-pub const HISTORY: Address = address!("0000f90827f1c53a10cb7a02335b175320002935");
 const BASE: &str = include_str!("../contracts/devnet-genesis.json");
 const SYSTEMS: &str = include_str!("../contracts/system-runtimes.json");
 
@@ -174,7 +170,10 @@ impl StandaloneReth {
 mod tests {
     use super::*;
     use abci::{ChainParams, ChainParamsExt};
-    use alloy_primitives::Bytes;
+    use alloy_eips::{
+        eip2935::HISTORY_STORAGE_ADDRESS as HISTORY, eip4788::BEACON_ROOTS_ADDRESS as ROOTS,
+    };
+    use alloy_primitives::{Bytes, address};
     #[test]
     fn genesis_preserves_the_source_fields() {
         let original: Value = serde_json::from_str(BASE).unwrap();

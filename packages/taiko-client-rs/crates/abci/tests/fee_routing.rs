@@ -22,11 +22,13 @@ use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
     signers::{SignerSync, local::PrivateKeySigner},
 };
-use alloy_eips::{eip2718::Encodable2718, eip7702::Authorization};
+use alloy_eips::{
+    eip2718::Encodable2718, eip2935::HISTORY_STORAGE_ADDRESS, eip4788::BEACON_ROOTS_ADDRESS,
+    eip7702::Authorization,
+};
 use alloy_primitives::{Bytes, TxKind, keccak256};
 use alloy_provider::RootProvider;
 use serde_json::{Value, json};
-use test_harness::genesis::{HISTORY, ROOTS};
 
 fn selector(signature: &str) -> Bytes {
     Bytes::copy_from_slice(&keccak256(signature)[..4])
@@ -99,7 +101,7 @@ async fn check_fees(
     let root = l2
         .call(
             TransactionRequest::default()
-                .to(ROOTS)
+                .to(BEACON_ROOTS_ADDRESS)
                 .input(Bytes::copy_from_slice(&U256::from(h.timestamp).to_be_bytes::<32>()).into()),
         )
         .block(after)
@@ -124,7 +126,7 @@ async fn check_fees(
     let history = l2
         .call(
             TransactionRequest::default()
-                .to(HISTORY)
+                .to(HISTORY_STORAGE_ADDRESS)
                 .input(Bytes::copy_from_slice(&U256::from(height - 1).to_be_bytes::<32>()).into()),
         )
         .block(after)

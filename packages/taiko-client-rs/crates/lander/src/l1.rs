@@ -5,8 +5,8 @@ use abci::{
     l1::source::{L1Error, L1Source, RpcL1Source},
 };
 use alloy::contract::Error as ContractError;
-use alloy_eips::BlockId;
-use alloy_primitives::{Address, B256, U256};
+use alloy_eips::{BlockId, eip2935::HISTORY_STORAGE_ADDRESS};
+use alloy_primitives::{B256, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types::TransactionRequest;
 use async_trait::async_trait;
@@ -19,9 +19,6 @@ use crate::{
 
 /// EIP-2935's block-hash retention window, as enforced by the pinned Inbox.
 const REFERENCE_WINDOW: u64 = 8191;
-/// EIP-2935 system contract, matching the Inbox's pinned reference-hash resolver.
-const HISTORY_STORAGE_ADDRESS: Address =
-    alloy_primitives::address!("0000f90827f1c53a10cb7a02335b175320002935");
 /// Within this many blocks the Inbox uses BLOCKHASH rather than the history contract.
 const BLOCKHASH_WINDOW: u64 = 256;
 
@@ -183,7 +180,7 @@ mod tests {
 
     use abci::ChainParamsExt;
     use alloy::sol_types::{SolCall, SolValue};
-    use alloy_primitives::Bytes;
+    use alloy_primitives::{Address, Bytes};
     use serde_json::{Value, json};
 
     use super::*;

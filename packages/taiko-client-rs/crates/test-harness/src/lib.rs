@@ -20,7 +20,7 @@ mod cometbft;
 mod consensus;
 mod devnet;
 mod docker;
-pub mod genesis;
+mod genesis;
 mod keys;
 mod l1;
 mod l2;
