@@ -2,6 +2,7 @@
 //! proposal tests share: requests, crafted committed states and hand-built envelopes.
 
 use alloy_primitives::{Bytes, keccak256};
+use etna_core::comet::validators::Validators;
 use tendermint::{
     Hash, Time,
     abci::types::CommitInfo,
@@ -76,7 +77,7 @@ pub(super) fn process_req(
         height: Height::try_from(height).unwrap(),
         time: Time::from_unix_timestamp(i64::try_from(time).unwrap(), 0).unwrap(),
         next_validators_hash: app.state().map_or(Hash::None, |state| {
-            Hash::Sha256(crate::wire::validators_hash(&state.next_validators).unwrap().0)
+            Validators::from_members(&state.next_validators).unwrap().hash()
         }),
         proposer_address: proposer(),
     }

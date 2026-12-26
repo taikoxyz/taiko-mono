@@ -2,8 +2,8 @@
 //! secp256k1eth key (tag 5).
 
 use crate::key::KeyError;
+pub use etna_core::validator::ValidatorUpdate;
 use etna_core::validator::WireValidator;
-pub use etna_core::validator::{ValidatorUpdate, validators_hash};
 use prost::Message;
 
 /// Requests, with native InitChain keys and raw Query/snapshot protobufs.

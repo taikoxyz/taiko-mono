@@ -121,9 +121,10 @@ mod tests {
         for (i, (_, power)) in input.iter_mut().enumerate() {
             *power = 1 + (i % 4) as u64;
         }
-        let expected_hash = crate::validator::validators_hash(&input).unwrap();
         let mut order = input.clone();
         order.sort_by_cached_key(|(key, power)| (core::cmp::Reverse(*power), key.address()));
+        let expected_hash =
+            crate::validator::validators_hash_in_order(order.iter().copied()).unwrap();
         for _ in 0..2 {
             input.reverse();
             let actual = Validators::from_members(&input).unwrap();

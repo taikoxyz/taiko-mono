@@ -9,7 +9,7 @@ use crate::wire::{request, response};
 use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
 
 use alloy_primitives::{Address, B256, Bytes, U256};
-use etna_core::staking::StakingWords;
+use etna_core::{comet::validators::Validators, staking::StakingWords};
 use tendermint::{
     abci::{Code, types::ExecTxResult},
     block::Height,
@@ -36,7 +36,6 @@ use crate::{
     metrics::METRICS,
     store::{AppState, SignerStatus, Signers},
     types::{AnchorState, ParentInfo},
-    wire::validators_hash,
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -56,9 +55,9 @@ impl<L: L1Source, E: Engine> App<L, E> {
         };
         // At h the decided header commits the set signing h+1, before this response's
         // updates take effect at h+2.
-        let next_validators_hash = validators_hash(&state.next_validators)
+        let next_validators = Validators::from_members(&state.next_validators)
             .map_err(|error| safety_halt(height, "next_validators_hash", error))?;
-        if req.next_validators_hash.as_bytes() != next_validators_hash.as_slice() {
+        if req.next_validators_hash != next_validators.hash() {
             return Err(AbciError::SafetyHalt(format!(
                 "height {height}: next_validators_hash contradicts the app's own next validators"
             )));
