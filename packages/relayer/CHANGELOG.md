@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.15.0](https://github.com/taikoxyz/taiko-mono/compare/relayer-v0.14.0...relayer-v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **ejector,relayer,taiko-client,taiko-client-rs:** sign through op-signer over mTLS ([#22572](https://github.com/taikoxyz/taiko-mono/issues/22572)) ([d76560b](https://github.com/taikoxyz/taiko-mono/commit/d76560b71d4a097ef31b474f00c88f07fe0736f7))
+* **relayer:** verify Etna L1-to-L2 messages against the current anchor ([#22242](https://github.com/taikoxyz/taiko-mono/issues/22242)) ([3a2f1fe](https://github.com/taikoxyz/taiko-mono/commit/3a2f1fe83935d9f309f48174f1a0e2aa58d03641))
+
+
+### Bug Fixes
+
+* **relayer,eventindexer:** limit the page size to 500 ([#22588](https://github.com/taikoxyz/taiko-mono/issues/22588)) ([5e8a853](https://github.com/taikoxyz/taiko-mono/commit/5e8a853b5aedc1b8cffbd37a8252fc6cc3e55c05))
+* **relayer,eventindexer:** read only the page and size for pagination ([#22587](https://github.com/taikoxyz/taiko-mono/issues/22587)) ([1d5a7fc](https://github.com/taikoxyz/taiko-mono/commit/1d5a7fc6b0f08a484c3f153832462b2b58d6a323))
+* **relayer:** index processed messages by hash and preserve checkpoints on replay ([#22522](https://github.com/taikoxyz/taiko-mono/issues/22522)) ([b87e0ca](https://github.com/taikoxyz/taiko-mono/commit/b87e0ca653fe8c2bea4a454c7eccfe7438ca01a0))
+* **relayer:** keep redelivered messages and ack duplicates while one is in flight ([#22549](https://github.com/taikoxyz/taiko-mono/issues/22549)) ([f7e235b](https://github.com/taikoxyz/taiko-mono/commit/f7e235b3b04df77455bffa7757034fda2c28215a))
+* **relayer:** park claims that wait for quota ([#22548](https://github.com/taikoxyz/taiko-mono/issues/22548)) ([472ca31](https://github.com/taikoxyz/taiko-mono/commit/472ca31dcc82ed3693f55b501cbf6e9e36f5df1f))
+* **relayer:** park messages while the destination bridge is paused ([#22556](https://github.com/taikoxyz/taiko-mono/issues/22556)) ([6446a35](https://github.com/taikoxyz/taiko-mono/commit/6446a35ea8eb543b90b1b91a89635d883c163538))
+* **relayer:** read the indexer backoff retry interval as seconds ([#22502](https://github.com/taikoxyz/taiko-mono/issues/22502)) ([e0d88f3](https://github.com/taikoxyz/taiko-mono/commit/e0d88f3b3c65f2c4e1245cb845d11163be01882a))
+* **relayer:** reset Processor.subscribe retry budget after each queue drop ([#22540](https://github.com/taikoxyz/taiko-mono/issues/22540)) ([1515831](https://github.com/taikoxyz/taiko-mono/commit/15158315ed5e48bf942ea5f18c4f702fe68eb383))
+
 ## [0.14.0](https://github.com/taikoxyz/taiko-mono/compare/relayer-v0.13.2...relayer-v0.14.0) (2026-11-29)
 
 
