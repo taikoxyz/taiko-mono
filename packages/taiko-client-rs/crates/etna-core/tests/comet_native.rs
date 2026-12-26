@@ -220,12 +220,14 @@ fn native_qc_checks_part_set_validator_hash_and_late_nil_signatures() {
     );
 }
 
-/// The block's protobuf with the header and last commit of `block`.
+/// The block's protobuf with the header and, if present, the last commit of `block`.
 fn encode(raw: &[u8], block: &Block) -> Vec<u8> {
     let mut proto = RawBlock::decode(raw).unwrap();
     proto.header = Some(block.header.clone().into());
     proto.data = Some(tendermint_proto::v0_38::types::Data { txs: block.data.clone() });
-    proto.last_commit = Some(block.last_commit.clone().unwrap_or_default().into());
+    if let Some(commit) = &block.last_commit {
+        proto.last_commit = Some(commit.clone().into());
+    }
     proto.encode_to_vec()
 }
 

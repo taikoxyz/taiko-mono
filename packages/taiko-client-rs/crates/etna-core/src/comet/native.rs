@@ -125,8 +125,7 @@ impl From<CommitSig> for RawCommitSig {
 }
 
 /// Native commit certificate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(into = "RawCommit")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     /// Decided Comet height.
     pub height: Height,
@@ -217,17 +216,6 @@ impl From<Commit> for RawCommit {
             round: commit.round.into(),
             block_id: Some(commit.block_id.into()),
             signatures: commit.signatures.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-impl Default for Commit {
-    /// The empty last commit of a genesis block.
-    fn default() -> Self {
-        Self {
-            height: 0u32.into(),
-            round: Default::default(),
-            block_id: Default::default(),
-            signatures: vec![],
         }
     }
 }

@@ -67,7 +67,7 @@ fn ascending(mut members: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> 
 fn usable_at_m() {
     let snapshot = words(H, m(), &[(0, record(k1(), 5))]);
     assert!(needs_records(H, snapshot.snapshot_height, snapshot.total_stake, m()));
-    assert_eq!(usable_candidate(H, &snapshot, m()), Some(vec![(k1(), 5)]));
+    assert_eq!(candidate_members(H, &snapshot, m()), Ok(vec![(k1(), 5)]));
     assert_eq!(decide_at(&snapshot, m()), candidate(vec![(k1(), 5)]));
 }
 
@@ -100,7 +100,6 @@ fn unusable_candidate_names_the_first_failed_condition() {
         (words(H, m(), &[]), m(), Unusable::InvalidSet),
     ] {
         assert_eq!(candidate_members(H, &snapshot, min), Err(cause));
-        assert_eq!(usable_candidate(H, &snapshot, min), None);
         assert_eq!(decide_at(&snapshot, min), fallback_set());
     }
     assert_eq!(candidate_members(H, &words(H, m(), &valid), m()), Ok(vec![(k1(), 5)]));
