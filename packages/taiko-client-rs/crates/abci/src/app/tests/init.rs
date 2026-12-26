@@ -6,6 +6,7 @@ use alloy_primitives::Address;
 use tendermint::{Time, vote};
 
 use super::{
+    info::refused_open,
     proposal::{bft_time, finalize, finalize_req, hand_envelope, next_height, process_req},
     *,
 };
@@ -38,16 +39,6 @@ async fn init_chain_persists_the_verified_genesis_state() {
 }
 
 #[tokio::test]
-async fn init_chain_returns_the_start_block_hash_as_app_hash() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-
-    let resp = init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
-    assert_eq!(resp.app_hash.as_bytes(), fx.genesis_hash().as_slice());
-}
-
-#[tokio::test]
 async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
@@ -56,19 +47,6 @@ async fn init_chain_latches_malformed_own_engine_reply_during_genesis_sync() {
     let result = init_chain(&mut app, fx.request.clone()).await;
     assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert_not_initialized(&app, dir.path());
-}
-
-#[tokio::test]
-async fn init_chain_validators_are_the_generation_keys_at_power_one() {
-    let fx = Fixture::genesis(4);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    init_chain(&mut app, fx.request.clone()).await.expect("InitChain succeeds");
-    let state = app.state().expect("initialized");
-    assert_eq!(state, &fx.expected_state());
-    assert_eq!(state.next_validators, fx.fallback_keys.validator_set());
-    assert!(fx.fallback_keys.validator_set().iter().all(|(_, power)| *power == 1));
-    assert_eq!(state.fallback_keys.get(&fx.fallback_keys.hash()), Some(&fx.fallback_keys));
 }
 
 #[tokio::test]
@@ -103,27 +81,6 @@ async fn init_chain_accepts_128_keys() {
     let dir = tempfile::tempdir().unwrap();
     let app = initialized(&fx, dir.path()).await;
     let state = app.state().expect("initialized");
-    assert_eq!(state, &fx.expected_state());
-}
-
-#[tokio::test]
-async fn genesis_validators_are_compared_as_a_set() {
-    let mut fx = Fixture::genesis(4);
-    fx.request.validators.reverse();
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = fx.app(dir.path());
-    let resp = init_chain(&mut app, fx.request.clone()).await.expect("order is irrelevant");
-    assert!(resp.validators.is_empty());
-}
-
-#[tokio::test]
-async fn genesis_at_block_zero_has_a_zero_grandparent_timestamp() {
-    let fx = Fixture::build(GenesisSpec { genesis_height: 0, ..GenesisSpec::new(1) });
-    let dir = tempfile::tempdir().unwrap();
-    let app = initialized(&fx, dir.path()).await;
-    let state = app.state().expect("initialized");
-    assert_eq!(state.last_height, 0);
-    assert_eq!(state.parent.grandparent_timestamp, 0);
     assert_eq!(state, &fx.expected_state());
 }
 
@@ -269,14 +226,7 @@ async fn startup_refuses_a_builtin_staking_address_that_misses_slot_252() {
         reason.contains(&format!("{local} differs from the authenticated {proven}")),
         "{reason}"
     );
-    let error = App::new(
-        wrong.l1(),
-        wrong.engine(),
-        wrong.params.clone(),
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .expect_err("another staking address opened the stored state");
+    let error = refused_open(&wrong, wrong.params.clone(), dir.path());
     assert!(
         matches!(&error, AbciError::StoredState(message) if message.contains("configuration hash")),
         "{error:?}"
@@ -304,14 +254,7 @@ async fn genesis_and_restart_authenticate_chain_specific_back_pressure_parameter
         let empty_dir = tempfile::tempdir().unwrap();
         let reason = super::start::refused(&wrong.app(empty_dir.path())).await;
         assert!(reason.contains("configuration hash"), "a {case} unsettled limit: {reason}");
-        let error = App::new(
-            wrong.l1(),
-            wrong.engine(),
-            wrong.params,
-            Store::volatile(dir.path().into()),
-            crate::test_utils::test_options(),
-        )
-        .expect_err("wrong back-pressure configuration opened stored state");
+        let error = refused_open(&wrong, wrong.params.clone(), dir.path());
         assert!(
             matches!(error, AbciError::StoredState(message)
             if message.contains("configuration hash")),

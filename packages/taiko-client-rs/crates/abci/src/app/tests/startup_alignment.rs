@@ -159,6 +159,7 @@ async fn startup_stops_on_a_contradicting_el() {
         engine.known.insert(other.hash_slow(), other.clone());
         engine.chain.insert(committed.last_height, other);
     }
+    let engine = Arc::clone(&app.engine);
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let (tx, mut halts) = tokio::sync::mpsc::unbounded_channel();
@@ -173,4 +174,9 @@ async fn startup_stops_on_a_contradicting_el() {
     assert!(try_connect(port).await.is_none(), "the ABCI socket never opened");
     let evidence = std::fs::read_to_string(dir.path().join("fatal-evidence.txt")).unwrap();
     assert!(evidence.contains(&committed.last_height.to_string()), "{evidence}");
+    let calls = engine.calls();
+    assert!(
+        !calls.iter().any(|call| matches!(call, EngineCall::Forkchoice { .. })),
+        "a conflicting EL is not re-pointed: {calls:?}"
+    );
 }

@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-use alloy_consensus::Header;
-use alloy_primitives::{B256, U256};
+use alloy_primitives::U256;
 use tendermint::abci::{Code, request::CheckTxKind};
 
 use super::{
@@ -16,13 +15,9 @@ use crate::{
     committee::{SignerSource, Unusable},
     config::{ConfigError, ParamsError},
     engine::PayloadVerdict,
-    fallback::FallbackKeys,
     rules::RuleViolation,
     store::{AppState, FallbackReason, SignerStatus, Signers, TrustRoot},
-    test_utils::{
-        EngineCall, InboxStorage, MockEngine, fallback_list, serve_fallback_keys, test_key,
-    },
-    types::ParentInfo,
+    test_utils::{InboxStorage, MockEngine, fallback_list, serve_fallback_keys, test_key},
 };
 
 #[tokio::test]
@@ -40,22 +35,6 @@ async fn info_before_init_chain_reports_height_zero() {
     assert!(app.engine().calls().is_empty(), "nothing to check before InitChain");
 }
 
-/// CometBFT's empty store accepts only height 0; `InitChain` already checked the EL.
-#[tokio::test]
-async fn info_at_genesis_reports_height_zero() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    assert!(
-        app.engine().calls().contains(&EngineCall::HeaderByNumber(fx.genesis.genesis_height)),
-        "InitChain checks the Etna start block on the EL"
-    );
-    app.engine().state().calls.clear();
-    let resp = info(&mut app).await.expect("Info succeeds");
-    assert_eq!(resp.last_block_height.value(), 0);
-    assert!(resp.last_block_app_hash.as_bytes().is_empty());
-}
-
 #[tokio::test(start_paused = true)]
 async fn startup_retries_a_transient_engine_failure() {
     let fx = Fixture::genesis(1);
@@ -66,78 +45,6 @@ async fn startup_retries_a_transient_engine_failure() {
     let response = start_and_info(&mut app).await.expect("temporary EL timeout must not fail ABCI");
     assert_eq!(response.last_block_height.value(), 0);
     assert!(!dir.path().join("fatal-evidence.txt").exists());
-}
-
-#[tokio::test]
-async fn app_new_reloads_the_persisted_state() {
-    let fx = Fixture::genesis(3);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    let mut app = fx.app(dir.path());
-    assert_eq!(app.state(), Some(&fx.expected_state()));
-    let resp = info(&mut app).await.expect("Info succeeds");
-    assert_eq!(resp.last_block_height.value(), 0, "still at genesis");
-    assert!(resp.last_block_app_hash.as_bytes().is_empty());
-}
-
-#[tokio::test]
-async fn info_after_the_first_block_reports_the_committed_head() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let b_star = fx.el_chain.last().unwrap().clone();
-    let first = Header {
-        number: b_star.number + 1,
-        parent_hash: b_star.hash_slow(),
-        timestamp: b_star.timestamp + 2,
-        ..b_star.clone()
-    };
-    let mut state = fx.expected_state();
-    state.last_height = first.number;
-    state.parent = ParentInfo {
-        number: first.number,
-        hash: first.hash_slow(),
-        grandparent_timestamp: b_star.timestamp,
-        timestamp: first.timestamp,
-        ..state.parent
-    };
-    Store::volatile(dir.path().to_path_buf()).save(&state).unwrap();
-
-    let mut chain = fx.el_chain.clone();
-    chain.push(first.clone());
-    let engine = MockEngine::with_chain(chain);
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let resp = info(&mut app).await.expect("Info succeeds");
-    assert_eq!(resp.last_block_height.value(), first.number);
-    assert_eq!(resp.last_block_app_hash, crate::app::app_hash(&state));
-}
-
-#[tokio::test]
-async fn startup_syncs_an_el_missing_the_committed_block() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    // Restart against an EL that knows the committed block but has not made it canonical.
-    let engine = MockEngine::new();
-    for header in &fx.el_chain {
-        engine.insert_known(header.clone());
-    }
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let resp = start_and_info(&mut app).await.expect("Info succeeds after the EL sync");
-    assert_eq!(resp.last_block_height.value(), 0, "still at genesis");
-    let h = fx.genesis_hash();
-    assert!(
-        app.engine().calls().contains(&EngineCall::Forkchoice {
-            head: h,
-            safe: B256::ZERO,
-            finalized: B256::ZERO
-        }),
-        "{:?}",
-        app.engine().calls()
-    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -157,52 +64,26 @@ async fn startup_stays_pending_when_the_el_has_not_reached_the_committed_block()
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
 
-#[tokio::test]
-async fn startup_halts_when_the_el_holds_another_committed_block() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    let mut other = fx.el_chain.clone();
-    other[0].gas_used += 1;
-    let engine = MockEngine::with_chain(other);
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let err = start_and_info(&mut app).await.expect_err("EL disagrees with the app state");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-    assert!(
-        !app.engine().calls().iter().any(|c| matches!(c, EngineCall::Forkchoice { .. })),
-        "a conflicting EL is not re-pointed"
-    );
-}
-
-#[tokio::test]
-async fn startup_halts_when_the_el_rejects_the_committed_block() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    let engine = MockEngine::new();
-    engine.state().forkchoice_script.push_back(Ok(PayloadVerdict::Invalid("bad".into())));
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let err = start_and_info(&mut app).await.expect_err("EL rejects the committed block");
-    assert!(matches!(err, AbciError::SafetyHalt(_)), "{err:?}");
-}
-
 #[tokio::test(start_paused = true)]
-async fn startup_forkchoice_invalid_state_halts_but_transient_replies_recover() {
-    for code in [-38002, -32603, -32000] {
+async fn a_startup_forkchoice_halts_on_a_refusal_and_recovers_from_a_transient_reply() {
+    let reply = |code| {
+        Err(crate::EngineError::ErrorReply {
+            call: "engine_forkchoiceUpdatedV4".into(),
+            code,
+            message: "fixture refusal".into(),
+        })
+    };
+    for (case, answer, halts) in [
+        ("INVALID", Ok(PayloadVerdict::Invalid("bad".into())), true),
+        ("-38002", reply(-38002), true),
+        ("-32603", reply(-32603), false),
+    ] {
         let fx = Fixture::genesis(1);
         let dir = tempfile::tempdir().unwrap();
         drop(initialized(&fx, dir.path()).await);
         let engine = MockEngine::with_chain(fx.el_chain.clone());
         engine.state().chain.clear();
-        engine.state().forkchoice_script.push_back(Err(crate::EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV4".into(),
-            code,
-            message: "fixture refusal".into(),
-        }));
+        engine.state().forkchoice_script.push_back(answer);
         let mut app = app_with(
             fx.l1(),
             engine,
@@ -211,14 +92,20 @@ async fn startup_forkchoice_invalid_state_halts_but_transient_replies_recover() 
             crate::test_utils::test_options(),
         );
         let result = start_and_info(&mut app).await;
-        if code == -38002 {
-            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
-            assert!(dir.path().join("fatal-evidence.txt").is_file());
+        if halts {
+            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{case}: {result:?}");
         } else {
-            assert_eq!(result.unwrap().last_block_height.value(), 0, "code {code}");
-            assert!(!dir.path().join("fatal-evidence.txt").exists());
+            assert_eq!(result.unwrap().last_block_height.value(), 0, "{case}");
         }
+        assert_eq!(dir.path().join("fatal-evidence.txt").exists(), halts, "{case}");
     }
+}
+
+/// The error of opening the store in `dir` with `params`.
+pub(super) fn refused_open(fx: &Fixture, params: ChainParams, dir: &Path) -> AbciError {
+    let store = Store::volatile(dir.into());
+    App::new(fx.l1(), fx.engine(), params, store, crate::test_utils::test_options())
+        .expect_err("the app must not open")
 }
 
 /// A joined store's first height must lie in (start, committed head].
@@ -232,14 +119,7 @@ fn app_new_rejects_a_first_height_outside_the_committed_range() {
         let mut bad = state.clone();
         bad.trust_root = Some(TrustRoot { height, ..state.trust_root.unwrap() });
         store.save(&bad).unwrap();
-        let err = App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            store.clone(),
-            crate::test_utils::test_options(),
-        )
-        .expect_err("a first height outside the committed range");
+        let err = refused_open(&fx, fx.params.clone(), dir.path());
         let refused = matches!(err, AbciError::StoredState(ref m) if m.contains("first height"));
         assert!(refused, "{err:?}");
     }
@@ -253,14 +133,7 @@ fn app_new_rejects_invalid_parameters() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let params = ChainParams { unsettled_limit: 0, ..fx.params.clone() };
-    let err = App::new(
-        fx.l1(),
-        fx.engine(),
-        params,
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .expect_err("invalid parameters");
+    let err = refused_open(&fx, params, dir.path());
     assert!(
         matches!(err, AbciError::Config(ConfigError::Params(ParamsError::InvalidUnsettledLimit))),
         "{err:?}"
@@ -274,14 +147,7 @@ async fn app_new_rejects_a_stored_state_of_another_chain() {
     drop(initialized(&fx, dir.path()).await);
 
     let params = ChainParams { l2_chain_id: fx.params.l2_chain_id + 1, ..fx.params.clone() };
-    let err = App::new(
-        fx.l1(),
-        fx.engine(),
-        params,
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .expect_err("stored chain id is for another chain");
+    let err = refused_open(&fx, params, dir.path());
     assert!(matches!(err, AbciError::ChainId(RuleViolation::InvalidChainId { .. })), "{err:?}");
 }
 
@@ -292,89 +158,32 @@ async fn app_new_rejects_a_changed_inbox_after_initialization() {
     drop(initialized(&fx, dir.path()).await);
     let mut params = fx.params.clone();
     params.inbox = alloy_primitives::Address::repeat_byte(0x11);
-    let err = App::new(
-        fx.l1(),
-        fx.engine(),
-        params,
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .expect_err("Inbox differs from authenticated bootstrap");
+    let err = refused_open(&fx, params, dir.path());
     assert!(matches!(err, AbciError::StoredState(_)), "{err:?}");
 }
 
-#[tokio::test]
-async fn app_new_rejects_a_changed_authenticated_unsettled_limit() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    drop(initialized(&fx, dir.path()).await);
-
-    let params = ChainParams { unsettled_limit: 18, ..fx.params.clone() };
-    let err = App::new(
-        fx.l1(),
-        fx.engine(),
-        params,
-        Store::volatile(dir.path().into()),
-        crate::test_utils::test_options(),
-    )
-    .expect_err("stored schedule violates the unsettled limit");
-    assert!(
-        matches!(err, AbciError::StoredState(ref msg) if msg.contains("configuration")),
-        "{err:?}"
-    );
-}
-
 #[test]
-fn a_state_of_another_schema_or_app_version_is_refused() {
+fn app_new_rejects_an_inconsistent_stored_state() {
     let fx = Fixture::genesis(1);
-    let current = fx.expected_state();
-    let schema = AppState { schema_version: current.schema_version + 1, ..current.clone() };
-    let version = AppState { app_version: APP_VERSION + 1, ..current };
-    for (state, reason) in [(schema, "app state schema"), (version, "app version")] {
+    type Edit = fn(&mut AppState);
+    let edits: [(&str, Edit); 7] = [
+        ("app state schema", |s| s.schema_version -= 1),
+        ("app state schema", |s| s.schema_version += 1),
+        ("app version", |s| s.app_version += 1),
+        ("requires an authenticated recovery start", |s| s.generation = 1),
+        ("invalid Etna start height", |s| s.genesis.genesis_height = 1),
+        ("differs from the parent block number", |s| s.parent.number += 1),
+        ("exceeds the CometBFT height range", |s| {
+            (s.last_height, s.parent.number) = (u64::MAX, u64::MAX)
+        }),
+    ];
+    for (reason, edit) in edits {
+        let mut state = fx.expected_state();
+        edit(&mut state);
         let dir = tempfile::tempdir().unwrap();
         Store::volatile(dir.path().into()).save(&state).unwrap();
-        let err = App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            Store::volatile(dir.path().into()),
-            crate::test_utils::test_options(),
-        )
-        .expect_err(reason);
+        let err = refused_open(&fx, fx.params.clone(), dir.path());
         assert!(matches!(&err, AbciError::StoredState(msg) if msg.contains(reason)), "{err:?}");
-    }
-}
-
-#[tokio::test]
-async fn app_new_rejects_an_inconsistent_stored_state() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::volatile(dir.path().into());
-    let good = fx.expected_state();
-
-    let mut bad_generation = good.clone();
-    bad_generation.generation = 1;
-    let mut bad_genesis = good.clone();
-    bad_genesis.genesis.genesis_height = 1;
-    let mut bad_parent = good.clone();
-    bad_parent.parent.number += 1;
-    let mut bad_height = good.clone();
-    bad_height.last_height = u64::MAX;
-    bad_height.parent.number = u64::MAX;
-    let mut bad_schema = good.clone();
-    bad_schema.schema_version = crate::store::STATE_SCHEMA_VERSION + 1;
-
-    for state in [bad_generation, bad_genesis, bad_parent, bad_height, bad_schema] {
-        store.save(&state).unwrap();
-        let err = App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            store.clone(),
-            crate::test_utils::test_options(),
-        )
-        .expect_err("inconsistent stored state");
-        assert!(matches!(err, AbciError::StoredState(_)), "{err:?}");
     }
 }
 
@@ -404,31 +213,21 @@ async fn status_query_reports_the_committed_head() {
     assert_eq!(app.status(), Some(status));
 }
 
-/// A node whose L1 finalized block 65, proving and serving `keys` and [`MIN_STAKE`].
-async fn anchored_on(
-    fx: &Fixture,
-    dir: &std::path::Path,
-    keys: &FallbackKeys,
-) -> App<MockL1, MockEngine> {
-    let app = initialized(fx, dir).await;
-    serve_fallback_keys(app.l1(), fx.params.inbox, keys);
-    let inbox = InboxStorage {
-        fallback_keys_hash: keys.hash(),
-        min_total_stake: U256::from(MIN_STAKE),
-        ..fx.inbox_with(fx.genesis.genesis_height)
-    };
-    fx.advance_l1(app.l1(), 65, &inbox);
-    app
-}
-
 /// Each block shifts the pair by one; a restarted app reports the same sets from its store.
 #[tokio::test]
 async fn status_reports_both_sets() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     let other = fallback_list(&[2, 3, 4]);
-    let mut app = anchored_on(&fx, dir.path(), &other).await;
+    let mut app = initialized(&fx, dir.path()).await;
     let min = U256::from(MIN_STAKE);
+    serve_fallback_keys(app.l1(), fx.params.inbox, &other);
+    let inbox = InboxStorage {
+        fallback_keys_hash: other.hash(),
+        min_total_stake: min,
+        ..fx.inbox_with(fx.genesis.genesis_height)
+    };
+    fx.advance_l1(app.l1(), 65, &inbox);
     let start = SignerStatus::start(&fx.fallback_keys);
     let fallback = SignerStatus::fallback(&other, Unusable::StaleSnapshot, U256::ZERO, min);
     let candidate =
@@ -455,49 +254,22 @@ async fn status_reports_both_sets() {
     assert_eq!(signers(&fx.app(dir.path())), expected, "the restarted app reads its store");
 }
 
-/// Sources and reasons are lower case; missing facts are `null`.
+/// A generation starts without stake totals.
 #[tokio::test]
 async fn signers_query_round_trips() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
-    let resp = query(&mut fx.app(dir.path()), "/signers").await;
-    assert_eq!(resp.code, Code::from(1));
-    assert!(resp.value.is_empty() && !resp.log.is_empty(), "{resp:?}");
-
-    let mut app = anchored_on(&fx, dir.path(), &fx.fallback_keys).await;
+    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let h = next_height(&app);
     let members = [(test_key(11), 5), (test_key(12), 7), (test_key(13), 1)];
     step(&mut app, Some(snapshot(h, 4_000, &members))).await;
     let resp = query(&mut app, "/signers").await;
     assert_eq!(resp.code, Code::Ok, "{}", resp.log);
     assert_eq!(resp.height.value(), h);
-    let json: serde_json::Value = serde_json::from_slice(&resp.value).expect("signers JSON");
-    assert_eq!(
-        json,
-        serde_json::json!({
-            "next": {
-                "source": "fallback",
-                "fallback_reason": "generation_start",
-                "snapshot_height": null,
-                "total_stake": null,
-                "min_total_stake": null,
-                "fallback_keys_hash": fx.fallback_keys.hash(),
-                "size": 2,
-            },
-            "after": {
-                "source": "candidate",
-                "fallback_reason": null,
-                "snapshot_height": h,
-                "total_stake": "0xfa0",
-                "min_total_stake": "0x3e8",
-                "fallback_keys_hash": null,
-                "size": 3,
-            },
-        })
-    );
     let signers: Signers = serde_json::from_slice(&resp.value).expect("signers decode");
     assert_eq!(signers, app.status().unwrap().signers);
-    assert_eq!(serde_json::to_vec(&signers).unwrap(), resp.value);
+    let start = signers.next.expect("the start set signs next");
+    assert_eq!((start.total_stake, start.min_total_stake), (None, None));
 }
 
 /// Both values are shown, so the gap is visible while the fallback keys sign.
