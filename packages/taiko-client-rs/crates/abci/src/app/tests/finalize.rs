@@ -91,8 +91,7 @@ async fn finalize_after_process_uses_the_cached_verdict() {
 
     assert_eq!(out.tx_results.len(), 1, "one result for the one envelope transaction");
     assert_eq!(out.tx_results[0].code, Code::Ok);
-    assert!(out.events.is_empty() && out.validator_updates.is_empty());
-    assert_eq!(out.consensus_param_updates, None);
+    assert!(out.validator_updates.is_empty());
     assert_eq!(out.app_hash, crate::app::app_hash(app.pending.as_ref().unwrap()));
     assert_eq!(app.state().unwrap().last_height, next_height(&app) - 1, "not committed yet");
     assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(hash));

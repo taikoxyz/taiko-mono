@@ -104,10 +104,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let app_hash = app_hash(&next);
         self.pending = Some(next);
         Ok(response::FinalizeBlock {
-            events: vec![],
             tx_results: vec![ExecTxResult { code: Code::Ok, ..Default::default() }],
             validator_updates,
-            consensus_param_updates: None,
             app_hash,
         })
     }

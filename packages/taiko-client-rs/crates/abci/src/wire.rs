@@ -43,17 +43,14 @@ pub mod request {
 /// Responses, with native FinalizeBlock validator keys.
 pub mod response {
     pub use tendermint::v0_38::abci::response::*;
-    /// Stock FinalizeBlock with native validator keys.
+    /// Stock FinalizeBlock with native validator keys, without the fields Etna leaves empty: it
+    /// emits no events and never updates consensus params.
     #[derive(Clone, Debug, PartialEq)]
     pub struct FinalizeBlock {
-        /// Application events.
-        pub events: Vec<tendermint::abci::Event>,
         /// Per-transaction results.
         pub tx_results: Vec<tendermint::abci::types::ExecTxResult>,
         /// Validator updates, effective two heights later.
         pub validator_updates: Vec<super::ValidatorUpdate>,
-        /// Always `None`: Etna never updates consensus params.
-        pub consensus_param_updates: Option<tendermint_proto::v0_38::types::ConsensusParams>,
         /// The app hash: the finalized block's EL hash.
         pub app_hash: tendermint::AppHash,
     }
@@ -208,14 +205,12 @@ impl Response {
             Self::FinalizeBlock(value) => {
                 return FinalizeEnvelope {
                     finalize: Some(WireFinalize {
-                        events: value.events.into_iter().map(Into::into).collect(),
                         tx_results: value.tx_results.into_iter().map(Into::into).collect(),
                         validators: value
                             .validator_updates
                             .into_iter()
                             .map(ValidatorUpdate::into_wire)
                             .collect(),
-                        params: value.consensus_param_updates,
                         app_hash: value.app_hash.into(),
                     }),
                 }
@@ -305,10 +300,8 @@ mod stock_wire_tests {
             })
             .collect();
         let bytes = Response::FinalizeBlock(response::FinalizeBlock {
-            events: vec![],
             tx_results: vec![],
             validator_updates: updates,
-            consensus_param_updates: None,
             app_hash: vec![1, 2, 3].try_into().unwrap(),
         })
         .encode();
@@ -413,21 +406,16 @@ struct FinalizeEnvelope {
     #[prost(message, optional, tag = "21")]
     finalize: Option<WireFinalize>,
 }
-/// Stock `ResponseFinalizeBlock` with native validator keys.
+/// Stock `ResponseFinalizeBlock` with native validator keys, without `events` (tag 1) and
+/// `consensus_param_updates` (tag 4), which Etna never sends.
 #[derive(Clone, PartialEq, Message)]
 struct WireFinalize {
-    /// Application events.
-    #[prost(message, repeated, tag = "1")]
-    events: Vec<tendermint_proto::v0_38::abci::Event>,
     /// Per-transaction results.
     #[prost(message, repeated, tag = "2")]
     tx_results: Vec<tendermint_proto::v0_38::abci::ExecTxResult>,
     /// Validator updates.
     #[prost(message, repeated, tag = "3")]
     validators: Vec<WireValidator>,
-    /// Always absent for Etna.
-    #[prost(message, optional, tag = "4")]
-    params: Option<tendermint_proto::v0_38::types::ConsensusParams>,
     /// The app hash.
     #[prost(bytes = "bytes", tag = "5")]
     app_hash: prost::bytes::Bytes,
