@@ -18,7 +18,9 @@ run of modeled calls and block starts, but they are not tied to the committee's 
 two conflicting landings have commits for the fork that share a height and round, the candidate
 members that signed both hold more than a third of the set's voting power. A report takes the
 principal that is still in each one's bond. That can be zero, so the proofs give no lower bound on
-the stake that is slashed. Refinement to the contracts, the client and the guests remains open.
+the stake that is slashed. Refinement to the contracts, the client and the guests remains open. CI
+replays random runs of the staking ledger on `EtnaStaking.sol` and compares the whole state after
+every call. That is a test, not a proof, and `EtnaInbox.sol` has no such test.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -39,7 +41,8 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   the Rust tests in `packages/taiko-client-rs` read them, so a rule change here fails their CI until
   the implementation follows. The [vector
   README](../../../testdata/etna_current_conformance/README.md) lists the readers and the cases that
-  one side cannot run.
+  one side cannot run. [`StakingTraces`](EtnaVectors/StakingTraces.lean) writes random runs of the
+  staking ledger, which `EtnaStakingReplay.t.sol` replays on the contract.
 
 ## Models
 

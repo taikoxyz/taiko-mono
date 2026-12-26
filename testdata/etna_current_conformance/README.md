@@ -25,6 +25,7 @@ that is no case.
 | `min_stake.json`      | `EtnaStakingConformance.t.sol` | none, a contract rule                    |
 | `miss_bitmap.json`    | none, the node computes it     | `etna-core` `miss`, `abci` `app`         |
 | `snapshot_seats.json` | `EtnaStakingConformance.t.sol` | `etna-core` `committee`                  |
+| `staking_traces.json` | `EtnaStakingReplay.t.sol`      | none, a contract rule                    |
 
 The proof guests and the execution client live in other repositories and do not read the files yet.
 
@@ -39,7 +40,8 @@ Not every case can run everywhere:
 
 Conventions: an integer that fits uint48 is a JSON number; a wider integer is a `0x` string of
 its fixed-width big-endian bytes (power 8 bytes, uint128 16, key 33, address 20, word 32); a
-byte string is a `0x` hex string. Every case has an `id` and the `rules` it pins. Where a case
+byte string is a `0x` hex string. Every case has an `id` and, except in `staking_traces.json`, the
+`rules` it pins. Where a case
 has `reasons`, they are the rule's conditions the input breaks, from `length`, `first-byte`,
 `width`, `empty`, `too-many`, `zero-power`, `invalid-key`, `not-ascending`,
 `duplicate-key` and `power-sum`; an accepted input has none. Key validity is ENC-A-48's curve
@@ -118,3 +120,46 @@ Schema `etna-current-chain-id-1`, from `Encoding.chainDomainPreimage` and
 chainDomain is keccak256 of it. `chainIds` give a 32-byte `chainDomain` and expect ENC-A-7's
 48-character `chainId` (RFC 4648 section 5 alphabet, no padding, ENC-A-8). The inbox address is
 a sample; no deployment uses it.
+
+## `staking_traces.json`
+
+Schema `etna-current-staking-traces-1`, from `L2StakingProtocol.callResult`: 24 random runs of the
+staking ledger with 160 calls each. The calls aim at the limits of the rules, and many are rejected.
+The generator fails unless the runs accept and reject each operation at least once. The seeds in
+`EtnaVectors/StakingTraces.lean` are fixed. Raise `runs` or change the seeds there for a longer
+local search.
+
+`config` gives the parameters that differ between runs. Accounts and keys are small numbers:
+
+- Accounts 1 to 5 start with 2^120 tokens and approve the ledger. Account 6 has none.
+- Account 7 is the slash sink, 8 the DAO and 9 the registrar. Number 0 is the zero address.
+- The keys are 1 to 9.
+
+`calls` is the calls one after another, as big-endian bytes. Each call gives its height in 4 bytes,
+the operation and the caller in 1 byte each, the arguments, 1 byte that is 1 when the ledger accepts
+the call, and five digests of 4 bytes. The time of a block is 1000 + 2 × height.
+
+| Operation           | Arguments, in bytes                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 1 `register`        | key 1, amount 16, account in the proof of possession 1                                                             |
+| 2 `topUp`           | bond 1, amount 16                                                                                                  |
+| 3 `requestExit`     | bond 1                                                                                                             |
+| 4 `withdraw`        | bond 1, recipient 1                                                                                                |
+| 5 `slashDoubleSign` | generation 1, generation of the signed chain_id 1, then two votes: signer, type, height, round, hash, total, parts |
+| 6 `forfeit`         | bond 1, validUntil 4                                                                                               |
+| 7 `setMinStake`     | value 16                                                                                                           |
+| 8 `setKeyAllowed`   | key 1, flag 1                                                                                                      |
+| 9 `onBlockStart`    | generation 1, missBitmap 1                                                                                         |
+
+Each vote field takes 1 byte. A hash is one more than its value, and 0 is an empty hash. The first
+vote has the timestamp 5 s and 6 ns, the second 7 s and 8 ns.
+
+A digest folds words into `sum = (sum * 1000003 + word) mod (2^32 - 5)` from zero. A value that can
+be absent is one more than itself, and 0 when absent. The digests cover the state after the call:
+
+1. The number of bonds, then each bond's owner, key, stake, exit height, seat and forfeiture flag.
+2. Each seat's bond and miss count.
+3. minStake, the generation, the snapshot height, the height of the last full store and the total
+   stake, then each member's seat, key and voting power.
+4. Each key's bond, allowlist flag and key-to-seat word.
+5. The token balances of the ledger and of accounts 1 to 7.

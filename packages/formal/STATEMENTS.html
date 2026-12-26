@@ -92,7 +92,9 @@ run of modeled calls and block starts, but they are not tied to the committee&#x
 two conflicting landings have commits for the fork that share a height and round, the candidate
 members that signed both hold more than a third of the set&#x27;s voting power. A report takes the
 principal that is still in each one&#x27;s bond. That can be zero, so the proofs give no lower bound on
-the stake that is slashed. Refinement to the contracts, the client and the guests remains open.</p></div><div class="figures"><a href="#etna-claims"><b>22</b>headline claims</a><a href="#etna-theorems"><b>109</b>theorems</a><a href="#etna-model"><b>292</b>definitions</a><a href="#etna-rules"><b>106 of 538</b>spec rules partly proved</a></div>
+the stake that is slashed. Refinement to the contracts, the client and the guests remains open. CI
+replays random runs of the staking ledger on <code>EtnaStaking.sol</code> and compares the whole state after
+every call. That is a test, not a proof, and <code>EtnaInbox.sol</code> has no such test.</p></div><div class="figures"><a href="#etna-claims"><b>22</b>headline claims</a><a href="#etna-theorems"><b>109</b>theorems</a><a href="#etna-model"><b>292</b>definitions</a><a href="#etna-rules"><b>106 of 538</b>spec rules partly proved</a></div>
 <section class="part" id="etna-claims"><h3>Headline claims</h3><p class="note">What the package claims, in words and as the exact Lean statement.</p><section class="group" id="etna-claims-EtnaStatements.Accountability"><header><h4>Accountability</h4><a class="path" href="etna/EtnaStatements/Accountability.lean">EtnaStatements/Accountability.lean</a></header><article class="card claim" id="etna.Statements.SameRoundDoubleSign"><header><h5>SameRoundDoubleSign</h5><span class="kind">Headline claim</span></header><div class="row"><div class="words"><p>Two commits that pass the guest&#x27;s check for one member list at one height and round, for
 different block ids, share signing members that hold more than a third of its voting power.
 Each of them has two counted precommits, one in each commit: the vote pair <a href="#STAKE-4.1-32">STAKE-4.1-32</a>
