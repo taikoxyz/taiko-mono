@@ -28,15 +28,15 @@ fn free_port() -> u16 {
 }
 
 /// A halt hook that reports every halt reason on the returned channel.
-fn recording_hook() -> (impl HaltHook, UnboundedReceiver<String>) {
+fn recording_hook() -> (impl Fn(&str) + Send + 'static, UnboundedReceiver<String>) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     (move |reason: &str| tx.send(reason.to_string()).unwrap(), rx)
 }
 
 /// Serves `handler` on a free localhost port; returns the server task and a connected client.
-async fn start<H: AbciHandler, K: HaltHook>(
+async fn start<H: AbciHandler>(
     handler: H,
-    halt: K,
+    halt: impl Fn(&str) + Send + 'static,
 ) -> (JoinHandle<Result<(), ServerError>>, TcpStream) {
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");

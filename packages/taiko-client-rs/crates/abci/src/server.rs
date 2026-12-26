@@ -4,7 +4,7 @@
 //! consensus-state locking.
 //!
 //! The ABCI listener opens only after [`AbciHandler::align_before_serving`], so CometBFT never
-//! sees a misaligned app. A safety halt runs the [`HaltHook`] and stops the worker.
+//! sees a misaligned app. A safety halt runs the halt hook and stops the worker.
 //! The pinned CometBFT socket client can hang if a request races with EOF, so `etna-comet start`
 //! stops CometBFT itself when this server closes its connection.
 
@@ -96,29 +96,6 @@ impl ListenAddr {
     }
 }
 
-/// Runs once after a request ends in an [`AbciError::SafetyHalt`]; the worker then stops.
-pub trait HaltHook: Send + 'static {
-    /// Reacts to the safety halt described by `reason`.
-    fn halt(&self, reason: &str);
-}
-
-/// The production [`HaltHook`]: exits the process with [`SAFETY_HALT_EXIT_CODE`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ExitProcess;
-
-impl HaltHook for ExitProcess {
-    /// Exits the process; state is durable since `Commit` persists before it answers.
-    fn halt(&self, _reason: &str) {
-        std::process::exit(SAFETY_HALT_EXIT_CODE)
-    }
-}
-
-impl<F: Fn(&str) + Send + 'static> HaltHook for F {
-    fn halt(&self, reason: &str) {
-        self(reason)
-    }
-}
-
 /// Something that answers ABCI requests one at a time: the [`App`], or a test double.
 pub trait AbciHandler: Send + 'static {
     /// Looks for the latest landed checkpoint between requests, about once a second.
@@ -166,8 +143,12 @@ pub struct AppService {
 }
 
 impl AppService {
-    /// Spawns the worker owning `handler`; its handle resolves with why it stopped.
-    pub fn spawn<H: AbciHandler, K: HaltHook>(handler: H, halt: K) -> (Self, JoinHandle<String>) {
+    /// Spawns the worker owning `handler`; its handle resolves with why it stopped. A
+    /// safety halt runs `halt` once with its reason and then stops the worker.
+    pub fn spawn<H: AbciHandler, K: Fn(&str) + Send + 'static>(
+        handler: H,
+        halt: K,
+    ) -> (Self, JoinHandle<String>) {
         let (requests, queue) = mpsc::unbounded_channel();
         (Self { requests }, tokio::spawn(run_worker(handler, queue, halt)))
     }
@@ -185,15 +166,16 @@ impl AppService {
 #[error("the ABCI app worker has stopped")]
 struct WorkerGone;
 
-/// Serves `app` on `addr` until the listener fails; a safety halt exits the process.
+/// Serves `app` on `addr` until the listener fails; a safety halt exits the process with
+/// [`SAFETY_HALT_EXIT_CODE`]; state is durable since `Commit` persists before it answers.
 pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result<(), ServerError> {
-    serve_with(app, addr, ExitProcess).await
+    serve_with(app, addr, |_: &str| std::process::exit(SAFETY_HALT_EXIT_CODE)).await
 }
 
 /// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt.
 ///
 /// Order: clear a stale unix socket, align, then bind ABCI.
-pub async fn serve_with<H: AbciHandler, K: HaltHook>(
+pub async fn serve_with<H: AbciHandler, K: Fn(&str) + Send + 'static>(
     mut handler: H,
     addr: &str,
     halt: K,
@@ -210,7 +192,7 @@ pub async fn serve_with<H: AbciHandler, K: HaltHook>(
                 "safety halt: stopping the node before serving; an operator must investigate"
             );
             METRICS.halted.set(1);
-            halt.halt(&message);
+            halt(&message);
         }
         return Err(ServerError::Alignment(message));
     }
@@ -269,7 +251,7 @@ async fn remove_stale_socket(addr: &str, path: &Path) -> Result<(), ServerError>
 }
 
 /// The app worker: answers `queue` one request at a time; returns why it stopped.
-async fn run_worker<H: AbciHandler, K: HaltHook>(
+async fn run_worker<H: AbciHandler, K: Fn(&str) + Send + 'static>(
     mut handler: H,
     mut queue: mpsc::UnboundedReceiver<Job>,
     halt: K,
@@ -291,7 +273,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
                         "safety halt: stopping the node; an operator must investigate"
                     );
                     METRICS.halted.set(1);
-                    halt.halt(&message);
+                    halt(&message);
                     return message;
                 }
                 continue;
@@ -313,7 +295,7 @@ async fn run_worker<H: AbciHandler, K: HaltHook>(
                 METRICS.halted.set(1);
                 let message = format!("safety halt in {method}: {reason}");
                 let _ = reply.send(Err(message.clone().into()));
-                halt.halt(&message);
+                halt(&message);
                 return message;
             }
             Err(lost @ AbciError::ExecutionLost(_)) => {
