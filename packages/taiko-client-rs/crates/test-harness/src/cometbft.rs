@@ -77,15 +77,6 @@ block_time_tolerance = "1m0s"
     Ok(())
 }
 
-/// One validator of a CometBFT validator set.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CmtValidator {
-    /// Canonical native compressed consensus key.
-    pub pubkey: abci::key::ConsensusKey,
-    /// The voting power.
-    pub power: u64,
-}
-
 /// A minimal client of CometBFT's JSON-RPC (URI over HTTP GET).
 #[derive(Clone, Debug)]
 pub struct CmtClient {
@@ -139,45 +130,22 @@ impl CmtClient {
 
     /// The set that signs `height`, each key with its power, sorted by key.
     pub async fn signing_set(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
-        let mut set: Vec<_> =
-            self.validators(Some(height)).await?.into_iter().map(|v| (v.pubkey, v.power)).collect();
+        // CometBFT's largest page.
+        let query = [("height", height.to_string()), ("per_page", "100".into())];
+        let result = self.call("validators", &query).await?;
+        let validators = result["validators"].as_array().context("validators: no array")?;
+        ensure!(str_u64(&result["total"])? == validators.len() as u64, "validators: a second page");
+        let mut set = Vec::new();
+        for v in validators {
+            ensure!(
+                v["pub_key"]["type"] == "tendermint/PubKeySecp256k1eth",
+                "native validator key type required"
+            );
+            let key = STANDARD.decode(v["pub_key"]["value"].as_str().context("pub_key")?)?;
+            set.push((ConsensusKey::from_slice(&key)?, str_u64(&v["voting_power"])?));
+        }
         set.sort();
         Ok(set)
-    }
-
-    /// The validator set at `height` (the latest when `None`), in CometBFT order.
-    pub async fn validators(&self, mut height: Option<u64>) -> Result<Vec<CmtValidator>> {
-        /// CometBFT's largest `per_page`.
-        const PER_PAGE: u64 = 100;
-        let mut entries = Vec::new();
-        for page in 1u64.. {
-            let mut query = vec![("per_page", PER_PAGE.to_string()), ("page", page.to_string())];
-            if let Some(h) = height {
-                query.push(("height", h.to_string()));
-            }
-            let result = self.call("validators", &query).await?;
-            // Later pages read the height the first one answered for.
-            height = Some(str_u64(&result["block_height"])?);
-            let total = usize::try_from(str_u64(&result["total"])?)?;
-            let validators = result["validators"].as_array().context("validators: no array")?;
-            ensure!(!validators.is_empty() || total == 0, "validators: empty page {page}");
-            for v in validators {
-                ensure!(
-                    v["pub_key"]["type"] == "tendermint/PubKeySecp256k1eth",
-                    "native validator key type required"
-                );
-                let key = STANDARD.decode(v["pub_key"]["value"].as_str().context("pub_key")?)?;
-                entries.push(CmtValidator {
-                    pubkey: ConsensusKey::from_slice(&key)?,
-                    power: str_u64(&v["voting_power"])?,
-                });
-            }
-            ensure!(entries.len() <= total, "validators: more than the total {total}");
-            if entries.len() == total {
-                break;
-            }
-        }
-        Ok(entries)
     }
 
     /// The validator updates `FinalizeBlock` returned at `height` (a removal at power 0).

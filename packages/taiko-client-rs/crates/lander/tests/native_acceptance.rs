@@ -63,7 +63,7 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
     let l2 = &f.l2.provider;
     set_interval_mining(p, 1).await?;
     let mut c = f.start_consensus().await?;
-    assert_eq!(c.cmt.validators(Some(1)).await?.len(), 4);
+    assert_eq!(c.cmt.signing_set(1).await?.len(), 4);
     let ordinary = test_harness::sign_transfer(
         l2,
         &dev_signer(),
@@ -81,7 +81,7 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
     c.wait_for_height(h + 1).await?;
     c.wait_for_height(18).await?;
     // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
-    assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
+    assert_eq!(c.cmt.signing_set(15).await?, c.cmt.signing_set(1).await?);
     let first = land(&f, &c).await?;
     assert!(first.input.lastHeight >= U256::from(h));
     mine_l1_blocks(p, 3).await?;
