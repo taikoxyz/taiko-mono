@@ -267,19 +267,14 @@ fn a_stored_recovery_start_is_consistent() {
 fn recovery_first_block_requires_a_witness_at_or_after_r() {
     use crate::app::validate::{self, Rejection};
     let (fx, state) = recovered_state();
-    let no_witness = validate::Candidate {
-        anchor: None,
-        extra_generation: 1,
-        extra_anchor: state.anchor.number,
+    let check = |witness| {
+        validate::candidate_anchor(&state, &fx.params, 7, witness, state.anchor.number)
+            .and_then(|anchor| validate::check_anchor(&state, &fx.params, 7, 1, anchor))
     };
-    assert_eq!(
-        validate::check_candidate_anchor(&state, &fx.params, 7, &no_witness).unwrap_err(),
-        Rejection::MissingAnchorWitness
-    );
+    assert_eq!(check(None).unwrap_err(), Rejection::MissingAnchorWitness);
     let old_witness = fx.anchor_witness(&fx.l1(), 64);
-    let old_anchor = validate::Candidate { anchor: Some(&old_witness), ..no_witness };
     assert_eq!(
-        validate::check_candidate_anchor(&state, &fx.params, 7, &old_anchor).unwrap_err(),
+        check(Some(&old_witness)).unwrap_err(),
         Rejection::Rule(crate::rules::RuleViolation::AnchorBeforeActivation {
             anchor: 64,
             l1_start: 100

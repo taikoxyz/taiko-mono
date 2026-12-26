@@ -205,17 +205,6 @@ impl Rejection {
     }
 }
 
-/// A candidate's anchor witness and `extraData` claims, for [`check_candidate`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Candidate<'a> {
-    /// The anchor witness, if the candidate carries one.
-    pub(crate) anchor: Option<&'a AnchorWitness>,
-    /// The generation in the candidate's `extraData`.
-    pub(crate) extra_generation: u64,
-    /// The anchor L1 block number in the candidate's `extraData`.
-    pub(crate) extra_anchor: u64,
-}
-
 /// Validates `env` as the block at `height` on top of `chain` up to ruleset selection, before the
 /// caller reads staking or EL state for `missBitmap`. `bft_secs` is BFT time in whole seconds.
 /// Returns the proven anchor or the one inherited from the parent.
@@ -236,17 +225,14 @@ pub(super) fn select_block_rules(
     // Only the extraData prefix is read before ruleset selection: later rulesets may change
     // the rest, and an unknown ruleset must wait for an upgrade, not fail ruleset 0's layout.
     let prefix = rules::decode_extra_data_prefix(&header.extra_data)?;
-    check_candidate(
-        chain,
-        params,
-        height,
-        bft_secs,
-        &Candidate {
-            anchor: env.anchor.as_ref(),
-            extra_generation: prefix.generation,
-            extra_anchor: prefix.anchor,
-        },
-    )
+    let anchor = candidate_anchor(chain, params, height, env.anchor.as_ref(), prefix.anchor)?;
+    let anchor = check_anchor(chain, params, height, prefix.generation, anchor)?;
+    rules::check_rules_schedule(
+        anchor.inbox.rules_schedule,
+        &chain.parent,
+        rules::block_timestamp(chain.parent.timestamp, bft_secs, anchor.timestamp),
+    )?;
+    Ok(anchor)
 }
 
 /// The ruleset 0 checks after [`select_block_rules`], which returned `anchor`: `extraData` and
@@ -298,34 +284,6 @@ pub(crate) fn expected_header(
     .map_err(Into::into)
 }
 
-/// Checks the candidate anchor before selecting the rules schedule.
-fn check_candidate(
-    chain: &AppState,
-    params: &ChainParams,
-    height: u64,
-    bft_secs: u64,
-    c: &Candidate<'_>,
-) -> Result<AnchorState, Rejection> {
-    let anchor = check_candidate_anchor(chain, params, height, c)?;
-    rules::check_rules_schedule(
-        anchor.inbox.rules_schedule,
-        &chain.parent,
-        rules::block_timestamp(chain.parent.timestamp, bft_secs, anchor.timestamp),
-    )?;
-    Ok(anchor)
-}
-
-/// Authenticates or inherits the anchor, then checks progress, generation and back pressure.
-pub(crate) fn check_candidate_anchor(
-    chain: &AppState,
-    params: &ChainParams,
-    height: u64,
-    c: &Candidate<'_>,
-) -> Result<AnchorState, Rejection> {
-    let anchor = candidate_anchor(chain, params, height, c)?;
-    check_anchor(chain, params, height, c.extra_generation, anchor)
-}
-
 /// Checks the anchor's progress, the generation in `extraData` and back-pressure for the block
 /// at `height` anchored at `anchor`, already proven or inherited.
 pub(crate) fn check_anchor(
@@ -362,16 +320,18 @@ fn check_link(header: &Header, height: u64, parent: B256) -> Result<(), RuleViol
     Ok(())
 }
 
-/// The candidate's anchor, proven by its witness or inherited from the parent.
-fn candidate_anchor(
+/// The candidate's anchor, proven by its `witness` or inherited from the parent. `extra_anchor` is
+/// the anchor number in its `extraData`.
+pub(crate) fn candidate_anchor(
     chain: &AppState,
     params: &ChainParams,
     height: u64,
-    c: &Candidate<'_>,
+    witness: Option<&AnchorWitness>,
+    extra_anchor: u64,
 ) -> Result<AnchorState, Rejection> {
     let first = chain.start_height().checked_add(1) == Some(height);
-    match c.anchor {
-        None if first || c.extra_anchor != chain.anchor.number => {
+    match witness {
+        None if first || extra_anchor != chain.anchor.number => {
             Err(Rejection::MissingAnchorWitness)
         }
         None => Ok(chain.anchor.clone()),
