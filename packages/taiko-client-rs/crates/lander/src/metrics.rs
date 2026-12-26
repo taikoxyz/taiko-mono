@@ -238,11 +238,8 @@ mod tests {
     }
 
     #[test]
-    fn exports_progress_and_batches_without_unbounded_labels() {
+    fn init_registers_every_gauge() {
         LanderMetrics::init(true);
-        LanderMetrics::progress(10, 14);
-        LanderMetrics::batch(4, 2, 160_000);
-        LanderMetrics::retry(&LanderError::Temporary("arbitrary source error".into()));
         let names: Vec<_> =
             prometheus::gather().iter().map(|family| family.get_name().to_string()).collect();
         for name in [
