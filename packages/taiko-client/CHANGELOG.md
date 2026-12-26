@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.10.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-v2.9.0...taiko-alethia-client-v2.10.0) (2026-12-26)
+
+
+### Features
+
+* **ejector,relayer,taiko-client,taiko-client-rs:** sign through op-signer over mTLS ([#22572](https://github.com/taikoxyz/taiko-mono/issues/22572)) ([d76560b](https://github.com/taikoxyz/taiko-mono/commit/d76560b71d4a097ef31b474f00c88f07fe0736f7))
+* **formal:** verify derivation and zk-gas conformance ([#22499](https://github.com/taikoxyz/taiko-mono/issues/22499)) ([d156198](https://github.com/taikoxyz/taiko-mono/commit/d1561987978bcfaa3abbc46d22495483b55925f6))
+* **taiko-client,taiko-client-rs:** include pending broadcasts in Go and Rust preconfirmation status ([#22534](https://github.com/taikoxyz/taiko-mono/issues/22534)) ([cdfd602](https://github.com/taikoxyz/taiko-mono/commit/cdfd602a1b4633d54e0fbbfd6db6bb45fe76a6f1))
+* **taiko-client:** remove the --prover.zkOnlyProofs proof mode ([#22489](https://github.com/taikoxyz/taiko-mono/issues/22489)) ([adbfaf8](https://github.com/taikoxyz/taiko-mono/commit/adbfaf8f4b5997ba0a1b762aa5ca06bcac976a52))
+* **taiko-client:** respect the head L1 origin in preconfirmation cache imports ([#22557](https://github.com/taikoxyz/taiko-mono/issues/22557)) ([3996d9b](https://github.com/taikoxyz/taiko-mono/commit/3996d9b5d050271eab2bf36a64e38cf07bdc7801))
+
+
+### Bug Fixes
+
+* **taiko-client:** handle a missing L1Origin in CheckL1Reorg ([#22551](https://github.com/taikoxyz/taiko-mono/issues/22551)) ([2acaf9e](https://github.com/taikoxyz/taiko-mono/commit/2acaf9e2eb809a19c422c127137892dcbc1277c9))
+* **taiko-client:** reject a zero zkVM proof batch size ([#22503](https://github.com/taikoxyz/taiko-mono/issues/22503)) ([b98a258](https://github.com/taikoxyz/taiko-mono/commit/b98a2580dc22b7324129818b18014a47a9d1fa9b))
+* **taiko-client:** return ErrEmptyProof instead of panicking on an empty raiko proof ([#22485](https://github.com/taikoxyz/taiko-mono/issues/22485)) ([e6a9583](https://github.com/taikoxyz/taiko-mono/commit/e6a9583d65a4bca77f2b7f8b25d8c5f25d165b46))
+* **taiko-client:** stop resetting the L1 cursor on a verified block mismatch ([#22550](https://github.com/taikoxyz/taiko-mono/issues/22550)) ([31459b7](https://github.com/taikoxyz/taiko-mono/commit/31459b7c1212ebded28f9e8c6104af4bb168cdfb))
+
+
+### Chores
+
+* **repo,protocol,taiko-client-rs:** replace agent instruction text with CI checks ([#22501](https://github.com/taikoxyz/taiko-mono/issues/22501)) ([2a2daa5](https://github.com/taikoxyz/taiko-mono/commit/2a2daa5ea29b33f66bc121b24dfc61065b9586d7))
+* **taiko-client:** reset the L1 cursor to Inbox activation on a verified block mismatch ([#22526](https://github.com/taikoxyz/taiko-mono/issues/22526)) ([4344bc7](https://github.com/taikoxyz/taiko-mono/commit/4344bc79e0367856ab0bfd568d10844497cec957))
+* **taiko-client:** treat failed and cancelled raiko tasks as errors ([#22486](https://github.com/taikoxyz/taiko-mono/issues/22486)) ([912af39](https://github.com/taikoxyz/taiko-mono/commit/912af396b694ac849cad9ace5dead8cbdd33dd96))
+
+
+### Tests
+
+* **formal:** publish Lean derivation vectors ([#22495](https://github.com/taikoxyz/taiko-mono/issues/22495)) ([a57fcea](https://github.com/taikoxyz/taiko-mono/commit/a57fcea90c20f35b2d04d2254f6c0369402db816))
+
 ## [2.9.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-v2.8.0...taiko-alethia-client-v2.9.0) (2026-12-01)
 
 
