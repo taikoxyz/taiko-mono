@@ -30,9 +30,4 @@ impl Driver {
         pipeline.run().await?;
         Ok(())
     }
-
-    /// Access the underlying RPC client (primarily for tests).
-    pub fn rpc_client(&self) -> &Client {
-        &self.rpc
-    }
 }

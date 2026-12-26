@@ -66,16 +66,6 @@ pub enum CommitSig {
         signature: Option<Signature>,
     },
 }
-impl CommitSig {
-    /// Address of a present vote, irrespective of its block/nil flag.
-    pub fn validator_address(&self) -> Option<account::Id> {
-        match self {
-            Self::BlockIdFlagAbsent => None,
-            Self::BlockIdFlagCommit { validator_address, .. } |
-            Self::BlockIdFlagNil { validator_address, .. } => Some(*validator_address),
-        }
-    }
-}
 impl TryFrom<RawCommitSig> for CommitSig {
     /// Malformed flag, address, timestamp or native signature width.
     type Error = String;

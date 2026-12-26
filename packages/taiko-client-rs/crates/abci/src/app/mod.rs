@@ -138,10 +138,6 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The height the store started at, two below a landed checkpoint ([`AppState::trust_root`]);
-    /// absent after `InitChain`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
     pub head: u64,
     /// Recovery generation of the running chain.
@@ -363,16 +359,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.engine.as_ref()
     }
 
-    /// The chain parameters.
-    pub fn params(&self) -> &ChainParams {
-        &self.params
-    }
-
     /// The `/status` view of the app; `None` before `InitChain`.
     pub fn status(&self) -> Option<Status> {
         let state = self.state.as_ref()?;
         Some(Status {
-            execution_floor: state.trust_root.map(|root| root.height),
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,

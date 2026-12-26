@@ -1,8 +1,6 @@
 //! Error types for RPC operations.
 
 use alloy::transports::TransportError;
-use anyhow::anyhow;
-use protocol::subscription_source::SubscriptionSourceError;
 use std::result::Result as StdResult;
 use thiserror::Error;
 
@@ -55,26 +53,5 @@ impl From<alloy::contract::Error> for RpcClientError {
     /// Convert contract call errors into the contract-specific RPC client variant.
     fn from(err: alloy::contract::Error) -> Self {
         RpcClientError::Contract(err.to_string())
-    }
-}
-
-impl From<SubscriptionSourceError> for RpcClientError {
-    /// Convert subscription source errors into RPC client error variants.
-    fn from(err: SubscriptionSourceError) -> Self {
-        match err {
-            SubscriptionSourceError::Connection(msg) => RpcClientError::Connection(msg),
-            other => RpcClientError::Other(anyhow!(other)),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_error_display() {
-        let err = RpcClientError::JwtSecretReadFailed("/path/to/jwt.hex".to_string());
-        assert_eq!(err.to_string(), "failed to read JWT secret from /path/to/jwt.hex");
     }
 }

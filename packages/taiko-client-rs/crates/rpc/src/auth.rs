@@ -266,17 +266,6 @@ impl Client {
         forkchoice_state: ForkchoiceState,
         payload_attributes: Option<TaikoPayloadAttributes>,
     ) -> Result<ForkchoiceUpdated> {
-        let forkchoice_state = serde_json::to_value(forkchoice_state)
-            .map_err(|err| RpcClientError::Other(anyhow!(err)))?;
-
-        let payload_attributes = match payload_attributes {
-            Some(payload_attributes) => Some(
-                serde_json::to_value(&payload_attributes)
-                    .map_err(|err| RpcClientError::Other(anyhow!(err)))?,
-            ),
-            None => None,
-        };
-
         self.l2_auth_provider
             .raw_request(
                 Cow::Borrowed("engine_forkchoiceUpdatedV2"),

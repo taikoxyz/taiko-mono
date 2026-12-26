@@ -20,8 +20,6 @@ pub struct RawL1Header {
     raw: Bytes,
     /// `keccak256(raw)`: the L1 block hash.
     hash: B256,
-    /// `parentHash` (position 0).
-    parent_hash: B256,
     /// `stateRoot` (position 3).
     state_root: B256,
     /// `number` (position 8).
@@ -37,7 +35,6 @@ impl RawL1Header {
         let view = L1HeaderView::from_raw(raw.as_ref())?;
         Ok(Self {
             hash: view.hash(),
-            parent_hash: view.parent_hash(),
             state_root: view.state_root(),
             number: view.number(),
             timestamp: view.timestamp(),
@@ -53,11 +50,6 @@ impl RawL1Header {
     /// The L1 block hash, `keccak256(raw)`.
     pub const fn hash(&self) -> B256 {
         self.hash
-    }
-
-    /// The parent block's hash.
-    pub const fn parent_hash(&self) -> B256 {
-        self.parent_hash
     }
 
     /// The L1 state root.

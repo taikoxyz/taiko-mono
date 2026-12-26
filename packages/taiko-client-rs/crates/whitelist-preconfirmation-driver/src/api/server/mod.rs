@@ -43,17 +43,6 @@ pub struct WhitelistApiServerConfig {
     pub cors_origins: Vec<String>,
 }
 
-impl Default for WhitelistApiServerConfig {
-    /// Build the default server configuration (loopback bind, no JWT).
-    fn default() -> Self {
-        Self {
-            listen_addr: "127.0.0.1:8552".parse().expect("valid default address"),
-            jwt_secret: None,
-            cors_origins: vec!["*".to_string()],
-        }
-    }
-}
-
 /// Running REST/WS server for whitelist preconfirmation operations.
 ///
 /// The server serves REST routes and `/ws` notifications on one socket.

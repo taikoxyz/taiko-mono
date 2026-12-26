@@ -113,11 +113,6 @@ impl AbciMetrics {
         &METRICS.l1_finality_lag
     }
 
-    /// `abci_checkpoint_trust_ready`: one only while the trust phase is `ready`.
-    pub fn checkpoint_trust_ready() -> &'static IntGauge {
-        &METRICS.checkpoint_trust_ready
-    }
-
     /// `abci_checkpoint_trust_phase`: acquiring=0, catching_up=1, ready=2.
     pub fn checkpoint_trust_phase() -> &'static IntGauge {
         &METRICS.checkpoint_trust_phase
@@ -202,8 +197,6 @@ struct Metrics {
     min_total_stake: Gauge,
     /// See [`AbciMetrics::l1_finality_lag`].
     l1_finality_lag: IntGauge,
-    /// See [`AbciMetrics::checkpoint_trust_ready`].
-    checkpoint_trust_ready: IntGauge,
     /// See [`AbciMetrics::checkpoint_trust_phase`].
     checkpoint_trust_phase: IntGauge,
     /// See [`AbciMetrics::checkpoint_target_l1`].
@@ -289,10 +282,6 @@ static METRICS: Lazy<Metrics> = Lazy::new(|| Metrics {
     l1_finality_lag: gauge(
         "abci_l1_finality_lag",
         "Own L1 finalized block minus the committed anchor block, in L1 blocks",
-    ),
-    checkpoint_trust_ready: gauge(
-        "abci_checkpoint_trust_ready",
-        "Current checkpoint session is ready",
     ),
     checkpoint_trust_phase: gauge(
         "abci_checkpoint_trust_phase",

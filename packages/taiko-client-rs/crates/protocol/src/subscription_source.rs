@@ -82,18 +82,6 @@ impl SubscriptionSource {
         matches!(self, SubscriptionSource::Http(_))
     }
 
-    /// Return true if the source is a WebSocket endpoint.
-    pub fn is_ws(&self) -> bool {
-        matches!(self, SubscriptionSource::Ws(_))
-    }
-
-    /// Borrow the underlying endpoint URL.
-    pub fn url(&self) -> &Url {
-        match self {
-            SubscriptionSource::Http(url) | SubscriptionSource::Ws(url) => url,
-        }
-    }
-
     /// Convert the source into a `FillProvider` built via `ProviderBuilder::new()`.
     pub async fn to_provider(
         &self,
