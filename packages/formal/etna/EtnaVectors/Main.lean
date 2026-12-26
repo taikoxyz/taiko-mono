@@ -42,6 +42,5 @@ def run : List String → IO UInt32
 
 end Etna.Vectors
 
-/-- The executable's entry point; Lake needs it to be the root `main`, the one declaration of
-the package outside the `Etna` namespace (scripts/EtnaAudit.lean). -/
+/-- The executable's entry point; Lake needs it to be the root `main`. -/
 def main (args : List String) : IO UInt32 := Etna.Vectors.run args

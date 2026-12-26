@@ -250,7 +250,8 @@ private theorem sixtyFour_pow : (64 : Nat) ^ 43 = 4 * limit256 := by
   rw [limit256, show (64 : Nat) = 2 ^ 6 from rfl, ← Nat.pow_mul,
     show (4 : Nat) = 2 ^ 2 from rfl, ← Nat.pow_add, show 6 * 43 = 2 + 256 from rfl]
 
-/-- ENC-A-7, CONS-3.1-4: a chain_id is exactly 48 ASCII characters. -/
+/-- ENC-A-7, CONS-3.1-4: a chain_id is exactly 48 ASCII characters. The vectors check the
+RFC 4648 alphabet itself. -/
 theorem cometChainId_ascii (chainDomain : Hash) :
     (cometChainId chainDomain).length = 48 ∧
       ∀ c ∈ (cometChainId chainDomain).toList, c.toNat < 128 := by

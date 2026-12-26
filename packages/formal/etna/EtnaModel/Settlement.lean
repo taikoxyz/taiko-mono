@@ -16,14 +16,6 @@ structure L1State where
 def l1StateRoot (atStart : List Saved) (inbox : Inbox) : Nat → Option Hash :=
   checkpointStateRoot (checkpointStore atStart inbox)
 
-/-- The statement that a `land` call proves is a certified landing. `VerifierSound` gives this for
-every call that `land` accepts. -/
-def LandsCertified (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (env : L1Env)
-    (inbox : Inbox) (input : LandInput) (leaves : List Hash) : Prop :=
-  ∀ generation parent, inbox.generation = some generation →
-    inbox.landingAt input.parentHeight = some parent →
-    CertifiedLanding rules guest valid (statement rules env generation input parent leaves)
-
 /-- The Inbox half of the settlement rollback, which a DAO upgrade executes together with a new
 verifier (RECOV-8-26). It restores lastCheckpoint from the record at `height`, voids every later
 record and the SignalService checkpoints they wrote (RECOV-8-27), and increments the recovery
@@ -155,13 +147,20 @@ structure HashesBind (guest : GuestRules) (origin : GenerationOrigin) (links : L
   validatorSets : guest.boundary.SetHashBinds fun members ↦
     ∃ link ∈ links, setsRead guest.boundary origin link.originKeys [link.segment] members
 
+/-- Execution soundness at the ends of `links`: the decision words that a later landing opens at a
+terminal block's height and EL hash are those its execution produced (PROOF-6.2-12b). -/
+def PostStatesOpen (guest : GuestRules) (links : List Link) : Prop :=
+  ∀ link ∈ links, ∀ last ∈ link.segment.blocks.getLast?,
+    guest.boundary.openParentDecision last.header.height last.elHash = some last.input
+
 /-- Consecutive certified landings lead to `record` and `signal`. Whichever landings do, the
-committee signed `record`, unless two sets that those landings read have one hash. -/
+committee signed `record`, unless two sets that those landings read have one hash or a later landing
+opens other decision words than a terminal block left. -/
 def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (inbox : Inbox)
     (record : Checkpoint) (signal : Signal) : Prop :=
   (∃ origin links, Lands rules guest valid inbox origin links record signal) ∧
   ∀ origin links, Lands rules guest valid inbox origin links record signal →
-    HashesBind guest origin links →
+    HashesBind guest origin links → PostStatesOpen guest links →
       ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record
 
 /-- `message`'s signal has a Merkle proof against the state root of a checkpoint that the L1
@@ -172,11 +171,5 @@ def Proven (adapters : Bridge.Adapters) (atStart : List Saved) (inbox : Inbox)
     adapters.verifyMerkle saved.root (adapters.signalSlot message) proof = true) ∨
   ∃ signal ∈ inbox.signals, landed signal ∧ ∃ proof,
     adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message) proof = true
-
-/-- Execution soundness at a landing's end: the decision words that a later landing opens at its
-terminal block's height and EL hash are those its execution produced (PROOF-6.2-12b). -/
-def ExecutionOpensPostState (guest : GuestRules) (valid : ExecutionValid) : Prop :=
-  ∀ st segment, valid st segment → ∀ last ∈ segment.blocks.getLast?,
-    guest.boundary.openParentDecision last.header.height last.elHash = some last.input
 
 end Etna.Design.Settlement

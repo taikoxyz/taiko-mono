@@ -6,21 +6,25 @@ open L2StakingProtocol Land Funds SignalService Settlement
 /-- Settlement. While every landing the Inbox holds is certified, every checkpoint that it holds
 above S, and every SignalService checkpoint that a landing saved, was signed by the committee that
 4.3 prescribes. A chain of certified landings of its generation g leads to it from the record held
-at g's start height, which slot 258 gives. Its block carries a commit of more than two-thirds of
+at g's start height, which slot 258 gives. That record is the start write's at S or itself one of
+these checkpoints, so the landings lead back to the start's hash, and a recovery adds no root. That
+(S, the start's hash) is the right block is the start write's own authenticity (START-10-5,
+LAND-6.1-8a). Its block carries a commit of more than two-thirds of
 the voting power of the set that signs its height under g's chain_id, and each landed block since
 g's start is an ancestor of a block with such a commit. The sets follow from g's fallback keys and
 the landed blocks' own post-states alone, across landings, recoveries and rollbacks.
 
-Premises: `VerifierSound`, for the landings `History` calls certified; `ExecutionOpensPostState`,
-which the execution proofs discharge; each landing's reference block is on this L1 chain, in
-`History`; and, inside `Settled`, that no two sets that a chain of landings to the record reads
-collide (`HashesBind`). The signature holds for every such chain. None is about honesty or stake.
+Premises, each about the landings of this history alone: every landing is certified
+(`LandsCertified`) and its reference block is on this L1 chain, both in `History`; and, for the
+signature, inside `Settled`, no two sets that a chain of landings to the record reads collide
+(`HashesBind`) and the execution proofs bind each terminal block's decision words
+(`PostStatesOpen`). The signature holds for every such chain. The chain itself needs neither of the
+last two. None is about honesty or stake.
 The same committee may also have signed a conflicting block: nothing here excludes it, and
 `Accountability.conflicting_landings_implicate_third` says who answers for it. -/
 def LandedCheckpointsSigned : Prop :=
   ∀ {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid} {adapters : Bridge.Adapters}
       {atStart : List Saved} {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State},
-    ExecutionOpensPostState guest valid →
     History rules guest valid adapters atStart genesisHeight startHash none (l1 :: past) →
     (∀ record ∈ l1.inbox.landings, record = startRecord genesisHeight startHash ∨
       ∃ signal ∈ l1.inbox.signals, Settled rules guest valid l1.inbox record signal) ∧
@@ -38,7 +42,6 @@ def BridgePaysForSignedCheckpoints : Prop :=
   ∀ {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid} {adapters : Bridge.Adapters}
       {atStart : List Saved} {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State}
       {call : Bridge.Call} {next : Bridge.Contracts} {message : Hash},
-    ExecutionOpensPostState guest valid →
     History rules guest valid adapters atStart genesisHeight startHash none (l1 :: past) →
     (∀ first ∈ (l1 :: past).getLast?, first.bridge.status message = .new) →
     Bridge.step adapters (l1StateRoot atStart l1.inbox) l1.bridge call = some next →

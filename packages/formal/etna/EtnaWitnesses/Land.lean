@@ -39,17 +39,13 @@ private def afterA : Option Inbox := do
   let inbox ← started
   land anyStatement env inbox (landInput 100 102) [leaf 101] [1]
 
--- The verifier and all preceding checks pass, but SignalService rejects the zero root.
+-- The verifier and all preceding checks pass, but SignalService rejects the zero root or the write.
 example : (started.bind fun inbox ↦
     land anyStatement env inbox { landInput 100 102 with lastStateRoot := 0 }
-      [leaf 101] [1]) = none := by decide
-
--- The committed state keeps the old checkpoint, landing records and signals.
-example : ∀ inbox ∈ afterA,
-    (land anyStatement { env with signalServiceWriteOK := false } inbox (landInput 100 104)
-      [leaf 101, leaf 102, leaf 103] [1]).getD inbox = inbox := by
-  intro inbox _
-  exact land_checkpoint_write_reverts (Or.inr rfl)
+      [leaf 101] [1]) = none ∧
+    (started.bind fun inbox ↦
+      land anyStatement { env with signalServiceWriteOK := false } inbox (landInput 100 102)
+        [leaf 101] [1]) = none := by decide
 
 private def afterB : Option Inbox := do
   let inbox ← afterA
@@ -207,31 +203,12 @@ private def guest : GuestRules :=
 
 private def valid : ExecutionValid := fun st _ ↦ st = certifiedStatement
 
-private theorem only_certified {st : Statement} {proof : List UInt8}
-    (accepted : strictRules.verifyProof (strictRules.statementHash st) proof = true) :
-    st = certifiedStatement := by
-  by_cases same : st = certifiedStatement
-  · exact same
-  · simp [strictRules, landRules, same] at accepted
+private theorem complete : ProofComplete strictRules guest valid certifiedStatement :=
+  fun _ ↦ ⟨[1], by decide⟩
 
-private theorem hashes : LandedHashNonzero strictRules := fun _ _ accepted ↦ by
-  rw [only_certified accepted]
-  decide
-
-private theorem complete : ProofComplete strictRules guest valid := by
-  intro st _ _ ⟨_, _, _, _, _, _, isValid⟩
-  rw [isValid]
-  exact ⟨[1], by decide⟩
-
-private theorem sound : VerifierSound strictRules guest valid := by
-  intro st proof accepted
-  rw [only_certified accepted]
-  exact ⟨⟨100, 30, 300, 10, ⟨1152⟩⟩, by decide, [keyA], next101.segment ⟨100, 900, 0, 0, 100⟩,
+private theorem certified : CertifiedLanding strictRules guest valid certifiedStatement :=
+  ⟨⟨100, 30, 300, 10, ⟨1152⟩⟩, by decide, [keyA], next101.segment ⟨100, 900, 0, 0, 100⟩,
     by decide +kernel, rfl, by decide, rfl, rfl⟩
-
-private theorem reachable : Reachable strictRules 100 900 startedAt100 :=
-  .start (owner := 20) (settings := ⟨[keyA], 10, 1⟩) (timing := ⟨1152⟩)
-    (schedule := {}) (nonce := 0) (l1Block := 20) (timestamp := 200) (by decide)
 
 private theorem recovery : Recovery committee startedAt100 30 300 ⟨100, 0, 400, 0⟩ recoveredAt100 :=
   .withFallback (by decide)
@@ -250,13 +227,13 @@ private theorem live : L1Live guest env recoveredAt100 1 next101.reference := by
 example : ∃ proof landed,
     land strictRules env recoveredAt100 (next101.input 100) [] proof = some landed ∧
       landed.checkpoint = 101 ∧ landed.generation = some 1 :=
-  recovery_lands_again (guest := guest) hashes complete reachable recovery rfl signs executes live
-    (by decide) (by decide)
+  recovery_lands_again (guest := guest) (record := ⟨100, 900, 0, 0, 100⟩) (by decide) (by decide)
+    recovery rfl complete signs executes live (by decide) (by decide)
 
--- The verifier fixture is sound too, and land accepts the certified statement's proof.
-example : VerifierSound strictRules guest valid ∧
+-- That statement is certified, and `land` accepts its proof.
+example : CertifiedLanding strictRules guest valid certifiedStatement ∧
     (land strictRules env recoveredAt100 (next101.input 100) [] [1]).map (·.checkpoint) =
       some 101 :=
-  ⟨sound, by decide⟩
+  ⟨certified, by decide⟩
 
 end Etna.LandRegression

@@ -2,7 +2,7 @@ name: Etna formal verification
 
 # Spec documents are deliberately not trigger paths: a docs-only pull request must not fail on
 # the formal package's authority pins. Spec drift surfaces in the next formal pull request (its
-# merge commit contains the new spec) and in the nightly full suite (formal--etna-full.yml).
+# merge commit contains the new spec) and in the nightly run of formal--etna-full.yml.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -43,18 +43,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      # Before any Lean/Lake runs: no build-time code, foreign imports or extra targets. Model and
-      # Statements hold no proofs; imports only point down Proofs -> Statements -> Model and
-      # Vectors -> Model.
-      - name: Lint Lean sources, package configuration and the library import graph
-        run: python3 scripts/lint_sources.py
-      # Review the pinned authority bytes and exact rule evidence before expensive builds.
-      - name: Check reviewed authorities and exact rule evidence
-        run: |
-          python3 scripts/check_spec_coverage.py
-          python3 scripts/rule_coverage.py
-          cat .scratch/generated/rule-coverage.md >> "$GITHUB_STEP_SUMMARY"
+          fetch-depth: 2
+          persist-credentials: false
+      # Before any Lean code of the package runs.
+      - name: Check the sources, build settings and specification evidence
+        run: python3 scripts/check.py
       - name: Install exact Lean toolchain
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,31 +68,8 @@ jobs:
           key: etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-${{ hashFiles('packages/formal/etna/Etna*.lean', 'packages/formal/etna/Etna*/**/*.lean') }}
           restore-keys: |
             etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-
-      - name: Build
-        run: lake build
-      - name: Require an unmodified tree after build
-        run: |
-          dirty="$(git status --porcelain --untracked-files=all -- .)"
-          if [ -n "$dirty" ]; then
-            printf '%s\n' "$dirty"
-            echo "::error::lake build modified or created non-ignored files"
-            exit 1
-          fi
-      - name: Check the conformance vectors, the headline statement lock and STATEMENTS.html are fresh
-        run: |
-          python3 scripts/check_current_vectors.py
-          python3 ../scripts/statement_gate.py lock .
-          python3 ../scripts/statements_page.py --check .
-          python3 -m unittest discover -s ../scripts/tests -p test_statements_page.py -v
-      # Kernel-check exact theorem types, theorem roles, standard axioms, library contents and
-      # a fresh whole-kernel replay.
-      - name: Audit
-        run: |
-          python3 scripts/generate_artifacts.py
-          python3 scripts/generate_artifacts.py --check
-          python3 scripts/audit_proofs.py
-      - name: Run the fast regression and gate tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Build, audit, replay and compare the generated files
+        run: bash scripts/gate.sh
       # The checkout is the test merge commit, whose first parent is the base branch. The base
       # supplies the trusted statements and theorem names; lake comparator judges this branch.
       - name: Compare the headline statements with the base branch
@@ -117,11 +87,11 @@ jobs:
           mkdir -p "$base"
           git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/etna | tar -x -C "$base"
           python3 ../scripts/statement_gate.py compare "$base/packages/formal/etna" .
-      - name: Require an unmodified tree after audit and tests
+      - name: Require an unmodified tree
         run: |
           dirty="$(git status --porcelain --untracked-files=all -- .)"
           if [ -n "$dirty" ]; then
             printf '%s\n' "$dirty"
-            echo "::error::the audit or tests modified or created non-ignored files"
+            echo "::error::the gate modified or created non-ignored files"
             exit 1
           fi

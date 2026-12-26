@@ -1,5 +1,6 @@
 name = "etna"
 version = "0.2.0"
+# Not EtnaWitnesses: `lake check` replays the default targets in five more kernels.
 defaultTargets = ["EtnaModel", "EtnaStatements", "EtnaProofs", "EtnaVectors"]
 
 [[lean_lib]]
@@ -10,6 +11,9 @@ name = "EtnaStatements"
 
 [[lean_lib]]
 name = "EtnaProofs"
+
+[[lean_lib]]
+name = "EtnaWitnesses"
 
 [[lean_lib]]
 name = "EtnaVectors"

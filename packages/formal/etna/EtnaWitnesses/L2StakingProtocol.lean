@@ -372,7 +372,7 @@ example :
 
 example :
     (validUnsettled 0, validUnsettled 262144, validUnsettled 262145,
-      withinUnsettled targetUnsettled 100 151300, withinUnsettled targetUnsettled 100 151301,
+      withinUnsettled 151200 100 151300, withinUnsettled 151200 100 151301,
       { stakeConfig with withdrawalDelay := 302528 }.valid 151200 151200,
       stakeConfig.valid 151200 151200) =
     (false, true, false, true, false, false, true) := by decide

@@ -186,38 +186,30 @@ abbrev ExecutionValid := Statement → Segment → Prop
 def CutEncodingMatches (rules : LandRules) (keccak : Encoding.Keccak256) : Prop :=
   rules.cutLeaf = Encoding.hashCutLeaf keccak ∧ rules.cutHash = Encoding.hashCut keccak
 
-/-- The packed array and the frontier leaf bind the compared preimages. -/
-def CutKeccakBinding (keccak : Encoding.Keccak256) (c : Nat) (leaves : List Hash)
-    (tip : Checkpoint) : Prop :=
-  (∀ other, (∀ leaf ∈ other, leaf < limit256) →
-    Encoding.KeccakBinds keccak (Encoding.packedCutLeaves leaves)
-      (Encoding.packedCutLeaves other)) ∧
-  (∀ elHash cometHash, elHash < limit256 → cometHash < limit256 →
-      Encoding.KeccakBinds keccak
-        (Encoding.cutLeafPreimage c tip.elHash tip.cometHash)
-        (Encoding.cutLeafPreimage c elHash cometHash))
-
-/-- The guest decodes bytes32 block hashes and computes bytes32 cut leaves. -/
-def GuestCutWidths (rules : LandRules) (valid : ExecutionValid) : Prop :=
-  (∀ height elHash cometHash, rules.cutLeaf height elHash cometHash < limit256) ∧
-  ∀ st segment, valid st segment →
-    ∀ block ∈ segment.blocks, block.elHash < limit256 ∧ block.cometHash < limit256
-
-/-- Binding for this transaction's decoded cut vector and actual frontier leaf. The candidate
-values come from bytes32 digests and uint fields, so the same bytes cannot be read as wider Nats. -/
-def LandingCutBinding (rules : LandRules) (c : Nat) (leaves : List Hash)
-    (tip : Checkpoint) : Prop :=
-  (∀ other, (∀ leaf ∈ other, leaf < limit256) →
-      rules.cutHash leaves = rules.cutHash other → leaves = other) ∧
-  (∀ elHash cometHash, elHash < limit256 → cometHash < limit256 →
-      rules.cutLeaf c tip.elHash tip.cometHash =
-      rules.cutLeaf c elHash cometHash →
-      elHash = tip.elHash ∧ cometHash = tip.cometHash)
-
 /-- The cut leaves of the heights strictly inside (p,h): every block's but the last. -/
 def interiorLeaves (rules : LandRules) (seg : Segment) : List Hash :=
   seg.blocks.dropLast.map fun blk ↦
     rules.cutLeaf blk.header.height blk.elHash blk.cometHash
+
+/-- Keccak-256 does not collide on the preimages that a landing over c compares with those of the
+guest's `segment`: the packed leaves, and the leaf of c's record with that of each block. -/
+def CutKeccakBinding (keccak : Encoding.Keccak256) (rules : LandRules) (c : Nat)
+    (leaves : List Hash) (tip : Checkpoint) (segment : Segment) : Prop :=
+  Encoding.KeccakBinds keccak (Encoding.packedCutLeaves leaves)
+    (Encoding.packedCutLeaves (interiorLeaves rules segment)) ∧
+  ∀ block ∈ segment.blocks,
+    Encoding.KeccakBinds keccak (Encoding.cutLeafPreimage c tip.elHash tip.cometHash)
+      (Encoding.cutLeafPreimage c block.elHash block.cometHash)
+
+/-- The same on decoded values: the submitted leaves are the guest's when their cut hashes agree,
+and a block of `segment` whose leaf at c is that of c's record has that record's hashes. -/
+def LandingCutBinding (rules : LandRules) (c : Nat) (leaves : List Hash) (tip : Checkpoint)
+    (segment : Segment) : Prop :=
+  (rules.cutHash leaves = rules.cutHash (interiorLeaves rules segment) →
+    leaves = interiorLeaves rules segment) ∧
+  ∀ block ∈ segment.blocks,
+    rules.cutLeaf c tip.elHash tip.cometHash = rules.cutLeaf c block.elHash block.cometHash →
+      block.elHash = tip.elHash ∧ block.cometHash = tip.cometHash
 
 /-- A particular segment satisfies the guest's certified statement. -/
 def CertifiesSegment (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
@@ -244,24 +236,22 @@ def CertifiedLanding (rules : LandRules) (guest : GuestRules) (valid : Execution
   ∃ origin, guest.openOrigin st.referenceHash st.generation = some origin ∧
     Certified rules guest valid origin st
 
-/-- Verifier soundness, discharged by the soundness of both proof systems and their guests and
-the collision resistance of the statement encoding: a statement both proofs verify is a
-certified landing. -/
-def VerifierSound (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) : Prop :=
-  ∀ st proof, rules.verifyProof (rules.statementHash st) proof = true →
-    CertifiedLanding rules guest valid st
+/-- The statement that a `land` call proves is a certified landing. The soundness of both proof
+systems and their guests discharges it for a call that the verifier accepts, unless the statement
+shares its hash with another one that was proven. It is a premise about this call alone: no verifier
+certifies every statement whose hash it accepts, because a 32-byte hash has collisions. -/
+def LandsCertified (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (env : L1Env)
+    (inbox : Inbox) (input : LandInput) (leaves : List Hash) : Prop :=
+  ∀ generation parent, inbox.generation = some generation →
+    inbox.landingAt input.parentHeight = some parent →
+    CertifiedLanding rules guest valid (statement rules env generation input parent leaves)
 
-/-- Proof completeness (MODEL-1-1, MODEL-1-2), discharged by the guests, the provers and the
-pinned verifier: every certified statement has a proof that both sub-verifiers accept. -/
-def ProofComplete (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) : Prop :=
-  ∀ st origin, guest.openOrigin st.referenceHash st.generation = some origin →
-    Certified rules guest valid origin st → ∃ proof, rules.verifyProof (rules.statementHash st) proof = true
-
-/-- The verifier accepts no statement whose terminal EL hash is 0. `land` does not check it,
-and step 2 rejects an origin record with EL hash 0. Discharged by `VerifierSound` with
-keccak256 preimage resistance: a certified terminal hash is an EL header's keccak256. -/
-def LandedHashNonzero (rules : LandRules) : Prop :=
-  ∀ st proof, rules.verifyProof (rules.statementHash st) proof = true → st.terminal.elHash ≠ 0
+/-- Proof completeness for one landing (MODEL-1-1, MODEL-1-2), discharged by the guests, the provers
+and the pinned verifier: if `st` is certified, it has a proof that both sub-verifiers accept. -/
+def ProofComplete (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
+    (st : Statement) : Prop :=
+  CertifiedLanding rules guest valid st →
+    ∃ proof, rules.verifyProof (rules.statementHash st) proof = true
 
 /-- Block c + 1 of a recovered generation with the inputs of its landing. -/
 structure NextBlock where

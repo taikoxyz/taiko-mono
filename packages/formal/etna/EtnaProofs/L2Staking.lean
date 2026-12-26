@@ -11,6 +11,7 @@ theorem rounded_penalty_ceiling (balance bps : Nat) :
   unfold roundedPenalty
   omega
 
+/-- A rate of at most 10,000 basis points never takes more than the bond holds. -/
 theorem rounded_penalty_bounded (balance bps : Nat) (cap : bps ≤ 10000) :
     roundedPenalty balance bps ≤ balance := by
   have mul := Nat.mul_le_mul_left balance cap
@@ -66,28 +67,6 @@ theorem transaction_preserves_snapshot {s : State} {adapters : Adapters} {ctx : 
     · cases Option.some.inj applied
       exact ⟨rfl, rfl⟩
     · cases applied
-
-/-- A registrar update writes just the requested flag and emits the requested value, even
-when that value was already stored (STAKE-4.1-40b). -/
-theorem set_key_allowed_effects {s : State} {adapters : Adapters} {ctx : Context}
-    {ckAddr : Nat} {allowed : Bool} {result : Result}
-    (ok : execute s adapters ctx (.setKeyAllowed ckAddr allowed) = some result) :
-    s.config.registrar ≠ 0 ∧ ctx.caller = s.config.registrar ∧
-      result.keyAllowedSet = some (ckAddr, allowed) ∧ result.transfers = [] ∧
-      result.state.bonds = s.bonds ∧ result.state.seats = s.seats ∧
-      result.state.snapshot = s.snapshot ∧ result.state.minStake = s.minStake ∧
-      ∀ addr, keyAllowed result.state addr =
-        if addr = ckAddr then allowed else keyAllowed s addr := by
-  simp only [execute, transact] at ok
-  split at ok
-  · cases ok
-  split at ok
-  next permitted =>
-    cases Option.some.inj ok
-    refine ⟨permitted.1, permitted.2, rfl, rfl, rfl, rfl, rfl, rfl, fun addr ↦ ?_⟩
-    apply Bool.eq_iff_iff.mpr
-    cases allowed <;> by_cases same : addr = ckAddr <;> simp [keyAllowed, same]
-  · cases ok
 
 /-- A key off the allowlist cannot register or regain a seat by topping up (STAKE-4.1-14a). -/
 theorem unlisted_key_cannot_take_seat {s : State} {adapters : Adapters} {ctx : Context}

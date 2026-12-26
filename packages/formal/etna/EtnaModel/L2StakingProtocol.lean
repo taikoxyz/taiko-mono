@@ -9,7 +9,6 @@ namespace Etna.Design.L2StakingProtocol
 open PerBlockCommittee (Anchor GenerationOrigin GenerationTiming Rules)
 
 def maxUnsettled : Nat := 262144
-def targetUnsettled : Nat := 151200
 
 def validUnsettled (unsettled : Nat) : Bool :=
   decide (1 ≤ unsettled ∧ unsettled ≤ maxUnsettled)

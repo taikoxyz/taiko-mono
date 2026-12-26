@@ -400,13 +400,12 @@ private theorem segmentSet_originKeys {guest : GuestRules} {chainId : String}
 read collide. -/
 private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
     {inbox : Inbox} {origin : GenerationOrigin} {links : List Link} {record : Checkpoint}
-    {signal : Signal} (opens : ExecutionOpensPostState guest valid)
-    (lands : Lands rules guest valid inbox origin links record signal)
-    (binds : HashesBind guest origin links) :
+    {signal : Signal} (lands : Lands rules guest valid inbox origin links record signal)
+    (binds : HashesBind guest origin links) (opens : PostStatesOpen guest links) :
     ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record := by
   obtain ⟨-, ⟨base, -, baseHeight, first⟩, chained, certified, final, isFinal, recordIs, -⟩ := lands
-  match links, first, chained, certified, isFinal, binds with
-  | head :: rest, first, chained, certified, isFinal, binds =>
+  match links, first, chained, certified, isFinal, binds, opens with
+  | head :: rest, first, chained, certified, isFinal, binds, opens =>
     have headStart : head.segment.checkpoint.height = origin.height := by
       have atBase := congrArg ProofCheckpoint.height (Option.some.inj first)
       exact atBase.trans baseHeight
@@ -451,7 +450,7 @@ private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : E
           guest.boundary.openParentDecision last.header.height last.elHash = some last.input := by
       intro segment listed last isLast
       obtain ⟨link, inLinks, rfl⟩ := segments segment listed
-      exact opens _ _ (certified link inLinks).2.2.2.2.2 last isLast
+      exact opens link inLinks last isLast
     have covered := fun blk landed ↦ landed_run_covered (blk := blk) setHashBinds postStates
       headStart chained accepted landed
     have heights := fun index inRange ↦
@@ -790,36 +789,21 @@ private theorem history_state {rules : LandRules} {guest : GuestRules} {valid : 
     · simp only [Option.getD_none] at retriable
       exact good.backed message (by simpa using isNew) (already (unchanged ▸ retriable))
 
-/-- A sound verifier certifies every landing that `land` accepts, so `History.landed` covers each
-of them. -/
-theorem accepted_landing_certified {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {env : L1Env} {inbox next : Inbox} {input : LandInput} {leaves : List Hash}
-    {proof : List UInt8} {verifyProof : Hash → List UInt8 → Bool}
-    (sound : VerifierSound { rules with verifyProof } guest valid)
-    (accepted : land { rules with verifyProof } env inbox input leaves proof = some next) :
-    LandsCertified rules guest valid env inbox input leaves := by
-  intro generation parent isCurrent atParent
-  obtain ⟨_, _, _, _, isCurrent', -, atParent', -, checks, -⟩ := land_spec.mp accepted
-  obtain rfl := Option.some.inj (isCurrent'.symm.trans isCurrent)
-  obtain rfl := Option.some.inj (atParent'.symm.trans atParent)
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
-  exact sound _ _ verified
-
 theorem landed_checkpoints_signed : Statements.LandedCheckpointsSigned := by
-  intro rules guest valid adapters atStart genesisHeight startHash l1 past opens history
+  intro rules guest valid adapters atStart genesisHeight startHash l1 past history
   obtain ⟨_, _, same, -, -, ⟨-, all, -⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   refine ⟨fun record listed ↦ ?_, fun signal listed ↦ ?_⟩
   · rcases all.1 record listed with isRoot | ⟨signal, inSignals, origin, links, lands⟩
     · exact Or.inl isRoot
-    · exact Or.inr ⟨signal, inSignals, ⟨origin, links, lands⟩, fun _ _ led ↦ led.signed opens⟩
+    · exact Or.inr ⟨signal, inSignals, ⟨origin, links, lands⟩, fun _ _ ↦ Lands.signed⟩
   · obtain ⟨record, inLandings, origin, links, lands⟩ := all.2 signal listed
-    exact ⟨record, inLandings, ⟨origin, links, lands⟩, fun _ _ led ↦ led.signed opens⟩
+    exact ⟨record, inLandings, ⟨origin, links, lands⟩, fun _ _ ↦ Lands.signed⟩
 
 theorem bridge_pays_for_signed_checkpoints : Statements.BridgePaysForSignedCheckpoints := by
-  intro rules guest valid adapters atStart genesisHeight startHash l1 past call next message opens
+  intro rules guest valid adapters atStart genesisHeight startHash l1 past call next message
     history fresh accepted unpaid paid
-  have signed := (landed_checkpoints_signed opens history).2
+  have signed := (landed_checkpoints_signed history).2
   obtain ⟨_, _, same, -, -, ⟨-, -, backed⟩, -⟩ := history_state history
   obtain ⟨rfl, rfl⟩ := List.cons.inj same
   rcases call_backed accepted (backed message fresh) unpaid (by rw [paid]; decide) with

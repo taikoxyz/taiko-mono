@@ -59,10 +59,8 @@ class StatementsPageTests(unittest.TestCase):
     def test_every_claim_theorem_assumption_and_live_rule_has_one_card(self):
         config = json.loads((ROOT/'spec-coverage.json').read_text())
         expected = {claim['statement'] for claim in config['claims'].values()}
-        if ROOT.name == 'etna':
-            manifest = json.loads((ROOT/'manifests/design.json').read_text())
-            headline = {claim['theorem'] for claim in config['claims'].values()}
-            expected |= {t['declaration'] for t in manifest['theorems']} - headline
+        headline = {claim['theorem'] for claim in config['claims'].values()}
+        expected |= {name for rule in self.package.rules.values() for name in rule['theorems']} - headline
         expected = {self.package.ident(name) for name in expected}
         expected |= {f'{ROOT.name}-assumption-{key}' for key in config.get('boundaries', ())}
         expected |= set(self.package.rules)

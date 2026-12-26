@@ -3,7 +3,7 @@ import EtnaProofs.L2Staking
 open Etna.Design (limit48 limit256)
 open Etna.Design.L2Staking
 
-namespace L2StakingTests
+namespace Etna.Design.L2Staking.Tests
 
 -- Small balances keep the seat and rounding cases readable. Validate deployment units separately.
 def config : Config := ⟨2, 10, 3, 2, 5, 2000, 5, 2000, 99, 9, 2500, 0⟩
@@ -462,4 +462,4 @@ example :
     keyAllowed (after replaced (atBlock 18 7) (.setKeyAllowed 101 false)) 101 = false ∧
     seatOfBond (after replaced (atBlock 18 1) (.register keyA 11 1)) 0 = some 0 := by decide +kernel
 
-end L2StakingTests
+end Etna.Design.L2Staking.Tests

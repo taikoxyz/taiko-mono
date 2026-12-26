@@ -14,9 +14,7 @@
     "Etna.Design.Statements.SetMinStakeReleaseIff",
     "Etna.Design.Statements.PrincipalLossHasCause",
     "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
-    "Etna.Design.Statements.ReachableCheckpointsCertified",
     "Etna.Design.Statements.CheckpointsOnlyGrow",
-    "Etna.Design.Statements.ConsumedMessageProvenAgainstSavedCheckpoint",
     "Etna.Design.Statements.LandedCheckpointsSigned",
     "Etna.Design.Statements.BridgePaysForSignedCheckpoints",
     "Etna.Design.Statements.RollbackRestoresTrusted",
@@ -26,5 +24,5 @@
     "Etna.Design.Statements.CandidateDoubleSignSlashable",
     "Etna.Design.Statements.ConflictingLandingsSlashable"
   ],
-  "sha256": "55ed6518bc71d4811ed0b7faf9426caf918a669e8e3f56c204bd3b90b281d25d"
+  "sha256": "02d8e0e23826b13871bcda33bddde9c52a7a8408a201f895a64ca8178848fe1c"
 }

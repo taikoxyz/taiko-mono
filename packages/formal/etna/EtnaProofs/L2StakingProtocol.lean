@@ -3,12 +3,14 @@ import EtnaProofs.Encoding
 
 namespace Etna.Design.L2StakingProtocol
 
+/-- A height that back-pressure accepts is at most U above the checkpoint that the anchor proves. -/
 theorem bound_caps_unsettled (unsettled checkpoint height : Nat)
     (accepted : withinUnsettled unsettled checkpoint height = true) :
     height - checkpoint ≤ unsettled := by
   simp only [withinUnsettled, Bool.and_eq_true, decide_eq_true_eq] at accepted
   omega
 
+/-- An anchor that the origin check accepts is not older than the generation's L1 block. -/
 theorem accepted_anchor_at_or_after_origin (origin : PerBlockCommittee.GenerationOrigin)
     (height anchorNumber : Nat) (carriesWitness : Bool)
     (accepted : anchorFitsOrigin origin height anchorNumber carriesWitness = true) :

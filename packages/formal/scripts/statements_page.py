@@ -143,6 +143,7 @@ class Package:
         # A headline theorem is shown on the card of its statement.
         self.headlines = {claim['theorem']: claim['statement'] for claim in self.claims.values()}
         self.read_evidence()
+        self.intro = self.introduction()
         statements = set(self.headlines.values())
         self.rests = {name: closure(self.decls, name) for name in statements}
         shown = statements | set(self.theorems) | {n for n, d in self.decls.items()
@@ -158,8 +159,9 @@ class Package:
                          if d['kind'] == 'theorem' and (d['doc'] or name in self.headlines)}
         self.theorems_note = ('Theorems behind the headline claims that have a description. Steps of a proof without '
                               'one are left out.')
-        library = PACKAGES[self.root.name][1]
-        self.intro = self.modules[f'{library}Statements.Claims'][0]
+
+    def introduction(self):
+        return self.modules[f'{PACKAGES[self.root.name][1]}Statements.Claims'][0]
 
     def ident(self, name):
         return f'{self.root.name}.{short(name)}'
@@ -326,54 +328,53 @@ class Package:
 
 
 class Etna(Package):
-    """The Etna package also records assumptions, scopes and the evidence for each spec rule."""
+    """The Etna package also records the assumptions of each claim and the evidence for each spec rule."""
 
     def read_evidence(self):
+        super().read_evidence()
         sys.path.insert(0, str(self.root/'scripts'))
-        import rule_coverage
-        self.coverage, self.commit = rule_coverage, self.config['commit']
-        self.assumptions, self.rule_pattern = self.config['boundaries'], rule_coverage.RULE_ID
-        self.theorems = {t['declaration']: t for t in
-                         json.loads((self.root/'manifests/design.json').read_text())['theorems']}
-        self.theorems_note = ('Theorems behind the headline claims and the rule evidence. Each card shows the '
-                              'statement without its proof.')
-        rows = rule_coverage.rule_rows(self.root, rule_coverage.REPO)
-        self.rules = {row['rule']: row for row in rows if row['type'] != 'retired'}
-        spec = rule_coverage.coverage.pinned_text(self.config, rule_coverage.SPEC_PATH)
+        import check
+        self.check, self.rules = check, check.rules(self.root)
+        self.assumptions, self.rule_pattern = self.config['boundaries'], check.RULE_ID
+        unknown = {name for row in self.rules.values() for name in row['theorems']} - set(self.theorems)
+        if unknown:
+            raise ValueError(f'spec-coverage.json cites no theorem with a description: {sorted(unknown)}')
+        spec = check.pinned(self.config, check.SPEC)
+        self.spec_url = f'https://github.com/taikoxyz/taiko-mono/blob/{self.config["commit"]}/{check.SPEC}'
         self.texts = self.rule_texts(spec)
         self.sections = dict(re.findall(r'^#+ (?:Appendix )?([0-9A-C.]+?)[.:]? (.+)$', spec, re.M))
+
+    def introduction(self):
         limits = re.search(r'^\*\*No end-to-end theorem.*?(?=\n\n)', (self.root/'README.md').read_text(), re.S | re.M)
         if not limits:
             raise ValueError('README.md no longer has the paragraph on what the proofs do not show')
-        self.intro = limits[0]
+        return limits[0]
 
     def rule_texts(self, spec):
         """The text each rule ID covers, by the convention in rules/README.md: (is code, text)."""
         texts, lines = {}, spec.splitlines()
         for number, line in enumerate(lines):
-            code = self.coverage.CODE_MARKER.match(line)
+            code = self.check.CODE_MARKER.match(line)
             if code:
                 block = []
                 for after in lines[number + 1:]:
-                    if not after.strip() or after.startswith('```') or self.coverage.CODE_MARKER.match(after):
+                    if not after.strip() or after.startswith('```') or self.check.CODE_MARKER.match(after):
                         break
                     block.append(after)
                 indent = min((len(b) - len(b.lstrip()) for b in block), default=0)
                 texts[code[1]] = True, '\n'.join(b[indent:] for b in block)
-            markers = list(self.coverage.INLINE_MARKER.finditer(line))
+            markers = list(self.check.INLINE_MARKER.finditer(line))
             for marker, after in zip(markers, markers[1:] + [None]):
                 text = line[marker.end():after.start() if after else None].strip()
                 texts[marker[1]] = False, ' · '.join(filter(None, map(str.strip, re.split(r'(?<!\\)\|', text))))
         return texts
 
     def evidence(self, theorem, claim=None):
-        if claim:
-            assumed = ''.join(f'<details><summary><a href="#etna-assumption-{key}">{key}</a></summary>'
-                              f'{self.prose(self.assumptions[key])}</details>' for key in claim['assumptions'])
-        else:
-            assumed = ' '.join(map(self.inline, self.theorems[theorem]['assumptions']))
+        assumed = ''.join(f'<details><summary><a href="#etna-assumption-{key}">{key}</a></summary>'
+                          f'{self.prose(self.assumptions[key])}</details>'
+                          for key in (claim['assumptions'] if claim else ()))
         rules = ' '.join(f'<a href="#{r}">{r}</a>' for r, row in self.rules.items() if theorem in row['theorems'])
-        return [('Scope', self.inline(self.theorems[theorem]['scope'])), ('Assumptions', assumed), ('Spec rules', rules)]
+        return [('Assumptions', assumed), ('Spec rules', rules)]
 
     def rule_card(self, rule):
         row, (is_code, text) = self.rules[rule], self.texts[rule]
@@ -412,11 +413,10 @@ class Etna(Package):
                           + ''.join(map(self.rule_card, ids)) + '</section>')
         counts, _, bar = self.bar(self.rules.values())
         key = ''.join(f'<span class="{status}">{label} {counts[status]}</span>' for status, label in STATUS.items())
-        url = f'https://github.com/taikoxyz/taiko-mono/blob/{self.commit}/{self.coverage.SPEC_PATH}'
         return [
             self.part('assumptions', 'Assumptions', 'What the headline claims take as given. A claim says nothing about '
                       'a system that breaks one of its assumptions.', assumptions),
-            self.part('rules', 'Spec rules', f'Every rule of <a href="{url}">SPEC.md at {self.commit[:9]}</a> with the '
+            self.part('rules', 'Spec rules', f'Every rule of <a href="{self.spec_url}">SPEC.md at {self.config["commit"][:9]}</a> with the '
                       'theorems that reach it. A partly proved rule is proved only as far as its card says. A supporting '
                       'check is an exact guard or projection that does not count as a derived property. A rule marked as '
                       'not covered has no reviewed link to a theorem.',

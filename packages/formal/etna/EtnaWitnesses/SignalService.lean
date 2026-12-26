@@ -19,7 +19,4 @@ example : check l2 [] (some ⟨42, 51, 51⟩) = .error .checkpointNotFound := rf
 example : check l1 [checkpoint] (some ⟨40, 50, 51⟩) = .error .invalidProof := rfl
 example : check l1 [checkpoint] none = .error .emptyProof ∧
     check l2 [checkpoint] none = .error .emptyProof := ⟨rfl, rfl⟩
-example : proveSignalReceived (stateRoot l2 beacon []) verifyMerkle 7 (some ⟨41, 51, 51⟩) =
-    .ok 0 := rfl
-
 end Etna.Design.SignalService.Tests

@@ -54,9 +54,4 @@ def verifySignalReceived (resolveRoot : Nat → Option Hash)
   else
     throw .invalidProof
 
-def proveSignalReceived (resolveRoot : Nat → Option Hash)
-    (verifyMerkle : Hash → Hash → Hash → Bool) (slot : Hash) (proof : Option HopProof) :
-    Except ProofError Nat :=
-  (verifySignalReceived resolveRoot verifyMerkle slot proof).map (fun _ ↦ 0)
-
 end Etna.Design.SignalService

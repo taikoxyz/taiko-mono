@@ -87,7 +87,7 @@ private def at101 : ProofCheckpoint := ⟨101, 701, 801⟩
 private def at103 : ProofCheckpoint := ⟨103, 703, 803⟩
 private def at105 : ProofCheckpoint := ⟨105, 705, 805⟩
 
-/-- The landings the sound verifier accepts, each with the segment its guest opened. -/
+/-- The landings the first verifier accepts, each with the segment its guest opened. -/
 private def landings : List (Statement × Segment) := [
   (⟨0, ⟨100, 900, 0⟩, at101, 501, 5020, 7, 0⟩, ⟨⟨100, 900, 0⟩, noOpenings, [b101]⟩),
   (⟨0, at101, at103, 503, 5020, 7, leafOf 102 702 802⟩,
@@ -143,24 +143,37 @@ private theorem hashes_bind (origin : GenerationOrigin) (links : List Link) :
   exact ⟨fun _ _ _ _ _ _ opened otherOpened ↦
     (only _ _ _ opened).trans (only _ _ _ otherOpened).symm, setHash_binds _⟩
 
-private theorem opens : ExecutionOpensPostState guest valid := by
+private theorem opens {inbox : Inbox} {origin : GenerationOrigin} {links : List Link}
+    {record : Checkpoint} {signal : Signal}
+    (lands : Lands rules guest valid inbox origin links record signal) :
+    PostStatesOpen guest links := by
   have each : ∀ entry ∈ landings, ∀ last ∈ entry.2.blocks.getLast?,
       guest.boundary.openParentDecision last.header.height last.elHash = some last.input := by
     decide +kernel
-  exact fun st segment executed ↦ each (st, segment) executed
+  exact fun link listed ↦ each (link.statement, link.segment)
+    (lands.certified link listed).2.2.2.2.2
 
-private theorem sound : VerifierSound rules guest valid := by
+/-- This verifier accepts only the statements of `landings`, so every call that it lets through is a
+certified landing. -/
+private theorem certified {inbox next : Inbox} {input : LandInput} {leaves : List Hash}
+    {proof : List UInt8} (accepted : land rules env inbox input leaves proof = some next) :
+    LandsCertified rules guest valid env inbox input leaves := by
   have each : ∀ entry ∈ landings, ∃ origin ∈ [origin0, origin2],
       guest.openOrigin entry.1.referenceHash entry.1.generation = some origin ∧
       acceptSegment guest.boundary guest.verifyVote (guest.chainId entry.1.generation) origin [a]
         entry.2 = true ∧
       entry.2.checkpoint = entry.1.parent ∧ terminalCheckpoint entry.2 = some entry.1.terminal ∧
       entry.1.cutHash = rules.cutHash (interiorLeaves rules entry.2) := by decide +kernel
-  intro st proof accepted
+  intro generation parent isCurrent atParent
+  obtain ⟨_, _, _, _, isCurrent', -, atParent', -, checks, -⟩ := land_spec.mp accepted
+  obtain rfl := Option.some.inj (isCurrent'.symm.trans isCurrent)
+  obtain rfl := Option.some.inj (atParent'.symm.trans atParent)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, verified, -, -⟩ := checks
+  generalize statement rules env _ input _ leaves = st at verified ⊢
   have listed : st ∈ landings.map Prod.fst := by
     by_cases listed : st ∈ landings.map Prod.fst
     · exact listed
-    · simp [rules, listed] at accepted
+    · simp [rules, listed] at verified
   obtain ⟨entry, inLandings, rfl⟩ := List.mem_map.mp listed
   obtain ⟨origin, -, opened, accepts, parent, terminal, cut⟩ := each entry inLandings
   exact ⟨origin, opened, [a], entry.2, accepts, parent, terminal, cut, inLandings⟩
@@ -173,7 +186,7 @@ private def adapters : Bridge.Adapters := ⟨fun root slot proof ↦ slot < 10 &
 /-- Two Unzen checkpoints the Inbox forwarded before the start write, the later at S. -/
 private def unzen : List Saved := [⟨100, 500⟩, ⟨99, 499⟩]
 
-/-- `land` with the sound verifier. -/
+/-- `land` with the verifier that accepts only `landings`. -/
 private def lands (l1 : L1State) (input : LandInput) (leaves : List Hash) : L1State :=
   { l1 with inbox := (land rules env l1.inbox input leaves [1]).getD l1.inbox }
 /-- `land` with a verifier that accepts everything. -/
@@ -258,7 +271,7 @@ private theorem lands_on {l1 : L1State} {past : List L1State} {input : LandInput
         ∃ earlier ∈ l1 :: past, earlier.inbox.originAt generation = some origin) :
     Reaches none (lands l1 input leaves :: l1 :: past) :=
   .landed before (verifyProof := rules.verifyProof) (ran l1.inbox accepted)
-    (accepted_landing_certified sound (ran l1.inbox accepted)) (reads held)
+    (certified (ran l1.inbox accepted)) (reads held)
 
 private theorem lies_on {phase : Option L1State} {l1 : L1State} {past : List L1State}
     {input : LandInput} (before : Reaches phase (l1 :: past))
@@ -316,15 +329,15 @@ example : landedE.inbox.landings =
 
 example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
     Settled rules guest valid landedE.inbox record signal :=
-  (landed_checkpoints_signed opens history).2
+  (landed_checkpoints_signed history).2
 
 -- No two sets collide here, so the committee signed each of them.
 example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
     ∃ origin originKeys links, Lands rules guest valid landedE.inbox origin links record signal ∧
       SignedByCommittee guest origin originKeys (landedBlocks links) record := fun signal listed ↦
   let ⟨record, held, ⟨origin, links, lands⟩, signed⟩ :=
-    (landed_checkpoints_signed opens history).2 signal listed
-  let ⟨originKeys, signed⟩ := signed origin links lands (hashes_bind origin links)
+    (landed_checkpoints_signed history).2 signal listed
+  let ⟨originKeys, signed⟩ := signed origin links lands (hashes_bind origin links) (opens lands)
   ⟨record, held, origin, originKeys, links, lands, signed⟩
 
 -- Three landings lead to 105 from S, past the one it overlaps, and the fallback set, which block
@@ -393,7 +406,7 @@ example : (Bridge.step adapters (l1StateRoot unzen landedE.inbox) landedE.bridge
 example : Proven adapters unzen landedE.inbox
     (fun signal ↦ ∃ record ∈ landedE.inbox.landings,
       Settled rules guest valid landedE.inbox record signal) 7 :=
-  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) opens history
+  bridge_pays_for_signed_checkpoints (call := .retryMessage 7 true) history
     (by intro first isFirst; cases Option.some.inj isFirst; rfl)
     (ran landedE.bridge (by decide +kernel)) (by decide +kernel) (by decide +kernel)
 

@@ -82,35 +82,10 @@ private def valid : ExecutionValid := fun st segment ↦
   (st = stB ∧ segment.blocks = [b101, b102]) ∨
   (st = stC ∧ segment.blocks = [r102])
 
-private theorem widths : GuestCutWidths rules valid := by
-  constructor
-  · intro height elHash cometHash
-    change leafOf height elHash cometHash < limit256
-    unfold leafOf
-    split <;> decide
-  · intro st segment executed
-    rcases executed with ⟨_, blocks⟩ | ⟨_, blocks⟩ | ⟨_, blocks⟩ <;>
-      rw [blocks] <;>
-      decide
+private def segmentB : Segment := ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101, b102]⟩
 
-private theorem only_certified {st : Statement} {proof : List UInt8}
-    (accepted : rules.verifyProof (rules.statementHash st) proof = true) : st ∈ certified := by
-  by_cases listed : st ∈ certified
-  · exact listed
-  · simp [rules, listed] at accepted
-
-private theorem sound : VerifierSound rules guest valid := by
-  intro st proof accepted
-  rcases List.mem_cons.mp (only_certified accepted) with rfl | listed
-  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101]⟩,
-      by decide +kernel, rfl, by decide, rfl, by unfold valid; decide⟩
-  rcases List.mem_cons.mp listed with rfl | listed
-  · exact ⟨origin0, by decide, [keyA], ⟨⟨100, 900, 0⟩, ⟨[], []⟩, [b101, b102]⟩,
-      by decide +kernel, rfl, by decide, rfl, by unfold valid; decide⟩
-  rcases List.mem_cons.mp listed with rfl | listed
-  · exact ⟨origin1, by decide, [keyA], ⟨⟨101, 701, 801⟩, ⟨[], []⟩, [r102]⟩,
-      by decide +kernel, rfl, by decide, rfl, by unfold valid; decide⟩
-  exact absurd listed List.not_mem_nil
+private theorem certifiesB : CertifiesSegment rules guest valid origin0 stB [keyA] segmentB :=
+  ⟨by decide +kernel, rfl, by decide, rfl, by unfold valid; decide⟩
 
 /-! The runs. Each state is the call's result. -/
 
@@ -136,15 +111,13 @@ private theorem reachedB : Reachable rules 100 900 landedB :=
   .step reachedA (.landed (env := laterEnv) (input := inputB) (leaves := [leaf101]) (proof := [1])
     (by decide))
 
-private theorem reachedSentinel : Reachable rules 100 900 sentinelSet :=
-  .step reachedA (.setMinTotalStake (settings := ⟨[keyA], 10, forceFallback⟩) (caller := 20)
-    (value := forceFallback) (by decide))
-
 private theorem reachedRecovered : Reachable rules 100 900 recovered :=
-  .step reachedSentinel (.recover (caller := 20) (l1Block := 30) (timestamp := 300)
-    (authorization := ⟨101, 0, 400, 0⟩) (by decide))
+  .step (.step reachedA (.setMinTotalStake (settings := ⟨[keyA], 10, forceFallback⟩) (caller := 20)
+    (value := forceFallback) (by decide)))
+    (.recover (caller := 20) (l1Block := 30) (timestamp := 300)
+      (authorization := ⟨101, 0, 400, 0⟩) (by decide))
 
-private theorem reachedC : Reachable rules 100 900 landedC :=
+example : Reachable rules 100 900 landedC :=
   .step reachedRecovered (.landed (env := env) (input := inputC) (leaves := []) (proof := [1])
     (by decide))
 
@@ -158,27 +131,15 @@ example : started.generation = landedB.generation := by
       (.landed (env := laterEnv) (input := inputB) (leaves := [leaf101]) (proof := [1]) (by decide))
   exact (same_nonce_same_generation steps).2 (by decide)
 
--- Two landings from p = 100: the second names actual parent c = 101. Both saved checkpoints
--- are certified, each at the end of a chain from the start record.
+-- Two landings from p = 100: the second names actual parent c = 101.
 example : landedB.landings = [⟨102, 702, 802, 0, 101⟩, recordA, startRec] ∧
     landedB.signals = [⟨102, 702, 502⟩, ⟨101, 701, 501⟩] := by decide
 
-example : ∀ signal ∈ landedB.signals, CertifiedCheckpoint rules guest valid startRec signal :=
-  (reachable_checkpoints_certified sound reachedB).2
-
 -- A recovery between landings: generation 1 starts at c = 101 and its first landing's proof
--- origin is generation 0's record there, so its chain runs through landing (100, 101] to the
--- start record.
+-- origin is generation 0's record there.
 example : recovered.generationStartHeight = some 101 ∧ recovered.checkpoint = 101 ∧
     landedC.landings = [⟨102, 712, 812, 1, 101⟩, recordA, startRec] ∧
     landedC.signals = [⟨102, 712, 512⟩, ⟨101, 701, 501⟩] := by decide
-
-example : CertifiedChain rules guest valid startRec ⟨102, 712, 812, 1, 101⟩ :=
-  .landed (st := stC) (record := recordA)
-    (.landed (st := stA) .root rfl (sound stA [1] (by decide))) rfl (sound stC [1] (by decide))
-
-example : ∀ record ∈ landedC.landings, CertifiedChain rules guest valid startRec record :=
-  (reachable_checkpoints_certified sound reachedC).1
 
 /-! The L1 Bridge after the two landings. The SignalService is L1's: `usesBeaconRoots` false,
 so the nonzero EIP-4788 root 77 it could read for block id 103 never answers. -/
@@ -196,16 +157,10 @@ private theorem matchesCut : MatchesLandingCut rules landedA inputB [leaf101] re
   unfold MatchesLandingCut
   decide
 
-private theorem bindsCut : LandingCutBinding rules landedA.checkpoint [leaf101] recordA := by
-  constructor
-  · intro other _ sameHash
-    by_cases equal : other = [1]
-    · simp [leaf101, leafOf, equal]
-    · change cutOf [1] = cutOf other at sameHash
-      simp [cutOf, equal] at sameHash
-  · intro elHash cometHash _ _ sameHash
-    change leafOf 101 701 801 = leafOf 101 elHash cometHash at sameHash
-    simpa [leafOf, recordA] using sameHash
+private theorem bindsCut :
+    LandingCutBinding rules landedA.checkpoint [leaf101] recordA segmentB := by
+  unfold LandingCutBinding
+  decide +kernel
 
 -- The exact same input, leaf vector and proof can land from p before the competitor or above
 -- c after it. The second case keeps the checkpoint saved by the competing landing.
@@ -218,17 +173,14 @@ private theorem replayed : land rules laterEnv landedA inputB [leaf101] [1] = so
     (by decide) rfl matchesCut
   simp only [landedB, result, Option.getD_some]
 
-private theorem stitched :
-    landedB.checkpoint = 102 ∧ landedB.landingAt 101 = some recordA ∧ resolveB 102 = some 502 ∧
-      Run rules l1 beacon unzen 100 900 landedB [] := by
-  have result := overlap_settles_suffix
-    (config := l1) (beacon := beacon) (atStart := unzen) (tip := recordA) (generation := 0)
-    (next := landedB)
-    (input := inputB) (leaves := [leaf101]) (proof := [1]) sound
-    (Run.inboxCall (Run.start reachedStart) (.landed (env := env) (input := inputA)
-      (leaves := []) (proof := [1]) (by decide))) widths (by decide) (by decide) (by decide) bindsCut replayed
-  obtain ⟨_, _, _, _, -, -, -, -, -, -, height, -, keeps, -, root, run⟩ := result
-  exact ⟨height, (keeps 101 (by decide)).trans (by decide), root, run⟩
+example : landedB.checkpoint = 102 ∧ landedB.landingAt 101 = some recordA ∧
+    resolveB 102 = some 502 := by
+  have result := overlap_settles_suffix (guest := guest) (valid := valid)
+    (config := l1) (beacon := beacon) (atStart := unzen) (origin := origin0) (keys := [keyA])
+    (record := startRec) (tip := recordA) (segment := segmentB) (generation := 0) reachedA
+    (by decide) (by decide) (by decide) (by decide) replayed certifiesB bindsCut
+  obtain ⟨-, -, -, height, -, keeps, -, root⟩ := result
+  exact ⟨height, (keeps 101 (by decide)).trans (by decide), root⟩
 
 /-- Message 7 is proven against checkpoint 102's state root 502; message 8 against the root 77
 at block id 103, where the store holds no checkpoint; message 9 against the Unzen checkpoint at
@@ -238,32 +190,13 @@ private def calls : List ((Nat → Option Hash) × Bridge.Call) :=
     (resolveB, .processMessage 8 (some ⟨103, 77, 77⟩) true),
     (resolveB, .processMessage 9 (some ⟨100, 500, 500⟩) true)]
 
-private theorem joint : Run rules l1 beacon unzen 100 900 landedB calls :=
-  .bridgeCall (.processMessage 9 (some ⟨100, 500, 500⟩) true)
-    (.bridgeCall (.processMessage 8 (some ⟨103, 77, 77⟩) true)
-      (.bridgeCall (.processMessage 7 (some ⟨102, 502, 502⟩) true) stitched.2.2.2))
-
 -- Messages 7 and 9 are processed. Message 8 reverts and stays NEW: its root is no saved
 -- checkpoint, and only an L2 configuration would read the EIP-4788 root.
 example : [7, 8, 9].map (Bridge.run adapters fresh calls).status = [.done, .new, .done] ∧
     resolveB 102 = some 502 ∧ resolveB 103 = none ∧ resolveB 100 = some 500 ∧
     stateRoot ⟨11, true⟩ beacon (checkpointStore unzen landedB) 103 = some 77 := by decide
 
--- The premises hold for both processed messages.
-example : ∀ message ∈ [7, 9], ∃ before resolveRoot hop invoked after,
-    calls = before ++ (resolveRoot, Bridge.Call.processMessage message (some hop) invoked) ::
-      after ∧
-      ((∃ root, ⟨hop.blockId, root⟩ ∈ unzen ∧
-          adapters.verifyMerkle root (adapters.signalSlot message) hop.merkleProof = true) ∨
-        ∃ signal, landedB.signalAt hop.blockId = some signal ∧
-          adapters.verifyMerkle signal.stateRoot (adapters.signalSlot message)
-            hop.merkleProof = true ∧
-          CertifiedCheckpoint rules guest valid startRec signal) := fun message listed ↦
-  consumed_message_proven_against_saved_checkpoint (s := fresh) sound rfl joint rfl
-    (Or.inr ((by decide : ∀ message ∈ [7, 9],
-      (Bridge.run adapters fresh calls).status message = .done) message listed))
-
--- The first alternative is needed: no landing saved the checkpoint that message 9 used.
+-- No landing saved the checkpoint that message 9 used: the store held it at the start.
 example : landedB.signalAt 100 = none := by decide
 
 end Etna.FundsRegression

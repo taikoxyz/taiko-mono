@@ -1,5 +1,4 @@
 .lake/
-.scratch/
 __pycache__/
 
 *.olean
