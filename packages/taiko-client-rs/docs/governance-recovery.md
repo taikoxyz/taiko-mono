@@ -8,7 +8,7 @@ which the Comet launchers install. Nothing in the client starts, stops or signal
 or executes the governance transaction.
 
 Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
-disposable `MockVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
+disposable `MockLandProofVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
 upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
@@ -218,11 +218,9 @@ generation's inputs, it logs `retrying the start decision` and waits. It cannot 
 `recover` that is not final yet: an empty directory started before that may begin the superseded
 generation. If it does, set that directory aside again.
 
-The list comes from `getFallbackKeys()` at the finalized L1 block, or at R once the DAO has replaced
-the list since. When that call fails, as on an L1 without archive state at R, it comes from the
-`FallbackKeysUpdated` log with that hash, found by a scan back from R in queries of at most 10,000
-blocks. Each of these reads has a deadline of 30 s, or `--l1.timeout` when longer; a read that misses
-it makes the decision wait and retry.
+The "Fallback key lists" item of the README's
+[L1 node requirements](../README.md#l1-node-requirements) describes how the app reads the list. A
+read that fails or misses its deadline makes the decision wait and retry.
 
 An EL that holds another block at c than the retained landing is refused: the app exits
 1 naming c and the landing's EL hash at c, and publishes nothing. That is no invalid evidence:

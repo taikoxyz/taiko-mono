@@ -2,8 +2,7 @@
 
 `driver` derives the Unzen chain from its L1 proposals. To move a node to Etna, run `driver` until
 its EL holds the last Unzen block S, stop it, and start `abci` on the same EL
-([below](#moving-a-node-to-etna)). The standalone lander supports the same nonzero start. Real
-proving integration and switch deployment remain separate work.
+([below](#moving-a-node-to-etna)). The standalone lander supports the same nonzero start.
 
 ## Required deployment inputs
 
