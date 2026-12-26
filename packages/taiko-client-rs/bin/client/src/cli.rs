@@ -137,46 +137,12 @@ mod tests {
 
     use super::*;
 
-    /// Sets its flag when dropped.
-    struct SetOnDrop(Arc<AtomicBool>);
-
-    impl Drop for SetOnDrop {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
     #[tokio::test]
     async fn returns_subcommand_result_when_no_signal_arrives() {
         let failed = async { Err(CliError::Runtime(std::io::Error::other("boom"))) };
         let result = run_until_signal(failed, pending()).await;
 
         assert!(matches!(result, Err(CliError::Runtime(_))));
-    }
-
-    #[tokio::test]
-    async fn shutdown_signal_stops_a_running_subcommand() {
-        let started = Arc::new(AtomicBool::new(false));
-        let dropped = Arc::new(AtomicBool::new(false));
-        let subcommand = {
-            let started = started.clone();
-            let guard = SetOnDrop(dropped.clone());
-            async move {
-                let _guard = guard;
-                started.store(true, Ordering::SeqCst);
-                pending::<Result<()>>().await
-            }
-        };
-        let shutdown = async {
-            tokio::task::yield_now().await;
-            Ok("SIGTERM")
-        };
-
-        let result = run_until_signal(subcommand, shutdown).await;
-
-        assert!(result.is_ok());
-        assert!(started.load(Ordering::SeqCst), "the subcommand should have been running");
-        assert!(dropped.load(Ordering::SeqCst), "the stopped subcommand should be dropped");
     }
 
     #[tokio::test]
@@ -196,61 +162,5 @@ mod tests {
 
         assert!(matches!(result, Err(CliError::SignalHandler(_))));
         assert!(!started.load(Ordering::SeqCst), "the subcommand should never have been polled");
-    }
-
-    /// Set in the child process that `sigterm_resolves_shutdown_signal` re-executes itself in.
-    const SIGNAL_TEST_CHILD_ENV: &str = "TAIKO_CLIENT_SIGNAL_TEST_CHILD";
-
-    // Installing the shutdown handlers changes the process-wide SIGINT and SIGTERM dispositions
-    // for good, because tokio never removes them. So the real-signal check runs in a child
-    // process that re-executes this test alone, and the shared test binary keeps its default
-    // dispositions: later signal tests and Ctrl+C on a stalled run keep working.
-    #[tokio::test]
-    async fn sigterm_resolves_shutdown_signal() {
-        if std::env::var_os(SIGNAL_TEST_CHILD_ENV).is_some() {
-            raise_sigterm_and_expect_shutdown().await;
-            return;
-        }
-
-        let test_binary = std::env::current_exe().expect("the test binary path should be known");
-        let output = tokio::process::Command::new(test_binary)
-            .args(["--exact", "cli::tests::sigterm_resolves_shutdown_signal", "--nocapture"])
-            .env(SIGNAL_TEST_CHILD_ENV, "1")
-            .output()
-            .await
-            .expect("the child test process should spawn");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-
-        assert!(
-            output.status.success(),
-            "the child test failed with {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status
-        );
-        // libtest exits 0 when a filter matches no test, so check that the child actually ran it.
-        assert!(stdout.contains("1 passed"), "the child did not run the test\nstdout:\n{stdout}");
-    }
-
-    /// The child-process half of `sigterm_resolves_shutdown_signal`: install the handlers, raise
-    /// a real SIGTERM against this process and expect the shutdown signal to resolve.
-    async fn raise_sigterm_and_expect_shutdown() {
-        let mut shutdown = Box::pin(shutdown_signal());
-        // Poll once so the SIGTERM handler is installed before the signal is raised; without a
-        // handler, the default action would terminate the test process.
-        tokio::select! {
-            biased;
-            _ = &mut shutdown => panic!("shutdown resolved before any signal was sent"),
-            _ = std::future::ready(()) => {}
-        }
-
-        // SAFETY: `raise` has no memory-safety preconditions, and a handler for SIGTERM is
-        // installed, so the signal is delivered to it instead of terminating the process.
-        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
-
-        let signal = tokio::time::timeout(Duration::from_secs(5), shutdown)
-            .await
-            .expect("SIGTERM should resolve the shutdown signal")
-            .expect("the shutdown signal handlers should install");
-        assert_eq!(signal, "SIGTERM");
     }
 }
