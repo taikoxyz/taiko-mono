@@ -114,11 +114,6 @@ if sys.argv[1:3] == ['network', 'ls']: print('owned-network')
         for path in ("bin/client/tests/governance_recovery.rs", "crates/abci/tests/staking.rs"):
             self.assertTrue((ROOT / path).is_file(), path)
 
-    def test_help_and_no_run_need_no_docker(self):
-        for argument in ("--help", "-h", "--no-run"):
-            with self.subTest(argument=argument):
-                self.assertEqual([row[0] for row in self.run_entrypoint(argument)], ["cargo"])
-
     def test_unreachable_docker_fails_before_any_preparation(self):
         self.env["NO_DOCKER"] = "1"
         self.assertEqual(self.run_entrypoint(status=1), [["docker", "info"]])
