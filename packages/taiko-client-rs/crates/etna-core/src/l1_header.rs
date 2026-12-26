@@ -65,9 +65,7 @@ impl L1HeaderError {
 
 /// A borrowed L1 header and the fields anchor consumers use.
 ///
-/// Construction checks framing for the outer RLP list and each item, and
-/// decodes the four positional fields. The contents of all other items are
-/// opaque. The original bytes retain any appended fields.
+/// The original bytes retain any appended fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct L1HeaderView<'a> {
     /// Original RLP list.

@@ -169,21 +169,10 @@ impl EngineError {
         )
     }
 
-    /// Whether an ordinary EL call may succeed on retry.
-    ///
-    /// | Error                                      | Retryable | Meaning                         |
-    /// | ------------------------------------------ | --------- | ------------------------------- |
-    /// | [`Transport`](Self::Transport)             | yes       | the exchange itself failed      |
-    /// | `ErrorReply` `-38100`                      | no        | parent history pruned; repair  |
-    /// | `ErrorReply` `-38001`                      | yes       | the EL lost the payload build   |
-    /// | `ErrorReply` `-38002..=-38005`             | no        | Engine API verdict on the call  |
-    /// | `ErrorReply` `-32700`, `-32600..=-32602`   | no        | the call itself is malformed    |
-    /// | `ErrorReply` `-32603`                      | yes       | internal error                  |
-    /// | `ErrorReply` `-32099..=-32000`             | yes       | implementation-defined error    |
-    /// | `ErrorReply`, any other code               | yes       | unknown, so not a known verdict |
-    /// | [`BadReply`](Self::BadReply)               | no        | JSON of the wrong shape         |
-    /// | every other variant                        | no        | malformed block, setup, verdict |
-    ///
+    /// Whether an ordinary EL call may succeed on retry: a transport failure, or a JSON-RPC error
+    /// code that is not a known verdict. The verdicts are `-38100` (parent history pruned; needs a
+    /// repair), `-38002..=-38005` (Engine API verdict on the call) and `-32700`, `-32600..=-32602`
+    /// (malformed call). `-38001` is retried, because it says that the EL lost the payload build.
     /// reth answers `-32603` on shutdown and provider faults, never for a bad block.
     pub const fn is_retryable(&self) -> bool {
         match self {
