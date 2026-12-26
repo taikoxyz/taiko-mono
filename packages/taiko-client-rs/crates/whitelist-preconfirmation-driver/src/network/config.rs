@@ -81,61 +81,24 @@ fn try_decompress_snappy(compressed: &[u8]) -> (bool, Vec<u8>) {
 mod tests {
     use super::*;
 
-    /// Valid vs invalid snappy produces different message IDs.
+    /// Fixed IDs computed outside this crate from the layout of the Go client's `BuildMsgIdFn`.
     #[test]
-    fn message_id_changes_with_snappy_validity() {
-        let raw_data = vec![1u8, 2, 3, 4, 5];
-        let compressed =
-            snap::raw::Encoder::new().compress_vec(&raw_data).expect("snappy compress");
+    fn message_ids_match_the_go_client() {
+        let raw = vec![1u8, 2, 3, 4, 5];
+        let snappy = snap::raw::Encoder::new().compress_vec(&raw).expect("snappy compress");
 
-        let topic = libp2p::gossipsub::TopicHash::from_raw("test-topic");
-
-        // Message with valid snappy payload.
-        let valid_msg = gossipsub::Message {
-            source: None,
-            data: compressed,
-            sequence_number: None,
-            topic: topic.clone(),
-        };
-
-        // Message with invalid snappy payload (raw bytes that aren't valid snappy).
-        let invalid_msg =
-            gossipsub::Message { source: None, data: raw_data, sequence_number: None, topic };
-
-        let id_valid = taiko_message_id(&valid_msg);
-        let id_invalid = taiko_message_id(&invalid_msg);
-
-        assert_ne!(
-            id_valid, id_invalid,
-            "valid and invalid snappy payloads must produce different message IDs"
-        );
-    }
-
-    /// Same payload on different topics produces different message IDs.
-    #[test]
-    fn message_id_includes_topic_in_hash() {
-        let data = vec![10u8, 20, 30];
-
-        let msg_a = gossipsub::Message {
-            source: None,
-            data: data.clone(),
-            sequence_number: None,
-            topic: libp2p::gossipsub::TopicHash::from_raw("topic-alpha"),
-        };
-
-        let msg_b = gossipsub::Message {
-            source: None,
-            data,
-            sequence_number: None,
-            topic: libp2p::gossipsub::TopicHash::from_raw("topic-beta"),
-        };
-
-        let id_a = taiko_message_id(&msg_a);
-        let id_b = taiko_message_id(&msg_b);
-
-        assert_ne!(
-            id_a, id_b,
-            "identical payloads on different topics must produce different message IDs"
-        );
+        for (topic, data, expected) in [
+            ("test-topic", &snappy, "a66ff727ef2c23d546a3fc38b96301d099acae2d"),
+            ("test-topic", &raw, "346f9126250dae24ee4c326b3e09bf9ac79ae75e"),
+            ("other-topic", &snappy, "40a3c6db6a9981e4d5d0125cb55beb3d71003a21"),
+        ] {
+            let message = gossipsub::Message {
+                source: None,
+                data: data.clone(),
+                sequence_number: None,
+                topic: gossipsub::TopicHash::from_raw(topic),
+            };
+            assert_eq!(taiko_message_id(&message).to_string(), expected, "{topic} {data:?}");
+        }
     }
 }
