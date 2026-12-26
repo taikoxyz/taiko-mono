@@ -12,7 +12,7 @@ use alloy_rpc_types::TransactionRequest;
 use async_trait::async_trait;
 
 use crate::{
-    contracts::IEtnaInbox::{self, IEtnaInboxInstance},
+    contracts::IEtnaInbox,
     error::{LanderError, Result, sanitized_rpc_error},
     types::LandingSnapshot,
 };
@@ -57,11 +57,6 @@ impl RpcLandingSource {
     pub fn new(provider: RootProvider, params: ChainParams) -> Self {
         Self { blocks: RpcL1Source::new(provider.clone()), provider, params }
     }
-
-    /// The Inbox's views.
-    fn inbox(&self) -> IEtnaInboxInstance<&RootProvider> {
-        IEtnaInbox::new(self.params.inbox, &self.provider)
-    }
 }
 
 #[async_trait]
@@ -74,7 +69,7 @@ impl LandingSource for RpcLandingSource {
             .map_err(|e| sanitized_rpc_error("L1 head", e))?;
         let l1_block_hash = self.canonical_hash(l1_block_number).await?;
         let at = BlockId::hash_canonical(l1_block_hash);
-        let inbox = self.inbox();
+        let inbox = IEtnaInbox::new(self.params.inbox, &self.provider);
         let config_hash = inbox.configHash().block(at).call().await.map_err(view_error)?;
         if config_hash != self.params.config_hash() {
             return Err(LanderError::Configuration(
