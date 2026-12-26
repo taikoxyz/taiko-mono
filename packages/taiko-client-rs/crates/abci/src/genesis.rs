@@ -10,7 +10,7 @@ mod doc;
 pub use doc::{
     AbciParams, AuthorityParams, BLOCK_MAX_BYTES, BlockParams, EVIDENCE_MAX_AGE_DURATION,
     EVIDENCE_MAX_AGE_NUM_BLOCKS, EvidenceParams, GenesisConsensusParams, GenesisDoc,
-    GenesisValidator, ValidatorParams, VersionParams, genesis_app_hash, validator_address,
+    GenesisValidator, ValidatorParams, VersionParams, validator_address,
 };
 
 /// Why a generation's start could not be read.

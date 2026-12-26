@@ -179,12 +179,12 @@ pub struct GenesisValidator {
 }
 
 impl GenesisValidator {
-    /// The genesis validator of `pubkey` at voting power `power`.
-    pub fn new(pubkey: ConsensusKey, power: u64) -> Self {
+    /// The genesis validator of `pubkey` at voting power 1.
+    pub fn new(pubkey: ConsensusKey) -> Self {
         Self {
             address: validator_address(pubkey),
             pub_key: CometPublicKey(pubkey),
-            power: power.to_string(),
+            power: "1".into(),
             name: String::new(),
         }
     }
@@ -193,11 +193,6 @@ impl GenesisValidator {
 /// Upper-case hex of the native key's full 20-byte Ethereum address.
 pub fn validator_address(pubkey: ConsensusKey) -> String {
     alloy_primitives::hex::encode_upper(pubkey.address())
-}
-
-/// A genesis document's `app_hash`: the start block's hash `el_hash` as uppercase hex.
-pub fn genesis_app_hash(el_hash: B256) -> String {
-    alloy_primitives::hex::encode_upper(el_hash)
 }
 
 impl GenesisDoc {
@@ -214,8 +209,8 @@ impl GenesisDoc {
             chain_id: chain_id_for(params, generation).expect("a proven generation is 48 bits"),
             initial_height: (record.start_height + 1).to_string(),
             consensus_params: GenesisConsensusParams::etna(),
-            validators: keys.keys().iter().map(|key| GenesisValidator::new(*key, 1)).collect(),
-            app_hash: genesis_app_hash(start_hash),
+            validators: keys.keys().iter().map(|key| GenesisValidator::new(*key)).collect(),
+            app_hash: alloy_primitives::hex::encode_upper(start_hash),
         })
     }
 

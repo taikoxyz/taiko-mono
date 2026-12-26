@@ -448,9 +448,14 @@ impl Store {
         self.load_json(ORIGINAL_GENESIS_FILE)
     }
 
-    /// Saves the verified original genesis document before AppState, refusing another one.
+    /// Saves the verified original genesis document before AppState, once: an equal document on
+    /// disk succeeds, another conflicts.
     pub(crate) fn save_original_genesis(&self, doc: &GenesisDoc) -> Result<(), StoreError> {
-        self.save_immutable_json(doc, ORIGINAL_GENESIS_FILE)
+        if let Some(existing) = self.load_original_genesis()? {
+            return if existing == *doc { Ok(()) } else { Err(StoreError::BootstrapConflict) };
+        }
+        let bytes = serde_json::to_vec(doc).map_err(StoreError::Encode)?;
+        self.save_bytes(&bytes, ORIGINAL_GENESIS_FILE, &format!("{ORIGINAL_GENESIS_FILE}.tmp"))
     }
 
     /// Reads the JSON file `name`; a missing file is `None`.
@@ -463,19 +468,6 @@ impl Store {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(StoreError::Io { op: "read", path, source }),
         }
-    }
-
-    /// Writes `value` as the JSON file `name` once: an equal file succeeds, another conflicts.
-    fn save_immutable_json<T: Serialize + DeserializeOwned + PartialEq>(
-        &self,
-        value: &T,
-        name: &str,
-    ) -> Result<(), StoreError> {
-        if let Some(existing) = self.load_json::<T>(name)? {
-            return if existing == *value { Ok(()) } else { Err(StoreError::BootstrapConflict) };
-        }
-        let bytes = serde_json::to_vec(value).map_err(StoreError::Encode)?;
-        self.save_bytes(&bytes, name, &format!("{name}.tmp"))
     }
 
     /// Persists `s` atomically as the state of its height.
