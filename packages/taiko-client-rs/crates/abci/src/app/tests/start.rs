@@ -6,7 +6,7 @@ use alloy_primitives::{B256, U256};
 use super::{
     finalize::short_limit,
     landed::{Producer, S},
-    recovery_init::{checkpoint, document, request, retained},
+    recovery_init::{checkpoint, retained},
     *,
 };
 use crate::{
@@ -17,8 +17,8 @@ use crate::{
     l1::{L1Error, layout::inbox},
     store::TrustRoot,
     test_utils::{
-        TestState, filler_accounts, inbox_account, init_chain_request, l1_header,
-        recovery_fallback_keys, recovery_fixture, test_options,
+        TestState, filler_accounts, inbox_words_state, init_chain_request, l1_header,
+        recovery_fixture,
     },
 };
 
@@ -51,28 +51,21 @@ async fn waits(app: &App<MockL1, MockEngine>) -> String {
     }
 }
 
-/// A fresh gen-0 node whose EL head is the Etna start with its state.
-fn at_genesis(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
-    let app = fx.app(dir);
-    let start = fx.el_chain.last().unwrap().hash_slow();
-    app.engine().state().historical_state.insert(start);
-    app
-}
-
 /// An empty store whose EL head is the Etna start publishes the document `InitChain` verifies
 /// and stores, with no trust root.
 #[tokio::test]
 async fn a_fresh_node_at_the_etna_start_starts_from_genesis() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let mut app = at_genesis(&fx, dir.path());
+    let mut app = fx.app(dir.path());
     let start = decided(&app).await;
     assert!(matches!(start, Start::Genesis(_)), "{start:?}");
     let doc = start.genesis();
     assert_eq!(start.trust_root(), None);
-    assert_eq!(doc, &fx.doc());
+    assert_eq!(doc, &fx.doc);
     assert_eq!(doc, &build_genesis(&fx.l1(), &fx.params).await.unwrap());
-    assert_eq!(init_chain_request(doc), fx.request);
+    let time = fx.request.time.unix_timestamp();
+    assert_eq!(time, fx.l1_header.timestamp() as i64);
     init_chain(&mut app, init_chain_request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
     // The restarted node resumes from the same document.
@@ -85,7 +78,7 @@ async fn a_fresh_node_at_the_etna_start_starts_from_genesis() {
 async fn a_fresh_node_with_dropped_unzen_blocks_starts_from_genesis() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let mut app = at_genesis(&fx, dir.path());
+    let mut app = fx.app(dir.path());
     let start = decided(&app).await;
     let dropped = alloy_consensus::Header {
         number: 1,
@@ -104,7 +97,7 @@ async fn a_fresh_node_away_from_the_etna_start_is_refused() {
     let fx = short_limit();
     let dir = tempfile::tempdir().unwrap();
     // Another block at the start.
-    let app = at_genesis(&fx, dir.path());
+    let app = fx.app(dir.path());
     app.engine().state().chain.get_mut(&0).unwrap().gas_limit += 1;
     let reason = refused(&app).await;
     assert!(reason.contains("not generation 0's start"), "{reason}");
@@ -124,7 +117,7 @@ async fn a_fresh_node_away_from_the_etna_start_is_refused() {
 async fn an_unwritten_etna_start_waits() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let app = at_genesis(&fx, dir.path());
+    let app = fx.app(dir.path());
     let mut inbox = fx.inbox_at_checkpoint(0, B256::ZERO);
     inbox.genesis = None;
     fx.advance_l1(app.l1(), fx.genesis.l1_0 + 1, &inbox);
@@ -143,7 +136,7 @@ pub(super) fn finalize_without_inbox(fx: &Fixture, app: &App<MockL1, MockEngine>
 async fn an_inbox_that_is_not_deployed_yet_waits() {
     let fx = Fixture::genesis(3);
     let (fresh, stored) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    for app in [at_genesis(&fx, fresh.path()), initialized(&fx, stored.path()).await] {
+    for app in [fx.app(fresh.path()), initialized(&fx, stored.path()).await] {
         finalize_without_inbox(&fx, &app, fx.genesis.l1_0 - 1);
         assert!(waits(&app).await.contains("the Etna start is not written"));
         app.l1().state().proof_override = None;
@@ -156,7 +149,7 @@ async fn an_inbox_that_is_not_deployed_yet_waits() {
 async fn a_truncated_absence_proof_is_refused() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let app = at_genesis(&fx, dir.path());
+    let app = fx.app(dir.path());
     finalize_without_inbox(&fx, &app, fx.genesis.l1_0 - 1);
     app.l1().state().proof_override.as_mut().unwrap().account_proof.pop();
     let reason = refused(&app).await;
@@ -168,7 +161,7 @@ async fn a_truncated_absence_proof_is_refused() {
 async fn an_unreachable_engine_api_waits_and_one_without_the_methods_is_refused() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let app = at_genesis(&fx, dir.path());
+    let app = fx.app(dir.path());
     app.engine().state().capabilities = Some(EngineError::Transport("closed".into()));
     assert!(waits(&app).await.contains("closed"));
     app.engine().state().capabilities = Some(EngineError::Setup("no Etna methods".into()));
@@ -213,13 +206,13 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let mut app = fx.app_over(l1, engine, dir.path());
     let start = decided(&app).await;
     assert!(matches!(start, Start::Genesis(_)), "{start:?}");
     let doc = start.genesis();
-    assert_eq!(doc, &document(&fx, &w));
+    assert_eq!(doc, &w.doc(&fx));
 
-    init_chain(&mut app, request(doc)).await.unwrap();
+    init_chain(&mut app, init_chain_request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));
     assert_eq!(decided(&app).await, resumes(doc));
 
@@ -234,7 +227,7 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     };
     engine.state().chain.insert(7, old);
     let dir = tempfile::tempdir().unwrap();
-    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let app = fx.app_over(l1, engine, dir.path());
     assert_eq!(decided(&app).await, start);
 }
 
@@ -254,7 +247,7 @@ async fn an_el_below_the_start_syncs_to_the_landed_checkpoint() {
         ]);
     }
     let dir = tempfile::tempdir().unwrap();
-    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let app = fx.app_over(l1, engine, dir.path());
     waits(&app).await;
     assert!(waits(&app).await.contains("syncs to block 6"));
     assert!(refused(&app).await.contains("rejects the settled block 6"));
@@ -272,7 +265,7 @@ async fn a_recovery_start_needs_the_el_blocks_and_state_at_c() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let dir = tempfile::tempdir().unwrap();
-    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let app = fx.app_over(l1, engine, dir.path());
     app.engine().state().historical_state.clear();
     assert!(refused(&app).await.contains("lacks the state at its block 6"));
     // Another block at c is the operator's own chain, never evidence against the landing.
@@ -292,14 +285,13 @@ pub(super) fn plant_landings(fx: &Fixture, l1: &MockL1, number: u64, landings: &
     let &(latest, _, hash, comet) = landings.first().expect("a latest landing");
     let mut storage = fx.inbox_at_checkpoint(latest, hash);
     storage.last_checkpoint_comet_hash = comet;
-    let mut inbox = inbox_account(fx.params.inbox, &storage);
+    let mut slots = storage.slots();
     for &(height, parent, el_hash, comet_hash) in landings {
         let words = [U256::from(parent), el_hash.into(), comet_hash.into()];
-        inbox.4.extend(inbox::landing_record_slots(height).into_iter().zip(words));
+        slots.extend(inbox::landing_record_slots(height).into_iter().zip(words));
     }
-    let mut accounts = filler_accounts();
-    accounts.push(inbox);
-    l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), TestState::new(accounts));
+    let state = inbox_words_state(fx.params.inbox, slots);
+    l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), state);
     l1.set_finalized(number);
 }
 
@@ -318,7 +310,7 @@ async fn landed_node(
     let s_hash = engine.state().chain[&S].hash_slow();
     let number = l1.state().finalized + 1;
     plant_landings(&fx, &l1, number, &landings(s_hash));
-    (p, app_with(l1, engine, fx.params.clone(), dir.path(), test_options()), dir)
+    (p, fx.app_over(l1, engine, dir.path()), dir)
 }
 
 /// The latest landing, above s, whose parent link is `parent`.
@@ -428,7 +420,7 @@ async fn an_el_at_the_start_joins_at_the_landed_checkpoint() {
 async fn the_start_waits_longer_for_a_key_list() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
-    let keys = recovery_fallback_keys();
+    let keys = &fx.fallback_keys;
     {
         let mut state = l1.state();
         state.call_fail = Some(L1Error::Rpc("missing trie node".into()));
@@ -437,7 +429,7 @@ async fn the_start_waits_longer_for_a_key_list() {
     let topics = [FALLBACK_KEYS_UPDATED, keys.hash()];
     l1.insert_log(90, fx.params.inbox, topics, keys.abi_encode().into());
     let dir = tempfile::tempdir().unwrap();
-    let app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let app = fx.app_over(l1, engine, dir.path());
     assert!(matches!(decided(&app).await, Start::Genesis(_)));
 }
 
@@ -446,7 +438,7 @@ async fn the_start_waits_longer_for_a_key_list() {
 async fn publication_replaces_the_earlier_start() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
-    let app = at_genesis(&fx, dir.path());
+    let app = fx.app(dir.path());
     let start = decided(&app).await;
     let store = Store::volatile(dir.path().into());
     let published = store.start_dir();

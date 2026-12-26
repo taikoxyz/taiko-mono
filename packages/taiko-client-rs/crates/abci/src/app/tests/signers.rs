@@ -9,22 +9,21 @@ use alloy_primitives::{B256, U256};
 use etna_core::staking::{StakingWords, snapshot_height_slot, snapshot_total_stake_slot};
 
 use super::{
-    finalize::{started_at, updates_of},
+    finalize::updates_of,
     proposal::{
         bft_time, commit, decide, finalize, finalize_req, judge, next_height, prepare, prepare_req,
         process, process_req, propose,
     },
-    recovery_init::document,
     *,
 };
 use crate::{
-    committee::SignerSource,
+    committee::{SignerSource, Unusable},
     fallback::FallbackKeys,
     key::ConsensusKey,
     store::{AppState, SignerStatus},
     test_utils::{
         GenesisSpec, InboxStorage, L1Call, LogCapture, fallback_list, init_chain_request,
-        recovery_fixture, serve_fallback_keys, test_key, test_options,
+        recovery_fixture, serve_fallback_keys, test_key,
     },
 };
 
@@ -133,7 +132,7 @@ async fn usable_candidate_signs_h_plus_2() {
 /// Below the minimum only the snapshot header is read.
 #[tokio::test]
 async fn fallback_returns_when_total_drops_below_m() {
-    let fx = started_at(126, GenesisSpec::new(2));
+    let fx = Fixture::build(GenesisSpec { genesis_height: 126, ..GenesisSpec::new(2) });
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let generation_set = fx.fallback_keys.validator_set();
@@ -149,7 +148,13 @@ async fn fallback_returns_when_total_drops_below_m() {
     assert_eq!(updates_of(&resp), by_key(expected));
     let state = app.state().unwrap();
     assert_eq!(state.next_validators, generation_set);
-    assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
+    let below = SignerStatus::fallback(
+        &fx.fallback_keys,
+        Unusable::BelowMinTotalStake,
+        U256::from(MIN_STAKE - 1),
+        U256::from(MIN_STAKE),
+    );
+    assert_eq!(state.signers.after, below);
     let hash = state.parent.hash;
     assert_eq!(storage_reads(&app)[reads..], [(hash, header_slots())], "the header alone");
 }
@@ -200,8 +205,8 @@ async fn invalid_candidate_falls_back_without_a_halt() {
 async fn first_block_of_a_recovery_diffs_against_the_generation_keys() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
     inbox.min_total_stake = U256::from(MIN_STAKE);
@@ -249,7 +254,7 @@ async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_
         ..fx.inbox_with(fx.genesis.genesis_height)
     };
     fx.advance_l1(&l1, 65, &inbox);
-    let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
+    let mut app = fx.app_over(l1, engine, dir.path());
     assert_eq!(app.state(), Some(&committed));
     info(&mut app).await.expect("Info reconciles with an EL ahead");
     let replayed = finalize(&mut app, req).await.expect("the replay finalizes");
@@ -497,9 +502,9 @@ mod fallback_prefetch {
 
         let (fx, l1, engine, w) = recovery_fixture(1, 6);
         let dir = tempfile::tempdir().unwrap();
-        let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-        init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
-        let generation_keys = crate::test_utils::recovery_fallback_keys();
+        let mut app = fx.app_over(l1, engine, dir.path());
+        init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
+        let generation_keys = fx.fallback_keys.clone();
         assert_eq!(held(&app), [generation_keys.hash()]);
         let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
         inbox.recovery_generation = 1;

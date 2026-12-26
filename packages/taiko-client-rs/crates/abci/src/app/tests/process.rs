@@ -18,7 +18,7 @@ use crate::{
     envelope::EtnaEnvelope,
     l1::L1Error,
     rules::RuleViolation,
-    test_utils::edit_l1_header,
+    test_utils::{edit_l1_header, rlp_list},
 };
 
 /// One in-place header mutation.
@@ -200,15 +200,9 @@ const UNPARSABLE: [u8; 2] = [0xc1, 0x80];
 
 /// The envelope of `env`'s block with the anchor item `[UNPARSABLE]`.
 fn unparsable_anchor_envelope(env: &EtnaEnvelope) -> Bytes {
-    let list = |payload: Vec<u8>| {
-        let mut out = Vec::new();
-        alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
-        out.extend(payload);
-        out
-    };
-    let mut payload = alloy_rlp::encode(&env.block);
-    payload.extend(list(list(alloy_rlp::encode(Bytes::from_static(&UNPARSABLE)))));
-    [vec![crate::envelope::ENVELOPE_VERSION], list(payload)].concat().into()
+    let anchor = rlp_list(&[alloy_rlp::encode(Bytes::from_static(&UNPARSABLE))]);
+    let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[anchor])]);
+    [vec![crate::envelope::ENVELOPE_VERSION], body].concat().into()
 }
 
 /// Never waits on a number the proposer chose; FinalizeBlock still waits.
@@ -608,16 +602,8 @@ async fn own_el_faults_halt_every_handler_and_survive_restart() {
         };
         assert!(matches!(app.handle(request).await, Err(AbciError::SafetyHalt(_))), "{method}");
         assert!(app.store.fatal_evidence().unwrap().unwrap().contains(&reason));
-        assert!(matches!(
-            App::new(
-                fx.l1(),
-                fx.engine(),
-                fx.params.clone(),
-                app.store.clone(),
-                crate::test_utils::test_options()
-            ),
-            Err(AbciError::SafetyHalt(_))
-        ));
+        let refused = super::info::refused_open(&fx, fx.params.clone(), dir.path());
+        assert!(matches!(refused, AbciError::SafetyHalt(_)), "{refused:?}");
     }
 }
 

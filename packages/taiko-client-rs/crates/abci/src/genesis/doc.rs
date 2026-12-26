@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn json_preserves_stock_parameters_and_genesis_app_hash() {
         let fx = Fixture::genesis(2);
-        let doc = fx.doc();
+        let doc = fx.doc;
         let value = serde_json::to_value(&doc).unwrap();
         assert_eq!(
             value["consensus_params"]["validator"]["pub_key_types"],

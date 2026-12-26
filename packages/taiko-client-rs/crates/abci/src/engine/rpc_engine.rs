@@ -425,7 +425,10 @@ impl Engine for RpcEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{ExpectedHeader, payload_attributes};
+    use crate::{
+        rules::{ExpectedHeader, payload_attributes},
+        test_utils::read_request,
+    };
     use alloy_primitives::U256;
     use alloy_provider::ProviderBuilder;
     use alloy_transport::mock::Asserter;
@@ -545,34 +548,14 @@ mod tests {
     async fn answer_rpc_with(
         count: usize,
     ) -> (Url, tokio::sync::mpsc::Receiver<(Value, tokio::sync::oneshot::Sender<Value>)>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         let (requests, received) = tokio::sync::mpsc::channel(1);
         tokio::spawn(async move {
             for _ in 0..count {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let body = loop {
-                    let mut buf = [0u8; 4096];
-                    let n = socket.read(&mut buf).await.unwrap();
-                    assert_ne!(n, 0);
-                    request.extend_from_slice(&buf[..n]);
-                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                        let len = head
-                            .lines()
-                            .find_map(|l| l.strip_prefix("content-length:"))
-                            .unwrap()
-                            .trim()
-                            .parse::<usize>()
-                            .unwrap();
-                        if request.len() >= end + 4 + len {
-                            break serde_json::from_slice::<Value>(&request[end + 4..end + 4 + len])
-                                .unwrap();
-                        }
-                    }
-                };
+                let body = read_request(&mut socket).await;
                 let (reply, answer) = tokio::sync::oneshot::channel::<Value>();
                 requests.send((body, reply)).await.unwrap();
                 let response = answer.await.unwrap().to_string();
@@ -1070,32 +1053,14 @@ mod tests {
         content_type: &'static str,
         body: &'static str,
     ) -> Url {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 tokio::spawn(async move {
-                    // Read the whole request (head and `content-length` body) before answering.
-                    let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
-                    loop {
-                        if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                            let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                            let len = head
-                                .lines()
-                                .find_map(|line| line.strip_prefix("content-length:"))
-                                .and_then(|len| len.trim().parse::<usize>().ok())
-                                .unwrap_or(0);
-                            if request.len() >= end + 4 + len {
-                                break;
-                            }
-                        }
-                        match socket.read(&mut chunk).await {
-                            Ok(0) | Err(_) => return,
-                            Ok(n) => request.extend_from_slice(&chunk[..n]),
-                        }
-                    }
+                    read_request(&mut socket).await;
                     let response = format!(
                         "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\
                          connection: close\r\n\r\n{body}",

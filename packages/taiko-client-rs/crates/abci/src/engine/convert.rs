@@ -144,6 +144,7 @@ fn check_extra_data(extra_data: &Bytes) -> Result<(), EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::rlp_list;
     use alloy_consensus::{SignableTransaction, TxEip1559, TxLegacy};
     use alloy_eips::{eip2718::Encodable2718, eip4895::Withdrawal};
     use alloy_primitives::{Address, Bloom, Signature, TxKind, bytes};
@@ -282,11 +283,7 @@ mod tests {
         assert_eq!(attrs.anchor_transaction, None);
         // One typed transaction: a list holding its EIP-2718 bytes as one string.
         let tx = &p.transactions[0];
-        let mut expected = Vec::new();
-        alloy_rlp::Header { list: true, payload_length: alloy_rlp::Encodable::length(tx) }
-            .encode(&mut expected);
-        alloy_rlp::Encodable::encode(tx, &mut expected);
-        assert_eq!(meta.tx_list, Some(Bytes::from(expected)));
+        assert_eq!(meta.tx_list, Some(Bytes::from(rlp_list(&[alloy_rlp::encode(tx)]))));
     }
 
     /// The given list uses the block-body encoding: a legacy transaction is its own RLP list, a
@@ -296,11 +293,7 @@ mod tests {
         let block = etna_block();
         let [legacy, typed] = &block.transactions[..] else { panic!("two transactions") };
         assert!(legacy[0] >= 0xc0 && typed[0] == 0x02);
-        let mut items = legacy.to_vec();
-        alloy_rlp::Encodable::encode(typed, &mut items);
-        let mut expected = Vec::new();
-        alloy_rlp::Header { list: true, payload_length: items.len() }.encode(&mut expected);
-        expected.extend_from_slice(&items);
+        let expected = rlp_list(&[legacy.to_vec(), alloy_rlp::encode(typed)]);
 
         let attrs = rebuild_attributes(&block).expect("Etna-shaped");
         assert_eq!(attrs.block_metadata.tx_list, Some(Bytes::from(expected)));

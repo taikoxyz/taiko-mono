@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_original_genesis_document_is_written_once() {
-        let doc = crate::test_utils::Fixture::genesis(1).doc();
+        let doc = crate::test_utils::Fixture::genesis(1).doc;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().into());
         assert_eq!(store.load_original_genesis().unwrap(), None);

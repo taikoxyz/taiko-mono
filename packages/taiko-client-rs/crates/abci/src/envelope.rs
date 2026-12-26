@@ -211,6 +211,7 @@ pub(crate) fn undecodable_anchor(txs: &[Bytes]) -> Option<(u64, Bytes)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::rlp_list;
     use alloy_consensus::constants::EMPTY_ROOT_HASH;
     use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
     use alloy_primitives::{Address, B64, B256, Bloom, U256, address, bytes, hex};
@@ -270,14 +271,6 @@ mod tests {
             block: ExecutionBlock { header: header(1_000), transactions: txs() },
             anchor,
         }
-    }
-
-    fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-        let payload: Vec<u8> = items.concat();
-        let mut out = Vec::new();
-        alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
-        out.extend_from_slice(&payload);
-        out
     }
 
     fn versioned(body: Vec<u8>) -> Vec<u8> {

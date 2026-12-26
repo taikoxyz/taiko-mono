@@ -12,11 +12,11 @@ use super::{
 };
 use crate::{
     app::{APP_NAME, APP_VERSION, Status},
-    committee::{SignerSource, Unusable},
+    committee::Unusable,
     config::{ConfigError, ParamsError},
     engine::PayloadVerdict,
     rules::RuleViolation,
-    store::{AppState, FallbackReason, SignerStatus, Signers, TrustRoot},
+    store::{AppState, SignerStatus, Signers, TrustRoot},
     test_utils::{InboxStorage, MockEngine, fallback_list, serve_fallback_keys, test_key},
 };
 
@@ -53,13 +53,7 @@ async fn startup_stays_pending_when_the_el_has_not_reached_the_committed_block()
     let dir = tempfile::tempdir().unwrap();
     drop(initialized(&fx, dir.path()).await);
 
-    let mut app = app_with(
-        fx.l1(),
-        MockEngine::new(),
-        fx.params.clone(),
-        dir.path(),
-        crate::test_utils::test_options(),
-    );
+    let mut app = fx.app_over(fx.l1(), MockEngine::new(), dir.path());
     assert!(tokio::time::timeout(Duration::from_secs(90), start_and_info(&mut app)).await.is_err());
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 }
@@ -84,13 +78,7 @@ async fn a_startup_forkchoice_halts_on_a_refusal_and_recovers_from_a_transient_r
         let engine = MockEngine::with_chain(fx.el_chain.clone());
         engine.state().chain.clear();
         engine.state().forkchoice_script.push_back(answer);
-        let mut app = app_with(
-            fx.l1(),
-            engine,
-            fx.params.clone(),
-            dir.path(),
-            crate::test_utils::test_options(),
-        );
+        let mut app = fx.app_over(fx.l1(), engine, dir.path());
         let result = start_and_info(&mut app).await;
         if halts {
             assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{case}: {result:?}");
@@ -124,8 +112,7 @@ fn app_new_rejects_a_first_height_outside_the_committed_range() {
         assert!(refused, "{err:?}");
     }
     store.save(&state).unwrap();
-    App::new(fx.l1(), fx.engine(), fx.params.clone(), store, crate::test_utils::test_options())
-        .expect("a first height at the head is in range");
+    fx.app(dir.path());
 }
 
 #[test]
@@ -270,26 +257,6 @@ async fn signers_query_round_trips() {
     assert_eq!(signers, app.status().unwrap().signers);
     let start = signers.next.expect("the start set signs next");
     assert_eq!((start.total_stake, start.min_total_stake), (None, None));
-}
-
-/// Both values are shown, so the gap is visible while the fallback keys sign.
-#[tokio::test]
-async fn status_reports_a_total_below_the_minimum_as_the_fallback_reason() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let h = next_height(&app);
-    step(&mut app, Some(snapshot(h, MIN_STAKE - 1, &[(test_key(11), 5), (test_key(12), 7)]))).await;
-    let expected = SignerStatus {
-        source: SignerSource::Fallback,
-        fallback_reason: Some(FallbackReason::BelowMinTotalStake),
-        snapshot_height: None,
-        total_stake: Some(U256::from(MIN_STAKE - 1)),
-        min_total_stake: Some(U256::from(MIN_STAKE)),
-        fallback_keys_hash: Some(fx.fallback_keys.hash()),
-        size: 2,
-    };
-    assert_eq!(app.status().expect("initialized").signers.after, expected);
 }
 
 #[tokio::test]

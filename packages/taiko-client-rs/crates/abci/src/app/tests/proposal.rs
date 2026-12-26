@@ -253,14 +253,6 @@ pub(super) fn hand_envelope(
     hand_built(app, anchor, 0)
 }
 
-/// [`hand_envelope`] without a witness, its header carrying `miss_bitmap`.
-pub(super) fn hand_envelope_with_bitmap(
-    app: &App<MockL1, MockEngine>,
-    miss_bitmap: u128,
-) -> EtnaEnvelope {
-    hand_built(app, None, miss_bitmap)
-}
-
 /// Hand-built envelope with the given anchor and miss bitmap.
 pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,

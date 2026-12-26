@@ -53,7 +53,7 @@ async fn anchor_moving(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
 
 #[tokio::test]
 async fn commit_prunes_states_below_the_committed_anchor_checkpoint() {
-    let fx = started_at(20, GenesisSpec::new(2));
+    let fx = Fixture::build(GenesisSpec { genesis_height: 20, ..GenesisSpec::new(2) });
     let dir = tempfile::tempdir().unwrap();
     let mut app = anchor_moving(&fx, dir.path()).await;
     let b = fx.genesis.genesis_height;
@@ -681,13 +681,6 @@ pub(super) fn short_limit() -> Fixture {
     Fixture::build(spec)
 }
 
-/// The fixture `spec` describes with the Etna start S at `genesis_height`.
-pub(super) fn started_at(genesis_height: u64, spec: GenesisSpec) -> Fixture {
-    let mut fx = Fixture::build(GenesisSpec { genesis_height, ..spec });
-    fx.request.initial_height = (genesis_height + 1).try_into().expect("a CometBFT height");
-    fx
-}
-
 /// Drives `heights` full heights; each anchor after `H_0` lands the height below its block.
 /// Returns the app and every `FinalizeBlock` request and response.
 pub(super) async fn multi_height_run_of(
@@ -756,7 +749,7 @@ async fn replay_survives_crashes_before_and_after_commit() {
         let (l1, engine) = (fx.l1(), app.engine().reopen());
         copy_l1(source.l1(), &l1);
         drop(app);
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options())
+        fx.app_over(l1, engine, dir.path())
     };
     let mut crashes = Vec::new();
     for (req, expected) in &decided {

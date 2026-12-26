@@ -52,8 +52,7 @@ async fn startup_resumes_at_the_highest_held_state_and_a_replay_restores_the_res
         let engine = app.engine().reopen();
         lose_blocks_above(&engine, keep);
         drop(app);
-        let options = crate::test_utils::test_options();
-        let mut app = app_with(fx.l1(), engine, fx.params.clone(), dir.path(), options);
+        let mut app = fx.app_over(fx.l1(), engine, dir.path());
 
         let resumed = start_and_info(&mut app).await.unwrap();
         assert_eq!(resumed.last_block_height.value(), keep);

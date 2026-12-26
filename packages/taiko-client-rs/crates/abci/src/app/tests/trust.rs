@@ -11,9 +11,7 @@ use crate::{
     envelope::EtnaEnvelope,
     l1::{L1Error, layout::inbox},
     switch::{IMPLEMENTATION_SLOT, l2_signal_service_address},
-    test_utils::{
-        GenesisSpec, InboxStorage, L1Call, TestState, filler_accounts, inbox_account, l1_header,
-    },
+    test_utils::{GenesisSpec, InboxStorage, L1Call, inbox_words_state, l1_header},
 };
 use alloy_primitives::{Address, B256, U256};
 
@@ -421,8 +419,7 @@ async fn switching_trust_checks_the_fork_time_at_a_later_checkpoint() {
     assert!(app.l1().calls().iter().any(|call| matches!(call,
         L1Call::CallAt { address, hash, .. } if *address == fx.params.inbox && *hash == l1_hash)));
 
-    let mut restarted =
-        app_with(fx.l1(), app.engine().reopen(), fx.params.clone(), dir.path(), Default::default());
+    let mut restarted = fx.app_over(fx.l1(), app.engine().reopen(), dir.path());
     restarted.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp + 1));
     target(&restarted, &fx, LANDED, hash);
     let result = restarted.refresh_trust().await;
@@ -440,7 +437,7 @@ async fn unavailable_staking_implementation_keeps_trust_closed() {
     const S: u64 = 1;
     let signal_service_implementation = Address::with_last_byte(0x55);
     let staking_implementation = Address::with_last_byte(0x56);
-    let mut fx = super::finalize::started_at(S, GenesisSpec::new(1));
+    let mut fx = Fixture::build(GenesisSpec { genesis_height: S, ..GenesisSpec::new(1) });
     let fork_timestamp = fx.el_chain[1].timestamp + 1;
     fx.params.switch = Some(SwitchConfig {
         unzen_inbox: Address::with_last_byte(1),
@@ -498,13 +495,7 @@ async fn restart_equal_and_above_checkpoint_require_a_fresh_proof() {
     commit_to(&mut app, &fx, 2 * LANDED).await;
     for checkpoint in [LANDED, 2 * LANDED] {
         let hash = app.engine().state().chain[&checkpoint].hash_slow();
-        let mut restarted = app_with(
-            fx.l1(),
-            app.engine().reopen(),
-            fx.params.clone(),
-            dir.path(),
-            crate::test_utils::test_options(),
-        );
+        let mut restarted = fx.app_over(fx.l1(), app.engine().reopen(), dir.path());
         target(&restarted, &fx, checkpoint, hash);
         assert!(!restarted.trust.is_ready());
         restarted.refresh_trust().await.unwrap();
@@ -647,11 +638,9 @@ fn finalize_inbox_with_word(
     slot: B256,
     word: U256,
 ) {
-    let mut account = inbox_account(fx.params.inbox, inbox);
-    account.4.push((slot, word));
-    let mut accounts = filler_accounts();
-    accounts.push(account);
-    app.l1().insert_block(l1_header(100, Fixture::l1_timestamp(100)), TestState::new(accounts));
+    let words = [inbox.slots(), vec![(slot, word)]].concat();
+    let state = inbox_words_state(fx.params.inbox, words);
+    app.l1().insert_block(l1_header(100, Fixture::l1_timestamp(100)), state);
     app.l1().set_finalized(100);
 }
 

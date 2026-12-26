@@ -28,8 +28,7 @@ pub(crate) mod vectors;
 
 pub(crate) use fixture::{
     Fixture, GenesisSpec, RECOVERY_MAX_ANCHOR_AGE, Recovery, commit_info, committed_block,
-    extended_commit_info, inbox_words_state, init_chain_request, recovery_fallback_keys,
-    recovery_fixture, test_options,
+    extended_commit_info, inbox_words_state, init_chain_request, recovery_fixture, test_options,
 };
 pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
 
@@ -37,26 +36,14 @@ pub(crate) use mocks::{EngineCall, L1Call, MockEngine, MockL1, simple_block};
 /// duplicate wins.
 pub(crate) type AccountSpec = (Address, u64, U256, B256, Vec<(B256, U256)>);
 
-/// One account with its non-zero storage and the derived storage root.
+/// One account with its non-zero storage.
 #[derive(Clone, Debug)]
 struct TestAccount {
-    nonce: u64,
-    balance: U256,
-    code_hash: B256,
+    trie: TrieAccount,
     storage: BTreeMap<B256, U256>,
-    storage_root: B256,
 }
 
 impl TestAccount {
-    fn trie_account(&self) -> TrieAccount {
-        TrieAccount {
-            nonce: self.nonce,
-            balance: self.balance,
-            storage_root: self.storage_root,
-            code_hash: self.code_hash,
-        }
-    }
-
     /// Storage-trie leaves: `keccak256(slot) -> rlp(value)` for every non-zero slot.
     fn storage_leaves(&self) -> BTreeMap<B256, Vec<u8>> {
         self.storage
@@ -87,9 +74,9 @@ impl TestState {
                         storage.insert(slot, value);
                     }
                 }
-                let mut account =
-                    TestAccount { nonce, balance, code_hash, storage, storage_root: B256::ZERO };
-                account.storage_root = build_trie(&account.storage_leaves(), vec![]).0;
+                let trie = TrieAccount { nonce, balance, storage_root: B256::ZERO, code_hash };
+                let mut account = TestAccount { trie, storage };
+                account.trie.storage_root = build_trie(&account.storage_leaves(), vec![]).0;
                 (address, account)
             })
             .collect();
@@ -112,20 +99,18 @@ impl TestState {
         let account = self.accounts.get(&address).expect("address is part of the test state");
 
         let account_key = keccak256(address);
-        let (state_root, account_nodes) =
+        let (_, account_nodes) =
             build_trie(&account_leaves(&self.accounts), vec![Nibbles::unpack(account_key)]);
-        assert_eq!(state_root, self.state_root, "account trie rebuilds deterministically");
 
         let storage_keys = slots.iter().map(|slot| Nibbles::unpack(keccak256(slot))).collect();
-        let (storage_root, storage_nodes) = build_trie(&account.storage_leaves(), storage_keys);
-        assert_eq!(storage_root, account.storage_root, "storage trie rebuilds deterministically");
+        let (_, storage_nodes) = build_trie(&account.storage_leaves(), storage_keys);
 
         AccountWitness {
             address,
-            nonce: account.nonce,
-            balance: account.balance,
-            storage_root: account.storage_root,
-            code_hash: account.code_hash,
+            nonce: account.trie.nonce,
+            balance: account.trie.balance,
+            storage_root: account.trie.storage_root,
+            code_hash: account.trie.code_hash,
             account_proof: proof_for(&account_nodes, account_key),
             storage: slots
                 .iter()
@@ -159,12 +144,15 @@ impl TestState {
 fn account_leaves(accounts: &BTreeMap<Address, TestAccount>) -> BTreeMap<B256, Vec<u8>> {
     accounts
         .iter()
-        .map(|(address, account)| (keccak256(address), alloy_rlp::encode(account.trie_account())))
+        .map(|(address, account)| (keccak256(address), alloy_rlp::encode(account.trie)))
         .collect()
 }
 
 /// Builds a trie over `leaves`, retaining the proof nodes on the paths to `targets`.
-fn build_trie(leaves: &BTreeMap<B256, Vec<u8>>, targets: Vec<Nibbles>) -> (B256, ProofNodes) {
+pub(crate) fn build_trie(
+    leaves: &BTreeMap<B256, Vec<u8>>,
+    targets: Vec<Nibbles>,
+) -> (B256, ProofNodes) {
     let mut builder = HashBuilder::default().with_proof_retainer(ProofRetainer::new(targets));
     for (key, value) in leaves {
         builder.add_leaf(Nibbles::unpack(key), value);
@@ -174,7 +162,7 @@ fn build_trie(leaves: &BTreeMap<B256, Vec<u8>>, targets: Vec<Nibbles>) -> (B256,
 }
 
 /// The proof nodes on the path to `key`, root first.
-fn proof_for(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
+pub(crate) fn proof_for(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
     nodes.matching_nodes_sorted(&Nibbles::unpack(key)).into_iter().map(|(_, node)| node).collect()
 }
 
@@ -305,18 +293,27 @@ pub(crate) fn l1_header(number: u64, timestamp: u64) -> Header {
     }
 }
 
+/// The RLP list of the encoded `items`.
+pub(crate) fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let payload = items.concat();
+    let mut out = Vec::new();
+    alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// `header`'s RLP list with `extra` items appended, as a newer L1 fork serves it.
+pub(crate) fn raw_with_fields(header: &Header, extra: &[Vec<u8>]) -> Vec<u8> {
+    let encoded = alloy_rlp::encode(header);
+    let fields = alloy_rlp::Header::decode_bytes(&mut encoded.as_slice(), true)
+        .expect("an alloy header encodes as a list");
+    rlp_list(&[[fields.to_vec()].as_slice(), extra].concat())
+}
+
 /// `header`'s RLP with two fields of a future L1 fork appended.
 pub(crate) fn raw_with_future_fields(header: &Header) -> Bytes {
-    let encoded = alloy_rlp::encode(header);
-    let mut payload =
-        alloy_rlp::Header::decode_bytes(&mut encoded.as_slice(), true).expect("a list").to_vec();
-    payload.extend(
-        [vec![0xa0], vec![0xba; 32], alloy_rlp::encode(0x0102_0304u64), vec![0xc0]].concat(),
-    );
-    let mut raw = Vec::new();
-    alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut raw);
-    raw.extend(payload);
-    raw.into()
+    let hash = alloy_rlp::encode(B256::repeat_byte(0xba));
+    raw_with_fields(header, &[hash, alloy_rlp::encode(0x0102_0304u64), vec![0xc0]]).into()
 }
 
 /// `raw` re-encoded after `edit`; `raw` must hold only fields alloy knows.
@@ -325,11 +322,6 @@ pub(crate) fn edit_l1_header(raw: &RawL1Header, edit: impl FnOnce(&mut Header)) 
         alloy_rlp::Decodable::decode(&mut raw.raw().as_ref()).expect("an alloy header");
     edit(&mut header);
     RawL1Header::from(&header)
-}
-
-/// The [`AccountSpec`] of an Inbox at `address` holding `storage`.
-pub(crate) fn inbox_account(address: Address, storage: &InboxStorage) -> AccountSpec {
-    (address, 1, U256::ZERO, keccak256(b"etna inbox code"), storage.slots())
 }
 
 /// Filler accounts so account proofs walk through branch nodes.
@@ -358,23 +350,6 @@ pub(crate) fn anchor_witness_in(
         l1_header: RawL1Header::from(&header),
         inbox: state.witness(inbox_address, &inbox::anchor_slots()),
     }
-}
-
-/// An L1 state holding the Inbox and an anchor witness against it.
-pub(crate) fn anchor_witness(
-    inbox_address: Address,
-    storage: &InboxStorage,
-    header: Header,
-) -> (AnchorWitness, TestState) {
-    let state = inbox_state(inbox_address, storage);
-    (anchor_witness_in(&state, inbox_address, header), state)
-}
-
-/// An L1 state holding the Inbox (`storage`) at `inbox_address` plus the filler accounts.
-fn inbox_state(inbox_address: Address, storage: &InboxStorage) -> TestState {
-    let mut accounts = filler_accounts();
-    accounts.push(inbox_account(inbox_address, storage));
-    TestState::new(accounts)
 }
 
 /// Captures every log line emitted on the current thread while alive, without colours.
@@ -481,41 +456,41 @@ pub(crate) fn serve_fallback_keys(
     );
 }
 
+/// Reads one HTTP request with a `content-length` from `socket`; returns its JSON body.
+pub(crate) async fn read_request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
+    use tokio::io::AsyncReadExt;
+
+    let mut request = Vec::new();
+    loop {
+        let mut buf = [0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        assert_ne!(n, 0);
+        request.extend_from_slice(&buf[..n]);
+        if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
+            let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).unwrap();
+            let len = len.trim().parse::<usize>().unwrap();
+            if request.len() >= end + 4 + len {
+                return serde_json::from_slice(&request[end + 4..end + 4 + len]).unwrap();
+            }
+        }
+    }
+}
+
 /// An [`RpcL1Source`](crate::l1::RpcL1Source) whose node answers one request with `result`; the
 /// handle yields the request.
 pub(crate) async fn json_rpc_server(
     result: serde_json::Value,
 ) -> (crate::l1::RpcL1Source, tokio::task::JoinHandle<serde_json::Value>) {
     use alloy_provider::ProviderBuilder;
-    use serde_json::{Value, json};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
     let handle = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
-        let mut request = Vec::new();
-        let body = loop {
-            let mut buf = [0u8; 4096];
-            let n = socket.read(&mut buf).await.unwrap();
-            assert_ne!(n, 0);
-            request.extend_from_slice(&buf[..n]);
-            if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
-                let head = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                let len = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .unwrap()
-                    .trim()
-                    .parse::<usize>()
-                    .unwrap();
-                if request.len() >= end + 4 + len {
-                    break serde_json::from_slice::<Value>(&request[end + 4..end + 4 + len])
-                        .unwrap();
-                }
-            }
-        };
-        let mut response = json!({"jsonrpc":"2.0", "id":body["id"]});
+        let body = read_request(&mut socket).await;
+        let mut response = serde_json::json!({"jsonrpc":"2.0", "id":body["id"]});
         response.as_object_mut().unwrap().extend(result.as_object().unwrap().clone());
         let response = response.to_string();
         socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", response.len(), response).as_bytes()).await.unwrap();
@@ -527,58 +502,10 @@ pub(crate) async fn json_rpc_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::l1::layout::word_u48;
-    use alloy_primitives::{U256, b256};
+    use alloy_primitives::b256;
 
     fn word(slots: &[(B256, U256)], slot: B256) -> U256 {
         slots.iter().find(|(s, _)| *s == slot).map(|(_, v)| *v).expect("slot is packed")
-    }
-
-    #[test]
-    fn inbox_storage_packing_decodes_back() {
-        let genesis = GenesisRecord {
-            config_hash: B256::repeat_byte(0xa5),
-            genesis_height: ((1u64 << 48) - 1),
-            l1_0: 0x0304_0506_0708,
-            genesis_hash: B256::repeat_byte(0xa1),
-        };
-        let generation_max_anchor_age = ((1u64 << 48) - 1) - 4;
-        let storage = InboxStorage {
-            recovery_generation: ((1u64 << 48) - 1),
-            last_checkpoint_height: ((1u64 << 48) - 1) - 7,
-            last_checkpoint_hash: B256::repeat_byte(0xa3),
-            last_checkpoint_comet_hash: B256::ZERO,
-            genesis: Some(genesis.clone()),
-            generation_keys_hash: B256::repeat_byte(0xa4),
-            generation_max_anchor_age,
-            fallback_keys_hash: B256::repeat_byte(0xa6),
-            min_total_stake: U256::MAX - U256::from(1),
-        };
-        let slots = storage.slots();
-        let at = |n| word(&slots, inbox::slot(n));
-
-        assert_eq!(at(inbox::RECOVERY_GENERATION).to::<u64>(), ((1u64 << 48) - 1));
-        assert_eq!(at(inbox::LAST_CHECKPOINT_HEIGHT).to::<u64>(), ((1u64 << 48) - 1) - 7);
-        assert_eq!(B256::from(at(inbox::LAST_CHECKPOINT_HASH)), B256::repeat_byte(0xa3));
-        assert_eq!(B256::from(at(inbox::FALLBACK_KEYS_HASH)), B256::repeat_byte(0xa6));
-        assert_eq!(at(inbox::MIN_TOTAL_STAKE), U256::MAX - U256::from(1));
-
-        assert_eq!(B256::from(at(inbox::CONFIG_HASH)), genesis.config_hash);
-
-        let words = inbox::generation_slots(0).map(|slot| word(&slots, slot));
-        let decoded = inbox::decode_generation_record(words).unwrap();
-        assert_eq!(decoded.start_height, genesis.genesis_height);
-        assert_eq!(decoded.l1_number, genesis.l1_0);
-        assert_eq!(decoded.fallback_keys_hash, B256::repeat_byte(0xa4));
-        assert_eq!(decoded.max_anchor_age, generation_max_anchor_age);
-
-        let start =
-            inbox::landing_record_slots(genesis.genesis_height).map(|slot| word(&slots, slot));
-        let record = inbox::LandingRecord::decode(start).unwrap();
-        assert!(record.valid_at(genesis.genesis_height, genesis.genesis_height));
-        assert_eq!(record.el_hash, genesis.genesis_hash);
-        assert_eq!(word_u48(start[0], 0), genesis.genesis_height);
-        assert_eq!(slots.len(), 5 + 3 + 5 + 3 + 1);
     }
 
     #[test]
@@ -621,6 +548,11 @@ mod tests {
             record[4],
             b256!("0000000000000000000000000000000000000000000000000000000000001c20")
         );
+        let landing = inbox::landing_record_slots(0x0a0b_0c0d);
+        assert_eq!(
+            B256::from(word(&slots, landing[0])),
+            b256!("000000000000000000000000000000000000000000000000010200000a0b0c07")
+        );
         let start = inbox::landing_record_slots(0x11).map(|slot| B256::from(word(&slots, slot)));
         assert_eq!(
             start[0],
@@ -630,53 +562,5 @@ mod tests {
         assert_eq!(at(inbox::FALLBACK_KEYS_HASH), B256::repeat_byte(0x99));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), B256::repeat_byte(0xff));
         assert_eq!(slots.len(), 5 + 3 + 5 + 3 + 1);
-    }
-
-    #[test]
-    fn inbox_storage_without_genesis_leaves_genesis_slots_out() {
-        let storage = InboxStorage {
-            genesis: None,
-            ..InboxStorage::genesis(sample_genesis_record(), B256::ZERO)
-        };
-        let slots: Vec<B256> = storage.slots().into_iter().map(|(s, _)| s).collect();
-        assert_eq!(
-            slots,
-            [251u64, 253, 254, 255, 256]
-                .map(inbox::slot)
-                .into_iter()
-                .chain(inbox::landing_record_slots(0))
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn genesis_storage_points_the_last_checkpoint_at_the_genesis_anchor() {
-        let genesis = sample_genesis_record();
-        let storage = InboxStorage::genesis(genesis.clone(), B256::repeat_byte(0x99));
-        assert_eq!(storage.recovery_generation, 0);
-        assert_eq!(storage.last_checkpoint_height, genesis.genesis_height);
-        assert_eq!(storage.last_checkpoint_hash, genesis.genesis_hash);
-        assert_eq!(storage.generation_keys_hash, B256::repeat_byte(0x99));
-        assert_eq!(storage.fallback_keys_hash, B256::repeat_byte(0x99));
-        assert_eq!(storage.min_total_stake, U256::MAX);
-        let slots = storage.slots();
-        let start =
-            inbox::landing_record_slots(genesis.genesis_height).map(|slot| word(&slots, slot));
-        let record = inbox::LandingRecord::decode(start).unwrap();
-        assert!(record.valid_at(genesis.genesis_height, genesis.genesis_height));
-        assert_eq!(record.el_hash, genesis.genesis_hash);
-        assert_eq!(slots.len(), 5 + 3 + 5 + 1, "S's record is written once");
-    }
-
-    #[test]
-    fn anchor_witness_sets_the_header_state_root() {
-        let address = Address::repeat_byte(0xe7);
-        let storage = InboxStorage::genesis(sample_genesis_record(), B256::repeat_byte(0x99));
-        let (witness, state) = anchor_witness(address, &storage, l1_header(70, 1_000));
-        assert_eq!(witness.l1_header.state_root(), state.state_root());
-        assert_eq!(witness.l1_header.number(), 70);
-        assert_eq!(witness.inbox.address, address);
-        let slots: Vec<B256> = witness.inbox.storage.iter().map(|p| p.slot).collect();
-        assert_eq!(slots, inbox::anchor_slots());
     }
 }

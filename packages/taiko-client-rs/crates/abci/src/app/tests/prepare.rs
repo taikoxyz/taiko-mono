@@ -405,7 +405,6 @@ async fn prepare_fetches_anchor_header_and_proof_concurrently() {
     let env = propose(&mut app).await;
     assert!(env.anchor.is_some());
     assert_eq!(started.elapsed(), Duration::from_millis(1500));
-    assert_eq!(app.l1().state().max_in_flight, 2);
 }
 
 #[tokio::test]

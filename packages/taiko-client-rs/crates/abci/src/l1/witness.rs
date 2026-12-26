@@ -102,8 +102,8 @@ fn inbox_word(storage: &VerifiedStorage, n: u64) -> U256 {
 mod tests {
     use super::*;
     use crate::test_utils::{
-        InboxStorage, SAMPLE_MAX_ANCHOR_AGE, TestState, anchor_witness, anchor_witness_in,
-        edit_l1_header, filler_accounts, l1_header, sample_genesis_record, vectors,
+        InboxStorage, SAMPLE_MAX_ANCHOR_AGE, TestState, anchor_witness_in, edit_l1_header,
+        inbox_words_state, l1_header, sample_genesis_record, vectors,
     };
     use alloy_primitives::{address, keccak256};
 
@@ -126,11 +126,8 @@ mod tests {
     }
 
     fn live_state_with(words: &[(u64, U256)]) -> TestState {
-        let mut account = crate::test_utils::inbox_account(INBOX, &live_storage());
-        account.4.extend(words.iter().map(|&(n, word)| (inbox::slot(n), word)));
-        let mut accounts = filler_accounts();
-        accounts.push(account);
-        TestState::new(accounts)
+        let words = words.iter().map(|&(n, word)| (inbox::slot(n), word)).collect();
+        inbox_words_state(INBOX, [live_storage().slots(), words].concat())
     }
 
     fn live_witness_with(words: &[(u64, U256)]) -> AnchorWitness {
@@ -184,9 +181,7 @@ mod tests {
             word("min_total_stake", 0x9e),
             word("fallback_keys_hash", 0xa4),
         ];
-        let mut accounts = filler_accounts();
-        accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
-        let state = TestState::new(accounts);
+        let state = inbox_words_state(INBOX, words);
 
         let anchor = anchor_witness_in(&state, INBOX, l1_header(4_242, 1_760_000_123));
         assert_eq!(
@@ -248,14 +243,14 @@ mod tests {
 
     #[test]
     fn anchor_rejects_another_contract() {
-        let (w, _) = anchor_witness(INBOX, &live_storage(), l1_header(9, 99));
+        let w = live_witness_with(&[]);
         let err = verify_anchor_witness(&w, OTHER).unwrap_err();
         assert_eq!(err, WitnessError::WrongContract { expected: OTHER, got: INBOX });
     }
 
     #[test]
     fn anchor_rejects_a_tampered_header_state_root() {
-        let (mut w, _) = anchor_witness(INBOX, &live_storage(), l1_header(9, 99));
+        let mut w = live_witness_with(&[]);
         w.l1_header = edit_l1_header(&w.l1_header, |h| h.state_root = B256::repeat_byte(0x01));
         let err = verify_anchor_witness(&w, INBOX).unwrap_err();
         assert!(matches!(err, WitnessError::Mpt(MptError::Account(_))), "{err:?}");

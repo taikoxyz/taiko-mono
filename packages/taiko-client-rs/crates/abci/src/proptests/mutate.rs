@@ -173,7 +173,7 @@ fn long_header(list: bool, len: usize, out: &mut Vec<u8>) {
 #[test]
 fn reframes_produce_the_intended_encodings() {
     // `[0x05, "ab"]`: the list is item 0, the single byte item 1, the string item 2.
-    let list = super::strategies::rlp_list(&[vec![0x05], alloy_rlp::encode(&b"ab"[..])]);
+    let list = crate::test_utils::rlp_list(&[vec![0x05], alloy_rlp::encode(&b"ab"[..])]);
     assert_eq!(list, [0xc4, 0x05, 0x82, b'a', b'b']);
     let reframe = |target, form| {
         let mut out = Vec::new();

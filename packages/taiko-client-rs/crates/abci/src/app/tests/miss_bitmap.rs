@@ -11,9 +11,10 @@ use tendermint::{abci::types::CommitInfo, block::BlockIdFlag};
 
 use super::{
     proposal::{
-        bft_time, commit, finalize, finalize_req, hand_envelope_with_bitmap, judge, mid_epoch,
-        next_height, prepare, prepare_req, process, process_req, propose, step,
+        bft_time, commit, finalize, finalize_req, hand_built, judge, mid_epoch, next_height,
+        prepare, prepare_req, process, process_req, propose, step,
     },
+    rules_schedule::install_schedule,
     *,
 };
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     envelope::EtnaEnvelope,
     key::ConsensusKey,
     rules::{self, RuleViolation},
-    test_utils::{commit_info, committed_block, extended_commit_info, test_key, test_options},
+    test_utils::{commit_info, committed_block, extended_commit_info, test_key},
 };
 
 /// A committed vote for the parent.
@@ -151,7 +152,7 @@ async fn refused(
     let violation = RuleViolation::MissBitmap { expected, got: bitmap };
     let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
     let mut validator = node(fx, dirs[0].path(), words).await;
-    let env = hand_envelope_with_bitmap(&validator, bitmap);
+    let env = hand_built(&validator, None, bitmap);
     let commit = last_commit(&validator, flags);
     let req = process_with(&validator, &env, &commit);
     assert_eq!(process(&mut validator, req.clone()).await, response::ProcessProposal::Reject);
@@ -321,7 +322,7 @@ async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
     // Crash before Commit: the EL keeps the block, the store the previous height.
     let engine = app.engine().reopen();
     drop(app);
-    let mut app = app_with(fx.l1(), engine, fx.params.clone(), dir.path(), test_options());
+    let mut app = fx.app_over(fx.l1(), engine, dir.path());
     assert_eq!(app.state(), Some(&committed));
     info(&mut app).await.expect("Info reconciles with an EL ahead");
     let replayed = finalize(&mut app, req).await.expect("the replay finalizes");
@@ -379,7 +380,7 @@ async fn malformed_el_reply_halts() {
     let dir = tempfile::tempdir().unwrap();
     let reference = node(&fx, dir.path(), &seat_3).await;
     let flags = last_commit(&reference, &[C, A, C, C]);
-    let env = hand_envelope_with_bitmap(&reference, 8);
+    let env = hand_built(&reference, None, 8);
     for reply in [Ok(vec![]), Ok(vec![U256::ZERO; 2]), Err(EngineError::BadReply("null".into()))] {
         let case = format!("{reply:?}");
         let halts = |err: &AbciError| matches!(err, AbciError::SafetyHalt(_));
@@ -407,27 +408,6 @@ async fn malformed_el_reply_halts() {
     }
 }
 
-/// Finalizes L1 block 66 with `inbox` and rules `schedule`; returns its anchor witness.
-fn install_schedule_at_66(
-    fx: &Fixture,
-    app: &App<MockL1, MockEngine>,
-    inbox: &crate::test_utils::InboxStorage,
-    schedule: U256,
-) -> crate::AnchorWitness {
-    use crate::test_utils::{
-        TestState, anchor_witness_in, filler_accounts, inbox_account, l1_header,
-    };
-    let mut accounts = filler_accounts();
-    let mut account = inbox_account(fx.params.inbox, inbox);
-    account.4.push((crate::l1::layout::inbox::slot(260), schedule));
-    accounts.push(account);
-    let state = TestState::new(accounts);
-    let header = l1_header(66, Fixture::l1_timestamp(66));
-    app.l1().insert_block(header.clone(), state.clone());
-    app.l1().set_finalized(66);
-    anchor_witness_in(&state, fx.params.inbox, header)
-}
-
 /// Under an unknown ruleset no seat word is read, so EL failures on that read have no effect;
 /// under ruleset 0 they still wait or halt.
 #[tokio::test]
@@ -441,8 +421,8 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = node(&fx, dir.path(), &seat_3).await;
         let flags = last_commit(&app, &[C, A, C, C]);
-        let witness = install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
-        let env = super::proposal::hand_built(&app, Some(witness), 8);
+        let witness = install_schedule(&fx, &app, &fx.inbox, schedule);
+        let env = hand_built(&app, Some(witness), 8);
         app.engine().state().storage_script.extend((0..64).map(|_| Err(down())));
         let req = process_with(&app, &env, &flags);
         let verdict =
@@ -458,7 +438,7 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
 
         let dir = tempfile::tempdir().unwrap();
         let mut cold = node(&fx, dir.path(), &seat_3).await;
-        install_schedule_at_66(&fx, &cold, &fx.inbox, schedule);
+        install_schedule(&fx, &cold, &fx.inbox, schedule);
         cold.engine().state().storage_script.push_back(Err(EngineError::BadReply("null".into())));
         let decided = tokio::time::timeout(
             Duration::from_millis(50),
@@ -493,7 +473,7 @@ async fn prepare_selects_the_ruleset_before_the_parent_read() {
             let mut app = node(&fx, dir.path(), &seat_3).await;
             let flags = last_commit(&app, &[C, A, C, C]);
             // The moved anchor proves a checkpoint at 3, which only the EL can confirm.
-            install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
+            install_schedule(&fx, &app, &fx.inbox_with(3), schedule);
             let last = app.state().unwrap().last_height;
             {
                 let mut engine = app.engine().state();

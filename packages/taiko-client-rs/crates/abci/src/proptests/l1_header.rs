@@ -7,9 +7,12 @@ use proptest::{collection::vec, prelude::*};
 use super::{
     assert_canonical,
     mutate::{mutate, mutation},
-    strategies::{el_header, raw_with_fields, rlp_item, rlp_list},
+    strategies::{el_header, rlp_item},
 };
-use crate::l1::RawL1Header;
+use crate::{
+    l1::RawL1Header,
+    test_utils::{raw_with_fields, rlp_list},
+};
 use etna_core::l1_header::MIN_FIELDS;
 
 /// Arbitrary bytes, a list of about [`MIN_FIELDS`] RLP items, or a mutated extended header.

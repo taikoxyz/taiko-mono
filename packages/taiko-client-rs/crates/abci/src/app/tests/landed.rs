@@ -9,7 +9,7 @@ use alloy_primitives::{B256, U256};
 use super::{
     finalize::{multi_height_run_of, short_limit},
     proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
-    recovery_init::{checkpoint, checkpoint_at, document, retained},
+    recovery_init::{checkpoint, checkpoint_at, retained},
     start::{landed_s, plant_landings},
     *,
 };
@@ -414,8 +414,8 @@ async fn a_recovery_generation_joins_without_the_el_blocks_at_c() {
     let (c, s) = (6, 264);
     let (fx, l1, engine, w) = recovery_fixture(1, c);
     let dir = tempfile::tempdir().unwrap();
-    let mut producer = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-    init_chain(&mut producer, init_chain_request(&document(&fx, &w))).await.unwrap();
+    let mut producer = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut producer, init_chain_request(&w.doc(&fx))).await.unwrap();
     let mut decided = vec![];
     // Each anchor lands the height below its block.
     for (l1_block, height) in (111..).zip(c..s + 3) {

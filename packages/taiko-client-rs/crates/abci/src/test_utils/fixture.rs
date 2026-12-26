@@ -5,19 +5,18 @@ use crate::wire::request::InitChain;
 use std::path::Path;
 
 use alloy_consensus::Header;
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use tendermint::{
-    Time,
     abci::types::{
         BlockSignatureInfo, CommitInfo, ExtendedCommitInfo, ExtendedVoteInfo, Validator, VoteInfo,
     },
-    block::{BlockIdFlag, Height, Round},
+    block::{BlockIdFlag, Round},
     vote,
 };
 
 use super::{
-    InboxStorage, MockEngine, MockL1, TestState, fallback_list, filler_accounts, inbox_account,
-    l1_header, serve_fallback_keys,
+    InboxStorage, MockEngine, MockL1, TestState, fallback_list, filler_accounts, l1_header,
+    serve_fallback_keys,
 };
 use crate::{
     app::{App, AppOptions},
@@ -27,7 +26,6 @@ use crate::{
     genesis::GenesisDoc,
     key::ConsensusKey,
     l1::{header::RawL1Header, layout::inbox, verify_anchor_witness},
-    rules::chain_id_for,
     store::{AppState, Store},
     types::{AnchorState, GenerationRecord, GenesisRecord, InboxFacts, ParentInfo},
 };
@@ -39,17 +37,6 @@ pub(crate) struct GenesisSpec {
     pub(crate) n_validators: usize,
     /// The Etna start S, the start block's L2 block number.
     pub(crate) genesis_height: u64,
-    /// `L1_0`, the genesis's L1 block number.
-    pub(crate) l1_0: u64,
-    /// `maxAnchorAge` of generation 0's record, in seconds.
-    pub(crate) max_anchor_age: u64,
-    /// The Inbox's `recoveryGeneration`; the `chain_id` uses the same generation.
-    pub(crate) recovery_generation: u64,
-    /// Overrides the generation record's fallback keys hash (default: the generation key list's
-    /// hash).
-    pub(crate) generation_keys_hash: Option<B256>,
-    /// Overrides the generation key list, making `n_validators` irrelevant.
-    pub(crate) generation_keys: Option<FallbackKeys>,
     /// The chain parameters (default: devnet).
     pub(crate) params: ChainParams,
 }
@@ -60,11 +47,6 @@ impl GenesisSpec {
         Self {
             n_validators,
             genesis_height: 0,
-            l1_0: 64,
-            max_anchor_age: 7_200,
-            recovery_generation: 0,
-            generation_keys_hash: None,
-            generation_keys: None,
             params: ChainParams {
                 unsettled_limit: 12,
                 ..ChainParams::builtin(protocol::shasta::constants::TAIKO_DEVNET_CHAIN_ID).unwrap()
@@ -92,7 +74,9 @@ pub(crate) struct Fixture {
     pub(crate) fallback_keys: FallbackKeys,
     /// The EL's canonical chain: `[S − 1, S]`, or `[S]` when `S = 0`.
     pub(crate) el_chain: Vec<Header>,
-    /// The `InitChain` request CometBFT sends for this genesis.
+    /// The genesis document of generation 0.
+    pub(crate) doc: GenesisDoc,
+    /// The `InitChain` request CometBFT sends for [`Fixture::doc`].
     pub(crate) request: InitChain,
 }
 
@@ -104,44 +88,37 @@ impl Fixture {
 
     /// Builds the genesis described by `spec`.
     pub(crate) fn build(spec: GenesisSpec) -> Self {
-        let params = spec.params.clone();
+        let params = spec.params;
 
         let el_chain = el_chain(spec.genesis_height);
         let b_star = el_chain.last().expect("the EL chain holds the Etna start block");
         let genesis = GenesisRecord {
             config_hash: params.config_hash(),
             genesis_height: spec.genesis_height,
-            l1_0: spec.l1_0,
+            l1_0: 64,
             genesis_hash: b_star.hash_slow(),
         };
-        let max_anchor_age = spec.max_anchor_age;
 
         let seeds: Vec<u64> = (1..=spec.n_validators as u64).collect();
-        let fallback_keys = spec.generation_keys.clone().unwrap_or_else(|| fallback_list(&seeds));
-        let inbox = InboxStorage {
-            recovery_generation: spec.recovery_generation,
-            generation_keys_hash: spec.generation_keys_hash.unwrap_or(fallback_keys.hash()),
-            generation_max_anchor_age: max_anchor_age,
-            ..InboxStorage::genesis(genesis.clone(), fallback_keys.hash())
-        };
-        let l1_state = l1_state_with(&params, &inbox);
+        let fallback_keys = fallback_list(&seeds);
+        let inbox = InboxStorage::genesis(genesis.clone(), fallback_keys.hash());
+        let max_anchor_age = inbox.generation_max_anchor_age;
+        let l1_state = inbox_words_state(params.inbox, inbox.slots());
 
-        let mut header = l1_header(spec.l1_0, Self::l1_timestamp(spec.l1_0));
+        let mut header = l1_header(genesis.l1_0, Self::l1_timestamp(genesis.l1_0));
         header.state_root = l1_state.state_root();
         let l1_header = RawL1Header::from(&header);
 
-        let request = InitChain {
-            time: Time::from_unix_timestamp(
-                i64::try_from(l1_header.timestamp()).expect("timestamp fits i64"),
-                0,
-            )
-            .expect("valid genesis time"),
-            chain_id: chain_id_for(&params, spec.recovery_generation).unwrap(),
-            consensus_params: consensus_params(),
-            validators: validator_updates(&fallback_keys.validator_set()),
-            app_state_bytes: Default::default(),
-            initial_height: Height::from(1u32),
+        let record = GenerationRecord {
+            start_height: genesis.genesis_height,
+            l1_number: genesis.l1_0,
+            l1_timestamp: l1_header.timestamp(),
+            fallback_keys_hash: fallback_keys.hash(),
+            max_anchor_age,
         };
+        let doc =
+            GenesisDoc::new(&params, 0, &record, genesis.genesis_hash, &fallback_keys).unwrap();
+        let request = init_chain_request(&doc);
 
         Self {
             params,
@@ -152,6 +129,7 @@ impl Fixture {
             l1_header,
             fallback_keys,
             el_chain,
+            doc,
             request,
         }
     }
@@ -170,32 +148,20 @@ impl Fixture {
         MockEngine::with_chain(self.el_chain.clone())
     }
 
-    /// `(l1, engine, params, request)`: everything an `InitChain` test needs.
-    pub(crate) fn parts(&self) -> (MockL1, MockEngine, ChainParams, InitChain) {
-        (self.l1(), self.engine(), self.params.clone(), self.request.clone())
-    }
-
     /// An app over the fixture's L1 and Engine with a store in `dir` and [`test_options`].
     pub(crate) fn app(&self, dir: &Path) -> App<MockL1, MockEngine> {
-        App::new(
-            self.l1(),
-            self.engine(),
-            self.params.clone(),
-            Store::volatile(dir.to_path_buf()),
-            test_options(),
-        )
-        .expect("the fixture app starts")
+        self.app_over(self.l1(), self.engine(), dir)
     }
 
-    pub(crate) fn doc(&self) -> GenesisDoc {
-        let record = GenerationRecord {
-            start_height: self.genesis.genesis_height,
-            l1_number: self.genesis.l1_0,
-            l1_timestamp: self.l1_header.timestamp(),
-            fallback_keys_hash: self.fallback_keys.hash(),
-            max_anchor_age: self.max_anchor_age,
-        };
-        GenesisDoc::new(&self.params, 0, &record, self.genesis_hash(), &self.fallback_keys).unwrap()
+    /// [`Fixture::app`] over `l1` and `engine`.
+    pub(crate) fn app_over(
+        &self,
+        l1: MockL1,
+        engine: MockEngine,
+        dir: &Path,
+    ) -> App<MockL1, MockEngine> {
+        let store = Store::volatile(dir.to_path_buf());
+        App::new(l1, engine, self.params.clone(), store, test_options()).expect("the app starts")
     }
 
     /// The start hash, the Etna start block's L2 block hash.
@@ -234,7 +200,7 @@ impl Fixture {
         number: u64,
         inbox: &InboxStorage,
     ) -> RawL1Header {
-        let state = l1_state_with(&self.params, inbox);
+        let state = inbox_words_state(self.params.inbox, inbox.slots());
         l1.insert_block(l1_header(number, Self::l1_timestamp(number)), state)
     }
 
@@ -335,26 +301,6 @@ impl Fixture {
     }
 }
 
-/// The L1 state at `params`' addresses: the filler accounts and the Inbox holding `inbox`.
-pub(crate) fn l1_state_with(params: &ChainParams, inbox: &InboxStorage) -> TestState {
-    let mut accounts = filler_accounts();
-    accounts.push(inbox_account(params.inbox, inbox));
-    TestState::new(accounts)
-}
-
-/// The CometBFT validator updates of `validators` (key, power), in the given order.
-pub(crate) fn validator_updates(
-    validators: &[(ConsensusKey, u64)],
-) -> Vec<crate::wire::ValidatorUpdate> {
-    validators
-        .iter()
-        .map(|(key, power)| crate::wire::ValidatorUpdate {
-            pub_key: *key,
-            power: vote::Power::try_from(*power).expect("power fits i64"),
-        })
-        .collect()
-}
-
 /// The LastCommit for a parent signed by `signers`, `flags[i]` for `signers[i]`.
 pub(crate) fn commit_info(signers: &[(ConsensusKey, u64)], flags: &[BlockIdFlag]) -> CommitInfo {
     assert_eq!(signers.len(), flags.len(), "one flag per signer");
@@ -438,11 +384,6 @@ pub(crate) fn init_chain_request(doc: &crate::GenesisDoc) -> InitChain {
     }
 }
 
-/// CometBFT consensus parameters as the genesis builder writes them.
-pub(crate) fn consensus_params() -> tendermint_proto::v0_38::types::ConsensusParams {
-    crate::genesis::GenesisConsensusParams::abci()
-}
-
 /// The ABCI consensus parameters CometBFT passes to InitChain for a genesis file's `p`.
 pub(crate) fn abci_consensus_params(
     p: &crate::genesis::GenesisConsensusParams,
@@ -472,12 +413,6 @@ pub(crate) fn abci_consensus_params(
     }
 }
 
-/// The fallback key list of every [`recovery_fixture`]'s generation record: generation 0's two
-/// keys.
-pub(crate) fn recovery_fallback_keys() -> crate::fallback::FallbackKeys {
-    super::fallback_list(&[1, 2])
-}
-
 pub(crate) const RECOVERY_MAX_ANCHOR_AGE: u64 = 5_400;
 
 pub(crate) const R: u64 = 100;
@@ -492,8 +427,9 @@ pub(crate) struct Recovery {
 }
 
 impl Recovery {
-    pub(crate) fn doc(&self, params: &ChainParams) -> GenesisDoc {
-        let keys = recovery_fallback_keys();
+    /// The recovery genesis document over `fx`'s parameters and key list.
+    pub(crate) fn doc(&self, fx: &Fixture) -> GenesisDoc {
+        let keys = &fx.fallback_keys;
         let record = GenerationRecord {
             start_height: self.el_header.number,
             l1_number: self.recovery_header.number(),
@@ -501,8 +437,8 @@ impl Recovery {
             fallback_keys_hash: keys.hash(),
             max_anchor_age: RECOVERY_MAX_ANCHOR_AGE,
         };
-        GenesisDoc::new(params, self.generation, &record, self.el_header.hash_slow(), &keys)
-            .unwrap()
+        let start_hash = self.el_header.hash_slow();
+        GenesisDoc::new(&fx.params, self.generation, &record, start_hash, keys).unwrap()
     }
 }
 
@@ -511,8 +447,6 @@ pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, Moc
     let fx = Fixture::genesis(2);
     let l1 = fx.l1();
     l1.state().states.clear();
-    let keys = recovery_fallback_keys();
-    super::serve_fallback_keys(&l1, fx.params.inbox, &keys);
     let parent =
         Header { number: c.saturating_sub(1), timestamp: 1_760_000_060, ..Header::default() };
     let el_header = if c == 0 {
@@ -537,7 +471,6 @@ pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, Moc
     let mut chain = parent_headers.clone();
     chain.push(el_header.clone());
     let engine = MockEngine::with_chain(chain);
-    engine.state().historical_state.insert(el_header.hash_slow());
     let mut storage = fx.inbox_with(c + 6);
     storage.recovery_generation = generation;
     let mut words = storage.slots();
@@ -545,7 +478,7 @@ pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, Moc
         U256::from(c),
         U256::from(R),
         U256::from(Fixture::l1_timestamp(R)),
-        keys.hash().into(),
+        fx.fallback_keys.hash().into(),
         U256::from(RECOVERY_MAX_ANCHOR_AGE),
     ]));
     words.extend(inbox::landing_record_slots(c).into_iter().zip([
@@ -557,16 +490,17 @@ pub(crate) fn recovery_fixture(generation: u64, c: u64) -> (Fixture, MockL1, Moc
     l1.insert_header(recovery_header.clone());
     l1.insert_block(
         l1_header(R + 10, Fixture::l1_timestamp(R + 10)),
-        inbox_words_state(&fx.params, words.clone()),
+        inbox_words_state(fx.params.inbox, words.clone()),
     );
     l1.set_finalized(R + 10);
     (fx, l1, engine, Recovery { generation, recovery_header, el_header, parent_headers, words })
 }
 
-/// Later `words` override earlier ones.
-pub(crate) fn inbox_words_state(params: &ChainParams, words: Vec<(B256, U256)>) -> TestState {
+/// The L1 state of the filler accounts and an Inbox at `inbox` holding `words`, later ones
+/// overriding earlier ones.
+pub(crate) fn inbox_words_state(inbox: Address, words: Vec<(B256, U256)>) -> TestState {
     let mut accounts = filler_accounts();
-    accounts.push((params.inbox, 1, U256::ZERO, B256::repeat_byte(1), words));
+    accounts.push((inbox, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
     TestState::new(accounts)
 }
 

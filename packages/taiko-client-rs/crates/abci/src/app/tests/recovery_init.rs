@@ -1,46 +1,35 @@
 //! Recovery bootstrap through the real ABCI handlers.
 use super::*;
 use crate::{
-    GenesisDoc,
     generation::RecoveryStart,
     rules::chain_id_for,
-    test_utils::{Recovery, fallback_list, recovery_fallback_keys, recovery_fixture},
+    test_utils::{Recovery, fallback_list, init_chain_request, recovery_fixture},
 };
 use alloy_primitives::B256;
-
-/// The recovery genesis document of `w`, its validators the generation keys at power 1.
-pub(super) fn document(fx: &Fixture, w: &Recovery) -> GenesisDoc {
-    w.doc(&fx.params)
-}
-
-/// The `InitChain` request CometBFT sends for a genesis document.
-pub(super) use crate::test_utils::init_chain_request as request;
 
 #[tokio::test]
 async fn recovery_init_preserves_stock_zero_height_handshake() {
     use super::proposal::{decide, judge, propose};
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
-    let doc = document(&fx, &w);
+    let doc = w.doc(&fx);
     assert_eq!(doc.initial_height, "7");
     let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let response = init_chain(&mut app, request(&doc)).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir.path());
+    let response = init_chain(&mut app, init_chain_request(&doc)).await.unwrap();
     let info_before = info(&mut app).await.unwrap();
     assert_eq!(info_before.last_block_height.value(), 0);
     assert!(info_before.last_block_app_hash.as_bytes().is_empty());
     assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
     assert_eq!(app.state().unwrap().last_comet_hash, B256::ZERO);
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
-    let generation_set = recovery_fallback_keys().validator_set();
+    let generation_set = fx.fallback_keys.validator_set();
     assert_eq!(app.state().unwrap().next_validators, generation_set);
     assert_eq!(response.app_hash.as_bytes(), w.el_header.hash_slow().as_slice());
     drop(app);
     let (_, l1, engine, _) = recovery_fixture(1, 6);
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
+    let mut app = fx.app_over(l1, engine, dir.path());
     assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
-    assert_eq!(init_chain(&mut app, request(&doc)).await.unwrap(), response);
+    assert_eq!(init_chain(&mut app, init_chain_request(&doc)).await.unwrap(), response);
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
     fx.advance_l1(app.l1(), 111, &inbox);
@@ -59,16 +48,10 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
     let chain = app.engine.state().chain.values().cloned().collect::<Vec<_>>();
     drop(app);
     let (_, l1, _, _) = recovery_fixture(1, 6);
-    let mut app = app_with(
-        l1,
-        MockEngine::with_chain(chain),
-        fx.params.clone(),
-        dir.path(),
-        crate::test_utils::test_options(),
-    );
+    let mut app = fx.app_over(l1, MockEngine::with_chain(chain), dir.path());
     assert_eq!(info(&mut app).await.unwrap(), info_after);
     assert!(matches!(
-        init_chain(&mut app, request(&doc)).await,
+        init_chain(&mut app, init_chain_request(&doc)).await,
         Err(AbciError::AlreadyInitialized)
     ));
 }
@@ -77,9 +60,8 @@ async fn recovery_init_preserves_stock_zero_height_handshake() {
 async fn recovery_init_accepts_zero_start_without_changing_deployment_genesis() {
     let (fx, l1, engine, w) = recovery_fixture(1, 0);
     let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
     assert_eq!(app.state().unwrap().genesis, fx.genesis);
     assert_eq!(app.state().unwrap().anchor.number, w.recovery_header.number());
     assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 0);
@@ -138,7 +120,7 @@ pub(super) fn checkpoint_at(
     }
     l1.insert_block(
         l1_header(number, Fixture::l1_timestamp(number)),
-        inbox_words_state(&fx.params, words),
+        inbox_words_state(fx.params.inbox, words),
     );
     l1.set_finalized(number);
 }
@@ -148,9 +130,8 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     use super::proposal::{decide, judge, propose};
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
     checkpoint(&fx, app.l1(), &w, 6, retained(&w), 1);
     let mut requests = Vec::new();
     for _ in 7..=12 {
@@ -166,14 +147,8 @@ async fn recovery_init_future_target_requires_replay_and_both_committed_hashes()
     // Replay the exact anchor history while own finality reports the later landing.
     checkpoint(&fx, &l1, &w, 6, retained(&w), 1);
     let replay_dir = tempfile::tempdir().unwrap();
-    let mut replay = app_with(
-        l1,
-        engine,
-        fx.params.clone(),
-        replay_dir.path(),
-        crate::test_utils::test_options(),
-    );
-    init_chain(&mut replay, request(&document(&fx, &w))).await.unwrap();
+    let mut replay = fx.app_over(l1, engine, replay_dir.path());
+    init_chain(&mut replay, init_chain_request(&w.doc(&fx))).await.unwrap();
     checkpoint_at(&fx, replay.l1(), &w, 121, 12, [target_hash, target_comet], 1);
     replay.refresh_trust().await.unwrap();
     assert!(!replay.trust.is_ready());
@@ -195,9 +170,8 @@ async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     engine.state().chain.get_mut(&6).unwrap().timestamp += 1;
     let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    let result = init_chain(&mut app, request(&document(&fx, &w))).await;
+    let mut app = fx.app_over(l1, engine, dir.path());
+    let result = init_chain(&mut app, init_chain_request(&w.doc(&fx))).await;
     assert!(matches!(&result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert_not_initialized(&app, dir.path());
 }
@@ -205,7 +179,7 @@ async fn recovery_init_halts_when_the_el_answers_c_with_another_block() {
 /// The state InitChain persists for [`recovery_fixture`]'s generation 1 at c = 6.
 fn recovered_state() -> (Fixture, crate::store::AppState) {
     let (fx, _, _, w) = recovery_fixture(1, 6);
-    let keys = recovery_fallback_keys();
+    let keys = fx.fallback_keys.clone();
     let recovery = RecoveryStart {
         generation: 1,
         height: 6,
@@ -291,9 +265,8 @@ async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
     };
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
-    let mut app =
-        app_with(l1, engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
     let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
     inbox.recovery_generation = 1;
     fx.advance_l1(app.l1(), 111, &inbox);

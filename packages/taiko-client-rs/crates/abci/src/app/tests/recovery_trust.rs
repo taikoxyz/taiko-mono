@@ -3,16 +3,17 @@ use std::{path::Path, time::Duration};
 use alloy_primitives::B256;
 
 use super::{
+    info::refused_open,
     proposal::{
         bft_time, finalize, finalize_req, hand_envelope, mid_epoch, next_height, process_req,
     },
-    recovery_init::{checkpoint, checkpoint_at, document, request, retained},
+    recovery_init::{checkpoint, checkpoint_at, retained},
     *,
 };
 use crate::{
     app::trust::{MATCHED_RETRY, TrustPhase},
     l1::L1Error,
-    test_utils::{Recovery, l1_header, recovery_fixture, test_options},
+    test_utils::{Recovery, init_chain_request, l1_header, recovery_fixture},
 };
 
 /// The recovery start c of [`recovered`].
@@ -25,8 +26,8 @@ const AHEAD: (u64, [B256; 2]) = (12, [B256::repeat_byte(0x12), B256::repeat_byte
 async fn recovered(dir: &Path) -> (Fixture, Recovery, App<MockL1, MockEngine>) {
     let (fx, l1, engine, w) = recovery_fixture(1, C);
     checkpoint(&fx, &l1, &w, C, retained(&w), 1);
-    let mut app = app_with(l1, engine, fx.params.clone(), dir, test_options());
-    init_chain(&mut app, request(&document(&fx, &w))).await.unwrap();
+    let mut app = fx.app_over(l1, engine, dir);
+    init_chain(&mut app, init_chain_request(&w.doc(&fx))).await.unwrap();
     (fx, w, app)
 }
 
@@ -146,14 +147,9 @@ async fn a_smaller_generation_at_or_after_r_halts() {
 /// steps.
 fn assert_restart_refused(fx: &Fixture, dir: &Path) {
     assert!(Store::volatile(dir.into()).fatal_evidence().unwrap().is_some());
-    let restart = App::new(
-        fx.l1(),
-        fx.engine(),
-        fx.params.clone(),
-        Store::volatile(dir.into()),
-        test_options(),
-    );
-    let Err(AbciError::SafetyHalt(reason)) = restart else { panic!("the restart is not refused") };
+    let AbciError::SafetyHalt(reason) = refused_open(fx, fx.params.clone(), dir) else {
+        panic!("the restart is not refused")
+    };
     assert!(
         reason.contains("move the app data directory and CometBFT's data directory aside"),
         "{reason}"
