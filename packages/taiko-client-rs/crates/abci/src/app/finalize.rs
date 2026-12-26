@@ -145,11 +145,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 return Err(invalid_block(height, &Rejection::from(error)));
             }
         };
-        let chain = state.chain_context();
         // Select the ruleset before the seat-word read, so an unknown ruleset waits for an
         // upgrade instead of failing on a read only ruleset 0 needs.
         let anchor = loop {
-            match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
+            match select_block_rules(state, &self.params, &env, height, bft_secs) {
                 Ok(anchor) => break anchor,
                 Err(Rejection::Rule(crate::rules::RuleViolation::UnsupportedRuleset { rules })) => {
                     self.confirm_unsupported_rules(state, height, bft_secs, &env).await?;
@@ -171,7 +170,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         let miss_bitmap = self.decided_miss_bitmap(state, height, &missing).await?;
-        validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)
+        validate_selected_block(state, &self.params, &env, bft_secs, miss_bitmap, &anchor)
             .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
             self.confirm_anchor(height, &witness.l1_header).await?;

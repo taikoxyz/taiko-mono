@@ -269,6 +269,11 @@ impl AppState {
         self.recovery.as_ref().map_or(self.genesis.genesis_height, |recovery| recovery.height)
     }
 
+    /// Earliest L1 anchor allowed in this generation.
+    pub fn anchor_floor(&self) -> u64 {
+        self.recovery.as_ref().map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
+    }
+
     /// The lowest height whose state is retained: the committed anchor's checkpoint.
     pub fn retained_floor(&self) -> u64 {
         self.anchor.inbox.last_checkpoint_height

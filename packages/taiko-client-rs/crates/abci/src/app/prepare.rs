@@ -112,7 +112,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.prefetch_fallback_keys(state, &anchor_state).await?;
         let miss_bitmap = self.miss_bitmap(state, &missing).await?;
         let expected = expected_header(
-            &state.chain_context(),
+            state,
             params,
             height,
             &anchor_state,
@@ -265,8 +265,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             } else {
                 (None, state.anchor.clone())
             };
-        let anchor =
-            check_anchor(&state.chain_context(), &self.params, height, state.generation, anchor)?;
+        let anchor = check_anchor(state, &self.params, height, state.generation, anchor)?;
         Ok((witness, anchor))
     }
 

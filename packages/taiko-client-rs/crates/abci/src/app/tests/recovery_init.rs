@@ -273,15 +273,13 @@ fn recovery_first_block_requires_a_witness_at_or_after_r() {
         extra_anchor: state.anchor.number,
     };
     assert_eq!(
-        validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &no_witness)
-            .unwrap_err(),
+        validate::check_candidate_anchor(&state, &fx.params, 7, &no_witness).unwrap_err(),
         Rejection::MissingAnchorWitness
     );
     let old_witness = fx.anchor_witness(&fx.l1(), 64);
     let old_anchor = validate::Candidate { anchor: Some(&old_witness), ..no_witness };
     assert_eq!(
-        validate::check_candidate_anchor(&state.chain_context(), &fx.params, 7, &old_anchor)
-            .unwrap_err(),
+        validate::check_candidate_anchor(&state, &fx.params, 7, &old_anchor).unwrap_err(),
         Rejection::Rule(crate::rules::RuleViolation::AnchorBeforeActivation {
             anchor: 64,
             l1_start: 100
@@ -308,7 +306,7 @@ async fn recovery_generation_blocks_use_its_own_maximum_anchor_age() {
 
     let max = RECOVERY_MAX_ANCHOR_AGE;
     assert!(max < fx.max_anchor_age);
-    assert_eq!(app.state().unwrap().chain_context().max_anchor_age, max);
+    assert_eq!(app.state().unwrap().max_anchor_age, max);
     set_anchor_age(&mut app, max);
     validate(&app, &hand_envelope(&app, None)).unwrap();
     set_anchor_age(&mut app, max + 1);

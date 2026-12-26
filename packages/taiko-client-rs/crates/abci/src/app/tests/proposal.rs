@@ -139,11 +139,10 @@ pub(super) fn validate(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
 ) -> Result<Validated, Rejection> {
-    let chain = app.state().expect("initialized").chain_context();
+    let chain = app.state().expect("initialized");
     let bft_secs = bft_time(app);
-    let anchor =
-        validate::select_block_rules(&chain, &app.params, env, next_height(app), bft_secs)?;
-    validate::validate_selected_block(&chain, &app.params, env, bft_secs, 0, &anchor)?;
+    let anchor = validate::select_block_rules(chain, &app.params, env, next_height(app), bft_secs)?;
+    validate::validate_selected_block(chain, &app.params, env, bft_secs, 0, &anchor)?;
     Ok(Validated { block: env.block.clone(), anchor })
 }
 
@@ -275,7 +274,7 @@ pub(super) fn hand_built(
         None => state.anchor.clone(),
     };
     let expected = validate::expected_header(
-        &state.chain_context(),
+        state,
         &app.params,
         height,
         &anchor_state,

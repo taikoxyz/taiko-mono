@@ -47,10 +47,8 @@ pub(crate) use switch::etnaForkTimeCall;
 
 pub use info::{CHECK_TX_LOG, CODE_REJECTED};
 pub use own_l1::OwnL1;
-pub use validate::{
-    ChainContext, Rejection, Validated, check_execution_size, select_block_rules,
-    validate_selected_block,
-};
+use validate::Validated;
+pub use validate::{Rejection, check_execution_size};
 
 /// The application name reported in `Info.data`.
 pub const APP_NAME: &str = "taiko-abci";
