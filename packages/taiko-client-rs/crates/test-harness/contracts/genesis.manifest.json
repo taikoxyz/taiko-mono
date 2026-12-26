@@ -1,6 +1,6 @@
 {
   "artifacts": {
-    "devnet-genesis.json": "53033a766505201d4edf4653b3ae61cd73e28e45c4f20e971543e32dff98c200",
+    "devnet-genesis.json": "a05ac33b481be27351960acf156fb491f3e1540ac0f37cf1563b9b24d8f8eb15",
     "system-runtimes.json": "dfc49844adf1e81f88b4fdc1fd342f104c8d6c240aeee8e0f0a23c5a2837b304"
   },
   "generator": "script/gen_test_harness_artifacts.sh",

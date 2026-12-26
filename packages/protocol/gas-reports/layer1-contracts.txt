@@ -23,6 +23,7 @@ DeployEtnaDevnetTest:test_l2SignalServiceAddress_MatchesTheGenerator() (gas: 280
 EtnaGovernanceVectorsTest:test_vectors_InboxEventTopicsAndDataMatchDeclaredAbi() (gas: 5103278)
 EtnaGovernanceVectorsTest:test_vectors_InboxSelectorsAndCalldataMatchSolidityAbi() (gas: 7651825)
 EtnaGovernanceVectorsTest:test_vectors_InboxSetterCalldataEmitsTheVectorEventsAndViewData() (gas: 2887426)
+EtnaInboxConformanceTest:test_fallbackKeys_AcceptedExactlyWhenValid() (gas: 107403)
 EtnaInboxFallbackKeysTest:test_generation_UnchangedByLaterSetFallbackKeys() (gas: 241462)
 EtnaInboxFallbackKeysTest:test_recover_RecordsTheFallbackKeysHashAtExecution() (gas: 209901)
 EtnaInboxFallbackKeysTest:test_setters_IgnorePause() (gas: 67043)

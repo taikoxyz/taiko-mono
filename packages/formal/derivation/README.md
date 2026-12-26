@@ -32,9 +32,11 @@ and Go also for proposal 1 on any non-genesis parent.
 
 ## Claims to review
 
-For a browser-friendly reading, open [`STATEMENTS.html`](STATEMENTS.html) locally. It puts
-English explanations beside the exact Lean declarations, lists the supporting theorems, and
-makes the premises and scope limits explicit. It is self-contained and works offline.
+For a browser-friendly reading, open [`../STATEMENTS.html`](../STATEMENTS.html) locally. It puts
+each claim in words beside its Lean statement, links every name to its definition, and lists the
+supporting theorems, the exclusions and the differences from the prose. It works offline.
+[`../scripts/statements_page.py`](../scripts/statements_page.py) writes it from the docstrings and
+`spec-coverage.json`. Run `python3 ../scripts/statements_page.py .` after changing them.
 
 Start with [`DerivationStatements/Claims.lean`](DerivationStatements/Claims.lean), then
 [`DerivationProofs/Claims.lean`](DerivationProofs/Claims.lean). The four headline theorems have
@@ -257,12 +259,12 @@ To inspect individual stages:
 
 ```bash
 python3 scripts/check.py
-python3 scripts/check_statements.py
 python3 -m unittest discover -s scripts/tests -v
 python3 ../../../testdata/derivation_vectors/generate_boundaries.py --check
 python3 -m unittest discover -s ../../../testdata/derivation_vectors -p 'test_boundary_vectors.py' -v
 lake build
 python3 ../scripts/statement_gate.py lock .
+python3 ../scripts/statements_page.py --check .
 python3 -m unittest discover -s ../scripts/tests -v
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean

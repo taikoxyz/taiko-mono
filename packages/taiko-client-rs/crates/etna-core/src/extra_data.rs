@@ -118,7 +118,8 @@ fn uint48_be(field: &'static str, value: u64) -> Result<[u8; 6], ExtraDataError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::hex;
+    use alloy_primitives::{B128, Bytes, hex};
+    use serde::Deserialize;
 
     fn extra(generation: u64, anchor: u64, miss_bitmap: u128) -> ExtraData {
         ExtraData { basefee_sharing_pctg: BASEFEE_SHARING_PCTG, generation, anchor, miss_bitmap }
@@ -157,6 +158,43 @@ mod tests {
             let bytes = hex::decode(str_at(&path("extra_data"))).unwrap();
             assert_eq!(data.encode().unwrap().as_slice(), bytes, "extraData {index}");
             assert_eq!(ExtraData::decode(&bytes), Ok(data), "extraData {index}");
+        }
+    }
+
+    /// `decode` returns the first byte verbatim, so its callers refuse a value other than 100.
+    #[test]
+    fn conformance_vectors_encode_and_decode() {
+        use crate::test_utils::conformance::{EXTRA_DATA, cases};
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            extra_data: Bytes,
+            expect: Expect,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Expect {
+            valid: bool,
+            reasons: Vec<String>,
+            generation: Option<u64>,
+            anchor_number: Option<u64>,
+            miss_bitmap: Option<B128>,
+            missed_seats: Option<Vec<u32>>,
+        }
+        for (id, Case { extra_data, expect }) in cases::<Case>(EXTRA_DATA, "vectors") {
+            let decoded = ExtraData::decode(&extra_data);
+            let wrong_length = expect.reasons.iter().any(|reason| reason == "length");
+            assert_eq!(decoded.is_err(), wrong_length, "{id}: {decoded:?}");
+            let accepted =
+                decoded.ok().filter(|data| data.basefee_sharing_pctg == BASEFEE_SHARING_PCTG);
+            assert_eq!(accepted.is_some(), expect.valid, "{id}: {decoded:?}");
+            let Some(data) = accepted else { continue };
+            assert_eq!(Some(data.generation), expect.generation, "{id}");
+            assert_eq!(Some(data.anchor), expect.anchor_number, "{id}");
+            assert_eq!(Some(data.miss_bitmap), expect.miss_bitmap.map(Into::into), "{id}");
+            let missed = (0..128).filter(|seat| data.miss_bitmap >> seat & 1 == 1).collect();
+            assert_eq!(Some(missed), expect.missed_seats, "{id}");
+            assert_eq!(data.encode().map(Bytes::from), Ok(extra_data), "{id}");
         }
     }
 

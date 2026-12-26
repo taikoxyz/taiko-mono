@@ -1,0 +1,97 @@
+name: Etna formal verification
+
+# Spec documents are deliberately not trigger paths: a docs-only pull request must not fail on
+# the formal package's authority pins. Spec drift surfaces in the next formal pull request (its
+# merge commit contains the new spec) and in the nightly run of formal--etna-full.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
+      - "testdata/etna_current_conformance/**"
+      - ".github/workflows/formal--etna.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/formal/etna/**"
+      - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
+      - "testdata/etna_current_conformance/**"
+      - ".github/workflows/formal--etna.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: etna-formal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LEAN_VERSION: "4.35.0"
+  LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+
+jobs:
+  etna-formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: packages/formal/etna
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Before any Lean code of the package runs.
+      - name: Check the sources, build settings and specification evidence
+        run: python3 scripts/check.py
+      - name: Install exact Lean toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          etna_tools="${RUNNER_TEMP}/etna-lean"
+          archive="lean-${LEAN_VERSION}-linux.tar.zst"
+          mkdir -p "$etna_tools"
+          gh release download "v${LEAN_VERSION}" --repo leanprover/lean4 --pattern "$archive" --dir "$etna_tools"
+          echo "${LEAN_SHA256}  ${etna_tools}/${archive}" | sha256sum -c -
+          tar --zstd -xf "${etna_tools}/${archive}" -C "$etna_tools"
+          echo "${etna_tools}/lean-${LEAN_VERSION}-linux/bin" >> "$GITHUB_PATH"
+      # Lake rebuilds every module whose source or dependencies changed; the cache only saves
+      # unchanged work. Pull requests read caches written by main and by their own branch.
+      - name: Restore the Lake build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/formal/etna/.lake
+          key: etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-${{ hashFiles('packages/formal/etna/Etna*.lean', 'packages/formal/etna/Etna*/**/*.lean') }}
+          restore-keys: |
+            etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-
+      - name: Build, audit, replay and compare the generated files
+        run: bash scripts/gate.sh
+      # The checkout is the test merge commit, whose first parent is the base branch. The base
+      # supplies the trusted statements and theorem names; lake comparator judges this branch.
+      - name: Compare the headline statements with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git cat-file -e HEAD^1:./statements.lock.json 2>/dev/null; then
+            echo "The base branch has no Etna headline statements to compare with."
+            exit 0
+          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          # Ubuntu 24.04 restricts unprivileged user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          base="$RUNNER_TEMP/base"
+          mkdir -p "$base"
+          git -C "$GITHUB_WORKSPACE" archive HEAD^1 packages/formal/etna | tar -x -C "$base"
+          python3 ../scripts/statement_gate.py compare "$base/packages/formal/etna" .
+      - name: Require an unmodified tree
+        run: |
+          dirty="$(git status --porcelain --untracked-files=all -- .)"
+          if [ -n "$dirty" ]; then
+            printf '%s\n' "$dirty"
+            echo "::error::the gate modified or created non-ignored files"
+            exit 1
+          fi

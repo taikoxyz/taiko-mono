@@ -3,9 +3,13 @@ use crate::{
     fallback::FallbackKeys,
     params::UINT48_MAX,
     staking::{RECORD_COUNT, StakingWords},
-    test_utils::{test_key, vectors, vectors::word_at},
+    test_utils::{
+        conformance::{SNAPSHOT_SEATS, cases},
+        test_key, vectors,
+        vectors::word_at,
+    },
 };
-use alloy_primitives::hex;
+use alloy_primitives::{B64, FixedBytes, hex};
 use proptest::{collection::vec, prelude::*};
 use std::sync::OnceLock;
 
@@ -173,6 +177,68 @@ fn shared_record_word_2_vectors_pack_prefix_and_power() {
             let x = U256::from_be_bytes(key.x().0);
             assert_eq!(decode_member(x, packed), Some((key, power)), "{family} {index}");
         }
+    }
+}
+
+/// Beyond STOR-B-21's widths, `decode_member` refuses an invalid key and power 0, so a record
+/// with either reports no fields.
+#[test]
+fn conformance_records_decode() {
+    #[derive(Deserialize)]
+    struct Case {
+        word1: U256,
+        word2: U256,
+        expect: Expect,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Expect {
+        empty: bool,
+        fits: bool,
+        ck_prefix: Option<u8>,
+        ck_x: Option<B256>,
+        power: Option<B64>,
+    }
+    let member = |expect: &Expect| {
+        let (prefix, x) = (expect.ck_prefix?, expect.ck_x?);
+        let power = u64::from_be_bytes(expect.power?.0);
+        let key = ConsensusKey::from_slice(&[&[prefix][..], x.as_slice()].concat()).ok()?;
+        (expect.fits && power > 0).then_some((key, power))
+    };
+    let other = (test_key(1), 1);
+    for (id, Case { word1, word2, expect }) in cases::<Case>(SNAPSHOT_SEATS, "records") {
+        assert_eq!(decode_member(word1, word2), member(&expect), "{id}");
+        // Only an empty record leaves the other seat's member as the whole set.
+        let snapshot = words(H, m(), &[(0, [word1, word2]), (1, record(other.0, other.1))]);
+        let only_other = candidate_members(H, &snapshot, m()) == Ok(vec![other]);
+        assert_eq!(only_other, expect.empty, "{id}");
+    }
+}
+
+/// The vectors list members in seat order.
+#[test]
+fn conformance_snapshots_give_their_members() {
+    #[derive(Deserialize)]
+    struct Case {
+        records: Vec<(usize, U256, U256)>,
+        expect: Expect,
+    }
+    #[derive(Deserialize)]
+    struct Expect {
+        valid: bool,
+        members: Option<Vec<(FixedBytes<33>, B64)>>,
+    }
+    for (id, Case { records, expect }) in cases::<Case>(SNAPSHOT_SEATS, "snapshots") {
+        let records: Vec<_> =
+            records.into_iter().map(|(seat, word1, word2)| (seat, [word1, word2])).collect();
+        let members = expect.members.unwrap_or_default().into_iter().map(|(key, power)| {
+            let key = ConsensusKey::from_slice(key.as_slice())
+                .unwrap_or_else(|e| panic!("{id}: member {key}: {e}"));
+            (key, u64::from_be_bytes(power.0))
+        });
+        let expected =
+            if expect.valid { Ok(ascending(members.collect())) } else { Err(Unusable::InvalidSet) };
+        assert_eq!(candidate_members(H, &words(H, m(), &records), m()), expected, "{id}");
     }
 }
 

@@ -11,6 +11,7 @@ on:
       - ".github/actions/install-pnpm-dependencies/**"
       - "packages/protocol/**"
       - "testdata/etna_vectors/**"
+      - "testdata/etna_current_conformance/**"
       - "!packages/protocol/contract_layout_*"
       - "!packages/protocol/audit/**"
       - "!packages/protocol/docs/**"

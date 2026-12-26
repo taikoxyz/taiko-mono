@@ -7,6 +7,7 @@ python3 scripts/check.py
 python3 -m unittest discover -s scripts/tests -v
 lake build
 python3 ../scripts/statement_gate.py lock .
+python3 ../scripts/statements_page.py --check .
 python3 -m unittest discover -s ../scripts/tests -v
 python3 scripts/test_meter_generator.py
 lake exe generate-meter-vectors --check ../../../testdata/zk_gas_vectors/meter-vectors.json

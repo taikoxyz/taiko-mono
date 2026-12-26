@@ -1,7 +1,12 @@
 use super::*;
-use crate::{config::ChainParamsExt, types::InboxFacts};
+use crate::{
+    config::ChainParamsExt,
+    test_utils::conformance::{EXTRA_DATA, cases},
+    types::InboxFacts,
+};
 use alloy_primitives::{b256, hex};
 use protocol::shasta::constants::{TAIKO_DEVNET_CHAIN_ID, min_base_fee_for_chain};
+use serde::Deserialize;
 use std::collections::HashSet;
 
 const UINT48_MAX: u64 = (1 << 48) - 1;
@@ -158,6 +163,32 @@ fn extra_data_length_other_than_29_is_refused() {
     let longer = [bytes.as_ref(), &[0]].concat();
     assert_eq!(decode_extra_data(&longer), Err(RuleViolation::ExtraDataLength { len: 30 }));
     assert_eq!(decode_extra_data(&[]), Err(RuleViolation::ExtraDataLength { len: 0 }));
+}
+
+#[test]
+fn conformance_vectors_accept_only_valid_extra_data() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        extra_data: Bytes,
+        expect: Expect,
+    }
+    #[derive(Deserialize)]
+    struct Expect {
+        valid: bool,
+        reasons: Vec<String>,
+    }
+    for (id, Case { extra_data, expect }) in cases::<Case>(EXTRA_DATA, "vectors") {
+        let decoded = decode_extra_data(&extra_data);
+        assert_eq!(decoded.is_ok(), expect.valid, "{id}: {decoded:?}");
+        let Err(error) = decoded else { continue };
+        let reason = match error {
+            RuleViolation::ExtraDataLength { .. } => "length",
+            RuleViolation::HeaderField { field: "extra_data", .. } => "first-byte",
+            other => panic!("{id}: {other}"),
+        };
+        assert!(expect.reasons.iter().any(|r| r == reason), "{id}: refused for its {reason}");
+    }
 }
 
 #[test]

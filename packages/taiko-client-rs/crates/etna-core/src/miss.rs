@@ -30,6 +30,8 @@ pub fn miss_bitmap(missing: &[Address], mut seat_word: impl FnMut(Address) -> U2
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_primitives::B128;
+    use serde::Deserialize;
     use std::collections::BTreeMap;
 
     fn addr(n: u8) -> Address {
@@ -135,6 +137,49 @@ mod tests {
             }
             let missing = missing_addresses(&signers, &committed).unwrap();
             assert_eq!(miss_bitmap(&missing, |address| words[&address]), expected, "{name}");
+        }
+    }
+
+    /// The flags go through the native commit decoder that authenticates a LastCommit. It refuses
+    /// a commit with an unknown flag (0) as a whole; that slot counts as missing here.
+    #[test]
+    fn conformance_vectors_give_their_bitmaps() {
+        use crate::{
+            comet::native::{CommitSig, RawCommitSig},
+            test_utils::conformance::{MISS_BITMAP, cases},
+        };
+        #[derive(Deserialize)]
+        struct Case {
+            validators: Vec<(Address, i32, U256)>,
+            expect: Expect,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Expect {
+            miss_bitmap: B128,
+        }
+        for (id, Case { validators, expect }) in cases::<Case>(MISS_BITMAP, "vectors") {
+            let mut signers = Vec::new();
+            let mut committed = Vec::new();
+            let mut words = BTreeMap::new();
+            for (address, flag, word) in validators {
+                let slot = CommitSig::try_from(match flag {
+                    1 => CommitSig::BlockIdFlagAbsent.into(),
+                    _ => RawCommitSig {
+                        block_id_flag: flag,
+                        validator_address: address.to_vec(),
+                        timestamp: Some(Default::default()),
+                        signature: vec![0; 65],
+                    },
+                });
+                assert_eq!(slot.is_err(), flag == 0, "{id}: {slot:?}");
+                signers.push(address);
+                committed.push(matches!(slot, Ok(CommitSig::BlockIdFlagCommit { .. })));
+                words.insert(address, word);
+            }
+            let missing = missing_addresses(&signers, &committed).expect("one flag per signer");
+            let bitmap = miss_bitmap(&missing, |address| words[&address]);
+            assert_eq!(B128::from(bitmap), expect.miss_bitmap, "{id}");
         }
     }
 

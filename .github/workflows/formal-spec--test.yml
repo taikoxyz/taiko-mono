@@ -9,6 +9,7 @@ on:
     paths:
       - "packages/formal/derivation/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/derivation_vectors/**"
       - "packages/protocol/docs/Derivation.md"
       - "packages/taiko-client/**"
@@ -25,6 +26,7 @@ on:
     paths:
       - "packages/formal/derivation/**"
       - "packages/formal/scripts/**"
+      - "packages/formal/STATEMENTS.html"
       - "testdata/derivation_vectors/**"
       - "packages/protocol/docs/Derivation.md"
       - "packages/taiko-client/**"

@@ -169,7 +169,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         uint256 bondId = _register(_K1, Bob, _M);
         _allowKey(_K2);
 
-        _upgradeTo(_NEXT_REGISTRAR);
+        _upgradeRegistrar(_NEXT_REGISTRAR);
 
         assertEq(staking.registrar(), _NEXT_REGISTRAR, "replaced");
         assertTrue(staking.keyAllowed(ck1), "K1 still allowed");
@@ -197,7 +197,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         _register(_K1, Bob, _M);
         _allowKey(_K2);
 
-        _upgradeTo(_REGISTRAR);
+        _upgradeRegistrar(_REGISTRAR);
 
         assertTrue(staking.keyAllowed(EtnaTestKeys.ckAddr(_K1)), "K1 still allowed");
         assertTrue(staking.keyAllowed(EtnaTestKeys.ckAddr(_K2)), "K2 still allowed");
@@ -208,21 +208,13 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         address ck1 = EtnaTestKeys.ckAddr(_K1);
         _allowKey(_K1);
 
-        _upgradeTo(address(0));
+        _upgradeRegistrar(address(0));
         assertEq(staking.registrar(), address(0), "no registrar");
         assertTrue(staking.keyAllowed(ck1), "kept by the upgrade to zero");
 
-        _upgradeTo(_NEXT_REGISTRAR);
+        _upgradeRegistrar(_NEXT_REGISTRAR);
         assertEq(staking.registrar(), _NEXT_REGISTRAR, "a new registrar");
         assertTrue(staking.keyAllowed(ck1), "kept by the upgrade to the new registrar");
         _assertSeatOfBond(_register(_K1, Bob, _M), true, 0, "K1 takes a seat");
-    }
-
-    function _upgradeTo(address _registrar) private {
-        IEtnaStaking.Config memory cfg = _config();
-        cfg.registrar = _registrar;
-        address next = address(new EtnaStaking(cfg));
-        vm.prank(STAKING_OWNER);
-        staking.upgradeTo(next);
     }
 }
