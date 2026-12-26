@@ -39,7 +39,7 @@ pub use devnet::{Devnet, DevnetSpec, init_tracing};
 pub use genesis::{EtnaGenesis, StandaloneReth};
 pub use keys::{NodeKey, ValidatorKey, full_node_key, node_keys};
 pub use l1::{anvil_request, finalized_number, mine_l1_blocks, set_interval_mining};
-pub use l2::{DEV_KEY, dev_signer, extra_data_of, send_transfer, sign_transfer};
+pub use l2::{DEV_KEY, dev_signer, extra_data_of, send_transfer, sign_call};
 pub use planter::{InboxValues, Planter};
 pub use remote_signer::{FakeSigner, SignerBehavior, SignerTlsFiles, TestCa};
 pub use staking::{

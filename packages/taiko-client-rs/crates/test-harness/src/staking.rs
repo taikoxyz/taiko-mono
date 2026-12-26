@@ -6,17 +6,16 @@
 use std::time::Duration;
 
 use alloy::{
-    consensus::{SignableTransaction, TxEip1559, TxEnvelope},
     rpc::types::{TransactionReceipt, TransactionRequest},
-    signers::{SignerSync, local::PrivateKeySigner},
+    signers::local::PrivateKeySigner,
     sol_types::SolCall,
 };
-use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
-use alloy_primitives::{Address, B256, Bytes, TxKind, U256, b256, keccak256};
+use alloy_eips::{BlockId, eip2718::Encodable2718};
+use alloy_primitives::{Address, B256, Bytes, U256, b256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::{keys::ValidatorKey, wait::wait_until};
+use crate::{keys::ValidatorKey, l2::sign_call, wait::wait_until};
 
 /// First snapshot boundary that can reflect transactions in `height`.
 pub const fn next_full_store(height: u64) -> u64 {
@@ -51,9 +50,6 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Poll interval of the receipt waits.
 const RECEIPT_POLL: Duration = Duration::from_millis(250);
-
-/// Priority fee of the staking transactions: 1 gwei.
-const PRIORITY_FEE: u128 = 1_000_000_000;
 
 /// The signer of staker `index` ([`STAKER_KEYS`]).
 pub fn staker(index: usize) -> PrivateKeySigner {
@@ -123,19 +119,15 @@ pub struct Staking {
     address: Address,
     /// Its immutable staking token, bridged TAIKO.
     token: Address,
-    /// The L2 chain id the transactions bind.
-    chain_id: u64,
 }
 
 impl Staking {
     /// The driver of the staking proxy `address` over `els`, the first of which serves reads.
     pub async fn new(els: Vec<RootProvider>, address: Address) -> Result<Self> {
         let reader = els.first().context("the staking driver needs an EL")?;
-        let chain_id = reader.get_chain_id().await?;
-        let mut this = Self { els, address, token: Address::ZERO, chain_id };
-        this.token = this.read(IEtnaStaking::tokenCall {}, BlockId::latest()).await?;
-        ensure!(!this.token.is_zero(), "EtnaStaking at {address} names no staking token");
-        Ok(this)
+        let token = read_at(reader, address, IEtnaStaking::tokenCall {}, BlockId::latest()).await?;
+        ensure!(!token.is_zero(), "EtnaStaking at {address} names no staking token");
+        Ok(Self { els, address, token })
     }
 
     /// The deployment values, read at the latest block.
@@ -276,30 +268,11 @@ impl Staking {
         let reader = &self.els[0];
         let from = owner.address();
         let nonce = reader.get_transaction_count(from).pending().await?;
-        let request = TransactionRequest::default().from(from).to(to).input(input.clone().into());
         let selector = alloy_primitives::hex::encode(input.get(..4).unwrap_or(&input));
-        let estimate = reader
-            .estimate_gas(request)
+        let tx = sign_call(reader, owner, to, input.into(), U256::ZERO, nonce)
             .await
-            .with_context(|| format!("estimating {to} selector {selector} from {from}"))?;
-        let latest = reader
-            .get_block_by_number(BlockNumberOrTag::Latest)
-            .await?
-            .context("L2 has no latest block")?;
-        let base_fee = u128::from(latest.header.base_fee_per_gas.context("no base fee")?);
-        let tx = TxEip1559 {
-            chain_id: self.chain_id,
-            nonce,
-            gas_limit: estimate + estimate / 2,
-            max_fee_per_gas: 2 * base_fee + PRIORITY_FEE,
-            max_priority_fee_per_gas: PRIORITY_FEE,
-            to: TxKind::Call(to),
-            input: input.into(),
-            ..Default::default()
-        };
-        let signature = owner.sign_hash_sync(&tx.signature_hash())?;
-        let raw = TxEnvelope::Eip1559(tx.into_signed(signature)).encoded_2718();
-        let hash = keccak256(&raw);
+            .with_context(|| format!("signing {to} selector {selector} from {from}"))?;
+        let (hash, raw) = (*tx.tx_hash(), tx.encoded_2718());
         let mut accepted = 0;
         for (i, el) in self.els.iter().enumerate() {
             match el.send_raw_transaction(&raw).await {

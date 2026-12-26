@@ -4,7 +4,7 @@
 mod payload;
 mod support;
 use alloy_eips::eip2718::Encodable2718;
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
 use lander::{
@@ -64,10 +64,11 @@ async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
     set_interval_mining(p, 1).await?;
     let mut c = f.start_consensus().await?;
     assert_eq!(c.cmt.signing_set(1).await?.len(), 4);
-    let ordinary = test_harness::sign_transfer(
+    let ordinary = test_harness::sign_call(
         l2,
         &dev_signer(),
         Address::repeat_byte(0x91),
+        Bytes::new(),
         U256::from(123),
         0,
     )
