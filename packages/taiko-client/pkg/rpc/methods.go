@@ -1112,31 +1112,32 @@ func (c *Client) GetProposalByID(
 		return nil, nil, fmt.Errorf("failed to get synced L1 snippet from anchor transaction: %w", err)
 	}
 
-	iter, err := c.ShastaClients.Inbox.FilterProposed(&bind.FilterOpts{
-		Start:   anchorNumber,
-		Context: ctxWithTimeout,
-	}, []*big.Int{proposalID}, nil)
+	head, err := c.L1.BlockNumber(ctxWithTimeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to filter proposed events from the inbox: %w", err)
+		return nil, nil, fmt.Errorf("failed to get L1 head: %w", err)
 	}
-	defer iter.Close()
 
-	var (
-		event *shastaBindings.ShastaInboxClientProposed
-		log   *types.Log
-	)
-	for iter.Next() {
-		if iter.Event.Id.Cmp(proposalID) != 0 {
-			continue
+	// geth with `--rpc.rangelimit` refuses every range that ends at `latest`, so each query names its end block.
+	for start := anchorNumber; start <= head; start += maxPollRange {
+		end := min(start+maxPollRange-1, head)
+		iter, err := c.ShastaClients.Inbox.FilterProposed(&bind.FilterOpts{
+			Start:   start,
+			End:     &end,
+			Context: ctxWithTimeout,
+		}, []*big.Int{proposalID}, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to filter proposed events from the inbox: %w", err)
 		}
-		event = iter.Event
-		log = &iter.Event.Raw
-	}
-	if event == nil || log == nil {
-		return nil, nil, fmt.Errorf("proposal event not found for ID %d", proposalID)
+		found := iter.Next()
+		if err := errors.Join(iter.Error(), iter.Close()); err != nil {
+			return nil, nil, fmt.Errorf("failed to read proposed events from the inbox: %w", err)
+		}
+		if found {
+			return iter.Event, &iter.Event.Raw, nil
+		}
 	}
 
-	return event, log, nil
+	return nil, nil, fmt.Errorf("proposal event not found for ID %d", proposalID)
 }
 
 // EncodeProveInput encodes the prove method input using the inbox contract.
