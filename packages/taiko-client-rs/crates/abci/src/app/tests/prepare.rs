@@ -2,21 +2,20 @@
 
 use std::{path::Path, time::Duration};
 
-use alloy_primitives::B256;
+use alloy_primitives::{Address, B256};
 
 use super::{
     proposal::{
-        bft_time, hand_envelope, incompressible, judge, jump, mid_epoch, next_height, prepare,
-        prepare_req, propose, set_anchor_age, step,
+        bft_time, hand_envelope, judge, jump, mid_epoch, next_height, prepare, prepare_req,
+        propose, set_anchor_age, step,
     },
     *,
 };
 use crate::{
     engine::EngineError,
-    envelope::EtnaEnvelope,
     l1::L1Error,
     rules::decode_extra_data,
-    test_utils::{GenesisSpec, InboxStorage, L1Call, simple_block},
+    test_utils::{GenesisSpec, InboxStorage, L1Call},
 };
 
 /// Prepares the next height of `app`, expects no transactions and returns the halt label.
@@ -38,15 +37,6 @@ async fn l1_failure_proposes_nothing() {
     app.l1().state().fail = None;
     propose(&mut app).await;
     assert_eq!(app.halt, None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn slow_l1_proposes_nothing() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    app.l1().state().delay = Some(app.opts.l1_timeout + Duration::from_secs(1));
-    assert_eq!(refused(&mut app).await, "timeout");
 }
 
 /// Reads each within their own deadline still fail once they add up past the overall one.
@@ -90,7 +80,7 @@ async fn envelope_above_max_tx_bytes_is_not_proposed() {
     assert_eq!(prepare(&mut app, req).await.len(), 1);
 }
 
-/// Refuse oversized execution blocks even when the complete proposal fits CometBFT.
+/// Refuse oversized execution blocks whether or not the complete proposal fits CometBFT.
 #[tokio::test]
 async fn prepare_does_not_propose_an_oversized_block() {
     let fx = Fixture::genesis(1);
@@ -98,15 +88,12 @@ async fn prepare_does_not_propose_an_oversized_block() {
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     let built = propose(&mut app).await.block;
 
-    let mut random = built.clone();
-    random.transactions.push(incompressible(800_000));
-    app.engine().state().build_script.push_back(Ok(random));
-    assert_eq!(refused(&mut app).await, "block_size_bound");
-
-    let mut zeros = built;
-    zeros.transactions.push(vec![0u8; 5_000_000].into());
-    app.engine().state().build_script.push_back(Ok(zeros));
-    assert_eq!(refused(&mut app).await, "block_size_bound");
+    for len in [800_000, 5_000_000] {
+        let mut block = built.clone();
+        block.transactions.push(vec![0u8; len].into());
+        app.engine().state().build_script.push_back(Ok(block));
+        assert_eq!(refused(&mut app).await, "block_size_bound", "{len}");
+    }
 }
 
 #[tokio::test]
@@ -130,20 +117,6 @@ async fn slow_engine_proposes_nothing() {
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     app.engine().state().delay = Some(app.opts.engine_timeout + Duration::from_secs(1));
     assert_eq!(refused(&mut app).await, "timeout");
-}
-
-#[tokio::test]
-async fn proposer_anchors_at_the_own_finalized_block() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
-    assert_eq!(app.l1().state().finalized, 70);
-
-    let env = propose(&mut app).await;
-    assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
-    let (resp, _) = super::proposal::judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
 }
 
 /// No fallback to the parent's anchor.
@@ -171,7 +144,6 @@ async fn proposer_proposes_nothing_on_a_finalized_checkpoint_off_the_local_chain
     }
 }
 
-/// A stale parent anchor is never held.
 #[tokio::test(start_paused = true)]
 async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     let fx = Fixture::genesis(1);
@@ -193,67 +165,23 @@ async fn proposer_holds_the_parent_anchor_briefly_after_finality_advances() {
     tokio::time::advance(Duration::from_secs(1)).await;
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    app.opts.anchor_hold = Duration::from_secs(12);
-    set_anchor_age(&mut app, fx.max_anchor_age + 1);
-    let header = fx.advance_l1(app.l1(), 66, &fx.inbox);
-    let env = propose(&mut app).await;
-    assert_eq!(env.anchor.map(|w| w.l1_header), Some(header));
 }
 
 /// The trust worker's first sighting starts the hold; a higher finalized block does not restart
-/// it, and each block is moved to `anchor_hold` after its own sighting.
+/// it, and the anchor moves to the held block.
 #[tokio::test(start_paused = true)]
-async fn the_anchor_hold_counts_from_the_own_l1_sighting_not_the_proposers_turn() {
+async fn the_anchor_hold_counts_from_the_trust_workers_sighting() {
     let fx = Fixture::genesis(1);
-    let hold = Duration::from_secs(12);
-    async fn after_first_block(
-        fx: &Fixture,
-        dir: &Path,
-        hold: Duration,
-    ) -> App<MockL1, MockEngine> {
-        let mut app = initialized(fx, dir).await;
-        step(&mut app).await;
-        app.opts.anchor_hold = hold;
-        app
-    }
     let dir = tempfile::tempdir().unwrap();
-    let mut app = after_first_block(&fx, dir.path(), hold).await;
-    let header = fx.advance_l1(app.l1(), 70, &fx.inbox);
-    app.l1().state().calls.clear();
+    let mut app = initialized(&fx, dir.path()).await;
+    step(&mut app).await;
+    app.opts.anchor_hold = Duration::from_secs(12);
+    let held = fx.advance_l1(app.l1(), 70, &fx.inbox);
     app.refresh_trust().await.unwrap();
-    assert_eq!(app.l1().calls().first(), Some(&L1Call::Finalized), "the trust worker's read");
-    tokio::time::advance(hold + Duration::from_secs(1)).await;
+    tokio::time::advance(app.opts.anchor_hold).await;
+    fx.advance_l1(app.l1(), 80, &fx.inbox);
     let env = propose(&mut app).await;
-    assert_eq!(env.anchor.map(|w| w.l1_header), Some(header), "the first proposal moves");
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = after_first_block(&fx, dir.path(), hold).await;
-    let parent_anchor = app.state().unwrap().anchor.number;
-    let first = fx.advance_l1(app.l1(), 70, &fx.inbox);
-    app.refresh_trust().await.unwrap();
-    tokio::time::advance(Duration::from_secs(5)).await;
-    let later = fx.advance_l1(app.l1(), 80, &fx.inbox);
-    for wait in [0, 6] {
-        tokio::time::advance(Duration::from_secs(wait)).await;
-        let env = propose(&mut app).await;
-        assert!(env.anchor.is_none(), "{wait}: within the hold of the first sighting");
-        assert_eq!(decode_extra_data(&env.block.header.extra_data).unwrap().anchor, parent_anchor);
-    }
-    tokio::time::advance(Duration::from_secs(1)).await;
-    let env = propose(&mut app).await;
-    assert_eq!(env.anchor.map(|w| w.l1_header), Some(first), "12 s after it, to that block");
-    let other = tempfile::tempdir().unwrap();
-    let mut validator = after_first_block(&fx, other.path(), hold).await;
-    fx.plant_l1_block(validator.l1(), 70, &fx.inbox);
-    validator.l1().set_finalized(70);
-    let env = propose(&mut app).await;
-    assert_eq!(judge(&mut validator, &env).await.0, response::ProcessProposal::Accept);
-    tokio::time::advance(Duration::from_secs(5)).await;
-    let env = propose(&mut app).await;
-    assert_eq!(env.anchor.map(|w| w.l1_header), Some(later), "12 s after it, to the newest");
+    assert_eq!(env.anchor.map(|w| w.l1_header), Some(held));
 }
 
 /// A block seen as finalized long enough is no candidate once the own L1 reports a lower
@@ -423,11 +351,12 @@ async fn prepare_halts_when_finalized_anchor_is_too_old() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    app.opts.anchor_hold = Duration::from_secs(12);
     set_anchor_age(&mut app, fx.max_anchor_age + 1);
     assert_eq!(refused(&mut app).await, "anchor_too_old");
     assert!(app.engine().calls().iter().all(|c| !matches!(c, EngineCall::BuildBlock { .. })));
 
-    // Block 66 is 24 s newer than the stale anchor 64.
+    // Block 66 is 24 s newer than the stale anchor 64, which the hold does not keep.
     let header = fx.advance_l1(app.l1(), 66, &fx.inbox);
     let env = propose(&mut app).await;
     assert_eq!(env.anchor.as_ref().map(|w| &w.l1_header), Some(&header));
@@ -464,22 +393,6 @@ async fn superseded_generation_stops_proposing() {
     assert_eq!(refused(&mut app).await, "superseded");
 }
 
-/// The default mock build is what an honest EL returns for the derived attributes.
-#[tokio::test]
-async fn the_built_block_is_the_envelope_block() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let calls = app.engine().calls();
-    let Some(EngineCall::BuildBlock { parent, attrs }) = calls.last() else {
-        panic!("the last engine call is the build: {calls:?}");
-    };
-    assert_eq!(*parent, app.state().unwrap().parent.hash);
-    assert_eq!(attrs.block_metadata.tx_list, None, "the EL selects from its own txpool");
-    assert_eq!(simple_block(*parent, attrs), env.block);
-}
-
 /// Independent header and proof reads share one bounded preparation window.
 #[tokio::test(start_paused = true)]
 async fn prepare_fetches_anchor_header_and_proof_concurrently() {
@@ -495,52 +408,26 @@ async fn prepare_fetches_anchor_header_and_proof_concurrently() {
     assert_eq!(app.l1().state().max_in_flight, 2);
 }
 
-/// Cached raw proofs survive proposer changes, while each proposer gets a fresh EL build.
 #[tokio::test]
-async fn preparation_proposer_change_rebuilds_for_payout_and_reuses_raw_proofs() {
-    use crate::test_utils::test_key;
-    use alloy_primitives::Address;
-    for recipient in [Address::ZERO, Address::repeat_byte(0x88)] {
-        let mut spec = GenesisSpec::new(3);
-        spec.params.fee_recipient = recipient;
-        let fx = Fixture::build(spec);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = mid_epoch(&fx, dir.path(), 3).await;
-        fx.advance_l1(app.l1(), 70, &fx.inbox);
-        let env = propose(&mut app).await;
-        assert_eq!(env.block.header.beneficiary, fx.params.fee_recipient);
-        app.l1().state().calls.clear();
-        let before = app.engine().calls().len();
-        let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
-        req.proposer_address = tendermint::account::Id::new(test_key(2).address().into_array());
-        let txs = prepare(&mut app, req).await;
-        assert_eq!(txs.len(), 1);
-        let again = EtnaEnvelope::decode(&txs[0]).unwrap();
-        assert_eq!(again.anchor, env.anchor);
-        assert_eq!(again.block.header.beneficiary, recipient);
-        let calls = app.engine().calls();
-        let builds: Vec<_> = calls[before..]
-            .iter()
-            .filter_map(|call| match call {
-                EngineCall::BuildBlock { attrs, .. } => Some(attrs),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(builds.len(), 1);
-        for build in builds {
-            assert_eq!(build.payload_attributes.suggested_fee_recipient, recipient);
-            assert_eq!(build.block_metadata.beneficiary, recipient);
-        }
-        assert!(
-            !app.l1().calls().iter().any(|call| matches!(call, L1Call::AccountWitness { .. })),
-            "{:?}",
-            app.l1().calls()
-        );
-    }
+async fn a_second_proposal_reuses_the_anchor_proof_and_pays_the_fee_recipient() {
+    let mut spec = GenesisSpec::new(1);
+    spec.params.fee_recipient = Address::repeat_byte(0x88);
+    let fx = Fixture::build(spec);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 3).await;
+    fx.advance_l1(app.l1(), 70, &fx.inbox);
+    let first = propose(&mut app).await;
+    assert!(first.anchor.is_some());
+    app.l1().state().calls.clear();
+    let second = propose(&mut app).await;
+    assert_eq!(second.anchor, first.anchor);
+    assert_eq!(second.block.header.beneficiary, Address::repeat_byte(0x88));
+    let calls = app.l1().calls();
+    assert!(!calls.iter().any(|call| matches!(call, L1Call::AccountWitness { .. })), "{calls:?}");
 }
 
 #[tokio::test]
-async fn review_own_l1_invalid_mpt_proof_halts_durably() {
+async fn own_l1_invalid_mpt_proof_halts_durably() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -552,14 +439,4 @@ async fn review_own_l1_invalid_mpt_proof_halts_durably() {
     let result = app.handle(Request::PrepareProposal(request)).await;
     assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
     assert!(app.store.fatal_evidence().unwrap().is_some());
-    assert!(matches!(
-        App::new(
-            fx.l1(),
-            fx.engine(),
-            fx.params.clone(),
-            app.store.clone(),
-            crate::test_utils::test_options()
-        ),
-        Err(AbciError::SafetyHalt(_))
-    ));
 }

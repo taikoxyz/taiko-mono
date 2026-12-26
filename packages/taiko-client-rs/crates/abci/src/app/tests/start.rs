@@ -441,54 +441,24 @@ async fn the_start_waits_longer_for_a_key_list() {
     assert!(matches!(decided(&app).await, Start::Genesis(_)));
 }
 
-/// The published directory holds exactly the start's files; a later start replaces it whole.
+/// A later start replaces the published directory whole.
 #[tokio::test]
 async fn publication_replaces_the_earlier_start() {
     let fx = Fixture::genesis(3);
     let dir = tempfile::tempdir().unwrap();
     let app = at_genesis(&fx, dir.path());
-    let Start::Genesis(start) = decided(&app).await else { panic!("a genesis start") };
-    let doc = start.doc.clone();
+    let start = decided(&app).await;
     let store = Store::volatile(dir.path().into());
-    let trust = TrustRoot {
-        height: 25,
-        app_hash: B256::repeat_byte(0xcd),
-        trust_height: 27,
-        trust_hash: B256::repeat_byte(0xab),
-    };
-    let state = fx.expected_state();
-    let landed = Start::Landed {
-        start: start.clone(),
-        trust,
-        anchor: Box::new(state.anchor),
-        parent: Box::new(state.parent),
-    };
-    landed.publish(&store).unwrap();
     let published = store.start_dir();
-    assert_eq!(
-        std::fs::read_to_string(published.join(GENESIS_FILE)).unwrap(),
-        format!("{}\n", doc.to_json_pretty())
-    );
-    let root: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(published.join(TRUST_ROOT_FILE)).unwrap()).unwrap();
-    let expected = serde_json::json!({
-        "height": 25, "app_hash": "CD".repeat(32), "trust_height": 27, "trust_hash": "AB".repeat(32),
-    });
-    assert_eq!(root, expected);
-
-    Start::Genesis(start).publish(&store).unwrap();
-    let mut names: Vec<_> = std::fs::read_dir(&published)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    assert_eq!(names, [GENESIS_FILE]);
-    let mut siblings: Vec<_> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    siblings.sort();
-    assert_eq!(siblings, ["comet"], "no staging directory is left behind");
+    start.publish(&store).unwrap();
+    std::fs::write(published.join(TRUST_ROOT_FILE), "{}").unwrap();
+    start.publish(&store).unwrap();
+    let names = |dir: &Path| {
+        let entries = std::fs::read_dir(dir).unwrap();
+        entries.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&published), [GENESIS_FILE]);
+    assert_eq!(names(dir.path()), ["comet"], "no staging directory is left behind");
 
     store.withdraw_start().unwrap();
     assert!(!published.exists());

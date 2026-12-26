@@ -104,7 +104,9 @@ async fn decided_planned_stop_violation_is_a_safety_halt() {
     let mut app = mid_epoch(&fx, dir.path(), 6).await;
     let witness = install_schedule(&fx, &app, U256::from(1) << 144);
     let env = hand_envelope(&app, Some(witness));
-    let (_, req) = judge(&mut app, &env).await;
+    let (verdict, req) = judge(&mut app, &env).await;
+    assert_eq!(verdict, response::ProcessProposal::Reject);
+    assert_eq!(app.halt.as_deref(), Some("planned_stop"));
     assert!(
         matches!(finalize(&mut app, finalize_req(&req)).await, Err(AbciError::SafetyHalt(message)) if message.contains("planned stop"))
     );
