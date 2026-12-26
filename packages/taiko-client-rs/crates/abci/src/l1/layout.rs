@@ -159,14 +159,9 @@ pub mod inbox {
     }
 }
 
-/// The `uint64` at `bit_offset` (low-order-first); bits past the word read as zero.
-pub fn word_u64(word: U256, bit_offset: usize) -> u64 {
-    (word >> bit_offset).wrapping_to::<u64>()
-}
-
 /// The `uint48` at `bit_offset` (low-order-first); bits past the word read as zero.
 pub fn word_u48(word: U256, bit_offset: usize) -> u64 {
-    word_u64(word, bit_offset) & ((1 << 48) - 1)
+    (word >> bit_offset).wrapping_to::<u64>() & ((1 << 48) - 1)
 }
 
 #[cfg(test)]
@@ -376,22 +371,5 @@ mod tests {
         assert_eq!(word_u48(U256::MAX, 48), max);
         assert_eq!(word_u48(U256::MAX, 232), 0x00ff_ffff);
         assert_eq!(word_u48(U256::MAX, 256), 0);
-    }
-
-    #[test]
-    fn packed_fields_are_read_low_order_first() {
-        // Activation-style word: four uint64 fields at bits 0 / 64 / 128 / 192.
-        let word = U256::from_limbs([
-            0x0000_0000_0000_0007,
-            0x0000_0000_0000_1234,
-            0x0000_0000_0000_0014,
-            0xffff_ffff_ffff_fffe,
-        ]);
-        assert_eq!(word_u64(word, 0), 7);
-        assert_eq!(word_u64(word, 64), 0x1234);
-        assert_eq!(word_u64(word, 128), 20);
-        assert_eq!(word_u64(word, 192), 0xffff_ffff_ffff_fffe);
-
-        assert_eq!(word_u64(U256::MAX, 256), 0);
     }
 }

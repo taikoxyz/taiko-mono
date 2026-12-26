@@ -527,7 +527,7 @@ pub(crate) async fn json_rpc_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::l1::layout::{word_u48, word_u64};
+    use crate::l1::layout::word_u48;
     use alloy_primitives::{U256, b256};
 
     fn word(slots: &[(B256, U256)], slot: B256) -> U256 {
@@ -557,8 +557,8 @@ mod tests {
         let slots = storage.slots();
         let at = |n| word(&slots, inbox::slot(n));
 
-        assert_eq!(word_u64(at(inbox::RECOVERY_GENERATION), 0), ((1u64 << 48) - 1));
-        assert_eq!(word_u64(at(inbox::LAST_CHECKPOINT_HEIGHT), 0), ((1u64 << 48) - 1) - 7);
+        assert_eq!(at(inbox::RECOVERY_GENERATION).to::<u64>(), ((1u64 << 48) - 1));
+        assert_eq!(at(inbox::LAST_CHECKPOINT_HEIGHT).to::<u64>(), ((1u64 << 48) - 1) - 7);
         assert_eq!(B256::from(at(inbox::LAST_CHECKPOINT_HASH)), B256::repeat_byte(0xa3));
         assert_eq!(B256::from(at(inbox::FALLBACK_KEYS_HASH)), B256::repeat_byte(0xa6));
         assert_eq!(at(inbox::MIN_TOTAL_STAKE), U256::MAX - U256::from(1));
