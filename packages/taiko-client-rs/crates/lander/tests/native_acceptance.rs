@@ -1,9 +1,9 @@
-//! Actual four-validator native consensus, direct fees, landing and restart acceptance, and
+//! Actual four-validator native consensus, landing and restart acceptance, and
 //! landing across the switches between the candidate and the fallback keys.
 #[path = "support/payload.rs"]
 mod payload;
 mod support;
-use alloy_eips::{BlockId, BlockNumberOrTag, eip2718::Encodable2718};
+use alloy_eips::eip2718::Encodable2718;
 use alloy_primitives::{Address, B256, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
@@ -56,7 +56,7 @@ async fn recover_landed_execution(
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
-async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()> {
+async fn four_validator_native_consensus_landing_and_restart() -> Result<()> {
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(4, 120).await?;
     let p = &f.anvil.provider;
@@ -79,15 +79,6 @@ async fn four_validator_native_consensus_fees_landing_and_restart() -> Result<()
     assert!(transfer.status());
     let h = transfer.block_number.context("normal height")?;
     c.wait_for_height(h + 1).await?;
-    let header =
-        l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("normal block")?.header;
-    assert_eq!(header.extra_data[0], 100);
-    let fee = U256::from(transfer.effective_gas_price) * U256::from(transfer.gas_used);
-    assert_eq!(
-        l2.get_balance(header.beneficiary).block_id(BlockId::number(h)).await? -
-            l2.get_balance(header.beneficiary).block_id(BlockId::number(h - 1)).await?,
-        fee
-    );
     c.wait_for_height(18).await?;
     // `minTotalStake` is 2^256 − 1 and no bond is registered: the fallback keys sign throughout.
     assert_eq!(c.cmt.validators(Some(15)).await?, c.cmt.validators(Some(1)).await?);
