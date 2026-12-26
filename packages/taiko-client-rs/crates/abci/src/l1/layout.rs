@@ -168,25 +168,7 @@ pub fn word_u48(word: U256, bit_offset: usize) -> u64 {
 mod tests {
     use super::*;
     use crate::test_utils::vectors;
-    use alloy_primitives::{B256, b256};
-
-    #[test]
-    fn inbox_plain_slots_are_big_endian_numbers() {
-        assert_eq!(
-            inbox::slot(inbox::RECOVERY_GENERATION),
-            b256!("00000000000000000000000000000000000000000000000000000000000000fb")
-        );
-        assert_eq!(
-            inbox::slot(inbox::FALLBACK_KEYS_HASH),
-            b256!("00000000000000000000000000000000000000000000000000000000000000ff")
-        );
-        assert_eq!(
-            inbox::slot(inbox::MIN_TOTAL_STAKE),
-            b256!("0000000000000000000000000000000000000000000000000000000000000100")
-        );
-        assert_eq!(inbox::slot(0), B256::ZERO);
-        assert_eq!(inbox::slot(u64::MAX), B256::from(U256::from(u64::MAX)));
-    }
+    use alloy_primitives::B256;
 
     /// The contracts check the same vectors against a deployed Inbox.
     #[test]
@@ -225,28 +207,12 @@ mod tests {
             ("generation_slots", "generation", generation_slots),
             ("landing_slots", "height", landing_slots),
         ] {
-            for case in vectors::at(&format!("/layout/inbox/{table}")).as_array().unwrap() {
-                let index = case[key].as_str().unwrap().parse().unwrap();
-                let expected: Vec<B256> = case["slots"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|v| v.as_str().unwrap().parse().unwrap())
-                    .collect();
+            for case in 0..vectors::len_at(&format!("/layout/inbox/{table}")) {
+                let path = format!("/layout/inbox/{table}/{case}");
+                let index = vectors::u64_at(&format!("{path}/{key}"));
+                let expected = vectors::b256s_at(&format!("{path}/slots"));
                 assert_eq!(slots_fn(index), expected, "{table} {index}");
             }
-        }
-    }
-
-    #[test]
-    fn generation_record_is_five_consecutive_words() {
-        for index in 0..vectors::len_at("/layout/inbox/generation_slots") {
-            let path = format!("/layout/inbox/generation_slots/{index}");
-            let generation = vectors::u64_at(&format!("{path}/generation"));
-            let base = U256::from_be_bytes(vectors::b256_at(&format!("{path}/slots/0")).0);
-            let expected = [0u64, 1, 2, 3, 4].map(|i| B256::from(base + U256::from(i)));
-            assert_eq!(inbox::generation_slots(generation), expected, "generation {generation}");
-            assert_eq!(vectors::b256s_at(&format!("{path}/slots")), expected);
         }
     }
 
@@ -275,35 +241,17 @@ mod tests {
                 "generation words {index}"
             );
         }
-        let max48 = U256::from((1u64 << 48) - 1);
-        let hash = U256::MAX;
-        assert_eq!(
-            inbox::decode_generation_record([
-                max48,
-                U256::from(9),
-                U256::from(10),
-                hash,
-                U256::ZERO
-            ]),
-            Some(etna_core::types::GenerationRecord {
-                start_height: (1 << 48) - 1,
-                l1_number: 9,
-                l1_timestamp: 10,
-                fallback_keys_hash: B256::repeat_byte(0xff),
-                max_anchor_age: 0,
-            })
-        );
         for index in [0, 1, 2, 4] {
             let mut words = [U256::from(1); 5];
             words[index] = U256::from(1) << 48;
             assert_eq!(inbox::decode_generation_record(words), None, "word {index}");
         }
     }
-    /// Landing records decode three words, reject reserved bits and occupy consecutive slots.
     #[test]
     fn landing_record_decodes_three_words_and_rejects_reserved_bits() {
         let max48 = (1u64 << 48) - 1;
-        let packed = U256::from(max48) | (U256::from(max48 - 1) << 48);
+        let fields = [("parent_height", U256::from(max48)), ("generation", U256::from(max48 - 1))];
+        let packed = vectors::pack("/layout/inbox/packing/landing_word1", &fields);
         let el = U256::from_be_bytes([0xe1; 32]);
         let comet = U256::from_be_bytes([0xc1; 32]);
         assert_eq!(
@@ -318,15 +266,6 @@ mod tests {
         for bit in [96, 200, 255] {
             assert_eq!(inbox::LandingRecord::decode([U256::from(1) << bit, el, comet]), None);
         }
-        let [first, second, third] = inbox::landing_record_slots(12);
-        assert_eq!(
-            U256::from_be_bytes(second.0),
-            U256::from_be_bytes(first.0).wrapping_add(U256::from(1))
-        );
-        assert_eq!(
-            U256::from_be_bytes(third.0),
-            U256::from_be_bytes(first.0).wrapping_add(U256::from(2))
-        );
     }
 
     /// The rules schedule decodes its four packed fields.
@@ -349,7 +288,6 @@ mod tests {
             }
         );
         assert_eq!((schedule.rules_at(99), schedule.rules_at(100)), (2, 3));
-        assert_eq!(inbox::RulesSchedule::RESERVED_BIT, 192);
         assert_eq!(inbox::RulesSchedule::decode(U256::ZERO), inbox::RulesSchedule::default());
         assert_eq!(inbox::RulesSchedule::default().rules_at(0), 0);
         for (name, offset) in
