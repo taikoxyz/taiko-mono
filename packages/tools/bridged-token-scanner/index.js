@@ -145,6 +145,8 @@ async function withRetry(fn, retries = 3, delayMs = 1000) {
         }
 
         startBlock = chunkEnd + 1;
+        // Stay under the per-IP rate limit of the public RPCs
+        await new Promise(res => setTimeout(res, 500));
       }
 
     } catch (err) {
