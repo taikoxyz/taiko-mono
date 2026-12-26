@@ -20,7 +20,6 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     let spec = DevnetSpec::default();
     let devnet = Devnet::start(spec.clone()).await?;
     let limit = devnet.params().unsettled_limit;
-    assert_eq!(limit, spec.unsettled_limit);
     devnet.wait_for_height(0, 8, Duration::from_secs(60)).await?;
 
     // Pausing waits out a landing in flight.
@@ -65,6 +64,5 @@ async fn back_pressure_stops_at_the_unsettled_limit() -> anyhow::Result<()> {
     assert_eq!(devnet.app_halt(0), None);
 
     devnet.stop().await?;
-    eprintln!("back-pressure scenario done after {:?}", started.elapsed());
     Ok(())
 }

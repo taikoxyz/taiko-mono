@@ -11,7 +11,7 @@ use alloy_primitives::U256;
 use alloy_provider::Provider;
 use anyhow::{Context, anyhow, ensure};
 use test_harness::{
-    Devnet, DevnetSpec, Fatal, anchor_of, anvil_request, finalized_number, mine_l1_blocks,
+    Devnet, DevnetSpec, Fatal, anvil_request, extra_data_of, finalized_number, mine_l1_blocks,
     wait_until,
 };
 
@@ -57,7 +57,7 @@ async fn a_paused_l1_does_not_stop_the_chain() -> anyhow::Result<()> {
     devnet.wait_for_height(0, target + 1, Duration::from_secs(40)).await?;
     assert_eq!(finalized_number(l1).await?, frozen, "L1 finalized moved while paused");
     for h in 1..=target {
-        let anchor = anchor_of(&l2, h).await?;
+        let anchor = extra_data_of(&l2, h).await?.anchor;
         assert!(anchor <= frozen, "block {h}: anchor {anchor} above L1 finalized {frozen}");
     }
     let status = devnet.abci_status(0).await?;
@@ -66,7 +66,6 @@ async fn a_paused_l1_does_not_stop_the_chain() -> anyhow::Result<()> {
 
     devnet.l1_resume().await?;
     devnet.stop().await?;
-    eprintln!("anchor-finality scenario done after {:?}", started.elapsed());
     Ok(())
 }
 
@@ -86,7 +85,6 @@ async fn l1_timestamp(devnet: &Devnet, n: u64) -> anyhow::Result<u64> {
 async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     const ANCHOR_TOO_OLD: &str = "anchor_too_old";
     const FRESHNESS_TIMEOUT: Duration = Duration::from_secs(480);
-    let started = Instant::now();
     let spec = DevnetSpec {
         unsettled_limit: 1_800,
         timeout_commit_ms: 1,
@@ -137,7 +135,7 @@ async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
         .get_block_by_number(BlockNumberOrTag::Number(stalled_at))
         .await?
         .context("stalled head missing")?;
-    let anchor = anchor_of(&l2, stalled_at).await?;
+    let anchor = extra_data_of(&l2, stalled_at).await?.anchor;
     let age = head.header.timestamp.saturating_sub(l1_timestamp(&devnet, anchor).await?);
     assert!(age <= spec.max_anchor_age, "head {stalled_at} is {age} s younger than its anchor");
 
@@ -176,6 +174,5 @@ async fn stale_l1_finality_pauses_and_resumes_l2() -> anyhow::Result<()> {
     assert_eq!(devnet.app_halt(0), None);
 
     devnet.stop().await?;
-    eprintln!("stale L1 finality scenario done after {:?}", started.elapsed());
     Ok(())
 }

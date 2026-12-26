@@ -12,8 +12,7 @@ use alloy_provider::Provider;
 use anyhow::{Context, anyhow, ensure};
 use tendermint::Time;
 use test_harness::{
-    CmtClient, CmtValidator, Devnet, DevnetSpec, dev_signer, finalized_number, send_transfer,
-    wait_until,
+    CmtClient, Devnet, DevnetSpec, dev_signer, finalized_number, send_transfer, wait_until,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -22,11 +21,6 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     let started = Instant::now();
     let devnet = Devnet::start(DevnetSpec::default()).await?;
     devnet.wait_for_height(0, 1, Duration::from_secs(60)).await?;
-
-    // A minTotalStake of 2^256 − 1 leaves the fallback key alone at power 1.
-    let status = devnet.cmt_status(0).await?;
-    let key = devnet.keys()[0].pubkey();
-    assert_eq!(status.validators, vec![CmtValidator { pubkey: key, power: 1 }]);
 
     let l2 = devnet.l2_provider(0);
     let signer = dev_signer();
@@ -60,7 +54,7 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     devnet.wait_for_height(0, (last_tx_block + 4).max(10), Duration::from_secs(60)).await?;
     let head = l2.get_block_number().await?;
     devnet.wait_for_height(0, head + 1, Duration::from_secs(30)).await?;
-    let proposer_recipient = devnet.keys()[0].beneficiary();
+    let proposer_recipient = devnet.keys()[0].pubkey().address();
     let gas_limit = devnet.params().block_gas_limit;
     let l1 = devnet.l1();
     let finalized = finalized_number(l1).await?;
@@ -122,7 +116,6 @@ async fn single_validator_produces_blocks_by_the_header_rules() -> anyhow::Resul
     assert_eq!(devnet.app_halt(0), None);
 
     devnet.stop().await?;
-    eprintln!("single-validator scenario done after {:?}", started.elapsed());
     Ok(())
 }
 

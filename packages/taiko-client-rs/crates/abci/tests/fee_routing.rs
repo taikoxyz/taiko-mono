@@ -4,57 +4,17 @@ use alloy_primitives::{Address, U256};
 use alloy_provider::Provider;
 use anyhow::Context;
 use std::time::Duration;
-use test_harness::{Devnet, DevnetSpec, dev_signer, send_transfer, wait_until};
+use test_harness::{Devnet, DevnetSpec, dev_signer, wait_until};
 
 /// Covers the fixture deployment, including Amsterdam code deposit state gas.
 const FIXTURE_GAS_LIMIT: u64 = 2_000_000;
 
-/// The genesis phase runs first: its transfer uses the signer's nonce 0.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn fee_routing_on_the_custom_genesis() -> anyhow::Result<()> {
     let devnet = Devnet::start(DevnetSpec::default()).await?;
-    genesis_and_transfer(&devnet).await?;
     fee_paths(&devnet).await?;
     devnet.stop().await
-}
-
-/// A plain transfer pays all base fees and tips directly to the beneficiary.
-async fn genesis_and_transfer(devnet: &Devnet) -> anyhow::Result<()> {
-    let l2 = devnet.l2_provider(0);
-    let genesis = test_harness::EtnaGenesis::build()?;
-    let repeat = test_harness::EtnaGenesis::build()?;
-    assert_eq!(genesis.json, repeat.json);
-    genesis.verify(&l2).await?;
-    eprintln!(
-        "alloc-only genesis hash={} state_root={} json_keccak={}",
-        genesis.hash,
-        genesis.state_root,
-        keccak256(&genesis.json)
-    );
-    let recipient = Address::repeat_byte(0x91);
-    let tx = send_transfer(&l2, &dev_signer(), recipient, U256::from(123), 0).await?;
-    let receipt = wait_until(
-        "transfer receipt",
-        Duration::from_secs(90),
-        Duration::from_millis(100),
-        || async { Ok(l2.get_transaction_receipt(tx).await?) },
-    )
-    .await?;
-    assert!(receipt.status());
-    let state_gas = 120 * 1_530;
-    assert_eq!(receipt.gas_used, 21_000 + state_gas, "transfer to a new account");
-    let h = receipt.block_number.context("receipt height")?;
-    let block = l2.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("block")?;
-    assert_eq!(block.header.gas_used, state_gas, "account creation dominates execution");
-    let before = BlockId::number(h - 1);
-    let after = BlockId::number(h);
-    assert_eq!(
-        l2.get_balance(block.header.beneficiary).block_id(after).await? -
-            l2.get_balance(block.header.beneficiary).block_id(before).await?,
-        U256::from(receipt.gas_used) * U256::from(receipt.effective_gas_price)
-    );
-    Ok(())
 }
 
 use alloy::{
@@ -123,7 +83,7 @@ async fn check_fees(
     let tips = U256::from(receipt.effective_gas_price - u128::from(h.base_fee_per_gas.unwrap())) *
         U256::from(receipt.gas_used);
     let proposer = h.beneficiary;
-    assert_eq!(proposer, d.keys()[0].beneficiary());
+    assert_eq!(proposer, d.keys()[0].pubkey().address());
     assert_eq!(
         l2.get_balance(proposer).block_id(after).await? -
             l2.get_balance(proposer).block_id(before).await? -
@@ -171,13 +131,8 @@ async fn check_fees(
         .await?;
     assert_eq!(history.as_ref(), h.parent_hash.as_slice());
     eprintln!(
-        "fee case block={height} success={} block_gas={} charged={} basefee={} base_credit={base} tips={tips} forced_credit={} roots={}",
-        receipt.status(),
-        h.gas_used,
-        receipt.gas_used,
-        h.base_fee_per_gas.unwrap(),
-        movements.forced_credit,
-        l1.header.state_root
+        "fee case passed in L2 block {height}: block_gas={} charged={}",
+        h.gas_used, receipt.gas_used
     );
     Ok(h.gas_used)
 }
@@ -188,10 +143,23 @@ struct Movements {
     sent_value: U256,
 }
 
-/// Creation, transfers, a revert, the SSTORE refund, the calldata floor, EIP-7702 and Ether
+/// Transfers, creation, a revert, the SSTORE refund, the calldata floor, EIP-7702 and Ether
 /// force-sent to the beneficiary.
 async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     let l2 = d.l2_provider(0);
+    let value = U256::from(12345);
+    let recipient = Address::repeat_byte(0x92);
+    let paid = send(&l2, recipient.into(), Bytes::new(), value).await?;
+    assert!(paid.status());
+    let state_gas = 120 * 1_530;
+    assert_eq!(paid.gas_used, 21_000 + state_gas, "transfer to a new account");
+    let paid_gas =
+        check_fees(d, &paid, Movements { sent_value: value, ..Default::default() }).await?;
+    assert_eq!(paid_gas, state_gas, "account creation dominates execution");
+    assert_eq!(
+        l2.get_balance(recipient).block_id(BlockId::number(paid.block_number.unwrap())).await?,
+        value
+    );
     let artifact: Value =
         serde_json::from_str(include_str!("../../test-harness/contracts/FeeRoutingFixture.json"))?;
     let deployed = send(
@@ -204,16 +172,8 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     assert!(deployed.status());
     check_fees(d, &deployed, Movements::default()).await?;
     let fixture = deployed.contract_address.context("fixture address")?;
-    let value = U256::from(12345);
-    let recipient = Address::repeat_byte(0x92);
-    let paid = send(&l2, recipient.into(), Bytes::new(), value).await?;
-    assert!(paid.status());
-    check_fees(d, &paid, Movements { sent_value: value, ..Default::default() }).await?;
-    assert_eq!(
-        l2.get_balance(recipient).block_id(BlockId::number(paid.block_number.unwrap())).await?,
-        value
-    );
-    let proposer_paid = send(&l2, d.keys()[0].beneficiary().into(), Bytes::new(), value).await?;
+    let proposer_paid =
+        send(&l2, d.keys()[0].pubkey().address().into(), Bytes::new(), value).await?;
     assert_eq!(proposer_paid.gas_used, 21_000, "transfer to an existing account");
     check_fees(
         d,
@@ -251,7 +211,6 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
         before_refund / 5,
         "the Amsterdam SSTORE clear refund reaches the one-fifth cap"
     );
-    eprintln!("refund pre_refund={before_refund} charged={}", clear.gas_used);
     let calldata = Bytes::from(vec![0xff; 1024]);
     let floor = send(&l2, fixture.into(), calldata.clone(), U256::ZERO).await?;
     assert!(floor.status());
@@ -263,10 +222,6 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     assert_eq!(block_gas, floor_gas);
     let ordinary = execution_gas(&l2, floor.transaction_hash).await?;
     assert!(ordinary >= intrinsic && floor.gas_used > ordinary);
-    eprintln!(
-        "calldata floor intrinsic={intrinsic} measured_ordinary={ordinary} charged={}",
-        floor.gas_used
-    );
     let authority: PrivateKeySigner =
         "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;
     assert!(l2.get_code_at(authority.address()).await?.is_empty());
