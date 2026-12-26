@@ -7,11 +7,7 @@ use anyhow::{Result, ensure};
 use rpc::client::connect_http_with_timeout;
 use url::Url;
 
-use crate::{
-    app::free_port,
-    docker::{DockerEnv, host_port},
-    wait::wait_until,
-};
+use crate::{app::free_port, boot::local_url, docker::DockerEnv, wait::wait_until};
 
 /// Provider timeout: anvil 1.8.5's cold EIP-7594 verifier setup took 13.8 s, above the 12 s
 /// default.
@@ -41,12 +37,13 @@ impl StandaloneAnvil {
         let mut docker = DockerEnv::create(format!("{suffix}-net")).await?;
         let image = std::env::var("LANDER_ANVIL_IMAGE")
             .unwrap_or_else(|_| "ghcr.io/foundry-rs/foundry:v1.8.5".into());
+        let port = free_port()?;
         docker
             .run(
                 &name,
                 &[
                     "-p",
-                    &format!("127.0.0.1:{}:8545", free_port()?),
+                    &format!("127.0.0.1:{port}:8545"),
                     "--entrypoint",
                     "anvil",
                     &image,
@@ -63,7 +60,7 @@ impl StandaloneAnvil {
                 ],
             )
             .await?;
-        let http = Url::parse(&format!("http://127.0.0.1:{}", host_port(&name, 8545).await?))?;
+        let http = local_url(port)?;
         let provider = connect_http_with_timeout(http.clone(), STANDALONE_HTTP_TIMEOUT);
         let chain_id = wait_until(
             "standalone anvil RPC",
@@ -83,7 +80,7 @@ impl StandaloneAnvil {
 
     /// Removes the container and network; drop retries a failed cleanup.
     pub async fn stop(mut self) -> Result<()> {
-        self.docker.cleanup().await?;
+        self.docker.cleanup()?;
         self.stopped = true;
         Ok(())
     }

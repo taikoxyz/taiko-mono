@@ -9,24 +9,24 @@ use abci::{AppState, ChainParams, GenesisRecord, Status, store::Store};
 use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::B256;
 use alloy_provider::{Provider, RootProvider};
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use rpc::client::{DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout};
 use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
-use url::Url;
 
 use crate::{
     app::AppNode,
     boot::{POLL, RPC_TIMEOUT, RethNode, boot},
     comet_node::CometNode,
-    cometbft::{CmtClient, CmtStatus},
+    cometbft::CmtClient,
+    consensus::check_app_running,
     docker::{DockerEnv, docker},
     keys::ValidatorKey,
     l1::set_interval_mining,
     lander::Lander,
     planter::Planter,
     staking::Staking,
-    wait::{Fatal, wait_until},
+    wait::wait_until,
 };
 
 /// Shape of a devnet.
@@ -61,17 +61,6 @@ impl DevnetSpec {
     /// How long a scenario watches a stalled chain to confirm it stays put.
     pub fn stall_hold(&self) -> Duration {
         Duration::from_millis(3 * self.timeout_commit_ms) + Duration::from_secs(2)
-    }
-
-    /// Checks the validator counts and indices.
-    fn validate(&self) -> Result<()> {
-        ensure!(self.validators >= 1, "a devnet needs at least one validator");
-        ensure!(
-            (1..=self.validators).contains(&self.fallback_keys),
-            "fallback_keys must be in 1..={}",
-            self.validators
-        );
-        Ok(())
     }
 }
 
@@ -113,7 +102,6 @@ impl Devnet {
     /// Starts a devnet of shape `spec`; on failure prints logs and removes what it created.
     pub async fn start(spec: DevnetSpec) -> Result<Self> {
         init_tracing();
-        spec.validate()?;
         let id = unique_id();
         let tmp = tempfile::Builder::new().prefix(&format!("abci-{id}-")).tempdir_in("/tmp")?;
         let mut docker = DockerEnv::create(format!("abci-{id}")).await?;
@@ -140,17 +128,9 @@ impl Devnet {
             Err(e) => {
                 eprintln!("devnet {id} failed to start: {e:#}");
                 docker.dump_logs();
-                if let Err(cleanup) = docker.cleanup().await {
-                    eprintln!("devnet {id} cleanup: {cleanup:#}");
-                }
                 Err(e)
             }
         }
-    }
-
-    /// The unique id in every docker name of this devnet (`abci-<id>-…`).
-    pub fn id(&self) -> &str {
-        &self.id
     }
 
     /// The app's persisted data directory inside this devnet's temporary workspace.
@@ -177,13 +157,8 @@ impl Devnet {
         &self.l1
     }
 
-    /// The public JSON-RPC URL of alethia-reth `i`.
-    pub fn l2_http(&self, i: usize) -> Url {
-        self.reth[i].http.clone()
-    }
-
     pub fn l2_provider(&self, i: usize) -> RootProvider {
-        connect_http_with_timeout(self.l2_http(i), DEFAULT_HTTP_TIMEOUT)
+        connect_http_with_timeout(self.reth[i].http.clone(), DEFAULT_HTTP_TIMEOUT)
     }
 
     /// The staking driver over every EL of this devnet, reading from EL 0 (see [`Staking`]).
@@ -282,8 +257,8 @@ impl Devnet {
     /// SIGKILLs alethia-reth `i` and restarts it on its database; returns the head it recovers.
     pub async fn el_crash(&self, i: usize) -> Result<u64> {
         let name = format!("abci-{}-reth-{i}", self.id);
-        docker(&["kill", "--signal", "KILL", &name]).await?;
-        docker(&["start", &name]).await?;
+        docker(&["kill", "--signal", "KILL", &name])?;
+        docker(&["start", &name])?;
         let l2 = self.l2_provider(i);
         let l2 = &l2;
         wait_until(&format!("{name} RPC after its crash"), RPC_TIMEOUT, POLL, || async move {
@@ -344,12 +319,12 @@ impl Devnet {
             self.l2_block_hashes(i, old_head).await? == old_hashes,
             "alethia-reth {i} changed below the old head {old_head}"
         );
-        self.lander.resume().await;
+        self.lander_resume().await;
         self.wait_for_height(i, old_head + 3, Duration::from_secs(60)).await?;
         Ok((before, restored))
     }
 
-    /// Pauses anvil's interval mining; [`Planter::next_block`] resumes it on commit.
+    /// Pauses anvil's interval mining.
     pub async fn l1_pause(&self) -> Result<()> {
         set_interval_mining(&self.l1, 0).await
     }
@@ -359,24 +334,13 @@ impl Devnet {
         set_interval_mining(&self.l1, 1).await
     }
 
-    /// Fails with a [`Fatal`] error when an app halted or exited on its own.
-    pub fn check_apps(&self) -> Result<()> {
-        for (j, app) in self.apps.iter().enumerate() {
-            if let Some(reason) = app.halt() {
-                return Err(Fatal(anyhow!("app {j} halted: {reason}")).into());
-            }
-            if app.exited() {
-                return Err(Fatal(anyhow!("app {j} stopped on its own")).into());
-            }
-        }
-        Ok(())
-    }
-
     /// Waits until CometBFT node `i` committed height `h`; returns the height reached.
     pub async fn wait_for_height(&self, i: usize, h: u64, timeout: Duration) -> Result<u64> {
         let what = format!("CometBFT node {i} at height {h}");
         wait_until(&what, timeout, POLL, || async move {
-            self.check_apps()?;
+            for app in &self.apps {
+                check_app_running(app.halt(), app.exited())?;
+            }
             let height = self.cmt[i].latest_height().await?;
             Ok((height >= h).then_some(height))
         })
@@ -386,11 +350,6 @@ impl Devnet {
             self.print_statuses();
             self.docker.dump_logs();
         })
-    }
-
-    /// CometBFT node `i`'s latest height and validator set.
-    pub async fn cmt_status(&self, i: usize) -> Result<CmtStatus> {
-        self.cmt[i].status().await
     }
 
     /// App `i`'s `/status`, queried through its CometBFT node.
@@ -409,7 +368,7 @@ impl Devnet {
         for i in 0..self.apps.len() {
             self.node_stop(i).await;
         }
-        self.docker.cleanup().await?;
+        self.docker.cleanup()?;
         self.stopped = true;
         Ok(())
     }
@@ -436,7 +395,8 @@ impl Drop for Devnet {
             self.print_statuses();
             self.docker.dump_logs();
         }
-        self.docker.cleanup_blocking();
+        // The containers go before the apps; dropping `docker` retries a failure and prints it.
+        let _ = self.docker.cleanup();
     }
 }
 

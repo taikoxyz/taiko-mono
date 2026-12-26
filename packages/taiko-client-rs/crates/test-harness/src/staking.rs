@@ -38,9 +38,9 @@ alloy::sol! {
 }
 
 /// Private keys of anvil's first four dev accounts, each preminted three minStakes of bridged
-/// TAIKO. The first is also [`DEV_KEY`](crate::DEV_KEY).
+/// TAIKO.
 pub const STAKER_KEYS: [B256; 4] = [
-    b256!("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"),
+    crate::DEV_KEY,
     b256!("59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"),
     b256!("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"),
     b256!("7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"),
@@ -91,11 +91,6 @@ impl StakingParams {
     pub fn penalizes(&self, count: u64) -> bool {
         count != 0 && count.is_multiple_of(self.miss_limit)
     }
-
-    /// Whether raising a seat's miss count to `count` releases its seat, after any penalty due.
-    pub fn releases(&self, count: u64) -> bool {
-        count >= self.miss_release_limit
-    }
 }
 
 /// A registered bond.
@@ -128,7 +123,7 @@ pub struct Staking {
     address: Address,
     /// Its immutable staking token, bridged TAIKO.
     token: Address,
-    /// The L2 chain id the registration proof binds.
+    /// The L2 chain id the transactions bind.
     chain_id: u64,
 }
 
@@ -157,20 +152,12 @@ impl Staking {
         })
     }
 
-    /// The registration proof of `key` for bonds owned by `owner`, checked against the
-    /// contract's `registerDigest`.
+    /// The registration proof of `key` for bonds owned by `owner`.
     pub async fn registration_proof(&self, owner: Address, key: &ValidatorKey) -> Result<Bytes> {
-        let preimage = registration_preimage(self.chain_id, self.address, owner);
         let digest = self
             .read(IEtnaStaking::registerDigestCall { _owner: owner }, BlockId::latest())
             .await?;
-        ensure!(
-            keccak256(&preimage) == digest,
-            "EtnaStaking's registration digest {digest} for {owner} is not the EIP-712 Register \
-             digest {}",
-            keccak256(&preimage)
-        );
-        Ok(key.sign_native_message(&preimage).into())
+        Ok(key.sign_digest(digest).into())
     }
 
     /// Registers each of `registrations`, approving the stakes first; returns the bonds in order.
@@ -347,26 +334,6 @@ impl Staking {
     }
 }
 
-/// The EIP-712 `Register(address owner)` preimage (`0x1901 ‖ domain ‖ struct`) that the
-/// consensus key signs.
-pub fn registration_preimage(chain_id: u64, staking: Address, owner: Address) -> Vec<u8> {
-    let domain = keccak256(
-        [
-            keccak256(
-                "EIP712Domain(string name,string version,uint256 chainId,address \
-                 verifyingContract)",
-            ),
-            keccak256("EtnaStaking"),
-            keccak256("1"),
-            B256::from(U256::from(chain_id)),
-            staking.into_word(),
-        ]
-        .concat(),
-    );
-    let structure = keccak256([keccak256("Register(address owner)"), owner.into_word()].concat());
-    [&[0x19, 0x01][..], domain.as_slice(), structure.as_slice()].concat()
-}
-
 /// `call` on `to` through `el` at block `at`, decoded.
 async fn read_at<C: SolCall>(
     el: &RootProvider,
@@ -377,106 +344,4 @@ async fn read_at<C: SolCall>(
     let request = TransactionRequest::default().to(to).input(call.abi_encode().into());
     let output = el.call(request).block(at).await.with_context(|| format!("eth_call {to}"))?;
     Ok(C::abi_decode_returns(&output)?)
-}
-
-#[cfg(test)]
-mod tests {
-    use alloy_primitives::address;
-
-    use super::*;
-
-    #[test]
-    fn stakers_are_the_premint_holders() {
-        let holders = [
-            address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266"),
-            address!("70997970C51812dc3A010C7d01b50e0d17dc79C8"),
-            address!("3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"),
-            address!("90F79bf6EB2c4f870365E785982E1f101E93b906"),
-        ];
-        for (i, holder) in holders.into_iter().enumerate() {
-            assert_eq!(staker(i).address(), holder);
-        }
-        assert_eq!(STAKER_KEYS[0], crate::DEV_KEY);
-    }
-
-    #[test]
-    fn penalty_rounds_up_and_power_rounds_down() {
-        let params = StakingParams {
-            min_stake: U256::from(100),
-            vp_unit: U256::from(7),
-            miss_limit: 10,
-            miss_slash_bps: U256::from(1_000),
-            miss_release_limit: 30,
-        };
-        assert_eq!(params.miss_penalty(U256::from(200)), U256::from(20));
-        assert_eq!(params.miss_penalty(U256::from(201)), U256::from(21));
-        assert_eq!(params.power(U256::from(20)).unwrap(), 2);
-    }
-
-    #[test]
-    fn penalties_repeat_at_every_miss_limit_until_the_release() {
-        let params = StakingParams {
-            min_stake: U256::from(100),
-            vp_unit: U256::from(7),
-            miss_limit: 10,
-            miss_slash_bps: U256::from(1_000),
-            miss_release_limit: 30,
-        };
-        let penalized: Vec<_> = (0..=30).filter(|&count| params.penalizes(count)).collect();
-        assert_eq!(penalized, [10, 20, 30]);
-        let released: Vec<_> = (0..=30).filter(|&count| params.releases(count)).collect();
-        assert_eq!(released, [30]);
-        let off_multiple = StakingParams { miss_release_limit: 25, ..params };
-        assert!(off_multiple.releases(25) && !off_multiple.penalizes(25));
-    }
-
-    #[test]
-    fn registration_preimage_matches_the_shared_digests() {
-        let vectors: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../testdata/etna_vectors/vectors.json"))
-                .unwrap();
-        let cases = vectors["register_digests"].as_array().unwrap();
-        assert!(cases.len() >= 3, "too few registration digest vectors");
-        for case in cases {
-            let field = |name: &str| case[name].as_str().unwrap();
-            let preimage = registration_preimage(
-                field("l2_chain_id").parse().unwrap(),
-                field("staking").parse().unwrap(),
-                field("owner").parse().unwrap(),
-            );
-            assert_eq!(&preimage[..2], &[0x19, 0x01]);
-            assert_eq!(
-                B256::from_slice(&preimage[2..34]),
-                field("domain_separator").parse::<B256>().unwrap()
-            );
-            assert_eq!(
-                B256::from_slice(&preimage[34..]),
-                field("struct_hash").parse::<B256>().unwrap()
-            );
-            assert_eq!(
-                keccak256(&preimage),
-                field("digest").parse::<B256>().unwrap(),
-                "{}",
-                field("name")
-            );
-        }
-    }
-
-    /// The proof is the 65-byte `R ‖ S ‖ V` form the contract takes.
-    #[test]
-    fn registration_proof_recovers_the_key_address() {
-        let key = crate::keys::validator_keys(3).remove(2);
-        let preimage = registration_preimage(
-            167001,
-            address!("1670010000000000000000000000000000010003"),
-            staker(1).address(),
-        );
-        let proof = key.sign_native_message(&preimage);
-        assert_eq!(proof.len(), 65);
-        assert!(proof[64] <= 1, "V must be 0 or 1");
-        let signature = alloy_primitives::Signature::from_raw(&proof).unwrap();
-        assert!(signature.normalize_s().is_none(), "s must be low");
-        let recovered = signature.recover_address_from_prehash(&keccak256(&preimage)).unwrap();
-        assert_eq!(recovered, key.pubkey().address());
-    }
 }

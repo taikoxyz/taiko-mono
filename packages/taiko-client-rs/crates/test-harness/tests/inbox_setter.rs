@@ -8,7 +8,7 @@ use abci::{
 use alloy::sol_types::SolCall;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use anyhow::{Result, ensure};
-use test_harness::{Planter, StandaloneAnvil, ValidatorKey, validator_keys};
+use test_harness::{Planter, StandaloneAnvil, ValidatorKey};
 
 /// The address the setter is installed at.
 const INBOX: Address = Address::repeat_byte(0x1b);
@@ -33,7 +33,7 @@ async fn planted_fallback_keys_are_served_by_the_setter() -> Result<()> {
     let anvil = StandaloneAnvil::start().await?;
     let planter = Planter::new(anvil.provider.clone(), INBOX);
     planter.install().await?;
-    let keys = validator_keys(4);
+    let keys = [1, 2, 3, 4].map(|i| ValidatorKey::from_seed([i; 32]));
     let (a, b) = (list(&keys[..2])?, list(&keys[2..])?);
     let a_block = planter.plant_fallback_keys(&a).await?;
     let b_block = planter.plant_fallback_keys(&b).await?;

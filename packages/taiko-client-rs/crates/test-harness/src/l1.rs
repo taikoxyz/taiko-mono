@@ -27,11 +27,6 @@ pub async fn set_interval_mining(l1: &RootProvider, secs: u64) -> Result<()> {
     anvil_request::<Value>(l1, "evm_setIntervalMining", json!([secs])).await.map(drop)
 }
 
-/// The latest block number.
-pub async fn block_number(l1: &RootProvider) -> Result<u64> {
-    l1.get_block_number().await.context("eth_blockNumber")
-}
-
 /// The number of the block under the `finalized` tag.
 pub async fn finalized_number(l1: &RootProvider) -> Result<u64> {
     let block = l1

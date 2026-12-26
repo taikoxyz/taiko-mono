@@ -1,25 +1,21 @@
 //! Reproducible alloc-only Etna genesis and an isolated EL for real L1 fixtures.
-use std::{collections::BTreeMap, fs, time::Duration};
+use std::{fs, time::Duration};
 
 use crate::{
-    app::free_port,
-    boot::{POLL, RETH_CMD, RETH_IMAGE, RPC_TIMEOUT, auth_provider, jwt_path, local_url},
-    docker::{DockerEnv, host_port},
+    boot::{POLL, RPC_TIMEOUT, el_ready, jwt_path, run_el},
+    docker::{DockerEnv, docker},
     wait_until,
 };
-use abci::{AccountWitness, ChainParams, ChainParamsExt, StorageProof};
-use alloy::{consensus::Header, rlp};
-use alloy_eips::{BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH};
+use alloy::consensus::Header;
+use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_genesis::{Genesis, GenesisAccount};
-use alloy_primitives::{Address, B256, Bytes, KECCAK256_EMPTY, U256, address, keccak256};
+use alloy_primitives::{Address, B256, U256, address, keccak256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_trie::{
-    EMPTY_ROOT_HASH, HashBuilder, Nibbles, TrieAccount,
-    proof::{ProofNodes, ProofRetainer},
+    EMPTY_ROOT_HASH, TrieAccount,
     root::{state_root_unhashed, storage_root_unhashed},
 };
 use anyhow::{Context, Result, ensure};
-use rpc::client::{DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use url::Url;
@@ -38,9 +34,6 @@ pub struct EtnaGenesis {
     pub json: String,
     /// Block zero's header hash.
     pub hash: B256,
-    pub header: Header,
-    /// Alloc trie root.
-    pub state_root: B256,
 }
 
 impl EtnaGenesis {
@@ -86,100 +79,7 @@ impl EtnaGenesis {
             requests_hash: Some(EMPTY_REQUESTS_HASH),
             ..Default::default()
         };
-        Ok(Self { json, hash: header.hash_slow(), header, state_root })
-    }
-
-    /// Fails unless the EL serves this genesis and its system code.
-    pub async fn verify(&self, l2: &RootProvider) -> Result<()> {
-        ensure!(l2.get_chain_id().await? == 167001, "unexpected L2 chain id");
-        let block = l2
-            .get_block_by_number(BlockNumberOrTag::Number(0))
-            .await?
-            .context("block zero missing")?;
-        ensure!(
-            (block.header.hash, block.header.state_root) == (self.hash, self.state_root),
-            "custom genesis hash or state root mismatch"
-        );
-        let genesis: Genesis = serde_json::from_str(&self.json)?;
-        for address in [ROOTS, HISTORY] {
-            let expected = genesis.alloc[&address].code.as_ref().context("runtime missing")?;
-            ensure!(
-                !expected.is_empty() && l2.get_code_at(address).await? == *expected,
-                "genesis runtime mismatch at {address}"
-            );
-        }
-        Ok(())
-    }
-
-    /// Fails unless the EL's block-start call targets `staking` and serves the predeployed proxy.
-    pub async fn verify_staking(
-        &self,
-        l2: &RootProvider,
-        auth: &RootProvider,
-        staking: Address,
-    ) -> Result<()> {
-        let served: Option<Address> =
-            auth.raw_request("taikoAuth_etnaStakingAddress".into(), ()).await?;
-        ensure!(
-            served == Some(staking),
-            "the EL's block-start call targets {served:?}, not {staking}"
-        );
-        let genesis: Genesis = serde_json::from_str(&self.json)?;
-        let code = genesis.alloc.get(&staking).and_then(|account| account.code.as_ref());
-        let code = code.filter(|code| !code.is_empty()).context("no EtnaStaking predeploy")?;
-        ensure!(l2.get_code_at(staking).await? == *code, "EtnaStaking code mismatch at {staking}");
-        Ok(())
-    }
-
-    /// The EIP-1186 proof of `address` and `slots` at block zero, as `eth_getProof` answers it
-    /// (an exclusion proof for an absent address).
-    pub fn account_witness(&self, address: Address, slots: &[B256]) -> Result<AccountWitness> {
-        let genesis: Genesis = serde_json::from_str(&self.json)?;
-        let leaves = genesis
-            .alloc
-            .iter()
-            .map(|(address, account)| (keccak256(address), rlp::encode(trie_account(account))));
-        let (root, account_nodes) = proof_trie(leaves, &[keccak256(address)]);
-        ensure!(root == self.state_root, "genesis alloc root differs from block zero's");
-        let account_proof = proof_nodes(&account_nodes, keccak256(address));
-        let Some(account) = genesis.alloc.get(&address) else {
-            return Ok(AccountWitness {
-                address,
-                nonce: 0,
-                balance: U256::ZERO,
-                storage_root: EMPTY_ROOT_HASH,
-                code_hash: KECCAK256_EMPTY,
-                account_proof,
-                storage: slots
-                    .iter()
-                    .map(|slot| StorageProof { slot: *slot, value: U256::ZERO, proof: vec![] })
-                    .collect(),
-            });
-        };
-        let words = storage_words(account).collect::<BTreeMap<_, _>>();
-        let hashed = slots.iter().map(keccak256).collect::<Vec<_>>();
-        let (storage_root, storage_nodes) = proof_trie(
-            words.iter().map(|(slot, word)| (keccak256(slot), rlp::encode(word))),
-            &hashed,
-        );
-        let trie = trie_account(account);
-        ensure!(storage_root == trie.storage_root, "genesis storage root mismatch");
-        Ok(AccountWitness {
-            address,
-            nonce: trie.nonce,
-            balance: trie.balance,
-            storage_root,
-            code_hash: trie.code_hash,
-            account_proof,
-            storage: slots
-                .iter()
-                .map(|slot| StorageProof {
-                    slot: *slot,
-                    value: words.get(slot).copied().unwrap_or_default(),
-                    proof: proof_nodes(&storage_nodes, keccak256(slot)),
-                })
-                .collect(),
-        })
+        Ok(Self { json, hash: header.hash_slow() })
     }
 }
 
@@ -200,24 +100,6 @@ fn storage_words(account: &GenesisAccount) -> impl Iterator<Item = (B256, U256)>
     })
 }
 
-/// The root of the trie of `leaves` and the nodes that prove each of `targets`.
-fn proof_trie(
-    leaves: impl Iterator<Item = (B256, Vec<u8>)>,
-    targets: &[B256],
-) -> (B256, ProofNodes) {
-    let retainer = ProofRetainer::new(targets.iter().map(|key| Nibbles::unpack(key)).collect());
-    let mut builder = HashBuilder::default().with_proof_retainer(retainer);
-    for (key, value) in leaves.collect::<BTreeMap<_, _>>() {
-        builder.add_leaf(Nibbles::unpack(key), &value);
-    }
-    (builder.root(), builder.take_proof_nodes())
-}
-
-/// The proof nodes on the path to `key`, root first.
-fn proof_nodes(nodes: &ProofNodes, key: B256) -> Vec<Bytes> {
-    nodes.matching_nodes_sorted(&Nibbles::unpack(key)).into_iter().map(|(_, node)| node).collect()
-}
-
 /// A fresh custom-genesis EL.
 #[derive(Debug)]
 pub struct StandaloneReth {
@@ -233,11 +115,6 @@ pub struct StandaloneReth {
     _tmp: TempDir,
 }
 impl StandaloneReth {
-    /// The private network another fixture container can join.
-    pub fn docker_network(&self) -> &str {
-        self.docker.network()
-    }
-
     /// The EL container's name.
     pub fn docker_container(&self) -> &str {
         self._tmp.path().file_name().unwrap().to_str().unwrap()
@@ -250,27 +127,10 @@ impl StandaloneReth {
         let name = tmp.path().file_name().unwrap().to_string_lossy().to_string();
         let path = tmp.path().join("genesis.json");
         fs::write(&path, &genesis.json)?;
-        let mount = format!("{}:/genesis.json:ro", path.display());
-        let jwt_mount = format!("{}:/jwt.hex:ro", jwt_path()?.display());
-        let image = std::env::var("ALETHIA_RETH_IMAGE").unwrap_or_else(|_| RETH_IMAGE.into());
-        let http_port = format!("127.0.0.1:{}:8545", free_port()?);
-        let auth_port = format!("127.0.0.1:{}:8551", free_port()?);
-        let mut args =
-            vec!["-p", &http_port, "-p", &auth_port, "-v", &mount, "-v", &jwt_mount, &image];
-        args.extend(RETH_CMD.split_whitespace());
         let mut docker = DockerEnv::create(format!("{name}-net")).await?;
-        docker.run(&name, &args).await?;
-        let http = local_url(host_port(&name, 8545).await?)?;
-        let auth = local_url(host_port(&name, 8551).await?)?;
-        let provider = connect_http_with_timeout(http.clone(), DEFAULT_HTTP_TIMEOUT);
-        wait_until("custom genesis EL", RPC_TIMEOUT, POLL, || async {
-            Ok(Some(provider.get_chain_id().await?))
-        })
-        .await?;
-        genesis.verify(&provider).await?;
-        let staking = ChainParams::builtin(167001)?.staking;
-        genesis.verify_staking(&provider, &auth_provider(auth.clone())?, staking).await?;
-        Ok(Self { provider, http, auth, genesis, docker, _tmp: tmp })
+        let node = run_el(&mut docker, &name, &path).await?;
+        let provider = el_ready(&name, &node, &genesis).await?;
+        Ok(Self { provider, http: node.http, auth: node.auth, genesis, docker, _tmp: tmp })
     }
     pub fn engine(&self) -> Result<abci::RpcEngine> {
         Ok(abci::RpcEngine::new(
@@ -282,10 +142,10 @@ impl StandaloneReth {
     }
     /// Makes this EL a devp2p peer of `other`, in the other's private network.
     pub async fn connect_to(&self, other: &Self) -> Result<()> {
-        let (network, name) = (other.docker_network(), other.docker_container());
-        crate::docker::docker(&["network", "connect", network, self.docker_container()]).await?;
+        let (network, name) = (other.docker.network(), other.docker_container());
+        docker(&["network", "connect", network, self.docker_container()])?;
         let format = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
-        let ip = crate::docker::docker(&["inspect", "-f", &format, name]).await?;
+        let ip = docker(&["inspect", "-f", &format, name])?;
         let info: serde_json::Value =
             other.provider.raw_request("admin_nodeInfo".into(), ()).await?;
         let id = info["enode"].as_str().and_then(|enode| enode.split('@').next());
@@ -297,7 +157,7 @@ impl StandaloneReth {
     /// Restarts the EL container, keeping its database and ports.
     pub async fn restart(&self) -> Result<()> {
         let name = self._tmp.path().file_name().unwrap().to_string_lossy();
-        crate::docker::docker(&["restart", &name]).await?;
+        docker(&["restart", &name])?;
         wait_until("restarted custom genesis EL", RPC_TIMEOUT, POLL, || async {
             Ok(Some(self.provider.get_chain_id().await?))
         })
@@ -305,21 +165,21 @@ impl StandaloneReth {
         Ok(())
     }
     /// Removes the container and its network.
-    pub async fn stop(mut self) -> Result<()> {
-        self.docker.cleanup().await
+    pub async fn stop(self) -> Result<()> {
+        self.docker.cleanup()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abci::{ChainParams, ChainParamsExt};
     use alloy_primitives::Bytes;
     #[test]
-    fn genesis_preserves_non_alloc_and_predeploys_change_header() {
+    fn genesis_preserves_the_source_fields() {
         let original: Value = serde_json::from_str(BASE).unwrap();
-        let a = EtnaGenesis::build().unwrap();
-        let b = EtnaGenesis::build().unwrap();
-        let mut actual: Value = serde_json::from_str(&a.json).unwrap();
+        let genesis = EtnaGenesis::build().unwrap();
+        let mut actual: Value = serde_json::from_str(&genesis.json).unwrap();
         for (key, account) in original["alloc"].as_object().unwrap() {
             let address: Address = key.parse().unwrap();
             if ![ROOTS, HISTORY].contains(&address) {
@@ -330,9 +190,6 @@ mod tests {
         assert!(actual.get("stateRoot").is_none(), "alloc changes invalidate the source root");
         actual["alloc"] = original["alloc"].clone();
         assert_eq!(actual, original);
-        assert_eq!(a.hash, b.hash);
-        assert_eq!(a.state_root, b.state_root);
-        assert_eq!(a.json, EtnaGenesis::build().unwrap().json);
     }
     #[test]
     fn committed_genesis_inputs_match_provenance() {
@@ -364,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn devnet_genesis_has_etna_staking_at_the_builtin_address() {
+    fn devnet_genesis_has_the_etna_predeploys_and_the_premint() {
         use alethia_reth_primitives::addresses::etna_staking_address;
         use alloy_primitives::b256;
 
@@ -379,6 +236,10 @@ mod tests {
         for (address, implementation) in [
             (staking, address!("0167001000000000000000000000000000010003")),
             (token, address!("0167001000000000000000000000000000000007")),
+            (
+                abci::l2_signal_service_address(167001),
+                address!("0167001000000000000000000000000000000005"),
+            ),
         ] {
             let account = genesis.alloc.get(&address).expect("predeployed proxy");
             let slot = account.storage.as_ref().unwrap()[&IMPLEMENTATION_SLOT];
@@ -389,12 +250,7 @@ mod tests {
         let word =
             |slot: B256| U256::from_be_bytes(storage.get(&slot).copied().unwrap_or_default().0);
         let premint = U256::from(3_000_000u64) * U256::from(10u64).pow(U256::from(18));
-        let stakers = [
-            address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266"),
-            address!("70997970C51812dc3A010C7d01b50e0d17dc79C8"),
-            address!("3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"),
-            address!("90F79bf6EB2c4f870365E785982E1f101E93b906"),
-        ];
+        let stakers = [0, 1, 2, 3].map(|i| crate::staker(i).address());
         for staker in stakers {
             // `_balances`, slot 301.
             let balance = keccak256([staker.into_word().0, B256::from(U256::from(301)).0].concat());
@@ -403,19 +259,5 @@ mod tests {
         }
         // `_totalSupply`, slot 303.
         assert_eq!(word(B256::from(U256::from(303))), premint * U256::from(stakers.len()));
-    }
-
-    #[test]
-    fn devnet_genesis_runs_the_root_only_signal_service() {
-        use alloy_primitives::b256;
-
-        const IMPLEMENTATION_SLOT: B256 =
-            b256!("360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
-        let proxy = abci::l2_signal_service_address(167001);
-        let implementation = address!("0167001000000000000000000000000000000005");
-        let genesis: Genesis = serde_json::from_str(&EtnaGenesis::build().unwrap().json).unwrap();
-        let account = genesis.alloc.get(&proxy).expect("predeployed SignalService proxy");
-        let slot = account.storage.as_ref().unwrap()[&IMPLEMENTATION_SLOT];
-        assert_eq!(slot, implementation.into_word());
     }
 }

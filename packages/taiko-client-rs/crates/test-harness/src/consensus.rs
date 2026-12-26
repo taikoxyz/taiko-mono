@@ -3,12 +3,11 @@ use crate::{
     CmtClient, StandaloneReth,
     app::{AppConfig, AppNode, free_port},
     boot::{RethNode, jwt_path},
-    cleanup,
     comet_node::{CometNode, start_validators},
     wait_until,
 };
 use abci::{ChainParams, RpcL1Source, build_genesis};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 use url::Url;
@@ -38,8 +37,6 @@ impl ContractConsensus {
         params: ChainParams,
         key_dirs: Vec<PathBuf>,
     ) -> Result<Self> {
-        ensure!(!key_dirs.is_empty(), "validators required");
-        cleanup::install()?;
         let tmp = tempfile::Builder::new().prefix("real-consensus-").tempdir_in("/tmp")?;
         let provider =
             rpc::client::connect_http_with_timeout(l1_http.clone(), Duration::from_secs(10));
@@ -171,7 +168,7 @@ impl Drop for ContractConsensus {
 }
 
 /// A [`Fatal`](crate::wait::Fatal) error for a halted or exited app, so polling stops at once.
-fn check_app_running(halt: Option<String>, exited: bool) -> Result<()> {
+pub(crate) fn check_app_running(halt: Option<String>, exited: bool) -> Result<()> {
     if let Some(reason) = halt {
         return Err(crate::wait::Fatal(anyhow::anyhow!("ABCI halted: {reason}")).into());
     }

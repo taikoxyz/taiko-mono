@@ -3,29 +3,21 @@
 //! Writes are transactions to a setter contract at the Inbox address, not `anvil_setStorageAt`,
 //! which would leak into the previous block's state and break `eth_getProof` against its root.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use abci::{GenesisRecord, fallback::FallbackKeys, l1::layout::inbox};
 use alloy::sol_types::SolCall;
-use alloy_eips::{BlockId, BlockNumberOrTag};
+use alloy_eips::BlockId;
 alloy::sol!(InboxSetter, "contracts/InboxSetter.json");
 use alloy_primitives::{Address, B256, Bytes, U256, address};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{
-    l1::{anvil_request, block_number, mine_l1_blocks, set_interval_mining},
+    l1::{anvil_request, mine_l1_blocks},
     wait::wait_until,
 };
-
-/// Generated runtime for the Inbox setter.
-fn setter_code() -> Bytes {
-    let artifact: Value = serde_json::from_str(include_str!("../contracts/InboxSetter.json"))
-        .expect("generated artifact");
-    artifact["deployedBytecode"]["object"].as_str().expect("runtime").parse().expect("runtime hex")
-}
 
 /// The setter's `plantFallbackKeys(keys)` calldata.
 fn fallback_keys_input(keys: &FallbackKeys) -> Bytes {
@@ -103,51 +95,44 @@ impl InboxValues {
 pub struct Planter {
     l1: RootProvider,
     inbox: Address,
-    /// Serializes [`NextBlock`] sections (pause / write / mine / resume).
-    mining: Arc<Mutex<()>>,
 }
 
 impl Planter {
     /// A planter writing the Inbox at `inbox` through `l1`.
     pub fn new(l1: RootProvider, inbox: Address) -> Self {
-        Self { l1, inbox, mining: Arc::new(Mutex::new(())) }
+        Self { l1, inbox }
     }
 
-    /// Places [`setter_code`] at the Inbox address and mines one block, before any planted state.
+    /// Places the setter at the Inbox address and mines one block, before any planted state.
     pub async fn install(&self) -> Result<()> {
         anvil_request::<serde_json::Value>(
             &self.l1,
             "anvil_setCode",
-            json!([self.inbox, setter_code()]),
+            json!([self.inbox, InboxSetter::DEPLOYED_BYTECODE]),
         )
         .await?;
         mine_l1_blocks(&self.l1, 1).await
     }
 
-    /// Pauses interval mining and returns the section whose writes land in exactly the next
-    /// block.
-    pub async fn next_block(&self) -> Result<NextBlock> {
-        let guard = self.mining.clone().lock_owned().await;
-        // The number must be read while paused, or a block could be mined in between.
-        let paused = async {
-            set_interval_mining(&self.l1, 0).await?;
-            block_number(&self.l1).await
+    /// Plants the genesis values `v` into L1 block `l1_0`, which it mines at `timestamp`. Interval
+    /// mining must be paused.
+    pub(crate) async fn plant_genesis(
+        &self,
+        v: &InboxValues,
+        l1_0: u64,
+        timestamp: u64,
+    ) -> Result<()> {
+        anvil_request::<Value>(&self.l1, "evm_setNextBlockTimestamp", json!([timestamp])).await?;
+        let mut writes = v.writes();
+        // The generation record holds the timestamp of its own block.
+        writes.push((inbox::generation_slots(0)[2], U256::from(timestamp)));
+        let sent = self.send_inbox(&writes, v.fallback_keys.as_ref()).await?;
+        mine_l1_blocks(&self.l1, 1).await?;
+        for tx in sent {
+            let block = self.mined_in(tx).await?;
+            ensure!(block == l1_0, "{tx} landed in L1 block {block}, expected {l1_0}");
         }
-        .await;
-        match paused {
-            Ok(latest) => Ok(NextBlock {
-                planter: self.clone(),
-                number: latest + 1,
-                sent: Vec::new(),
-                guard: Some(guard),
-            }),
-            Err(e) => {
-                if let Err(resume) = set_interval_mining(&self.l1, 1).await {
-                    eprintln!("resuming L1 interval mining: {resume:#}");
-                }
-                Err(e)
-            }
-        }
+        Ok(())
     }
 
     /// Writes `v` into the Inbox and waits until mined (interval mining must be running); returns
@@ -168,16 +153,11 @@ impl Planter {
 
     /// The raw storage word of the Inbox at `slot` in the latest block.
     pub async fn inbox_word(&self, slot: B256) -> Result<U256> {
-        self.word(self.inbox, slot).await
-    }
-
-    /// The raw storage word of `address` at `slot` in the latest block.
-    async fn word(&self, address: Address, slot: B256) -> Result<U256> {
         self.l1
-            .get_storage_at(address, U256::from_be_bytes(slot.0))
+            .get_storage_at(self.inbox, U256::from_be_bytes(slot.0))
             .block_id(BlockId::latest())
             .await
-            .with_context(|| format!("reading {address} slot {slot}"))
+            .with_context(|| format!("reading Inbox slot {slot}"))
     }
 
     /// Sends the setter transactions for `writes`, then `keys`.
@@ -186,7 +166,7 @@ impl Planter {
         writes: &[(B256, U256)],
         keys: Option<&FallbackKeys>,
     ) -> Result<Vec<B256>> {
-        let mut sent = Vec::from_iter(self.submit(self.inbox, writes).await?);
+        let mut sent = Vec::from_iter(self.submit(writes).await?);
         if let Some(keys) = keys {
             sent.push(self.send_fallback_keys(keys).await?);
         }
@@ -206,17 +186,17 @@ impl Planter {
         anvil_request(&self.l1, "eth_sendTransaction", tx).await
     }
 
-    /// Sends one setter transaction writing `writes` to `to`; `None` when there is nothing to
+    /// Sends one setter transaction with `writes`; `None` when there is nothing to
     /// write. anvil keeps zero `SSTORE`s as zero leaves that proofs reject, so zeros are skipped
     /// and clearing a non-zero slot is refused.
-    async fn submit(&self, to: Address, writes: &[(B256, U256)]) -> Result<Option<B256>> {
+    async fn submit(&self, writes: &[(B256, U256)]) -> Result<Option<B256>> {
         let mut kept = Vec::with_capacity(writes.len());
         for &(slot, value) in writes {
             if value.is_zero() {
-                let current = self.word(to, slot).await?;
+                let current = self.inbox_word(slot).await?;
                 ensure!(
                     current.is_zero(),
-                    "cannot clear {to} slot {slot} ({current}): anvil would keep a zero leaf"
+                    "cannot clear Inbox slot {slot} ({current}): anvil would keep a zero leaf"
                 );
                 continue;
             }
@@ -233,7 +213,7 @@ impl Planter {
         let gas = 100_000 + 30_000 * kept.len() as u64;
         let tx = json!([{
             "from": SENDER,
-            "to": to,
+            "to": self.inbox,
             "data": Bytes::from(data),
             "gas": format!("{gas:#x}"),
         }]);
@@ -253,87 +233,6 @@ impl Planter {
             bail!("planting transaction {tx} reverted");
         }
         receipt.block_number.with_context(|| format!("receipt of {tx} has no block number"))
-    }
-}
-
-/// A section with interval mining paused whose writes land in block [`NextBlock::number`].
-#[derive(Debug)]
-pub struct NextBlock {
-    planter: Planter,
-    /// The number the next mined block will have.
-    number: u64,
-    /// The section's transactions.
-    sent: Vec<B256>,
-    /// Keeps other sections out until this one ends.
-    guard: Option<OwnedMutexGuard<()>>,
-}
-
-impl NextBlock {
-    /// The number of the block the section's writes land in.
-    pub fn number(&self) -> u64 {
-        self.number
-    }
-
-    /// Queues the Inbox writes of `v` into the block.
-    pub async fn plant_inbox(&mut self, v: &InboxValues) -> Result<()> {
-        let mut writes = v.writes();
-        if v.genesis.is_some() {
-            // The generation record's timestamp must equal the initialization block's; mining is
-            // paused.
-            let parent = self
-                .planter
-                .l1
-                .get_block_by_number(BlockNumberOrTag::Latest)
-                .await?
-                .context("initialization parent")?;
-            let timestamp = parent.header.timestamp + 1;
-            anvil_request::<Value>(
-                &self.planter.l1,
-                "evm_setNextBlockTimestamp",
-                json!([timestamp]),
-            )
-            .await?;
-            writes.push((inbox::generation_slots(0)[2], U256::from(timestamp)));
-        }
-        let sent = self.planter.send_inbox(&writes, v.fallback_keys.as_ref()).await?;
-        self.sent.extend(sent);
-        Ok(())
-    }
-
-    /// Mines the block, checks every queued transaction landed in it, and resumes mining.
-    pub async fn commit(mut self) -> Result<u64> {
-        let planter = self.planter.clone();
-        let mined = async {
-            mine_l1_blocks(&planter.l1, 1).await?;
-            for tx in &self.sent {
-                let block = planter.mined_in(*tx).await?;
-                ensure!(block == self.number, "{tx} landed in block {block}, not {}", self.number);
-            }
-            let latest = block_number(&planter.l1).await?;
-            ensure!(latest == self.number, "mined block {latest}, expected {}", self.number);
-            Ok(latest)
-        }
-        .await;
-        let resumed = set_interval_mining(&planter.l1, 1).await;
-        self.guard.take();
-        let number = mined?;
-        resumed?;
-        Ok(number)
-    }
-}
-
-impl Drop for NextBlock {
-    /// Resumes interval mining when the section was abandoned.
-    fn drop(&mut self) {
-        if let Some(guard) = self.guard.take() {
-            let l1 = self.planter.l1.clone();
-            tokio::spawn(async move {
-                if let Err(e) = set_interval_mining(&l1, 1).await {
-                    eprintln!("resuming L1 interval mining: {e:#}");
-                }
-                drop(guard);
-            });
-        }
     }
 }
 
@@ -360,6 +259,5 @@ mod tests {
             format!("{:x}", Sha256::digest(include_bytes!("../contracts/InboxSetter.json")))
         );
         assert_eq!(manifest["compiler"]["version"], "0.8.30+commit.73712a01");
-        assert!(!setter_code().is_empty());
     }
 }
