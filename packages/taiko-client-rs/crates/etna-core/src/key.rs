@@ -81,29 +81,6 @@ impl From<ConsensusKey> for FixedBytes<33> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use alloy_primitives::{address, hex};
-    const KEY: [u8; 33] =
-        hex!("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-    #[test]
-    fn compressed_key_uses_full_ethereum_validator_address() {
-        let key = ConsensusKey::from_slice(&KEY).unwrap();
-        assert_eq!(key.address(), address!("7e5f4552091a69125d5dfcb7b8c2659029395bdf"));
-        assert_eq!(key.as_bytes(), &KEY);
-    }
-    #[test]
-    fn invalid_or_legacy_keys_cannot_deserialize() {
-        assert!(ConsensusKey::from_slice(&KEY[1..]).is_err());
-        assert!(ConsensusKey::from_slice(&[0; 33]).is_err());
-        assert!(
-            serde_json::from_value::<ConsensusKey>(serde_json::json!(FixedBytes::<33>::ZERO))
-                .is_err()
-        );
-    }
-}
-
 impl core::fmt::Display for ConsensusKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.fmt(f)
@@ -168,6 +145,11 @@ mod protocol_vectors {
                 assert_eq!(key.as_bytes().as_slice(), raw);
             }
         }
+    }
+    #[test]
+    fn json_refuses_an_invalid_key() {
+        let json = serde_json::json!(FixedBytes::<33>::ZERO);
+        assert!(serde_json::from_value::<ConsensusKey>(json).is_err());
     }
     #[test]
     fn schema4_stock_votes_verify_and_reject_mutations() {

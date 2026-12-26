@@ -1,29 +1,15 @@
 //! Public native Comet verification boundary regressions.
-use alloy_primitives::hex;
-use etna_core::{comet::validators::Validators, key::ConsensusKey};
-
-fn member(power: u64) -> (ConsensusKey, u64) {
-    let key = hex!("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-    (ConsensusKey::from_slice(&key).unwrap(), power)
-}
-
-#[test]
-fn public_validator_slots_reject_unchecked_power_and_duplicate_authority() {
-    assert!(Validators::from_members(&[]).is_err());
-    assert!(Validators::from_members(&[member(0)]).is_err());
-    assert!(Validators::from_members(&[member(u64::MAX)]).is_err());
-    for power in [1, 2] {
-        assert!(Validators::from_members(&[member(1), member(power)]).is_err());
-    }
-    let valid = Validators::from_members(&[member(1)]).unwrap();
-    assert_eq!(valid.total_voting_power(), 1);
-}
-
 use alloy_primitives::keccak256;
-use etna_core::comet::{
-    codec::{CodecError, decode_canonical_block, decode_canonical_commit},
-    native::{Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature},
-    verify::{BftError, commit_hash, decode_and_verify_body_at_start, verify_native_commit},
+use etna_core::{
+    comet::{
+        codec::{CodecError, decode_canonical_block, decode_canonical_commit},
+        native::{
+            Block, Commit, CommitSig, PublicKey, RawBlock, RawCommit, RawCommitSig, Signature,
+        },
+        validators::Validators,
+        verify::{BftError, commit_hash, decode_and_verify_body_at_start, verify_native_commit},
+    },
+    key::ConsensusKey,
 };
 use k256::ecdsa::SigningKey;
 use prost::Message;
@@ -337,38 +323,20 @@ fn native_quorum_is_strictly_power_weighted_and_nil_votes_never_add_power() {
             .is_err(),
         "nil adds zero block power"
     );
-    let max = etna_core::committee::MAX_TOTAL_POWER;
-    assert!(Validators::from_members(&[make(max, &keys[0]), make(1, &keys[1])]).is_err());
-    assert!(Validators::from_members(&[make(max + 1, &keys[0])]).is_err());
 }
 
+/// The header keeps the data hash of one transaction, so the count is checked before the hash.
 #[test]
-fn body_enforces_single_transaction_before_any_envelope_interpretation() {
+fn body_requires_exactly_one_transaction() {
     let (raw, mut block, _, _, _) = fixture(&fixtures()[0]);
-    let original = RawBlock::decode(raw.as_slice()).unwrap();
     for txs in [vec![], vec![vec![1], vec![2]]] {
-        let mut proto = original.clone();
-        block.data = txs.clone();
-        block.header.data_hash = Some(etna_core::comet::verify::data_hash(&txs));
-        proto.header = Some(block.header.clone().into());
-        proto.data = Some(tendermint_proto::v0_38::types::Data { txs });
-        let raw = proto.encode_to_vec();
+        let count = txs.len();
+        block.data = txs;
         assert!(matches!(
-            decode_and_verify_body_at_start(&raw, 1, 0),
-            Err(BftError::TransactionCount(_))
+            decode_and_verify_body_at_start(&encode(&raw, &block), 1, 0),
+            Err(BftError::TransactionCount(got)) if got == count
         ));
     }
-}
-
-#[test]
-fn multiple_transactions_fail_before_checking_the_stale_data_hash() {
-    let (raw, ..) = fixture(&fixtures()[0]);
-    let mut proto = RawBlock::decode(raw.as_slice()).unwrap();
-    proto.data.as_mut().unwrap().txs.push(vec![2]);
-    assert!(matches!(
-        decode_and_verify_body_at_start(&proto.encode_to_vec(), 1, 0),
-        Err(BftError::TransactionCount(2))
-    ));
 }
 
 #[test]

@@ -106,8 +106,12 @@ mod tests {
         let max = crate::committee::MAX_TOTAL_POWER;
         let full = Validators::from_members(&with([max - 2, 1, 1])).unwrap();
         assert_eq!(full.total_voting_power(), max);
-        for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3]] {
+        for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3], [1, 0, 3]] {
             assert_eq!(Validators::from_members(&with(powers)).unwrap_err(), KeyError);
+        }
+        let (key, _) = members(1)[0];
+        for power in [1, 2] {
+            assert_eq!(Validators::from_members(&[(key, 1), (key, power)]).unwrap_err(), KeyError);
         }
     }
 
