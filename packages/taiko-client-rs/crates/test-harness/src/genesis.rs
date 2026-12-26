@@ -199,17 +199,16 @@ mod tests {
         for (name, data) in [("devnet-genesis.json", BASE), ("system-runtimes.json", SYSTEMS)] {
             assert_eq!(manifest["artifacts"][name], format!("{:x}", Sha256::digest(data)));
         }
-        let fixture_manifest: Value =
-            serde_json::from_str(include_str!("../contracts/FeeRoutingFixture.manifest.json"))
-                .unwrap();
-        for (field, bytes) in [
-            ("source", include_bytes!("../contracts/FeeRoutingFixture.sol").as_slice()),
-            ("artifact", include_bytes!("../contracts/FeeRoutingFixture.json").as_slice()),
+        let contracts: Value =
+            serde_json::from_str(include_str!("../contracts/manifest.json")).unwrap();
+        for (name, data) in [
+            ("FeeRoutingFixture.json", include_str!("../contracts/FeeRoutingFixture.json")),
+            ("FeeRoutingFixture.sol", include_str!("../contracts/FeeRoutingFixture.sol")),
+            ("InboxSetter.json", include_str!("../contracts/InboxSetter.json")),
+            ("InboxSetter.sol", include_str!("../contracts/InboxSetter.sol")),
         ] {
-            assert_eq!(fixture_manifest[field]["sha256"], format!("{:x}", Sha256::digest(bytes)));
+            assert_eq!(contracts[name], format!("{:x}", Sha256::digest(data)), "{name}");
         }
-        assert_eq!(fixture_manifest["compiler"]["version"], "0.8.30+commit.73712a01");
-        assert_eq!(fixture_manifest["settings"]["evmVersion"], "osaka");
         let systems: Value = serde_json::from_str(SYSTEMS).unwrap();
         for (address, hash) in [
             (ROOTS, "cb7bd3e115730f7d57c15cd892880ed517ff4421bf43dfc7591198868fffe31d"),

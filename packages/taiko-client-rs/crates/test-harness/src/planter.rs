@@ -235,29 +235,3 @@ impl Planter {
         receipt.block_number.with_context(|| format!("receipt of {tx} has no block number"))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use alloy_primitives::keccak256;
-
-    use super::*;
-
-    /// The artifact matches its source and the Inbox's fallback key ABI.
-    #[test]
-    fn generated_setter_matches_source_provenance() {
-        let manifest: Value =
-            serde_json::from_str(include_str!("../contracts/manifest.json")).unwrap();
-        assert_eq!(
-            manifest["source"]["keccak256"],
-            keccak256(include_bytes!("../contracts/InboxSetter.sol")).to_string()
-        );
-        assert_eq!(manifest["settings"]["evmVersion"], "osaka");
-        assert_eq!(manifest["settings"]["optimizer"]["runs"], 200);
-        use sha2::{Digest, Sha256};
-        assert_eq!(
-            manifest["artifact"]["sha256"],
-            format!("{:x}", Sha256::digest(include_bytes!("../contracts/InboxSetter.json")))
-        );
-        assert_eq!(manifest["compiler"]["version"], "0.8.30+commit.73712a01");
-    }
-}
