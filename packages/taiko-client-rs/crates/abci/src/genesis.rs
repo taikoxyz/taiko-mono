@@ -5,7 +5,6 @@ use alloy_primitives::B256;
 
 use crate::l1::{L1Error, WitnessError};
 
-/// The CometBFT v0.40 `genesis.json` document.
 mod doc;
 
 pub use doc::{
@@ -48,7 +47,6 @@ pub enum GenesisError {
 }
 
 impl From<WitnessError> for GenesisError {
-    /// Boxes `e` into [`GenesisError::Witness`].
     fn from(e: WitnessError) -> Self {
         Self::Witness(Box::new(e))
     }

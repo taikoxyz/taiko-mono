@@ -91,7 +91,6 @@ pub struct DerivationSourceManifest {
 }
 
 impl Default for DerivationSourceManifest {
-    /// Create the default derivation source manifest.
     fn default() -> Self {
         Self { blocks: vec![BlockManifest::default()] }
     }

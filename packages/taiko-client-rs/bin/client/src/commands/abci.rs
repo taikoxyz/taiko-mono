@@ -55,12 +55,10 @@ async fn chain_params(l1: &Url, l2: &Url, config: Option<&Path>) -> Result<Chain
 
 #[async_trait]
 impl Subcommand for AbciSubCommand {
-    /// Return a reference to the common CLI arguments.
     fn common_args(&self) -> &CommonArgs {
         &self.common_flags
     }
 
-    /// Register the ABCI app metrics.
     fn register_metrics(&self) -> Result<()> {
         AbciMetrics::init();
         Ok(())

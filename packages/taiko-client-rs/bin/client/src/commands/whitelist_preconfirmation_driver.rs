@@ -146,19 +146,16 @@ impl WhitelistPreconfirmationDriverSubCommand {
 
 #[async_trait]
 impl Subcommand for WhitelistPreconfirmationDriverSubCommand {
-    /// Returns a reference to the common CLI arguments.
     fn common_args(&self) -> &CommonArgs {
         &self.common_flags
     }
 
-    /// Registers driver metrics with the global registry.
     fn register_metrics(&self) -> Result<()> {
         DriverMetrics::init();
         WhitelistPreconfirmationDriverMetrics::init();
         Ok(())
     }
 
-    /// Runs the whitelist preconfirmation driver.
     async fn run(&self) -> Result<()> {
         self.init_logs()?;
         set_devnet_unzen_override(self.unzen_flags.devnet_unzen_timestamp);

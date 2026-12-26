@@ -125,7 +125,6 @@ pub struct Registration<'a> {
 pub struct Staking {
     /// Every EL: transactions go to each, reads to the first.
     els: Vec<RootProvider>,
-    /// The staking proxy.
     address: Address,
     /// Its immutable staking token, bridged TAIKO.
     token: Address,

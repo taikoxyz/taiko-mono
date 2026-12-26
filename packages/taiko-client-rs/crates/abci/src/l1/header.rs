@@ -69,7 +69,6 @@ impl RawL1Header {
 }
 
 impl From<&Header> for RawL1Header {
-    /// The RLP encoding of an alloy header.
     fn from(header: &Header) -> Self {
         Self::from_raw(alloy_rlp::encode(header).into())
             .expect("an alloy header encodes as a canonical list of at least 15 fields")
@@ -77,12 +76,10 @@ impl From<&Header> for RawL1Header {
 }
 
 impl Encodable for RawL1Header {
-    /// Writes the raw header as one RLP byte string.
     fn encode(&self, out: &mut dyn BufMut) {
         self.raw.encode(out);
     }
 
-    /// Length of the RLP byte string holding the raw header.
     fn length(&self) -> usize {
         self.raw.length()
     }

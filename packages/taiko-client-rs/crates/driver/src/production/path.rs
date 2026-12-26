@@ -34,7 +34,6 @@ pub trait BlockHashReader: Send + Sync {
 
 #[async_trait]
 impl BlockHashReader for Client {
-    /// Fetch the parent hash for the given block number via RPC.
     async fn block_hash_by_number(&self, block_number: u64) -> Result<B256, DriverError> {
         let block = self
             .l2_provider
@@ -70,7 +69,6 @@ impl<A> BlockProductionPath for PreconfirmationPath<A>
 where
     A: PayloadApplier + BlockHashReader + Send + Sync,
 {
-    /// Produce blocks by injecting the preconfirmation payloads.
     async fn produce(
         &self,
         input: ProductionInput,
@@ -156,7 +154,6 @@ impl CanonicalL1ProductionPath {
 
 #[async_trait]
 impl BlockProductionPath for CanonicalL1ProductionPath {
-    /// Produce blocks by processing L1 proposal logs via the derivation pipeline.
     async fn produce(
         &self,
         input: ProductionInput,

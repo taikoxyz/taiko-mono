@@ -147,16 +147,13 @@ fn decode_key(entry: &[u8; 64]) -> Result<ConsensusKey, FallbackKeysError> {
 }
 
 impl TryFrom<Vec<ConsensusKey>> for FallbackKeys {
-    /// The list is empty, too long or not strictly ascending.
     type Error = FallbackKeysError;
-    /// [`FallbackKeys::new`].
     fn try_from(keys: Vec<ConsensusKey>) -> Result<Self, Self::Error> {
         Self::new(keys)
     }
 }
 
 impl From<FallbackKeys> for Vec<ConsensusKey> {
-    /// The keys, in ascending order.
     fn from(keys: FallbackKeys) -> Self {
         keys.0
     }

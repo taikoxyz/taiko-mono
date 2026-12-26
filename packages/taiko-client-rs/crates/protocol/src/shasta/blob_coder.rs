@@ -152,8 +152,6 @@ impl BlobCoder {
 }
 
 impl SidecarCoder for BlobCoder {
-    /// Calculate the number of field elements required to store the given
-    /// data.
     fn required_fe(&self, data: &[u8]) -> usize {
         if data.is_empty() {
             return 0;
@@ -174,7 +172,6 @@ impl SidecarCoder for BlobCoder {
         fes
     }
 
-    /// Code a slice of data into the builder.
     fn code(&mut self, builder: &mut PartialSidecar, data: &[u8]) {
         if data.is_empty() {
             return;
@@ -185,12 +182,8 @@ impl SidecarCoder for BlobCoder {
         }
     }
 
-    /// Finish the sidecar, and commit to the data. This method should empty
-    /// any buffer or scratch space in the coder, and is called by
-    /// [`SidecarBuilder`]'s `take` and `build` methods.
     fn finish(self, _builder: &mut PartialSidecar) {}
 
-    /// Decode all slices of data from the blobs.
     fn decode_all(&mut self, blobs: &[Blob]) -> Option<Vec<Vec<u8>>> {
         if blobs.is_empty() {
             return None;

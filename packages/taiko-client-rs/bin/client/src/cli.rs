@@ -1,9 +1,4 @@
 //! CLI command parser and runner.
-//!
-//! This module provides the main CLI structure and command dispatch logic.
-//! It parses command-line arguments using `clap` and routes to the appropriate
-//! subcommand handler (`abci` or `lander`, among others), which then
-//! runs until it finishes or the process receives SIGINT or SIGTERM.
 
 use std::{future::Future, time::Duration};
 

@@ -16,7 +16,6 @@ pub struct CheckpointResumeHead {
 }
 
 impl Default for CheckpointResumeHead {
-    /// Initializes with no checkpoint head set.
     fn default() -> Self {
         Self { value: AtomicU64::new(CHECKPOINT_HEAD_UNSET) }
     }

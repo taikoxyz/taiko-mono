@@ -210,8 +210,6 @@ fn resolve_checkpoint_forkchoice_status(
 
 #[async_trait::async_trait]
 impl SyncStage for BeaconSyncer {
-    /// Run the beacon sync stage, steering the local execution engine toward the proof-finalized
-    /// block recorded on L1 until the local canonical chain contains it.
     #[instrument(skip(self), name = "beacon_syncer_run")]
     async fn run(&self) -> Result<(), SyncError> {
         // Always clear stale state from previous attempts so event sync cannot accidentally

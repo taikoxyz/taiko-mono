@@ -1,45 +1,25 @@
-#![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]
-#![cfg_attr(test, allow(missing_docs, clippy::missing_docs_in_private_items))]
 //! ABCI++ application for the Etna PoS chain.
 //!
 //! Stock CometBFT orders and finalizes blocks; this crate builds and validates them and drives
 //! alethia-reth through the Engine API. Every L1 fact a block consumes travels inside it as a raw
 //! L1 header plus EIP-1186 proofs, so replay reads no L1 state beyond anchor finality.
 
-/// The ABCI++ application: request dispatch and the per-method handlers.
 pub mod app;
-/// The signing set decision and validator updates, from the portable Etna rules.
 pub mod committee;
-/// Chain parameters: etna-core's definition, built in per L2 chain id, optional TOML override.
 pub mod config;
-/// The execution-engine adapter (Engine API) and payload conversion for alethia-reth.
 pub mod engine;
-/// The CometBFT block envelope codec (`0x06 || rlp([block, anchor])`).
 pub mod envelope;
-/// Fallback key lists obtained by their hash from the own L1, and the Inbox ABI around them.
 pub mod fallback;
-/// A generation's fixed start, read from the Inbox's records.
 pub mod generation;
-/// The CometBFT genesis document.
 pub mod genesis;
-/// L1 storage layout, EIP-1186 proof verification, Inbox witness decoding and the L1 source.
 pub mod l1;
-/// Prometheus metrics of the ABCI app.
 pub mod metrics;
-/// Private single-owner locks on writer storage.
 pub mod ownership;
-/// Header derivation and block-validity predicates.
 pub mod rules;
-/// The socket server: one sequential app worker behind CometBFT's four connections.
 pub mod server;
-/// The persisted app state and its atomic file store.
 pub mod store;
-/// Own-finalized evidence of the last Unzen block handed from the complete derivation driver to the
-/// app.
 pub mod switch;
-/// Plain data shared across modules (witnesses, genesis records, anchor and parent facts).
 pub mod types;
-/// Stock CometBFT transport with native secp256k1eth keys.
 pub mod wire;
 
 #[cfg(test)]

@@ -295,7 +295,6 @@ pub(crate) struct RequestThrottle {
 }
 
 impl Default for RequestThrottle {
-    /// Build a throttle with the default per-hash cooldown window.
     fn default() -> Self {
         Self::new(Duration::from_secs(DEFAULT_REQUEST_COOLDOWN_SECS))
     }

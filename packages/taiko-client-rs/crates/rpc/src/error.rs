@@ -50,7 +50,6 @@ pub enum RpcClientError {
 
 // Manual From implementation for alloy contract Error
 impl From<alloy::contract::Error> for RpcClientError {
-    /// Convert contract call errors into the contract-specific RPC client variant.
     fn from(err: alloy::contract::Error) -> Self {
         RpcClientError::Contract(err.to_string())
     }

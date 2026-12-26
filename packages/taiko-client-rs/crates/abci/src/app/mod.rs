@@ -24,33 +24,19 @@ use crate::{
     store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
 };
 
-/// Checkpoint ancestry of anchor witnesses against the local chain.
 mod checkpoint;
-/// The `FinalizeBlock` and `Commit` handlers.
 mod finalize;
-/// `Info`, `Query` and `CheckTx` handlers.
 mod info;
-/// The `InitChain` handler.
 mod init;
-/// The start of an empty store below a landed checkpoint.
 mod landed;
-/// The `missBitmap` a block's LastCommit gives.
 mod last_commit;
-/// The own L1 source, noting when its finalized head first showed each number.
 mod own_l1;
-/// Completed proposal reads retained across timed-out rounds at the same height.
 mod preparation_cache;
-/// The `PrepareProposal` handler.
 mod prepare;
-/// The `ProcessProposal` handler.
 mod process;
-/// The start decision before the ABCI socket opens, and its publication for the Comet launcher.
 pub mod start;
-/// Switching-network genesis authentication before first-landing trust.
 mod switch;
-/// Whether the committed chain holds the latest landed checkpoint.
 pub mod trust;
-/// Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander.
 mod validate;
 
 #[cfg(test)]

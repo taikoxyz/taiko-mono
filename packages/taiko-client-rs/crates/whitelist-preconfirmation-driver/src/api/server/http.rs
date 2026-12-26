@@ -63,7 +63,6 @@ pub(super) enum RequestBodyReadError {
 }
 
 impl Display for RequestBodyReadError {
-    /// Render a human-readable error used in HTTP responses and logs.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Read(reason) => write!(f, "{reason}"),
@@ -136,7 +135,6 @@ impl ApiHttpError {
 }
 
 impl From<RequestBodyReadError> for ApiHttpError {
-    /// Convert a request-body ingestion failure into an API HTTP boundary error.
     fn from(value: RequestBodyReadError) -> Self {
         Self::ReadBody(value)
     }

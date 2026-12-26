@@ -19,7 +19,6 @@ const FULL_NODE_LABEL: &str = "abci-devnet-full-node";
 /// A deterministic secp256k1eth consensus key.
 #[derive(Clone, Debug)]
 pub struct ValidatorKey {
-    /// The signing key.
     signing: k256::ecdsa::SigningKey,
 }
 
@@ -94,7 +93,6 @@ impl ValidatorKey {
 /// A separate deterministic Ed25519 P2P transport identity.
 #[derive(Clone, Debug)]
 pub struct NodeKey {
-    /// The Ed25519 secret.
     signing: SigningKey,
 }
 impl NodeKey {
@@ -105,7 +103,6 @@ impl NodeKey {
         hasher.update(index.to_be_bytes());
         Self { signing: SigningKey::from_bytes(&hasher.finalize().into()) }
     }
-    /// The transport public key.
     pub fn pubkey(&self) -> B256 {
         self.signing.verifying_key().to_bytes().into()
     }

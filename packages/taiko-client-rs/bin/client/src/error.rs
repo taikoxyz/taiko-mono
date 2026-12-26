@@ -1,20 +1,10 @@
 //! Error types for the CLI.
-//!
-//! This module defines the unified error type [`CliError`] used throughout the CLI binary.
-//! It consolidates errors from downstream crates (rpc, abci) as well as CLI-specific errors like
-//! runtime initialization, signal handling and metrics setup.
 
 use std::path::PathBuf;
 
 use thiserror::Error;
 
 /// Errors that can occur during CLI execution.
-///
-/// This enum covers all error cases in the CLI binary, including:
-/// - Errors propagated from downstream crates (rpc, abci)
-/// - Configuration errors (socket address parsing, chain parameters)
-/// - Runtime errors (tokio runtime initialization, shutdown signal handlers, I/O)
-/// - Metrics initialization errors
 #[derive(Debug, Error)]
 pub enum CliError {
     /// The Unzen driver failed to derive or synchronize.
@@ -33,16 +23,10 @@ pub enum CliError {
     ),
 
     /// Error from the RPC client crate.
-    ///
-    /// Wraps [`rpc::RpcClientError`] for errors occurring during RPC client
-    /// initialization and provider communication.
     #[error(transparent)]
     Rpc(#[from] rpc::RpcClientError),
 
     /// Runtime initialization or I/O error.
-    ///
-    /// Wraps [`std::io::Error`] for errors occurring during tokio runtime
-    /// initialization or general I/O operations.
     #[error("runtime error: {0}")]
     Runtime(#[from] std::io::Error),
 
@@ -99,9 +83,6 @@ pub enum CliError {
 }
 
 /// Result alias for CLI operations.
-///
-/// This type alias simplifies function signatures throughout the CLI binary
-/// by using [`CliError`] as the default error type.
 pub type Result<T> = std::result::Result<T, CliError>;
 
 impl CliError {

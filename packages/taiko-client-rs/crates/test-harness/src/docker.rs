@@ -80,7 +80,6 @@ impl DockerEnv {
         Ok(env)
     }
 
-    /// The network name.
     pub(crate) fn network(&self) -> &str {
         &self.network
     }

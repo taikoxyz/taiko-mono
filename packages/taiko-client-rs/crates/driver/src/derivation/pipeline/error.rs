@@ -89,7 +89,6 @@ pub enum DerivationError {
 }
 
 impl From<RpcError<TransportErrorKind>> for DerivationError {
-    /// Convert transport-backed RPC errors into the shared RPC error variant.
     fn from(err: RpcError<TransportErrorKind>) -> Self {
         DerivationError::Rpc(err.into())
     }

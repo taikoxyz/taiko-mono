@@ -26,7 +26,6 @@ use crate::{
     types::{AnchorState, ParentInfo},
 };
 
-/// Deployment-core ruleset selection and planned-stop enforcement.
 mod upgrade;
 pub use upgrade::{check_rules_schedule, check_supported_rules};
 
@@ -247,7 +246,6 @@ pub enum RuleViolation {
 }
 
 impl From<ExtraDataError> for RuleViolation {
-    /// Maps each codec error to its `ExtraData*` violation.
     fn from(error: ExtraDataError) -> Self {
         match error {
             ExtraDataError::Length(len) => Self::ExtraDataLength { len },

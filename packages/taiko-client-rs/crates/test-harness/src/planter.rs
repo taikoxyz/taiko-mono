@@ -101,9 +101,7 @@ impl InboxValues {
 /// Writes Inbox storage into anvil (see the module docs).
 #[derive(Clone, Debug)]
 pub struct Planter {
-    /// The anvil provider.
     l1: RootProvider,
-    /// The Inbox address.
     inbox: Address,
     /// Serializes [`NextBlock`] sections (pause / write / mine / resume).
     mining: Arc<Mutex<()>>,
@@ -261,7 +259,6 @@ impl Planter {
 /// A section with interval mining paused whose writes land in block [`NextBlock::number`].
 #[derive(Debug)]
 pub struct NextBlock {
-    /// The planter.
     planter: Planter,
     /// The number the next mined block will have.
     number: u64,
