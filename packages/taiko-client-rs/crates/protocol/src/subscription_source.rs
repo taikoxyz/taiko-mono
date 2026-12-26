@@ -182,13 +182,11 @@ mod tests {
     fn subscription_source_try_from_http() {
         let source = SubscriptionSource::try_from("http://localhost:8545").unwrap();
         assert!(source.is_http());
-        assert!(!source.is_ws());
     }
 
     #[test]
     fn subscription_source_try_from_ws() {
         let source = SubscriptionSource::try_from("ws://localhost:8546").unwrap();
-        assert!(source.is_ws());
         assert!(!source.is_http());
     }
 

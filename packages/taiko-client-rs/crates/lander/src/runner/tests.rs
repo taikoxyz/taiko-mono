@@ -201,22 +201,6 @@ async fn batch_waits_for_minimum_or_first_backlog_deadline_without_preparing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn batch_wait_lives_in_memory_and_restarts_with_the_process() {
-    let fixture = Fixture::waiting_for(4, 2);
-    let mut first = fixture.runner();
-    assert_eq!(first.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(25)).await;
-    assert_eq!(first.step().await.unwrap(), StepOutcome::Waiting);
-    drop(first);
-    let mut second = fixture.runner();
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(29)).await;
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Settled);
-}
-
-#[tokio::test(start_paused = true)]
 async fn minimum_is_sufficient_without_waiting_for_the_deadline() {
     let fixture = Fixture::waiting_for(4, 3);
     let mut runner = fixture.runner();

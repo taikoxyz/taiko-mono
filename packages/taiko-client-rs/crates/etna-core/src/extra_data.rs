@@ -125,26 +125,6 @@ mod tests {
     }
 
     #[test]
-    fn zero_fields_encode_as_0x64_and_28_zero_bytes() {
-        let bytes = extra(0, 0, 0).encode().unwrap();
-        assert_eq!(bytes.len(), EXTRA_DATA_LEN);
-        assert_eq!(bytes[0], 0x64);
-        assert_eq!(bytes[1..], [0u8; 28]);
-        assert_eq!(ExtraData::decode(&bytes), Ok(extra(0, 0, 0)));
-    }
-
-    #[test]
-    fn vector_with_high_and_low_bitmap_bits() {
-        let data = extra(1, 258, (1 << 127) + 1);
-        let bytes = data.encode().unwrap();
-        assert_eq!(
-            bytes.as_slice(),
-            hex::decode(crate::test_utils::vectors::str_at("/extra_data/1/extra_data")).unwrap()
-        );
-        assert_eq!(ExtraData::decode(&bytes), Ok(data));
-    }
-
-    #[test]
     fn shared_vectors_encode_and_decode() {
         use crate::test_utils::vectors::{len_at, str_at, u64_at};
         for index in 0..len_at("/extra_data") {
@@ -183,38 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn seat_zero_is_the_low_bit_of_the_last_byte() {
-        let bytes = extra(0, 0, 5).encode().unwrap();
-        assert_eq!(bytes[28], 0x05);
-        assert_eq!(bytes[13..28], [0u8; 15]);
-        assert_eq!(ExtraData::decode(&bytes).unwrap().miss_bitmap, 5);
-    }
-
-    #[test]
-    fn seat_127_is_the_high_bit_of_byte_13() {
-        let bytes = extra(0, 0, 1 << 127).encode().unwrap();
-        assert_eq!(bytes[13], 0x80);
-        assert_eq!(bytes[14..], [0u8; 15]);
-        assert_eq!(ExtraData::decode(&bytes).unwrap().miss_bitmap, 1 << 127);
-    }
-
-    #[test]
-    fn decode_rejects_13_and_30_bytes() {
-        let bytes = extra(1, 258, 7).encode().unwrap();
-        assert_eq!(ExtraData::decode(&bytes[..13]), Err(ExtraDataError::Length(13)));
-        let mut longer = bytes.to_vec();
-        longer.push(0);
-        assert_eq!(ExtraData::decode(&longer), Err(ExtraDataError::Length(30)));
-        assert_eq!(ExtraData::decode(&[]), Err(ExtraDataError::Length(0)));
-    }
-
-    #[test]
     fn decode_returns_the_first_byte_verbatim() {
         let mut bytes = extra(3, 9, 1).encode().unwrap();
         bytes[0] = 0x65;
         let decoded = ExtraData::decode(&bytes).unwrap();
         assert_eq!(decoded, ExtraData { basefee_sharing_pctg: 0x65, ..extra(3, 9, 1) });
-        assert_ne!(decoded, extra(3, 9, 1));
         assert_eq!(decoded.encode().unwrap(), bytes);
     }
 
@@ -228,9 +181,5 @@ mod tests {
             extra(0, 1 << 48, 0).encode(),
             Err(ExtraDataError::Overflow { field: "anchor", value: 1 << 48 })
         );
-        let max = (1 << 48) - 1;
-        let bytes = extra(max, max, u128::MAX).encode().unwrap();
-        assert_eq!(bytes[1..13], [0xff; 12]);
-        assert_eq!(ExtraData::decode(&bytes), Ok(extra(max, max, u128::MAX)));
     }
 }

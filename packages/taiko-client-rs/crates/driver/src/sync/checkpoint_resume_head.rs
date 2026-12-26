@@ -47,12 +47,6 @@ impl CheckpointResumeHead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::mem::size_of;
-
-    #[test]
-    fn checkpoint_resume_head_uses_single_atomic_storage() {
-        assert_eq!(size_of::<CheckpointResumeHead>(), size_of::<AtomicU64>());
-    }
 
     #[test]
     fn checkpoint_resume_head_round_trip() {

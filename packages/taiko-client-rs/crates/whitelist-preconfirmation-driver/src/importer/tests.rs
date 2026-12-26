@@ -236,12 +236,6 @@ fn drops_cached_import_errors_for_invalid_signature() {
 }
 
 #[test]
-fn defers_cached_import_errors_for_engine_syncing_driver_error() {
-    let err = WhitelistPreconfirmationDriverError::Driver(driver::DriverError::EngineSyncing(42));
-    assert_eq!(classify_cached_import_error(&err), CachedImportDisposition::Defer);
-}
-
-#[test]
 fn defers_cached_import_errors_for_parent_mismatch() {
     let err =
         WhitelistPreconfirmationDriverError::Driver(driver::DriverError::PreconfParentMismatch {

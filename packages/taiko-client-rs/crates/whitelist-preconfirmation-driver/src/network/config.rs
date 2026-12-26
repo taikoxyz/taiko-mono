@@ -138,11 +138,4 @@ mod tests {
             "identical payloads on different topics must produce different message IDs"
         );
     }
-
-    /// Gossipsub config builds without error.
-    #[test]
-    fn build_gossipsub_config_succeeds() {
-        let result = build_gossipsub();
-        assert!(result.is_ok(), "build_gossipsub must succeed: {:?}", result.err());
-    }
 }

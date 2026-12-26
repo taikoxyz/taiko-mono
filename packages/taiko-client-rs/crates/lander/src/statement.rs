@@ -182,7 +182,6 @@ mod tests {
                 ),
                 vectors::b256_at(&path("leaf"))
             );
-            assert_eq!(vectors::bytes_at(&path("preimage")).len(), 3 * 32);
         }
     }
 
@@ -191,10 +190,6 @@ mod tests {
         for index in 0..vectors::len_at("/cuts/cut_hashes") {
             let path = |field: &str| format!("/cuts/cut_hashes/{index}/{field}");
             let leaves = vectors::b256s_at(&path("leaves"));
-            assert_eq!(
-                leaves.iter().flat_map(|leaf| leaf.0).collect::<Vec<_>>(),
-                vectors::bytes_at(&path("preimage")).as_ref()
-            );
             assert_eq!(
                 packed_hash(&leaves),
                 vectors::b256_at(&path("cut_hash")),

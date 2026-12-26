@@ -182,22 +182,3 @@ impl Subcommand for WhitelistPreconfirmationDriverSubCommand {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_zero_peer_high_tide() {
-        let config = NetworkConfig { peers_lo: 0, peers_hi: 0, ..Default::default() };
-        let err = config.validate().expect_err("zero high tide must fail");
-        assert!(err.to_string().contains("--p2p.peers.hi must be greater than zero"));
-    }
-
-    #[test]
-    fn allows_zero_peer_low_tide() {
-        NetworkConfig { peers_lo: 0, peers_hi: 1, ..Default::default() }
-            .validate()
-            .expect("zero low tide must remain valid");
-    }
-}

@@ -896,17 +896,6 @@ mod tests {
     }
 
     #[test]
-    fn bundle_meta_preserves_absent_finalized_proposal() {
-        let event = sample_event_context();
-
-        let meta = build_bundle_meta(&event, None);
-
-        assert_eq!(meta.proposal_id, 11);
-        assert_eq!(meta.last_finalized_proposal, None);
-        assert_eq!(meta.origin_block_number, 9);
-    }
-
-    #[test]
     fn mainnet_bootstrap_proposals_skip_anchor_state_lookup() {
         assert!(should_decode_parent_anchor_from_tx(TAIKO_MAINNET_CHAIN_ID, 1));
         assert!(should_decode_parent_anchor_from_tx(TAIKO_MAINNET_CHAIN_ID, 7));

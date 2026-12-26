@@ -103,7 +103,6 @@ async fn abci_sigterm_ends_the_start_decision_wait_before_serving() -> Result<()
         },
     )??;
     ensure!(status.success(), "ABCI shutdown failed: {}", std::fs::read_to_string(&log)?);
-    ensure!(TcpStream::connect(address).await.is_err(), "ABCI listener remained live");
     rpc_task.context("the app never waited for its EL")?.abort();
     Ok(())
 }

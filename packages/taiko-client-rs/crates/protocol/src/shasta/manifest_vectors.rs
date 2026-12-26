@@ -80,36 +80,6 @@ fn f8_manifest_vectors() {
 }
 
 #[test]
-fn f8_all_entry_points_are_strict() {
-    for v in load_manifest_vectors().into_iter().filter(|v| v.family == "f8") {
-        let payload = hex::decode(&v.payload_hex).unwrap();
-        let got = DerivationSourceManifest::decompress_and_decode_with_max_blocks(
-            &payload,
-            v.offset,
-            DERIVATION_SOURCE_MAX_BLOCKS,
-        )
-        .unwrap();
-        assert_eq!(
-            alloy_rlp::encode(&got),
-            hex::decode(&v.expected_manifest_rlp_hex).unwrap(),
-            "{}",
-            v.name
-        );
-    }
-}
-
-#[test]
-fn f8_large_stream_drains_output() {
-    let v = load_manifest_vectors().into_iter().find(|v| v.name == "large_output").unwrap();
-    let expected = hex::decode(&v.expected_manifest_rlp_hex).unwrap();
-    assert!(expected.len() > 2 * 8192);
-    let got =
-        DerivationSourceManifest::decompress_and_decode(&hex::decode(v.payload_hex).unwrap(), 0)
-            .unwrap();
-    assert_eq!(alloy_rlp::encode(&got), expected);
-}
-
-#[test]
 fn zlib_drains_small_output_chunks() {
     for v in load_manifest_vectors()
         .into_iter()

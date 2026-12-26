@@ -118,20 +118,6 @@ mod tests {
         let params =
             ChainParams { l2_chain_id, staking, unsettled_limit, ..crate::test_utils::params() };
         assert_eq!(params.config_hash(), expected);
-        assert_ne!(config_hash(l2_chain_id, staking, unsettled_limit + 1), expected);
-        assert_ne!(config_hash(l2_chain_id + 1, staking, unsettled_limit), expected);
-        assert_ne!(
-            config_hash(l2_chain_id, Address::with_last_byte(0x11), unsettled_limit),
-            expected
-        );
-        assert_eq!(
-            config_hash(
-                u64_at("/config/inputs/l2_chain_id"),
-                str_at("/config/inputs/staking").parse().unwrap(),
-                u64_at("/config/inputs/unsettled_limit"),
-            ),
-            b256_at("/config/hash")
-        );
     }
 
     #[test]

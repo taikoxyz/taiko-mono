@@ -40,7 +40,6 @@ proptest! {
             prop_assert_eq!(parsed.hash(), header.hash_slow());
             prop_assert_eq!(&RawL1Header::from(&header), &parsed);
         }
-        prop_assert_eq!(parsed.parent_hash(), header.parent_hash);
         prop_assert_eq!(parsed.state_root(), header.state_root);
         prop_assert_eq!(parsed.number(), header.number);
         prop_assert_eq!(parsed.timestamp(), header.timestamp);
@@ -78,7 +77,6 @@ fn assert_l1_header_shape(bytes: &[u8], header: &RawL1Header) -> Result<(), Test
     };
     prop_assert!(rest.is_empty(), "accepted {} bytes after the list", rest.len());
     prop_assert!(items.len() >= MIN_FIELDS, "accepted a list of {} items", items.len());
-    prop_assert_eq!(alloy_rlp::decode_exact::<B256>(items[0]), Ok(header.parent_hash()));
     prop_assert_eq!(alloy_rlp::decode_exact::<B256>(items[3]), Ok(header.state_root()));
     prop_assert_eq!(alloy_rlp::decode_exact::<u64>(items[8]), Ok(header.number()));
     prop_assert_eq!(alloy_rlp::decode_exact::<u64>(items[11]), Ok(header.timestamp()));

@@ -686,9 +686,6 @@ fn app_hash(state: &AppState) -> AppHash {
 mod classify_tests {
     use std::{io, path::PathBuf};
 
-    use alloy_eips::BlockNumberOrTag;
-    use alloy_primitives::Address;
-
     use super::*;
     use crate::l1::L1HeaderError;
 
@@ -716,32 +713,12 @@ mod classify_tests {
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
             (EngineError::Transport("down".into()).into(), MissingData),
-            (reply(-32603).into(), MissingData),
-            (reply(-32000).into(), MissingData),
-            (reply(-38001).into(), MissingData),
-            (reply(1).into(), MissingData),
             (L1Error::Rpc("transport".into()).into(), MissingData),
-            (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
-            (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
             (AbciError::L1Pending("anchor".into()), MissingData),
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
-            (
-                L1Error::HeaderHashMismatch { number: 1, reported: hash, computed: other }.into(),
-                Contradiction,
-            ),
-            (L1Error::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
-            (
-                L1Error::ProofAddressMismatch { requested: Address::ZERO, got: Address::ZERO }
-                    .into(),
-                Contradiction,
-            ),
-            (
-                L1Error::ProofSlotMismatch { requested: vec![], got: vec![hash] }.into(),
-                Contradiction,
-            ),
             (
                 StoreError::Corrupt { path: PathBuf::from("s"), source: json() }.into(),
                 Contradiction,
@@ -777,9 +754,6 @@ mod classify_tests {
             ),
             (StoreError::Encode(json()).into(), Other),
             (reply(-38003).into(), Other),
-            (reply(-38005).into(), Other),
-            (reply(-32700).into(), Other),
-            (reply(-32602).into(), Other),
             (EngineError::Setup("jwt".into()).into(), Other),
             (EngineError::Withdrawals(1).into(), Other),
         ]

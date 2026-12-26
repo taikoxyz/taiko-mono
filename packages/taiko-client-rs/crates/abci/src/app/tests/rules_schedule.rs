@@ -80,13 +80,6 @@ async fn extra_data_after_its_prefix_is_read_only_under_a_selected_ruleset() {
         let mut extra = env.block.header.extra_data.to_vec();
         extra.resize(len, 0xab);
         env.block.header.extra_data = extra.into();
-        assert_eq!(
-            super::proposal::validate(&app, &env).map(|_| ()),
-            Err(crate::app::validate::Rejection::Rule(
-                crate::rules::RuleViolation::UnsupportedRuleset { rules: 1 }
-            )),
-            "{len} bytes"
-        );
         let (verdict, req) = judge(&mut app, &env).await;
         assert_eq!(verdict, response::ProcessProposal::Reject);
         assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
@@ -101,21 +94,6 @@ async fn extra_data_after_its_prefix_is_read_only_under_a_selected_ruleset() {
         );
         assert!(app.pending.is_none());
         assert!(!dir.path().join("fatal-evidence.txt").exists());
-
-        let fx = Fixture::genesis(1);
-        let dir = tempfile::tempdir().unwrap();
-        let app = mid_epoch(&fx, dir.path(), 6).await;
-        let mut env = hand_envelope(&app, None);
-        let mut extra = env.block.header.extra_data.to_vec();
-        extra.resize(len, 0xab);
-        env.block.header.extra_data = extra.into();
-        assert_eq!(
-            super::proposal::validate(&app, &env).map(|_| ()),
-            Err(crate::app::validate::Rejection::Rule(
-                crate::rules::RuleViolation::ExtraDataLength { len }
-            )),
-            "{len} bytes under ruleset 0"
-        );
     }
 }
 

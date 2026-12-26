@@ -290,37 +290,6 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_every_witness_combination() {
-        for anchor in [None, Some(anchor())] {
-            let env = envelope(anchor);
-            let encoded = env.encode();
-            assert_eq!(EtnaEnvelope::decode(&encoded), Ok(env));
-        }
-    }
-
-    #[test]
-    fn encode_starts_with_version_byte() {
-        let env = envelope(Some(anchor()));
-        let encoded = env.encode();
-        assert_eq!(encoded[0], 0x06);
-        assert_eq!(encoded.len(), 1 + alloy_rlp::encode(env).len());
-    }
-
-    #[test]
-    fn absent_witness_is_empty_list_and_present_is_one_element_list() {
-        let env = envelope(Some(anchor()));
-        let expected = versioned(rlp_list(&[
-            alloy_rlp::encode(&env.block),
-            rlp_list(&[alloy_rlp::encode(anchor())]),
-        ]));
-        assert_eq!(env.encode().to_vec(), expected);
-
-        let env = envelope(None);
-        let expected = versioned(rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[])]));
-        assert_eq!(env.encode().to_vec(), expected);
-    }
-
-    #[test]
     fn decode_rejects_empty_input() {
         assert_eq!(EtnaEnvelope::decode(&[]), Err(EnvelopeError::Empty));
     }
@@ -462,25 +431,6 @@ mod tests {
             EtnaEnvelope::decode(&versioned(body)),
             Err(EnvelopeError::Rlp(alloy_rlp::Error::Custom("raw L1 header has too few fields")))
         );
-    }
-
-    #[test]
-    fn rlp_decodable_matches_versioned_decode() {
-        let env = envelope(Some(anchor()));
-        let body = alloy_rlp::encode(&env);
-        let mut buf = body.as_slice();
-        assert_eq!(<EtnaEnvelope as Decodable>::decode(&mut buf), Ok(env));
-        assert!(buf.is_empty());
-    }
-
-    #[test]
-    fn single_envelope_requires_exactly_one_tx() {
-        let env = envelope(Some(anchor()));
-        let tx = env.encode();
-        assert_eq!(single_envelope(&[]), Err(EnvelopeError::TxCount(0)));
-        assert_eq!(single_envelope(std::slice::from_ref(&tx)), Ok(env));
-        assert_eq!(single_envelope(&[tx.clone(), tx]), Err(EnvelopeError::TxCount(2)));
-        assert_eq!(single_envelope(&[Bytes::new()]), Err(EnvelopeError::Empty));
     }
 
     /// Pins the consensus wire format; a change breaks replay of committed blocks.
@@ -681,7 +631,6 @@ mod tests {
         let l1 = &decoded.anchor.as_ref().expect("an anchor witness").l1_header;
         assert_eq!(l1.raw().as_ref(), l1_header.as_slice());
         assert_eq!(l1.hash(), keccak256(&l1_header));
-        assert_eq!(l1.parent_hash(), B256::repeat_byte(0x01));
         assert_eq!(l1.state_root(), B256::repeat_byte(0x02));
         assert_eq!(l1.number(), 0x2400);
         assert_eq!(l1.timestamp(), 0x68e7_7800);

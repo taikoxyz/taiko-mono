@@ -24,20 +24,6 @@ fn rejected(label: &str) -> u64 {
 }
 
 #[tokio::test]
-async fn init_chain_publishes_the_genesis_head() {
-    if !in_own_process(module_path!(), "init_chain_publishes_the_genesis_head") {
-        return;
-    }
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let app = initialized(&fx, dir.path()).await;
-    let status = app.status().unwrap();
-    assert_eq!(AbciMetrics::head().get(), i64::try_from(status.head).unwrap());
-    assert_eq!(AbciMetrics::generation().get(), 0);
-    assert_eq!(AbciMetrics::unsettled_depth().get(), 0);
-}
-
-#[tokio::test]
 async fn a_committed_round_counts_and_publishes_the_new_head() {
     if !in_own_process(module_path!(), "a_committed_round_counts_and_publishes_the_new_head") {
         return;

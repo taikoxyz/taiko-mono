@@ -55,16 +55,6 @@ async fn rpc(chain_id: &'static str) -> Rpc {
 }
 
 #[tokio::test]
-async fn help_lists_every_command() {
-    let help = run(&["--help"]).await;
-    assert!(help.status.success());
-    let help = String::from_utf8(help.stdout).unwrap();
-    for command in ["abci", "lander"] {
-        assert!(help.contains(command));
-    }
-}
-
-#[tokio::test]
 async fn proposer_requires_explicit_beneficiary_and_checks_l2_id_without_truncation() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("app");

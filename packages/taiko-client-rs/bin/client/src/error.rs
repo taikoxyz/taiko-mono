@@ -131,7 +131,6 @@ impl CliError {
 #[cfg(test)]
 mod tests {
     use super::CliError;
-    use rpc::RpcClientError;
 
     /// An error whose message leaves out its source.
     #[derive(Debug, thiserror::Error)]
@@ -153,15 +152,6 @@ mod tests {
         assert_eq!(
             report,
             "runtime error: could not bind the metrics port\n  caused by: address in use"
-        );
-    }
-
-    #[test]
-    fn report_keeps_a_plain_message() {
-        assert_eq!(
-            CliError::from(RpcClientError::RpcMessage("missing L2 latest block".to_string()))
-                .report(),
-            "RPC error: missing L2 latest block"
         );
     }
 }

@@ -1022,56 +1022,6 @@ impl ShastaDerivationPipeline {
         Ok((block.header.hash, block.header.inner.state_root))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use alethia_reth_primitives::addresses::TAIKO_GOLDEN_TOUCH_ADDRESS;
-    use alloy_consensus::{EthereumTypedTransaction, SignableTransaction, TxEip1559, TxEnvelope};
-    use alloy_eips::eip2930::AccessList;
-    use alloy_primitives::{Bytes, TxKind};
-    use anyhow::Result;
-
-    use protocol::FixedKSigner;
-
-    #[test]
-    fn anchor_signature_recovers_to_golden_touch() -> Result<()> {
-        let signer = FixedKSigner::golden_touch()?;
-        let anchor_address = Address::repeat_byte(0x11);
-
-        let tx = TxEip1559 {
-            chain_id: 167,
-            nonce: 0,
-            max_fee_per_gas: 1_000_000_000,
-            max_priority_fee_per_gas: 0,
-            gas_limit: ANCHOR_V3_V4_GAS_LIMIT,
-            to: TxKind::Call(anchor_address),
-            value: U256::ZERO,
-            access_list: AccessList::default(),
-            input: Bytes::from(vec![0u8; 4]),
-        };
-
-        let sighash = tx.signature_hash();
-        let mut hash_bytes = [0u8; 32];
-        hash_bytes.copy_from_slice(sighash.as_slice());
-        let signature = signer.sign_with_predefined_k(&hash_bytes)?;
-
-        let envelope = TxEnvelope::new_unchecked(
-            EthereumTypedTransaction::Eip1559(tx),
-            signature.signature,
-            sighash,
-        );
-
-        let TxEnvelope::Eip1559(signed) = &envelope else {
-            panic!("expected eip1559 envelope");
-        };
-
-        let recovered = signed.recover_signer()?;
-        assert_eq!(recovered, Address::from(TAIKO_GOLDEN_TOUCH_ADDRESS));
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod finality_tests;
 

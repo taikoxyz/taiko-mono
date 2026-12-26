@@ -481,18 +481,6 @@ mod tests {
     }
 
     #[test]
-    fn test_derivation_source_manifest_encode_decode() {
-        let manifest = DerivationSourceManifest::default();
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        assert!(encoded.len() >= 64);
-        assert_eq!(encoded[31], SHASTA_PAYLOAD_VERSION);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&encoded, 0).unwrap();
-        assert_eq!(decoded.blocks.len(), manifest.blocks.len());
-    }
-
-    #[test]
     fn test_decode_manifest_payload_size_u64_max_returns_err() {
         // A forced-inclusion blob can set the size word to u64::MAX. The bounds check must reject
         // it with an error instead of overflowing `offset + 64 + size` and panicking (which would

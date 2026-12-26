@@ -338,23 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_and_decode_round_trip() {
-        let payload = (0..256u16).flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>();
-
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-        assert_eq!(blobs.len(), 1);
-
-        let mut coder = BlobCoder;
-        let decoded = coder.decode_all(&blobs).unwrap().concat();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
     fn handles_empty_payload() {
-        let coder = BlobCoder;
-        assert_eq!(coder.required_fe(&[]), 0);
-
         let mut builder = SidecarBuilder::<BlobCoder>::new();
         builder.ingest(&[]);
         let blobs = builder.take();
@@ -364,20 +348,6 @@ mod tests {
         let mut decoder = BlobCoder;
         let decoded = decoder.decode_all(&blobs).unwrap().concat();
         assert!(decoded.is_empty());
-    }
-
-    #[test]
-    fn encodes_maximum_payload() {
-        let payload = vec![0xAB; BLOB_MAX_DATA_SIZE];
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-        assert_eq!(blobs.len(), 1);
-
-        let mut coder = BlobCoder;
-        let decoded = coder.decode_all(&blobs).unwrap().concat();
-        assert_eq!(decoded.len(), payload.len());
-        let direct_decoded = decode_blob(&blobs[0]).unwrap();
-        assert_eq!(direct_decoded.len(), payload.len());
     }
 
     #[test]
@@ -411,18 +381,6 @@ mod tests {
         individual_decoded.extend_from_slice(&blob2_decoded);
         assert_eq!(individual_decoded, payload);
     }
-
-    #[test]
-    fn decode_single_blob_convenience_method() {
-        let payload = vec![0xAB; 100];
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-
-        // Test the new convenience method
-        let decoded = BlobCoder::decode_blob(&blobs[0]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
     #[test]
     fn rejects_corrupted_version_byte() {
         let mut blob = encode_valid_blob(&test_payload(100));

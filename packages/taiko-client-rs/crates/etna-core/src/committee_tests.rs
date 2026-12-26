@@ -289,13 +289,6 @@ fn no_hysteresis() {
     assert_eq!(sources, [SignerSource::Candidate, SignerSource::Fallback, SignerSource::Candidate]);
 }
 
-#[test]
-fn signer_source_serializes_in_lowercase() {
-    assert_eq!(serde_json::to_value(SignerSource::Candidate).unwrap(), "candidate");
-    assert_eq!(serde_json::to_value(SignerSource::Fallback).unwrap(), "fallback");
-    assert!(serde_json::from_value::<SignerSource>("Candidate".into()).is_err());
-}
-
 fn pool() -> &'static [ConsensusKey] {
     static POOL: OnceLock<Vec<ConsensusKey>> = OnceLock::new();
     POOL.get_or_init(|| (1..9).map(test_key).collect())

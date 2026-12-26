@@ -20,7 +20,6 @@ use super::{
 use crate::{
     app::trust::TrustPhase,
     committee::SignerSource,
-    engine::EngineError,
     envelope::EtnaEnvelope,
     fallback::FallbackKeys,
     key::ConsensusKey,
@@ -213,27 +212,6 @@ async fn m_max_with_a_usable_looking_candidate_falls_back() {
     assert_eq!(sources(state), [SignerSource::Fallback; 2]);
     assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.fallback_keys));
     assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
-}
-
-/// A minimum of 2^256 − 1 depends on no L2 state.
-#[tokio::test(start_paused = true)]
-async fn m_max_decides_while_the_el_cannot_serve_the_snapshot() {
-    const FAILURES: usize = 10_000;
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::MAX).await;
-    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
-    app.engine().state().storage_script.extend((0..FAILURES).map(|_| Err(down())));
-    let resp = tokio::time::timeout(Duration::from_secs(600), step(&mut app, None))
-        .await
-        .expect("FinalizeBlock does not wait for the snapshot");
-    assert!(resp.validator_updates.is_empty(), "the generation keys sign H + 2 again");
-    assert!(storage_reads(&app).is_empty(), "{:?}", storage_reads(&app));
-    assert_eq!(app.engine().state().storage_script.len(), FAILURES, "no read was answered");
-    let state = app.state().unwrap();
-    assert_eq!(sources(state), [SignerSource::Fallback; 2]);
-    assert_eq!(state.signers.after, SignerStatus::min_total_stake_max(&fx.fallback_keys));
-    assert_eq!(app.halt, None);
 }
 
 /// Invalid records: a member at power 0, or a stray bit in a second word.

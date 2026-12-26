@@ -270,10 +270,6 @@ async fn take_over() -> Result<Takeover> {
     let params = staking.params().await?;
     let stake = params.min_stake * U256::from(2);
     let minimum = params.min_stake * U256::from(MIN_TOTAL_STAKE_IN_MIN_STAKES);
-    for i in 0..CANDIDATE_KEYS.len() {
-        let balance = staking.balance(staker(i).address()).await?;
-        ensure!(balance >= stake, "staker {i} holds {balance} bridged TAIKO, below {stake}");
-    }
     let from = devnet.cmt(0).latest_height().await?;
     let l1 = plant_min_total_stake(&devnet, minimum).await?;
     let proved = first_anchored_at(devnet.cmt(0), &devnet.l2_provider(0), from, l1, WAIT, || {

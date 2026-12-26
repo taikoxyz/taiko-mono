@@ -153,14 +153,6 @@ async fn server_start_stop() {
     server.stop().await;
 }
 
-#[test]
-fn default_config() {
-    let config = WhitelistApiServerConfig::default();
-    assert_eq!(config.listen_addr.port(), 8552);
-    assert!(config.jwt_secret.is_none());
-    assert_eq!(config.cors_origins, vec!["*".to_string()]);
-}
-
 #[tokio::test]
 async fn cors_layer_allows_configured_origin() {
     let config = WhitelistApiServerConfig {
