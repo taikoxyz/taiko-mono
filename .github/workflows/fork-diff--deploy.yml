@@ -1,0 +1,99 @@
+name: Fork Diff
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/fork-diff--deploy.yml"
+      - "packages/fork-diff/**"
+    branches-ignore:
+      - release-please--branches--**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && !startsWith(github.head_ref, 'release-please')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read tag versions from JSON
+        run: |
+          echo "TAG_VERSION=$(jq -r '.tagVersion' packages/fork-diff/version_config.json)" >> "$GITHUB_ENV"
+          echo "TAIKO_GETH_VERSION=$(jq -r '.gethVersion' packages/fork-diff/version_config.json)" >> "$GITHUB_ENV"
+
+      - name: Clone forkdiff
+        run: git clone --branch patch-1 https://github.com/taikoxyz/forkdiff.git
+
+      - name: Clone taiko-geth
+        run: git clone --branch ${{ env.TAIKO_GETH_VERSION }} https://github.com/taikoxyz/taiko-geth.git
+
+      - name: Clone go-ethereum
+        run: git clone --branch ${{ env.TAG_VERSION }} https://github.com/ethereum/go-ethereum.git
+
+      - name: Replace tag versions in configuration file
+        run: |
+          sed -i "s/{{ TAG_VERSION }}/${{ env.TAG_VERSION }}/g" packages/fork-diff/fork.yaml
+          sed -i "s/{{ TAIKO_GETH_VERSION }}/${{ env.TAIKO_GETH_VERSION }}/g" packages/fork-diff/fork.yaml
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Generate index.html with forkdiff
+        run: |
+          cat packages/fork-diff/fork.yaml
+          cp packages/fork-diff/fork.yaml forkdiff/fork.yaml
+          cd forkdiff
+          go run main.go -repo ../taiko-geth/ -upstream-repo ../go-ethereum/
+
+      - name: Upload the page
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fork-diff
+          path: forkdiff/index.html
+          if-no-files-found: error
+
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment: fork-diff-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_FORK_DIFF }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the page to the Vercel project root
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fork-diff
+          path: packages/fork-diff
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@69.5.0
+
+      - name: Sign in to Vercel with OIDC
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        with:
+          team: ${{ secrets.VERCEL_ORG_ID }}
+
+      - name: Deploy to Vercel
+        run: vercel deploy --prod --yes
