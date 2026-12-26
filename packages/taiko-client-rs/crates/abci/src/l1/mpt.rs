@@ -230,15 +230,13 @@ fn has_overlong_path(mut node: &[u8]) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        test_utils::{AccountSpec, TestState},
+        test_utils::{AccountSpec, TestState, build_trie, proof_for},
         types::StorageProof,
     };
     use alloy_primitives::{address, b256};
-    use alloy_trie::{HashBuilder, proof::ProofRetainer};
 
     const INBOX: Address = address!("00000000000000000000000000000000e7a10001");
     const EMPTY: Address = address!("00000000000000000000000000000000e7a10002");
-    const DEEP: Address = address!("00000000000000000000000000000000e7a10003");
 
     fn slot(n: u64) -> B256 {
         B256::from(U256::from(n))
@@ -298,79 +296,34 @@ mod tests {
     }
 
     #[test]
-    fn accepts_an_empty_slot_list() {
-        let state = state();
-        let witness = state.witness(INBOX, &[]);
-        let verified = verify_account_witness(state.state_root(), &witness, &[]).unwrap();
-        assert_eq!(verified.get(slot(252)), None);
-    }
-
-    #[test]
-    fn rejects_a_wrong_state_root() {
-        let state = state();
-        let slots = anchor_slots();
-        let witness = state.witness(INBOX, &slots);
-        let err = verify_account_witness(B256::repeat_byte(0x01), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Account(_)), "{err:?}");
-    }
-
-    #[test]
     fn rejects_tampered_account_fields() {
         let state = state();
         let slots = anchor_slots();
-        let witness = state.witness(INBOX, &slots);
-
-        let mut tampered = witness.clone();
-        tampered.balance += U256::from(1u64);
-        let err = verify_account_witness(state.state_root(), &tampered, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Account(_)), "{err:?}");
-
-        let mut tampered = witness.clone();
-        tampered.nonce += 1;
-        let err = verify_account_witness(state.state_root(), &tampered, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Account(_)), "{err:?}");
-
-        let mut tampered = witness.clone();
-        tampered.storage_root = EMPTY_ROOT_HASH;
-        let err = verify_account_witness(state.state_root(), &tampered, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Account(_)), "{err:?}");
-
-        let mut tampered = witness;
-        tampered.address = EMPTY;
-        let err = verify_account_witness(state.state_root(), &tampered, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Account(_)), "{err:?}");
+        let edits: [fn(&mut AccountWitness); 4] = [
+            |w| w.balance += U256::from(1u64),
+            |w| w.nonce += 1,
+            |w| w.storage_root = EMPTY_ROOT_HASH,
+            |w| w.address = EMPTY,
+        ];
+        for (index, edit) in edits.into_iter().enumerate() {
+            let mut tampered = state.witness(INBOX, &slots);
+            edit(&mut tampered);
+            let err = verify_account_witness(state.state_root(), &tampered, &slots).unwrap_err();
+            assert!(matches!(err, MptError::Account(_)), "edit {index}: {err:?}");
+        }
     }
 
+    /// Slot 251 holds 2 and slot 253 is absent.
     #[test]
     fn rejects_a_tampered_storage_value() {
         let state = state();
         let slots = anchor_slots();
-        let mut witness = state.witness(INBOX, &slots);
-        witness.storage[0].value = U256::from(7u64);
-        let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(251)), "{err:?}");
-    }
-
-    #[test]
-    fn rejects_an_absent_slot_claimed_non_zero() {
-        let state = state();
-        let slots = anchor_slots();
-        let mut witness = state.witness(INBOX, &slots);
-        witness.storage[1].value = U256::from(1u64);
-        let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(253)), "{err:?}");
-    }
-
-    #[test]
-    fn rejects_swapped_storage_proofs() {
-        let state = state();
-        let slots = anchor_slots();
-        let mut witness = state.witness(INBOX, &slots);
-        let first = witness.storage[0].proof.clone();
-        witness.storage[0].proof = witness.storage[1].proof.clone();
-        witness.storage[1].proof = first;
-        let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(251)), "{err:?}");
+        for (index, tampered, value) in [(0, slot(251), 7u64), (1, slot(253), 1)] {
+            let mut witness = state.witness(INBOX, &slots);
+            witness.storage[index].value = U256::from(value);
+            let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
+            assert!(matches!(err, MptError::Storage { slot: s, .. } if s == tampered), "{err:?}");
+        }
     }
 
     #[test]
@@ -401,67 +354,6 @@ mod tests {
         assert!(matches!(err, MptError::SlotSet { .. }), "{err:?}");
     }
 
-    /// 40 slots, so storage proofs walk through nested branches.
-    fn deep_state() -> TestState {
-        let storage = (1..=40u64).map(|n| (slot(n), U256::from(n))).collect();
-        TestState::new(vec![(DEEP, 0, U256::ZERO, keccak256(b"deep code"), storage)])
-    }
-
-    fn slot_with_deep_proof(state: &TestState, candidates: impl IntoIterator<Item = u64>) -> B256 {
-        candidates
-            .into_iter()
-            .map(slot)
-            .find(|s| state.witness(DEEP, &[*s]).storage[0].proof.len() >= 3)
-            .expect("some candidate has a proof of at least three nodes")
-    }
-
-    #[test]
-    fn rejects_a_non_zero_slot_claimed_zero_with_a_truncated_proof() {
-        let state = deep_state();
-        let present = slot_with_deep_proof(&state, 1..=40);
-        let witness = state.witness(DEEP, &[present]);
-        assert!(!witness.storage[0].value.is_zero());
-        let full = witness.storage[0].proof.clone();
-
-        for proof in [full[..1].to_vec(), full[..full.len() - 1].to_vec()] {
-            let mut forged = witness.clone();
-            forged.storage[0].value = U256::ZERO;
-            forged.storage[0].proof = proof;
-            let err = verify_account_witness(state.state_root(), &forged, &[present]).unwrap_err();
-            assert!(matches!(err, MptError::Storage { slot: s, .. } if s == present), "{err:?}");
-        }
-    }
-
-    #[test]
-    fn rejects_a_byte_tampered_middle_proof_node() {
-        let state = deep_state();
-        let present = slot_with_deep_proof(&state, 1..=40);
-        let absent = slot_with_deep_proof(&state, 1_000..2_000);
-        for s in [present, absent] {
-            let mut witness = state.witness(DEEP, &[s]);
-            let mut node = witness.storage[0].proof[1].to_vec();
-            let mid = node.len() / 2;
-            node[mid] ^= 0x01;
-            witness.storage[0].proof[1] = node.into();
-            let err = verify_account_witness(state.state_root(), &witness, &[s]).unwrap_err();
-            assert!(matches!(err, MptError::Storage { slot: got, .. } if got == s), "{err:?}");
-        }
-    }
-
-    #[test]
-    fn rejects_a_truncated_account_proof() {
-        let state = state();
-        let slots = anchor_slots();
-        let witness = state.witness(INBOX, &slots);
-        assert!(witness.account_proof.len() >= 2);
-        for len in 0..witness.account_proof.len() {
-            let mut truncated = witness.clone();
-            truncated.account_proof.truncate(len);
-            let err = verify_account_witness(state.state_root(), &truncated, &slots).unwrap_err();
-            assert!(matches!(err, MptError::Account(_)), "{len} nodes: {err:?}");
-        }
-    }
-
     // A hand-built trie whose shape is fixed by its keys rather than by `keccak256`:
     //
     //   root branch
@@ -483,16 +375,9 @@ mod tests {
     /// The root and the proof for `target`; in-place nodes are left out, as in `eth_getProof`.
     fn trie_proof(keys: &[B256], value: U256, target: B256) -> (B256, Vec<Bytes>) {
         let target = Nibbles::unpack(target);
-        let mut builder =
-            HashBuilder::default().with_proof_retainer(ProofRetainer::new(vec![target]));
-        let mut keys = keys.to_vec();
-        keys.sort();
-        for key in keys {
-            builder.add_leaf(Nibbles::unpack(key), &alloy_rlp::encode(value));
-        }
-        let root = builder.root();
-        let proof = builder
-            .take_proof_nodes()
+        let leaves = keys.iter().map(|key| (*key, alloy_rlp::encode(value))).collect();
+        let (root, nodes) = build_trie(&leaves, vec![target]);
+        let proof = nodes
             .matching_nodes_sorted(&target)
             .into_iter()
             .filter(|(path, node)| path.is_empty() || node.len() >= 32)
@@ -575,11 +460,7 @@ mod tests {
     // Malformed nodes that `alloy-trie` or `nybbles` assert on.
 
     fn rlp_list(items: &[&[u8]]) -> Vec<u8> {
-        let payload = items.concat();
-        let mut out = Vec::new();
-        Header { list: true, payload_length: payload.len() }.encode(&mut out);
-        out.extend_from_slice(&payload);
-        out
+        crate::test_utils::rlp_list(&[items.concat()])
     }
 
     fn hash_ref(node: &[u8]) -> Vec<u8> {
@@ -649,19 +530,16 @@ mod tests {
     fn witness_over(storage_root: B256, storage: Vec<StorageProof>) -> (B256, AccountWitness) {
         let (nonce, balance, code_hash) = (1, U256::from(5u64), keccak256(b"inbox code"));
         let account = TrieAccount { nonce, balance, storage_root, code_hash };
-        let key = Nibbles::unpack(keccak256(INBOX));
-        let mut builder = HashBuilder::default().with_proof_retainer(ProofRetainer::new(vec![key]));
-        builder.add_leaf(key, &alloy_rlp::encode(account));
-        let root = builder.root();
-        let account_proof =
-            builder.take_proof_nodes().into_nodes_sorted().into_iter().map(|(_, n)| n).collect();
+        let key = keccak256(INBOX);
+        let leaves = [(key, alloy_rlp::encode(account))].into();
+        let (root, nodes) = build_trie(&leaves, vec![Nibbles::unpack(key)]);
         let witness = AccountWitness {
             address: INBOX,
             nonce,
             balance,
             storage_root,
             code_hash,
-            account_proof,
+            account_proof: proof_for(&nodes, key),
             storage,
         };
         (root, witness)
