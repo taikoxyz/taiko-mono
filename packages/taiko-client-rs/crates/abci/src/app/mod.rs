@@ -45,15 +45,13 @@ mod tests;
 #[cfg(test)]
 pub(crate) use switch::etnaForkTimeCall;
 
+pub use etna_core::comet::APP_VERSION;
 pub use own_l1::OwnL1;
 use validate::Validated;
 pub use validate::{Rejection, check_execution_size};
 
 /// The application name reported in `Info.data`.
 pub const APP_NAME: &str = "taiko-abci";
-
-/// The ABCI application version; must equal genesis `consensus_params.version.app`.
-pub const APP_VERSION: u64 = 1;
 
 /// First pause of every retry schedule on missing data; doubles per retry up to
 /// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
