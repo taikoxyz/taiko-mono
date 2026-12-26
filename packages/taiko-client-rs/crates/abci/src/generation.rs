@@ -112,7 +112,7 @@ pub async fn read_generation_start<L: L1Source + ?Sized>(
     let hash = record.fallback_keys_hash;
     let start_header = header_at(l1, record.l1_number).await?;
     let holder = if at.inbox.fallback_keys_hash == hash { at.hash } else { start_header.hash() };
-    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, holder, record.l1_number, 0)
+    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, holder, record.l1_number)
         .await
         .map_err(|error| match error {
             FallbackFetchError::L1(error) => error.into(),

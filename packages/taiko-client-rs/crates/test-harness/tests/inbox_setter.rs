@@ -46,12 +46,12 @@ async fn planted_fallback_keys_are_served_by_the_setter() -> Result<()> {
     let l1 = RpcL1Source::new(anvil.provider.clone());
     let (a_at, b_at) = (l1.canonical_hash(a_block).await?, l1.canonical_hash(b_block).await?);
     assert_eq!(served(&l1, a_at).await?, a);
-    assert_eq!(fetch_fallback_keys(&l1, INBOX, a.hash(), a_at, a_block, 0).await?, a);
+    assert_eq!(fetch_fallback_keys(&l1, INBOX, a.hash(), a_at, a_block).await?, a);
     assert_eq!(served(&l1, b_at).await?, b);
     assert_eq!(
         l1.inbox_logs(INBOX, FALLBACK_KEYS_UPDATED, a.hash(), a_block, a_block).await?,
         [Bytes::from(a.abi_encode())]
     );
-    assert_eq!(fetch_fallback_keys(&l1, INBOX, a.hash(), b_at, b_block, 0).await?, a);
+    assert_eq!(fetch_fallback_keys(&l1, INBOX, a.hash(), b_at, b_block).await?, a);
     anvil.stop().await
 }

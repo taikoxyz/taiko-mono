@@ -296,7 +296,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.list_read_timeout() };
         let mut backoff = Backoff::new(DECIDED_BLOCK, height);
         loop {
-            match fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number, 0)
+            match fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number)
                 .await
             {
                 Ok(keys) => return keys,
