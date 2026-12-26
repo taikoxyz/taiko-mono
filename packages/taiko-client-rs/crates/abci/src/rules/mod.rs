@@ -513,40 +513,6 @@ pub fn check_back_pressure(
     Ok(())
 }
 
-/// The height half of [`check_checkpoint`]: `checkpoint_height <= parent_height`. It needs no
-/// local block, so callers check it before they look one up.
-pub fn check_checkpoint_height(
-    parent_height: u64,
-    checkpoint_height: u64,
-) -> Result<(), RuleViolation> {
-    if checkpoint_height > parent_height {
-        return Err(RuleViolation::CheckpointAboveParent {
-            checkpoint: checkpoint_height,
-            parent: parent_height,
-        });
-    }
-    Ok(())
-}
-
-/// Checkpoint ancestry: the proven `lastCheckpoint` is at most the parent's height and its hash
-/// is `local_hash`, the local EL block hash at that height.
-pub fn check_checkpoint(
-    parent_height: u64,
-    checkpoint_height: u64,
-    checkpoint_hash: B256,
-    local_hash: B256,
-) -> Result<(), RuleViolation> {
-    check_checkpoint_height(parent_height, checkpoint_height)?;
-    if checkpoint_hash != local_hash {
-        return Err(RuleViolation::CheckpointConflict {
-            height: checkpoint_height,
-            proven: checkpoint_hash,
-            local: local_hash,
-        });
-    }
-    Ok(())
-}
-
 /// Checks the generation triple: the `chain_id`'s, the `extraData`'s and the Inbox's proven at
 /// the anchor.
 pub fn check_generation(

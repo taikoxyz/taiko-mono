@@ -455,28 +455,11 @@ fn back_pressure_boundary() {
 }
 
 #[test]
-fn checkpoint_at_or_below_the_parent_matching_the_local_block_is_accepted() {
-    let hash = B256::repeat_byte(0x5a);
-    check_checkpoint(10, 10, hash, hash).expect("checkpoint at the parent");
-    check_checkpoint(10, 4, hash, hash).expect("checkpoint below the parent");
-    check_checkpoint(0, 0, hash, hash).expect("genesis checkpoint");
-    check_checkpoint_height(10, 10).expect("height half at the parent");
-}
-
-#[test]
-fn checkpoint_above_the_parent_is_rejected() {
-    let expected = Err(RuleViolation::CheckpointAboveParent { checkpoint: 11, parent: 10 });
-    assert_eq!(check_checkpoint_height(10, 11), expected);
-    let hash = B256::repeat_byte(0x5a);
-    assert_eq!(check_checkpoint(10, 11, hash, hash), expected, "even when the hashes agree");
-}
-
-#[test]
-fn checkpoint_hash_differing_from_the_local_block_is_rejected() {
+fn checkpoint_conflicts_are_told_from_other_violations() {
     let (proven, local) = (B256::repeat_byte(0x5a), B256::repeat_byte(0x5b));
-    let violation = check_checkpoint(10, 6, proven, local).unwrap_err();
-    assert_eq!(violation, RuleViolation::CheckpointConflict { height: 6, proven, local });
-    assert!(violation.is_checkpoint_conflict());
+    assert!(
+        RuleViolation::CheckpointConflict { height: 6, proven, local }.is_checkpoint_conflict()
+    );
     assert!(!RuleViolation::BackPressure { depth: 1, limit: 0 }.is_checkpoint_conflict());
 }
 
