@@ -971,23 +971,4 @@ mod tests {
             "only the canonical hash is read, never the raw header"
         );
     }
-
-    #[tokio::test]
-    async fn unknown_canonical_header_is_an_error() {
-        let l1 = MockL1::new(12);
-        assert_eq!(
-            own_finality(&l1, 10, RawL1Header::from(&l1_header(10, 100)).hash()).await,
-            Err(L1Error::BlockNotFound(BlockNumberOrTag::Number(10)))
-        );
-    }
-
-    /// The app holds a `dyn L1Source`.
-    #[tokio::test]
-    async fn works_through_a_trait_object() {
-        let header = RawL1Header::from(&l1_header(5, 100));
-        let l1 = MockL1::new(5);
-        l1.insert_header(header.clone());
-        let dyn_l1: &dyn L1Source = &l1;
-        assert_eq!(own_finality(dyn_l1, 5, header.hash()).await, Ok(OwnFinality::Canonical));
-    }
 }

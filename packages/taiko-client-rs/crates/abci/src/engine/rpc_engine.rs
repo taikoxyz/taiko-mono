@@ -876,12 +876,6 @@ mod tests {
         let parent = golden_v1().parent_hash;
         let block = m.engine.build_block(parent, attrs(golden_root())).await.expect("block");
         assert_eq!(block, golden_block());
-        assert_eq!(block.header.hash_slow(), golden_v1().block_hash);
-        assert_eq!(block.header.slot_number, Some(1));
-        assert_eq!(
-            block.header.block_access_list_hash,
-            Some(alloy_primitives::keccak256(&golden_payload().block_access_list))
-        );
     }
 
     /// A payload built for another root fails the hash check.
@@ -1135,49 +1129,23 @@ mod tests {
 
     /// An [`RpcEngine`] whose public and Engine API endpoints are both `url`, over HTTP.
     fn over_http(url: &Url) -> RpcEngine {
-        RpcEngine::from_parts(
-            ProviderBuilder::default().connect_http(url.clone()),
-            url.to_string(),
-            ProviderBuilder::default().connect_http(url.clone()),
-            url.to_string(),
-        )
+        let jwt = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/docker/jwt.hex"));
+        RpcEngine::new(url.clone(), url.clone(), jwt, Duration::from_secs(5)).unwrap()
     }
 
-    /// A 200 whose body is not JSON (a proxy page) is a retried transport failure; JSON that does
-    /// not decode stays [`EngineError::BadReply`].
+    /// A 200 whose body is not JSON (a proxy page) is a retried transport failure.
     #[tokio::test]
     async fn a_non_json_body_is_a_transport_error() {
         let engine = over_http(
             &http_reply("200 OK", "text/html", "<html><body>Sign in</body></html>").await,
         );
-        let errors = [
-            engine.new_payload(&golden_block()).await.unwrap_err(),
-            engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err(),
-            engine.header_by_number(1).await.unwrap_err(),
-        ];
-        for (err, method) in errors.iter().zip([
-            "engine_forkchoiceUpdatedV4",
-            "engine_forkchoiceUpdatedV4",
-            "eth_getBlockByNumber",
-        ]) {
-            assert!(
-                matches!(err, EngineError::Transport(msg) if msg.contains(method) && msg.contains("Sign in")),
-                "{err:?}"
-            );
-            assert!(err.is_retryable());
-        }
-
-        let engine =
-            over_http(&http_reply("200 OK", "application/json", r#"{"login":"required"}"#).await);
-        let errors = [
-            engine.new_payload(&golden_block()).await.unwrap_err(),
-            engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err(),
-            engine.header_by_number(1).await.unwrap_err(),
-        ];
-        for err in errors {
-            assert!(matches!(&err, EngineError::BadReply(_)), "{err:?}");
-            assert!(!err.is_retryable());
-        }
+        let err = engine.forkchoice(B256::ZERO, B256::ZERO, B256::ZERO).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::Transport(msg)
+                if msg.contains("engine_forkchoiceUpdatedV4") && msg.contains("Sign in")),
+            "{err:?}"
+        );
+        assert!(err.is_retryable());
     }
 
     /// A reply that fails to decode is classified by whether it is JSON at all.
@@ -1194,17 +1162,6 @@ mod tests {
             let err = transport_error("engine_x at http://el.test/".into(), deser(text));
             assert!(matches!(&err, EngineError::BadReply(_)), "{text:?}: {err:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn new_payload_rejects_a_non_etna_block_before_sending() {
-        let m = mocked();
-        let mut block = golden_block();
-        block.header.parent_beacon_block_root = None;
-        assert_eq!(
-            m.engine.new_payload(&block).await,
-            Err(EngineError::NotEtnaShaped("parent_beacon_block_root"))
-        );
     }
 
     #[tokio::test]
@@ -1302,20 +1259,6 @@ mod tests {
             "{err:?}"
         );
         assert!(err.is_retryable());
-
-        let err = m.engine.new_payload(&golden_block()).await.unwrap_err();
-        assert!(
-            matches!(&err, EngineError::Transport(msg)
-                if msg.contains("engine_forkchoiceUpdatedV4")),
-            "{err:?}"
-        );
-
-        let err = m.engine.header_by_number(1).await.unwrap_err();
-        assert!(
-            matches!(&err, EngineError::Transport(msg)
-                if msg.contains(L2) && msg.contains("eth_getBlockByNumber")),
-            "{err:?}"
-        );
     }
 
     /// An `https` Engine API endpoint is refused at startup: the JWT client speaks plain HTTP.

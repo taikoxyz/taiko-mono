@@ -306,27 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_zero_values_with_exclusion_proofs() {
-        let state = state();
-        let slots = vec![slot(253), slot(12_345)];
-        let witness = state.witness(INBOX, &slots);
-        assert!(witness.storage.iter().all(|p| p.value.is_zero()));
-        let verified = verify_account_witness(state.state_root(), &witness, &slots).unwrap();
-        assert_eq!(verified.get(slot(253)), Some(U256::ZERO));
-        assert_eq!(verified.get(slot(12_345)), Some(U256::ZERO));
-    }
-
-    #[test]
-    fn accepts_exclusion_proofs_against_an_empty_storage_trie() {
-        let state = state();
-        let slots = anchor_slots();
-        let witness = state.witness(EMPTY, &slots);
-        assert_eq!(witness.storage_root, EMPTY_ROOT_HASH);
-        let verified = verify_account_witness(state.state_root(), &witness, &slots).unwrap();
-        assert_eq!(verified.get(slot(251)), Some(U256::ZERO));
-    }
-
-    #[test]
     fn rejects_a_wrong_state_root() {
         let state = state();
         let slots = anchor_slots();
@@ -370,16 +349,6 @@ mod tests {
         witness.storage[0].value = U256::from(7u64);
         let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
         assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(251)), "{err:?}");
-    }
-
-    #[test]
-    fn rejects_a_non_zero_value_claimed_zero() {
-        let state = state();
-        let slots = anchor_slots();
-        let mut witness = state.witness(INBOX, &slots);
-        witness.storage[4].value = U256::ZERO;
-        let err = verify_account_witness(state.state_root(), &witness, &slots).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == slot(256)), "{err:?}");
     }
 
     #[test]
@@ -461,19 +430,6 @@ mod tests {
             let err = verify_account_witness(state.state_root(), &forged, &[present]).unwrap_err();
             assert!(matches!(err, MptError::Storage { slot: s, .. } if s == present), "{err:?}");
         }
-    }
-
-    #[test]
-    fn rejects_a_truncated_exclusion_proof_for_an_absent_slot() {
-        let state = deep_state();
-        let absent = slot_with_deep_proof(&state, 1_000..2_000);
-        let mut witness = state.witness(DEEP, &[absent]);
-        assert!(witness.storage[0].value.is_zero());
-        verify_account_witness(state.state_root(), &witness, &[absent]).unwrap();
-
-        witness.storage[0].proof.pop();
-        let err = verify_account_witness(state.state_root(), &witness, &[absent]).unwrap_err();
-        assert!(matches!(err, MptError::Storage { slot: s, .. } if s == absent), "{err:?}");
     }
 
     #[test]

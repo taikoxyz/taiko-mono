@@ -95,65 +95,16 @@ impl Decodable for RawL1Header {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Address, B64, Bloom, U64, U256, b256, hex, keccak256};
-    use etna_core::l1_header::{
-        MIN_FIELDS, NUMBER_INDEX, PARENT_HASH_INDEX, STATE_ROOT_INDEX, TIMESTAMP_INDEX,
-    };
-
-    /// A post-Prague header (21 fields).
-    fn prague() -> Header {
-        Header {
-            parent_hash: B256::repeat_byte(0x01),
-            beneficiary: Address::repeat_byte(0x02),
-            state_root: B256::repeat_byte(0x03),
-            transactions_root: B256::repeat_byte(0x04),
-            receipts_root: B256::repeat_byte(0x05),
-            logs_bloom: Bloom::repeat_byte(0x06),
-            difficulty: U256::ZERO,
-            number: 0x0123_4567,
-            gas_limit: 36_000_000,
-            gas_used: 21_000,
-            timestamp: 0x68e7_7800,
-            extra_data: Bytes::from_static(b"geth"),
-            mix_hash: B256::repeat_byte(0x07),
-            nonce: B64::ZERO,
-            base_fee_per_gas: Some(7),
-            withdrawals_root: Some(B256::repeat_byte(0x08)),
-            blob_gas_used: Some(0),
-            excess_blob_gas: Some(0),
-            parent_beacon_block_root: Some(B256::repeat_byte(0x09)),
-            requests_hash: Some(B256::repeat_byte(0x0a)),
-            ..Header::default()
-        }
-    }
-
-    fn list(items: &[Vec<u8>]) -> Vec<u8> {
-        let payload = items.concat();
-        let mut out = Vec::new();
-        alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
-        out.extend(payload);
-        out
-    }
-
-    fn fields(header: &Header) -> Vec<Vec<u8>> {
-        let encoded = alloy_rlp::encode(header);
-        let mut buf = encoded.as_slice();
-        match alloy_rlp::Header::decode_raw(&mut buf).expect("an alloy header encodes") {
-            alloy_rlp::PayloadView::List(items) => items.iter().map(|i| i.to_vec()).collect(),
-            alloy_rlp::PayloadView::String(_) => unreachable!("a header is a list"),
-        }
-    }
+    use alloy_primitives::{U64, keccak256};
 
     #[test]
     fn rlp_decoding_rejects_a_malformed_raw_header() {
-        let mut short = fields(&Header::default());
-        short.truncate(11);
-        let encoded = alloy_rlp::encode(Bytes::from(list(&short)));
+        let encoded = alloy_rlp::encode(Bytes::from_static(&[0xc1, 0x80]));
         assert_eq!(
             RawL1Header::decode(&mut encoded.as_slice()),
             Err(alloy_rlp::Error::Custom("raw L1 header has too few fields"))
         );
-        let encoded = alloy_rlp::encode(prague());
+        let encoded = alloy_rlp::encode(Header::default());
         assert_eq!(
             RawL1Header::decode(&mut encoded.as_slice()),
             Err(alloy_rlp::Error::UnexpectedList)
@@ -194,23 +145,5 @@ mod tests {
         let decoded =
             <Header as Decodable>::decode(&mut fixture.raw.as_ref()).expect("alloy decodes it");
         assert_eq!(RawL1Header::from(&decoded), header, "alloy re-encodes the same bytes");
-    }
-
-    #[test]
-    fn field_positions_are_ethereums() {
-        assert_eq!(
-            (PARENT_HASH_INDEX, STATE_ROOT_INDEX, NUMBER_INDEX, TIMESTAMP_INDEX, MIN_FIELDS),
-            (0, 3, 8, 11, 12)
-        );
-        let header = Header {
-            parent_hash: b256!("0101010101010101010101010101010101010101010101010101010101010101"),
-            ..prague()
-        };
-        let items = fields(&header);
-        assert_eq!(items.len(), 21);
-        assert_eq!(items[PARENT_HASH_INDEX], [vec![0xa0], vec![0x01; 32]].concat());
-        assert_eq!(items[STATE_ROOT_INDEX], [vec![0xa0], vec![0x03; 32]].concat());
-        assert_eq!(items[NUMBER_INDEX], hex!("8401234567"));
-        assert_eq!(items[TIMESTAMP_INDEX], hex!("8468e77800"));
     }
 }

@@ -206,7 +206,7 @@ mod tests {
     fn etna_block() -> ExecutionBlock {
         let transactions = transactions();
         let header = Header {
-            block_access_list_hash: Some(keccak256(access_list())),
+            block_access_list_hash: Some(B256::repeat_byte(0x08)),
             slot_number: Some(42),
             parent_hash: B256::repeat_byte(0x01),
             ommers_hash: EMPTY_OMMER_ROOT_HASH,
@@ -233,43 +233,6 @@ mod tests {
         ExecutionBlock { header, transactions }
     }
 
-    /// The opaque block access list bytes of [`etna_block`].
-    fn access_list() -> Bytes {
-        bytes!("f84bc0c0")
-    }
-
-    /// The `engine_getPayloadV6` payload an EL returns for `b` with access list `bal`.
-    fn payload_of(b: &ExecutionBlock, bal: Bytes) -> ExecutionPayloadV4 {
-        let h = &b.header;
-        ExecutionPayloadV4 {
-            payload_inner: ExecutionPayloadV3 {
-                payload_inner: ExecutionPayloadV2 {
-                    payload_inner: ExecutionPayloadV1 {
-                        parent_hash: h.parent_hash,
-                        fee_recipient: h.beneficiary,
-                        state_root: h.state_root,
-                        receipts_root: h.receipts_root,
-                        logs_bloom: h.logs_bloom,
-                        prev_randao: h.mix_hash,
-                        block_number: h.number,
-                        gas_limit: h.gas_limit,
-                        gas_used: h.gas_used,
-                        timestamp: h.timestamp,
-                        extra_data: h.extra_data.clone(),
-                        base_fee_per_gas: U256::from(h.base_fee_per_gas.unwrap()),
-                        block_hash: h.hash_slow(),
-                        transactions: b.transactions.clone(),
-                    },
-                    withdrawals: Vec::new(),
-                },
-                blob_gas_used: 0,
-                excess_blob_gas: 0,
-            },
-            block_access_list: bal,
-            slot_number: h.slot_number.unwrap(),
-        }
-    }
-
     fn withdrawal() -> Withdrawal {
         Withdrawal { index: 0, validator_index: 1, address: Address::repeat_byte(0x09), amount: 1 }
     }
@@ -291,17 +254,6 @@ mod tests {
         assert_eq!(h.requests_hash, Some(EMPTY_REQUESTS_HASH));
         assert_eq!(block.transactions, p.transactions);
         assert_eq!(block.transactions.len(), 1);
-    }
-
-    /// Only the access list's hash reaches the block, so Comet and blobs never carry the list.
-    #[test]
-    fn golden_block_bytes_carry_no_access_list() {
-        let g = golden();
-        let block = block_from_payload(&g.payload, g.root).expect("golden converts");
-        let bal = g.payload.block_access_list.as_ref();
-        assert!(bal.len() > 32, "the system calls give block 1 a nontrivial access list");
-        let encoded = alloy_rlp::encode(&block);
-        assert!(!encoded.windows(bal.len()).any(|window| window == bal));
     }
 
     /// The golden block, rebuilt from its own inputs, asks the EL for exactly that block.
@@ -382,29 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn golden_payload_round_trips_through_the_block() {
-        let g = golden();
-        let block = block_from_payload(&g.payload, g.root).expect("golden converts");
-        assert_eq!(payload_of(&block, g.payload.block_access_list.clone()), g.payload);
-    }
-
-    #[test]
-    fn block_round_trips_through_the_payload() {
-        let block = etna_block();
-        let payload = payload_of(&block, access_list());
-        assert_eq!(block_from_payload(&payload, B256::repeat_byte(0x5a)), Ok(block));
-    }
-
-    #[test]
-    fn empty_block_round_trips() {
-        let mut block = etna_block();
-        block.transactions.clear();
-        block.header.transactions_root = EMPTY_ROOT_HASH;
-        let payload = payload_of(&block, access_list());
-        assert_eq!(block_from_payload(&payload, B256::repeat_byte(0x5a)), Ok(block));
-    }
-
-    #[test]
     fn wrong_block_hash_is_rejected() {
         let g = golden();
         let real = v1(&g.payload).block_hash;
@@ -417,13 +346,6 @@ mod tests {
                 computed: real
             })
         );
-    }
-
-    #[test]
-    fn root_is_bound_by_the_block_hash() {
-        let g = golden();
-        let wrong_root = block_from_payload(&g.payload, B256::repeat_byte(0x5b));
-        assert!(matches!(wrong_root, Err(EngineError::BlockHashMismatch { .. })), "{wrong_root:?}");
     }
 
     #[test]

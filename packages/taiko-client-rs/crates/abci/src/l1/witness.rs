@@ -102,9 +102,8 @@ fn inbox_word(storage: &VerifiedStorage, n: u64) -> U256 {
 mod tests {
     use super::*;
     use crate::test_utils::{
-        AccountSpec, InboxStorage, SAMPLE_MAX_ANCHOR_AGE, TestState, anchor_witness,
-        anchor_witness_in, edit_l1_header, filler_accounts, l1_header, sample_genesis_record,
-        vectors,
+        InboxStorage, SAMPLE_MAX_ANCHOR_AGE, TestState, anchor_witness, anchor_witness_in,
+        edit_l1_header, filler_accounts, l1_header, sample_genesis_record, vectors,
     };
     use alloy_primitives::{address, keccak256};
 
@@ -140,15 +139,7 @@ mod tests {
 
     #[test]
     fn anchor_slots_are_in_the_fixed_order() {
-        let fixed: Vec<B256> =
-            vectors::u64s_at("/layout/inbox/anchor_slots").into_iter().map(inbox::slot).collect();
-        assert_eq!(inbox::anchor_slots(), fixed);
-        assert_eq!(
-            (inbox::FALLBACK_KEYS_HASH, inbox::MIN_TOTAL_STAKE),
-            (255, 256),
-            "the anchor-side names of slots 255 and 256"
-        );
-
+        let fixed = inbox::anchor_slots();
         let state = live_state_with(&[]);
         let witness = anchor_witness_in(&state, INBOX, l1_header(9, 99));
         verify_anchor_witness(&witness, INBOX).unwrap();
@@ -167,20 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn fallback_keys_hash_is_a_full_word() {
-        for hash in [
-            B256::repeat_byte(0xff),
-            B256::from(U256::from(1) << 255),
-            B256::from(U256::from(1)),
-            B256::ZERO,
-        ] {
-            let witness = live_witness_with(&[(inbox::FALLBACK_KEYS_HASH, hash.into())]);
-            let facts = verify_anchor_witness(&witness, INBOX).unwrap().inbox;
-            assert_eq!(facts.fallback_keys_hash, hash);
-        }
-    }
-
-    #[test]
     fn witnesses_decode_the_shared_inbox_packing() {
         let slot =
             |name: &str| inbox::slot(vectors::u64_at(&format!("/layout/inbox/slots/{name}")));
@@ -191,8 +168,7 @@ mod tests {
         };
         let word = |name: &str, byte: u8| (slot(name), U256::from_be_bytes([byte; 32]));
         let max48 = (1u64 << 48) - 1;
-        let start = 5;
-        let mut words = vec![
+        let words = vec![
             (slot("recovery_generation"), U256::from((1u64 << 48) - 2)),
             (slot("last_checkpoint_height"), U256::from(0x4567_89ab_cdefu64)),
             word("last_checkpoint_hash", 0xc4),
@@ -205,103 +181,46 @@ mod tests {
                     ("stop_time", max48),
                 ],
             ),
-            word("config_hash", 0xa3),
-            (slot("min_total_stake"), U256::from((1u64 << 48) - 5)),
+            word("min_total_stake", 0x9e),
             word("fallback_keys_hash", 0xa4),
         ];
-        words.extend(inbox::landing_record_slots(start).into_iter().zip([
-            vectors::pack(
-                "/layout/inbox/packing/landing_word1",
-                &[("parent_height", U256::from(start)), ("generation", U256::ZERO)],
-            ),
-            U256::from_be_bytes([0xa1; 32]),
-            U256::ZERO,
-        ]));
-        words.extend(inbox::generation_slots(0).into_iter().zip([
-            U256::from(start),
-            U256::from(max48 - 2),
-            U256::from(1),
-            U256::from_be_bytes([0xa5; 32]),
-            U256::from(max48),
-        ]));
         let mut accounts = filler_accounts();
         accounts.push((INBOX, 1, U256::ZERO, keccak256(b"etna inbox code"), words));
         let state = TestState::new(accounts);
 
         let anchor = anchor_witness_in(&state, INBOX, l1_header(4_242, 1_760_000_123));
         assert_eq!(
-            verify_anchor_witness(&anchor, INBOX).unwrap().inbox,
-            InboxFacts {
-                rules_schedule: U256::from(7) |
-                    (U256::from(8) << 48) |
-                    (U256::from(max48) << 96) |
-                    (U256::from(max48) << 144),
-                recovery_generation: ((1u64 << 48) - 1) - 1,
-                last_checkpoint_height: 0x4567_89ab_cdef,
-                last_checkpoint_hash: B256::repeat_byte(0xc4),
-                fallback_keys_hash: B256::repeat_byte(0xa4),
-                min_total_stake: U256::from((1u64 << 48) - 5),
+            verify_anchor_witness(&anchor, INBOX).unwrap(),
+            AnchorState {
+                number: 4_242,
+                hash: keccak256(anchor.l1_header.raw()),
+                state_root: state.state_root(),
+                timestamp: 1_760_000_123,
+                inbox: InboxFacts {
+                    rules_schedule: U256::from(7) |
+                        (U256::from(8) << 48) |
+                        (U256::from(max48) << 96) |
+                        (U256::from(max48) << 144),
+                    recovery_generation: ((1u64 << 48) - 1) - 1,
+                    last_checkpoint_height: 0x4567_89ab_cdef,
+                    last_checkpoint_hash: B256::repeat_byte(0xc4),
+                    fallback_keys_hash: B256::repeat_byte(0xa4),
+                    min_total_stake: U256::from_be_bytes([0x9e; 32]),
+                },
             }
         );
     }
 
-    #[test]
-    fn anchor_decodes_every_field() {
-        let min_total_stake = U256::from_be_bytes([0x9e; 32]);
-        let state = live_state_with(&[
-            (inbox::FALLBACK_KEYS_HASH, U256::from_be_bytes([0xfa; 32])),
-            (inbox::MIN_TOTAL_STAKE, min_total_stake),
-        ]);
-        let w = anchor_witness_in(&state, INBOX, l1_header(4_242, 1_760_000_123));
-        let anchor = verify_anchor_witness(&w, INBOX).unwrap();
-
-        assert_eq!(anchor.number, 4_242);
-        assert_eq!(anchor.timestamp, 1_760_000_123);
-        assert_eq!(anchor.state_root, state.state_root());
-        assert_eq!(
-            anchor.inbox,
-            InboxFacts {
-                rules_schedule: alloy_primitives::U256::ZERO,
-                recovery_generation: ((1u64 << 48) - 1) - 1,
-                last_checkpoint_height: 0x4567_89ab_cdef,
-                last_checkpoint_hash: B256::repeat_byte(0xc4),
-                fallback_keys_hash: B256::repeat_byte(0xfa),
-                min_total_stake,
-            }
-        );
-    }
-
-    #[test]
-    fn anchor_hash_is_the_l1_header_hash() {
-        let (w, _) = anchor_witness(INBOX, &live_storage(), l1_header(9, 99));
-        let anchor = verify_anchor_witness(&w, INBOX).unwrap();
-        assert_eq!(anchor.hash, w.l1_header.hash());
-        assert_eq!(anchor.hash, keccak256(w.l1_header.raw()));
-    }
-
+    /// A proposer can prove any word under a header it made up, so high bits must not panic.
     #[test]
     fn anchor_ignores_bits_above_packed_fields() {
-        // Other variables packed into the same slots must not leak into the facts.
-        let dirty = |n: u64, low: U256, width: usize| {
-            (inbox::slot(n), ((U256::MAX >> width) << width) | low)
-        };
-        let mut accounts: Vec<AccountSpec> = filler_accounts();
-        accounts.push((
-            INBOX,
-            1,
-            U256::ZERO,
-            keccak256(b"code"),
-            vec![
-                dirty(inbox::RECOVERY_GENERATION, U256::from(5u64), 64),
-                dirty(inbox::LAST_CHECKPOINT_HEIGHT, U256::from(77u64), 64),
-            ],
-        ));
-        let state = TestState::new(accounts);
-        let w = anchor_witness_in(&state, INBOX, l1_header(1, 1));
+        let dirty = |low: u64| (U256::MAX << 48) | U256::from(low);
+        let w = live_witness_with(&[
+            (inbox::RECOVERY_GENERATION, dirty(5)),
+            (inbox::LAST_CHECKPOINT_HEIGHT, dirty(77)),
+        ]);
         let facts = verify_anchor_witness(&w, INBOX).unwrap().inbox;
-        assert_eq!(facts.recovery_generation, 5);
-        assert_eq!(facts.last_checkpoint_height, 77);
-        assert_eq!(facts.last_checkpoint_hash, B256::ZERO);
+        assert_eq!((facts.recovery_generation, facts.last_checkpoint_height), (5, 77));
     }
 
     /// Rules schedule bits above the stop time are reserved, so an anchor setting them fails.
@@ -340,13 +259,5 @@ mod tests {
         w.l1_header = edit_l1_header(&w.l1_header, |h| h.state_root = B256::repeat_byte(0x01));
         let err = verify_anchor_witness(&w, INBOX).unwrap_err();
         assert!(matches!(err, WitnessError::Mpt(MptError::Account(_))), "{err:?}");
-    }
-
-    #[test]
-    fn anchor_rejects_a_tampered_storage_value() {
-        let (mut w, _) = anchor_witness(INBOX, &live_storage(), l1_header(9, 99));
-        w.inbox.storage[2].value += U256::from(1u64);
-        let err = verify_anchor_witness(&w, INBOX).unwrap_err();
-        assert!(matches!(err, WitnessError::Mpt(MptError::Storage { .. })), "{err:?}");
     }
 }

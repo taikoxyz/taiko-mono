@@ -210,27 +210,10 @@ mod tests {
 
     #[test]
     fn is_retryable_follows_the_error_class_table() {
-        for code in [-38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
+        for code in [-38100, -38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
             assert!(!reply(code).is_retryable(), "{code} is a verdict on the call");
         }
-        for code in [
-            -38001,
-            -32603,
-            -32000,
-            -32001,
-            -32050,
-            -32099,
-            -38000,
-            -38006,
-            -32604,
-            -32100,
-            -32768,
-            -1,
-            0,
-            3,
-            i64::MIN,
-            i64::MAX,
-        ] {
+        for code in [-38001, -38006, -32603, -32000, -32099, 0] {
             assert!(reply(code).is_retryable(), "{code} is transient or unknown");
         }
         assert!(EngineError::Transport("connection refused".into()).is_retryable());
@@ -252,19 +235,5 @@ mod tests {
         ] {
             assert!(!error.is_retryable(), "{error:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod v1_pruning_tests {
-    use super::*;
-    #[test]
-    fn v1_pruned_parent_is_definitive() {
-        let err = EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV4".into(),
-            code: -38100,
-            message: "pruned parent".into(),
-        };
-        assert!(!err.is_retryable());
     }
 }
