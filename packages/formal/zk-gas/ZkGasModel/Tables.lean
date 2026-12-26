@@ -12,7 +12,7 @@ Sources and their SHA-256 hashes (alethia-reth's `Cargo.lock` selects these crat
 alethia-reth checkout whose files have these hashes regenerates this file exactly):
 - alethia-reth `crates/evm/src/zk_gas/unzen.rs`: `3a36c07dafe43fff1f6b1ee797c966ac472b2b21ab212c023c3173ce80182cc1`
 - alethia-reth `crates/evm/src/zk_gas/schedule.rs`: `3fd9366a64d94007bb502c636ab7d4a639c33c250eb38012ea67d2a190cf3d6d`
-- alethia-reth `crates/evm/src/zk_gas/meter.rs`: `b038abf374fd01ee5076a96c3dabf63bf71e3e49857223df0512b5a4ec5ce736`
+- alethia-reth `crates/evm/src/zk_gas/meter.rs`: `c53741136e0d39496dd5974f8f6b0253be6d70353f02e77874ee41a4afdfa845`
 - revm-interpreter 43.0.2 `src/instructions.rs`: `219d888fa3edd50571fc0f3421edbbf356b43b8620b6015be4b7e618a8bbb04c`
 - revm-context-interface 43.0.2 `src/cfg/gas.rs`: `cbe47c3ec3eebca7bf01d80f416bda2b6d6819be7edaba3f6566ac8e3112d6f4`
 - revm-primitives 43.0.0 `src/hardfork.rs`: `52fc0d8fea9da8b4661bd0d02956927dd22af161a4fc555ae934d66aec6a0a77`
