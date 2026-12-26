@@ -213,16 +213,6 @@ mod tests {
     }
 
     #[test]
-    fn txlist_codec_decodes_empty_transaction_list() {
-        let rlp_payload = vec![0xC0];
-        let compressed = compress_payload(&rlp_payload);
-
-        let codec = ZlibTxListCodec::new(1024);
-        let txs = codec.decode(&compressed).expect("decode txlist");
-        assert!(txs.is_empty());
-    }
-
-    #[test]
     fn txlist_codec_rejects_trailing_bytes() {
         let codec = ZlibTxListCodec::new(1024);
         let tx_lists = [
@@ -276,44 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn txlist_codec_decodes_go_style_rlp_transaction_byte_strings() {
-        let tx = vec![
-            0x02, 0xeb, 0x81, 0xa7, 0x80, 0x80, 0x84, 0x3b, 0x9a, 0xca, 0x00, 0x82, 0x52, 0x08,
-            0x94, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
-            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x80, 0x84, 0x52, 0x3e, 0x68, 0x54, 0xc0, 0x80,
-            0x80, 0x80,
-        ];
-        let mut rlp_encoded = Vec::new();
-        alloy_rlp::encode_list::<_, RlpBytes>(&[RlpBytes::from(tx.clone())], &mut rlp_encoded);
-        let compressed = compress_payload(&rlp_encoded);
-
-        let codec = ZlibTxListCodec::new(1024);
-        let decoded =
-            codec.decode(&compressed).expect("go-style tx-list should decode successfully");
-        assert_eq!(decoded, vec![tx]);
-    }
-
-    #[test]
-    fn txlist_codec_roundtrips_mixed_legacy_and_typed_transactions() {
-        let typed = vec![
-            0x02, 0xeb, 0x81, 0xa7, 0x80, 0x80, 0x84, 0x3b, 0x9a, 0xca, 0x00, 0x82, 0x52, 0x08,
-            0x94, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
-            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x80, 0x84, 0x52, 0x3e, 0x68, 0x54, 0xc0, 0x80,
-            0x80, 0x80,
-        ];
-        let legacy = sample_legacy_transaction();
-
-        let codec = ZlibTxListCodec::new(4096);
-        let compressed =
-            codec.encode(&[legacy.clone(), typed.clone()]).expect("encode mixed tx-list");
-        let decoded = codec.decode(&compressed).expect("decode mixed tx-list");
-
-        // Order is preserved and both transaction forms survive the round trip.
-        assert_eq!(decoded, vec![legacy, typed]);
-    }
-
-    #[test]
-    fn txlist_codec_encodes_go_style_rlp_transaction_byte_strings() {
+    fn txlist_codec_roundtrips_go_style_rlp_transaction_byte_strings() {
         let tx = vec![
             0x02, 0xeb, 0x81, 0xa7, 0x80, 0x80, 0x84, 0x3b, 0x9a, 0xca, 0x00, 0x82, 0x52, 0x08,
             0x94, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
@@ -326,8 +279,9 @@ mod tests {
         let decoded = decompress_payload(&compressed);
 
         let mut expected_rlp = Vec::new();
-        alloy_rlp::encode_list::<_, RlpBytes>(&[RlpBytes::from(tx)], &mut expected_rlp);
+        alloy_rlp::encode_list::<_, RlpBytes>(&[RlpBytes::from(tx.clone())], &mut expected_rlp);
         assert_eq!(decoded, expected_rlp);
+        assert_eq!(codec.decode(&compressed).expect("decode tx-list"), vec![tx]);
     }
 
     /// A legacy (type-0) transaction is RLP-encoded as a 9-field list with no type

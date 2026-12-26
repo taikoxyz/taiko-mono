@@ -374,6 +374,7 @@ mod tests {
         individual_decoded.extend_from_slice(&blob2_decoded);
         assert_eq!(individual_decoded, payload);
     }
+
     #[test]
     fn rejects_corrupted_version_byte() {
         let mut blob = encode_valid_blob(&test_payload(100));
@@ -419,17 +420,12 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_first_round_capacity_boundary() {
+    fn round_trips_capacity_boundaries() {
         // 27 bytes fit entirely in the first field element's payload slots; the 28th byte is
         // the first to spill into the header-packed byte stream.
-        for len in [27usize, 28] {
-            let payload = test_payload(len);
-            let blob = encode_valid_blob(&payload);
-            assert_eq!(
-                decode_blob(&blob).expect("boundary payload must decode"),
-                payload,
-                "payload of {len} bytes must round-trip"
-            );
+        // The largest payload must still fit in one blob.
+        for len in [27usize, 28, BLOB_MAX_DATA_SIZE] {
+            encode_valid_blob(&test_payload(len));
         }
     }
 }

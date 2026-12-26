@@ -11,7 +11,6 @@ struct ManifestVector {
     family: String,
     payload_hex: String,
     offset: usize,
-    expect_default: bool,
     expected_manifest_rlp_hex: String,
     engine_tx_list_hex: Option<String>,
     engine_decodable: Option<bool>,
@@ -33,22 +32,12 @@ fn load_manifest_vectors() -> Vec<ManifestVector> {
 }
 
 #[test]
-fn f9_manifest_vectors() {
-    for v in
-        load_manifest_vectors().into_iter().filter(|v| v.family == "f9" || v.family == "framing")
-    {
+fn manifest_vectors() {
+    for v in load_manifest_vectors() {
         let payload = hex::decode(&v.payload_hex).unwrap();
         let got = DerivationSourceManifest::decompress_and_decode(&payload, v.offset).unwrap();
         let expected = hex::decode(&v.expected_manifest_rlp_hex).unwrap();
         assert_eq!(alloy_rlp::encode(&got), expected, "{}", v.name);
-        if v.expect_default {
-            assert_eq!(
-                alloy_rlp::encode(&got),
-                alloy_rlp::encode(DerivationSourceManifest::default()),
-                "{}",
-                v.name
-            );
-        }
     }
 }
 
@@ -59,20 +48,6 @@ fn f9_engine_encoding_oracle() {
         assert_eq!(
             decode_recovered_transactions(&list).is_ok(),
             v.engine_decodable.expect("F9 vector needs an engine expectation"),
-            "{}",
-            v.name
-        );
-    }
-}
-
-#[test]
-fn f8_manifest_vectors() {
-    for v in load_manifest_vectors().into_iter().filter(|v| v.family == "f8") {
-        let payload = hex::decode(&v.payload_hex).unwrap();
-        let got = DerivationSourceManifest::decompress_and_decode(&payload, v.offset).unwrap();
-        assert_eq!(
-            alloy_rlp::encode(&got),
-            hex::decode(&v.expected_manifest_rlp_hex).unwrap(),
             "{}",
             v.name
         );
