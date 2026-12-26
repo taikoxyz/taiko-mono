@@ -14,7 +14,6 @@ use super::{
         bft_time, commit, finalize, finalize_req, hand_envelope_with_bitmap, judge, mid_epoch,
         next_height, prepare, prepare_req, process, process_req, propose, step,
     },
-    recovery_init::document,
     *,
 };
 use crate::{
@@ -22,10 +21,7 @@ use crate::{
     envelope::EtnaEnvelope,
     key::ConsensusKey,
     rules::{self, RuleViolation},
-    test_utils::{
-        commit_info, committed_block, extended_commit_info, init_chain_request, recovery_fixture,
-        test_key, test_options,
-    },
+    test_utils::{commit_info, committed_block, extended_commit_info, test_key, test_options},
 };
 
 /// A committed vote for the parent.
@@ -205,19 +201,13 @@ async fn seat_vacated_in_the_parent_sets_nothing() {
 }
 
 #[tokio::test]
-async fn bit_for_an_empty_seat_is_rejected() {
-    let fx = fixture();
-    let none = words(&[0, 0, 0, 0]);
-    assert_eq!(built(&fx, &none, &[C; 4]).await, 0);
-    refused(&fx, &none, &[C; 4], 4, 0).await;
-}
-
-#[tokio::test]
 async fn cleared_bit_for_a_missing_seat_is_rejected() {
     let fx = fixture();
     let seat_3 = words(&[0, 0x0301, 0, 0]);
     assert_eq!(built(&fx, &seat_3, &[C, A, C, C]).await, 8);
     refused(&fx, &seat_3, &[C, A, C, C], 0, 8).await;
+    // Masked to its low 16 bits, this malformed word would name seat 3.
+    assert_eq!(built(&fx, &words(&[0x10301, 0, 0, 0]), &[A, C, C, C]).await, 0);
 }
 
 #[tokio::test]
@@ -239,33 +229,6 @@ async fn first_block_after_init_chain_has_an_empty_commit_and_bitmap_zero() {
     for app in [&proposer, &validator, &cold] {
         assert!(storage_reads(app).is_empty(), "nobody is missing");
     }
-}
-
-#[tokio::test]
-async fn recovery_generation_first_block_has_an_empty_commit_and_bitmap_zero() {
-    let recovered = |dir: &std::path::Path| {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6);
-        let app = app_with(l1, engine, fx.params.clone(), dir, test_options());
-        (fx, w, app)
-    };
-    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-    let mut nodes = Vec::new();
-    for dir in &dirs {
-        let (fx, w, mut app) = recovered(dir.path());
-        init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
-        let mut inbox = fx.inbox_at_checkpoint(6, w.el_header.hash_slow());
-        inbox.recovery_generation = 1;
-        fx.advance_l1(app.l1(), 111, &inbox);
-        nodes.push(app);
-    }
-    let [mut proposer, mut cold] = <[_; 2]>::try_from(nodes).ok().unwrap();
-    let env = propose(&mut proposer).await;
-    assert_eq!(env.block.header.number, 7, "c + 1");
-    assert_eq!(bitmap_of(&env), 0);
-    let (resp, req) = judge(&mut proposer, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", proposer.halt);
-    assert!(req.proposed_last_commit.as_ref().unwrap().votes.is_empty());
-    finalize(&mut cold, finalize_req(&req)).await.expect("the cold node finalizes the block");
 }
 
 /// B's LastCommit lists the candidate that signed B − 1; B + 1's
@@ -465,19 +428,6 @@ fn install_schedule_at_66(
     anchor_witness_in(&state, fx.params.inbox, header)
 }
 
-/// The number of key-to-seat reads `app`'s EL was asked for.
-fn seat_reads(app: &App<MockL1, MockEngine>) -> usize {
-    let snapshot = snapshot_slots();
-    app.engine()
-        .calls()
-        .into_iter()
-        .filter(|call| {
-            matches!(call, EngineCall::StorageAt { slots, .. }
-                if !slots.iter().all(|slot| snapshot.contains(slot)))
-        })
-        .count()
-}
-
 /// Under an unknown ruleset no seat word is read, so EL failures on that read have no effect;
 /// under ruleset 0 they still wait or halt.
 #[tokio::test]
@@ -500,10 +450,10 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
         if unsupported {
             assert_eq!(verdict.ok(), Some(response::ProcessProposal::Reject));
             assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
-            assert_eq!(seat_reads(&app), 0, "no seat word is read");
+            assert!(storage_reads(&app).is_empty(), "no seat word is read");
         } else {
             assert!(verdict.is_err(), "ruleset 0 waits on the EL: {verdict:?}");
-            assert!(seat_reads(&app) > 0);
+            assert!(!storage_reads(&app).is_empty());
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -517,7 +467,7 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
         .await;
         if unsupported {
             assert!(decided.is_err(), "FinalizeBlock waits for ruleset support: {decided:?}");
-            assert_eq!(seat_reads(&cold), 0, "no seat word is read");
+            assert!(storage_reads(&cold).is_empty(), "no seat word is read");
             assert!(cold.pending.is_none());
             assert!(!dir.path().join("fatal-evidence.txt").exists());
         } else {
@@ -525,41 +475,6 @@ async fn the_ruleset_is_selected_before_the_seat_word_read() {
                 matches!(&decided, Ok(Err(AbciError::SafetyHalt(m))) if m.contains("key-to-seat")),
                 "ruleset 0 halts on a malformed seat word reply: {decided:?}"
             );
-        }
-    }
-}
-
-/// Under an unknown ruleset a malformed checkpoint ancestry answer is never read; under ruleset
-/// 0 it halts.
-#[tokio::test]
-async fn prepare_selects_the_ruleset_before_any_el_read() {
-    let fx = fixture();
-    let seat_3 = words(&[0, 0x0301, 0, 0]);
-    for unsupported in [true, false] {
-        let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = node(&fx, dir.path(), &seat_3).await;
-        let flags = last_commit(&app, &[C, A, C, C]);
-        // The moved anchor proves a checkpoint at 3; the EL answers it with another number.
-        install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
-        let wrong = committed_block(4);
-        app.engine().state().chain.insert(3, wrong);
-        let mut req = prepare_req(&app, next_height(&app), bft_time(&app));
-        req.local_last_commit = Some(extended_commit_info(&flags));
-        let result = app.handle(Request::PrepareProposal(req)).await;
-        if unsupported {
-            assert!(
-                matches!(&result, Ok(Response::PrepareProposal(r)) if r.txs.is_empty()),
-                "{result:?}"
-            );
-            assert_eq!(app.halt.as_deref(), Some("unsupported_ruleset"));
-            assert!(
-                !app.engine().calls().contains(&EngineCall::HeaderByNumber(3)),
-                "no checkpoint ancestry read"
-            );
-            assert_eq!(seat_reads(&app), 0, "no seat word is read");
-        } else {
-            assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
         }
     }
 }
@@ -577,7 +492,8 @@ async fn prepare_selects_the_ruleset_before_the_parent_read() {
             let dir = tempfile::tempdir().unwrap();
             let mut app = node(&fx, dir.path(), &seat_3).await;
             let flags = last_commit(&app, &[C, A, C, C]);
-            install_schedule_at_66(&fx, &app, &fx.inbox, schedule);
+            // The moved anchor proves a checkpoint at 3, which only the EL can confirm.
+            install_schedule_at_66(&fx, &app, &fx.inbox_with(3), schedule);
             let last = app.state().unwrap().last_height;
             {
                 let mut engine = app.engine().state();

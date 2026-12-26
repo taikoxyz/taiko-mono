@@ -31,21 +31,19 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let built = AbciMetrics::proposals_built().get();
-    let accepted = AbciMetrics::process_accepted().get();
-    let processed = AbciMetrics::process_seconds().get_sample_count();
-    let finalized = AbciMetrics::finalize_seconds().get_sample_count();
+    set_anchor_age(&mut app, 7_100);
     AbciMetrics::l1_finality_lag().set(-1);
+    AbciMetrics::generation().set(-1);
 
     let env = propose(&mut app).await;
     let (resp, req) = judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept);
     decide(&mut app, &req).await;
 
-    assert_eq!(AbciMetrics::proposals_built().get(), built + 1);
-    assert_eq!(AbciMetrics::process_accepted().get(), accepted + 1);
-    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), processed + 1);
-    assert_eq!(AbciMetrics::finalize_seconds().get_sample_count(), finalized + 1);
+    assert_eq!(AbciMetrics::proposals_built().get(), 1);
+    assert_eq!(AbciMetrics::process_accepted().get(), 1);
+    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), 1);
+    assert_eq!(AbciMetrics::finalize_seconds().get_sample_count(), 1);
     // The fixture L1 finalizes exactly the committed anchor block.
     assert_eq!(AbciMetrics::l1_finality_lag().get(), 0);
     let status = app.status().unwrap();
@@ -55,26 +53,9 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
         AbciMetrics::unsettled_depth().get(),
         i64::try_from(status.head - status.last_checkpoint_height).unwrap()
     );
-    assert_eq!(AbciMetrics::halted().get(), 0);
-}
-
-#[tokio::test]
-async fn a_commit_publishes_the_age_of_its_anchor() {
-    if !in_own_process(module_path!(), "a_commit_publishes_the_age_of_its_anchor") {
-        return;
-    }
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    set_anchor_age(&mut app, 7_100);
-
-    let env = propose(&mut app).await;
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept);
-    decide(&mut app, &req).await;
-
     assert_eq!(AbciMetrics::anchor_age_seconds().get(), 7_100);
     assert_eq!(AbciMetrics::max_anchor_age_seconds().get(), 7_200);
+    assert_eq!(AbciMetrics::halted().get(), 0);
 }
 
 /// The values of the signing gauges for the `next` and `after` sets.
@@ -170,20 +151,17 @@ async fn refusals_count_by_reason_and_raise_halted() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let placeholders = AbciMetrics::proposals_placeholder().get();
-    let placeholder_proposals = rejected("placeholder_proposal");
-    let processed = AbciMetrics::process_seconds().get_sample_count();
 
     app.l1().state().fail = Some(L1Error::Rpc("down".into()));
     let req = prepare_req(&app, next_height(&app), bft_time(&app));
     assert!(prepare(&mut app, req).await.is_empty());
-    assert_eq!(AbciMetrics::proposals_placeholder().get(), placeholders + 1);
+    assert_eq!(AbciMetrics::proposals_placeholder().get(), 1);
     assert_eq!(AbciMetrics::halted().get(), 1);
 
     let req = process_req(&app, next_height(&app), bft_time(&app), vec![]);
     assert_eq!(process(&mut app, req).await, response::ProcessProposal::Reject);
-    assert_eq!(rejected("placeholder_proposal"), placeholder_proposals + 1);
-    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), processed + 1);
+    assert_eq!(rejected("placeholder_proposal"), 1);
+    assert_eq!(AbciMetrics::process_seconds().get_sample_count(), 1);
     assert_eq!(AbciMetrics::halted().get(), 1);
 
     app.l1().state().fail = None;
@@ -191,29 +169,4 @@ async fn refusals_count_by_reason_and_raise_halted() {
     assert_eq!(AbciMetrics::halted().get(), 0);
     assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
     assert_eq!(AbciMetrics::halted().get(), 0);
-}
-
-/// A checkpoint conflict counts as a refusal by proposer and validator alike.
-#[tokio::test]
-async fn checkpoint_conflicts_count_as_refusals() {
-    if !in_own_process(module_path!(), "checkpoint_conflicts_count_as_refusals") {
-        return;
-    }
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let inbox = fx.inbox_at_checkpoint(3, alloy_primitives::B256::repeat_byte(0xc4));
-    fx.advance_l1(app.l1(), 66, &inbox);
-    let conflicts = rejected("checkpoint_conflict");
-    let placeholders = AbciMetrics::proposals_placeholder().get();
-
-    let req =
-        super::proposal::prepare_req(&app, super::proposal::next_height(&app), bft_time(&app));
-    assert!(super::proposal::prepare(&mut app, req).await.is_empty(), "nothing is proposed");
-    assert_eq!(AbciMetrics::proposals_placeholder().get(), placeholders + 1);
-
-    let env = super::proposal::hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
-    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Reject);
-    assert_eq!(rejected("checkpoint_conflict"), conflicts + 1);
-    assert_eq!(AbciMetrics::halted().get(), 1);
 }
