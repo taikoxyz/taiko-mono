@@ -40,8 +40,7 @@ async fn lagging_el(
         lost
     };
     drop(app);
-    let opts = crate::test_utils::test_options();
-    (app_with(fx.l1(), engine, fx.params.clone(), dir, opts), committed, lost)
+    (fx.app_over(fx.l1(), engine, dir), committed, lost)
 }
 
 /// Connects to `port` once; `None` while nothing listens.
