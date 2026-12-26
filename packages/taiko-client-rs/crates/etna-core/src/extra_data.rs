@@ -62,13 +62,13 @@ impl ExtraDataPrefix {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExtraDataError {
     /// The bytes are not [`EXTRA_DATA_LEN`] long; their length.
-    #[error("extraData is {0} bytes, not {EXTRA_DATA_LEN}")]
+    #[error("extraData is {0} bytes, expected {EXTRA_DATA_LEN}")]
     Length(usize),
     /// The bytes are shorter than [`EXTRA_DATA_PREFIX_LEN`]; their length.
     #[error("extraData is {0} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
     PrefixLength(usize),
     /// A `uint48` field holds a larger value.
-    #[error("extraData {field} {value} exceeds uint48")]
+    #[error("extraData field {field} value {value} does not fit in uint48")]
     Overflow {
         /// The field, `generation` or `anchor`.
         field: &'static str,

@@ -240,7 +240,7 @@ fn expected_header_rejects_a_generation_beyond_uint48() {
     let i = HeaderInputs { generation: UINT48_MAX + 1, ..inputs(11, &p, &a, &params) };
     assert_eq!(
         expected_header(&i),
-        Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
+        Err(ExtraDataError::Overflow { field: "generation", value: UINT48_MAX + 1 }.into())
     );
 }
 
