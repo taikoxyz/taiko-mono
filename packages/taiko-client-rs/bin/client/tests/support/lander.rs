@@ -1,184 +1,85 @@
-//! Bounded RPC fixtures and owned real-client processes for Docker landing scenarios.
+//! The fixture chain's RPC and the lander's arguments for Docker landing scenarios.
 
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-    process::{ExitStatus, Stdio},
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::Path, sync::Arc};
 
-use anyhow::{Context, Result, bail, ensure};
+use crate::contracts_support::{ContractFixture, contracts::L2_CHAIN_ID, fixtures::FixtureChain};
+use anyhow::Result;
 use axum::{Json, Router, extract::State, routing::post};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use lander::comet::DecidedBlock;
 use serde_json::{Value, json};
-use tokio::{
-    process::{Child, Command},
-    sync::RwLock,
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::sync::RwLock;
 use url::Url;
-
-#[derive(Clone)]
-pub struct RpcData {
-    pub chain_id: String,
-    pub blocks: Vec<DecidedBlock>,
-}
 
 pub struct FixtureRpc {
     pub url: Url,
-    pub data: Arc<RwLock<RpcData>>,
-    task: JoinHandle<()>,
+    chain: Arc<RwLock<FixtureChain>>,
 }
 
 impl FixtureRpc {
-    pub async fn start(data: RpcData) -> Result<Self> {
+    pub async fn start(chain: &FixtureChain) -> Result<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
-        let data = Arc::new(RwLock::new(data));
-        let router = Router::new().route("/", post(rpc)).with_state(data.clone());
-        let task = tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
-        });
-        Ok(Self { url, data, task })
+        let chain = Arc::new(RwLock::new(chain.clone()));
+        let router = Router::new().route("/", post(rpc)).with_state(chain.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Ok(Self { url, chain })
     }
 
-    pub async fn replace(&self, data: RpcData) {
-        *self.data.write().await = data;
+    pub async fn replace(&self, chain: &FixtureChain) {
+        *self.chain.write().await = chain.clone();
     }
 }
 
-impl Drop for FixtureRpc {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-async fn rpc(State(state): State<Arc<RwLock<RpcData>>>, Json(request): Json<Value>) -> Json<Value> {
-    let data = state.read().await;
-    let method = request["method"].as_str().unwrap_or_default();
-    let params = &request["params"];
-    let id = request.get("id").cloned().unwrap_or(Value::Null);
-    let result = match method {
-        "eth_chainId" => Some(json!(format!("0x{:x}", 167001))),
-        "status" => Some(json!({"node_info":{"network":data.chain_id},
-            "sync_info":{"latest_block_height":data.blocks.len().to_string()}})),
-        "block" => params["height"]
-            .as_str()
-            .and_then(|height| height.parse::<usize>().ok()?.checked_sub(1))
-            .and_then(|index| data.blocks.get(index))
-            .map(|block| {
-                let envelope =
-                    abci::EtnaEnvelope { block: block.execution.clone(), anchor: None }.encode();
-                json!({"block_id":{"hash":alloy_primitives::hex::encode_upper(block.comet_hash)},
-                    "block":{"data":{"txs":[BASE64_STANDARD.encode(envelope)]}}})
-            }),
-        _ => None,
+async fn rpc(
+    State(chain): State<Arc<RwLock<FixtureChain>>>,
+    Json(request): Json<Value>,
+) -> Json<Value> {
+    let chain = chain.read().await;
+    let result = match request["method"].as_str().unwrap() {
+        "eth_chainId" => json!(format!("0x{L2_CHAIN_ID:x}")),
+        "status" => json!({"node_info":{"network":chain.chain_id},
+            "sync_info":{"latest_block_height":chain.blocks.len().to_string()}}),
+        "block" => {
+            let height: usize = request["params"]["height"].as_str().unwrap().parse().unwrap();
+            let block = &chain.blocks[height - 1];
+            let envelope =
+                abci::EtnaEnvelope { block: block.execution.clone(), anchor: None }.encode();
+            json!({"block_id":{"hash":alloy_primitives::hex::encode_upper(block.comet_hash)},
+                "block":{"data":{"txs":[BASE64_STANDARD.encode(envelope)]}}})
+        }
+        method => panic!("unexpected method {method}"),
     };
-    Json(match result {
-        Some(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-        None => {
-            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"fixture method or history unavailable"}})
-        }
-    })
+    Json(json!({"jsonrpc":"2.0","id":request["id"],"result":result}))
 }
 
-/// Paths and endpoints supplied to the actual compiled client executable.
-pub struct CliInputs {
-    pub l1: Url,
-    pub rpc: Url,
-    /// The flags that select the signer.
-    pub signer: Vec<String>,
-    pub chain_config: PathBuf,
-    pub max_blocks: u64,
-}
-
-impl CliInputs {
-    pub fn args(&self) -> Vec<String> {
-        let mut args = vec![
-            "lander".into(),
-            "--l1.http".into(),
-            self.l1.to_string(),
-            "--l2.http".into(),
-            self.rpc.to_string(),
-            "--comet.http".into(),
-            self.rpc.to_string(),
-            "--chain-config".into(),
-            self.chain_config.display().to_string(),
-            "--min-blocks".into(),
-            "1".into(),
-            "--max-blocks".into(),
-            self.max_blocks.to_string(),
-            "--poll.interval".into(),
-            "50".into(),
-            "--rpc.timeout".into(),
-            "5".into(),
-            "--proof.timeout".into(),
-            "10".into(),
-            "--tx.resubmission-timeout".into(),
-            "1".into(),
-        ];
-        args.extend(self.signer.clone());
-        args
-    }
-}
-
-/// A supervised CLI process; drop kills a remaining child before fixture teardown.
-pub struct CliProcess {
-    child: Child,
-    log: PathBuf,
-}
-
-impl CliProcess {
-    pub fn spawn(binary: &Path, inputs: &CliInputs, log: PathBuf) -> Result<Self> {
-        let stdout = File::create(&log)?;
-        let stderr = stdout.try_clone()?;
-        let child = Command::new(binary)
-            .args(inputs.args())
-            .env_remove("L1_HTTP")
-            .env_remove("L2_HTTP")
-            .env_remove("LANDER_MAX_BATCH_WAIT")
-            .env_remove("METRICS_ENABLED")
-            .env_remove("METRICS_ADDR")
-            .env_remove("METRICS_PORT")
-            .env("RUST_LOG", "info")
-            .env("RUST_LOG_STYLE", "never")
-            .stdout(Stdio::from(stdout))
-            .stderr(Stdio::from(stderr))
-            .kill_on_drop(true)
-            .spawn()
-            .context("start actual taiko-client lander")?;
-        Ok(Self { child, log })
-    }
-
-    pub fn output(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap_or_default()
-    }
-
-    pub fn assert_running(&mut self) -> Result<()> {
-        if let Some(status) = self.child.try_wait()? {
-            bail!("lander exited early with {status}\n{}", self.output());
-        }
-        Ok(())
-    }
-
-    pub async fn signal(&mut self, signal: libc::c_int) -> Result<ExitStatus> {
-        let id = self.child.id().context("lander child already exited")?;
-        // SAFETY: kill takes no pointers; this PID is the owned child and the signal is supplied
-        // by a test as SIGTERM or SIGKILL. We wait for that child immediately afterward.
-        let result = unsafe { libc::kill(i32::try_from(id)?, signal) };
-        ensure!(result == 0, "send child signal: {}", std::io::Error::last_os_error());
-        timeout(Duration::from_secs(20), self.child.wait())
-            .await
-            .context("lander child did not stop within 20 seconds")?
-            .context("wait for lander child")
-    }
-}
-
-impl Drop for CliProcess {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
-    }
+/// The arguments of a lander that signs with the `signer` flags; writes its chain config to `root`.
+pub fn lander_args(
+    fixture: &ContractFixture,
+    rpc: &FixtureRpc,
+    root: &Path,
+    signer: Vec<String>,
+) -> Result<Vec<String>> {
+    let chain_config = root.join("chain.toml");
+    std::fs::write(
+        &chain_config,
+        format!(
+            "inbox = \"{}\"\nunsettled_limit = {}\nl1_chain_id = \"{}\"\n",
+            fixture.inbox, fixture.params.unsettled_limit, fixture.params.l1_chain_id,
+        ),
+    )?;
+    let mut args = vec![
+        "lander".into(),
+        format!("--l1.http={}", fixture.anvil.http),
+        format!("--l2.http={}", rpc.url),
+        format!("--comet.http={}", rpc.url),
+        format!("--chain-config={}", chain_config.display()),
+        "--min-blocks=1".into(),
+        "--max-blocks=24".into(),
+        "--poll.interval=50".into(),
+        "--rpc.timeout=5".into(),
+        "--proof.timeout=10".into(),
+        "--tx.resubmission-timeout=1".into(),
+    ];
+    args.extend(signer);
+    Ok(args)
 }

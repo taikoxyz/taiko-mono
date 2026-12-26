@@ -11,7 +11,7 @@ use abci::{
     rules::{ExtraData, encode_extra_data},
 };
 use alloy_consensus::Header;
-use alloy_primitives::{U256, keccak256};
+use alloy_primitives::keccak256;
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use lander::{
@@ -21,7 +21,7 @@ use lander::{
     l1::{LandingSource, RpcLandingSource},
 };
 
-use super::contracts::{ContractFixture, L2_CHAIN_ID};
+use super::contracts::ContractFixture;
 
 #[derive(Clone)]
 pub struct FixtureChain {
@@ -33,12 +33,7 @@ pub struct FixtureChain {
 impl FixtureChain {
     pub fn new(fixture: &ContractFixture) -> Result<Self> {
         Ok(Self {
-            chain_id: abci::domain::chain_id(&abci::domain::DeploymentDomain {
-                l1_chain_id: fixture.params.l1_chain_id,
-                l2_chain_id: U256::from(L2_CHAIN_ID),
-                inbox: fixture.inbox,
-                generation: 0,
-            })?,
+            chain_id: abci::rules::chain_id_for(&fixture.params, 0)?,
             headers: vec![fixture.parent_header.clone()],
             blocks: Vec::new(),
         })

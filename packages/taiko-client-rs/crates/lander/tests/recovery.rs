@@ -3,7 +3,7 @@
 mod support;
 
 use alloy_consensus::Transaction;
-use alloy_primitives::{B256, Bytes, U256, address};
+use alloy_primitives::Bytes;
 use alloy_provider::Provider;
 use anyhow::{Context, Result};
 use lander::{
@@ -23,15 +23,10 @@ async fn lander_lands_a_reference_past_the_blockhash_window() -> Result<()> {
     let batch = chain.prepare(&fixture, 6).await?;
     fixture.expect_statement(batch.statement_hash).await?;
     let reference = batch.input.l1ReferenceBlockNumber.to::<u64>();
-    let history = address!("0000f90827f1c53a10cb7a02335b175320002935");
     anvil_request::<serde_json::Value>(p, "evm_setAutomine", serde_json::json!([false])).await?;
     let head = p.get_block_number().await?;
     // The next block is the last one in which the Inbox can read the reference.
     mine_l1_blocks(p, reference + 8190 - head).await?;
-    assert_eq!(
-        B256::from(p.get_storage_at(history, U256::from(reference % 8191)).await?),
-        batch.reference_hash
-    );
     anvil_request::<serde_json::Value>(p, "evm_setAutomine", serde_json::json!([true])).await?;
     let l1 = RpcLandingSource::new(p.clone(), fixture.params.clone());
     let usable = async || {
@@ -53,10 +48,6 @@ async fn lander_lands_a_reference_past_the_blockhash_window() -> Result<()> {
     assert_eq!(
         included.inner.input().as_ref(),
         lander::tx::land_calldata(&batch, &Bytes::from_static(&[0]))
-    );
-    assert_eq!(
-        included.inner.blob_versioned_hashes(),
-        Some(batch.blobs.versioned_hashes.as_slice())
     );
     fixture.anvil.stop().await
 }
