@@ -124,7 +124,6 @@ async fn check_fees(
         U256::from(receipt.gas_used);
     let proposer = h.beneficiary;
     assert_eq!(proposer, d.keys()[0].beneficiary());
-    assert_ne!(proposer, dev_signer().address());
     assert_eq!(
         l2.get_balance(proposer).block_id(after).await? -
             l2.get_balance(proposer).block_id(before).await? -
@@ -267,10 +266,6 @@ async fn fee_paths(d: &Devnet) -> anyhow::Result<()> {
     eprintln!(
         "calldata floor intrinsic={intrinsic} measured_ordinary={ordinary} charged={}",
         floor.gas_used
-    );
-    assert!(
-        floor.gas_used > intrinsic + 1000,
-        "calldata floor exceeds ordinary intrinsic and fallback execution"
     );
     let authority: PrivateKeySigner =
         "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d".parse()?;

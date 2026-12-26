@@ -29,7 +29,6 @@ use crate::{
     types::AccountWitness,
 };
 
-/// One call made to a [`MockL1`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum L1Call {
     Finalized,
@@ -100,7 +99,6 @@ pub(crate) struct MockL1State {
     pub(crate) log_delay: Option<Duration>,
     /// Fails every proof read whose slots include this slot.
     pub(crate) proof_fail_slot: Option<(B256, L1Error)>,
-    /// Every call, in order.
     pub(crate) calls: Vec<L1Call>,
     /// Calls currently in progress (started, not yet answered or dropped).
     pub(crate) in_flight: usize,
@@ -160,12 +158,10 @@ impl MockL1 {
         raw
     }
 
-    /// Sets the `finalized` number.
     pub(crate) fn set_finalized(&self, finalized: u64) {
         self.state().finalized = finalized;
     }
 
-    /// Every call so far, in order.
     pub(crate) fn calls(&self) -> Vec<L1Call> {
         self.state().calls.clone()
     }
@@ -399,7 +395,6 @@ impl L1Source for MockL1 {
     }
 }
 
-/// One call made to a [`MockEngine`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EngineCall {
     CheckCapabilities,
@@ -449,7 +444,6 @@ pub(crate) struct MockEngineState {
     pub(crate) delay: Option<Duration>,
     /// Scripted per-call sleeps, popped before falling back to `delay`.
     pub(crate) delay_script: VecDeque<Duration>,
-    /// Every call, in order.
     pub(crate) calls: Vec<EngineCall>,
 }
 
@@ -567,12 +561,10 @@ impl MockEngine {
         state.known.insert(header.hash_slow(), header);
     }
 
-    /// Locks the state for scripting or inspection.
     pub(crate) fn state(&self) -> MutexGuard<'_, MockEngineState> {
         self.state.lock().expect("mock engine lock")
     }
 
-    /// Every call so far, in order.
     pub(crate) fn calls(&self) -> Vec<EngineCall> {
         self.state().calls.clone()
     }

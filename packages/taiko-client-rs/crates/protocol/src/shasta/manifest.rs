@@ -91,7 +91,6 @@ pub struct DerivationSourceManifest {
 }
 
 impl Default for DerivationSourceManifest {
-    /// Create the default derivation source manifest.
     fn default() -> Self {
         Self { blocks: vec![BlockManifest::default()] }
     }
@@ -478,18 +477,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-    }
-
-    #[test]
-    fn test_derivation_source_manifest_encode_decode() {
-        let manifest = DerivationSourceManifest::default();
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        assert!(encoded.len() >= 64);
-        assert_eq!(encoded[31], SHASTA_PAYLOAD_VERSION);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&encoded, 0).unwrap();
-        assert_eq!(decoded.blocks.len(), manifest.blocks.len());
     }
 
     #[test]

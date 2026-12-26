@@ -20,8 +20,6 @@ pub struct RawL1Header {
     raw: Bytes,
     /// `keccak256(raw)`: the L1 block hash.
     hash: B256,
-    /// `parentHash` (position 0).
-    parent_hash: B256,
     /// `stateRoot` (position 3).
     state_root: B256,
     /// `number` (position 8).
@@ -37,7 +35,6 @@ impl RawL1Header {
         let view = L1HeaderView::from_raw(raw.as_ref())?;
         Ok(Self {
             hash: view.hash(),
-            parent_hash: view.parent_hash(),
             state_root: view.state_root(),
             number: view.number(),
             timestamp: view.timestamp(),
@@ -53,11 +50,6 @@ impl RawL1Header {
     /// The L1 block hash, `keccak256(raw)`.
     pub const fn hash(&self) -> B256 {
         self.hash
-    }
-
-    /// The parent block's hash.
-    pub const fn parent_hash(&self) -> B256 {
-        self.parent_hash
     }
 
     /// The L1 state root.
@@ -77,7 +69,6 @@ impl RawL1Header {
 }
 
 impl From<&Header> for RawL1Header {
-    /// The RLP encoding of an alloy header.
     fn from(header: &Header) -> Self {
         Self::from_raw(alloy_rlp::encode(header).into())
             .expect("an alloy header encodes as a canonical list of at least 15 fields")
@@ -85,12 +76,10 @@ impl From<&Header> for RawL1Header {
 }
 
 impl Encodable for RawL1Header {
-    /// Writes the raw header as one RLP byte string.
     fn encode(&self, out: &mut dyn BufMut) {
         self.raw.encode(out);
     }
 
-    /// Length of the RLP byte string holding the raw header.
     fn length(&self) -> usize {
         self.raw.length()
     }
@@ -106,7 +95,6 @@ impl Decodable for RawL1Header {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::raw_with_future_fields;
     use alloy_primitives::{Address, B64, Bloom, U64, U256, b256, hex, keccak256};
     use etna_core::l1_header::{
         MIN_FIELDS, NUMBER_INDEX, PARENT_HASH_INDEX, STATE_ROOT_INDEX, TIMESTAMP_INDEX,
@@ -157,58 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_positional_fields_of_an_alloy_header() {
-        for header in [prague(), Header::default()] {
-            let raw = RawL1Header::from(&header);
-            assert_eq!(raw.raw().as_ref(), alloy_rlp::encode(&header).as_slice());
-            assert_eq!(raw.hash(), header.hash_slow());
-            assert_eq!(raw.parent_hash(), header.parent_hash);
-            assert_eq!(raw.state_root(), header.state_root);
-            assert_eq!(raw.number(), header.number);
-            assert_eq!(raw.timestamp(), header.timestamp);
-        }
-    }
-
-    #[test]
-    fn a_header_with_two_extra_trailing_fields_decodes_and_hashes_as_given() {
-        let base = prague();
-        let raw = raw_with_future_fields(&base);
-        let mut buf = raw.as_ref();
-        let Ok(alloy_rlp::PayloadView::List(items)) = alloy_rlp::Header::decode_raw(&mut buf)
-        else {
-            panic!("a list");
-        };
-        assert_eq!(items.len(), fields(&base).len() + 3, "three fields appended");
-        assert!(
-            <Header as Decodable>::decode(&mut raw.as_ref()).is_err(),
-            "alloy's header decoder rejects the extra fields"
-        );
-
-        let header = RawL1Header::from_raw(raw.clone()).expect("decodes by position");
-        assert_eq!(header.raw(), &raw);
-        assert_eq!(header.hash(), keccak256(&raw));
-        assert_ne!(header.hash(), base.hash_slow(), "the extra fields are hashed");
-        assert_eq!(header.parent_hash(), base.parent_hash);
-        assert_eq!(header.state_root(), base.state_root);
-        assert_eq!(header.number(), base.number);
-        assert_eq!(header.timestamp(), base.timestamp);
-    }
-
-    #[test]
-    fn rlp_carries_the_raw_header_as_a_byte_string() {
-        let raw = raw_with_future_fields(&prague());
-        let header = RawL1Header::from_raw(raw.clone()).unwrap();
-        let encoded = alloy_rlp::encode(&header);
-        assert_eq!(encoded, alloy_rlp::encode(&raw), "a byte string of the raw bytes");
-        assert_eq!(encoded.len(), header.length());
-        assert_eq!(encoded[0], 0xb9, "a long string header (the raw list is > 255 bytes)");
-
-        let mut buf = encoded.as_slice();
-        assert_eq!(RawL1Header::decode(&mut buf), Ok(header));
-        assert!(buf.is_empty());
-    }
-
-    #[test]
     fn rlp_decoding_rejects_a_malformed_raw_header() {
         let mut short = fields(&Header::default());
         short.truncate(11);
@@ -230,7 +166,6 @@ mod tests {
     struct MainnetHeader {
         number: U64,
         hash: B256,
-        parent_hash: B256,
         state_root: B256,
         timestamp: U64,
         raw: Bytes,
@@ -246,7 +181,6 @@ mod tests {
 
         let header = RawL1Header::from_raw(fixture.raw.clone()).expect("a mainnet header decodes");
         assert_eq!(header.hash(), fixture.hash);
-        assert_eq!(header.parent_hash(), fixture.parent_hash);
         assert_eq!(header.state_root(), fixture.state_root);
         assert_eq!(header.number(), fixture.number.to::<u64>());
         assert_eq!(header.timestamp(), fixture.timestamp.to::<u64>());

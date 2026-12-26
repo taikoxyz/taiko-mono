@@ -376,13 +376,6 @@ impl BeaconClient {
         self.current_slot() / self.slots_per_epoch
     }
 
-    /// Return the beacon genesis timestamp (seconds since UNIX epoch).
-    ///
-    /// Fetched from `/eth/v1/beacon/genesis` during client construction.
-    pub const fn genesis_time(&self) -> u64 {
-        self.genesis_time
-    }
-
     /// Return the number of slots per beacon epoch.
     ///
     /// Fetched from `/eth/v1/config/spec` (`SLOTS_PER_EPOCH`) during client construction.

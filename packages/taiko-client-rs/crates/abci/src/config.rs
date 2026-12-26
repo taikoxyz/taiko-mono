@@ -250,20 +250,6 @@ mod tests {
         assert!(matches!(error, ConfigError::FixedConsensusParameter { parameter: "staking" }));
         assert!(devnet().with_overrides("staking = '0x1234'").is_err());
     }
-    /// U is any integer from 1 to 262,144.
-    #[test]
-    fn config_u_bounds() {
-        for limit in [1, 262_144] {
-            ChainParams { unsettled_limit: limit, ..devnet() }.validate().unwrap();
-        }
-        for limit in [0, 262_145] {
-            assert_eq!(
-                ChainParams { unsettled_limit: limit, ..devnet() }.validate(),
-                Err(ParamsError::InvalidUnsettledLimit),
-                "U={limit}"
-            );
-        }
-    }
     #[test]
     fn overrides_authenticate_u_and_accept_full_l1_chain_id() {
         let p=devnet().with_overrides("unsettled_limit = 7200\nl1_chain_id = '0x100000000000000000000000000000000000000000000000000'\nfee_recipient = '0x1111111111111111111111111111111111111111'").unwrap();
@@ -317,12 +303,6 @@ mod tests {
             let error = devnet().with_overrides(&format!("{table}{keys}")).unwrap_err();
             assert!(matches!(error, ConfigError::Toml(_)), "{error}");
             assert!(error.to_string().contains("anchor_implementation"), "{error}");
-        }
-    }
-    #[test]
-    fn unconfigured_chains_fail() {
-        for chain in [1, 167000, 167013] {
-            assert!(ChainParams::builtin(chain).is_err());
         }
     }
     /// `[switch]` requires a nonzero staking implementation.

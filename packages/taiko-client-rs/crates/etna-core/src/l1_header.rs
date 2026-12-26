@@ -86,11 +86,6 @@ pub struct L1HeaderView<'a> {
 
 impl<'a> L1HeaderView<'a> {
     /// Borrows the raw RLP list and decodes the four positional fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an oversized header, invalid RLP framing, trailing
-    /// bytes, too few fields, or an invalid encoding of a required field.
     pub fn from_raw(raw: &'a [u8]) -> Result<Self, L1HeaderError> {
         if raw.len() > MAX_HEADER_BYTES {
             return Err(L1HeaderError::Oversize(raw.len()));

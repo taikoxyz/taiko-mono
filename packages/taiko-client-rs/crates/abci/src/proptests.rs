@@ -8,13 +8,9 @@ use std::fmt::Debug;
 use alloy_rlp::{Decodable, Encodable};
 use proptest::prelude::*;
 
-/// The block envelope and `single_envelope`.
 mod envelope;
-/// The raw L1 header.
 mod l1_header;
-/// Byte-level and RLP-aware mutations of valid encodings.
 mod mutate;
-/// Generators of the values the properties encode and decode.
 mod strategies;
 
 /// Decodes a `T` from the front of `bytes` and checks the consumed bytes are canonical.

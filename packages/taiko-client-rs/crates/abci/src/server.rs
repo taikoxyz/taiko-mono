@@ -114,7 +114,6 @@ impl HaltHook for ExitProcess {
 }
 
 impl<F: Fn(&str) + Send + 'static> HaltHook for F {
-    /// Calls the closure with `reason`.
     fn halt(&self, reason: &str) {
         self(reason)
     }
@@ -144,12 +143,10 @@ impl<L: L1Source, E: Engine> AbciHandler for App<L, E> {
         App::refresh_trust(self)
     }
 
-    /// Forwards to [`App::align_startup`].
     fn align_before_serving(&mut self) -> impl Future<Output = Result<(), AbciError>> + Send {
         self.align_startup()
     }
 
-    /// Forwards to [`App::handle`].
     fn handle_request(
         &mut self,
         req: Request,

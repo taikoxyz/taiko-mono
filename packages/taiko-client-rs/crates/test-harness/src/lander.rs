@@ -46,7 +46,6 @@ struct Switches {
 pub(crate) struct Lander {
     /// The switches the task reads every tick.
     switches: Arc<Switches>,
-    /// The task.
     task: JoinHandle<()>,
 }
 
@@ -70,14 +69,12 @@ impl Lander {
         self.switches.paused.store(false, Ordering::SeqCst);
     }
 
-    /// Stops the task.
     pub(crate) fn stop(&self) {
         self.task.abort();
     }
 }
 
 impl Drop for Lander {
-    /// Stops the task.
     fn drop(&mut self) {
         self.stop();
     }

@@ -204,10 +204,6 @@ impl LandingSource for Chain {
     }
 
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
-        let state = self.state();
-        if number > state.snapshot.l1_block_number {
-            return Err(LanderError::Temporary(format!("L1 block {number} not found")));
-        }
         Ok(l1_hash(number))
     }
 

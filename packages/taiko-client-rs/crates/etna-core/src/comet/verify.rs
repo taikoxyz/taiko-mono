@@ -39,21 +39,17 @@ struct NativeSha256(
     Sha256,
 );
 impl tendermint::merkle::MerkleHash for NativeSha256 {
-    /// Stock empty root.
     fn empty_hash(&mut self) -> [u8; 32] {
         tendermint::merkle::MerkleHash::empty_hash(&mut self.0)
     }
-    /// Stock leaf hash.
     fn leaf_hash(&mut self, bytes: &[u8]) -> [u8; 32] {
         tendermint::merkle::MerkleHash::leaf_hash(&mut self.0, bytes)
     }
-    /// Stock inner-node hash.
     fn inner_hash(&mut self, left: [u8; 32], right: [u8; 32]) -> [u8; 32] {
         tendermint::merkle::MerkleHash::inner_hash(&mut self.0, left, right)
     }
 }
 impl tendermint::crypto::Sha256 for NativeSha256 {
-    /// SHA-256 of `data`.
     fn digest(data: impl AsRef<[u8]>) -> [u8; 32] {
         <Sha256 as Digest>::digest(data).into()
     }

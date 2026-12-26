@@ -22,11 +22,8 @@ use crate::{
     types::{AccountWitness, GenesisRecord, StorageProof},
 };
 
-/// A complete, consistent genesis (L1 state, witness, EL chain, `InitChain` request).
 mod fixture;
-/// In-memory L1 and execution-engine mocks.
 mod mocks;
-/// The Etna vectors shared with the contracts (`testdata/etna_vectors`).
 pub(crate) mod vectors;
 
 pub(crate) use fixture::{

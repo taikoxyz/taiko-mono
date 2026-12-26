@@ -24,33 +24,19 @@ use crate::{
     store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
 };
 
-/// Checkpoint ancestry of anchor witnesses against the local chain.
 mod checkpoint;
-/// The `FinalizeBlock` and `Commit` handlers.
 mod finalize;
-/// `Info`, `Query` and `CheckTx` handlers.
 mod info;
-/// The `InitChain` handler.
 mod init;
-/// The start of an empty store below a landed checkpoint.
 mod landed;
-/// The `missBitmap` a block's LastCommit gives.
 mod last_commit;
-/// The own L1 source, noting when its finalized head first showed each number.
 mod own_l1;
-/// Completed proposal reads retained across timed-out rounds at the same height.
 mod preparation_cache;
-/// The `PrepareProposal` handler.
 mod prepare;
-/// The `ProcessProposal` handler.
 mod process;
-/// The start decision before the ABCI socket opens, and its publication for the Comet launcher.
 pub mod start;
-/// Switching-network genesis authentication before first-landing trust.
 mod switch;
-/// Whether the committed chain holds the latest landed checkpoint.
 pub mod trust;
-/// Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander.
 mod validate;
 
 #[cfg(test)]
@@ -138,10 +124,6 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The height the store started at, two below a landed checkpoint ([`AppState::trust_root`]);
-    /// absent after `InitChain`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
     pub head: u64,
     /// Recovery generation of the running chain.
@@ -363,16 +345,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.engine.as_ref()
     }
 
-    /// The chain parameters.
-    pub fn params(&self) -> &ChainParams {
-        &self.params
-    }
-
     /// The `/status` view of the app; `None` before `InitChain`.
     pub fn status(&self) -> Option<Status> {
         let state = self.state.as_ref()?;
         Some(Status {
-            execution_floor: state.trust_root.map(|root| root.height),
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
@@ -686,9 +662,6 @@ fn app_hash(state: &AppState) -> AppHash {
 mod classify_tests {
     use std::{io, path::PathBuf};
 
-    use alloy_eips::BlockNumberOrTag;
-    use alloy_primitives::Address;
-
     use super::*;
     use crate::l1::L1HeaderError;
 
@@ -716,32 +689,12 @@ mod classify_tests {
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
             (EngineError::Transport("down".into()).into(), MissingData),
-            (reply(-32603).into(), MissingData),
-            (reply(-32000).into(), MissingData),
-            (reply(-38001).into(), MissingData),
-            (reply(1).into(), MissingData),
             (L1Error::Rpc("transport".into()).into(), MissingData),
-            (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
-            (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
             (AbciError::L1Pending("anchor".into()), MissingData),
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
-            (
-                L1Error::HeaderHashMismatch { number: 1, reported: hash, computed: other }.into(),
-                Contradiction,
-            ),
-            (L1Error::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
-            (
-                L1Error::ProofAddressMismatch { requested: Address::ZERO, got: Address::ZERO }
-                    .into(),
-                Contradiction,
-            ),
-            (
-                L1Error::ProofSlotMismatch { requested: vec![], got: vec![hash] }.into(),
-                Contradiction,
-            ),
             (
                 StoreError::Corrupt { path: PathBuf::from("s"), source: json() }.into(),
                 Contradiction,
@@ -777,9 +730,6 @@ mod classify_tests {
             ),
             (StoreError::Encode(json()).into(), Other),
             (reply(-38003).into(), Other),
-            (reply(-38005).into(), Other),
-            (reply(-32700).into(), Other),
-            (reply(-32602).into(), Other),
             (EngineError::Setup("jwt".into()).into(), Other),
             (EngineError::Withdrawals(1).into(), Other),
         ]

@@ -3461,8 +3461,6 @@ mod tests {
         assert_eq!(resolved, (64, "local head_l1_origin"));
     }
 
-    // -- resolve_target_with_optional_finalization tests --
-
     #[test]
     fn without_finalization_resets_to_zero_target() {
         let (target, safe) = resolve_target_with_optional_finalization(0, None);
@@ -3688,8 +3686,6 @@ mod tests {
 
         assert_eq!(reconnect_start, 80);
     }
-
-    // -- resolve_missing_batch_mapping_fallback tests --
 
     #[test]
     fn missing_batch_mapping_uses_resume_head_for_resume_proposal() {

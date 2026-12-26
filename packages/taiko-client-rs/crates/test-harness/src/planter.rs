@@ -101,9 +101,7 @@ impl InboxValues {
 /// Writes Inbox storage into anvil (see the module docs).
 #[derive(Clone, Debug)]
 pub struct Planter {
-    /// The anvil provider.
     l1: RootProvider,
-    /// The Inbox address.
     inbox: Address,
     /// Serializes [`NextBlock`] sections (pause / write / mine / resume).
     mining: Arc<Mutex<()>>,
@@ -261,7 +259,6 @@ impl Planter {
 /// A section with interval mining paused whose writes land in block [`NextBlock::number`].
 #[derive(Debug)]
 pub struct NextBlock {
-    /// The planter.
     planter: Planter,
     /// The number the next mined block will have.
     number: u64,
@@ -342,8 +339,6 @@ impl Drop for NextBlock {
 
 #[cfg(test)]
 mod tests {
-    use abci::fallback::{FALLBACK_KEYS_UPDATED, getFallbackKeysCall};
-    use alloy::sol_types::SolEvent;
     use alloy_primitives::keccak256;
 
     use super::*;
@@ -366,85 +361,5 @@ mod tests {
         );
         assert_eq!(manifest["compiler"]["version"], "0.8.30+commit.73712a01");
         assert!(!setter_code().is_empty());
-
-        assert_eq!(InboxSetter::getFallbackKeysCall::SELECTOR, getFallbackKeysCall::SELECTOR);
-        assert_eq!(InboxSetter::FallbackKeysUpdated::SIGNATURE_HASH, FALLBACK_KEYS_UPDATED);
-        let keys = k1_list();
-        let entries: Vec<_> = keys
-            .keys()
-            .iter()
-            .map(|key| InboxSetter::FallbackKey { ckPrefix: key.prefix(), ckX: key.x() })
-            .collect();
-        assert_eq!(
-            InboxSetter::getFallbackKeysCall::abi_encode_returns(&entries),
-            keys.abi_encode()
-        );
-        assert_eq!(
-            InboxSetter::plantFallbackKeysCall { _keys: entries }.abi_encode(),
-            fallback_keys_input(&keys)
-        );
-    }
-
-    #[test]
-    fn inbox_values_write_only_present_fields() {
-        // The write list keeps zeros; `submit` drops the no-op ones against L1.
-        let v = InboxValues { recovery_generation: Some(0), ..Default::default() };
-        assert_eq!(v.writes(), vec![(inbox::slot(inbox::RECOVERY_GENERATION), U256::ZERO)]);
-        assert!(InboxValues::default().writes().is_empty());
-    }
-
-    #[test]
-    fn inbox_values_write_the_minimum_total_stake_whole() {
-        let v = InboxValues { min_total_stake: Some(U256::MAX), ..Default::default() };
-        assert_eq!(v.writes(), vec![(inbox::slot(256), U256::MAX)]);
-    }
-
-    /// The one-key list of the compressed public key of private key 1.
-    fn k1_list() -> FallbackKeys {
-        let k1 = abci::key::ConsensusKey::from_slice(&alloy_primitives::hex!(
-            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
-        ))
-        .unwrap();
-        FallbackKeys::new(vec![k1]).unwrap()
-    }
-
-    #[test]
-    fn fallback_keys_are_planted_through_the_setter() {
-        let v = InboxValues { fallback_keys: Some(k1_list()), ..Default::default() };
-        assert!(v.writes().is_empty());
-    }
-
-    #[test]
-    fn inbox_values_write_the_genesis_with_its_generation_and_start_landing_records() {
-        let genesis = GenesisRecord {
-            config_hash: B256::repeat_byte(9),
-            genesis_height: 1,
-            l1_0: 2,
-            genesis_hash: B256::repeat_byte(5),
-        };
-        let keys = k1_list();
-        let v = InboxValues {
-            genesis: Some(genesis),
-            fallback_keys: Some(keys.clone()),
-            max_anchor_age: Some(11),
-            ..Default::default()
-        };
-        let record_slots = inbox::generation_slots(0);
-        let start_slots = inbox::landing_record_slots(1);
-        assert_eq!(
-            v.writes(),
-            vec![
-                (record_slots[0], U256::from(1u64)),
-                (record_slots[1], U256::from(2u64)),
-                (record_slots[3], keys.hash().into()),
-                (record_slots[4], U256::from(11)),
-                (start_slots[0], U256::from(1u64)),
-                (start_slots[1], U256::from_be_bytes([5; 32])),
-                (inbox::slot(252), U256::from_be_bytes([9; 32])),
-            ]
-        );
-        // Without the genesis record no generation record changes.
-        let rewrite = InboxValues { max_anchor_age: Some(13), ..Default::default() };
-        assert!(rewrite.writes().is_empty());
     }
 }

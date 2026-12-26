@@ -95,13 +95,9 @@ pub struct Devnet {
     cmt: Vec<CmtClient>,
     /// The alethia-reth nodes, by validator index.
     reth: Vec<RethNode>,
-    /// anvil provider.
     l1: RootProvider,
-    /// The validator keys.
     keys: Vec<ValidatorKey>,
-    /// The chain parameters the apps run with.
     params: ChainParams,
-    /// The planted genesis record.
     genesis: GenesisRecord,
     /// Writes L1 state.
     planter: Planter,
@@ -168,7 +164,6 @@ impl Devnet {
         &self.params
     }
 
-    /// The planted genesis record.
     pub fn genesis(&self) -> &GenesisRecord {
         &self.genesis
     }
@@ -178,7 +173,6 @@ impl Devnet {
         &self.keys
     }
 
-    /// A provider for anvil.
     pub fn l1(&self) -> &RootProvider {
         &self.l1
     }
@@ -188,7 +182,6 @@ impl Devnet {
         self.reth[i].http.clone()
     }
 
-    /// A provider for alethia-reth `i`.
     pub fn l2_provider(&self, i: usize) -> RootProvider {
         connect_http_with_timeout(self.l2_http(i), DEFAULT_HTTP_TIMEOUT)
     }

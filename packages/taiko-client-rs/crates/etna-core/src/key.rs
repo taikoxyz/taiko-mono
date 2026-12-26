@@ -70,15 +70,12 @@ impl ConsensusKey {
 }
 
 impl TryFrom<FixedBytes<33>> for ConsensusKey {
-    /// SEC1 validation failed.
     type Error = KeyError;
-    /// [`ConsensusKey::from_slice`].
     fn try_from(value: FixedBytes<33>) -> Result<Self, Self::Error> {
         Self::from_slice(value.as_slice())
     }
 }
 impl From<ConsensusKey> for FixedBytes<33> {
-    /// The 33 bytes.
     fn from(key: ConsensusKey) -> Self {
         key.0
     }
@@ -108,7 +105,6 @@ mod tests {
 }
 
 impl core::fmt::Display for ConsensusKey {
-    /// 0x-prefixed hex.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.fmt(f)
     }
@@ -133,7 +129,6 @@ struct PublicKeyJson {
     value: String,
 }
 impl From<CometPublicKey> for PublicKeyJson {
-    /// The stock JSON of `key`.
     fn from(key: CometPublicKey) -> Self {
         use base64::Engine as _;
         Self {
@@ -143,7 +138,6 @@ impl From<CometPublicKey> for PublicKeyJson {
     }
 }
 impl TryFrom<PublicKeyJson> for CometPublicKey {
-    /// Invalid or unsupported key encoding.
     type Error = KeyError;
     /// Accepts only `tendermint/PubKeySecp256k1eth`.
     fn try_from(value: PublicKeyJson) -> Result<Self, Self::Error> {

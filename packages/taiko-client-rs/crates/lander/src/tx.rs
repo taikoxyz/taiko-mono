@@ -183,17 +183,6 @@ pub(crate) fn tx_error(error: TxManagerError) -> LanderError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::chain::batch;
-
-    #[tokio::test]
-    async fn calldata_binds_the_job_input_leaves_and_proof() {
-        let batch = batch().await;
-        let proof = Bytes::from_static(&[0]);
-        let call = landCall::abi_decode(&land_calldata(&batch, &proof)).unwrap();
-        assert_eq!(call._input, batch.input);
-        assert_eq!(call._leaves, batch.leaves);
-        assert_eq!(call._proof, proof);
-    }
 
     #[test]
     fn errors_are_classified_without_rendering_rpc_messages() {

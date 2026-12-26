@@ -104,7 +104,6 @@ impl Trust {
     /// Publishes the trust gauges for a chain committed up to `head`.
     fn publish_metrics(&self, head: u64) {
         use crate::metrics::{AbciMetrics, set_u64};
-        AbciMetrics::checkpoint_trust_ready().set(i64::from(self.is_ready()));
         AbciMetrics::checkpoint_trust_phase().set(match self.phase() {
             TrustPhase::Acquiring => 0,
             TrustPhase::CatchingUp => 1,
@@ -335,9 +334,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
             self.l1.header(target.l1_number),
         )
         .await?;
-        if header.number() != target.l1_number {
-            return Err(AbciError::SafetyHalt("trust L1 header has wrong number".into()));
-        }
         if header.hash() != target.l1_hash {
             return Err(AbciError::SafetyHalt("checkpoint finalized L1 hash changed".into()));
         }

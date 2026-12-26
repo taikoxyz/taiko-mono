@@ -390,7 +390,6 @@ async fn status_query_reports_the_committed_head() {
     assert_eq!(
         status,
         Status {
-            execution_floor: None,
             head: fx.genesis.genesis_height,
             generation: 0,
             last_checkpoint_height: fx.genesis.genesis_height,

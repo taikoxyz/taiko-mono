@@ -8,11 +8,8 @@ use async_trait::async_trait;
 
 use crate::envelope::ExecutionBlock;
 
-/// Payload ⇄ [`ExecutionBlock`] conversion (pure).
 pub mod convert;
-/// [`Engine`] over the `rpc` crate's Engine API wrappers and an L2 JSON-RPC provider.
 pub mod rpc_engine;
-/// Hash-pinned reads of the `EtnaStaking` candidate snapshot and key-to-seat words.
 pub mod staking;
 
 pub use convert::{block_from_payload, rebuild_attributes};
@@ -30,7 +27,6 @@ pub enum PayloadVerdict {
 }
 
 impl std::fmt::Display for PayloadVerdict {
-    /// Renders the Engine API status and, for INVALID, its diagnostic reason.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Valid => f.write_str("VALID"),

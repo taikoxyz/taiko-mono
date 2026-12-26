@@ -16,11 +16,8 @@ use crate::{
     network::{NetworkCommand, NetworkEvent},
 };
 
-/// Cache re-import flow for out-of-order envelopes once parents arrive.
 mod cache_import;
-/// Ingress entrypoints for unsafe payload handling and request/response serving.
 mod ingress;
-/// Payload-level validation helpers.
 mod validation;
 
 #[cfg(test)]

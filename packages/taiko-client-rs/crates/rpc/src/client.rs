@@ -55,10 +55,6 @@ pub struct ShastaProtocolInstance {
 }
 
 /// A client for interacting with L1 and L2 providers and Shasta protocol contracts.
-///
-/// The client is read-only towards L1: it never signs or submits transactions, so it
-/// carries no wallet. L1 transaction submission is owned by the proposer's transaction
-/// manager, which keeps nonce management on a single path.
 #[derive(Clone, Debug)]
 pub struct Client {
     /// L2 chain ID, fetched from the L2 provider at startup.
@@ -196,11 +192,8 @@ struct PrivateHttp {
 }
 
 impl Service<RequestPacket> for PrivateHttp {
-    /// Parsed JSON-RPC response packet.
     type Response = ResponsePacket;
-    /// Alloy-compatible HTTP, transport, and JSON decoding error.
     type Error = TransportError;
-    /// Owned request future, safe to move between runtime threads.
     type Future = TransportFut<'static>;
 
     /// Reqwest clients can accept a request immediately.
@@ -272,11 +265,8 @@ where
     S::Error: std::error::Error + Send + Sync + 'static,
     S::Future: Send,
 {
-    /// Parsed JSON-RPC response packet.
     type Response = ResponsePacket;
-    /// Alloy-compatible request, transport, and JSON decoding error.
     type Error = TransportError;
-    /// Owned request future, safe to move between runtime threads.
     type Future = TransportFut<'static>;
 
     /// The underlying Hyper client accepts requests immediately.

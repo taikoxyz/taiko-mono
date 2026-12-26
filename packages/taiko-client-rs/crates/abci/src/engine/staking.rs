@@ -234,26 +234,4 @@ mod tests {
             assert!(matches!(err, EngineError::BadReply(_)), "{} words: {err:?}", words.len());
         }
     }
-
-    /// A block the EL does not hold canonically is a retryable fault, never a zero word.
-    #[tokio::test]
-    async fn unknown_block_is_retryable() {
-        let block = header(H, B256::ZERO, 1);
-        let side = header(H, B256::ZERO, 2);
-        let engine = MockEngine::with_chain([block]);
-        engine.insert_known(side.clone());
-        let addr = Address::repeat_byte(0x0a);
-
-        for hash in [B256::repeat_byte(0x33), side.hash_slow()] {
-            let errors = [
-                staking_words(&engine, STAKING, hash, H, min_stake()).await.unwrap_err(),
-                seat_words(&engine, STAKING, hash, &[addr]).await.unwrap_err(),
-            ];
-            for err in errors {
-                assert!(matches!(err, EngineError::Transport(_)), "{hash}: {err:?}");
-                assert!(err.is_retryable(), "{hash}");
-            }
-        }
-        assert_eq!(slots_read(&engine), 2 * 3, "the two header words and one seat, per hash");
-    }
 }

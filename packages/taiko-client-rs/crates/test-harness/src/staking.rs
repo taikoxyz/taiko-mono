@@ -34,7 +34,6 @@ alloy::sol! {
     /// The bridged TAIKO calls the stakers make.
     interface ITaikoToken {
         function approve(address spender, uint256 amount) external returns (bool);
-        function balanceOf(address account) external view returns (uint256);
     }
 }
 
@@ -126,7 +125,6 @@ pub struct Registration<'a> {
 pub struct Staking {
     /// Every EL: transactions go to each, reads to the first.
     els: Vec<RootProvider>,
-    /// The staking proxy.
     address: Address,
     /// Its immutable staking token, bridged TAIKO.
     token: Address,
@@ -145,11 +143,6 @@ impl Staking {
         Ok(this)
     }
 
-    /// The staking proxy.
-    pub fn address(&self) -> Address {
-        self.address
-    }
-
     /// The deployment values, read at the latest block.
     pub async fn params(&self) -> Result<StakingParams> {
         let latest = BlockId::latest();
@@ -162,12 +155,6 @@ impl Staking {
                 self.read(IEtnaStaking::missReleaseLimitCall {}, latest).await?,
             )?,
         })
-    }
-
-    /// The bridged TAIKO balance of `account` at the latest block.
-    pub async fn balance(&self, account: Address) -> Result<U256> {
-        let call = ITaikoToken::balanceOfCall { account };
-        read_at(&self.els[0], self.token, call, BlockId::latest()).await
     }
 
     /// The registration proof of `key` for bonds owned by `owner`, checked against the

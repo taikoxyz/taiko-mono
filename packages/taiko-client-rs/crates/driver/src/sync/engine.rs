@@ -65,8 +65,6 @@ pub trait PayloadApplier {
 
 #[async_trait]
 impl PayloadApplier for Client {
-    /// Submit a single payload to the execution engine while internally managing forkchoice
-    /// state, returning the inserted-block outcome.
     #[instrument(skip(self, payload), fields(payload_id = tracing::field::Empty))]
     async fn apply_payload(
         &self,
@@ -137,13 +135,10 @@ trait EnginePayloadRpc: Sync {
 
 #[async_trait]
 impl EnginePayloadRpc for Client {
-    /// Return the chain id cached on the client at construction time.
     fn chain_id(&self) -> u64 {
         self.chain_id
     }
 
-    /// Delegate to `engine_forkchoiceUpdatedV2` on the authenticated engine endpoint,
-    /// mapping RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn forkchoice_updated_v2(
         &self,
         state: ForkchoiceState,
@@ -152,8 +147,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_forkchoice_updated_v2(state, attrs).await?)
     }
 
-    /// Delegate to `engine_getPayloadV2` on the authenticated engine endpoint, mapping
-    /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn get_payload_v2(
         &self,
         payload_id: PayloadId,
@@ -161,8 +154,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_get_payload_v2(payload_id).await?)
     }
 
-    /// Delegate to `engine_newPayloadV2` on the authenticated engine endpoint, mapping
-    /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn new_payload_v2(
         &self,
         payload: &ExecutionPayloadInputV2,
@@ -171,9 +162,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_new_payload_v2(payload, sidecar).await?)
     }
 
-    /// Fetch the block at the given height from the public L2 provider, converting its
-    /// transactions into [`TxEnvelope`]s; provider failures map into
-    /// [`EngineSubmissionError::Provider`], while an unknown height yields `Ok(None)`.
     async fn block_by_number(
         &self,
         number: u64,
@@ -186,8 +174,6 @@ impl EnginePayloadRpc for Client {
             .map(|block| block.map_transactions(|tx: RpcTransaction| tx.into())))
     }
 
-    /// Return the hash of the latest block from the public L2 provider; provider failures and a
-    /// missing latest block map into [`EngineSubmissionError::Provider`].
     async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError> {
         self.l2_provider
             .get_block_by_number(BlockNumberOrTag::Latest)
@@ -197,7 +183,6 @@ impl EnginePayloadRpc for Client {
             .ok_or_else(|| EngineSubmissionError::Provider("latest L2 block not found".to_string()))
     }
 
-    /// Fetch the L1 origin for the given block number from the public engine API.
     async fn fetch_l1_origin(
         &self,
         block_id: u64,
@@ -205,7 +190,6 @@ impl EnginePayloadRpc for Client {
         Ok(Client::l1_origin_by_id(self, U256::from(block_id)).await?)
     }
 
-    /// Store the given L1 origin through the authenticated engine API.
     async fn store_l1_origin(&self, origin: &RpcL1Origin) -> Result<(), EngineSubmissionError> {
         Client::update_l1_origin(self, origin).await?;
         Ok(())

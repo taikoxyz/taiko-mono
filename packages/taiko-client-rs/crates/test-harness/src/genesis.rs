@@ -38,7 +38,6 @@ pub struct EtnaGenesis {
     pub json: String,
     /// Block zero's header hash.
     pub hash: B256,
-    /// Block zero's header.
     pub header: Header,
     /// Alloc trie root.
     pub state_root: B256,
@@ -273,7 +272,6 @@ impl StandaloneReth {
         genesis.verify_staking(&provider, &auth_provider(auth.clone())?, staking).await?;
         Ok(Self { provider, http, auth, genesis, docker, _tmp: tmp })
     }
-    /// An Engine API client.
     pub fn engine(&self) -> Result<abci::RpcEngine> {
         Ok(abci::RpcEngine::new(
             self.http.clone(),

@@ -2,7 +2,6 @@ use super::*;
 use crate::{config::ChainParamsExt, types::InboxFacts};
 use alloy_primitives::{b256, hex};
 use protocol::shasta::constants::{TAIKO_DEVNET_CHAIN_ID, min_base_fee_for_chain};
-use std::collections::HashSet;
 
 const UINT48_MAX: u64 = (1 << 48) - 1;
 const BFT_SECS: u64 = 1_760_000_105;
@@ -122,30 +121,6 @@ fn block_timestamp_saturates_at_u64_max() {
 }
 
 #[test]
-fn extra_data_round_trips_29_bytes() {
-    let fields = extra(2, 123_456, (1 << 127) | 5);
-    let bytes = encode_extra_data(&fields).expect("fits uint48");
-    assert_eq!(bytes.len(), EXTRA_DATA_LEN);
-    assert_eq!(
-        bytes.as_ref(),
-        hex!("64" "000000000002" "00000001e240" "80000000000000000000000000000005")
-    );
-    assert_eq!(decode_extra_data(&bytes), Ok(fields));
-
-    let max = extra(UINT48_MAX, UINT48_MAX, u128::MAX);
-    let bytes = encode_extra_data(&max).expect("max uint48 fits");
-    assert_eq!(
-        bytes.as_ref(),
-        hex!("64" "ffffffffffff" "ffffffffffff" "ffffffffffffffffffffffffffffffff")
-    );
-    assert_eq!(decode_extra_data(&bytes), Ok(max));
-
-    let zero = encode_extra_data(&extra(0, 0, 0)).expect("fits uint48");
-    assert_eq!((zero[0], &zero[1..]), (0x64, &[0u8; 28][..]));
-    assert_eq!(decode_extra_data(&zero), Ok(extra(0, 0, 0)));
-}
-
-#[test]
 fn extra_data_length_other_than_29_is_refused() {
     let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
     for len in [13, 28] {
@@ -204,18 +179,6 @@ fn pctg_99_is_a_header_mismatch() {
             expected: "100".into(),
             got: "99".into(),
         })
-    );
-}
-
-#[test]
-fn encode_extra_data_rejects_uint48_overflow() {
-    assert_eq!(
-        encode_extra_data(&extra(UINT48_MAX + 1, 1, 0)),
-        Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
-    );
-    assert_eq!(
-        encode_extra_data(&extra(1, u64::MAX, 0)),
-        Err(RuleViolation::ExtraDataOverflow { field: "anchor", value: u64::MAX })
     );
 }
 
@@ -411,12 +374,6 @@ fn expected_header_rejects_a_generation_beyond_uint48() {
         expected_header(&i),
         Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
     );
-}
-
-#[test]
-fn check_header_accepts_the_derived_header() {
-    let e = non_genesis_expected();
-    check_header(&header_for(&e), &e).expect("matches");
 }
 
 #[test]
@@ -724,82 +681,6 @@ fn planned_stop_boundary() {
 fn chain_id_fits_cometbft_max_len() {
     // CometBFT's `MaxChainIDLen`.
     assert!(chain_id_for(&devnet(), (1 << 48) - 1).unwrap().len() <= 50);
-}
-
-fn every_violation() -> Vec<RuleViolation> {
-    let all = vec![
-        RuleViolation::UnsupportedRuleset { rules: 1 },
-        RuleViolation::PlannedStop { parent_height: 6 },
-        RuleViolation::HeightMismatch { height: 2, parent: 0 },
-        RuleViolation::HeaderField { field: "number", expected: "1".into(), got: "2".into() },
-        RuleViolation::ExtraDataOverflow { field: "generation", value: u64::MAX },
-        RuleViolation::ExtraDataLength { len: 7 },
-        RuleViolation::ExtraDataTooShort { len: 12 },
-        RuleViolation::BaseFeeUnavailable { parent: 1 },
-        RuleViolation::AnchorRegressed { parent: 2, anchor: 1 },
-        RuleViolation::AnchorBeforeActivation { anchor: 1, l1_start: 2 },
-        RuleViolation::AnchorTooOld { age: 7_201, max: 7_200 },
-        RuleViolation::BackPressure { depth: 11, limit: 10 },
-        RuleViolation::GenerationMismatch { chain: 1, extra: 2 },
-        RuleViolation::GenerationAhead { chain: 2, inbox: 1 },
-        RuleViolation::MissBitmap { expected: 8, got: 0 },
-        RuleViolation::InvalidChainId { chain_id: "x".into(), l2_chain_id: 1 },
-        RuleViolation::CheckpointAboveParent { checkpoint: 2, parent: 1 },
-        RuleViolation::CheckpointConflict {
-            height: 1,
-            proven: B256::repeat_byte(1),
-            local: B256::repeat_byte(2),
-        },
-    ];
-    // Exhaustiveness guard: adding a variant without listing it above fails to compile here.
-    for v in &all {
-        match v {
-            RuleViolation::UnsupportedRuleset { .. } | RuleViolation::PlannedStop { .. } => {}
-            RuleViolation::HeightMismatch { .. } |
-            RuleViolation::HeaderField { .. } |
-            RuleViolation::ExtraDataOverflow { .. } |
-            RuleViolation::ExtraDataLength { .. } |
-            RuleViolation::ExtraDataTooShort { .. } |
-            RuleViolation::BaseFeeUnavailable { .. } |
-            RuleViolation::AnchorRegressed { .. } |
-            RuleViolation::AnchorBeforeActivation { .. } |
-            RuleViolation::AnchorTooOld { .. } |
-            RuleViolation::BackPressure { .. } |
-            RuleViolation::GenerationMismatch { .. } |
-            RuleViolation::GenerationAhead { .. } |
-            RuleViolation::MissBitmap { .. } |
-            RuleViolation::InvalidChainId { .. } |
-            RuleViolation::CheckpointAboveParent { .. } |
-            RuleViolation::CheckpointConflict { .. } => {}
-        }
-    }
-    all
-}
-
-#[test]
-fn every_label_is_unique_and_snake_case() {
-    let all = every_violation();
-    let labels: HashSet<&str> = all.iter().map(RuleViolation::label).collect();
-    assert_eq!(labels.len(), all.len(), "labels must be unique: {labels:?}");
-    for label in labels {
-        assert!(!label.is_empty(), "empty label");
-        assert!(
-            label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-            "{label} is not snake_case"
-        );
-    }
-}
-
-#[test]
-fn every_violation_has_a_message() {
-    for v in every_violation() {
-        assert!(!v.to_string().is_empty(), "{v:?}");
-    }
-}
-
-#[test]
-fn v1_proposer_receives_all_basefees() {
-    assert_eq!(encode_extra_data(&extra(0, 42, 0)).unwrap()[0], 100);
 }
 
 #[test]

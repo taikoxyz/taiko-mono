@@ -113,8 +113,6 @@ pub enum Request {
 /// Stock ABCI response.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Response {
-    /// Stock Exception response.
-    Exception(response::Exception),
     /// Stock Echo response.
     Echo(response::Echo),
     /// Stock Flush response.
@@ -223,7 +221,6 @@ impl Response {
                 }
                 .encode_to_vec()
             }
-            Self::Exception(value) => Legacy::Exception(value),
             Self::Echo(value) => Legacy::Echo(value),
             Self::Flush => Legacy::Flush,
             Self::Info(value) => Legacy::Info(value),

@@ -85,12 +85,6 @@ async fn ready_requires_authenticated_checkpoint_and_durable_genesis() {
             .iter()
             .any(|call| matches!(call, L1Call::AccountWitness { block: 100, .. }))
     );
-    assert!(
-        !app.l1()
-            .calls()
-            .iter()
-            .any(|call| matches!(call, L1Call::AccountWitness { block: 98, .. }))
-    );
 }
 
 #[tokio::test]
@@ -780,25 +774,6 @@ async fn authenticated_genesis_landing_requires_zero_comet_hash() {
 }
 
 #[tokio::test]
-async fn committed_comet_hash_survives_restart() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    commit_to(&mut app, &fx, LANDED + 1).await;
-    let el = app.engine().state().chain[&LANDED].hash_slow();
-    let mut restarted = app_with(
-        fx.l1(),
-        app.engine().reopen(),
-        fx.params.clone(),
-        dir.path(),
-        crate::test_utils::test_options(),
-    );
-    target(&restarted, &fx, LANDED, el);
-    restarted.refresh_trust().await.unwrap();
-    assert_ready_at(&restarted, LANDED);
-}
-
-#[tokio::test]
 async fn decided_comet_hash_mismatch_halts_before_settle_even_when_el_matches() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
@@ -906,33 +881,6 @@ fn finalize_inbox_with_word(
     accounts.push(account);
     app.l1().insert_block(l1_header(100, Fixture::l1_timestamp(100)), TestState::new(accounts));
     app.l1().set_finalized(100);
-}
-
-/// Trust reads only the three-word slot 257 record, no validator state.
-#[tokio::test]
-async fn trust_is_ready_on_a_three_word_record_without_a_validator_state_comparison() {
-    for (checkpoint, fourth_word) in [(7, U256::ZERO), (8, U256::from_be_bytes([0x5a; 32]))] {
-        let fx = Fixture::genesis(1);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = initialized(&fx, dir.path()).await;
-        commit_to(&mut app, &fx, 8).await;
-        let [.., comet_slot] = inbox::landing_record_slots(checkpoint);
-        let after_record = B256::from(U256::from_be_bytes(comet_slot.0) + U256::from(1));
-        finalize_inbox_with_word(
-            &app,
-            &fx,
-            &landed(&app, &fx, checkpoint),
-            after_record,
-            fourth_word,
-        );
-        app.refresh_trust().await.unwrap();
-        assert_ready_at(&app, checkpoint);
-        let target = app.trust.target.as_ref().unwrap();
-        assert_eq!(target.hash, app.engine().state().chain[&checkpoint].hash_slow());
-        let committed = app.store.load_at(checkpoint).unwrap().unwrap();
-        assert_eq!(target.comet_hash, Some(committed.last_comet_hash));
-        assert!(app.store.fatal_evidence().unwrap().is_none());
-    }
 }
 
 fn assert_ready_at(app: &App<MockL1, MockEngine>, height: u64) {

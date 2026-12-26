@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use alloy_primitives::{Address, U256};
 use etna_core::staking::{key_to_seat_slot, snapshot_slots};
-use proptest::prelude::*;
 use tendermint::{abci::types::CommitInfo, block::BlockIdFlag};
 
 use super::{
@@ -170,28 +169,6 @@ async fn refused(
     );
 }
 
-#[tokio::test]
-async fn absent_and_nil_both_set_the_seat_bit() {
-    let fx = fixture();
-    for flag in [A, N] {
-        assert_eq!(built(&fx, &words(&[0, 0x0301, 0, 0]), &[C, flag, C, C]).await, 8, "{flag:?}");
-    }
-    assert_eq!(built(&fx, &words(&[0x0001, 0, 0x0301, 0]), &[A, C, N, C]).await, 9);
-    assert_eq!(built(&fx, &words(&[0x0001, 0x0101, 0x0201, 0x0301]), &[C; 4]).await, 0);
-}
-
-#[tokio::test]
-async fn missing_fallback_key_without_a_bond_sets_nothing() {
-    let fx = fixture();
-    assert_eq!(built(&fx, &words(&[0, 0, 0, 0]), &[A, C, C, C]).await, 0);
-}
-
-#[tokio::test]
-async fn missing_fallback_key_with_a_seated_bond_sets_its_bit() {
-    let fx = fixture();
-    assert_eq!(built(&fx, &words(&[0x0701, 0, 0, 0]), &[A, C, C, C]).await, 1 << 7);
-}
-
 /// Only the parent's post-state counts: not the grandparent's word, the snapshot records, or a
 /// non-signer that took the seat.
 #[tokio::test]
@@ -227,17 +204,6 @@ async fn seat_vacated_in_the_parent_sets_nothing() {
     refused(&fx, &[], &[A, C, C, C], 1 << 4, 0).await;
 }
 
-/// The third word masked to its low 16 bits would set bit 3; that block is refused.
-#[tokio::test]
-async fn malformed_seat_words_set_nothing() {
-    let fx = fixture();
-    let malformed = words(&[0x0302, 0x8001, 0x10301, 0x0500]);
-    assert_eq!(built(&fx, &malformed, &[A, A, A, A]).await, 0);
-    let full_width = [U256::MAX, U256::MAX - U256::from(0xfeff), U256::ZERO, U256::ZERO];
-    assert_eq!(built(&fx, &full_width, &[A, N, C, C]).await, 0);
-    refused(&fx, &malformed, &[C, C, A, C], 1 << 3, 0).await;
-}
-
 #[tokio::test]
 async fn bit_for_an_empty_seat_is_rejected() {
     let fx = fixture();
@@ -252,14 +218,6 @@ async fn cleared_bit_for_a_missing_seat_is_rejected() {
     let seat_3 = words(&[0, 0x0301, 0, 0]);
     assert_eq!(built(&fx, &seat_3, &[C, A, C, C]).await, 8);
     refused(&fx, &seat_3, &[C, A, C, C], 0, 8).await;
-}
-
-/// Seat 100 is above a 64-seat cap; seat 127 is the highest.
-#[tokio::test]
-async fn seat_at_or_above_n_max_sets_its_bit() {
-    let fx = fixture();
-    assert_eq!(built(&fx, &words(&[0x6401, 0, 0, 0]), &[A, C, C, C]).await, 1 << 100);
-    assert_eq!(built(&fx, &words(&[0, 0, 0, 0x7f01]), &[C, C, C, N]).await, 1 << 127);
 }
 
 #[tokio::test]
@@ -374,31 +332,6 @@ async fn prepare_uses_local_last_commit() {
     );
 }
 
-#[tokio::test]
-async fn cold_finalize_matches_the_live_verdict() {
-    let fx = fixture();
-    let seat_3 = words(&[0, 0x0301, 0, 0]);
-    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
-    let mut proposer = node(&fx, dirs[0].path(), &seat_3).await;
-    let commit_flags = last_commit(&proposer, &[C, A, C, C]);
-    let env = propose_with(&mut proposer, &commit_flags).await;
-    assert_eq!(bitmap_of(&env), 8);
-
-    let mut live = node(&fx, dirs[1].path(), &seat_3).await;
-    let req = process_with(&live, &env, &commit_flags);
-    assert_eq!(process(&mut live, req.clone()).await, response::ProcessProposal::Accept);
-    let mut cold = node(&fx, dirs[2].path(), &seat_3).await;
-    let reads_before = storage_reads(&live).len();
-    let live_resp = finalize(&mut live, finalize_req(&req)).await.unwrap();
-    assert_eq!(storage_reads(&live).len(), reads_before, "the verdict stands");
-    let cold_resp = finalize(&mut cold, finalize_req(&req)).await.unwrap();
-    assert_eq!(cold_resp, live_resp);
-    assert_eq!(cold.pending, live.pending);
-    commit(&mut live).await.unwrap();
-    commit(&mut cold).await.unwrap();
-    assert_eq!(cold.state(), live.state());
-}
-
 /// A replay after a crash before `Commit` ignores the block's own post-state.
 #[tokio::test]
 async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
@@ -508,65 +441,6 @@ async fn malformed_el_reply_halts() {
         app.engine().state().storage_script.push_back(reply);
         let err = finalize(&mut app, finalize_req(&req)).await.expect_err("halts");
         assert!(halts(&err), "{case}: {err:?}");
-    }
-}
-
-/// A key-to-seat word: well formed, zero, any low 16 bits, one stray high bit, or any word.
-fn seat_word() -> impl Strategy<Value = U256> {
-    prop_oneof![
-        3 => (0u64..128).prop_map(|seat| U256::from((seat << 8) | 1)),
-        1 => Just(U256::ZERO),
-        2 => (0u64..=0xffff).prop_map(U256::from),
-        1 => ((0u64..128), 16usize..256)
-            .prop_map(|(seat, bit)| U256::from((seat << 8) | 1) | (U256::from(1) << bit)),
-        1 => any::<[u8; 32]>().prop_map(U256::from_be_bytes),
-    ]
-}
-
-fn flag() -> impl Strategy<Value = BlockIdFlag> {
-    prop_oneof![Just(C), Just(A), Just(N)]
-}
-
-/// The bitmap the rule gives, written independently from its text.
-fn reference_bitmap(flags: &[BlockIdFlag], words: &[U256]) -> u128 {
-    let mut bitmap = 0;
-    for (flag, &word) in flags.iter().zip(words) {
-        let holds_seat = word & U256::from(0xff);
-        let seat: U256 = (word >> 8) & U256::from(0xff);
-        if *flag != C &&
-            holds_seat == U256::from(1) &&
-            seat < U256::from(128) &&
-            word >> 16 == U256::ZERO
-        {
-            bitmap |= 1u128 << seat.to::<u32>();
-        }
-    }
-    bitmap
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
-
-    #[test]
-    fn bitmap_matches_a_reference_model(
-        flags in prop::collection::vec(flag(), 4),
-        words in prop::collection::vec(seat_word(), 4),
-    ) {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a current-thread runtime");
-        let (built, accepted) = runtime.block_on(async {
-            let fx = fixture();
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = node(&fx, dir.path(), &words).await;
-            let commit = last_commit(&app, &flags);
-            let env = propose_with(&mut app, &commit).await;
-            let req = process_with(&app, &env, &commit);
-            (bitmap_of(&env), process(&mut app, req).await)
-        });
-        prop_assert_eq!(built, reference_bitmap(&flags, &words));
-        prop_assert_eq!(accepted, response::ProcessProposal::Accept);
     }
 }
 

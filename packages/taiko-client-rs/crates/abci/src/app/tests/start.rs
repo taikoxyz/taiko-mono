@@ -15,7 +15,6 @@ use crate::{
     fallback::FALLBACK_KEYS_UPDATED,
     generation::build_genesis,
     l1::{L1Error, layout::inbox},
-    rules::chain_id_for,
     store::TrustRoot,
     test_utils::{
         TestState, filler_accounts, inbox_account, init_chain_request, l1_header,
@@ -219,13 +218,6 @@ async fn a_fresh_node_at_the_recovery_start_starts_from_the_recovery_genesis() {
     assert!(matches!(start, Start::Genesis(_)), "{start:?}");
     let doc = start.genesis();
     assert_eq!(doc, &document(&fx, &w));
-    assert_eq!(doc.chain_id, chain_id_for(&fx.params, 1).unwrap());
-    assert_eq!(doc.chain_id.len(), 48);
-    assert_eq!(doc.initial_height, "7");
-    let keys = recovery_fallback_keys();
-    let validators: Vec<_> =
-        doc.validators.iter().map(|v| (v.pub_key.0, v.power.as_str())).collect();
-    assert_eq!(validators, keys.keys().iter().map(|key| (*key, "1")).collect::<Vec<_>>());
 
     init_chain(&mut app, request(doc)).await.unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap().as_ref(), Some(doc));

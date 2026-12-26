@@ -80,7 +80,6 @@ impl AppNode {
         )?)
     }
 
-    /// The host port it listens on.
     pub(crate) fn port(&self) -> u16 {
         self.config.port
     }
@@ -90,7 +89,6 @@ impl AppNode {
         self.halt.lock().ok().and_then(|h| h.clone())
     }
 
-    /// Whether its thread is running.
     pub(crate) fn is_running(&self) -> bool {
         self.running.as_ref().is_some_and(|t| !t.is_finished())
     }

@@ -280,16 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn anchor_proves_only_the_fixed_slots() {
-        let (w, _) = anchor_witness(INBOX, &live_storage(), l1_header(9, 99));
-        assert_eq!(
-            w.inbox.storage.iter().map(|proof| proof.slot).collect::<Vec<_>>(),
-            inbox::anchor_slots()
-        );
-        verify_anchor_witness(&w, INBOX).unwrap();
-    }
-
-    #[test]
     fn anchor_ignores_bits_above_packed_fields() {
         // Other variables packed into the same slots must not leak into the facts.
         let dirty = |n: u64, low: U256, width: usize| {

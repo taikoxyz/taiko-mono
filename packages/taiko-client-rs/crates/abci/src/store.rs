@@ -278,11 +278,6 @@ impl AppState {
     pub fn has_generation_commit(&self) -> bool {
         self.last_height > self.start_height()
     }
-
-    /// Earliest L1 anchor/snapshot allowed for a block in this generation.
-    pub fn anchor_floor(&self) -> u64 {
-        self.recovery.as_ref().map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
-    }
 }
 
 /// Why the state could not be loaded or saved.
@@ -335,11 +330,6 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn volatile(dir: PathBuf) -> Self {
         Self { dir, durable: false }
-    }
-
-    /// Directory for node-local sidecars and private checkpoint control.
-    pub fn directory(&self) -> &Path {
-        &self.dir
     }
 
     /// Where the CometBFT start is published: [`START_DIR`] under the store.
@@ -446,12 +436,6 @@ impl Store {
             self.save_bytes(reason.as_bytes(), "fatal-evidence.txt", "fatal-evidence.tmp")?;
         }
         Ok(())
-    }
-
-    /// The file of the generation's original genesis document, which every start writes and an
-    /// operator may place in an empty store ([`crate::app::start`]).
-    pub fn original_genesis_path(&self) -> PathBuf {
-        self.dir.join(ORIGINAL_GENESIS_FILE)
     }
 
     /// Loads the generation's original genesis document.
