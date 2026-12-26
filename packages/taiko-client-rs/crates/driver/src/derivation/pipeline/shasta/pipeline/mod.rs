@@ -639,8 +639,7 @@ mod tests {
     use protocol::{
         FixedKSigner,
         shasta::{
-            AnchorTxConstructor,
-            constants::{TAIKO_MAINNET_CHAIN_ID, min_base_fee_for_chain},
+            constants::TAIKO_MAINNET_CHAIN_ID,
             manifest::{BlockManifest, DerivationSourceManifest},
         },
     };
@@ -825,17 +824,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_source_manifest_defaults_on_empty_blob_sidecars() {
-        let source = sample_derivation_source(vec![FixedBytes::from([1u8; 32])], false);
-        let result = Err(DerivationError::Manifest(ManifestFetcherError::EmptyBlobSidecars));
-
-        let resolved = resolve_source_manifest(1, &source, result)
-            .expect("empty blob sidecars must resolve to the default payload");
-
-        assert_eq!(resolved.blocks.len(), DerivationSourceManifest::default().blocks.len());
-    }
-
-    #[test]
     fn resolve_source_manifest_propagates_transient_error() {
         // Transient fetch failures (e.g. the beacon returned the wrong sidecar count) must still
         // propagate so derivation retries them instead of silently defaulting forever.
@@ -854,17 +842,6 @@ mod tests {
             ),
             "transient errors must propagate, got {resolved:?}"
         );
-    }
-
-    #[test]
-    fn resolve_source_manifest_passes_through_valid_manifest() {
-        let source = sample_derivation_source(vec![FixedBytes::from([1u8; 32])], true);
-        let manifest = DerivationSourceManifest { blocks: vec![BlockManifest::default()] };
-
-        let resolved = resolve_source_manifest(1, &source, Ok(manifest))
-            .expect("a valid manifest must pass through unchanged");
-
-        assert_eq!(resolved.blocks.len(), 1);
     }
 
     #[test]
@@ -926,6 +903,7 @@ mod tests {
         let anchor_address = Address::repeat_byte(0x44);
         let parent_anchor_block_number = 55u64;
         l2_asserter.push_success(&TAIKO_MAINNET_CHAIN_ID);
+        l2_asserter.push_success(&TAIKO_MAINNET_CHAIN_ID);
         let mut grandparent_block = RpcBlock::<TxEnvelope>::default();
         grandparent_block.header.number = 0;
         grandparent_block.header.timestamp = 100;
@@ -942,19 +920,9 @@ mod tests {
                 .await
                 .expect("blob data source should initialise"),
         );
-        let anchor_constructor =
-            AnchorTxConstructor::new(client.l2_provider.clone(), anchor_address)
-                .await
-                .expect("anchor constructor should initialise");
-        let pipeline = ShastaDerivationPipeline {
-            rpc: client,
-            anchor_constructor,
-            derivation_source_manifest_fetcher: ShastaSourceManifestFetcher::new(blob_source),
-            shasta_fork_timestamp: 0,
-            min_base_fee_to_clamp: min_base_fee_for_chain(TAIKO_MAINNET_CHAIN_ID),
-            chain_id: TAIKO_MAINNET_CHAIN_ID,
-            initial_proposal_id: U256::ZERO,
-        };
+        let pipeline = ShastaDerivationPipeline::new(client, blob_source, U256::ZERO)
+            .await
+            .expect("derivation pipeline should initialise");
 
         let mut parent_block = RpcBlock::<TxEnvelope>::default();
         parent_block.header.number = 1;

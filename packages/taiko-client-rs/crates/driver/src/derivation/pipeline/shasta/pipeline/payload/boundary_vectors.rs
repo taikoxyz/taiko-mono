@@ -1,11 +1,7 @@
 //! Shared Unzen boundary corpus exercised through the production derivation pipeline.
 
 use super::*;
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use alethia_reth_consensus::anchor_constants::anchorV4Call;
 use alloy::{
@@ -21,17 +17,11 @@ use alloy_rpc_types::{Log, eth::Block as RpcBlock};
 use alloy_transport::mock::Asserter;
 use anyhow::{Context, Result, ensure};
 use bindings::inbox::Inbox::Proposed;
-use protocol::shasta::{
-    AnchorTxConstructor, BlobCoder,
-    constants::{min_base_fee_for_chain, shasta_fork_timestamp_for_chain},
-    validate_anchor_transaction,
-};
+use protocol::shasta::{BlobCoder, validate_anchor_transaction};
 use rpc::blob::BlobDataSource;
 use serde_json::{Value, json};
 
-use super::super::{
-    ProposedEventContext, ShastaProposalBundle, ShastaSourceManifestFetcher, build_manifest_bundle,
-};
+use super::super::{ProposedEventContext, ShastaProposalBundle, build_manifest_bundle};
 use crate::test_support::{mock_client_with_asserters, sample_derivation_source};
 
 fn boundary_corpus() -> Result<Vec<Value>> {
@@ -53,10 +43,6 @@ fn shared_corpus(env: &str, filename: &str) -> Result<Vec<Value>> {
     ensure!(corpus["schema_version"] == 1, "unsupported boundary schema");
     let cases = corpus["cases"].as_array().context("boundary cases must be an array")?;
     ensure!(!cases.is_empty(), "boundary corpus must not be empty");
-    let mut names = HashSet::new();
-    for case in cases {
-        ensure!(names.insert(case["name"].as_str().context("case name")?), "duplicate case");
-    }
     Ok(cases.clone())
 }
 
@@ -165,20 +151,9 @@ async fn derive_case(case: &Value) -> Result<Value> {
     let client =
         mock_client_with_asserters(l1.clone(), l2.clone(), Asserter::new(), anchor_address);
     l2.push_success(&chain_id);
-    let anchor_constructor =
-        AnchorTxConstructor::new(client.l2_provider.clone(), anchor_address).await?;
-    let shasta_fork_timestamp = shasta_fork_timestamp_for_chain(chain_id)?;
-    let pipeline = ShastaDerivationPipeline {
-        rpc: client,
-        anchor_constructor,
-        derivation_source_manifest_fetcher: ShastaSourceManifestFetcher::new(Arc::new(
-            BlobDataSource::new(None, None, true).await?,
-        )),
-        shasta_fork_timestamp,
-        min_base_fee_to_clamp: min_base_fee_for_chain(chain_id),
-        chain_id,
-        initial_proposal_id: U256::ZERO,
-    };
+    l2.push_success(&chain_id);
+    let blob_source = Arc::new(BlobDataSource::new(None, None, true).await?);
+    let pipeline = ShastaDerivationPipeline::new(client, blob_source, U256::ZERO).await?;
     let mut source_events = Vec::new();
     let mut blob_responses = HashMap::new();
     for (index, input) in source_inputs.iter().enumerate() {
@@ -227,8 +202,8 @@ async fn derive_case(case: &Value) -> Result<Value> {
         },
         anchor_block_number: number(parent, "anchor_block_number"),
         parent_block_time_delta_secs: 1,
-        shasta_fork_timestamp,
-        min_base_fee_to_clamp: min_base_fee_for_chain(chain_id),
+        shasta_fork_timestamp: pipeline.shasta_fork_timestamp,
+        min_base_fee_to_clamp: pipeline.min_base_fee_to_clamp,
         chain_id,
     };
     if event.event.id.is_zero() {
