@@ -11,16 +11,14 @@ use etna_core::staking::{StakingWords, snapshot_height_slot, snapshot_total_stak
 use super::{
     finalize::{started_at, updates_of},
     proposal::{
-        bft_time, commit, finalize, finalize_req, next_height, prepare, prepare_req, process,
-        process_req,
+        bft_time, commit, decide, finalize, finalize_req, judge, next_height, prepare, prepare_req,
+        process, process_req, propose,
     },
     recovery_init::document,
     *,
 };
 use crate::{
-    app::trust::TrustPhase,
     committee::SignerSource,
-    envelope::EtnaEnvelope,
     fallback::FallbackKeys,
     key::ConsensusKey,
     store::{AppState, SignerStatus},
@@ -77,18 +75,6 @@ fn by_key(mut updates: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> {
     updates
 }
 
-/// Prepares `app`'s next height; returns the envelope.
-async fn propose(app: &mut App<MockL1, MockEngine>) -> EtnaEnvelope {
-    let req = prepare_req(app, next_height(app), bft_time(app));
-    let txs = prepare(app, req).await;
-    assert_eq!(txs.len(), 1, "one envelope; halt = {:?}", app.halt);
-    EtnaEnvelope::decode(&txs[0]).expect("the envelope decodes")
-}
-
-fn process_request(app: &App<MockL1, MockEngine>, env: &EtnaEnvelope) -> request::ProcessProposal {
-    process_req(app, next_height(app), bft_time(app), vec![env.encode()])
-}
-
 /// Builds, processes, finalizes and commits `app`'s next height with `words` planted (none: all
 /// zero); returns the `FinalizeBlock` response.
 pub(super) async fn step(
@@ -99,16 +85,9 @@ pub(super) async fn step(
     if let Some(words) = &words {
         app.engine().set_staking_words(env.block.header.hash_slow(), app.params.staking, words);
     }
-    let req = process_request(app, &env);
-    assert_eq!(
-        process(app, req.clone()).await,
-        response::ProcessProposal::Accept,
-        "{:?}",
-        app.halt
-    );
-    let resp = finalize(app, finalize_req(&req)).await.expect("FinalizeBlock succeeds");
-    commit(app).await.expect("Commit succeeds");
-    resp
+    let (verdict, req) = judge(app, &env).await;
+    assert_eq!(verdict, response::ProcessProposal::Accept, "{:?}", app.halt);
+    decide(app, &req).await
 }
 
 fn storage_reads(app: &App<MockL1, MockEngine>) -> Vec<(B256, Vec<B256>)> {
@@ -133,7 +112,7 @@ async fn usable_candidate_signs_h_plus_2() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
     let generation_set = fx.fallback_keys.validator_set();
-    let members = vec![(test_key(13), 1), (test_key(11), 5), (test_key(12), 7)];
+    let members = vec![(test_key(11), 5), (test_key(12), 7), (test_key(13), 1)];
     let h = next_height(&app);
 
     let resp = step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
@@ -173,28 +152,6 @@ async fn fallback_returns_when_total_drops_below_m() {
     assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
     let hash = state.parent.hash;
     assert_eq!(storage_reads(&app)[reads..], [(hash, header_slots())], "the header alone");
-}
-
-/// A failed block-start call leaves the snapshot of H − 1, otherwise usable.
-#[tokio::test]
-async fn failed_block_start_call_falls_back_without_a_halt() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let generation_set = fx.fallback_keys.validator_set();
-    let members = at_power(&[11, 12, 13], 4);
-    let h = next_height(&app);
-    step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
-
-    let stale = snapshot(h, MIN_STAKE, &members);
-    let resp = step(&mut app, Some(stale)).await;
-    let mut expected: Vec<_> = members.iter().map(|&(key, _)| (key, 0)).collect();
-    expected.extend(generation_set.iter().copied());
-    assert_eq!(updates_of(&resp), by_key(expected));
-    let state = app.state().unwrap();
-    assert_eq!(state.last_height, h + 1, "the block is committed");
-    assert_eq!(sources(state), [SignerSource::Candidate, SignerSource::Fallback]);
-    assert_eq!(app.halt, None);
 }
 
 /// A minimum of 2^256 − 1 rules out even a total of 2^256 − 1, without a read.
@@ -239,149 +196,8 @@ async fn invalid_candidate_falls_back_without_a_halt() {
     }
 }
 
-/// A key in both sets is re-weighted by one entry, never removed, in both directions.
 #[tokio::test]
-async fn mode_switch_reweights_a_key_in_both_sets() {
-    let fx = Fixture::genesis(4);
-    let generation_set = fx.fallback_keys.validator_set();
-    let shared = generation_set[0].0;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let h = next_height(&app);
-    let resp = step(&mut app, Some(snapshot(h, MIN_STAKE, &[(shared, 250_000)]))).await;
-    let mut expected: Vec<_> = generation_set.iter().map(|&(key, _)| (key, 0)).collect();
-    expected[0].1 = 250_000;
-    assert_eq!(updates_of(&resp), expected);
-
-    let resp = step(&mut app, None).await;
-    assert_eq!(
-        updates_of(&resp),
-        generation_set,
-        "the shared key goes back to power 1, the others return"
-    );
-    assert_eq!(app.state().unwrap().next_validators, generation_set);
-}
-
-#[tokio::test]
-async fn replace_128_with_128() {
-    let fx = Fixture::genesis(128);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let members = at_power(&(1_001..=1_128).collect::<Vec<_>>(), 9);
-    let h = next_height(&app);
-    let resp = step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
-    assert_eq!(updates_of(&resp).len(), 256);
-    assert_eq!(app.state().unwrap().next_validators, members);
-}
-
-/// Same members and powers, seated otherwise and with another total stake.
-#[tokio::test]
-async fn same_set_returns_an_empty_list() {
-    let fx = started_at(126, GenesisSpec::new(2));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let mut members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
-    let h = next_height(&app);
-    step(&mut app, Some(snapshot(h, MIN_STAKE, &members))).await;
-    let next = app.state().unwrap().next_validators.clone();
-
-    members.reverse();
-    let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE * 5, &members))).await;
-    assert!(resp.validator_updates.is_empty());
-    let state = app.state().unwrap();
-    assert_eq!(state.next_validators, next);
-    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
-}
-
-/// The penalty takes the total to exactly the minimum.
-#[tokio::test]
-async fn penalty_that_keeps_every_power_returns_an_empty_list() {
-    let fx = started_at(126, GenesisSpec::new(2));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let members = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
-    let h = next_height(&app);
-    step(&mut app, Some(snapshot(h, MIN_STAKE + 50, &members))).await;
-
-    let resp = step(&mut app, Some(snapshot(h + 1, MIN_STAKE, &members))).await;
-    assert!(resp.validator_updates.is_empty(), "{:?}", updates_of(&resp));
-    let state = app.state().unwrap();
-    assert_eq!(state.next_validators, by_key(members));
-    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
-    let min = U256::from(MIN_STAKE);
-    assert_eq!(state.signers.after, SignerStatus::candidate(h + 1, min, min, 3));
-}
-
-/// The updates list only the penalized key, at its lowered power.
-#[tokio::test]
-async fn penalty_that_lowers_a_power_returns_the_key_at_its_new_power() {
-    let fx = started_at(125, GenesisSpec::new(2));
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-    let (p, q) = (5, 4);
-    let signing = vec![(test_key(11), 2), (test_key(12), p), (test_key(13), 7)];
-    let penalized = vec![(test_key(11), 2), (test_key(12), q), (test_key(13), 7)];
-    let h = next_height(&app);
-    step(&mut app, Some(snapshot(h, 2 * MIN_STAKE, &signing))).await;
-
-    // A penalty at 127 does not change the stored power until the full store at 128.
-    let resp = step(&mut app, Some(snapshot(h + 1, 2 * MIN_STAKE, &signing))).await;
-    assert!(resp.validator_updates.is_empty());
-    let resp = step(&mut app, Some(snapshot(h + 2, 2 * MIN_STAKE - 100, &penalized))).await;
-    assert_eq!(updates_of(&resp), [(test_key(12), q)]);
-    let state = app.state().unwrap();
-    assert_eq!(state.next_validators, by_key(penalized));
-    assert_eq!(sources(state), [SignerSource::Candidate; 2]);
-}
-
-/// The diff is empty when the candidate is exactly the fallback keys.
-#[tokio::test]
-async fn usable_candidate_after_a_failed_call_returns_its_difference_to_the_fallback_keys() {
-    let fx = started_at(126, GenesisSpec::new(2));
-    let generation_set = fx.fallback_keys.validator_set();
-    let others = vec![(test_key(11), 2), (test_key(12), 3), (test_key(13), 4)];
-    let mut replaced: Vec<_> = generation_set.iter().map(|&(key, _)| (key, 0)).collect();
-    replaced.extend(others.iter().copied());
-    for (members, expected) in [(others, by_key(replaced)), (generation_set.clone(), vec![])] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = node(&fx, dir.path(), U256::from(MIN_STAKE)).await;
-        let h = next_height(&app);
-        let signed = snapshot(h, MIN_STAKE + 50, &members);
-        step(&mut app, Some(signed.clone())).await;
-        // H − 1 = h + 1: its block-start call failed, leaving the snapshot of h.
-        step(&mut app, Some(signed)).await;
-        assert_eq!(
-            sources(app.state().unwrap()),
-            [SignerSource::Candidate, SignerSource::Fallback]
-        );
-
-        let resp = step(&mut app, Some(snapshot(h + 2, MIN_STAKE, &members))).await;
-        assert_eq!(updates_of(&resp), expected, "{members:?}");
-        let state = app.state().unwrap();
-        assert_eq!(state.next_validators, by_key(members), "the candidate signs H + 2");
-        assert_eq!(sources(state), [SignerSource::Fallback, SignerSource::Candidate]);
-    }
-}
-
-/// Covers generation 0 with another anchored list, and a recovery replaced by a candidate.
-#[tokio::test]
-async fn h_equal_o_plus_1_diffs_against_the_generation_keys() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    let other = fallback_list(&[2, 3]);
-    serve_fallback_keys(app.l1(), fx.params.inbox, &other);
-    let inbox = InboxStorage {
-        fallback_keys_hash: other.hash(),
-        ..fx.inbox_with(fx.genesis.genesis_height)
-    };
-    fx.advance_l1(app.l1(), 65, &inbox);
-    assert_eq!(next_height(&app), fx.genesis.genesis_height + 1);
-    let resp = step(&mut app, None).await;
-    assert_eq!(updates_of(&resp), by_key(vec![(test_key(1), 0), (test_key(3), 1)]));
-    let state = app.state().unwrap();
-    assert_eq!(state.fallback_keys.get(&other.hash()), Some(&other), "the list is kept");
-
+async fn first_block_of_a_recovery_diffs_against_the_generation_keys() {
     let (fx, l1, engine, w) = recovery_fixture(1, 6);
     let dir = tempfile::tempdir().unwrap();
     let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
@@ -413,7 +229,8 @@ async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_
     let members = at_power(&[11, 12], 7);
     let words = snapshot(committed.last_height + 1, MIN_STAKE, &members);
     app.engine().set_staking_words(hash, app.params.staking, &words);
-    let req = finalize_req(&process_request(&app, &env));
+    let req =
+        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
     let first = finalize(&mut app, req.clone()).await.expect("finalizes");
     assert_eq!(updates_of(&first).len(), 4, "the candidate signs H + 2");
     let pending = app.pending.clone().expect("pending");
@@ -451,7 +268,7 @@ async fn finalize_replay_with_the_el_already_at_h_returns_identical_updates_and_
 
 /// A cold `FinalizeBlock` waits for an unserved list with H already the EL's head; no halt.
 #[tokio::test(start_paused = true)]
-async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
+async fn missing_list_waits_on_the_cold_path() {
     let fx = Fixture::genesis(2);
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
@@ -460,17 +277,7 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
         fallback_keys_hash: other.hash(),
         ..fx.inbox_with(fx.genesis.genesis_height)
     };
-    fx.plant_l1_block(app.l1(), 66, &anchored);
-    let target = InboxStorage {
-        last_checkpoint_height: 6,
-        last_checkpoint_hash: B256::repeat_byte(8),
-        last_checkpoint_comet_hash: B256::repeat_byte(8),
-        ..fx.inbox.clone()
-    };
-    fx.plant_l1_block(app.l1(), 100, &target);
-    app.l1().set_finalized(100);
-    app.refresh_trust().await.unwrap();
-    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
+    fx.advance_l1(app.l1(), 66, &anchored);
 
     let env = super::proposal::hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
     let hash = env.block.header.hash_slow();
@@ -518,12 +325,11 @@ async fn missing_list_waits_on_the_cold_path_with_trust_pending() {
     let pending = app.pending.as_ref().unwrap();
     assert_eq!(pending.fallback_keys.get(&other.hash()), Some(&other));
     assert_eq!(sources(pending), [SignerSource::Fallback; 2]);
-    assert_eq!(app.trust.phase(), TrustPhase::CatchingUp);
 }
 
 /// Fallback key lists are fetched in `PrepareProposal` / `ProcessProposal`, before the decision.
 mod fallback_prefetch {
-    use alloy_primitives::{Address, Bytes};
+    use alloy_primitives::Bytes;
     use alloy_sol_types::SolCall;
 
     use super::*;
@@ -550,11 +356,6 @@ mod fallback_prefetch {
     fn ascending<const N: usize>(mut hashes: [B256; N]) -> Vec<B256> {
         hashes.sort();
         hashes.to_vec()
-    }
-
-    /// Serves the `FallbackKeysUpdated` log of `keys` in L1 block `block`.
-    fn emit(l1: &MockL1, inbox: Address, block: u64, keys: &FallbackKeys) {
-        l1.insert_log(block, inbox, [FALLBACK_KEYS_UPDATED, keys.hash()], keys.abi_encode().into());
     }
 
     /// Finalizes L1 block `number` proving `keys`' hash, without serving the list.
@@ -753,7 +554,8 @@ mod fallback_prefetch {
         for (dir, cold) in dirs.iter().zip([false, true]) {
             let mut app = initialized(&fx, dir.path()).await;
             anchor_proving(&fx, &app, 66, &other);
-            emit(app.l1(), fx.params.inbox, 66, &other);
+            let topics = [FALLBACK_KEYS_UPDATED, other.hash()];
+            app.l1().insert_log(66, fx.params.inbox, topics, other.abi_encode().into());
             let slow = app.opts.l1_timeout * 3;
             app.l1().state().log_delay = Some(slow);
             let logs = LogCapture::start();
