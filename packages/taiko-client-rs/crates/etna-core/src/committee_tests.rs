@@ -114,9 +114,9 @@ fn m_max_minus_one_with_max_total_is_usable() {
 
 #[test]
 fn record_at_or_above_n_max_is_a_member() {
-    // All 128 records count, whatever the contract's seat limit.
+    // All 128 records count, whatever the contract's seat limit, and members are in key order.
     let other = test_key(1);
-    let snapshot = words(H, m(), &[(0, record(k1(), 5)), (70, record(other, 7))]);
+    let snapshot = words(H, m(), &[(0, record(other, 7)), (70, record(k1(), 5))]);
     assert_eq!(decide_at(&snapshot, m()), candidate(ascending(vec![(k1(), 5), (other, 7)])));
     let only_70 = words(H, m(), &[(70, record(other, 7))]);
     assert_eq!(decide_at(&only_70, m()), candidate(vec![(other, 7)]));
