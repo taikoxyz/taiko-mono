@@ -288,35 +288,19 @@ mod tests {
         let applier = MockApplier::new(0, parent_hash);
         let path = PreconfirmationPath::new(applier.clone());
         let block_hash = B256::from([3u8; 32]);
-        let payload = Arc::new(
-            PreconfPayload::new(sample_payload(1), parent_hash)
-                .with_expected_block_hash(block_hash),
-        );
+        let payload = PreconfPayload::new(sample_payload(1), parent_hash);
 
         let rt = Runtime::new().unwrap();
-        let outcomes = rt
-            .block_on(path.produce(ProductionInput::Preconfirmation(payload)))
-            .expect("preconfirmation path should succeed");
+        // Blocks built through this node's own API carry no expected hash.
+        for payload in [payload.clone().with_expected_block_hash(block_hash), payload] {
+            let outcomes = rt
+                .block_on(path.produce(ProductionInput::Preconfirmation(Arc::new(payload))))
+                .expect("preconfirmation path should succeed");
+            assert_eq!(outcomes.len(), 1);
+        }
 
-        assert_eq!(applier.calls(), 1);
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(*applier.expected_block_hashes.lock().unwrap(), vec![Some(block_hash)]);
-    }
-
-    #[test]
-    fn preconfirmation_path_produces_above_parent() {
-        let parent_hash = B256::from([1u8; 32]);
-        let applier = MockApplier::new(1, parent_hash);
-        let path = PreconfirmationPath::new(applier.clone());
-        let payload = Arc::new(PreconfPayload::new(sample_payload(2), parent_hash));
-
-        let rt = Runtime::new().unwrap();
-        let outcomes = rt
-            .block_on(path.produce(ProductionInput::Preconfirmation(payload)))
-            .expect("preconfirmation above canonical boundary should be allowed");
-
-        assert_eq!(applier.calls(), 1);
-        assert_eq!(outcomes.len(), 1);
+        assert_eq!(applier.calls(), 2);
+        assert_eq!(*applier.expected_block_hashes.lock().unwrap(), vec![Some(block_hash), None]);
     }
 
     #[test]

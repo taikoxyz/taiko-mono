@@ -529,22 +529,8 @@ mod tests {
             amount: 3,
         }];
 
-        let payload_v1 = ExecutionPayloadV1 {
-            parent_hash: B256::from(U256::from(10u64)),
-            fee_recipient: Address::from([1u8; 20]),
-            state_root: B256::from(U256::from(2u64)),
-            receipts_root: B256::from(U256::from(3u64)),
-            logs_bloom: Bloom::default(),
-            prev_randao: B256::from(U256::from(4u64)),
-            block_number: 7,
-            gas_limit: 30_000_000,
-            gas_used: 0,
-            timestamp: 123,
-            extra_data: Bytes::new(),
-            base_fee_per_gas: U256::from(1u64),
-            block_hash: B256::from(U256::from(42u64)),
-            transactions: transactions.clone(),
-        };
+        let payload_v1 =
+            ExecutionPayloadV1 { transactions: transactions.clone(), ..sample_payload(123) };
 
         let payload_input = ExecutionPayloadInputV2 {
             execution_payload: payload_v1,
@@ -588,20 +574,6 @@ mod tests {
         let (_, sidecar, _, _) = envelope_into_submission(TAIKO_DEVNET_CHAIN_ID, envelope);
 
         assert_eq!(sidecar.header_difficulty, Some(U256::from(42u64)));
-    }
-
-    #[test]
-    fn valid_payload_status_is_ok() {
-        assert!(ensure_valid_payload_status(7, PayloadStatusEnum::Valid).is_ok());
-    }
-
-    #[test]
-    fn accepted_payload_status_is_rejected() {
-        let err = ensure_valid_payload_status(7, PayloadStatusEnum::Accepted).unwrap_err();
-        assert!(matches!(
-            err,
-            EngineSubmissionError::UnexpectedPayloadStatus(7, ref status) if status == "ACCEPTED"
-        ));
     }
 
     #[test]
@@ -965,7 +937,10 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert!(matches!(err, EngineSubmissionError::UnexpectedPayloadStatus(7, _)));
+        assert!(matches!(
+            err,
+            EngineSubmissionError::UnexpectedPayloadStatus(7, ref status) if status == "ACCEPTED"
+        ));
         assert_eq!(
             engine.calls(),
             vec![attrs_call(), get_payload_call(), new_payload_call()],
@@ -1025,7 +1000,8 @@ mod tests {
 
         assert!(matches!(
             err,
-            EngineSubmissionError::InsertedBlockHashMismatch { block_number: 7, .. }
+            EngineSubmissionError::InsertedBlockHashMismatch { block_number: 7, expected, actual }
+                if expected == sample_block_hash() && actual == B256::from(U256::from(43u64))
         ));
         assert_eq!(
             engine.calls(),
@@ -1181,26 +1157,5 @@ mod tests {
             vec![previous_origin],
             "the L1 origin stored before preparing the payload must be written back unchanged"
         );
-    }
-
-    #[test]
-    fn matching_readback_hash_is_ok() {
-        let hash = B256::from(U256::from(1u64));
-        assert!(ensure_inserted_block_hash(7, hash, hash).is_ok());
-    }
-
-    #[test]
-    fn mismatched_readback_hash_is_rejected() {
-        let expected = B256::from(U256::from(1u64));
-        let actual = B256::from(U256::from(2u64));
-        let err = ensure_inserted_block_hash(7, expected, actual).unwrap_err();
-        assert!(matches!(
-            err,
-            EngineSubmissionError::InsertedBlockHashMismatch {
-                block_number: 7,
-                expected: e,
-                actual: a,
-            } if e == expected && a == actual
-        ));
     }
 }

@@ -413,24 +413,19 @@ mod tests {
     use alloy_transport::mock::Asserter;
     use bindings::inbox::{IInbox::CoreState, Inbox::getCoreStateCall};
 
-    use crate::test_support::{mock_client_with_asserters, mock_client_with_l1_asserter};
+    use crate::test_support::{mock_client_with_asserters, push_geth_server_error};
 
-    fn push_geth_server_error(asserter: &Asserter, message: &str) {
-        asserter.push_failure(alloy_json_rpc::ErrorPayload {
-            code: -32000,
-            message: message.to_owned().into(),
-            data: None,
-        });
-    }
-
-    fn empty_core_state() -> CoreState {
-        CoreState {
-            nextProposalId: Default::default(),
-            lastProposalBlockId: Default::default(),
-            lastFinalizedProposalId: Default::default(),
-            lastFinalizedTimestamp: Default::default(),
-            lastCheckpointTimestamp: Default::default(),
-            lastFinalizedBlockHash: B256::ZERO,
+    /// Syncer in checkpoint mode that polls every second.
+    fn beacon_syncer(l1: Asserter, l2: Asserter) -> BeaconSyncer {
+        BeaconSyncer {
+            retry_interval: Duration::from_secs(1),
+            rpc: mock_client_with_asserters(l1, l2, Asserter::new(), Default::default()),
+            checkpoint: Some(
+                ProviderBuilder::new()
+                    .disable_recommended_fillers()
+                    .connect_mocked_client(Asserter::new()),
+            ),
+            checkpoint_resume_head: Arc::new(CheckpointResumeHead::default()),
         }
     }
 
@@ -450,25 +445,11 @@ mod tests {
             ),
         );
         l2_asserter.push_success(&0u64);
-        l1_asserter
-            .push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(&empty_core_state())));
+        l1_asserter.push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(
+            &CoreState::default(),
+        )));
 
-        let checkpoint_resume_head = Arc::new(CheckpointResumeHead::default());
-        let syncer = BeaconSyncer {
-            retry_interval: Duration::from_secs(1),
-            rpc: mock_client_with_asserters(
-                l1_asserter.clone(),
-                l2_asserter.clone(),
-                Asserter::new(),
-                Default::default(),
-            ),
-            checkpoint: Some(
-                ProviderBuilder::new()
-                    .disable_recommended_fillers()
-                    .connect_mocked_client(Asserter::new()),
-            ),
-            checkpoint_resume_head: checkpoint_resume_head.clone(),
-        };
+        let syncer = beacon_syncer(l1_asserter.clone(), l2_asserter.clone());
         let run = syncer.run();
         tokio::pin!(run);
 
@@ -482,7 +463,7 @@ mod tests {
             .expect("beacon sync should retry on the next poll")
             .expect("beacon sync should accept the retried finalized target");
 
-        assert_eq!(checkpoint_resume_head.get(), Some(0));
+        assert_eq!(syncer.checkpoint_resume_head.get(), Some(0));
         assert!(
             DriverMetrics::beacon_sync_finalized_state_unavailable_total().get() >
                 unavailable_before,
@@ -499,21 +480,7 @@ mod tests {
         l2_asserter.push_success(&0u64);
         push_geth_server_error(&l1_asserter, "historical state database is not available");
 
-        let syncer = BeaconSyncer {
-            retry_interval: Duration::from_secs(1),
-            rpc: mock_client_with_asserters(
-                l1_asserter,
-                l2_asserter,
-                Asserter::new(),
-                Default::default(),
-            ),
-            checkpoint: Some(
-                ProviderBuilder::new()
-                    .disable_recommended_fillers()
-                    .connect_mocked_client(Asserter::new()),
-            ),
-            checkpoint_resume_head: Arc::new(CheckpointResumeHead::default()),
-        };
+        let syncer = beacon_syncer(l1_asserter, l2_asserter);
 
         let err = tokio::time::timeout(Duration::from_millis(100), syncer.run())
             .await
@@ -527,14 +494,10 @@ mod tests {
     async fn finalized_target_uses_latest_only_before_first_l1_finality() {
         let l1_asserter = Asserter::new();
         push_geth_server_error(&l1_asserter, crate::sync::FINALIZED_BLOCK_NOT_FOUND);
-        l1_asserter
-            .push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(&empty_core_state())));
-        let syncer = BeaconSyncer {
-            retry_interval: Duration::from_secs(1),
-            rpc: mock_client_with_l1_asserter(l1_asserter.clone()),
-            checkpoint: None,
-            checkpoint_resume_head: Arc::new(CheckpointResumeHead::default()),
-        };
+        l1_asserter.push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(
+            &CoreState::default(),
+        )));
+        let syncer = beacon_syncer(l1_asserter.clone(), Asserter::new());
 
         let target = syncer
             .finalized_sync_target()
@@ -563,6 +526,9 @@ mod tests {
 
     #[test]
     fn checkpoint_forkchoice_rejects_accepted_as_unexpected() {
-        assert!(resolve_checkpoint_forkchoice_status(&PayloadStatusEnum::Accepted, 7).is_err());
+        assert!(matches!(
+            resolve_checkpoint_forkchoice_status(&PayloadStatusEnum::Accepted, 7),
+            Err(DriverError::Other(_))
+        ));
     }
 }
