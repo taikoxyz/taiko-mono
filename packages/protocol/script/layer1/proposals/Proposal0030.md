@@ -35,17 +35,31 @@ in B and C is `sendMessage`.
 
 ## Addresses
 
-**The six [CREATE2 forwarders](Proposal0030Forwarders.sol) still need deployment and verification.**
-Ethereum has no legacy ERC1155 proxy, so no batch uses that forwarder.
+All six [CREATE2 forwarders](Proposal0030Forwarders.sol) are deployed. The forwarder addresses
+link to verified source code and the block numbers link to deployment transactions. Ethereum
+has no legacy ERC1155 proxy, so no batch uses that forwarder.
 
-| Chain    | Standard | Vault proxy                                  | Forwarder                                    | Token implementation under Proposal0029      |
-| -------- | -------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
-| Ethereum | ERC20    | `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab` | `0xC298AbBD8B866d5E1Bf438eF4881443F0F58eC3c` | `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` |
-| Ethereum | ERC721   | `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa` | `0x2AaB17BdB8a13aC014dA73170dbc309DB1546aff` | `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A` |
-| Ethereum | ERC1155  | `0xaf145913EA4a56BE22E120ED9C24589659881702` | `0x11Bfe3dAad918A2e93a62D892f21a76345dea77E` | `0x10050d29cD19a7B18D0A34106965FAf318694ABF` |
-| Taiko    | ERC20    | `0x1670000000000000000000000000000000000002` | `0xf656EEBbb5bef280d7cEe7073e9ea1c94c2ce197` | `0x9A871574295b07d00afDbC3c4cFe26D230fa7810` |
-| Taiko    | ERC721   | `0x1670000000000000000000000000000000000003` | `0xb9a8F8ef5dB30289bF83138A382dfeAa34eD4f0E` | `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` |
-| Taiko    | ERC1155  | `0x1670000000000000000000000000000000000004` | `0xc380e1422027D872D1C19DB65430307e04A5669B` | `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` |
+| Chain    | Standard | Vault proxy                                  | Forwarder                                                  | Block                       | Token implementation under Proposal0029      |
+| -------- | -------- | -------------------------------------------- | ---------------------------------------------------------- | --------------------------- | -------------------------------------------- |
+| Ethereum | ERC20    | `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab` | [`0xC298AbBD8B866d5E1Bf438eF4881443F0F58eC3c`][l1-erc20]   | [26,721,197][l1-erc20-tx]   | `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` |
+| Ethereum | ERC721   | `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa` | [`0x2AaB17BdB8a13aC014dA73170dbc309DB1546aff`][l1-erc721]  | [26,721,198][l1-erc721-tx]  | `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A` |
+| Ethereum | ERC1155  | `0xaf145913EA4a56BE22E120ED9C24589659881702` | [`0x11Bfe3dAad918A2e93a62D892f21a76345dea77E`][l1-erc1155] | [26,721,199][l1-erc1155-tx] | `0x10050d29cD19a7B18D0A34106965FAf318694ABF` |
+| Taiko    | ERC20    | `0x1670000000000000000000000000000000000002` | [`0xf656EEBbb5bef280d7cEe7073e9ea1c94c2ce197`][l2-erc20]   | [15,862,067][l2-erc20-tx]   | `0x9A871574295b07d00afDbC3c4cFe26D230fa7810` |
+| Taiko    | ERC721   | `0x1670000000000000000000000000000000000003` | [`0xb9a8F8ef5dB30289bF83138A382dfeAa34eD4f0E`][l2-erc721]  | [15,862,069][l2-erc721-tx]  | `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` |
+| Taiko    | ERC1155  | `0x1670000000000000000000000000000000000004` | [`0xc380e1422027D872D1C19DB65430307e04A5669B`][l2-erc1155] | [15,862,070][l2-erc1155-tx] | `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` |
+
+[l1-erc20]: https://etherscan.io/address/0xC298AbBD8B866d5E1Bf438eF4881443F0F58eC3c#code
+[l1-erc20-tx]: https://etherscan.io/tx/0x0129efb7a5fcbe438c423e07e14dcb879d5e9711421f8e6bde237c262b955c47
+[l1-erc721]: https://etherscan.io/address/0x2AaB17BdB8a13aC014dA73170dbc309DB1546aff#code
+[l1-erc721-tx]: https://etherscan.io/tx/0x5e9344b89040a10ae6e6fd0324db0194c3363c6fb615c67fe36fd1e7caa73a7f
+[l1-erc1155]: https://etherscan.io/address/0x11Bfe3dAad918A2e93a62D892f21a76345dea77E#code
+[l1-erc1155-tx]: https://etherscan.io/tx/0x67e358cc279f1f4f7eeb1ff25193397d7fbe557c595b124812b43baf35ec3410
+[l2-erc20]: https://taikoscan.io/address/0xf656EEBbb5bef280d7cEe7073e9ea1c94c2ce197#code
+[l2-erc20-tx]: https://taikoscan.io/tx/0x8a2dd13b127579d26eaf451a5954aed411493e02c4dd8fa9deb3dc27747cbb83
+[l2-erc721]: https://taikoscan.io/address/0xb9a8F8ef5dB30289bF83138A382dfeAa34eD4f0E#code
+[l2-erc721-tx]: https://taikoscan.io/tx/0x926d0ab0a2e6f03c5916e5e7c1af195ced5a23fab88760bb31bc5cfa3878f2c5
+[l2-erc1155]: https://taikoscan.io/address/0xc380e1422027D872D1C19DB65430307e04A5669B#code
+[l2-erc1155-tx]: https://taikoscan.io/tx/0x7296c7ff194ebfc0d6a944cf9321f9cc8c1262df5607d431d6ecfdba86a4744c
 
 ## What changes for holders and integrators
 
@@ -55,7 +69,7 @@ Ethereum has no legacy ERC1155 proxy, so no batch uses that forwarder.
   contract returned by `vault.implementation()`. The new logic exposes `resolver()` and
   removes `addressManager()`, `resolve()` and `lastUnpausedAt()`.
 - A forwarded call adds a vault lookup and a delegatecall. In the Taiko fork test at
-  block 15,595,807, an ERC20 transfer cost 11,291 extra gas with cold accounts and 1,791
+  block 15,862,136, an ERC20 transfer cost 11,291 extra gas with cold accounts and 1,791
   extra gas with warm accounts compared with the same logic behind a direct proxy.
 
 ## Upgrade authority and compatibility
@@ -79,51 +93,42 @@ Check these constraints on future upgrades.
 
 ## Gas
 
-The Ethereum rehearsal at block 26,677,358 used the Standard Multisig and voting plugin
-with the same payload sizes but earlier forwarder addresses. The largest transaction was
-the last approval with `_tryExecution = true`. The Taiko measurements at block 15,595,807
-include the forwarder checks with cold proxies. The invocation budget excludes Bridge overhead.
+The Ethereum rehearsal used the deployed forwarders on an Osaka fork at block 26,721,218.
+We submitted each action file to the Standard Multisig with a 66-byte metadata URI.
+The last approval used `_tryExecution = true` to create the voting proposal in the same
+transaction. This was the largest transaction for each part. After the veto period, the
+voting plugin executed the DAO action.
+
+The Taiko measurements at block 15,862,136 include the forwarder checks with cold proxies.
+The invocation budget excludes Bridge overhead.
 
 | Part | Largest Ethereum transaction | Taiko gas used | Taiko invocation budget |
 | ---- | ---------------------------: | -------------: | ----------------------: |
-| A    |                    7,525,060 |        413,060 |               5,118,592 |
-| B    |                    6,314,256 |      1,642,007 |               9,045,376 |
-| C    |                    9,221,716 |      1,244,287 |               4,968,064 |
+| A    |                    7,529,382 |        413,060 |               5,118,592 |
+| B    |                    6,318,578 |      1,642,007 |               9,045,376 |
+| C    |                    9,226,038 |      1,244,287 |               4,968,064 |
 
-B has a higher limit because 15 `init2()` calls write 30 new slots. Recheck gas with the
-final actions under the rules in effect at submission. In the Amsterdam simulation at
-Ethereum block 26,683,600, both `createProposal` and `Multisig.execute` exceeded 16,777,216
-gas. Include the execution cost when the last approval also executes the multisig proposal.
+B has a higher limit because 15 `init2()` calls write 30 new slots. Recheck gas under the rules
+in effect at submission. In an earlier Amsterdam simulation at Ethereum block 26,683,600,
+both `createProposal` and `Multisig.execute` exceeded 16,777,216 gas. Include the execution
+cost when the last approval also executes the multisig proposal.
 
 ## Before submission
 
 Run `pnpm install` at the repository root, then work in `packages/protocol` with Forge 1.4.2.
 Set `L1_RPC` and `L2_RPC` to Ethereum and Taiko mainnet endpoints.
 
-### Deploy and verify
+### Verify the deployments
 
-Even a comment in `BridgedTokenForwarder.sol` can change compiler metadata and all six
-CREATE2 addresses. The scripts reject address mismatches and skip existing deployments.
-If the addresses change, update the recorded addresses and this table, regenerate all three
-action files with `P=0030A pnpm proposal`, `P=0030B pnpm proposal` and `P=0030C pnpm proposal`,
-then repeat the checks.
+At Ethereum block 26,721,218 and Taiko block 15,862,136, the runtime bytecode of all six
+forwarders matched the local builds byte for byte. Each `beacon()` returned the listed vault
+and `proxiableUUID()` returned the EIP-1967 implementation slot. Each vault named the listed
+token implementation, which in turn identified that vault.
 
-To deploy with a Foundry keystore, set `DEPLOYER` to the account name and export
-`ETHERSCAN_API_KEY`. The scripts deploy only the forwarders and require no governance permissions.
-
-```bash
-FOUNDRY_PROFILE=layer1 forge script \
-  script/layer1/mainnet/DeployProposal0030ForwardersL1.s.sol:DeployProposal0030ForwardersL1 \
-  --rpc-url "$L1_RPC" --account "$DEPLOYER" --broadcast --verify
-FOUNDRY_PROFILE=layer2 forge script \
-  script/layer2/mainnet/DeployProposal0030ForwardersL2.s.sol:DeployProposal0030ForwardersL2 \
-  --rpc-url "$L2_RPC" --account "$DEPLOYER" --broadcast --verify
-```
-
-Link each verified source in the table. Confirm that each forwarder's code matches the build,
-`beacon()` returns the expected vault and `proxiableUUID()` returns the EIP-1967 implementation
-slot. Check each vault's token implementation and its immutable vault address against the table.
-`checkBeacon` checks the vault and presence of code, but cannot validate the token logic.
+The deployment scripts for [Ethereum](../mainnet/DeployProposal0030ForwardersL1.s.sol)
+and [Taiko](../../layer2/mainnet/DeployProposal0030ForwardersL2.s.sol) check the recorded
+CREATE2 addresses and skip existing deployments. Use the same source and build settings
+to reproduce the addresses. Even a comment can change the compiler metadata.
 
 ### Rehearse the actions
 
@@ -137,11 +142,13 @@ FOUNDRY_PROFILE=shared forge test --extra-output storage-layout \
 The [fork tests](../../../test/layer1/proposals/Proposal0030Fork.t.sol) enumerate each vault's
 creation nonces and exercise balances and approvals set before the upgrades. Net changes to
 proxy storage must be limited to the implementation slot and the expected `init2()` state.
-The tests deploy missing forwarders locally and mock signal verification on Taiko.
-Set `L1_FORK_BLOCK` and `L2_FORK_BLOCK` to reuse cached state across runs.
+All 36 fork tests passed with the deployed forwarders at the blocks above. The Taiko tests
+mock signal verification. To reproduce the run, set `L1_FORK_BLOCK=26721218` and
+`L2_FORK_BLOCK=15862136`. Check for `using the deployed forwarders` in the logs because
+the tests can deploy missing forwarders locally.
 
-After deployment, simulate all three proposals through both live controllers. Each dry run
-should revert with `DryrunSucceeded()`.
+Both controllers reverted with `DryrunSucceeded()` for each part at those blocks.
+Repeat the simulations before submission. Each should revert with that error.
 
 ```bash
 for P in 0030A 0030B 0030C; do
@@ -170,9 +177,9 @@ done
 Each batch is atomic on its own chain. A Taiko failure leaves any completed Ethereum
 upgrades in place.
 
-- If a forwarder was missing, deploy and verify it. Retry a reverted Ethereum execution
-  or call `retryMessage` for a `RETRIABLE` Taiko message. The destination owner,
-  `PERMISSIONLESS_EXECUTOR`, can retry with all remaining gas.
+- After fixing the cause of a revert, retry the Ethereum execution or call `retryMessage`
+  for a `RETRIABLE` Taiko message. The destination owner, `PERMISSIONLESS_EXECUTOR`, can
+  retry with all remaining gas.
 - If the calldata pairs a forwarder with the wrong vault, submit a corrected proposal.
   Retrying cannot change the message. If A already executed on Ethereum, replace only its
   Taiko message. Repeating the Ethereum upgrades would call `init2()` twice. Record both
