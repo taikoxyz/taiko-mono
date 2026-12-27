@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -567,6 +568,27 @@ func TestIntegration_WriterLock(t *testing.T) {
 			require.EqualValues(t, 10, height)
 		}
 	})
+	t.Run("restart after only self transfers", func(t *testing.T) {
+		parsed, err := getParsedERC1155ABI()
+		require.NoError(t, err)
+
+		holder := common.HexToAddress("0x1")
+
+		for chainID, amount := range map[uint64]int64{37: 0, 38: 3} {
+			log := nftIndexLog(t, "TransferSingle", holder, holder, 1, 0, 0)
+			log.Data, err = parsed.Events["TransferSingle"].Inputs.NonIndexed().Pack(big.NewInt(7), big.NewInt(amount))
+			require.NoError(t, err)
+
+			idx := makeIndexer(d, chainID)
+			idx.syncMode = Sync
+			idx.nftBalanceRepo = lost.nftBalanceRepo
+			idx.nftCursorRepo = lost.nftCursorRepo
+			require.NoError(t, idx.loadCursor(ctx))
+			require.NoError(t, idx.indexNFTTransfers(ctx, new(big.Int).SetUint64(chainID), []types.Log{log}))
+			assert.NoError(t, idx.loadCursor(ctx), "restart after a self transfer of %d", amount)
+		}
+	})
+
 	t.Run("missing debit warns and replay retains claim", func(t *testing.T) {
 		var logs bytes.Buffer
 

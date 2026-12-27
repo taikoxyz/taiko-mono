@@ -90,6 +90,16 @@ describe('fetchTransactions', () => {
     expect(mergedTransactions.map((transaction) => transaction.srcTxHash)).toEqual(['0xc', '0xb', '0xa']);
   });
 
+  it('does not compare event IDs of different relayers', async () => {
+    const row = (srcTxHash: string, relayerEventId: number) => ({ ...tx(srcTxHash), relayerEventId });
+    getAllByAddress.mockResolvedValueOnce(page([row('0xa1', 1), row('0xa3', 3)], 0));
+    getAllByAddressSecond.mockResolvedValueOnce(page([row('0xb2', 2), row('0xb4', 4)], 0));
+
+    const { mergedTransactions } = await fetchTransactions(ADDRESS);
+
+    expect(mergedTransactions.map((transaction) => transaction.srcTxHash)).toEqual(['0xa3', '0xa1', '0xb4', '0xb2']);
+  });
+
   it('keeps both messages a single transaction emitted', async () => {
     // One transaction, two MessageSent events: two rows, each claimed on its own. Keying
     // the dedupe off the transaction hash dropped the second and the user could not claim it
