@@ -6,6 +6,8 @@ import (
 
 	cstypes "github.com/cometbft/cometbft/consensus/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	"github.com/cometbft/cometbft/rpc/core/types"
+	sm "github.com/cometbft/cometbft/state"
 	"github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
 )
@@ -66,12 +68,50 @@ func progressPlaceholder(t *testing.T, proposer, peer *lateNode) {
 	}
 }
 
-func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateWireApp) [][]int64 {
+type commitReader func(sm.BlockStore, int64) (*coretypes.ResultCommit, error)
+
+func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateWireApp, readCommit commitReader) [][]int64 {
 	t.Helper()
 	var rows [][]int64
 	seen133 := make(map[*lateNode]*types.Commit)
 	var held *types.Vote
 	var confirmed133 *types.Commit
+	var id133 types.BlockID
+	base := a.stored()
+	index, member := base.Validators.GetByAddress(a.key.Key.Address)
+	require.NotNil(t, member)
+	// Query one fixed height as it moves from future to tip to confirmed.
+	// In particular, a late vote can change B's live set while RPC still
+	// returns the original locally saved commit.
+	rpc133 := func(n *lateNode, applied int64) (int64, int64) {
+		t.Helper()
+		require.Equal(t, applied, n.blockStore.Height())
+		result, err := readCommit(n.blockStore, 133)
+		if applied < 133 {
+			require.Nil(t, result)
+			require.EqualError(t, err, "height 133 must be less than or equal to the current blockchain height 132")
+			return 0, 0
+		}
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.NoError(t, result.SignedHeader.ValidateBasic(base.ChainID))
+		require.Equal(t, int64(133), result.Height)
+		require.Equal(t, id133.Hash, result.Header.Hash())
+		require.Equal(t, n.blockStore.LoadBlock(133).Header.ToProto(), result.Header.ToProto())
+		require.NoError(t, base.Validators.VerifyCommit(base.ChainID, id133, 133, result.Commit))
+		require.Equal(t, seen133[n].ToProto(), n.blockStore.LoadSeenCommit(133).ToProto())
+		require.Equal(t, applied > 133, result.CanonicalCommit)
+		var canonical int64
+		if result.CanonicalCommit {
+			canonical = 1
+			require.Equal(t, confirmed133.ToProto(), result.Commit.ToProto())
+			require.Equal(t, n.blockStore.LoadBlockCommit(133).ToProto(), result.Commit.ToProto())
+		} else {
+			require.Nil(t, n.blockStore.LoadBlockCommit(133))
+			require.Equal(t, seen133[n].ToProto(), result.Commit.ToProto())
+		}
+		return int64(result.Commit.Signatures[index].BlockIDFlag), canonical
+	}
 	for height := int64(133); height <= 134; height++ {
 		parent := a.stored()
 		require.Equal(t, height-1, parent.LastBlockHeight)
@@ -140,9 +180,12 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 				require.Equal(t, right.Height, b.LastCommit.GetHeight())
 				live = int64(b.LastCommit.GetByAddress(a.key.Key.Address).CommitSig().BlockIDFlag)
 			}
+			rpcA, canonicalA := rpc133(a, left.Height)
+			rpcB, canonicalB := rpc133(b, right.Height)
 			rows = append(rows, []int64{in.Profile, in.Route, in.CatchUp, in.Progress, event, height, bit,
 				left.Height, right.Height, left.Checkpoint, right.Checkpoint, left.Finalized, right.Finalized,
-				left.Target, right.Target, left.Ready, right.Ready, embedded, miss, prevotes, precommits, sa, sb, live})
+				left.Target, right.Target, left.Ready, right.Ready, embedded, miss, prevotes, precommits, sa, sb, live,
+				rpcA, canonicalA, rpcB, canonicalB})
 		}
 		deliverHeld := func(step cstypes.RoundStepType) {
 			t.Helper()
@@ -200,7 +243,9 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		require.NotEmpty(t, block.Txs[0])
 		require.Equal(t, expected.ToProto(), block.LastCommit.ToProto())
 		require.NoError(t, parent.LastValidators.VerifyCommit(parent.ChainID, parent.LastBlockID, height-1, block.LastCommit))
-		if height == 134 {
+		if height == 133 {
+			id133 = id
+		} else {
 			confirmed133 = expected
 		}
 		embedded = int64(block.LastCommit.Signatures[i].BlockIDFlag)

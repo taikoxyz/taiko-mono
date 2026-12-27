@@ -4610,8 +4610,9 @@ The test store writes files with fsync disabled.
 
 After the inputs, each row gives `event height proposer applied_a applied_b`,
 `cut_a cut_b final_a final_b target_a target_b ready_a ready_b`, then `embedded miss`,
-`prevotes precommits seen_a seen_b live_b` and A's staking fields. The cuts come
-from committed anchors. Finalized values and worker targets are L2 heights.
+`prevotes precommits seen_a seen_b live_b`, `rpc_a canonical_a rpc_b canonical_b`
+and A's staking fields. The cuts come from committed anchors. Finalized
+values and worker targets are L2 heights.
 Each ready flag reports whether the app has matched its last observed
 target. An installed key can still sign while the worker knows only 128.
 For the proposer and signed vote sets A is 1, B is 2 and both are 3.
@@ -4703,12 +4704,47 @@ keeps the parent bitmap with every 134 result. It shares Rust input only
 when all three key slots and all 258 snapshot words agree. This gives
 47 contract observations and 45 distinct client inputs.
 
-The signed comparison covers 144 histories and 2,136 observations. The
-reverse check also swaps entire 134 histories between schedules 3 and 4.
+The signed comparison covers 144 histories and 2,136 observations. Among
+10,240 negative controls, the reverse check swaps entire 134 histories
+between schedules 3 and 4.
 Each suffix is valid on its own, but only one follows B's deliveries
 in that particular history. To bound parser memory, each reverse batch
 includes the original histories for its controls. The runner checks that
 every original history was admitted.
+
+### What does the commit RPC return for 133?
+
+At every observation the [driver](comet/testdata/progress_rpc_test.go)
+calls the stock [CometBFT commit handler](https://github.com/cometbft/cometbft/blob/v0.40.1/rpc/core/blocks.go#L153-L175)
+on each node's block store. The query height stays at 133. The
+[observer](comet/testdata/progress_test.go) checks the returned header,
+block ID, commit signatures and `CanonicalCommit` flag against each local tip.
+
+- At tip 132 the handler rejects the future height. The trace records
+  `0 0` for this error.
+- At tip 133 the handler returns the locally saved commit. An update
+  to B's live vote set leaves this response unchanged.
+- At tip 134 the response comes from the successor's `LastCommit`.
+  Both tips refer to the same block hash at 133.
+
+Each pair below gives A's vote flag (1 absent, 2 signed) and the canonical
+flag (1 once this node has committed the successor). All events are at 134.
+
+| Schedule | Event | A response | B response | Observation                                  |
+| -------- | ----- | ---------- | ---------- | -------------------------------------------- |
+| 5        | 11    | `2 0`      | `1 0`      | B adds A's vote in memory.                   |
+| 5        | 6     | `2 0`      | `2 1`      | B confirms both signatures.                  |
+| 5        | 7     | `2 1`      | `2 1`      | A confirms the same pair.                    |
+| 6        | 11    | `2 0`      | `1 0`      | A's vote arrives after proposal and prevote. |
+| 6        | 6     | `2 0`      | `1 1`      | B confirms only its own signature.           |
+| 6        | 7     | `1 1`      | `1 1`      | A now reports only B's signature too.        |
+
+Under [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/protocol/docs/etna/SPEC.md#L112)
+the [Rust app](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/taiko-client-rs/crates/abci/src/app/last_commit.rs#L22-L44)
+uses the ABCI last commit and the parent's seat mapping to compute the miss
+bitmap. The RPC call only observes the store. Its canonical flag says nothing
+about L1 settlement. Calls run between controlled events. HTTP transport
+and reads concurrent with writes are outside this check.
 
 ## Assumptions and limits
 

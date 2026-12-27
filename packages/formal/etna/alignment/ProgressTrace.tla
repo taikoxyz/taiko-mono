@@ -22,6 +22,12 @@ Arrivals(h,node) ==
 LiveCommit(status) ==
     Arrivals(45,"B") \cup (IF status = "added" THEN {"A"} ELSE {})
 Embedded(h) == IF h = 45 THEN Flag(f.precommits[44]) ELSE Flag(LiveCommit(lateVote))
+\* A fixed commit query for 133 (model height 45). Each local tip can
+\* give a different answer until the successor is committed there.
+CommitView(node,tip) ==
+    CASE tip < 45 -> <<0,0>>
+      [] tip = 45 -> <<Flag(Arrivals(45,node)),0>>
+      [] tip = 46 -> <<Embedded(46),1>>
 Output(event) ==
     LET h == IF event \in 8..10 THEN Applied ELSE Applied + 1
         empty == event = 1 \/ (event = 11 /\ f.votes[h] = {})
@@ -37,7 +43,8 @@ Output(event) ==
                  IF Decided' = 45 THEN Flag(LiveCommit(lateVote')) ELSE 0>>
     IN /\ ledger' = IF event = 6 THEN RosterPost(ledger,mask) ELSE ledger
        /\ local' = IF event = 7 THEN RosterPost(local,mask) ELSE local
-       /\ samples' = Append(samples,row \o StakeRow(local'))
+       /\ samples' = Append(samples,row \o CommitView("A",Applied') \o CommitView("B",Decided')
+                                        \o StakeRow(local'))
 Silent == UNCHANGED <<ledger,local,samples>>
 PeerCanMatch ==
     LET record == Slot257(peerFinal)

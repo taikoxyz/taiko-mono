@@ -36,6 +36,11 @@ the proposal includes only B's signature for 133. In both runs B's saved
 commit for 133 has only B's vote.
 Compare [the delivery orders](TLA.md#whose-commit-does-134-confirm).
 
+**Why can two queries for the same block show different signatures?**
+At tip 133, the [commit RPC](TLA.md#what-does-the-commit-rpc-return-for-133)
+reports the signatures the node saved at 133. Once that node commits 134,
+it reports the signatures embedded in 134. The hash of block 133 stays the same.
+
 ## Walk through the evidence
 
 1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
@@ -94,6 +99,8 @@ For `profile=1 route=4 path=2`, compare schedules 3 and 4. Both show two
 signed precommits at 133. Follow `seen_b` into `embedded` and `miss` at 134.
 Then compare schedules 5 and 6. Event 11 shows when B receives the
 delayed vote. Watch `live_b` and compare the commits in block 134.
+At event 6 of height 134 only B has committed the successor. Compare
+`rpc_a canonical_a` with `rpc_b canonical_b` before and after A catches up.
 
 ## Other review paths
 

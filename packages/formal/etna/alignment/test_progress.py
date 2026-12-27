@@ -13,12 +13,19 @@ from test_roster_wire import ledgers
 
 def observed(path=2, schedule=1):
     rows = []
+    saved_a = 1 if schedule == 4 else 2
+    saved_b = 1 if schedule in (3, 5, 6) else 2
+    confirmed = 1 if schedule in (3, 6) else 2
+
+    def view(tip, saved):
+        return {132: (0, 0), 133: (saved, 0), 134: (confirmed, 1)}[tip]
+
     for h in (133, 134):
         proposer = 1 if h == 133 else 2
         absent = path in (2, 4) if h == 133 else schedule in (3, 6)
         flag = 1 if absent else 2
-        seen_a = 1 if h == 133 and schedule == 4 else 2
-        seen_b = 1 if h == 133 and schedule in (3, 5, 6) else 2
+        seen_a = saved_a if h == 133 else 2
+        seen_b = saved_b if h == 133 else 2
         events = list(range(1, 8))
         if h == 134 and schedule in (5, 6):
             events.insert(1 if schedule == 5 else 2, 11)
@@ -38,7 +45,8 @@ def observed(path=2, schedule=1):
                 h-4-int(event == 1), h-4-int(event == 1 or late),
                 target, target, 1, 1, 0 if event == 1 else flag, 3 if event == 1 else 2-flag,
                 (0, proposer, 3, 3, 3, 3, 3)[event-1], (0, 0, 0, 2, 3, 3, 3)[event-1],
-                seen_a * (event == 7), seen_b * (event >= 6), live))
+                seen_a * (event == 7), seen_b * (event >= 6), live,
+                *view(left, saved_a), *view(right, saved_b)))
     return tuple(rows)
 
 
@@ -152,6 +160,24 @@ class TestProgress(unittest.TestCase):
         self.assertEqual([(r.event, r.live_b, r.embedded) for r in late[8:10]],
                          [(2, 1, 1), (11, 1, 1)])
         self.assertEqual((early[-1].count_a, late[-1].count_a), (0, 4))
+
+    def test_each_commit_query_switches_only_at_the_local_successor(self):
+        early, late = (progress.join(self.stores, observed(2, schedule)) for schedule in (5, 6))
+        for rows in (early, late):
+            self.assertEqual((rows[5].rpc_a, rows[5].rpc_b), (0, 1))
+            self.assertEqual((rows[6].rpc_a, rows[6].rpc_b), (2, 1))
+            self.assertEqual((rows[-2].canonical_a, rows[-2].canonical_b), (0, 1))
+            self.assertEqual((rows[-1].canonical_a, rows[-1].canonical_b), (1, 1))
+            self.assertEqual(rows[-1].rpc_a, rows[-1].rpc_b)
+            bad = progress.controls({rows[0][:4]: rows})
+            self.assertNotIn(rows, bad)
+            for i, fields in [(5, dict(rpc_a=2)), (6, dict(canonical_b=1)),
+                              (-2, dict(canonical_a=1)), (-2, dict(canonical_b=0)),
+                              (-1, dict(rpc_a=3-rows[-1].rpc_a))]:
+                self.assertIn(changed(rows, i, **fields), bad)
+        self.assertEqual((early[8].live_b, early[8].rpc_b), (2, 1))
+        self.assertEqual((early[-1].rpc_b, late[-1].rpc_b), (2, 1))
+        self.assertIn(changed(early, 8, rpc_b=2), progress.controls({early[0][:4]: early}))
 
     def test_detect_differences_even_after_both_workers_or_commits_converge(self):
         rows = progress.join(self.stores, observed())

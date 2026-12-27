@@ -12,7 +12,7 @@ from wait import index as by_input
 INPUTS = {(*prefix, schedule) for prefix in catch_up.INPUTS for schedule in range(1, 7)}
 Vote = namedtuple("Vote", "profile route path schedule event height proposer applied_a applied_b "
                           "cut_a cut_b final_a final_b target_a target_b ready_a ready_b embedded miss "
-                          "prevotes precommits seen_a seen_b live_b")
+                          "prevotes precommits seen_a seen_b live_b rpc_a canonical_a rpc_b canonical_b")
 Row = namedtuple("Row", (*Vote._fields, *roster_wire.ACCOUNTING))
 
 
@@ -55,9 +55,18 @@ def controls(logs):
         for i, row in enumerate(trace):
             bad.append(trace[:i] + trace[i + 1:])
             h = row.height
+            # The query height stays fixed even when only B has
+            # committed the successor or B's live vote set changes.
+            if row.event == 6:
+                bad.append(changed(trace, i, canonical_b=1-row.canonical_b))
+                bad.append(changed(trace, i, rpc_a=2) if h == 133 else
+                           changed(trace, i, canonical_a=1))
+            if row.event == 7:
+                bad.extend([changed(trace, i, rpc_a=3-row.rpc_a),
+                            changed(trace, i, canonical_b=1-row.canonical_b)])
             if row.event == 11:
                 bad.extend([
-                    changed(trace, i, live_b=3-row.live_b),
+                    changed(trace, i, live_b=3-row.live_b), changed(trace, i, rpc_b=2),
                     changed(trace, i, embedded=2), changed(trace, i, applied_b=134),
                 ])
             elif row.event == 1:

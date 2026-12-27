@@ -145,7 +145,8 @@ type lateWireInput struct {
 	ParentHash, ParentID, Current, Next, X, Y, XEL, YEL  []byte
 }
 
-func TestEtnaLateWire(t *testing.T) {
+func RunEtnaLateWire(t *testing.T, readCommit commitReader) {
+	t.Helper()
 	input := os.Getenv("ETNA_BALLOT_INPUT")
 	if input == "" {
 		t.Skip("no two-node ABCI fixture")
@@ -279,7 +280,7 @@ func TestEtnaLateWire(t *testing.T) {
 		rows = driveLimit(t, in, a, b, aw, bw)
 	}
 	if in.Progress != 0 {
-		rows = driveProgress(t, in, a, b, aw, bw)
+		rows = driveProgress(t, in, a, b, aw, bw, readCommit)
 	}
 	output, err := json.Marshal(rows)
 	require.NoError(t, err)
