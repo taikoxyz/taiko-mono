@@ -11,21 +11,21 @@ library Proposal0030Forwarders {
     bytes32 internal constant SALT = bytes32(0);
 
     address internal constant BRIDGED_ERC20_FORWARDER_L1 =
-        0x90aDEc392B40019b910dC8F736520d5e1117be61;
+        0xC298AbBD8B866d5E1Bf438eF4881443F0F58eC3c;
 
     address internal constant BRIDGED_ERC721_FORWARDER_L1 =
-        0x38d0A0C2837117200F610c14C97f32D4183373C6;
+        0x2AaB17BdB8a13aC014dA73170dbc309DB1546aff;
 
     /// @dev No batch uses this forwarder because Ethereum has no legacy ERC1155 proxies.
     address internal constant BRIDGED_ERC1155_FORWARDER_L1 =
-        0x6063F573a7Bef1fA456f57314fe9552CFB24D902;
+        0x11Bfe3dAad918A2e93a62D892f21a76345dea77E;
 
     address internal constant BRIDGED_ERC20_FORWARDER_L2 =
-        0x46DaC73DED459B5C0832d3339E990AD5367c3e38;
+        0xf656EEBbb5bef280d7cEe7073e9ea1c94c2ce197;
 
     address internal constant BRIDGED_ERC721_FORWARDER_L2 =
-        0x47b5202E738C170d2D20A1a832eb06CE98759Bca;
+        0xb9a8F8ef5dB30289bF83138A382dfeAa34eD4f0E;
 
     address internal constant BRIDGED_ERC1155_FORWARDER_L2 =
-        0x4Dd79b94A8ed71D1a729B4643791b5C056530Aa0;
+        0xc380e1422027D872D1C19DB65430307e04A5669B;
 }

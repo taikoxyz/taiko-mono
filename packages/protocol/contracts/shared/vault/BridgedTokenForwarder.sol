@@ -36,10 +36,11 @@ import { StorageSlot } from "@openzeppelin/contracts/utils/StorageSlot.sol";
 ///   An implementation that kept anything else there would give the per-token upgrade, and so
 ///   the token, to whichever address that value names;
 /// - the beacon keeps answering `implementation()` with a deployed bridged token implementation.
-///   While it does not, every forwarded call reverts. A vault accepts as its token implementation
-///   any contract that answers `proxiableUUID()` when called directly, which a forwarder does
-///   too, so a vault must never name one: this forwarder rejects being named itself, but cannot
-///   tell when the beacon names another forwarder.
+///   While it does not answer, or names an address without code or this forwarder, every forwarded
+///   call reverts. Any other contract it names is run as it is, on the token's storage. A vault
+///   accepts as its token implementation any contract that answers `proxiableUUID()` when called
+///   directly, which a forwarder does too, so a vault must never name one: this forwarder rejects
+///   being named itself, but cannot tell when the beacon names another forwarder.
 /// @custom:security-contact security@taiko.xyz
 contract BridgedTokenForwarder is Proxy, UUPSUpgradeable {
     // ---------------------------------------------------------------
