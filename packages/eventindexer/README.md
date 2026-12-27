@@ -146,9 +146,11 @@ version compatibility; no tables or existing data are dropped. Historical
 incorrect balances/duplicates require separate reconciliation. Unused runtime
 code and bindings are removed rather than kept as disabled features.
 
-Migration `20270906208859` widens `token_id` and `amount` to hold a uint256. Run
-it before you deploy this version. The indexer and the API can keep running:
-reads continue, and writes wait while MySQL copies the table. Earlier versions
-stored only the low 64 bits. To correct those rows, [rebuild the
-chain](#rebuilding-one-chain). Earlier versions cannot read values above the
-int64 maximum, so back up the database first if you may need to go back.
+Migration `20270906208859` widens `token_id` and `amount` to hold a uint256.
+Deploy this version of the indexer and the API first, then run the migration.
+Earlier versions can update the wrong token's row on the new columns. Nothing
+has to stop: reads continue, and NFT writes wait while MySQL copies the table.
+Earlier versions stored only the low 64 bits. To correct those rows, [rebuild
+the chain](#rebuilding-one-chain). Earlier versions cannot read values above the
+int64 maximum, so back up the database before the deploy if you may need to go
+back.
