@@ -352,7 +352,7 @@ async fn listen_native(addr: ListenAddr, service: AppService) -> Result<(), BoxE
                         let (socket, _) = accepted?;
                         connections.spawn(native_connection(socket, service.clone()));
                     }
-                    _ = connections.join_next(), if !connections.is_empty() => {}
+                    Some(ended) = connections.join_next() => log_failure(ended),
                 }
             }
         }
@@ -364,10 +364,17 @@ async fn listen_native(addr: ListenAddr, service: AppService) -> Result<(), BoxE
                         let (socket, _) = accepted?;
                         connections.spawn(native_connection(socket, service.clone()));
                     }
-                    _ = connections.join_next(), if !connections.is_empty() => {}
+                    Some(ended) = connections.join_next() => log_failure(ended),
                 }
             }
         }
+    }
+}
+
+/// Logs why a connection failed: CometBFT sees only the closed socket.
+fn log_failure(ended: Result<Result<(), BoxError>, tokio::task::JoinError>) {
+    if let Ok(Err(error)) = ended {
+        tracing::warn!(%error, "closed a failed ABCI connection");
     }
 }
 

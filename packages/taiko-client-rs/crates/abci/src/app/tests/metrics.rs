@@ -32,13 +32,14 @@ async fn a_committed_round_counts_and_publishes_the_new_head() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     set_anchor_age(&mut app, 7_100);
-    METRICS.l1_finality_lag.set(-1);
     METRICS.generation.set(-1);
 
     let env = propose(&mut app).await;
     let (resp, req) = judge(&mut app, &env).await;
     assert_eq!(resp, response::ProcessProposal::Accept);
     decide(&mut app, &req).await;
+    METRICS.l1_finality_lag.set(-1);
+    app.refresh_trust().await.unwrap();
 
     assert_eq!(METRICS.proposals_built.get(), 1);
     assert_eq!(METRICS.process_accepted.get(), 1);

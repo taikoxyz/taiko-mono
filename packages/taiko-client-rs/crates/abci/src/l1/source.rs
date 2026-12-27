@@ -470,7 +470,8 @@ fn header_from_json(number: u64, block: Map<String, Value>) -> Result<RawL1Heade
     }
     let header: Header = serde_json::from_value(Value::Object(block))
         .map_err(|e| L1Error::MalformedResponse(format!("block {number} header: {e}")))?;
-    Ok(RawL1Header::from(&header))
+    RawL1Header::from_raw(alloy_rlp::encode(&header).into())
+        .map_err(|error| L1Error::UnsupportedHeaderFormat { number, error })
 }
 
 /// The JSON names of every header field alloy's [`Header`] knows.
@@ -685,6 +686,16 @@ mod tests {
                 fields: vec!["futureHeaderField".into()],
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_json_fallback_refuses_an_oversized_header() {
+        let mut json = block();
+        json["extraData"] = json!(Bytes::from(vec![0; 4096]));
+        let (l1, asserter) = mocked();
+        asserter.push_success(&json);
+        push_method_not_found(&asserter);
+        assert!(matches!(l1.header(1).await, Err(L1Error::UnsupportedHeaderFormat { .. })));
     }
 
     #[tokio::test]

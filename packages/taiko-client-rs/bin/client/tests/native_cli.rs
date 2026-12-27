@@ -18,7 +18,8 @@ async fn abci(l1: &str, l2: &str, data: &Path, extra: &[&str]) -> Output {
         .env_clear()
         .current_dir(workdir.path())
         .args(["abci", "--l1.http", l1, "--l2.http", l2, "--l2.auth", l2])
-        .args(["--jwt.secret", "/not-read", "--data-dir", data.to_str().unwrap()])
+        .args(["--jwt.secret", concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/docker/jwt.hex")])
+        .args(["--data-dir", data.to_str().unwrap()])
         .args(extra)
         .output()
         .await
@@ -78,6 +79,11 @@ async fn proposer_requires_explicit_beneficiary_and_checks_l2_id_without_truncat
     let result = abci(&huge.url, &huge.url, &data, &FEE_RECIPIENT).await;
     assert!(!result.status.success());
     assert!(stderr(&result).contains("exceeds the supported uint64"), "{}", stderr(&result));
+
+    let websocket = huge.url.replace("http://", "ws://");
+    let result = abci(&huge.url, &websocket, &data, &FEE_RECIPIENT).await;
+    assert!(!result.status.success());
+    assert!(stderr(&result).contains("unsupported URL scheme `ws`"), "{}", stderr(&result));
 }
 
 #[tokio::test]

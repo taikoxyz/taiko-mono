@@ -84,7 +84,7 @@ to propose or accept an unsupported ruleset, and waits for upgraded software dur
 
 - Rust toolchain (1.99 or later)
 - [Just](https://github.com/casey/just) and [cargo-nextest](https://nexte.st) 0.9.145 or later
-- Python 3 (for `just unit`)
+- Python 3 and `anvil` from [Foundry](https://getfoundry.sh) (for `just unit`)
 - Docker (for the integration tests)
 
 ## Build the source
@@ -327,6 +327,7 @@ most two blocks above the generation's start, CometBFT starts from genesis inste
 | Genesis | empty, latest checkpoint at most two blocks above the start | the generation's start (S for generation zero, the recovery start c later), or that checkpoint                  | the generation's genesis document                 |
 | Refused | a superseded generation                                     | any                                                                                                             | none: exit 1                                      |
 | Waiting | empty                                                       | below the latest checkpoint: at most two blocks above the generation's start, or between two landed checkpoints | none yet: the EL syncs to the latest checkpoint   |
+| Waiting | empty                                                       | this generation's block above the latest checkpoint                                                             | none yet: waits for a landing at or above it      |
 | Refused | empty                                                       | any other block, or none                                                                                        | none: exit 1                                      |
 
 - **Landed checkpoint.** The EL head s must be a landed checkpoint on the settled chain of the
@@ -577,7 +578,7 @@ CometBFT and EL RPCs need a gateway of their own if they must withhold output be
   `getFallbackKeys()` at the anchor's L1 block. For a generation record it calls it at the
   `finalized` block, or, once the DAO has replaced the list, at the block that wrote the record. If
   the call fails, it scans the Inbox's `FallbackKeysUpdated` logs backward from the anchor's block, or
-  from the block that wrote the record, in `eth_getLogs` queries of at most 10,000 blocks. So the own
+  from the block that wrote the record, in `eth_getLogs` queries of at most 5,000 blocks. So the own
   L1 node must keep the state of those blocks, which can be older than the 128 blocks of a geth full
   node, or the Inbox's logs back to the list's `setFallbackKeys` call (or the Inbox's
   initialization). Each read has a deadline of 30 s, or `--l1.timeout` when longer. A list the node

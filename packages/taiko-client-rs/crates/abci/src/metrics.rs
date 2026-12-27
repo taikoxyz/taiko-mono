@@ -180,7 +180,7 @@ pub(crate) static METRICS: Lazy<Metrics> = Lazy::new(|| Metrics {
     ),
     checkpoint_trust_phase: gauge(
         "abci_checkpoint_trust_phase",
-        "Acquiring=0 catching_up=1 ready=2 halted=3",
+        "Acquiring=0 catching_up=1 ready=2",
     ),
     checkpoint_target_l1: gauge("abci_checkpoint_target_l1", "Finalized L1 checkpoint proof block"),
     checkpoint_target_l2: gauge("abci_checkpoint_target_l2", "Pinned L2 checkpoint height"),

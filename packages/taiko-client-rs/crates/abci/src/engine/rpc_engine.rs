@@ -31,8 +31,8 @@ use crate::envelope::ExecutionBlock;
 
 /// Sanitizes public recovery reads while preserving malformed-response integrity failures.
 fn recovery_read_error(error: TransportError) -> EngineError {
-    match error {
-        RpcError::DeserError { .. } => EngineError::BadReply("malformed recovery EL read".into()),
+    match transport_error(String::new(), error) {
+        EngineError::BadReply(_) => EngineError::BadReply("malformed recovery EL read".into()),
         _ => EngineError::Transport("recovery EL read unavailable".into()),
     }
 }
@@ -1093,6 +1093,7 @@ mod tests {
             "{err:?}"
         );
         assert!(err.is_retryable());
+        assert!(engine.latest_header().await.unwrap_err().is_retryable());
     }
 
     /// A reply that fails to decode is classified by whether it is JSON at all.
