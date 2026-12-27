@@ -12,7 +12,6 @@ import (
 
 	"github.com/taikoxyz/taiko-mono/packages/eventindexer/pkg/db"
 
-	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/morkid/paginate"
 	"github.com/pkg/errors"
 	"github.com/taikoxyz/taiko-mono/packages/eventindexer"
@@ -33,8 +32,6 @@ func NewNFTBalanceRepository(dbHandler db.DB) (*NFTBalanceRepository, error) {
 	}, nil
 }
 
-// addAmount adds delta to a stored amount. A contract can emit any value, so the result is capped
-// at the uint256 range: a value that the column cannot hold would block the indexer on that log.
 func addAmount(amount json.Number, delta *big.Int) (json.Number, error) {
 	sum := new(big.Int)
 
@@ -44,13 +41,7 @@ func addAmount(amount json.Number, delta *big.Int) (json.Number, error) {
 		}
 	}
 
-	sum.Add(sum, delta)
-
-	if sum.CmpAbs(math.MaxBig256) > 0 {
-		sum.Mul(math.MaxBig256, big.NewInt(int64(sum.Sign())))
-	}
-
-	return json.Number(sum.String()), nil
+	return json.Number(sum.Add(sum, delta).String()), nil
 }
 
 func (r *NFTBalanceRepository) increaseBalanceInDB(
@@ -145,27 +136,12 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 	return b, nil
 }
 
-func isSelfTransfer(increase, decrease eventindexer.UpdateNFTBalanceOpts) bool {
-	return decrease.Amount != nil &&
-		increase.ChainID == decrease.ChainID &&
-		increase.Address == decrease.Address &&
-		increase.ContractAddress == decrease.ContractAddress &&
-		increase.TokenID.Cmp(decrease.TokenID) == 0 &&
-		increase.Amount.Cmp(decrease.Amount) == 0
-}
-
 func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 	ctx context.Context,
 	ref eventindexer.TransferLogRef,
 	increaseOpts eventindexer.UpdateNFTBalanceOpts,
 	decreaseOpts eventindexer.UpdateNFTBalanceOpts,
 ) (increasedBalance *eventindexer.NFTBalance, decreasedBalance *eventindexer.NFTBalance, err error) {
-	// A self transfer changes no balance. Adding first could cap the amount, and a claim without
-	// any balance would stop the next start.
-	if isSelfTransfer(increaseOpts, decreaseOpts) {
-		return nil, nil, nil
-	}
-
 	retries := 10
 	for retries > 0 {
 		var replayed bool

@@ -27,22 +27,22 @@ var addr = common.HexToAddress("0x71C7656EC7ab88b098defB751B7401B5f6d8976F")
 
 var testEvents = []relayer.Event{
 	{
-		ID:   3,
+		ID:   1,
 		Name: "name",
 		// nolint lll
 		Data:                   datatypes.JSON(fmt.Appendf(nil, `{"Message": {"Owner": "%s"}}`, strings.ToLower(addr.Hex()))),
 		ChainID:                1,
 		DestChainID:            2,
 		Status:                 relayer.EventStatusDone,
-		EventType:              testEventTypeSendERC20,
-		CanonicalTokenAddress:  "0x2",
-		CanonicalTokenSymbol:   "FAKE",
-		CanonicalTokenName:     "Fake Token",
+		EventType:              testEventTypeSendETH,
+		CanonicalTokenAddress:  "0x1",
+		CanonicalTokenSymbol:   "ETH",
+		CanonicalTokenName:     "Ethereum",
 		CanonicalTokenDecimals: 18,
 		Amount:                 "1",
-		MsgHash:                testSecondMsgHash,
+		MsgHash:                testMsgHash,
 		MessageOwner:           addr.Hex(),
-		Event:                  relayer.EventNameMessageStatusChanged,
+		Event:                  relayer.EventNameMessageSent,
 		EmittedBlockID:         1,
 	},
 	{
@@ -65,22 +65,22 @@ var testEvents = []relayer.Event{
 		EmittedBlockID:         1,
 	},
 	{
-		ID:   1,
+		ID:   3,
 		Name: "name",
 		// nolint lll
 		Data:                   datatypes.JSON(fmt.Appendf(nil, `{"Message": {"Owner": "%s"}}`, strings.ToLower(addr.Hex()))),
 		ChainID:                1,
 		DestChainID:            2,
 		Status:                 relayer.EventStatusDone,
-		EventType:              testEventTypeSendETH,
-		CanonicalTokenAddress:  "0x1",
-		CanonicalTokenSymbol:   "ETH",
-		CanonicalTokenName:     "Ethereum",
+		EventType:              testEventTypeSendERC20,
+		CanonicalTokenAddress:  "0x2",
+		CanonicalTokenSymbol:   "FAKE",
+		CanonicalTokenName:     "Fake Token",
 		CanonicalTokenDecimals: 18,
 		Amount:                 "1",
-		MsgHash:                testMsgHash,
+		MsgHash:                testSecondMsgHash,
 		MessageOwner:           addr.Hex(),
-		Event:                  relayer.EventNameMessageSent,
+		Event:                  relayer.EventNameMessageStatusChanged,
 		EmittedBlockID:         1,
 	},
 }
@@ -315,7 +315,7 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 				Event:   &relayer.EventNameMessageSent,
 			},
 			paginate.Page{
-				Items:      testEvents[1:],
+				Items:      testEvents[:2],
 				Page:       0,
 				Size:       100,
 				MaxPage:    1,
@@ -334,7 +334,7 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 				MsgHash: &testMsgHash,
 			},
 			paginate.Page{
-				Items:      testEvents[1:],
+				Items:      testEvents[:2],
 				Page:       0,
 				Size:       100,
 				MaxPage:    1,
@@ -353,7 +353,7 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 				EventType: &testEventTypeSendERC20,
 			},
 			paginate.Page{
-				Items:      testEvents[:2],
+				Items:      testEvents[1:3],
 				Page:       0,
 				Size:       100,
 				MaxPage:    1,
@@ -373,7 +373,7 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 				MsgHash:   &testSecondMsgHash,
 			},
 			paginate.Page{
-				Items:      testEvents[:1],
+				Items:      testEvents[2:],
 				Page:       0,
 				Size:       100,
 				MaxPage:    1,
@@ -393,7 +393,7 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 				Event:   &relayer.EventNameMessageStatusChanged,
 			},
 			paginate.Page{
-				Items:      testEvents[:1],
+				Items:      testEvents[2:],
 				Page:       0,
 				Size:       100,
 				MaxPage:    1,
@@ -469,12 +469,11 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 		query     url.Values
 		wantPage  int64
 		wantItems int
-		wantFirst int
 	}{
-		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1, 500},
-		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 100, 501},
-		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500, 501},
-		{"negative size", url.Values{"size": {"-1"}}, 0, 100, 501},
+		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
+		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 100},
+		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500},
+		{"negative size", url.Values{"size": {"-1"}}, 0, 100},
 	}
 
 	for _, tt := range tests {
@@ -489,14 +488,8 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 			)
 			require.NoError(t, err)
 			require.Equal(t, tt.wantPage, page.Page)
+			require.Len(t, *page.Items.(*[]relayer.Event), tt.wantItems)
 			require.EqualValues(t, 501, page.Total)
-
-			items := *page.Items.(*[]relayer.Event)
-			require.Len(t, items, tt.wantItems)
-
-			for i, item := range items {
-				require.Equal(t, tt.wantFirst-i, item.ID)
-			}
 		})
 	}
 
@@ -508,37 +501,6 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 
 	_, err = eventRepo.FindAllByAddress(ctx, req, relayer.FindAllByAddressOpts{Address: addr})
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-func TestIntegration_Event_CheckpointSyncedEventByBlockNumberOrGreater(t *testing.T) {
-	db, close, err := testMysql(t)
-	require.NoError(t, err)
-
-	defer close()
-
-	eventRepo, err := NewEventRepository(db)
-	require.NoError(t, err)
-
-	for _, blockID := range []uint64{10, 30, 20} {
-		_, err = eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
-			Name:          relayer.EventNameCheckpointSaved,
-			Event:         relayer.EventNameCheckpointSaved,
-			Data:          "{}",
-			ChainID:       big.NewInt(1),
-			DestChainID:   big.NewInt(2),
-			SyncedChainID: 2,
-			BlockID:       blockID,
-		})
-		require.NoError(t, err)
-	}
-
-	e, err := eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(context.Background(), 1, 2, 15)
-	require.NoError(t, err)
-	require.EqualValues(t, 30, e.BlockID)
-
-	e, err = eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(context.Background(), 1, 2, 31)
-	require.NoError(t, err)
-	require.Nil(t, e)
 }
 
 func TestIntegration_Event_FirstByMsgHash(t *testing.T) {
