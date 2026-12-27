@@ -101,7 +101,9 @@ export async function fetchTransactions(userAddress: Address, chainId?: number) 
   const failedByKey = new Map<string, FailedBridgeTx>();
   for (const result of relayerResults) {
     if (result.status === 'fulfilled') {
-      relayerTxsArrays.push(result.value.txs);
+      // Most recent first, whichever order the relayer returned. Sorted per relayer, because
+      // event IDs of different relayers are not comparable
+      relayerTxsArrays.push(result.value.txs.sort((a, b) => (b.relayerEventId ?? 0) - (a.relayerEventId ?? 0)));
       for (const failed of result.value.failedTxs) failedByKey.set(bridgeTxKey(failed), failed);
       // A relayer that answered some pages and then failed still reports that failure,
       // so a partial history is not presented as a complete one
@@ -127,17 +129,12 @@ export async function fetchTransactions(userAddress: Address, chainId?: number) 
   // that emitted two messages has two claimable rows, and the second was being dropped
   const relayerTxsFlattened = relayerTxsArrays.reduce((acc, txs) => acc.concat(txs), []);
   const seenMessages = new Set<string>();
-  const dedupedRelayerTxs = relayerTxsFlattened.filter((tx) => {
+  const relayerTxs = relayerTxsFlattened.filter((tx) => {
     const key = bridgeTxKey(tx);
     if (seenMessages.has(key)) return false;
     seenMessages.add(key);
     return true;
   });
-
-  // Most recent first, whichever order the relayer returned
-  const relayerTxs: BridgeTransaction[] = dedupedRelayerTxs.sort(
-    (a, b) => (b.relayerEventId ?? 0) - (a.relayerEventId ?? 0),
-  );
 
   log(`fetched ${relayerTxs?.length ?? 0} transactions from all relayers`, relayerTxs);
 
