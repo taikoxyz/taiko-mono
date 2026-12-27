@@ -234,9 +234,12 @@ func (r *EventRepository) FindAllByAddress(
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
 	// Take only the page and size from the request. A size of 0 means the default size.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
-		Response(&[]relayer.Event{})
-	if page.Error {
+	page := reqCtx.Request(&paginate.Request{
+		Page: pageNumber,
+		Size: max(0, min(pageSize, maxPageSize)),
+		Sort: "id",
+	}).Response(&[]relayer.Event{})
+	if page.RawError != nil {
 		return nil, page.RawError
 	}
 

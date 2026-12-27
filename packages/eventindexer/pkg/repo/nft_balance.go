@@ -198,7 +198,7 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 		DefaultSize: 100,
 	})
 
-	q := r.db.GormDB().
+	q := r.db.GormDB().WithContext(ctx).
 		Raw("SELECT * FROM nft_balances WHERE address = ? AND chain_id = ? AND amount > 0", address, chainID)
 
 	reqCtx := pg.With(q)
@@ -208,8 +208,11 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
 	// Take only the page and size from the request. A size of 0 means the default size.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
-		Response(&[]eventindexer.NFTBalance{})
+	page := reqCtx.Request(&paginate.Request{
+		Page: pageNumber,
+		Size: max(0, min(pageSize, maxPageSize)),
+		Sort: "id",
+	}).Response(&[]eventindexer.NFTBalance{})
 
-	return page, nil
+	return page, page.RawError
 }

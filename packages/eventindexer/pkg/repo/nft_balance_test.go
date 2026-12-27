@@ -218,6 +218,15 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 			assert.EqualValues(t, 501, page.Total)
 		})
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/nftsByAddress", nil)
+	assert.NoError(t, err)
+
+	_, err = nftBalanceRepo.FindByAddress(ctx, req, "0x123", "1")
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {

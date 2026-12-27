@@ -492,6 +492,15 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 			require.EqualValues(t, 501, page.Total)
 		})
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/events", nil)
+	require.NoError(t, err)
+
+	_, err = eventRepo.FindAllByAddress(ctx, req, relayer.FindAllByAddressOpts{Address: addr})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIntegration_Event_FirstByMsgHash(t *testing.T) {
