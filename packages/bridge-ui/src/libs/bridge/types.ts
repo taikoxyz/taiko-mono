@@ -111,6 +111,9 @@ export type BridgeTransaction = {
   // Used for sorting local ones
   timestamp?: number;
 
+  // Used for sorting relayer ones
+  relayerEventId?: number;
+
   status?: MessageStatus;
   receipt?: TransactionReceipt;
   canonicalTokenAddress?: Address;

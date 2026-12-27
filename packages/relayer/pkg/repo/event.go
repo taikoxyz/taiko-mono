@@ -237,7 +237,7 @@ func (r *EventRepository) FindAllByAddress(
 	page := reqCtx.Request(&paginate.Request{
 		Page: pageNumber,
 		Size: max(0, min(pageSize, maxPageSize)),
-		Sort: "id",
+		Sort: "-id",
 	}).Response(&[]relayer.Event{})
 	if page.RawError != nil {
 		return nil, page.RawError

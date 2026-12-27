@@ -605,6 +605,7 @@ export class RelayerAPIService {
           : tx.canonicalTokenSymbol;
 
       const transformedTx = {
+        relayerEventId: tx.id,
         status: tx.status,
         amount: BigInt(tx.amount),
         symbol: symbol || 'ETH',

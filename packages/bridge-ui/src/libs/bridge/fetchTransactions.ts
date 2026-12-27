@@ -134,8 +134,10 @@ export async function fetchTransactions(userAddress: Address, chainId?: number) 
     return true;
   });
 
-  // Reverse the flattened array to sort transactions in descending order, placing the most recent transactions first
-  const relayerTxs: BridgeTransaction[] = dedupedRelayerTxs.reverse();
+  // Most recent first, whichever order the relayer returned
+  const relayerTxs: BridgeTransaction[] = dedupedRelayerTxs.sort(
+    (a, b) => (b.relayerEventId ?? 0) - (a.relayerEventId ?? 0),
+  );
 
   log(`fetched ${relayerTxs?.length ?? 0} transactions from all relayers`, relayerTxs);
 
