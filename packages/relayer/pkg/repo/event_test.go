@@ -492,6 +492,46 @@ func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
 			require.EqualValues(t, 501, page.Total)
 		})
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/events", nil)
+	require.NoError(t, err)
+
+	_, err = eventRepo.FindAllByAddress(ctx, req, relayer.FindAllByAddressOpts{Address: addr})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestIntegration_Event_CheckpointSyncedEventByBlockNumberOrGreater(t *testing.T) {
+	db, close, err := testMysql(t)
+	require.NoError(t, err)
+
+	defer close()
+
+	eventRepo, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	for _, blockID := range []uint64{10, 30, 20} {
+		_, err = eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Name:          relayer.EventNameCheckpointSaved,
+			Event:         relayer.EventNameCheckpointSaved,
+			Data:          "{}",
+			ChainID:       big.NewInt(1),
+			DestChainID:   big.NewInt(2),
+			SyncedChainID: 2,
+			BlockID:       blockID,
+		})
+		require.NoError(t, err)
+	}
+
+	e, err := eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(context.Background(), 1, 2, 15)
+	require.NoError(t, err)
+	require.EqualValues(t, 30, e.BlockID)
+
+	e, err = eventRepo.CheckpointSyncedEventByBlockNumberOrGreater(context.Background(), 1, 2, 31)
+	require.NoError(t, err)
+	require.Nil(t, e)
 }
 
 func TestIntegration_Event_FirstByMsgHash(t *testing.T) {

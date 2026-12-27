@@ -234,9 +234,12 @@ func (r *EventRepository) FindAllByAddress(
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
 	// Take only the page and size from the request. A size of 0 means the default size.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
-		Response(&[]relayer.Event{})
-	if page.Error {
+	page := reqCtx.Request(&paginate.Request{
+		Page: pageNumber,
+		Size: max(0, min(pageSize, maxPageSize)),
+		Sort: "id",
+	}).Response(&[]relayer.Event{})
+	if page.RawError != nil {
 		return nil, page.RawError
 	}
 
@@ -263,13 +266,12 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 		Where("synced_chain_id = ?", syncedChainId).
 		Where("block_id >= ?", blockNumber).
 		Order("block_id DESC").
-		Limit(1).
-		First(&e).Error; err != nil {
+		Take(&e).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
 		}
 
-		return nil, errors.Wrap(err, "r.db.First")
+		return nil, errors.Wrap(err, "r.db.Take")
 	}
 
 	return e, nil
