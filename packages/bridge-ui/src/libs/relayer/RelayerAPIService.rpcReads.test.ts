@@ -6,6 +6,7 @@ import {
   custom,
   decodeFunctionData,
   encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionResult,
   getAbiItem,
   type Hash,
@@ -108,6 +109,37 @@ const sentHash = (message: Message) =>
     ),
   );
 
+const messageOf = (id: number, srcChainId: number, destChainId: number): Message => ({
+  id: BigInt(id),
+  fee: 0n,
+  gasLimit: 0,
+  from: USER,
+  srcChainId: BigInt(srcChainId),
+  srcOwner: USER,
+  destChainId: BigInt(destChainId),
+  destOwner: USER,
+  to: USER,
+  value: 1n,
+  data: '0x',
+});
+
+const receiptWith = (transactionHash: Hash, message: Message) => ({
+  transactionHash,
+  blockNumber: '0x1',
+  status: '0x1',
+  logs: [
+    {
+      address: BRIDGE,
+      topics: encodeEventTopics({ abi: bridgeAbi, eventName: 'MessageSent', args: { msgHash: sentHash(message) } }),
+      data: encodeAbiParameters([getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0]], [message]),
+      blockNumber: '0x1',
+      logIndex: '0x0',
+      transactionHash,
+      transactionIndex: '0x0',
+    },
+  ],
+});
+
 const row = (id: number, srcChainId: number, destChainId: number, msgHash?: Hash) => ({
   id,
   name: 'MessageSent',
@@ -132,21 +164,7 @@ const row = (id: number, srcChainId: number, destChainId: number, msgHash?: Hash
   chainID: srcChainId,
   destChainID: destChainId,
   amount: '1',
-  msgHash:
-    msgHash ??
-    sentHash({
-      id: BigInt(id),
-      fee: 0n,
-      gasLimit: 0,
-      from: USER,
-      srcChainId: BigInt(srcChainId),
-      srcOwner: USER,
-      destChainId: BigInt(destChainId),
-      destOwner: USER,
-      to: USER,
-      value: 1n,
-      data: '0x',
-    }),
+  msgHash: msgHash ?? sentHash(messageOf(id, srcChainId, destChainId)),
   messageOwner: USER,
   event: 'MessageSent',
 });
@@ -232,12 +250,46 @@ describe('the RPC reads of a history page', () => {
     expect(txs.length + failedTxs.length).toBe(200);
   });
 
-  it('loses no row when the source chain refuses to confirm a message', async () => {
-    refuseFirstCallTo(L1);
+  describe('when the source chain refuses to confirm the messages', () => {
+    const refuseConfirmations = (receiptOf: (hash: Hash) => unknown = () => null) =>
+      rpc.request.mockImplementation((chainId, request) => {
+        if (chainId === L2 && request.method === 'eth_call') throw new Error('rate limited');
+        if (request.method === 'eth_getTransactionReceipt') return receiptOf((request.params as [Hash])[0]);
+        return answer(chainId, request);
+      });
 
-    const { txs, failedTxs } = await load(rows(200, L1, L2));
+    it('loses no row and reads receipts only for unclaimed messages, 50 at a time', async () => {
+      let open = 0;
+      let mostOpen = 0;
+      const read: Hash[] = [];
+      refuseConfirmations(async (hash) => {
+        read.push(hash);
+        mostOpen = Math.max(mostOpen, ++open);
+        await new Promise((resolve) => setTimeout(resolve));
+        open--;
+        return null;
+      });
+      const items = rows(200, L2, L1);
+      const unclaimed = items.filter(({ msgHash }) => statusOf(msgHash) === MessageStatus.NEW);
 
-    expect(failedTxs).toEqual([]);
-    expect(txs).toHaveLength(200);
+      const { txs, failedTxs } = await load(items);
+
+      expect(failedTxs).toEqual([]);
+      expect(txs).toHaveLength(200);
+      expect(unclaimed.length).toBeGreaterThan(50);
+      expect(read).toEqual(unclaimed.map(({ data }) => data.Raw.transactionHash));
+      expect(mostOpen).toBe(50);
+    });
+
+    it('does not show the row of a message that a reorg replaced', async () => {
+      const [replaced] = rows(20, L2, L1).filter(({ msgHash }) => statusOf(msgHash) === MessageStatus.NEW);
+      const message = messageOf(500, L2, L1);
+      refuseConfirmations((hash) => receiptWith(hash, message));
+
+      const { txs, failedTxs } = await load([replaced]);
+
+      expect(txs).toEqual([]);
+      expect(failedTxs).toEqual([{ msgHash: sentHash(message), srcTxHash: replaced.data.Raw.transactionHash }]);
+    });
   });
 });

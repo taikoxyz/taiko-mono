@@ -55,6 +55,7 @@ const log = getLogger('RelayerAPIService');
 const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const MULTICALL3_CHAIN_IDS = new Set([1, 560048, 167000, 167013]);
 const MULTICALL3_CALLDATA_BYTES = 4096;
+const FALLBACK_RECEIPTS_AT_ONCE = 50;
 
 type ContractRead = { address: Address; abi: Abi; chainId: number; functionName: string; args: readonly unknown[] };
 
@@ -428,8 +429,11 @@ export class RelayerAPIService {
    * @dev The rows whose message the source chain has sent, exactly as the relayer describes it. The
    *      hash alone does not prove that: a reorg leaves rows behind whose transaction ended up
    *      sending another message.
+   *
+   * @return sent The rows that the source chain confirms
+   * @return unread The rows that it could not be asked about
    */
-  private static async _findSentMessages(bridgeTxs: BridgeTransaction[]): Promise<Set<BridgeTransaction>> {
+  private static async _findSentMessages(bridgeTxs: BridgeTransaction[]) {
     const reads = bridgeTxs.flatMap((bridgeTx) => {
       const { message, msgHash } = bridgeTx;
       const srcChainId = Number(bridgeTx.srcChainId);
@@ -447,7 +451,13 @@ export class RelayerAPIService {
     });
 
     const results = await _readTogether(reads.map(({ contract }) => contract));
-    return new Set(reads.filter((_, index) => results[index].result === true).map(({ bridgeTx }) => bridgeTx));
+    const rowsWhere = (matches: (read: (typeof results)[number]) => boolean) =>
+      new Set(reads.filter((_, index) => matches(results[index])).map(({ bridgeTx }) => bridgeTx));
+
+    return {
+      sent: rowsWhere(({ result }) => result === true),
+      unread: rowsWhere(({ status }) => status === 'failure'),
+    };
   }
 
   private static async _readMessageStatuses(bridgeTxs: BridgeTransaction[]) {
@@ -583,12 +593,13 @@ export class RelayerAPIService {
       log('Skipping transaction that failed to enhance', { error, srcTxHash });
     };
 
-    const sentMessages = await RelayerAPIService._findSentMessages(txs);
+    const { sent, unread } = await RelayerAPIService._findSentMessages(txs);
 
     const txsPromises = txs.map(async (bridgeTx) => {
       if (!bridgeTx) return;
       try {
-        return await RelayerAPIService._enhanceTransaction(bridgeTx, address, sentMessages.has(bridgeTx));
+        const needsReceipt = !sent.has(bridgeTx) && !unread.has(bridgeTx);
+        return await RelayerAPIService._enhanceTransaction(bridgeTx, address, needsReceipt);
       } catch (error) {
         // One failing RPC read must not reject the surrounding Promise.all and wipe the list
         skipFailed(bridgeTx, error);
@@ -600,8 +611,35 @@ export class RelayerAPIService {
       Boolean(tx),
     ); // Removes undefined values
 
+    const statuses = await RelayerAPIService._readMessageStatuses(withReceipts);
+
+    // One refused read leaves many rows unconfirmed. Any status other than NEW proves that the message
+    // was sent, so only the NEW ones need a receipt.
+    const unconfirmed = statuses.filter(
+      ({ bridgeTx, read }) => unread.has(bridgeTx) && read.result === MessageStatus.NEW,
+    );
+    const dropped = new Set<BridgeTransaction>();
+    for (let i = 0; i < unconfirmed.length; i += FALLBACK_RECEIPTS_AT_ONCE) {
+      const group = unconfirmed.slice(i, i + FALLBACK_RECEIPTS_AT_ONCE);
+      await Promise.all(
+        group.map(async ({ bridgeTx }) => {
+          const { msgHash } = bridgeTx;
+          try {
+            const row = await RelayerAPIService._enhanceTransaction(bridgeTx, address, true);
+            if (row?.msgHash.toLowerCase() === msgHash.toLowerCase()) return;
+            // The status above belongs to the message that the receipt replaced
+            if (row) skipFailed(row, 'the receipt holds another message');
+          } catch (error) {
+            skipFailed(bridgeTx, error);
+          }
+          dropped.add(bridgeTx);
+        }),
+      );
+    }
+
     const enhanced: BridgeTransaction[] = [];
-    for (const { bridgeTx, read } of await RelayerAPIService._readMessageStatuses(withReceipts)) {
+    for (const { bridgeTx, read } of statuses) {
+      if (dropped.has(bridgeTx)) continue;
       if (read.status === 'failure') {
         skipFailed(bridgeTx, read.error);
         continue;
@@ -734,7 +772,7 @@ export class RelayerAPIService {
   private static async _enhanceTransaction(
     bridgeTx: BridgeTransaction,
     address: Address,
-    isSent: boolean,
+    needsReceipt: boolean,
   ): Promise<BridgeTransaction | undefined> {
     {
       const senderMatch = getAddress(bridgeTx.from) === getAddress(address);
@@ -742,8 +780,8 @@ export class RelayerAPIService {
 
       if (!senderMatch && !receiverMatch) return;
 
-      // The receipt could only repeat what the relayer says
-      if (bridgeTx.message && isSent) {
+      // Only a claim needs the exact block, so isTransactionProcessable reads the receipt for it
+      if (bridgeTx.message && !needsReceipt) {
         return Object.assign(bridgeTx, RelayerAPIService._getAssetDetailsFromMessage(bridgeTx.message));
       }
 
