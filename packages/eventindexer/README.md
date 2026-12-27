@@ -145,20 +145,3 @@ All historical migrations remain unchanged for installed database and Goose
 version compatibility; no tables or existing data are dropped. Historical
 incorrect balances/duplicates require separate reconciliation. Unused runtime
 code and bindings are removed rather than kept as disabled features.
-
-Migration `20270906208859` widens `token_id` and `amount` to hold a uint256.
-Earlier versions stored only the low 64 bits. This version cannot match those
-rows, so after a transfer the old holder would keep a balance. Move to this
-version with a new database. Nothing has to stop:
-
-1. Create an empty database and run all migrations on it. Do not migrate the
-   database that an earlier version uses.
-2. For each chain, start a second indexer of this version on the new database
-   with `INDEX_NFTS=true` and `SYNC_MODE=resync`. The writer lock is per
-   database, so the current indexer and API keep running. Change to
-   `SYNC_MODE=sync` as described in [Rebuilding one
-   chain](#rebuilding-one-chain).
-3. When `eventindexer_nft_indexer_lag_blocks` is 0, deploy this version of the
-   API on the new database and stop the old indexer.
-
-Keep the old database until you are sure that you do not have to go back.

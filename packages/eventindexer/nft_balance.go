@@ -2,33 +2,30 @@ package eventindexer
 
 import (
 	"context"
-	"encoding/json"
-	"math/big"
 	"net/http"
 
 	"github.com/morkid/paginate"
 )
 
 // NFTBalance represents a single contractAddress/tokenId pairing for a given holder
-// address. Amount and TokenID are uint256 on chain, so they are kept as decimal strings and
-// encoded as JSON numbers.
+// address
 type NFTBalance struct {
-	ID              int         `json:"id"`
-	ChainID         int64       `json:"chainID"`
-	Address         string      `json:"address"`
-	Amount          json.Number `json:"amount"`
-	TokenID         json.Number `json:"tokenID"`
-	ContractAddress string      `json:"contractAddress"`
-	ContractType    string      `json:"contractType"`
+	ID              int    `json:"id"`
+	ChainID         int64  `json:"chainID"`
+	Address         string `json:"address"`
+	Amount          int64  `json:"amount"`
+	TokenID         int64  `json:"tokenID"`
+	ContractAddress string `json:"contractAddress"`
+	ContractType    string `json:"contractType"`
 }
 
 type UpdateNFTBalanceOpts struct {
 	ChainID         int64
 	Address         string
-	TokenID         *big.Int
+	TokenID         int64
 	ContractAddress string
 	ContractType    string
-	Amount          *big.Int
+	Amount          int64
 }
 
 // NFTBalanceRepository is used to interact with nft balances in the store

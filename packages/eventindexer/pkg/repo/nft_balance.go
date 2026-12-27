@@ -2,9 +2,7 @@ package repo
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,18 +30,6 @@ func NewNFTBalanceRepository(dbHandler db.DB) (*NFTBalanceRepository, error) {
 	}, nil
 }
 
-func addAmount(amount json.Number, delta *big.Int) (json.Number, error) {
-	sum := new(big.Int)
-
-	if amount != "" {
-		if _, ok := sum.SetString(amount.String(), 10); !ok {
-			return "", errors.Errorf("invalid NFT balance amount %q", amount)
-		}
-	}
-
-	return json.Number(sum.Add(sum, delta).String()), nil
-}
-
 func (r *NFTBalanceRepository) increaseBalanceInDB(
 	ctx context.Context,
 	db *gorm.DB,
@@ -51,7 +37,7 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 ) (*eventindexer.NFTBalance, error) {
 	b := &eventindexer.NFTBalance{
 		ContractAddress: opts.ContractAddress,
-		TokenID:         json.Number(opts.TokenID.String()),
+		TokenID:         opts.TokenID,
 		Address:         opts.Address,
 		ContractType:    opts.ContractType,
 		ChainID:         opts.ChainID,
@@ -59,7 +45,7 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 
 	err := db.WithContext(ctx).
 		Where("contract_address = ?", opts.ContractAddress).
-		Where("token_id = ?", b.TokenID).
+		Where("token_id = ?", opts.TokenID).
 		Where("address = ?", opts.Address).
 		Where("chain_id = ?", opts.ChainID).
 		First(b).
@@ -71,10 +57,7 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 		}
 	}
 
-	b.Amount, err = addAmount(b.Amount, opts.Amount)
-	if err != nil {
-		return nil, err
-	}
+	b.Amount += opts.Amount
 
 	// update the row to reflect new balance
 	if err := db.Save(b).Error; err != nil {
@@ -91,7 +74,7 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 ) (*eventindexer.NFTBalance, error) {
 	b := &eventindexer.NFTBalance{
 		ContractAddress: opts.ContractAddress,
-		TokenID:         json.Number(opts.TokenID.String()),
+		TokenID:         opts.TokenID,
 		Address:         opts.Address,
 		ContractType:    opts.ContractType,
 		ChainID:         opts.ChainID,
@@ -99,7 +82,7 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 
 	err := db.WithContext(ctx).
 		Where("contract_address = ?", opts.ContractAddress).
-		Where("token_id = ?", b.TokenID).
+		Where("token_id = ?", opts.TokenID).
 		Where("address = ?", opts.Address).
 		Where("chain_id = ?", opts.ChainID).
 		First(b).
@@ -116,13 +99,10 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 		}
 	}
 
-	b.Amount, err = addAmount(b.Amount, new(big.Int).Neg(opts.Amount))
-	if err != nil {
-		return nil, err
-	}
+	b.Amount -= opts.Amount
 
 	// we can just delete the row, this user has no more of this NFT
-	if b.Amount == "0" {
+	if b.Amount == 0 {
 		if err := db.Delete(b).Error; err != nil {
 			return nil, errors.Wrap(err, "r.db.Delete")
 		}
@@ -166,7 +146,7 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 				return err
 			}
 
-			if decreaseOpts.Amount != nil && decreaseOpts.Amount.Sign() != 0 {
+			if decreaseOpts.Amount != 0 {
 				decreasedBalance, err = r.decreaseBalanceInDB(ctx, tx, decreaseOpts)
 			}
 

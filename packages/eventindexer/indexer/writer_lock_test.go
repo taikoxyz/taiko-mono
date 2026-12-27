@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"math/big"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -427,11 +426,11 @@ func TestIntegration_WriterLock(t *testing.T) {
 	ref := func(kind string, index uint) eventindexer.TransferLogRef {
 		return eventindexer.TransferLogRef{ChainID: 1, Kind: kind, TxHash: "0x" + strings.Repeat("a", 64), LogIndex: index}
 	}
-	nftOpts := eventindexer.UpdateNFTBalanceOpts{ChainID: 1, ContractAddress: "0x123", Address: "0x456", TokenID: big.NewInt(0), Amount: big.NewInt(1)}
+	nftOpts := eventindexer.UpdateNFTBalanceOpts{ChainID: 1, ContractAddress: "0x123", Address: "0x456", Amount: 1}
 	nftBalance, _, err := lost.nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(ctx,
 		ref(eventindexer.TransferKindNFT, 2), nftOpts, eventindexer.UpdateNFTBalanceOpts{})
 	require.NoError(t, err)
-	require.EqualValues(t, "1", nftBalance.Amount)
+	require.EqualValues(t, 1, nftBalance.Amount)
 
 	// Resync rejects any retained state, even when the escape hatch is enabled.
 	for _, allow := range []bool{false, true} {
@@ -576,13 +575,7 @@ func TestIntegration_WriterLock(t *testing.T) {
 		defer slog.SetDefault(previous)
 
 		ref := eventindexer.TransferLogRef{ChainID: 36, Kind: eventindexer.TransferKindNFT, TxHash: "0x" + strings.Repeat("d", 64)}
-		credit := eventindexer.UpdateNFTBalanceOpts{
-			ChainID:         36,
-			Address:         "0xrecipient",
-			ContractAddress: "0xnft",
-			TokenID:         big.NewInt(7),
-			Amount:          big.NewInt(1),
-		}
+		credit := eventindexer.UpdateNFTBalanceOpts{ChainID: 36, Address: "0xrecipient", ContractAddress: "0xnft", TokenID: 7, Amount: 1}
 		debit := credit
 		debit.Address = "0xmissing"
 		_, missing, err := lost.nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(ctx, ref, credit, debit)
@@ -679,7 +672,7 @@ func TestIntegration_WriterLock(t *testing.T) {
 	require.NoError(t, d.GormDB().Table("processed_transfer_logs").Count(&claims).Error)
 	require.EqualValues(t, 11, claims)
 	require.NoError(t, d.GormDB().First(nftBalance, nftBalance.ID).Error)
-	require.EqualValues(t, "1", nftBalance.Amount)
+	require.EqualValues(t, 1, nftBalance.Amount)
 	require.NoError(t, b.acquireWriterLock(ctx))
 	b.releaseWriterLock()
 	// Reserving the only connection would strand bootstrap/cursor work.

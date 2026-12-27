@@ -113,54 +113,17 @@ func TestIndexNFTTransfersOrderAndFiltering(t *testing.T) {
 
 	require.Empty(t, spy.calls[0].decrease)
 	require.Equal(t, alice.Hex(), spy.calls[0].increase.Address)
-	require.EqualValues(t, 7, spy.calls[0].increase.TokenID.Int64())
+	require.Equal(t, int64(7), spy.calls[0].increase.TokenID)
 	require.Equal(t, "ERC721", spy.calls[0].increase.ContractType)
 	require.Equal(t, alice.Hex(), spy.calls[1].decrease.Address)
 	require.Equal(t, bob.Hex(), spy.calls[1].increase.Address)
 	require.Equal(t, "ERC1155", spy.calls[2].increase.ContractType)
 	require.Empty(t, spy.calls[2].decrease)
-	require.EqualValues(t, 3, spy.calls[2].increase.Amount.Int64())
-	require.EqualValues(t, 8, spy.calls[3].increase.TokenID.Int64())
-	require.EqualValues(t, 4, spy.calls[3].decrease.Amount.Int64())
-	require.EqualValues(t, 9, spy.calls[4].increase.TokenID.Int64())
-	require.EqualValues(t, 5, spy.calls[4].increase.Amount.Int64())
-}
-
-func TestIndexNFTTransfersKeepsUint256(t *testing.T) {
-	from, to := common.HexToAddress("0x1"), common.HexToAddress("0x2")
-	id := new(big.Int).Lsh(big.NewInt(1), 255)
-	value := new(big.Int).Lsh(big.NewInt(1), 64)
-
-	erc721 := nftIndexLog(t, "ERC721", from, to, 1, 0, 0)
-	erc721.Topics[3] = common.BigToHash(id)
-
-	parsed, err := getParsedERC1155ABI()
-	require.NoError(t, err)
-
-	single := nftIndexLog(t, "TransferSingle", from, to, 1, 0, 1)
-	single.Data, err = parsed.Events["TransferSingle"].Inputs.NonIndexed().Pack(id, value)
-	require.NoError(t, err)
-
-	batch := nftIndexLog(t, "TransferBatch", from, to, 1, 0, 2)
-	batch.Data, err = parsed.Events["TransferBatch"].Inputs.NonIndexed().Pack([]*big.Int{id}, []*big.Int{value})
-	require.NoError(t, err)
-
-	spy := &nftTransferSpy{}
-	idx := &Indexer{nftBalanceRepo: spy}
-	require.NoError(t, idx.indexNFTTransfers(context.Background(), big.NewInt(167), []types.Log{erc721, single, batch}))
-	require.Len(t, spy.calls, 3)
-
-	for n, call := range spy.calls {
-		want := value
-		if n == 0 {
-			want = big.NewInt(1)
-		}
-
-		for _, opts := range []eventindexer.UpdateNFTBalanceOpts{call.increase, call.decrease} {
-			require.Equal(t, id.String(), opts.TokenID.String())
-			require.Equal(t, want.String(), opts.Amount.String())
-		}
-	}
+	require.Equal(t, int64(3), spy.calls[2].increase.Amount)
+	require.Equal(t, int64(8), spy.calls[3].increase.TokenID)
+	require.Equal(t, int64(4), spy.calls[3].decrease.Amount)
+	require.Equal(t, int64(9), spy.calls[4].increase.TokenID)
+	require.Equal(t, int64(5), spy.calls[4].increase.Amount)
 }
 
 func TestIndexNFTTransfersStopsOnError(t *testing.T) {
@@ -251,8 +214,8 @@ func TestIndexNFTTransfersSkipsMalformedERC1155(t *testing.T) {
 
 			for n, call := range spy.calls {
 				require.Equal(t, nftTransferRef(big.NewInt(167), later, uint(n)), call.ref)
-				require.EqualValues(t, 8+n, call.increase.TokenID.Int64())
-				require.EqualValues(t, 4+n, call.increase.Amount.Int64())
+				require.Equal(t, int64(8+n), call.increase.TokenID)
+				require.Equal(t, int64(4+n), call.increase.Amount)
 			}
 		})
 	}

@@ -2,9 +2,7 @@ package repo
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,10 +51,10 @@ func TestIntegration_TransferLog_ReplayDetectedWithClientFoundRows(t *testing.T)
 	opts := eventindexer.UpdateNFTBalanceOpts{
 		ChainID:         1,
 		Address:         "0xbob",
-		TokenID:         big.NewInt(1),
+		TokenID:         1,
 		ContractAddress: "0xnftcontract",
 		ContractType:    "ERC721",
-		Amount:          big.NewInt(1),
+		Amount:          1,
 	}
 
 	transferRef := testRef(eventindexer.TransferKindNFT, 2)
@@ -65,7 +63,7 @@ func TestIntegration_TransferLog_ReplayDetectedWithClientFoundRows(t *testing.T)
 		transferRef, opts, eventindexer.UpdateNFTBalanceOpts{})
 	assert.Equal(t, nil, err)
 	assert.NotNil(t, bal)
-	assert.Equal(t, json.Number("1"), bal.Amount)
+	assert.Equal(t, int64(1), bal.Amount)
 
 	increased, _, err := nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(context.Background(),
 		transferRef, opts, eventindexer.UpdateNFTBalanceOpts{})
@@ -76,5 +74,5 @@ func TestIntegration_TransferLog_ReplayDetectedWithClientFoundRows(t *testing.T)
 
 	err = database.GormDB().Where("address = ?", "0xbob").First(&b).Error
 	assert.Equal(t, nil, err)
-	assert.Equal(t, json.Number("1"), b.Amount)
+	assert.Equal(t, int64(1), b.Amount)
 }
