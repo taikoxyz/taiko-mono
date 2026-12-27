@@ -306,14 +306,13 @@ fn classify_cached_driver_error(err: &driver::DriverError) -> CachedImportDispos
             EngineSubmissionError::EngineSyncing(_) |
             EngineSubmissionError::MissingPayloadId |
             EngineSubmissionError::MissingInsertedBlock(_) => CachedImportDisposition::Defer,
-            // An error answer means the engine is up, so the other envelopes can still import.
-            EngineSubmissionError::Rpc(RpcClientError::Rpc(err)) => match err.as_error_resp() {
-                Some(resp) if resp.code == i64::from(INVALID_PAYLOAD_ATTRIBUTES_ERROR) => {
-                    CachedImportDisposition::Drop
-                }
-                Some(_) => CachedImportDisposition::Defer,
-                None => CachedImportDisposition::Propagate,
-            },
+            EngineSubmissionError::Rpc(RpcClientError::Rpc(err))
+                if err.as_error_resp().is_some_and(|resp| {
+                    resp.code == i64::from(INVALID_PAYLOAD_ATTRIBUTES_ERROR)
+                }) =>
+            {
+                CachedImportDisposition::Drop
+            }
             _ => CachedImportDisposition::Propagate,
         },
         _ => CachedImportDisposition::Propagate,

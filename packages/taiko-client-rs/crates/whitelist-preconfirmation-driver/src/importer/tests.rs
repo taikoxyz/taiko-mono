@@ -224,7 +224,7 @@ fn classifies_cached_import_errors() {
         ),
         (injection_failed(EngineSubmissionError::MissingPayloadId), Defer),
         (engine_answered(INVALID_PAYLOAD_ATTRIBUTES_ERROR.into()), Drop),
-        (engine_answered(-32603), Defer),
+        (engine_answered(-32603), Propagate),
         (engine_failed(TransportErrorKind::backend_gone()), Propagate),
     ] {
         assert_eq!(classify_cached_import_error(&err), disposition, "{err:?}");
