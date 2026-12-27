@@ -16,8 +16,17 @@ It is submitted as **three DAO proposals**, Proposal0030A, Proposal0030B and Pro
 over EIP-7825's 16,777,216 per-transaction cap (see [Gas](#gas)). The three parts upgrade
 disjoint sets of proxies, carry unordered L2 messages (execution id 0), and can be created,
 executed and relayed in any order. **Each of them must execute after Proposal0029**, which makes
-the vaults beacons; a part that runs earlier reverts as a whole and can be executed again later
-(see [Ordering with Proposal0029](#ordering-with-proposal0029)).
+the vaults beacons.
+
+Each part is atomic on each chain, but not across the two chains:
+
+- **Part A's Ethereum batch** runs in the proposal's own execution. If an action fails, that
+  execution reverts, no message goes to Taiko, and the proposal stays executable.
+- **The Taiko batch of each part** runs later, when its message is relayed. If an action fails, no
+  proxy of that batch moves and the message stays `RETRIABLE`. The Ethereum execution that sent
+  the message is not undone, so part A's 22 Ethereum upgrades stay in place.
+
+[Ordering with Proposal0029](#ordering-with-proposal0029) says how to recover from each failure.
 
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
@@ -190,9 +199,13 @@ Three rules for every later vault and bridged-token implementation, which the fo
    reading that slot, so an implementation that kept anything else there would give the upgrade,
    and with it the token, to whichever address that value names. Check this on the layout file
    of every new implementation before a vault names it.
-2. No function shares a selector with the forwarder's `beacon()`, `checkBeacon(address)`,
-   `proxiableUUID()`, `upgradeTo(address)` or `upgradeToAndCall(address,bytes)`; such a function
-   would be unreachable through a forwarded token.
+2. A token implementation shares exactly three selectors with the forwarder: the UUPS functions
+   `proxiableUUID()`, `upgradeTo(address)` and `upgradeToAndCall(address,bytes)`. It must keep
+   them, because a token that leaves its forwarder needs them, and behind a forwarder the
+   forwarder answers them instead. No function may share a selector with the forwarder's other
+   two, `beacon()` and `checkBeacon(address)`: it would be unreachable through a forwarded token.
+   `test_selectors_ForwarderShadowsOnlyUUPSFunctionsOfImplementations` checks both for the
+   implementations it lists. Add every new implementation to that list.
 3. No vault names a forwarder as its token implementation. A forwarder refuses to run itself,
    but it cannot tell another forwarder from a token implementation, and the vault's
    constructor accepts one because it answers `proxiableUUID()`. Tokens of such a vault would
@@ -216,6 +229,9 @@ Three rules for every later vault and bridged-token implementation, which the fo
     of each batch and fails on any write to a proxy other than its implementation slot and, for
     the version-1 ERC20s, what `init2()` sets. It checks the EIP-712 domain of every ERC20, that
     the vault and, for ERC20s, the owner can mint and burn, and that an unauthorized holder cannot.
+  - The same test mints to a holder and approves others on each of the 135 proxies while they still
+    run their old implementations. After the batch it checks the balances and moves the tokens with
+    those approvals.
   - The same test then upgrades each vault once, to an implementation naming a marked token
     implementation, and checks that every legacy token of that vault and a token the vault deploys
     afterwards all answer as the marked implementation.
