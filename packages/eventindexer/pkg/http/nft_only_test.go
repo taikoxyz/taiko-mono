@@ -43,7 +43,7 @@ func (r *queryNFTRepository) FindByAddress(ctx context.Context, req *http.Reques
 
 	return paginate.Page{
 		Items: []eventindexer.NFTBalance{{
-			ID: 1, ChainID: 167000, Address: address, Amount: 3, TokenID: 42,
+			ID: 1, ChainID: 167000, Address: address, Amount: "3", TokenID: "42",
 			ContractAddress: "0x456", ContractType: "ERC1155",
 		}},
 		Page: 2, Size: 10, Total: 21, TotalPages: 3, MaxPage: 2, Last: true, Visible: 1,

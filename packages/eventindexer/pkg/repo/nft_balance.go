@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/taikoxyz/taiko-mono/packages/eventindexer/pkg/db"
 
+	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/morkid/paginate"
 	"github.com/pkg/errors"
 	"github.com/taikoxyz/taiko-mono/packages/eventindexer"
@@ -30,6 +33,26 @@ func NewNFTBalanceRepository(dbHandler db.DB) (*NFTBalanceRepository, error) {
 	}, nil
 }
 
+// addAmount adds delta to a stored amount. A contract can emit any value, so the result is capped
+// at the uint256 range: a value that the column cannot hold would block the indexer on that log.
+func addAmount(amount json.Number, delta *big.Int) (json.Number, error) {
+	sum := new(big.Int)
+
+	if amount != "" {
+		if _, ok := sum.SetString(amount.String(), 10); !ok {
+			return "", errors.Errorf("invalid NFT balance amount %q", amount)
+		}
+	}
+
+	sum.Add(sum, delta)
+
+	if sum.CmpAbs(math.MaxBig256) > 0 {
+		sum.Mul(math.MaxBig256, big.NewInt(int64(sum.Sign())))
+	}
+
+	return json.Number(sum.String()), nil
+}
+
 func (r *NFTBalanceRepository) increaseBalanceInDB(
 	ctx context.Context,
 	db *gorm.DB,
@@ -37,7 +60,7 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 ) (*eventindexer.NFTBalance, error) {
 	b := &eventindexer.NFTBalance{
 		ContractAddress: opts.ContractAddress,
-		TokenID:         opts.TokenID,
+		TokenID:         json.Number(opts.TokenID.String()),
 		Address:         opts.Address,
 		ContractType:    opts.ContractType,
 		ChainID:         opts.ChainID,
@@ -45,7 +68,7 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 
 	err := db.WithContext(ctx).
 		Where("contract_address = ?", opts.ContractAddress).
-		Where("token_id = ?", opts.TokenID).
+		Where("token_id = ?", b.TokenID).
 		Where("address = ?", opts.Address).
 		Where("chain_id = ?", opts.ChainID).
 		First(b).
@@ -57,7 +80,10 @@ func (r *NFTBalanceRepository) increaseBalanceInDB(
 		}
 	}
 
-	b.Amount += opts.Amount
+	b.Amount, err = addAmount(b.Amount, opts.Amount)
+	if err != nil {
+		return nil, err
+	}
 
 	// update the row to reflect new balance
 	if err := db.Save(b).Error; err != nil {
@@ -74,7 +100,7 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 ) (*eventindexer.NFTBalance, error) {
 	b := &eventindexer.NFTBalance{
 		ContractAddress: opts.ContractAddress,
-		TokenID:         opts.TokenID,
+		TokenID:         json.Number(opts.TokenID.String()),
 		Address:         opts.Address,
 		ContractType:    opts.ContractType,
 		ChainID:         opts.ChainID,
@@ -82,7 +108,7 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 
 	err := db.WithContext(ctx).
 		Where("contract_address = ?", opts.ContractAddress).
-		Where("token_id = ?", opts.TokenID).
+		Where("token_id = ?", b.TokenID).
 		Where("address = ?", opts.Address).
 		Where("chain_id = ?", opts.ChainID).
 		First(b).
@@ -99,10 +125,13 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 		}
 	}
 
-	b.Amount -= opts.Amount
+	b.Amount, err = addAmount(b.Amount, new(big.Int).Neg(opts.Amount))
+	if err != nil {
+		return nil, err
+	}
 
 	// we can just delete the row, this user has no more of this NFT
-	if b.Amount == 0 {
+	if b.Amount == "0" {
 		if err := db.Delete(b).Error; err != nil {
 			return nil, errors.Wrap(err, "r.db.Delete")
 		}
@@ -146,7 +175,7 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 				return err
 			}
 
-			if decreaseOpts.Amount != 0 {
+			if decreaseOpts.Amount != nil && decreaseOpts.Amount.Sign() != 0 {
 				decreasedBalance, err = r.decreaseBalanceInDB(ctx, tx, decreaseOpts)
 			}
 
@@ -198,7 +227,7 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 		DefaultSize: 100,
 	})
 
-	q := r.db.GormDB().
+	q := r.db.GormDB().WithContext(ctx).
 		Raw("SELECT * FROM nft_balances WHERE address = ? AND chain_id = ? AND amount > 0", address, chainID)
 
 	reqCtx := pg.With(q)
@@ -208,8 +237,11 @@ func (r *NFTBalanceRepository) FindByAddress(ctx context.Context,
 	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
 
 	// Take only the page and size from the request. A size of 0 means the default size.
-	page := reqCtx.Request(&paginate.Request{Page: pageNumber, Size: max(0, min(pageSize, maxPageSize))}).
-		Response(&[]eventindexer.NFTBalance{})
+	page := reqCtx.Request(&paginate.Request{
+		Page: pageNumber,
+		Size: max(0, min(pageSize, maxPageSize)),
+		Sort: "id",
+	}).Response(&[]eventindexer.NFTBalance{})
 
-	return page, nil
+	return page, page.RawError
 }

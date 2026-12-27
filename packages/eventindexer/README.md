@@ -142,6 +142,14 @@ observed RPC head minus the successfully checkpointed position, clamped at zero.
 It stays positive when a batch fails; it is not a proof of current RPC health.
 
 All historical migrations remain unchanged for installed database and Goose
-version compatibility; no tables or existing data are dropped. Historical
-incorrect balances/duplicates require separate reconciliation. Unused runtime
-code and bindings are removed rather than kept as disabled features.
+version compatibility; no tables are dropped. Unused runtime code and bindings
+are removed rather than kept as disabled features.
+
+Migration `20270906208859` merges duplicate `nft_balances` rows into the oldest
+row, adds a unique key for each holding, and widens `token_id` and `amount` to
+hold a uint256. Stop the indexer, run the migration, then start this version:
+MySQL copies the table and blocks writes, and older versions compare the new
+columns as numbers, which is slow and inexact. Earlier versions stored only the
+low 64 bits of a token ID or amount and could lose concurrent updates. The
+migration cannot recover those values. To correct them, [rebuild the
+chain](#rebuilding-one-chain) with this version.

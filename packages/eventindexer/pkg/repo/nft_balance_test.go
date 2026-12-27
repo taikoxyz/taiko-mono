@@ -2,10 +2,15 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common/math"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/taikoxyz/taiko-mono/packages/eventindexer"
@@ -55,10 +60,10 @@ func TestIntegration_NFTBalance_Increase_And_Decrease(t *testing.T) {
 		eventindexer.UpdateNFTBalanceOpts{
 			ChainID:         1,
 			Address:         "0x123",
-			TokenID:         1,
+			TokenID:         big.NewInt(1),
 			ContractAddress: "0x123",
 			ContractType:    "ERC721",
-			Amount:          1,
+			Amount:          big.NewInt(1),
 		}, eventindexer.UpdateNFTBalanceOpts{})
 	assert.Equal(t, nil, err)
 	assert.NotNil(t, bal1)
@@ -68,10 +73,10 @@ func TestIntegration_NFTBalance_Increase_And_Decrease(t *testing.T) {
 		eventindexer.UpdateNFTBalanceOpts{
 			ChainID:         1,
 			Address:         "0x123",
-			TokenID:         1,
+			TokenID:         big.NewInt(1),
 			ContractAddress: "0x123456",
 			ContractType:    "ERC721",
-			Amount:          2,
+			Amount:          big.NewInt(2),
 		}, eventindexer.UpdateNFTBalanceOpts{})
 	assert.Equal(t, nil, err)
 	assert.NotNil(t, bal2)
@@ -87,18 +92,18 @@ func TestIntegration_NFTBalance_Increase_And_Decrease(t *testing.T) {
 			eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         1,
 				Address:         "0x123",
-				TokenID:         1,
+				TokenID:         big.NewInt(1),
 				ContractAddress: "0x123456789",
 				ContractType:    "ERC721",
-				Amount:          1,
+				Amount:          big.NewInt(1),
 			},
 			eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         1,
 				Address:         "0x123",
-				TokenID:         1,
+				TokenID:         big.NewInt(1),
 				ContractAddress: "0x123",
 				ContractType:    "ERC721",
-				Amount:          1,
+				Amount:          big.NewInt(1),
 			},
 			nil,
 		},
@@ -107,18 +112,18 @@ func TestIntegration_NFTBalance_Increase_And_Decrease(t *testing.T) {
 			eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         1,
 				Address:         "0x123",
-				TokenID:         1,
+				TokenID:         big.NewInt(1),
 				ContractAddress: "0x123456789",
 				ContractType:    "ERC721",
-				Amount:          1,
+				Amount:          big.NewInt(1),
 			},
 			eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         1,
 				Address:         "0x123",
-				TokenID:         1,
+				TokenID:         big.NewInt(1),
 				ContractAddress: "0x123456",
 				ContractType:    "ERC721",
-				Amount:          1,
+				Amount:          big.NewInt(1),
 			},
 			nil,
 		},
@@ -186,10 +191,10 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 			eventindexer.UpdateNFTBalanceOpts{
 				ChainID:         1,
 				Address:         "0x123",
-				TokenID:         tokenID,
+				TokenID:         big.NewInt(tokenID),
 				ContractAddress: "0x123",
 				ContractType:    "ERC721",
-				Amount:          1,
+				Amount:          big.NewInt(1),
 			}, eventindexer.UpdateNFTBalanceOpts{})
 		assert.NoError(t, err)
 	}
@@ -218,6 +223,107 @@ func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
 			assert.EqualValues(t, 501, page.Total)
 		})
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/nftsByAddress", nil)
+	assert.NoError(t, err)
+
+	_, err = nftBalanceRepo.FindByAddress(ctx, req, "0x123", "1")
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestIntegration_NFTBalance_Uint256(t *testing.T) {
+	database, close, err := testMysql(t)
+	assert.NoError(t, err)
+
+	defer close()
+
+	nftBalanceRepo, err := NewNFTBalanceRepository(database)
+	assert.NoError(t, err)
+
+	var ref uint
+
+	opts := func(address string, tokenID, amount *big.Int) eventindexer.UpdateNFTBalanceOpts {
+		return eventindexer.UpdateNFTBalanceOpts{
+			ChainID:         1,
+			Address:         address,
+			TokenID:         tokenID,
+			ContractAddress: "0x1155",
+			ContractType:    "ERC1155",
+			Amount:          amount,
+		}
+	}
+
+	transfer := func(increase, decrease eventindexer.UpdateNFTBalanceOpts) {
+		ref++
+
+		_, _, err := nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(context.Background(),
+			testRef(eventindexer.TransferKindNFT, ref), increase, decrease)
+		assert.NoError(t, err)
+	}
+
+	// Token IDs that are equal in their low 64 bits are different tokens.
+	small := big.NewInt(7)
+	large := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 64), small)
+	ether20 := new(big.Int).Mul(big.NewInt(20), big.NewInt(1e18))
+
+	transfer(opts("0xalice", small, big.NewInt(1)), eventindexer.UpdateNFTBalanceOpts{})
+	transfer(opts("0xalice", large, ether20), eventindexer.UpdateNFTBalanceOpts{})
+	transfer(opts("0xbob", large, big.NewInt(1)), opts("0xalice", large, big.NewInt(1)))
+
+	// Amounts outside the uint256 range stay storable, so they cannot block the indexer.
+	transfer(opts("0xalice", math.MaxBig256, math.MaxBig256), eventindexer.UpdateNFTBalanceOpts{})
+	transfer(opts("0xalice", math.MaxBig256, math.MaxBig256), opts("0xbob", large, math.MaxBig256))
+	transfer(opts("0xcarol", small, big.NewInt(1)), opts("0xbob", large, math.MaxBig256))
+
+	req, err := http.NewRequest(http.MethodGet, "/nftsByAddress", nil)
+	assert.NoError(t, err)
+
+	page, err := nftBalanceRepo.FindByAddress(context.Background(), req, "0xalice", "1")
+	assert.NoError(t, err)
+
+	body, err := json.Marshal(page.Items)
+	assert.NoError(t, err)
+
+	assert.Equal(t, `[{"id":1,"chainID":1,"address":"0xalice","amount":1,"tokenID":7,`+
+		`"contractAddress":"0x1155","contractType":"ERC1155"},`+
+		`{"id":2,"chainID":1,"address":"0xalice","amount":19999999999999999999,"tokenID":18446744073709551623,`+
+		`"contractAddress":"0x1155","contractType":"ERC1155"},`+
+		`{"id":4,"chainID":1,"address":"0xalice","amount":`+math.MaxBig256.String()+`,"tokenID":`+math.MaxBig256.String()+`,`+
+		`"contractAddress":"0x1155","contractType":"ERC1155"}]`, string(body))
+}
+
+func TestIntegration_NFTBalance_MigrationMergesDuplicates(t *testing.T) {
+	database, close, err := testMysql(t)
+	assert.NoError(t, err)
+
+	defer close()
+
+	sqlDB, err := database.DB()
+	assert.NoError(t, err)
+
+	assert.NoError(t, goose.DownTo(sqlDB, "../../migrations", 20270906208858))
+
+	insert := "INSERT INTO nft_balances (chain_id, address, contract_address, contract_type, token_id, amount) VALUES "
+	assert.NoError(t, database.GormDB().Exec(insert+
+		"(1, '0xa', '0xc', 'ERC1155', 5, 3), (1, '0xa', '0xc', 'ERC1155', 5, 1), (1, '0xb', '0xc', 'ERC1155', 5, 2), "+
+		"(1, '0xa', '0xc', 'ERC1155', 5, 1), (2, '0xa', '0xc', 'ERC1155', 5, 7), (1, '0xa', '0xc', 'ERC1155', 6, 9)").Error)
+
+	assert.NoError(t, goose.Up(sqlDB, "../../migrations"))
+
+	var rows []eventindexer.NFTBalance
+
+	assert.NoError(t, database.GormDB().Order("id").Find(&rows).Error)
+
+	got := make([]string, len(rows))
+	for i, r := range rows {
+		got[i] = fmt.Sprintf("%d %d %s #%s x%s", r.ID, r.ChainID, r.Address, r.TokenID, r.Amount)
+	}
+
+	assert.Equal(t, []string{"1 1 0xa #5 x5", "3 1 0xb #5 x2", "5 2 0xa #5 x7", "6 1 0xa #6 x9"}, got)
+	assert.ErrorContains(t, database.GormDB().Exec(insert+"(1, '0xa', '0xc', 'ERC1155', 5, 1)").Error, "Duplicate entry")
 }
 
 func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
@@ -240,14 +346,14 @@ func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
 		return eventindexer.UpdateNFTBalanceOpts{
 			ChainID:         1,
 			Address:         address,
-			TokenID:         1,
+			TokenID:         big.NewInt(1),
 			ContractAddress: contract,
 			ContractType:    "ERC721",
-			Amount:          1,
+			Amount:          big.NewInt(1),
 		}
 	}
 
-	amountOf := func(address string) (int64, bool) {
+	amountOf := func(address string) (json.Number, bool) {
 		var b eventindexer.NFTBalance
 
 		if err := database.GormDB().
@@ -255,7 +361,7 @@ func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
 			Where("token_id = ?", 1).
 			Where("contract_address = ?", contract).
 			First(&b).Error; err != nil {
-			return 0, false
+			return "", false
 		}
 
 		return b.Amount, true
@@ -275,7 +381,7 @@ func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
 
 	amount, ok := amountOf(bob)
 	assert.True(t, ok)
-	assert.Equal(t, int64(1), amount)
+	assert.Equal(t, json.Number("1"), amount)
 
 	_, aliceHasRow := amountOf(alice)
 	assert.False(t, aliceHasRow)
@@ -291,7 +397,7 @@ func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
 
 	amount, ok = amountOf(bob)
 	assert.True(t, ok)
-	assert.Equal(t, int64(1), amount)
+	assert.Equal(t, json.Number("1"), amount)
 
 	// A genuinely new log for the same token must still be applied, so the claim
 	// cannot be over-blocking.
@@ -301,7 +407,7 @@ func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {
 
 	amount, ok = amountOf(carol)
 	assert.True(t, ok)
-	assert.Equal(t, int64(1), amount)
+	assert.Equal(t, json.Number("1"), amount)
 
 	_, bobHasRow := amountOf(bob)
 	assert.False(t, bobHasRow)
@@ -333,10 +439,10 @@ func TestIntegration_NFTBalance_BatchIndexSeparatesUnitsOfOneLog(t *testing.T) {
 		return eventindexer.UpdateNFTBalanceOpts{
 			ChainID:         1,
 			Address:         "0xholder",
-			TokenID:         tokenID,
+			TokenID:         big.NewInt(tokenID),
 			ContractAddress: "0x1155",
 			ContractType:    "ERC1155",
-			Amount:          3,
+			Amount:          big.NewInt(3),
 		}
 	}
 
@@ -345,7 +451,7 @@ func TestIntegration_NFTBalance_BatchIndexSeparatesUnitsOfOneLog(t *testing.T) {
 			ref(uint(i)), opts(int64(i+1)), eventindexer.UpdateNFTBalanceOpts{})
 		assert.Equal(t, nil, err)
 		assert.NotNil(t, bal)
-		assert.Equal(t, int64(3), bal.Amount)
+		assert.Equal(t, json.Number("3"), bal.Amount)
 	}
 
 	// replaying the whole log leaves both units untouched
@@ -363,6 +469,6 @@ func TestIntegration_NFTBalance_BatchIndexSeparatesUnitsOfOneLog(t *testing.T) {
 	assert.Equal(t, 2, len(balances))
 
 	for _, b := range balances {
-		assert.Equal(t, int64(3), b.Amount)
+		assert.Equal(t, json.Number("3"), b.Amount)
 	}
 }
