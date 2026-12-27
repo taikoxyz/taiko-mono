@@ -329,6 +329,48 @@ describe('fetchTransactions', () => {
     expect(error instanceof RelayerHistoryTruncatedError).toBe(truncated);
   });
 
+  it.each([
+    { lastPage: 9, requests: 10 },
+    { lastPage: 11, requests: 11 },
+  ])('stops at page $lastPage when another page appears during the fetch', async ({ lastPage, requests }) => {
+    getAllByAddress.mockImplementation(async (_address, { page: index }) =>
+      page([tx(String(index))], index === 0 ? lastPage : lastPage + 1),
+    );
+
+    const { mergedTransactions } = await fetchTransactions(ADDRESS);
+
+    expect(getAllByAddress).toHaveBeenCalledTimes(requests);
+    expect(mergedTransactions[0].srcTxHash).toBe(String(lastPage));
+    expect(mergedTransactions).toHaveLength(10);
+  });
+
+  it('keeps page zero and its failed rows if the jump to recent history fails', async () => {
+    const failure = new Error('recent page unavailable');
+    getAllByAddress
+      .mockResolvedValueOnce(page([tx('0xa')], 11, [failedRow('0xb', '0xmb')]))
+      .mockRejectedValueOnce(failure);
+
+    const { mergedTransactions, failedCount, error } = await fetchTransactions(ADDRESS);
+
+    expect(mergedTransactions).toEqual([tx('0xa')]);
+    expect(failedCount).toBe(1);
+    expect(error).toBe(failure);
+  });
+
+  it('discards page zero once a recent page loads, even if none of its rows survive', async () => {
+    const failure = new Error('next page unavailable');
+    getAllByAddress
+      .mockResolvedValueOnce(page([tx('0xa')], 11, [failedRow('0xb', '0xmb')]))
+      .mockResolvedValueOnce(page([], 11, [failedRow('0xc', '0xmc'), failedRow('0xd', '0xmd')]))
+      .mockRejectedValueOnce(failure);
+
+    const { mergedTransactions, failedCount, error } = await fetchTransactions(ADDRESS);
+
+    expect(mergedTransactions).toHaveLength(0);
+    expect(failedCount).toBe(2);
+    expect(error).toBe(failure);
+  });
+
   it('reports a history cut off at the page backstop', async () => {
     // The first page gives the page count, then the backstop allows the last ten. A truncated
     // history that looks complete is the outcome the error channel exists to prevent
