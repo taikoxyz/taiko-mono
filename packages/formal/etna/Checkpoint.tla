@@ -115,7 +115,7 @@ ReadRecord ==
 \* checkpoint no longer serves. Once voting starts the proposal is fixed.
 Adopt ==
     /\ IF AtSnapshotLimit THEN Trusted /\ f.seats.votes = 0
-       ELSE /\ Decided < 44
+       ELSE /\ Decided < VoteEnd
             /\ IF Decided = 41 THEN p.round = 1 /\ p.second = {} /\ p.retry = "none"
                ELSE f.votes[Decided + 1] = {}
     /\ ~Within(Decided + 1, c.candidate)
@@ -171,9 +171,9 @@ SignedByA ==
     \/ w.vote # w'.vote \/ w.precommit # w'.precommit
     \/ ~Nil44 /\ Nil44'
     \/ p.first.value # p'.first.value \/ p.retry # p'.retry
-    \/ \E h \in 43..44 : f.afterDecision[h] = "none" /\ f'.afterDecision[h] = "nil"
-    \/ \E h \in 43..44 : "A" \in (f.votes'[h] \ f.votes[h])
-    \/ \E h \in 43..44 : "A" \in (f'.precommits[h] \ f.precommits[h])
+    \/ \E h \in 43..VoteEnd : f.afterDecision[h] = "none" /\ f'.afterDecision[h] = "nil"
+    \/ \E h \in 43..VoteEnd : "A" \in (f.votes'[h] \ f.votes[h])
+    \/ \E h \in 43..VoteEnd : "A" \in (f'.precommits[h] \ f.precommits[h])
 CheckpointOrder ==
     /\ SignedByA =>
          \/ ~c.revoked /\ s.phase = "live"
@@ -210,10 +210,10 @@ CheckpointOrder ==
          /\ c'.candidate = c.final
          /\ CASE Decided = 41 -> p.round = 1 /\ p.retry = "none" /\ p.second = {}
               [] AtSnapshotLimit -> Trusted /\ f.seats.votes = 0 /\ c.final.height = Applied + 1 - cfg.limit
-              [] OTHER -> Decided < 44 /\ f.votes[Decided + 1] = {}
+              [] OTHER -> Decided < VoteEnd /\ f.votes[Decided + 1] = {}
     /\ p'.retry = "Y" /\ p.retry # "Y" => 42 <= Cut42("Y").height + cfg.limit
     /\ SubSeq(c.cuts', 1, Len(c.cuts)) = c.cuts
-    /\ \A h \in 43..44 :
+    /\ \A h \in 43..VoteEnd :
          /\ f.votes'[h] # f.votes[h] => h - c.candidate.height <= cfg.limit
          /\ Decided' = h /\ Decided < h => c'.cuts[h-41] = c.candidate
 

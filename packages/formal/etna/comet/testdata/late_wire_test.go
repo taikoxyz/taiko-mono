@@ -46,6 +46,14 @@ func lateWireValidators(t *testing.T, power, nextPower int64) (*types.ValidatorS
 	require.Equal(t, nextPower+1, next.TotalVotingPower())
 	_, validator := next.GetByAddress(b.Address)
 	require.Equal(t, nextPower, validator.VotingPower)
+	if power == 3 && nextPower == 3 {
+		// Check the 132..134 successors without moving the actual set at 131.
+		future := next.Copy()
+		for _, expected := range []types.Address{b.Address, a.Address, b.Address} {
+			future.IncrementProposerPriority(1)
+			require.Equal(t, expected, future.GetProposer().Address)
+		}
+	}
 	return prev, current, next
 }
 
@@ -131,6 +139,7 @@ func (w *lateWireApp) Commit(ctx context.Context, req *abci.RequestCommit) (*abc
 
 type lateWireInput struct {
 	Mode, Route, Time, Profile, Ahead, CatchUp, Finality int64
+	Progress                                             int64
 	Delivery                                             *int64
 	Chain, Socket, Peer, Control                         string
 	ParentHash, ParentID, Current, Next, X, Y, XEL, YEL  []byte
@@ -168,6 +177,11 @@ func TestEtnaLateWire(t *testing.T) {
 	if in.Finality != 0 {
 		require.Contains(t, []int64{1, 2}, in.Finality)
 		require.NotZero(t, in.CatchUp)
+	}
+	if in.Progress != 0 {
+		require.Contains(t, []int64{1, 2, 3, 4}, in.Progress)
+		require.NotZero(t, in.CatchUp)
+		require.Zero(t, in.Finality)
 	}
 	if in.Delivery != nil {
 		require.Contains(t, []int64{0, 1, 2}, *in.Delivery)
@@ -263,6 +277,9 @@ func TestEtnaLateWire(t *testing.T) {
 	}
 	if in.Finality != 0 {
 		rows = driveLimit(t, in, a, b, aw, bw)
+	}
+	if in.Progress != 0 {
+		rows = driveProgress(t, in, a, b, aw, bw)
 	}
 	output, err := json.Marshal(rows)
 	require.NoError(t, err)

@@ -15,22 +15,26 @@ TESTS = {f"test_roster{n}()": n for n in range(1, 7)}
 SCHEDULES = {(profile, *key) for profile in range(1, 4) for key in successor.INPUTS}
 Raw = namedtuple("Raw", ("mode height bitmap full word_a word_b word_c eff count_a count_b "
                          "count_c paid exit_height snap total").split()
-                 + [f"w{i}" for i in range(256)])
+                 + [f"w{i}" for i in range(256)] + ["from133"])
 Vote = namedtuple("Vote", ("profile", *successor.Row._fields, "b_power", "child_b", "child_a"))
 ACCOUNTING = (*Raw._fields[3:14], "units")
 Row = namedtuple("Row", (*Vote._fields, *ACCOUNTING))
 
 
 def index_stores(traces):
-    expected = {(mode, h, 0) for mode in TESTS.values() for h in range(127, 132)}
-    expected.update((mode, 131, (mode + 1) // 2) for mode in range(1, 5))
-    expected.update({(2, 132, 1), (4, 132, 0), (6, 132, 0)})
+    # Only 134 has two different parents at the same height and bitmap.
+    expected = {(mode, h, 0, 0) for mode in TESTS.values() for h in range(127, 132)}
+    expected.update((mode, 131, (mode + 1) // 2, 0) for mode in range(1, 5))
+    expected.update({(2, 132, 1, 0), (4, 132, 0, 0), (6, 132, 0, 0)})
+    expected.update((mode, h, 0, 0) for mode in (4, 6) for h in (133, 134))
+    expected.update((2, 133, bit, 0) for bit in (0, 1))
+    expected.update((2, 134, bit, parent) for bit in (0, 1) for parent in (0, 1))
     stores = {}
     for rows in traces:
         if not rows or len({r.mode for r in rows}) != 1:
             raise SystemExit("Empty or mixed committee history")
         for row in rows:
-            key = row[:3]
+            key = (*row[:3], row.from133)
             if key in stores or row.snap != row.height or row.total % 10**9:
                 raise SystemExit(f"Duplicate or malformed committee storage {key}")
             stores[key] = row
@@ -42,7 +46,18 @@ def index_stores(traces):
 def storage(row):
     # Only the storage interface crosses into Rust. Keep the balances and
     # miss counters on the contract side of the comparison.
-    return (*row[:3], row[4:7], "".join(f"{x:064x}" for x in row[13:]))
+    return (*row[:3], row[4:7], "".join(f"{x:064x}" for x in row[13:-1]))
+
+
+def client_posts(stores):
+    # Rust reads only the three key slots and 258 snapshot words. Share
+    # those inputs only after comparing them across both 133 histories.
+    posts = {}
+    for row in stores.values():
+        key, post = row[:3], storage(row)
+        if posts.setdefault(key, post) != post:
+            raise SystemExit(f"Conflicting client storage for {key}")
+    return [posts[key] for key in sorted(posts)]
 
 
 def forge(revision):
@@ -59,10 +74,10 @@ def with_accounting(row_type, vote, state):
     return row_type(*vote, *state[3:14], state.total // 10**9)
 
 
-def delayed_rows(stores, votes, row_type, start, heights):
+def delayed_rows(stores, votes, row_type, start, heights, *, initial_bitmap=0):
     # A new header can be visible before Commit. Keep the committed
     # branch until its stored height changes, including across proposals.
-    height, bitmap = start, 0
+    height, bitmap, from133 = start, initial_bitmap, 0
     history = []
     for vote in votes:
         applied, child = heights(vote)
@@ -73,9 +88,11 @@ def delayed_rows(stores, votes, row_type, start, heights):
             # 131 in each profile. Never graft 132 onto the other one.
             if height == 131 and bitmap != {1: 1, 2: 2, 3: 0}[vote.profile]:
                 raise SystemExit(f"No continuation of bitmap {bitmap} at 131")
+            if height == 133:
+                from133 = bitmap
             height = applied
             bitmap = vote.miss if height > 130 else 0
-        key = vote.profile * 2, height, bitmap
+        key = vote.profile * 2, height, bitmap, from133
         if key not in stores:
             raise SystemExit(f"No contract post-state for {vote}")
         state = stores[key]
@@ -87,7 +104,7 @@ def join(stores, vote):
     # A still has the parent at event 7. Only A's own Commit exposes
     # its new state, using the actual bitmap even when B signed alone.
     mode = 2 * (vote.profile - 1) + vote.power - 1
-    key = mode, vote.a_applied, vote.miss if vote.a_applied == 131 else 0
+    key = mode, vote.a_applied, vote.miss if vote.a_applied == 131 else 0, 0
     if key not in stores or vote.a_applied not in (130, 131):
         raise SystemExit(f"No contract post-state for {vote}")
     return with_accounting(Row, vote, stores[key])
@@ -130,12 +147,17 @@ def controls(logs):
     return bad
 
 
+def stage_stores(revision, client):
+    stores = forge(revision)
+    path = client / "crates/abci/rosters.json"
+    path.write_text(json.dumps(client_posts(stores)))
+    return stores
+
+
 def verify(jar, revision, client, traces):
     module = "RosterWireTrace"
     model = index(tlc(jar, "RosterWait", module=module, row_type=Row))
-    stores = forge(revision)
-    path = client / "crates/abci/rosters.json"
-    path.write_text(json.dumps([storage(stores[key]) for key in sorted(stores)]))
+    stores = stage_stores(revision, client)
 
     def observe(inputs):
         rows = replay(client, "roster_wire::replay", inputs, ignored=True)

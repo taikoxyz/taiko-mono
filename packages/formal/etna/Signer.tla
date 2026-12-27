@@ -82,7 +82,7 @@ CanSign(h) == Admit(s.domain, h)
 \* One process restart. The new app has to check the latest target even
 \* if it is identical to the one matched by the previous process.
 Restart ==
-    /\ cfg.exercise # "none" /\ ~Recovered /\ s.stores = "running"
+    /\ cfg.exercise \notin {"none","roster"} /\ ~Recovered /\ s.stores = "running"
     /\ s.phase = "live" /\ ~c.revoked
     /\ CASE cfg.keyRestart = "cache" -> f.build44 = "ready" /\ Saved = 0
           [] cfg.keyRestart = "pending" -> f.write44 = "pending"

@@ -9,8 +9,8 @@ NewFinalization ==
     [blocks |-> <<>>, received |-> "none", ready |-> cfg.elReady,
      gate |-> "unchecked", waited |-> FALSE, selection |-> "idle",
      late |-> FALSE, author |-> "pending", build44 |-> "none", write44 |-> "idle",
-     votes |-> [h \in 43..44 |-> {}], afterDecision |-> [h \in 43..44 |-> "none"],
-     precommits |-> [h \in 43..44 |-> {}], finalized45 |-> FALSE, keys45 |-> "idle", write |-> NewWrite,
+     votes |-> [h \in 43..VoteEnd |-> {}], afterDecision |-> [h \in 43..VoteEnd |-> "none"],
+     precommits |-> [h \in 43..VoteEnd |-> {}], finalized45 |-> FALSE, keys45 |-> "idle", write |-> NewWrite,
      engine |-> NewEngine, resume |-> NewResume, seats |-> InitialSeats, redo |-> NewRedo]
 
 Deliver ==
@@ -68,7 +68,9 @@ FinalizeInherited ==
 Apply ==
     /\ s.cleanup # "pending"
     /\ ~KeyScenario \/ SelectionReady
-    /\ f.gate = "confirmed" /\ f.ready /\ Applied < Decided /\ Applied < 44
+    /\ f.gate = "confirmed" /\ f.ready /\ Applied < Decided
+    \* Height 45 has a separate pending response and Commit below.
+    /\ Applied < 44 \/ (RosterRun /\ Applied = 45)
     /\ LET cut == c.cuts[Len(f.blocks) + 1]
        IN Ancestor(cut, f.blocks) /\ Within(Applied + 1, cut)
     /\ LET next == [f EXCEPT !.blocks = Append(@, chain[Len(@) + 1])] IN
@@ -129,7 +131,7 @@ Decide45 ==
     /\ chain' = Append(chain, 45) /\ UNCHANGED f
 CanFinalize45 ==
     /\ s.phase = "live" /\ Decided = 45 /\ ~f.finalized45
-    /\ (Handover \/ s.verdict45 = "accept") /\ f.ready
+    /\ (Handover \/ RosterRun \/ s.verdict45 = "accept") /\ f.ready
     /\ Ancestor(c.cuts[4], f.blocks) /\ Within(45, c.cuts[4])
 Record45 == f' = [f EXCEPT !.finalized45 = TRUE]
 Finalize45 ==
@@ -148,9 +150,12 @@ Commit45 ==
 \* vote sent after B decides cannot change B's saved commit.
 RetainedMinority == cfg.h43 = [A |-> 1, B |-> 3] /\ cfg.b44 = 3
 VoteHeight(v) == IF v = "A" /\ RetainedMinority THEN Applied + 1 ELSE Decided + 1
+\* The two fresh rounds start together after catch-up. B still has
+\* quorum alone. No subsequent late vote revises a completed round.
+VotingAt(h) == h \in 43..VoteEnd /\ (h <= 44 \/ Applied = Decided)
 Prevote(v) ==
     LET h == VoteHeight(v)
-    IN  /\ h \in 43..44
+    IN  /\ VotingAt(h)
         /\ Power(h)[v] > 0
         /\ Within(h, IF h <= Decided THEN c.cuts[h - 41] ELSE c.candidate)
         /\ IF v = "B" THEN f.received # "none" ELSE CanSign(h)
@@ -169,7 +174,7 @@ PersistPrecommit ==
 \* can still decide independently of this process.
 Precommit(v) ==
     LET h == VoteHeight(v)
-    IN  /\ h \in 43..44
+    IN  /\ VotingAt(h)
         /\ Quorum(h, f.votes[h])
         /\ v \in (f.votes[h] \ f.precommits[h])
         \* Only A sees the full block quorum in WalReplay's first round.
@@ -192,7 +197,7 @@ CommitBeforeParts ==
         /\ f' = [f EXCEPT !.afterDecision[h] = "nil"]
 
 DecideLater ==
-    /\ Decided \in 42..43
+    /\ Decided >= 42 /\ Decided < VoteEnd
     /\ Within(Decided + 1, c.candidate)
     /\ Quorum(Decided + 1, f.precommits[Decided + 1])
     /\ chain' = Append(chain, Decided + 1)
@@ -237,13 +242,19 @@ FinalSafety ==
          /\ CASE cfg.keyRestart = "cache" -> s.restartStep = 0 /\ (~Trusted => f.build44 = "lost")
               [] cfg.keyRestart = "pending" -> s.restartStep = 2 /\ f.build44 = "lost" /\ Decided >= 44
               [] OTHER -> s.restartStep = 2 /\ Applied >= 44
-    /\ Decided \in 41..(IF Rotating THEN RotationTip ELSE 45) /\ Applied <= Decided
+    /\ Decided \in 41..(IF Rotating THEN RotationTip ELSE IF RosterRun THEN 46 ELSE 45)
+    /\ Applied <= Decided
+    /\ RosterRun => \A h \in 45..46 :
+         /\ f.afterDecision[h] = "none"
+         /\ f.votes[h] # {} => Applied >= h-1 /\ c.final.height >= h-4
+         /\ Decided >= h => c.cuts[h-41].height = h-4
     /\ Decided = 45 =>
          /\ chain[4] = 45
-         /\ IF Handover THEN c.cuts[4] = c.cuts[3]
+         /\ IF RosterRun THEN c.cuts[4].el = "e41"
+            ELSE IF Handover THEN c.cuts[4] = c.cuts[3]
             ELSE /\ CommitRefresh /\ s.precommit45 = "block"
                  /\ c.cuts[4].height = 42 /\ c.cuts[4].el = <<0,"X">>
-    /\ f.finalized45 => Decided >= 45 /\ (Handover \/ s.verdict45 = "accept")
+    /\ f.finalized45 => Decided >= 45 /\ (Handover \/ RosterRun \/ s.verdict45 = "accept")
     /\ HandoverSafety /\ RotationSafety
     /\ Applied >= 45 => f.finalized45
     /\ Applied >= 41 \/ (Joining /\ Applied \in {0,37,38,39,40} /\ f.blocks = <<>>)
@@ -261,7 +272,7 @@ FinalSafety ==
     /\ Nil44 => Saved = 1 /\ "A" \notin f.precommits[44]
     /\ RoundShort => Decided = 43 /\ f.precommits[44] = {}
     /\ cfg.b44 = 0 => "B" \notin f.votes[44]
-    /\ \A h \in 43..44 :
+    /\ \A h \in 43..VoteEnd :
          /\ f.afterDecision[h] # "none" =>
               /\ RetainedMinority /\ Applied >= h - 1 /\ Decided >= h
               /\ Sufficient(h, f.precommits[h] \ {"A"})
@@ -316,7 +327,7 @@ FinalOrder ==
     /\ Decided' \in Decided..(Decided + 1)
     /\ Decided = 44 /\ Decided' = 45 =>
          /\ s.phase = "live" /\ UNCHANGED <<s, f>>
-         /\ IF Handover THEN c'.cuts[4] = c.candidate
+         /\ IF Handover \/ RosterRun THEN c'.cuts[4] = c.candidate
             ELSE s.precommit45 = "block" /\ c'.cuts[4] = c.included
     /\ f.finalized45 # f'.finalized45 =>
          /\ s.phase = "live" \/ Reexecuted45
@@ -329,7 +340,7 @@ FinalOrder ==
          /\ s.phase = "live" \/ Reexecuted45 \/
             (Reopened /\ s.phase = "checking" /\ s.replay.stage = "response" /\ s.replay.path = "live")
     /\ SubSeq(chain', 1, Len(chain)) = chain
-    /\ \A h \in 43..44 :
+    /\ \A h \in 43..VoteEnd :
         /\ f.votes[h] \subseteq f'.votes[h]
         /\ f.precommits[h] \subseteq f'.precommits[h]
         /\ f'.precommits[h] # f.precommits[h] => Sufficient(h, f.votes[h])
@@ -340,6 +351,7 @@ FinalOrder ==
                 ELSE "A" \in (f'.precommits[h] \ f.precommits[h])
         /\ f.votes'[h] # f.votes[h] \/ f'.precommits[h] # f.precommits[h] =>
              /\ Decided' = Decided
+             /\ h > 44 => Applied = Decided /\ Decided = h - 1
              /\ \/ h = Decided + 1
                 \/ /\ h <= Decided /\ Applied = h - 1 /\ CanSign(h)
                    /\ RetainedMinority /\ f.precommits[h] = {"B"}

@@ -6,7 +6,7 @@ EXTENDS Etna
 Mode ==
     CASE Scenario = "FinalizeHandover" -> 6
       [] Scenario = "ConsensusLifecycle" -> 7
-      [] Scenario \in {"ProposalWait", "RosterWait", "RosterLimit"} ->
+      [] Scenario \in {"ProposalWait", "RosterWait", "RosterLimit", "RosterProgress"} ->
           IF cfg.l1 = "lag" THEN 5
           ELSE CASE cfg.outcome = "invalid" -> 4
                  [] cfg.outcome = "syncing" -> 3

@@ -10,6 +10,7 @@ import catch_up
 import late
 import last_commit_bond
 import limit
+import progress
 import roster_wire
 import successor
 from check import REVISION, ROOT, changed, run, tlc
@@ -56,20 +57,27 @@ def main():
     parser.add_argument("jar", type=Path)
     parser.add_argument("--revision", default=REVISION, help="local git revision of both clients")
     parser.add_argument("--traces", action="store_true", help="print independent socket observations")
-    parser.add_argument("--staking", action="store_true",
-                        help="replay the successor bitmaps and use Forge committees over ABCI")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--staking", action="store_true",
+                       help="replay the successor bitmaps and use Forge committees over ABCI")
+    scope.add_argument("--signed-only", action="store_true",
+                       help="only compare the signed continuation at 133 and 134 with Forge committees")
     args = parser.parse_args()
     jar = args.jar.resolve(strict=True)
     revision = run(["git", "rev-parse", "--verify", "--end-of-options",
                     args.revision + "^{commit}"], ROOT).strip()
-    models = {name: index(tlc(jar, name, module="WaitWireTrace", row_type=Row), keys)
-              for name, keys in INPUTS.items()}
-    schedules = set().union(*models.values())
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         stock = stock_consensus(client / "tools/etna-comet", "--build-wire",
                                 str(client / "crates/abci/etna-wire.test"))
         print(f"Etna ABCI at {revision} with {stock['module']}", flush=True)
+        if args.signed_only:
+            progress.verify(jar, client, roster_wire.stage_stores(revision, client), args.traces)
+            return
+
+        models = {name: index(tlc(jar, name, module="WaitWireTrace", row_type=Row), keys)
+                  for name, keys in INPUTS.items()}
+        schedules = set().union(*models.values())
 
         def observe(inputs):
             logs = replay(client, "wait_wire::replay", inputs, ignored=True)
@@ -98,6 +106,7 @@ def main():
             ahead.verify(jar, client, stores, args.traces)
             catch_up.verify(jar, client, stores, args.traces)
             limit.verify(jar, client, args.traces)
+            progress.verify(jar, client, stores, args.traces)
     if args.staking:
         last_commit_bond.verify(jar, revision, *children, args.traces)
 

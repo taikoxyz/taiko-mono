@@ -50,7 +50,10 @@ For each scenario the runner first requires a clean TLC run with deadlock detect
 (conditional liveness). It then negates each reachability target in a
 separate run. Only the named invariant violation counts as a witness.
 A different failure or an unreachable target fails the check.
-The main StateSync run has a 480-second timeout. RosterLimit, ProposerRestore,
+RosterProgress checks both orders of voting across two further heights.
+Its main run allows 3,600 seconds and a 1,536 MiB Java heap for the
+temporal graph. All other runs use a 256 MiB heap. StateSync allows 480 seconds.
+RosterLimit, ProposerRestore,
 SnapshotBoundary, SnapshotReplay, SnapshotRelease, StakeSwitch,
 SeatTurnover, SeatRefresh, MissEligibility, MissRelease, MissReturn and MissRetry have
 240 seconds for their main runs.
@@ -61,6 +64,7 @@ Other runs, including each witness, have a 60-second timeout.
 | [ProposalWait](ProposalWait.cfg)             | Can A process queued votes or move to round 1 while its EL is unavailable?                   | `NoLateResume`, `NoThirdPause`                      |
 | [RosterWait](RosterWait.cfg)                 | How far can B advance with the same committee while A is waiting?                            | `NoThreeAhead`, `NoBothNeeded`                      |
 | [RosterLimit](RosterLimit.cfg)               | After A catches up, when can both nodes accept its next unsigned proposal?                   | `NoRosterIncluded`, `NoRosterFinal`                 |
+| [RosterProgress](RosterProgress.cfg)         | Which votes and commits follow two successive landings after catch-up?                       | `NoSignedBeforePoll`, `NoIndependentDecision`       |
 | [FallbackKeys](FallbackKeys.cfg)             | When does A need a new key list before it can vote or apply X?                               | `NoListThird`, `NoListCold`, `NoListCandidate`      |
 | [FallbackHandover](FallbackHandover.cfg)     | After restarting at 44, which call needs the list when the candidate at 45 is unusable?      | `NoPeerListWait`, `NoDecidedListWait`               |
 | [CommitteeRotation](CommitteeRotation.cfg)   | Which sets sign 44–49 if Commit at 45 is interrupted or the candidate returns?               | `NoExactTwoThirds`, `NoLiveRotation`                |
@@ -4556,6 +4560,136 @@ This checks proposal handling with explicit deliveries and mock L1 and
 EL responses. It ends before signing or committing 133. It makes no
 claim that a live consensus round resubmits a rejected candidate.
 
+### Can both nodes sign after the pause?
+
+Yes, under the deliveries below. Start from the same 24 catch-up histories
+in a fresh run. In each one the [Go driver](comet/testdata/progress_test.go)
+uses the stock round-zero proposer, A at 133 and B at 134. They supply
+different parent commits. At 133 A can include its own vote for 132
+even though B decided that height without A. At 134 B includes the
+commit it saw for 133. The driver verifies each saved commit against
+the parent validator set and compares the embedded signatures to B's copy.
+
+Run the [comparison](alignment/progress.py) on its own with
+
+```sh
+python3 alignment/wait_wire.py "$TLA2TOOLS_JAR" --signed-only --traces
+```
+
+The full `--staking` run includes it too. Find `RosterProgress` and compare
+the rows for `profile=1 route=4 path=2` with the fourth input, `schedule`, set
+to 1 and 2 first. All runs use the same limit of four (BACKP-6.4-1/8/12).
+Finalizing checkpoint 129 and adopting its anchor permits 133. Block 134
+needs checkpoint 130. For each height the driver asks for an unsigned
+candidate while only inclusion is visible. It checks the placeholder,
+unchanged signing files and unchanged Comet stores before starting the
+real round. No rejected signed request is resubmitted. The table shows
+schedules 1 and 2.
+
+| Event | Observation at each height                                            | Prevotes | Precommits |
+| ----- | --------------------------------------------------------------------- | -------- | ---------- |
+| 1     | Inclusion alone. The proposer has no usable candidate.                | None     | None       |
+| 2     | The proposer signs a proposal and a prevote after seeing finality.    | Proposer | None       |
+| 3     | The other node checks that same block and signs.                      | Both     | None       |
+| 4     | B receives its own prevote with power 3 of 4.                         | Both     | B          |
+| 5     | A receives B's prevote.                                               | Both     | Both       |
+| 6     | B receives A's precommit followed by its own. Only B has applied.     | Both     | Both       |
+| 7     | A receives those two precommits in the same order. Both have applied. | Both     | Both       |
+
+For schedule 1, A sees finality at 129 before B. B sees it between events
+2 and 3, before delivery of the proposal. Both see 130 before B builds the
+next block. Neither worker polls during these rounds. For schedules 2–4 both nodes see
+each landing as finalized and match its full record before the proposal.
+The [Rust observer](alignment/progress.rs) checks the anchor witness, the
+local finalized L1 and canonical hash, the EL ancestor and the candidate
+header. It separates execution during ProcessProposal, fork choice during
+FinalizeBlock and publication of the new app state by Commit. Each new
+anchor advances the retained floor by one. The observer saves independent
+copies of the earlier records to check the old worker target after pruning.
+The test store writes files with fsync disabled.
+
+After the inputs, each row gives `event height proposer applied_a applied_b`,
+`cut_a cut_b final_a final_b target_a target_b ready_a ready_b`, then `embedded miss`,
+`prevotes precommits seen_a seen_b` and A's staking fields. The cuts come
+from committed anchors. Finalized values and worker targets are L2 heights.
+Each ready flag reports whether the app has matched its last observed
+target. An installed key can still sign while the worker knows only 128.
+For the proposer and signed vote sets A is 1, B is 2 and both are 3.
+The saved flags refer to A at the current height, with zero until Commit.
+The embedded flag refers to A at the previous height. One means absent
+and two means commit. Bitmap 3 means no accepted header yet.
+
+Schedule 1 adds three worker observations after 134. Both app stores have
+pruned 128 and 129. The [worker](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
+can read 130 directly. A temporary failure reading the slot 257 record
+leaves the new target visible at A before it can verify the Comet hash.
+The shared model keeps the last matched checkpoint during this wait.
+The projection records the pending read separately.
+
+| Event | A target | A ready | B target | B ready | Worker action                               |
+| ----- | -------- | ------- | -------- | ------- | ------------------------------------------- |
+| 7     | 128      | Yes     | 128      | Yes     | Neither worker has polled.                  |
+| 8     | 130      | No      | 128      | Yes     | A cannot read the full record.              |
+| 9     | 130      | No      | 130      | Yes     | B checks both hashes at 130.                |
+| 10    | 130      | Yes     | 130      | Yes     | A retries at the same L1 block and matches. |
+
+No worker step changes the committed history, performs a new fork choice
+or advances either signer.
+
+The [projection](alignment/ProgressTrace.tla) fixes delivery for the
+socket comparisons. [RosterProgress](RosterProgress.cfg) explores other
+interleavings under the shared `Next`, including B deciding with its own
+precommit alone. A new round starts with both nodes caught up. The model
+separates local finalization from Commit at 133 and applies 134 in one
+step. The progress condition starts only once a usable checkpoint is
+finalized. The model assumes fair internal work and places no deadline on
+external finality, worker polling or message delivery in a live network.
+
+### Whose commit does 134 confirm?
+
+Schedules 3 and 4 change only the delivery of A's signed block precommit
+at 133. At event 5 both validators have signed. B has three quarters of
+the voting power, so either node can commit on receipt of B's vote alone.
+At events 6 and 7 the driver withholds A's vote from one recipient through
+the start of the next round. No late vote is delivered in these runs.
+
+| Schedule | A saved at 133 | B saved at 133 | B embeds at 134 | Miss bitmap at 134 in profile 1 |
+| -------- | -------------- | -------------- | --------------- | ------------------------------- |
+| 2        | A and B        | A and B        | A and B         | 0                               |
+| 3        | A and B        | B only         | B only          | 1                               |
+| 4        | B only         | A and B        | A and B         | 0                               |
+
+At 134 both nodes keep their original `LoadSeenCommit(133)`. Both
+`LoadBlockCommit(133)` results now equal the commit in block 134.
+The signed set, the locally observed quorum and the successor's commit
+are separate observations. Both validators are online in these examples.
+
+Schedule 4 is a synthetic control. The driver takes A's signed vote from
+its internal queue and delivers it to B before A processes it. Stock
+CometBFT [queues the vote locally](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2546)
+and [gossips from the local vote set](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/reactor.go#L972).
+The control isolates which copy the handlers use. It does not establish
+that normal gossip can produce this order.
+
+In profile 1, A still holds a seat. On paths 2 and 4 the absent vote at
+132 raises its consecutive miss count from two to three at 133. On paths
+1 and 3 the count resets to zero. With schedule 3 it reaches **four or
+one** at 134 even though the current bitmap is the same. With any other
+schedule it resets to zero. In profiles 2 and 3 A has already released
+or vacated its seat, so omitting A does not charge another member.
+
+The [Forge fixture](alignment/RosterWireTrace.t.sol) executes both 134
+bitmaps from each of the two 133 posts. For bitmap zero it checks that
+all 271 observed fields agree. The [comparison](alignment/roster_wire.py)
+keeps the parent bitmap with every 134 result. It shares Rust input only
+when all three key slots and all 258 snapshot words agree. This gives
+47 contract observations and 45 distinct client inputs.
+
+The signed comparison covers 96 histories and 1,416 observations. The
+reverse check also swaps entire 134 histories between schedules 3 and 4.
+Each suffix is valid on its own, but only one follows the quorum B saw
+in that particular history.
+
 ## Assumptions and limits
 
 The signing and trust rules follow [Etna SPEC at `4c0f1cae81`](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/protocol/docs/etna/SPEC.md),
@@ -4582,6 +4716,7 @@ Client unit tests and trace comparisons provide separate evidence.
   prevoting without a block quorum permits nil precommits
   and a [round change](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2362-L2410).
   At 43 and 44, prevote, precommit and decision are separate steps.
+  RosterProgress also separates these steps at 45 and 46.
   Initial application usually combines FinalizeBlock and Commit through 44.
   FallbackKeys separates the calls at 42 and in the restart fixtures at 44.
   FallbackHandover and the rotation scenarios separate them at 45

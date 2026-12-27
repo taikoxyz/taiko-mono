@@ -6,14 +6,14 @@ use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tendermint::{abci::types::BlockSignatureInfo, block::BlockIdFlag};
 
-// Comet timestamps its own votes using the system clock. Supply one fresh
-// finalized L1 header for the children, keeping the checkpoint unchanged.
+// Comet timestamps votes using the system clock. Reserve a past slot
+// for each subsequent anchor so even the last one is already available.
 // Never adjust the signed timestamps or relax the app's freshness check.
-pub(super) fn fresh_pin() -> u64 {
+pub(super) fn fresh_pin(remaining: u64) -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let slot = Fixture::l1_timestamp(1) - Fixture::l1_timestamp(0);
     let head = now.saturating_sub(Fixture::l1_timestamp(0)) / slot;
-    head.saturating_sub(1).max(68)
+    head.saturating_sub(remaining).max(68)
 }
 
 pub(super) fn prepare_seat(app: &Node, fx: &Fixture, y: B256) {

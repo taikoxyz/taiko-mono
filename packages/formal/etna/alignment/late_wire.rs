@@ -89,6 +89,7 @@ struct Participant {
     roster: Option<Arc<Roster>>,
     next: Option<successor::NextBlock>,
     probe: Option<limit::Probe>,
+    progress: Option<progress::Probe>,
 }
 
 // Suspend the original future only after the failed newPayload and
@@ -130,6 +131,12 @@ impl AbciHandler for Participant {
             !matches!(&req, Request::Echo(e) if e.message == "header")
         {
             return probe.handle(app, req).await;
+        }
+        if let Some(progress) = &mut self.progress &&
+            app.state().unwrap().last_height >= 132 &&
+            !matches!(&req, Request::Echo(e) if e.message == "header")
+        {
+            return progress.handle(app, req, self.roster.as_deref().unwrap()).await;
         }
         if let Some(next) = &mut self.next &&
             app.state().unwrap().last_height >= self.height
@@ -262,6 +269,7 @@ pub(super) enum Tail {
     Ahead(u64),
     CatchUp(u64),
     Limit { path: u64, first: u64 },
+    Progress { path: u64, schedule: u64 },
 }
 
 pub(super) async fn compare(
@@ -297,6 +305,13 @@ pub(super) async fn compare(
         }
         _ => 0,
     };
+    let progress = match tail {
+        Tail::Progress { schedule, .. } => {
+            assert!((1..=4).contains(&schedule));
+            schedule
+        }
+        _ => 0,
+    };
     let (delivery, ahead, catch_up) = match tail {
         Tail::Stop => (None, 0, 0),
         Tail::Together(delivery) => (Some(delivery), 0, 0),
@@ -304,12 +319,15 @@ pub(super) async fn compare(
             assert!(roster.is_some() && power == 3 && (1..=2).contains(&n));
             (None, n, 0)
         }
-        Tail::CatchUp(order) | Tail::Limit { path: order, .. } => {
+        Tail::CatchUp(order) |
+        Tail::Limit { path: order, .. } |
+        Tail::Progress { path: order, .. } => {
             assert!(roster.is_some() && power == 3 && (1..=4).contains(&order));
             (None, 2, order)
         }
     };
-    let pin = (delivery.is_some() || ahead > 0).then(successor::fresh_pin);
+    let pin = (delivery.is_some() || ahead > 0)
+        .then(|| successor::fresh_pin(if progress == 0 { 1 } else { 2 }));
     for app in [&a, &b] {
         if let Some(r) = &roster {
             r.install(app, height, 0, y_el);
@@ -333,14 +351,15 @@ pub(super) async fn compare(
     let gate = UnixListener::bind(&control).unwrap();
     let fixture = json!({
         "mode": power, "route": route, "delivery": delivery, "ahead": ahead,
-        "catchUp": catch_up, "finality": finality, "chain": fx.request.chain_id.to_string(),
+        "catchUp": catch_up, "finality": finality, "progress": progress,
+        "chain": fx.request.chain_id.to_string(),
         "profile": roster.as_ref().map_or(0, |r| r.profile), "current": current.as_bytes(),
         "time": bft_time(&a), "peer": peer, "control": control,
         "parentHash": parent.parent.hash.as_slice(), "parentID": parent.last_comet_hash.as_slice(),
         "next": next.as_bytes(), "x": x.encode().as_ref(), "y": y.encode().as_ref(),
         "xEL": x_el.as_slice(), "yEL": y_el.as_slice(),
     });
-    let participant = |app, gate, cold| Participant {
+    let participant = |app, gate, cold, is_a| Participant {
         app,
         gate,
         cold,
@@ -350,9 +369,11 @@ pub(super) async fn compare(
         roster: roster.clone(),
         next: pin.map(|number| successor::NextBlock::new(number, height - 2)),
         probe: (finality != 0).then(|| limit::Probe::new(fx, pin.unwrap())),
+        progress: (progress != 0)
+            .then(|| progress::Probe::new(fx, pin.unwrap(), catch_up, progress, is_a)),
     };
-    let first = participant(a, Some(gate), route == 3);
-    let second = participant(b, None, false);
+    let first = participant(a, Some(gate), route == 3, true);
+    let second = participant(b, None, false, false);
     let run = async {
         while !peer_path.exists() {
             tokio::task::yield_now().await;
@@ -370,20 +391,22 @@ pub(super) async fn compare(
     let tip = left.load().unwrap().unwrap();
     let peer_tip = right.load().unwrap().unwrap();
     if ahead > 0 {
-        assert_eq!(peer_tip.last_height, height + ahead);
+        let extra = if progress == 0 { 0 } else { 2 };
+        assert_eq!(peer_tip.last_height, height + ahead + extra);
         if catch_up == 0 {
             assert_eq!(tip, result);
             assert!(left.load_at(height + 1).unwrap().is_none());
         } else {
             assert_eq!(tip, peer_tip);
         }
-        for h in height + 1..=height + ahead {
+        for h in height + 1..=height + ahead + extra {
             let state = right.load_at(h).unwrap().unwrap();
             if catch_up != 0 {
                 assert_eq!(left.load_at(h).unwrap().as_ref(), Some(&state));
             }
-            assert_eq!(state.anchor.number, pin.unwrap());
-            assert_eq!(state.anchor.inbox.last_checkpoint_height, height - 2);
+            let advance = h.saturating_sub(height + ahead);
+            assert_eq!(state.anchor.number, pin.unwrap() + advance);
+            assert_eq!(state.anchor.inbox.last_checkpoint_height, height - 2 + advance);
             roster.as_ref().unwrap().check(&state, h);
         }
     } else if let Some(number) = pin {

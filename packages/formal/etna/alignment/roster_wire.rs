@@ -41,12 +41,21 @@ impl Roster {
         if profile != 3 {
             assert_eq!(posts[&(131, u128::from(profile))].1, posts[&(131, 0)].1);
         }
+        let mut expected = 5 + usize::from(profile != 3);
         if power == 3 {
-            let (_, words) = &posts[&(132, u128::from(profile == 1))];
-            assert_eq!(words.total_stake, posts[&(128, 0)].1.total_stake);
-            assert_eq!(words.records, posts[&(128, 0)].1.records);
+            let mut branches = vec![(132, u128::from(profile == 1)), (133, 0), (134, 0)];
+            if profile == 1 {
+                branches.push((133, 1));
+                branches.push((134, 1));
+            }
+            expected += branches.len();
+            for branch in branches {
+                let (_, words) = &posts[&branch];
+                assert_eq!(words.total_stake, posts[&(128, 0)].1.total_stake);
+                assert_eq!(words.records, posts[&(128, 0)].1.records);
+            }
         }
-        assert_eq!(posts.len(), 5 + usize::from(profile != 3) + usize::from(power == 3));
+        assert_eq!(posts.len(), expected);
         let mut members = vec![(test_key(1), 1), (test_key(2), power)];
         members.sort();
         Self { profile, members, posts }
@@ -68,7 +77,7 @@ impl Roster {
         assert_eq!(status.snapshot_height, Some(h));
         // All the branches retain the total of the last full snapshot.
         // At 132 the only captured post may have a nonzero bitmap.
-        assert!((128..=132).contains(&h));
+        assert!((128..=134).contains(&h));
         assert_eq!(status.total_stake, Some(self.posts[&(128, 0)].1.total_stake));
         assert_eq!(state.next_validators, self.members);
     }
@@ -122,10 +131,17 @@ async fn limit() {
     delayed(Delayed::Limit).await
 }
 
+#[tokio::test]
+#[ignore = "requires the contract post-states and stock CometBFT wire binary"]
+async fn progress() {
+    delayed(Delayed::Progress).await
+}
+
 enum Delayed {
     Ahead,
     CatchUp,
     Limit,
+    Progress,
 }
 
 async fn delayed(run: Delayed) {
@@ -135,9 +151,10 @@ async fn delayed(run: Delayed) {
     for profile in 1..=3 {
         for route in 3..=4 {
             for choice in 1..=if matches!(run, Delayed::Ahead) { 2 } else { 4 } {
-                if matches!(run, Delayed::Limit) {
-                    for first in 1..=2 {
-                        inputs.push(vec![profile, route, choice, first]);
+                if matches!(run, Delayed::Limit | Delayed::Progress) {
+                    let count = if matches!(run, Delayed::Progress) { 4 } else { 2 };
+                    for schedule in 1..=count {
+                        inputs.push(vec![profile, route, choice, schedule]);
                     }
                 } else {
                     inputs.push(vec![profile, route, choice]);
@@ -155,6 +172,7 @@ async fn delayed(run: Delayed) {
             (Delayed::Ahead, &[n]) => late_wire::Tail::Ahead(n),
             (Delayed::CatchUp, &[path]) => late_wire::Tail::CatchUp(path),
             (Delayed::Limit, &[path, first]) => late_wire::Tail::Limit { path, first },
+            (Delayed::Progress, &[path, schedule]) => late_wire::Tail::Progress { path, schedule },
             _ => panic!("invalid schedule"),
         };
         late_wire::compare(&fx, dir.path(), 3, route, tail, Some(roster)).await;

@@ -7,6 +7,10 @@ EXTENDS Naturals, Sequences
 VARIABLES cfg, p, chain, f, view, c, s, inbox, jobs, boot, w
 vars == <<cfg, p, chain, f, view, c, s, inbox, jobs, boot, w>>
 WalMode == cfg.wal # "off"
+RosterRun == cfg.exercise = "roster"
+\* The delayed voter catches up through 44. Two further decisions
+\* use the same explicit vote sets and the retained 1+3 committee.
+VoteEnd == IF RosterRun THEN 46 ELSE 44
 CheckpointVote == cfg.exercise = "checkpointVote"
 KeyScenario == cfg.exercise \in {"fallback", "candidate"}
 KeyRestart == cfg.keyRestart # "off"

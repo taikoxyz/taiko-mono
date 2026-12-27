@@ -72,14 +72,63 @@ contract RosterWireTraceTest is EtnaStakingTestBase {
         if (power == 3) {
             // Continue the branch where B alone commits. A's key can lose
             // its seat at 131 even though the stored committee still names A.
-            uint256 word = uint256(_keySeatWord(vm.addr(2)));
-            uint128 bit = word == 0 ? 0 : uint128(1) << (word >> 8);
+            uint128 bit = _missA();
             _blockStart(0, bit);
             _observe(mode, 132, bit);
+
+            // Only a still-seated A can distinguish the two commits at 132.
+            // At 134 a present vote resets both histories to the same state.
+            bit = _missA();
+            bytes memory absent;
+            if (bit != 0) {
+                parent = vm.snapshotState();
+                absent = _continue(mode, bit);
+                assertTrue(vm.revertToState(parent));
+            }
+            bytes memory present = _continue(mode, 0);
+            if (bit != 0) assertEq(absent, present);
         }
     }
 
+    function _missA() private view returns (uint128) {
+        uint256 word = uint256(_keySeatWord(vm.addr(2)));
+        return word == 0 ? 0 : uint128(1) << (word >> 8);
+    }
+
+    function _continue(uint256 mode, uint128 bitmap) private returns (bytes memory) {
+        _blockStart(0, bitmap);
+        _observe(mode, 133, bitmap);
+        // The next proposer can commit 133 before receiving A's signature.
+        // Preserve the actual parent even when both branches use the same bit.
+        uint128 bit = _missA();
+        if (bit != 0) {
+            uint256 parent = vm.snapshotState();
+            _blockStart(0, bit);
+            _logRow(_readRow(mode, 134, bit), bitmap);
+            assertTrue(vm.revertToState(parent));
+        }
+        _blockStart(0, 0);
+        bytes memory present = _readRow(mode, 134, 0);
+        _logRow(present, bitmap);
+        return present;
+    }
+
     function _observe(uint256 mode, uint256 height, uint128 bitmap) private {
+        _logRow(_readRow(mode, height, bitmap), 0);
+    }
+
+    function _logRow(bytes memory row, uint256 from133) private pure {
+        console2.log(string.concat("ROSTER ", vm.toString(bytes.concat(row, abi.encode(from133)))));
+    }
+
+    function _readRow(
+        uint256 mode,
+        uint256 height,
+        uint128 bitmap
+    )
+        private
+        returns (bytes memory)
+    {
         uint256[271] memory row;
         row[0] = mode;
         row[1] = vm.getBlockNumber();
@@ -89,7 +138,7 @@ contract RosterWireTraceTest is EtnaStakingTestBase {
         assertEq(row[3], height == 127 ? 127 : 128);
         _live(row);
         _snapshot(row);
-        console2.log(string.concat("ROSTER ", vm.toString(abi.encode(row))));
+        return abi.encode(row);
     }
 
     function _live(uint256[271] memory row) private {

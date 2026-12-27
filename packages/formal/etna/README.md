@@ -20,6 +20,20 @@ explicitly retries the same request. It stops at 132 without signing 133.
 The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/protocol/docs/etna/SPEC.md#L443-L454)
 with a small parameter. It makes no prediction about how long a production pause lasts.
 
+**Can the same two nodes actually sign and commit after the pause?**
+In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
+proposal only after B sees finality. They commit 133. Block 134 requires another landing.
+B proposes that block and includes the commit it saw for 133. Both nodes can do this
+while their checkpoint workers still report the earlier match at 128.
+After Commit at 134 the stores retain only 130–134. Watch the workers
+read checkpoint 130 even after the old record has been pruned.
+
+**If A signed 133, can 134 still record a miss for A?**
+Yes. B has three quarters of the voting power. If B commits before A's vote
+arrives, B can propose 134 with just its own signature for 133. Even
+when A saved both signatures, it checks the commit in B's block.
+Compare [the two delivery orders](TLA.md#whose-commit-does-134-confirm).
+
 ## Walk through the evidence
 
 1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
@@ -64,6 +78,18 @@ python3 alignment/wait_wire.py "$TLA2TOOLS_JAR" --traces --staking
 The drift check compares committed inputs. The runners stage the selected revision in temporary
 directories. Go files under `testdata` compile there with their host packages.
 Look for `RosterLimit` in the output and compare `profile=1 route=4 path=2` with orders 1 and 2.
+
+To run just the signed comparison, including the staking contract, use
+
+```sh
+python3 alignment/wait_wire.py "$TLA2TOOLS_JAR" --traces --signed-only
+```
+
+Find the first row where B has applied 133 and A still has 132.
+The next row shows both at 133. The first row for 134 shows that inclusion
+alone still leaves the proposer blocked.
+For `profile=1 route=4 path=2`, compare schedules 3 and 4. Both show two
+signed precommits at 133. Follow `seen_b` into `embedded` and `miss` at 134.
 
 ## Other review paths
 

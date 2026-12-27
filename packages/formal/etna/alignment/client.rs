@@ -13,6 +13,7 @@ mod generation;
 mod late_wire;
 mod limit;
 mod pressure;
+mod progress;
 mod restart;
 mod roster_wire;
 mod rotation;

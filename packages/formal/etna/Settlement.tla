@@ -84,12 +84,14 @@ Include ==
     /\ c.final = c.included
     \* Advance by one at each full suffix in the staking fixture.
     /\ Boundary => AtSnapshotLimit /\ Frontier + cfg.limit = Applied
+    \* Both applications finish each suffix before the next inclusion.
+    /\ RosterRun => Applied = Decided /\ Frontier + cfg.limit = Applied
     /\ Admission => s.launch \in {"requested","written"} /\ inbox.generation = 0
     \* A peer can land the already decided tip while an empty home
     \* waits for its own finalized L1 to catch up to the imported EL.
     /\ Decided >= 42 \/ (p.round = 1 /\ ~Within(42, XCut))
        \/ (cfg.join = "ahead" /\ boot.stage = "awaitL1")
-    /\ LET h == IF Joining \/ Boundary THEN Frontier + 1
+    /\ LET h == IF Joining \/ Boundary \/ RosterRun THEN Frontier + 1
                 ELSE IF Decided <= cfg.landTo THEN Decided ELSE cfg.landTo
        IN h > Frontier /\ h <= cfg.landTo /\ h <= Decided /\ SubmitFresh(h)
 Prepare ==

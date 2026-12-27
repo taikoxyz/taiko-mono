@@ -37,6 +37,9 @@ Inputs ==
            \* B can decide alone. One landing of the original prefix can
            \* give a fresh proposal one more height beyond the parent.
            {[Fixture(3, "syncing", TRUE, 3, TRUE) EXCEPT !.h43.B = 3, !.landTo = 41]}
+      [] Scenario = "RosterProgress" ->
+           {[Fixture(3, "syncing", TRUE, 3, TRUE) EXCEPT !.h43.B = 3, !.landTo = 42,
+                                                        !.exercise = "roster"]}
       [] Scenario = "FallbackKeys" ->
            {[Fixture(b, "valid", FALSE, 0, TRUE) EXCEPT
                 !.exercise = source, !.peerX = TRUE, !.l1 = reply] :
@@ -302,7 +305,10 @@ Progress ==
          ~> Learned
     /\ (Decision # "none" /\ cfg.h43.B = 3 /\ c.final.height + cfg.limit >= 43)
          ~> (Decided >= 43)
-    /\ (Learned /\ cfg.b44 = 3 /\ ~WalMode) ~> (Decided = 44)
+    /\ (Learned /\ cfg.b44 = 3 /\ ~WalMode) ~> (Decided >= 44)
+    \* No fairness on inclusion, finality or the trust worker. Each
+    \* usable finalized checkpoint allows another internal round.
+    /\ \A h \in 45..46 : (RosterRun /\ Applied = h-1 /\ Within(h,c.final)) ~> (Applied >= h)
     /\ \A h \in 43..44 : Sufficient(h, f.precommits[h]) ~> (Decided >= h)
     /\ Learned ~> (f.gate # "unchecked")
     /\ (Learned /\ WitnessAt42 /\ view.at101 = "other") ~> (f.gate = "halted")
@@ -446,6 +452,12 @@ AtRosterLimit == Applied = 44 /\ c.cuts[3] = ParentCut /\ ~Within(45,c.cuts[3])
 NoRosterIncluded == ~(AtRosterLimit /\ c.included.height = 41 /\ ~Within(45,c.final))
 NoRosterFinal == ~(AtRosterLimit /\ Within(45,c.final) /\ ~Within(45,c.matched))
 NoRosterMatched == ~(AtRosterLimit /\ Within(45,c.matched) /\ ~Within(46,c.final))
+NoSignedBeforePoll == ~(AtRosterLimit /\ "A" \in f.precommits[45] /\ c.matched = ParentCut)
+NoSecondLimit == ~(Applied = 45 /\ c.included.height = 42 /\ ~Within(46,c.final))
+NoSecondPollCommit == ~(Applied = 46 /\ c.matched.height = 42 /\ f.precommits[46] = {"A","B"})
+NoUnpolledPair == ~(Applied = 46 /\ c.matched = ParentCut /\
+                    f.precommits[45] = {"A","B"} /\ f.precommits[46] = {"A","B"})
+NoIndependentDecision == ~(Applied = 46 /\ f.precommits[45] = {"B"} /\ f.precommits[46] = {"B"})
 NoInvalidReject == ~(cfg.outcome = "invalid" /\ p.first.value = "nil")
 NoAnchorRetry   == ~(cfg.b42 = 2 /\ cfg.l1 = "lag" /\ Decision = "Y" /\ Learned)
 NoSoloRecovery  == ~(cfg.b42 = 0 /\ cfg.outcome = "syncing" /\ Decision = "X" /\ Learned)

@@ -127,6 +127,10 @@ WITNESSES = {
         "NoBlockAfterPeer", "NoNilAfterPeer", "NoMixedDelivery", "NoResumeVoting",
     ),
     "RosterLimit": ("NoRosterIncluded", "NoRosterFinal", "NoRosterMatched"),
+    "RosterProgress": (
+        "NoSignedBeforePoll", "NoSecondLimit", "NoSecondPollCommit", "NoUnpolledPair",
+        "NoIndependentDecision",
+    ),
     "ProposalWait": (
         "NoLateWait", "NoLateResume", "NoLateProposal", "NoLateDirectApply",
         "NoThirdPause", "NoThirdProgress",
@@ -238,13 +242,15 @@ def main():
 def check(scenario, sources, jar, traces):
     print(f"Checking {scenario}", flush=True)
     command = [
-        "-Xmx256m", "-XX:+UseParallelGC", "-cp", str(jar),
+        "-XX:+UseParallelGC", "-cp", str(jar),
         "tlc2.TLC", "-workers", "1", "Etna",
     ]
     normal = (HERE / f"{scenario}.cfg").read_text()
-    # StateSync has the largest temporal graph. Keep witness timeouts
-    # short because they check reachability without the temporal pass.
+    # RosterProgress explores both voting orders beyond catch-up, including
+    # decisions by B alone. Its liveness graph spans all temporal branches.
+    # Witness runs skip that pass and keep the default heap.
     temporal_timeout = {
+        "RosterProgress": 3600,
         "StateSync": 480,
         "RosterLimit": 240,
         "ProposerRestore": 240,
@@ -274,9 +280,10 @@ def check(scenario, sources, jar, traces):
                 )
                 config += f"\nINVARIANT {witness}\n"
             Path(work, "Etna.cfg").write_text(config)
+            heap = "1536m" if scenario == "RosterProgress" and not witness else "256m"
             run = subprocess.run(
                 # TLC extracts shared module names into the JVM temporary directory.
-                ["java", f"-Djava.io.tmpdir={work}", *command], cwd=work,
+                ["java", f"-Djava.io.tmpdir={work}", f"-Xmx{heap}", *command], cwd=work,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, timeout=60 if witness else temporal_timeout,
             )
