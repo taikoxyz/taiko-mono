@@ -2,15 +2,17 @@ package blocksinserter
 
 import (
 	"encoding/json"
-	"math/big"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	consensus "github.com/ethereum/go-ethereum/consensus/taiko"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/miner"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
@@ -39,6 +41,10 @@ func TestIsKnownCanonicalBlockRequiresOriginOfSameBlock(t *testing.T) {
 			Time:       meta.Timestamp,
 			BaseFee:    meta.BaseFee,
 		}, &types.Body{Transactions: types.Transactions{anchorTx}}, nil, trie.NewStackTrie(nil))
+		txListHash = crypto.Keccak256Hash(nil)
+		payloadID  = (&miner.BuildPayloadArgs{
+			Parent: parent.Hash(), Timestamp: meta.Timestamp, Version: engine.PayloadV2, TxListHash: &txListHash,
+		}).Id()
 	)
 
 	for _, tt := range []struct {
@@ -52,7 +58,9 @@ func TestIsKnownCanonicalBlockRequiresOriginOfSameBlock(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := gethrpc.NewServer()
 			t.Cleanup(server.Stop)
-			chain := &singleBlockChain{block, tt.originHash}
+			chain := &singleBlockChain{block, &rawdb.L1Origin{
+				BlockID: meta.BlockID, L2BlockHash: tt.originHash, BuildPayloadArgsID: payloadID,
+			}}
 			require.NoError(t, server.RegisterName("eth", chain))
 			require.NoError(t, server.RegisterName("taiko", chain))
 			endpoint := httptest.NewServer(server)
@@ -69,8 +77,8 @@ func TestIsKnownCanonicalBlockRequiresOriginOfSameBlock(t *testing.T) {
 }
 
 type singleBlockChain struct {
-	block      *types.Block
-	originHash common.Hash
+	block  *types.Block
+	origin *rawdb.L1Origin
 }
 
 func (*singleBlockChain) ChainId() hexutil.Uint64 { return 1 }
@@ -88,6 +96,4 @@ func (c *singleBlockChain) GetBlockByNumber(gethrpc.BlockNumber, bool) (map[stri
 	return block, nil
 }
 
-func (c *singleBlockChain) L1OriginByID(blockID *hexutil.Big) *rawdb.L1Origin {
-	return &rawdb.L1Origin{BlockID: (*big.Int)(blockID), L2BlockHash: c.originHash}
-}
+func (c *singleBlockChain) L1OriginByID(*hexutil.Big) *rawdb.L1Origin { return c.origin }
