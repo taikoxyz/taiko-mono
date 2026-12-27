@@ -6,19 +6,12 @@ import { Proposal0030Tokens as Tokens } from "./Proposal0030Tokens.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
-// To print the proposal action data: `P=0030B pnpm proposal`
-// To dryrun the proposal on L1: `P=0030B pnpm proposal:dryrun:l1`
-// To dryrun the proposal on L2: `P=0030B pnpm proposal:dryrun:l2`
 /// @title Proposal0030B
-/// @notice Part B of Proposal0030: points all 33 BridgedERC20 proxies on Taiko at the ERC20Vault's
-/// forwarder. Native USDC and bridged TAIKO are excluded (see `Proposal0030Tokens`). This part has
-/// no L1 actions; its only L1 action is the `sendMessage` `BuildProposal` appends.
+/// @notice Move 33 Taiko ERC20 proxies to the ERC20 vault's forwarder.
+/// @dev The only Ethereum action sends the Taiko batch.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030B is Proposal0030Base {
-    /// @dev The message gas limit. See Proposal0030.md for the measurement it is derived from.
-    /// Higher than parts A and C: each `init2()` writes two fresh slots (the EIP-712 name and
-    /// version), 30 in all, the one cost here that rises sharply if L2 adopts EIP-8037 before the
-    /// message is relayed.
+    /// @dev The 15 `init2()` calls each write two new EIP-712 slots.
     uint32 public constant L2_GAS_LIMIT = 10_000_000;
 
     /// @inheritdoc Proposal0030Base

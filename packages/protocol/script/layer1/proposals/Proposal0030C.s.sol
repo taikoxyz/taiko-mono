@@ -6,16 +6,11 @@ import { Proposal0030Tokens as Tokens } from "./Proposal0030Tokens.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
-// To print the proposal action data: `P=0030C pnpm proposal`
-// To dryrun the proposal on L1: `P=0030C pnpm proposal:dryrun:l1`
-// To dryrun the proposal on L2: `P=0030C pnpm proposal:dryrun:l2`
 /// @title Proposal0030C
-/// @notice Part C of Proposal0030: points all 61 BridgedERC721 proxies on Taiko at the
-/// ERC721Vault's forwarder. This part has no L1 actions; its only L1 action is the `sendMessage`
-/// `BuildProposal` appends.
+/// @notice Move 61 Taiko ERC721 proxies to the ERC721 vault's forwarder.
+/// @dev The only Ethereum action sends the Taiko batch.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030C is Proposal0030Base {
-    /// @dev The message gas limit. See Proposal0030.md for the measurement it is derived from.
     uint32 public constant L2_GAS_LIMIT = 6_000_000;
 
     /// @inheritdoc Proposal0030Base

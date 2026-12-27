@@ -7,17 +7,11 @@ import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 
-// To print the proposal action data: `P=0030A pnpm proposal`
-// To dryrun the proposal on L1: `P=0030A pnpm proposal:dryrun:l1`
-// To dryrun the proposal on L2: `P=0030A pnpm proposal:dryrun:l2`
 /// @title Proposal0030A
-/// @notice Part A of Proposal0030. On Ethereum it points all 22 bridged-token proxies at the
-/// forwarder of their vault: the 13 BridgedERC20 proxies at the ERC20Vault's and the 9
-/// BridgedERC721 proxies at the ERC721Vault's. Ethereum has no bridged ERC1155. On Taiko it points
-/// all 19 BridgedERC1155 proxies at the ERC1155Vault's forwarder.
+/// @notice Move 13 ERC20 and 9 ERC721 proxies on Ethereum and 19 ERC1155 proxies on Taiko
+/// to their vaults' forwarders.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030A is Proposal0030Base {
-    /// @dev The message gas limit. See Proposal0030.md for the measurement it is derived from.
     uint32 public constant L2_GAS_LIMIT = 6_000_000;
 
     /// @inheritdoc Proposal0030Base
