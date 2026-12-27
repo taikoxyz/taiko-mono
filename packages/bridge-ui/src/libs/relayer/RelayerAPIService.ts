@@ -1,4 +1,4 @@
-import { getTransactionReceipt, readContract } from '@wagmi/core';
+import { getTransactionReceipt, readContracts } from '@wagmi/core';
 import axios from 'axios';
 import { Buffer } from 'buffer';
 import {
@@ -46,6 +46,10 @@ import {
 } from './types';
 
 const log = getLogger('RelayerAPIService');
+
+// The same address on every chain that has it. Listed here: Ethereum, Hoodi, Taiko and Taiko Hoodi.
+const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const MULTICALL3_CHAIN_IDS = new Set([1, 560048, 167000, 167013]);
 
 const relayerMessageIntegerFields = ['Fee', 'Value', 'Id', 'SrcChainId', 'DestChainId', 'amount', 'fee'];
 // The whole numeric token is matched, not just its leading digits. These fields come off Go
@@ -384,32 +388,44 @@ export class RelayerAPIService {
     return fallbackDetails;
   }
 
-  private static async _getBridgeMessageStatus({
-    msgHash,
-    srcChainId,
-    destChainId,
-  }: {
-    msgHash: Hash;
-    srcChainId: number;
-    destChainId: number;
-  }) {
-    const bridgeAddress = routingContractsMap[Number(destChainId)]?.[Number(srcChainId)]?.bridgeAddress;
+  /**
+   * @dev Reads the statuses of a whole page together. One eth_call per row made a long history
+   *      hundreds of calls at once, enough for the RPC gateway to refuse some of them.
+   */
+  private static async _readMessageStatuses(bridgeTxs: BridgeTransaction[]) {
+    const reads = bridgeTxs.flatMap((bridgeTx) => {
+      const { msgHash } = bridgeTx;
+      const srcChainId = Number(bridgeTx.srcChainId);
+      const destChainId = Number(bridgeTx.destChainId);
+      const address = routingContractsMap[destChainId]?.[srcChainId]?.bridgeAddress;
 
-    if (!bridgeAddress) {
-      // The caller drops the transaction when this returns undefined, so warn rather than debug-log: a route
-      // that silently disappears from the config would otherwise erase transactions with no trace.
-      console.warn('No bridge route configured for message status', { msgHash, srcChainId, destChainId });
-      return;
-    }
+      if (!address) {
+        // The transaction is dropped here, so warn rather than debug-log: a route that silently
+        // disappears from the config would otherwise erase transactions with no trace.
+        console.warn('No bridge route configured for message status', { msgHash, srcChainId, destChainId });
+        return [];
+      }
 
-    const result = await readContract(config, {
-      address: bridgeAddress,
-      abi: bridgeAbi,
-      chainId: Number(destChainId),
-      functionName: 'messageStatus',
-      args: [msgHash],
+      const contract = {
+        address,
+        abi: bridgeAbi,
+        chainId: destChainId,
+        functionName: 'messageStatus',
+        args: [msgHash],
+      } as const;
+      return [{ bridgeTx, contract }];
     });
-    return result as MessageStatus;
+
+    const contracts = reads.map(({ contract }) => contract);
+    const hasMulticall3 = contracts.every(({ chainId }) => MULTICALL3_CHAIN_IDS.has(chainId));
+
+    // Without an address wagmi reads each contract on its own, which is what a local chain needs
+    const results = await readContracts(config, {
+      contracts,
+      ...(hasMulticall3 && { multicallAddress: MULTICALL3_ADDRESS }),
+    });
+
+    return reads.map(({ bridgeTx }, index) => ({ bridgeTx, read: results[index] }));
   }
 
   private readonly baseUrl: string;
@@ -512,21 +528,36 @@ export class RelayerAPIService {
       })
       .filter((tx): tx is BridgeTransaction => tx !== null);
 
+    const skipFailed = ({ msgHash, srcTxHash }: BridgeTransaction, error: unknown) => {
+      failedTxs.push({ msgHash, srcTxHash });
+      log('Skipping transaction that failed to enhance', { error, srcTxHash });
+    };
+
     const txsPromises = txs.map(async (bridgeTx) => {
       if (!bridgeTx) return;
       try {
         return await RelayerAPIService._enhanceTransaction(bridgeTx, address);
       } catch (error) {
         // One failing RPC read must not reject the surrounding Promise.all and wipe the list
-        failedTxs.push({ msgHash: bridgeTx.msgHash, srcTxHash: bridgeTx.srcTxHash });
-        log('Skipping transaction that failed to enhance', { error, srcTxHash: bridgeTx.srcTxHash });
+        skipFailed(bridgeTx, error);
         return;
       }
     });
 
-    const enhanced: BridgeTransaction[] = (await Promise.all(txsPromises)).filter((tx): tx is BridgeTransaction =>
+    const withReceipts: BridgeTransaction[] = (await Promise.all(txsPromises)).filter((tx): tx is BridgeTransaction =>
       Boolean(tx),
     ); // Removes undefined values
+
+    const enhanced: BridgeTransaction[] = [];
+    for (const { bridgeTx, read } of await RelayerAPIService._readMessageStatuses(withReceipts)) {
+      if (read.status === 'failure') {
+        skipFailed(bridgeTx, read.error);
+        continue;
+      }
+      bridgeTx.msgStatus = read.result as MessageStatus;
+      bridgeTx.status = read.result as MessageStatus;
+      enhanced.push(bridgeTx);
+    }
 
     // A second dedupe, now that each row carries the message hash its receipt log proves.
     // Both are needed and neither subsumes the other: the filter above cannot tell a
@@ -720,18 +751,6 @@ export class RelayerAPIService {
       }
 
       if (!bridgeTx.msgHash) return; //todo: handle this case
-
-      const msgStatus = await RelayerAPIService._getBridgeMessageStatus({
-        msgHash: bridgeTx.msgHash,
-        srcChainId: Number(bridgeTx.srcChainId),
-        destChainId: Number(bridgeTx.destChainId),
-      });
-
-      if (msgStatus === undefined) return;
-
-      // Update the status
-      bridgeTx.msgStatus = msgStatus;
-      bridgeTx.status = msgStatus;
 
       return bridgeTx;
     }
