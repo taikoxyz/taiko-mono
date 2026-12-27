@@ -20,7 +20,7 @@ pragma solidity ^0.8.24;
 library Proposal0030Tokens {
     /// @dev Ethereum BridgedERC20 proxies still at initializer version 1 (they run the May 2024
     /// `BridgedERC20` and have never had `BridgedERC20V2.init2()` called). They upgrade through
-    /// `upgradeToAndCall(impl, init2())`.
+    /// `upgradeToAndCall(forwarder, init2())`.
     /// @return tokens_ The bridged-token proxies, in deployment order.
     function l1Erc20V1() internal pure returns (address[] memory tokens_) {
         tokens_ = new address[](4);
@@ -31,7 +31,7 @@ library Proposal0030Tokens {
     }
 
     /// @dev Ethereum BridgedERC20V2 proxies already at initializer version 2. They upgrade through
-    /// `upgradeTo(impl)`; `init2()` would revert on them.
+    /// `upgradeTo(forwarder)`; `init2()` would revert on them.
     /// @return tokens_ The bridged-token proxies, in deployment order.
     function l1Erc20V2() internal pure returns (address[] memory tokens_) {
         tokens_ = new address[](9);
@@ -63,7 +63,7 @@ library Proposal0030Tokens {
 
     /// @dev Taiko BridgedERC20 proxies still at initializer version 1 (they run the genesis
     /// `BridgedERC20` predeploy `0x0167…010096`). They upgrade through
-    /// `upgradeToAndCall(impl, init2())`.
+    /// `upgradeToAndCall(forwarder, init2())`.
     /// @return tokens_ The bridged-token proxies, in deployment order.
     function l2Erc20V1() internal pure returns (address[] memory tokens_) {
         tokens_ = new address[](15);

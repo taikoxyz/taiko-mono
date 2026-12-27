@@ -49,14 +49,11 @@ Ethereum has no legacy ERC1155 proxy, so no batch uses that forwarder.
 
 ## What changes for holders and integrators
 
-- The forwarder delegates calls in the proxy's storage with the original caller and value.
-  Mint and burn checks use the immutable vault address. The ERC20 owner retains its mint
-  and burn permissions. Failed authorization now returns `ACCESS_DENIED`.
+- The accounts that can mint and burn stay the same. Failed authorization now returns
+  `ACCESS_DENIED`.
 - The EIP-1967 implementation slot and `impl()` show the forwarder. Use the ABI of the
   contract returned by `vault.implementation()`. The new logic exposes `resolver()` and
   removes `addressManager()`, `resolve()` and `lastUnpausedAt()`.
-- On Taiko, 109 proxies switch to a transient reentrancy lock and stop reading slot 201.
-  The other four and all Ethereum proxies already use transient storage.
 - A forwarded call adds a vault lookup and a delegatecall. In the Taiko fork test at
   block 15,595,807, an ERC20 transfer cost 11,291 extra gas with cold accounts and 1,791
   extra gas with warm accounts compared with the same logic behind a direct proxy.
