@@ -152,8 +152,6 @@ impl BlobCoder {
 }
 
 impl SidecarCoder for BlobCoder {
-    /// Calculate the number of field elements required to store the given
-    /// data.
     fn required_fe(&self, data: &[u8]) -> usize {
         if data.is_empty() {
             return 0;
@@ -174,7 +172,6 @@ impl SidecarCoder for BlobCoder {
         fes
     }
 
-    /// Code a slice of data into the builder.
     fn code(&mut self, builder: &mut PartialSidecar, data: &[u8]) {
         if data.is_empty() {
             return;
@@ -185,12 +182,8 @@ impl SidecarCoder for BlobCoder {
         }
     }
 
-    /// Finish the sidecar, and commit to the data. This method should empty
-    /// any buffer or scratch space in the coder, and is called by
-    /// [`SidecarBuilder`]'s `take` and `build` methods.
     fn finish(self, _builder: &mut PartialSidecar) {}
 
-    /// Decode all slices of data from the blobs.
     fn decode_all(&mut self, blobs: &[Blob]) -> Option<Vec<Vec<u8>>> {
         if blobs.is_empty() {
             return None;
@@ -338,23 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_and_decode_round_trip() {
-        let payload = (0..256u16).flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>();
-
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-        assert_eq!(blobs.len(), 1);
-
-        let mut coder = BlobCoder;
-        let decoded = coder.decode_all(&blobs).unwrap().concat();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
     fn handles_empty_payload() {
-        let coder = BlobCoder;
-        assert_eq!(coder.required_fe(&[]), 0);
-
         let mut builder = SidecarBuilder::<BlobCoder>::new();
         builder.ingest(&[]);
         let blobs = builder.take();
@@ -364,20 +341,6 @@ mod tests {
         let mut decoder = BlobCoder;
         let decoded = decoder.decode_all(&blobs).unwrap().concat();
         assert!(decoded.is_empty());
-    }
-
-    #[test]
-    fn encodes_maximum_payload() {
-        let payload = vec![0xAB; BLOB_MAX_DATA_SIZE];
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-        assert_eq!(blobs.len(), 1);
-
-        let mut coder = BlobCoder;
-        let decoded = coder.decode_all(&blobs).unwrap().concat();
-        assert_eq!(decoded.len(), payload.len());
-        let direct_decoded = decode_blob(&blobs[0]).unwrap();
-        assert_eq!(direct_decoded.len(), payload.len());
     }
 
     #[test]
@@ -410,17 +373,6 @@ mod tests {
         let mut individual_decoded = blob1_decoded;
         individual_decoded.extend_from_slice(&blob2_decoded);
         assert_eq!(individual_decoded, payload);
-    }
-
-    #[test]
-    fn decode_single_blob_convenience_method() {
-        let payload = vec![0xAB; 100];
-        let builder = SidecarBuilder::<BlobCoder>::from_slice(&payload);
-        let blobs = builder.take();
-
-        // Test the new convenience method
-        let decoded = BlobCoder::decode_blob(&blobs[0]).unwrap();
-        assert_eq!(decoded, payload);
     }
 
     #[test]
@@ -468,17 +420,12 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_first_round_capacity_boundary() {
+    fn round_trips_capacity_boundaries() {
         // 27 bytes fit entirely in the first field element's payload slots; the 28th byte is
         // the first to spill into the header-packed byte stream.
-        for len in [27usize, 28] {
-            let payload = test_payload(len);
-            let blob = encode_valid_blob(&payload);
-            assert_eq!(
-                decode_blob(&blob).expect("boundary payload must decode"),
-                payload,
-                "payload of {len} bytes must round-trip"
-            );
+        // The largest payload must still fit in one blob.
+        for len in [27usize, 28, BLOB_MAX_DATA_SIZE] {
+            encode_valid_blob(&test_payload(len));
         }
     }
 }

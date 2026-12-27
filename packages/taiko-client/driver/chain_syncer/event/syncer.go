@@ -7,12 +7,10 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/eth"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 
@@ -304,70 +302,22 @@ func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, paren
 	return state.AnchorBlockNumber.Uint64(), nil
 }
 
-// checkLastVerifiedBlockMismatch checks if there is a mismatch between protocol's last verified block hash and
-// the corresponding L2 EE block hash.
-func (s *Syncer) checkLastVerifiedBlockMismatch(ctx context.Context) (*rpc.ReorgCheckResult, error) {
-	reorgCheckResult := new(rpc.ReorgCheckResult)
-
-	coreState, err := s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch core state: %w", err)
-	}
-
-	// If there is no finalized proposal yet, we skip the check.
-	if coreState.LastFinalizedProposalId.Cmp(common.Big0) == 0 {
-		return reorgCheckResult, nil
-	}
-
-	lastBlockInBatch, err := s.rpc.L2Engine.LastL1OriginByBatchID(ctx, coreState.LastFinalizedProposalId)
-	if err != nil &&
-		err.Error() != ethereum.NotFound.Error() &&
-		err.Error() != eth.ErrProposalLastBlockUncertain.Error() {
-		return nil, fmt.Errorf("failed to fetch last block in batch: %w", err)
-	}
-	// If the current L2 chain is behind of the last verified block, or the hash matches, return directly.
-	if lastBlockInBatch == nil || lastBlockInBatch.L2BlockHash == coreState.LastFinalizedBlockHash {
-		return reorgCheckResult, nil
-	}
-
-	log.Info(
-		"Verified block mismatch",
-		"currentHeightToCheck", lastBlockInBatch.BlockID,
-		"chainBlockHash", lastBlockInBatch.L2BlockHash,
-		"transitionBlockHash", common.Hash(coreState.LastFinalizedBlockHash),
-	)
-
-	reorgCheckResult.IsReorged = true
-	if reorgCheckResult.L1CurrentToReset, err = s.rpc.L1.HeaderByNumber(ctx, s.state.GenesisL1Height); err != nil {
-		return nil, fmt.Errorf("failed to fetch L1 header by number: %w", err)
-	}
-	reorgCheckResult.LastHandledProposalIDToReset = common.Big0
-	return reorgCheckResult, nil
-}
-
 // checkReorg checks whether the L1 chain has been reorged, and resets the L1Current cursor if necessary.
 func (s *Syncer) checkReorg(
 	ctx context.Context,
 	proposalID *big.Int,
 ) (*rpc.ReorgCheckResult, error) {
-	// 1. Check if the verified blocks in L2 EE have been reorged.
-	reorgCheckResult, err := s.checkLastVerifiedBlockMismatch(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check if the verified blocks in L2 EE have been reorged: %w", err)
-	}
-
-	// 2. Proposal 1 has no prior proposal to validate against L1 origin data.
+	// 1. Proposal 1 has no prior proposal to validate against L1 origin data.
 	// Skipping the proposalID-1 reorg check here avoids treating normal genesis state
 	// as a synthetic reorg back to genesis.
 	if proposalID.Cmp(common.Big1) <= 0 {
-		return reorgCheckResult, nil
+		return new(rpc.ReorgCheckResult), nil
 	}
 
-	// 3. If the verified blocks check is passed, we check the unverified blocks.
-	if reorgCheckResult == nil || !reorgCheckResult.IsReorged {
-		if reorgCheckResult, err = s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(proposalID, common.Big1)); err != nil {
-			return nil, fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
-		}
+	// 2. Check if the L1 block of the previous proposal has been reorged.
+	reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(proposalID, common.Big1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
 	}
 
 	return reorgCheckResult, nil

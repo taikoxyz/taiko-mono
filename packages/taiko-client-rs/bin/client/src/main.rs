@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]
-#![cfg_attr(test, allow(missing_docs, clippy::missing_docs_in_private_items))]
 //! Binary for running Taiko client services.
 
 pub mod cli;
@@ -16,9 +14,10 @@ fn main() {
         unsafe { std::env::set_var("RUST_BACKTRACE", "1") };
     }
 
-    // Run the subcommand.
+    // Run the subcommand. Print the message chain, not `Debug`: the messages carry the
+    // operator hints.
     if let Err(err) = cli::Cli::parse().run() {
-        eprintln!("Error: {err:?}");
+        eprintln!("Error: {}", err.report());
         std::process::exit(1);
     }
 }

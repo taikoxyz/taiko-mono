@@ -19,14 +19,23 @@ pub struct ShastaProposalBundle {
     pub(super) sources: Vec<SourceManifestSegment>,
 }
 
+/// Last finalized proposal recorded in the inbox core state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FinalizedProposal {
+    /// Finalized proposal id.
+    pub(super) id: u64,
+    /// Hash that the inbox finalized for the proposal's last L2 block.
+    pub(super) block_hash: B256,
+}
+
 /// Metadata extracted from a proposal bundle that is required throughout
 /// payload construction.
 #[derive(Debug, Clone)]
 pub(super) struct BundleMeta {
     /// Proposal id emitted by the inbox event.
     pub(super) proposal_id: u64,
-    /// Last finalized proposal id from proposal core state, if the lookup succeeded.
-    pub(super) last_finalized_proposal_id: Option<u64>,
+    /// Last finalized proposal from the inbox core state, if the lookup succeeded.
+    pub(super) last_finalized_proposal: Option<FinalizedProposal>,
     /// Proposal timestamp sourced from the emitting L1 block.
     pub(super) proposal_timestamp: u64,
     /// L1 block number that emitted the proposal event.

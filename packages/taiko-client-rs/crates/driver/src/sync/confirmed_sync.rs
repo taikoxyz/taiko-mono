@@ -39,11 +39,6 @@ impl ConfirmedSyncSnapshot {
             _ => false,
         }
     }
-
-    /// Returns the confirmed event-sync tip (head L1 origin block id), if known.
-    pub const fn event_sync_tip(&self) -> Option<u64> {
-        self.head_l1_origin_block_id
-    }
 }
 
 /// Build a strict confirmed-sync snapshot using caller-provided data sources.

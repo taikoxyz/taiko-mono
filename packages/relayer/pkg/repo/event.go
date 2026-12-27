@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -191,6 +192,8 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 		Update("msg_hash", msgHash).Error
 }
 
+const maxPageSize = 500
+
 func (r *EventRepository) FindAllByAddress(
 	ctx context.Context,
 	req *http.Request,
@@ -226,8 +229,17 @@ func (r *EventRepository) FindAllByAddress(
 
 	reqCtx := pg.With(q)
 
-	page := reqCtx.Request(req).Response(&[]relayer.Event{})
-	if page.Error {
+	query := req.URL.Query()
+	pageNumber, _ := strconv.ParseInt(query.Get("page"), 10, 64)
+	pageSize, _ := strconv.ParseInt(query.Get("size"), 10, 64)
+
+	// Take only the page and size from the request. A size of 0 means the default size.
+	page := reqCtx.Request(&paginate.Request{
+		Page: pageNumber,
+		Size: max(0, min(pageSize, maxPageSize)),
+		Sort: "id",
+	}).Response(&[]relayer.Event{})
+	if page.RawError != nil {
 		return nil, page.RawError
 	}
 

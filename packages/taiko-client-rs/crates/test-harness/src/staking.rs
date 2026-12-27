@@ -1,0 +1,320 @@
+//! The staking driver: bonds on the L2 `EtnaStaking` predeploy, held by the harness stakers.
+//!
+//! Stakers spend a genesis premint of bridged TAIKO. The ELs do not share their pools, so every
+//! transaction goes to each EL; reads go to the first.
+
+use std::time::Duration;
+
+use alloy::{
+    rpc::types::{TransactionReceipt, TransactionRequest},
+    signers::local::PrivateKeySigner,
+    sol_types::SolCall,
+};
+use alloy_eips::{BlockId, eip2718::Encodable2718};
+use alloy_primitives::{Address, B256, Bytes, U256, b256};
+use alloy_provider::{Provider, RootProvider};
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::{keys::ValidatorKey, l2::sign_call, wait::wait_until};
+
+/// First snapshot boundary that can reflect transactions in `height`.
+pub const fn next_full_store(height: u64) -> u64 {
+    (height / 128 + 1) * 128
+}
+
+/// The protocol's `IEtnaStaking`; its event constructors exceed the lint's arity.
+#[allow(clippy::too_many_arguments)]
+mod bindings {
+    alloy::sol!("../../../protocol/contracts/layer2/etna/iface/IEtnaStaking.sol");
+}
+pub use bindings::IEtnaStaking;
+
+alloy::sol! {
+    /// The bridged TAIKO calls the stakers make.
+    interface ITaikoToken {
+        function approve(address spender, uint256 amount) external returns (bool);
+    }
+}
+
+/// Private keys of anvil's first four dev accounts, each preminted three minStakes of bridged
+/// TAIKO.
+pub const STAKER_KEYS: [B256; 4] = [
+    crate::DEV_KEY,
+    b256!("59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"),
+    b256!("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"),
+    b256!("7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"),
+];
+
+/// Deadline for a staking transaction's receipt.
+const RECEIPT_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Poll interval of the receipt waits.
+const RECEIPT_POLL: Duration = Duration::from_millis(250);
+
+/// The signer of staker `index` ([`STAKER_KEYS`]).
+pub fn staker(index: usize) -> PrivateKeySigner {
+    PrivateKeySigner::from_bytes(&STAKER_KEYS[index]).expect("an anvil dev key")
+}
+
+/// The deployment values of `EtnaStaking` the scenarios compute with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StakingParams {
+    /// `minStake`: the least stake that holds a seat.
+    pub min_stake: U256,
+    /// `vpUnit`: a seated bond's power is its stake divided by it, rounded down.
+    pub vp_unit: U256,
+    /// `missLimit`: a penalty falls at every positive multiple of this many consecutive misses.
+    pub miss_limit: u64,
+    /// `missSlashBps`: the share of its stake, in basis points, a bond loses per penalty.
+    pub miss_slash_bps: U256,
+    /// `missReleaseLimit`: the consecutive misses after which a seated bond releases its seat.
+    pub miss_release_limit: u64,
+}
+
+impl StakingParams {
+    /// The power of a seated bond of stake `stake`.
+    pub fn power(&self, stake: U256) -> Result<u64> {
+        u64::try_from(stake / self.vp_unit).context("power above u64")
+    }
+
+    /// The missed-signature penalty on a bond of stake `stake`, rounded up.
+    pub fn miss_penalty(&self, stake: U256) -> U256 {
+        (stake * self.miss_slash_bps).div_ceil(U256::from(10_000))
+    }
+
+    /// Whether raising a seat's miss count to `count` penalizes its bond; a penalty does not
+    /// reset the count.
+    pub fn penalizes(&self, count: u64) -> bool {
+        count != 0 && count.is_multiple_of(self.miss_limit)
+    }
+}
+
+/// A registered bond.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bond {
+    /// The bond id `register` returned.
+    pub id: U256,
+    /// The seat the registration took.
+    pub seat: u8,
+    /// The L2 block that holds the registration.
+    pub block: u64,
+}
+
+/// One registration.
+#[derive(Clone, Debug)]
+pub struct Registration<'a> {
+    /// The bond's owner, a staker holding the premint.
+    pub owner: PrivateKeySigner,
+    /// The consensus key, which signs the registration proof.
+    pub key: &'a ValidatorKey,
+    /// The stake, at least `minStake`.
+    pub amount: U256,
+}
+
+/// Drives `EtnaStaking` at `address` on an L2 whose ELs are `els` (see the module docs).
+#[derive(Clone, Debug)]
+pub struct Staking {
+    /// Every EL: transactions go to each, reads to the first.
+    els: Vec<RootProvider>,
+    address: Address,
+    /// Its immutable staking token, bridged TAIKO.
+    token: Address,
+}
+
+impl Staking {
+    /// The driver of the staking proxy `address` over `els`, the first of which serves reads.
+    pub async fn new(els: Vec<RootProvider>, address: Address) -> Result<Self> {
+        let reader = els.first().context("the staking driver needs an EL")?;
+        let token = read_at(reader, address, IEtnaStaking::tokenCall {}, BlockId::latest()).await?;
+        ensure!(!token.is_zero(), "EtnaStaking at {address} names no staking token");
+        Ok(Self { els, address, token })
+    }
+
+    /// The deployment values, read at the latest block.
+    pub async fn params(&self) -> Result<StakingParams> {
+        let latest = BlockId::latest();
+        Ok(StakingParams {
+            min_stake: self.read(IEtnaStaking::minStakeCall {}, latest).await?,
+            vp_unit: self.read(IEtnaStaking::vpUnitCall {}, latest).await?,
+            miss_limit: u64::try_from(self.read(IEtnaStaking::missLimitCall {}, latest).await?)?,
+            miss_slash_bps: self.read(IEtnaStaking::missSlashBpsCall {}, latest).await?,
+            miss_release_limit: u64::try_from(
+                self.read(IEtnaStaking::missReleaseLimitCall {}, latest).await?,
+            )?,
+        })
+    }
+
+    /// The registration proof of `key` for bonds owned by `owner`.
+    pub async fn registration_proof(&self, owner: Address, key: &ValidatorKey) -> Result<Bytes> {
+        let digest = self
+            .read(IEtnaStaking::registerDigestCall { _owner: owner }, BlockId::latest())
+            .await?;
+        Ok(key.sign_digest(digest).into())
+    }
+
+    /// Registers each of `registrations`, approving the stakes first; returns the bonds in order.
+    /// Each round is sent before any is awaited, so registrations can share a block.
+    pub async fn register_all(&self, registrations: &[Registration<'_>]) -> Result<Vec<Bond>> {
+        let mut approvals = Vec::with_capacity(registrations.len());
+        for r in registrations {
+            let call = ITaikoToken::approveCall { spender: self.address, amount: r.amount };
+            approvals.push(self.send(&r.owner, self.token, call.abi_encode()).await?);
+        }
+        for hash in approvals {
+            self.receipt(hash, "approve").await?;
+        }
+        let mut sent = Vec::with_capacity(registrations.len());
+        for r in registrations {
+            let call = IEtnaStaking::registerCall {
+                _publicKey: Bytes::copy_from_slice(r.key.pubkey().as_bytes()),
+                _amount: r.amount,
+                _popSig: self.registration_proof(r.owner.address(), r.key).await?,
+            };
+            sent.push(self.send(&r.owner, self.address, call.abi_encode()).await?);
+        }
+        let mut bonds = Vec::with_capacity(sent.len());
+        for (hash, r) in sent.into_iter().zip(registrations) {
+            let receipt = self.receipt(hash, "register").await?;
+            let registered = receipt
+                .decoded_log::<IEtnaStaking::Registered>()
+                .context("register emitted no Registered event")?;
+            ensure!(
+                registered.data.ckAddr == r.key.pubkey().address(),
+                "registered {} for the key of {}",
+                registered.data.ckAddr,
+                r.key.pubkey().address()
+            );
+            bonds.push(Bond {
+                id: registered.data.bondId,
+                seat: registered.data.seat,
+                block: receipt.block_number.context("register receipt without a block")?,
+            });
+        }
+        Ok(bonds)
+    }
+
+    /// Registers `key` with stake `amount` owned by `owner`.
+    pub async fn register(
+        &self,
+        owner: &PrivateKeySigner,
+        key: &ValidatorKey,
+        amount: U256,
+    ) -> Result<Bond> {
+        let registration = Registration { owner: owner.clone(), key, amount };
+        Ok(self.register_all(&[registration]).await?.remove(0))
+    }
+
+    /// Adds `amount` to bond `bond`, approving it first; returns the top-up's block.
+    pub async fn top_up(&self, owner: &PrivateKeySigner, bond: U256, amount: U256) -> Result<u64> {
+        let approve = ITaikoToken::approveCall { spender: self.address, amount };
+        let hash = self.send(owner, self.token, approve.abi_encode()).await?;
+        self.receipt(hash, "approve").await?;
+        let call = IEtnaStaking::topUpCall { _bondId: bond, _amount: amount };
+        let hash = self.send(owner, self.address, call.abi_encode()).await?;
+        self.mined(hash, "topUp").await
+    }
+
+    /// Requests the exit of bond `bond`; returns the block of the request, which frees the seat.
+    pub async fn request_exit(&self, owner: &PrivateKeySigner, bond: U256) -> Result<u64> {
+        let call = IEtnaStaking::requestExitCall { _bondId: bond };
+        let hash = self.send(owner, self.address, call.abi_encode()).await?;
+        self.mined(hash, "requestExit").await
+    }
+
+    /// Bond `bond` in the post-state of block `at`.
+    pub async fn bond(&self, bond: U256, at: BlockId) -> Result<IEtnaStaking::Bond> {
+        self.read(IEtnaStaking::bondAtCall { _bondId: bond }, at).await
+    }
+
+    /// The seat bond `bond` holds in the post-state of block `at`, if any.
+    pub async fn seat_of_bond(&self, bond: U256, at: BlockId) -> Result<Option<u8>> {
+        let bond = self.bond(bond, at).await?;
+        Ok(bond.holdsSeat.then_some(bond.seat))
+    }
+
+    /// The candidate snapshot `(height, total stake, seats in order)` after block `at`.
+    pub async fn snapshot(
+        &self,
+        at: BlockId,
+    ) -> Result<(U256, U256, Vec<IEtnaStaking::SeatMember>)> {
+        let snapshot = self.read(IEtnaStaking::snapshotCall {}, at).await?;
+        Ok((snapshot.height_, snapshot.totalStake_, snapshot.members_))
+    }
+
+    /// The consecutive misses of seat `seat` in the post-state of block `at`.
+    pub async fn miss_count(&self, seat: u8, at: BlockId) -> Result<u16> {
+        self.read(IEtnaStaking::missCountCall { _seat: seat }, at).await
+    }
+
+    /// The key-to-seat word of `key` after block `at`, read for the `missBitmap`; zero if unseated.
+    pub async fn key_seat_word(&self, key: Address, at: BlockId) -> Result<U256> {
+        let slot = U256::from_be_bytes(abci::staking::key_to_seat_slot(key).0);
+        let word = self.els[0]
+            .get_storage_at(self.address, slot)
+            .block_id(at)
+            .await
+            .with_context(|| format!("eth_getStorageAt {} {slot:#x}", self.address))?;
+        Ok(word)
+    }
+
+    /// `call` on the staking proxy at block `at`.
+    async fn read<C: SolCall>(&self, call: C, at: BlockId) -> Result<C::Return> {
+        read_at(&self.els[0], self.address, call, at).await
+    }
+
+    /// Signs a call of `input` to `to` from `owner` and sends it to every EL; returns its hash.
+    /// A refusing EL is only logged, as another may still carry it.
+    async fn send(&self, owner: &PrivateKeySigner, to: Address, input: Vec<u8>) -> Result<B256> {
+        let reader = &self.els[0];
+        let from = owner.address();
+        let nonce = reader.get_transaction_count(from).pending().await?;
+        let selector = alloy_primitives::hex::encode(input.get(..4).unwrap_or(&input));
+        let tx = sign_call(reader, owner, to, input.into(), U256::ZERO, nonce)
+            .await
+            .with_context(|| format!("signing {to} selector {selector} from {from}"))?;
+        let (hash, raw) = (*tx.tx_hash(), tx.encoded_2718());
+        let mut accepted = 0;
+        for (i, el) in self.els.iter().enumerate() {
+            match el.send_raw_transaction(&raw).await {
+                Ok(_) => accepted += 1,
+                Err(e) => tracing::debug!(el = i, %hash, error = %e, "EL refused a staking tx"),
+            }
+        }
+        ensure!(accepted > 0, "no EL accepted staking transaction {hash} (selector {selector})");
+        Ok(hash)
+    }
+
+    /// Waits for `hash`'s receipt on the first EL and requires success.
+    async fn receipt(&self, hash: B256, what: &str) -> Result<TransactionReceipt> {
+        let reader = &self.els[0];
+        let receipt = wait_until(
+            &format!("the {what} receipt {hash}"),
+            RECEIPT_TIMEOUT,
+            RECEIPT_POLL,
+            || async move { Ok(reader.get_transaction_receipt(hash).await?) },
+        )
+        .await?;
+        if !receipt.status() {
+            bail!("{what} transaction {hash} reverted");
+        }
+        Ok(receipt)
+    }
+
+    /// The block of `hash`'s successful receipt.
+    async fn mined(&self, hash: B256, what: &str) -> Result<u64> {
+        let receipt = self.receipt(hash, what).await?;
+        receipt.block_number.with_context(|| format!("{what} receipt without a block"))
+    }
+}
+
+/// `call` on `to` through `el` at block `at`, decoded.
+async fn read_at<C: SolCall>(
+    el: &RootProvider,
+    to: Address,
+    call: C,
+    at: BlockId,
+) -> Result<C::Return> {
+    let request = TransactionRequest::default().to(to).input(call.abi_encode().into());
+    let output = el.call(request).block(at).await.with_context(|| format!("eth_call {to}"))?;
+    Ok(C::abi_decode_returns(&output)?)
+}

@@ -651,8 +651,9 @@ func (r *RabbitMQ) forwardDelivery(
 ) (bool, error) {
 	select {
 	case msgChan <- queue.Message{
-		Body:     d.Body,
-		Internal: d,
+		Body:        d.Body,
+		Internal:    d,
+		Redelivered: d.Redelivered,
 	}:
 		return false, nil
 	case <-ctx.Done():

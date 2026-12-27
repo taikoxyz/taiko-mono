@@ -1,23 +1,23 @@
-nextest-version = "0.9.104"
-
-[profile.default]
+nextest-version = "0.9.145"
 
 [[profile.default.overrides]]
-# This opt-in scenario runs a sequence of proposals through two separate drivers.
-# Give its per-proposal deadlines and harness startup time to report their errors.
-filter = 'test(derivation_split_parity)'
-test-group = "l1-shared"
-slow-timeout = { period = "60s", terminate-after = 40 }
+# Integration tests include the docker scenarios, each of which boots its own devnet. They run one
+# at a time to stay within the docker daemon's memory. A scenario is flagged after 2 minutes and
+# terminated after 10, above the harness's own deadlines, so a wedged one cannot stall the lane.
+filter = 'kind(test) & !binary(native_cli)'
+test-group = "docker"
+slow-timeout = { period = "120s", terminate-after = 5 }
 
 [[profile.default.overrides]]
-# All integration test binaries (targets from any `tests/` dir) are serialized
-# to avoid shared L1/L2 state races. A wedged test would otherwise stall the
-# whole serialized lane until the CI job timeout, so terminate it after 4 slow
-# periods (240s); `ShastaEnv::setup` fails fast on the leaked chain state a
-# killed test leaves behind (its teardown snapshot revert never runs).
-filter = 'kind(test)'
-test-group = "l1-shared"
-slow-timeout = { period = "60s", terminate-after = 4 }
+# These process tests own independent ports and directories, so they can run in
+# parallel with unit tests. Retain the integration hang guard without Docker's group.
+filter = 'binary(native_cli)'
+slow-timeout = { period = "120s", terminate-after = 5 }
 
-[test-groups.l1-shared]
+[test-groups.docker]
 max-threads = 1
+
+# `just test` (tests/entrypoint.sh): the default overrides apply, and every scenario runs even after
+# one fails, so a CI run reports all failures at once.
+[profile.integration]
+fail-fast = false

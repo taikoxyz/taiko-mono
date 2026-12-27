@@ -16,13 +16,10 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/ethereum/go-ethereum/miner"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/gorilla/websocket"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -80,6 +77,8 @@ type preconfBlockChainSyncer interface {
 	// InsertPreconfBlocksFromEnvelopes inserts the envelopes in order. When an insertion fails, it returns
 	// the headers of the blocks inserted before it with the error.
 	InsertPreconfBlocksFromEnvelopes(context.Context, []*preconf.Envelope, bool) ([]*types.Header, error)
+	// WithoutInsertions runs the function while neither an L1 nor a preconfirmation block can be inserted.
+	WithoutInsertions(func() error) error
 }
 
 type gossipSubTopicPeerLister interface {
@@ -118,6 +117,8 @@ type PreconfBlockAPIServer struct {
 	blockRequestsCache           *lru.Cache[common.Hash, struct{}]
 	sequencingEndedForEpochCache *lru.Cache[uint64, common.Hash]
 	responseSeenCache            *lru.Cache[common.Hash, time.Time]
+	// Blocks this node inserted but could not sign yet, oldest first
+	unpublished []*eth.ExecutionPayloadEnvelope
 	// ConfigureRoutes
 	preconfOperatorAddress common.Address
 	// Last seen proposal
@@ -902,6 +903,14 @@ func (s *PreconfBlockAPIServer) ImportMissingAncientsFromCache(
 		break
 	}
 
+	if len(payloadsToImport) == 0 {
+		return fmt.Errorf(
+			"no missing ancients to import: block %d builds on the head L1 origin block %d",
+			currentPayload.Payload.BlockNumber,
+			headL1OriginBlockId,
+		)
+	}
+
 	log.Info(
 		"Found all missing ancient envelopes in the cache, start importing",
 		"count", len(payloadsToImport),
@@ -1391,82 +1400,6 @@ func (s *PreconfBlockAPIServer) TryImportingPayload(
 	)
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return false, fmt.Errorf("failed to fetch parent header by number: %w", err)
-	}
-	cachedParent := s.envelopesCache.get(
-		uint64(msg.ExecutionPayload.BlockNumber-1),
-		msg.ExecutionPayload.ParentHash,
-	)
-
-	isOrphan := parentInCanonical != nil &&
-		parentInCanonical.Hash() != msg.ExecutionPayload.ParentHash
-
-	if isOrphan {
-		log.Info(
-			"Block is building on an orphaned block",
-			"peer", from,
-			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
-			"hash", msg.ExecutionPayload.BlockHash.Hex(),
-			"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-			"parentInCanonicalHash", parentInCanonical.Hash().Hex(),
-		)
-
-		// Update L1 Origin for the parent being reorged out using cached data.
-		var (
-			payloadID engine.PayloadID
-			parentID  *big.Int
-		)
-
-		if cachedParent != nil {
-			if len(cachedParent.Payload.Transactions) == 0 {
-				return false, fmt.Errorf("cached parent envelope has empty transactions: %s", msg.ExecutionPayload.ParentHash.Hex())
-			}
-			decompressedTxs, err := utils.Decompress(cachedParent.Payload.Transactions[0])
-			if err != nil {
-				return false, fmt.Errorf("failed to decompress cached parent tx list: %w", err)
-			}
-			txListHash := crypto.Keccak256Hash(decompressedTxs)
-			args := &miner.BuildPayloadArgs{
-				Parent:       cachedParent.Payload.ParentHash,
-				Timestamp:    uint64(cachedParent.Payload.Timestamp),
-				FeeRecipient: cachedParent.Payload.FeeRecipient,
-				Random:       common.Hash(cachedParent.Payload.PrevRandao),
-				Withdrawals:  make([]*types.Withdrawal, 0),
-				Version:      engine.PayloadV2,
-				TxListHash:   &txListHash,
-				Extra:        cachedParent.Payload.ExtraData,
-			}
-			payloadID = args.Id()
-			parentID = new(big.Int).SetUint64(uint64(cachedParent.Payload.BlockNumber))
-
-			var sig [65]byte
-			if cachedParent.Signature != nil {
-				sig = *cachedParent.Signature
-			}
-
-			// Update L1 Origin for the parent block via cached data.
-			if _, err := s.rpc.L2Engine.UpdateL1Origin(ctx, &rawdb.L1Origin{
-				BuildPayloadArgsID: payloadID,
-				BlockID:            parentID,
-				L2BlockHash:        msg.ExecutionPayload.ParentHash,
-				IsForcedInclusion:  cachedParent.IsForcedInclusion,
-				Signature:          sig,
-			}); err != nil {
-				return false, fmt.Errorf("failed to update L1 origin: %w", err)
-			}
-
-			log.Info("Updated L1 Origin for orphan parent via cache",
-				"peer", from,
-				"parentID", parentID,
-				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-				"signature", common.Bytes2Hex(sig[:]),
-			)
-		} else {
-			log.Warn("Orphan parent detected but not found in cache; skipping L1Origin update",
-				"peer", from,
-				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
-				"parentHash", msg.ExecutionPayload.ParentHash.Hex(),
-			)
-		}
 	}
 
 	// If the parent is not in the canonical chain at N-1, try to import ancients from cache

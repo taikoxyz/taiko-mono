@@ -2,7 +2,6 @@ package processor
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +42,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/queue"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/repo"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/rpcclient"
+	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/signer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/utils"
 )
 
@@ -65,6 +65,11 @@ type ethClient interface {
 	CodeAt(ctx context.Context, account common.Address, blockNumber *big.Int) ([]byte, error)
 }
 
+type messageKey struct {
+	msgHash common.Hash
+	txHash  common.Hash
+}
+
 // Processor is the main struct which handles message processing and queue
 // instantiation
 type Processor struct {
@@ -77,8 +82,6 @@ type Processor struct {
 	srcEthClient  ethClient
 	destEthClient ethClient
 	srcCaller     relayer.Caller
-
-	ecdsaKey *ecdsa.PrivateKey
 
 	srcSignalService relayer.SignalService
 	destService      signalServiceCache
@@ -122,8 +125,11 @@ type Processor struct {
 
 	maxMessageRetries uint64
 
-	processingTxHashes map[common.Hash]bool
-	processingTxHashMu sync.Mutex
+	inFlight   map[messageKey]chan struct{}
+	inFlightMu sync.Mutex
+
+	// messageKey -> *uint64. Each publication owns its retry count until delivery or expiry.
+	parkedMessages sync.Map
 
 	minFeeToProcess uint64
 
@@ -242,15 +248,6 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 		return err
 	}
 
-	publicKey := cfg.ProcessorPrivateKey.Public()
-
-	publicKeyECDSA, ok := publicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return errors.New("unable to convert public key")
-	}
-
-	relayerAddr := crypto.PubkeyToAddress(*publicKeyECDSA)
-
 	var taikoL2 *taikol2.TaikoL2
 	if cfg.EnableTaikoL2 {
 		taikoL2, err = taikol2.NewTaikoL2(cfg.DestTaikoAddress, destEthClient)
@@ -293,7 +290,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 		)
 	}
 
-	txmgrConfig, err := txmgr.NewConfig(*cfg.TxmgrConfigs, log.Root())
+	txmgrConfig, err := newTxmgrConfig(*cfg.TxmgrConfigs, cfg.ProcessorSigner)
 	if err != nil {
 		return err
 	}
@@ -355,8 +352,7 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 	p.destERC20Vault = destERC20Vault
 	p.destERC721Vault = destERC721Vault
 
-	p.ecdsaKey = cfg.ProcessorPrivateKey
-	p.relayerAddr = relayerAddr
+	p.relayerAddr = cfg.ProcessorSigner.Address
 
 	p.profitableOnly = cfg.ProfitableOnly
 
@@ -382,13 +378,37 @@ func InitFromConfig(ctx context.Context, p *Processor, cfg *Config) error {
 
 	p.maxMessageRetries = cfg.MaxMessageRetries
 
-	p.processingTxHashes = make(map[common.Hash]bool, 0)
+	p.inFlight = make(map[messageKey]chan struct{})
 
 	p.minFeeToProcess = p.cfg.MinFeeToProcess
 
 	slog.Info("minFeeToProcess", "minFeeToProcess", p.minFeeToProcess)
 
 	return nil
+}
+
+// newTxmgrConfig builds the transaction manager's config with s as its signer, so it sends from
+// s.Address whether that key is held in process or by a remote signer.
+//
+// txmgr.NewConfig only builds a signer from a key it is given, and fails without one. It is given
+// a throwaway key, and the signer it builds from that is replaced before anything is signed.
+func newTxmgrConfig(cliConfig txmgr.CLIConfig, s *signer.Signer) (*txmgr.Config, error) {
+	throwaway, err := crypto.GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+
+	cliConfig.PrivateKey = common.Bytes2Hex(crypto.FromECDSA(throwaway))
+
+	txmgrConfig, err := txmgr.NewConfig(cliConfig, log.Root())
+	if err != nil {
+		return nil, err
+	}
+
+	txmgrConfig.Signer = s.ForChain(txmgrConfig.ChainID)
+	txmgrConfig.From = s.Address
+
+	return txmgrConfig, nil
 }
 
 // dialPrivateSenders opens a client for each private endpoint, preserving the configured failover
@@ -545,6 +565,10 @@ func (p *Processor) subscribe(ctx context.Context) error {
 
 	return backoff.Retry(func() error {
 		slog.Info("attempting backoff queue subscription")
+
+		// A lost connection can take a parked message with it. The broker then delivers the original
+		// again, which must not pass for a copy.
+		p.parkedMessages.Clear()
 
 		if err := p.queue.Subscribe(ctx, p.msgCh, &p.wg); err != nil {
 			slog.Error("processor queue subscription error", "err", err.Error())
@@ -760,6 +784,23 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		expiration = &fallback
 	}
 
+	unpark := func() {}
+
+	if msgBody.Event != nil {
+		key := messageKey{msgHash: msgBody.Event.MsgHash, txHash: msgBody.Event.Raw.TxHash}
+		retry := new(msgBody.TimesRequeued)
+
+		if _, parked := p.parkedMessages.LoadOrStore(key, retry); parked {
+			if err := p.queue.Ack(ctx, m); err != nil {
+				slog.Error("Err acking message", "err", err.Error())
+			}
+
+			return
+		}
+
+		unpark = func() { p.parkedMessages.CompareAndDelete(key, retry) }
+	}
+
 	if err := p.queue.Publish(
 		ctx,
 		fmt.Sprintf("%v-transient", p.queueName()),
@@ -767,6 +808,7 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 		headers,
 		expiration,
 	); err != nil {
+		unpark()
 		slog.Error("error publishing to transient queue", "error", err)
 
 		// The wait is an optimisation; not being able to take it is no reason to drop the claim.
@@ -787,8 +829,15 @@ func (p *Processor) handleTransientProcessMessageError(ctx context.Context, m qu
 	// Acked only once the copy is safely on the transient queue, so a crash in between leaves the
 	// original unacknowledged and the broker redelivers it.
 	if err := p.queue.Ack(ctx, m); err != nil {
+		unpark()
 		slog.Error("Err acking message", "err", err.Error())
+
+		return
 	}
+
+	// Allow one extra interval for delivery, then let the crawler replace a lost retry.
+	delay, _ := time.ParseDuration(*expiration + "ms")
+	time.AfterFunc(2*delay, unpark)
 }
 
 func isTransientProcessMessageError(err error) bool {
@@ -797,6 +846,8 @@ func isTransientProcessMessageError(err error) bool {
 		// below, and without this the queue would drop the claim.
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, errEstimateExceedsBlockGasLimit) ||
+		errors.Is(err, errOutOfQuota) ||
+		errors.Is(err, errBridgePaused) ||
 		// The claim lost a race for its nonce and has to be signed again, which is the one thing
 		// this error means. The transaction manager gives up on a nonce after
 		// SafeAbortNonceTooLowCount refusals and returns "aborted tx send due to critical error:
@@ -805,6 +856,10 @@ func isTransientProcessMessageError(err error) bool {
 		// was parked there for good. The sentinel is %w-wrapped, so this matches it exactly.
 		errors.Is(err, core.ErrNonceTooLow) ||
 		errors.Is(err, proof.ErrProofUnavailable) ||
+		// The remote signer could not sign the claim: it is down, misconfigured, or refused under
+		// its policy. A claim is a value-0 processMessage call to the bridge, so none of this says
+		// anything about the claim, which waits until the signer or its config is fixed.
+		errors.Is(err, signer.ErrRemoteSigner) ||
 		isTransientRPCError(err) ||
 		strings.Contains(err.Error(), "timeout") ||
 		strings.Contains(err.Error(), "i/o") ||

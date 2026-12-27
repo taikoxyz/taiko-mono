@@ -342,12 +342,13 @@ pub(crate) fn decompress_tx_list(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use alloy_primitives::{Bloom, Bytes};
 
     use super::*;
 
-    fn sample_envelope() -> WhitelistExecutionPayloadEnvelope {
+    /// An envelope with every optional field set.
+    pub(crate) fn sample_envelope() -> WhitelistExecutionPayloadEnvelope {
         WhitelistExecutionPayloadEnvelope {
             end_of_sequencing: Some(true),
             is_forced_inclusion: Some(true),

@@ -3,16 +3,21 @@ use std::{collections::HashSet, time::Duration};
 use alloy::{
     primitives::{Address, U256},
     providers::{Provider, ProviderBuilder},
-    transports::http::reqwest::Url,
+    transports::{RpcError, http::reqwest::Url},
 };
+use tokio::time::sleep;
 use tracing::{info, warn};
 
 use super::{lookahead::Lookahead, receipt::poll_receipt_until};
 use crate::{bindings, metrics};
 
+/// How often an ejection for a reorg is tried while its transaction cannot be signed.
+const SIGN_ATTEMPTS: u32 = 5;
+const SIGN_RETRY_DELAY: Duration = Duration::from_secs(10);
+
 async fn eject_operator_internal(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     operator: Address,
     min_operators: u64,
@@ -95,7 +100,7 @@ async fn eject_operator_internal(
 
 pub async fn eject_operator(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     lookahead: Lookahead,
     min_operators: u64,
@@ -117,15 +122,46 @@ pub async fn eject_operator(
         .await
 }
 
+/// Ejects the operator that caused a reorg. The monitor sees each reorg only once, so an ejection that
+/// cannot be signed is tried again here, with a new check of the whitelist each time.
+///
+/// Any other failure is final, because the transaction may be on its way. `removeOperator` takes an
+/// index, and once the first removal is mined, that index names another operator.
 pub async fn eject_operator_by_address(
     l1_http_url: Url,
-    signer: alloy::signers::local::PrivateKeySigner,
+    signer: alloy::network::EthereumWallet,
     whitelist_addr: Address,
     operator: Address,
     min_operators: u64,
 ) -> eyre::Result<()> {
-    eject_operator_internal(l1_http_url, signer, whitelist_addr, operator, min_operators, "reorg")
-        .await
+    let mut attempt = 1;
+    loop {
+        let result = eject_operator_internal(
+            l1_http_url.clone(),
+            signer.clone(),
+            whitelist_addr,
+            operator,
+            min_operators,
+            "reorg",
+        )
+        .await;
+        match result {
+            Err(err) if attempt < SIGN_ATTEMPTS && is_signing_failure(&err) => {
+                warn!(attempt, operator = ?operator, "Cannot sign removeOperator, will retry: {err:?}");
+                attempt += 1;
+                sleep(SIGN_RETRY_DELAY).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// alloy reports a wallet that cannot sign as a local usage error, before it sends anything.
+fn is_signing_failure(err: &eyre::Report) -> bool {
+    matches!(
+        err.downcast_ref(),
+        Some(alloy::contract::Error::TransportError(RpcError::LocalUsageError(_)))
+    )
 }
 
 // active operators have activeSince != 0 and inactiveSince == 0

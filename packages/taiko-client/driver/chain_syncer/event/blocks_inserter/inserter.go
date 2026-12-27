@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/beacon/engine"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
@@ -64,6 +65,18 @@ func tryLastFinalizedCheckpoint(
 	lastFinalizedHeader, err := headerByNumber(ctx, blockID.ToInt())
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch last finalized block header (%d): %w", blockID.ToInt(), err)
+	}
+
+	// Do not finalize the local block if it is not the one that the protocol finalized.
+	if lastFinalizedHeader.Hash() != coreState.LastFinalizedBlockHash {
+		log.Error(
+			"Verified block mismatch",
+			"finalizedProposalID", coreState.LastFinalizedProposalId,
+			"blockID", lastFinalizedHeader.Number,
+			"chainBlockHash", lastFinalizedHeader.Hash(),
+			"transitionBlockHash", common.Hash(coreState.LastFinalizedBlockHash),
+		)
+		return nil, nil
 	}
 
 	return &verifiedCheckpoint{
@@ -321,6 +334,14 @@ func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 	}
 
 	return headers, nil
+}
+
+// WithoutInsertions runs f while neither an L1 nor a preconfirmation block can be inserted. f must not insert
+// blocks itself.
+func (i *Shasta) WithoutInsertions(f func() error) error {
+	i.mutex.Lock()
+	defer i.mutex.Unlock()
+	return f()
 }
 
 // sendLatestSeenProposal sends the latest seen proposal to the channel, if it is not nil.

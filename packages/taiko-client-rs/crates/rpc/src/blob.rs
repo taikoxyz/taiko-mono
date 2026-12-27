@@ -307,6 +307,8 @@ mod tests {
             ("/archive/v2/project/", "/archive/v2/project"),
             ("/archive/test%2Fproject", "/archive/test%2Fproject"),
         ] {
+            // The beacon node answers, but without the requested blob (e.g. pruned or not
+            // custodied).
             let beacon = start_beacon(|_| (StatusCode::OK, r#"{"data":[]}"#.to_owned())).await;
             let body = blob_server_body(&Blob::ZERO, &commitment, hash);
             let expected_path = format!("{prefix}/blobs/{hash}");
@@ -329,6 +331,7 @@ mod tests {
                 .await
                 .unwrap_or_else(|err| panic!("{configured_path}: {err}"));
 
+            assert_eq!(fetched.len(), 1);
             assert_eq!(fetched[0].blobs, vec![Blob::ZERO]);
             assert_eq!(fetched[0].commitments, vec![commitment]);
             assert_eq!(beacon.requests_with_prefix("/eth/v1/beacon/blobs/").len(), 1);
@@ -415,31 +418,6 @@ mod tests {
         assert_eq!(sidecars[0].blobs, vec![Blob::ZERO]);
         assert_eq!(sidecars[0].commitments, vec![zero_sidecar.commitments[0]]);
         assert_eq!(sidecars[0].proofs, vec![Bytes48::default()]);
-    }
-
-    #[tokio::test]
-    async fn get_blobs_falls_back_to_blob_server_when_beacon_misses_blobs() {
-        let zero_sidecar = sidecar_for_blob(Blob::ZERO);
-        let zero_commitment = zero_sidecar.commitments[0];
-        let zero_hash = versioned_hash_from_commitment(&zero_commitment);
-        // The beacon node answers, but without the requested blob (e.g. pruned or not custodied).
-        let beacon = start_beacon(|_| (StatusCode::OK, r#"{"data":[]}"#.to_owned())).await;
-        let body = blob_server_body(&Blob::ZERO, &zero_commitment, zero_hash);
-        let blob_server = TestServer::start(move |_| (StatusCode::OK, body.clone())).await;
-        let source =
-            BlobDataSource::new(Some(beacon.endpoint()), Some(blob_server.endpoint()), false)
-                .await
-                .expect("blob source should be constructed");
-
-        let sidecars = source
-            .get_blobs(0, &[zero_hash])
-            .await
-            .expect("the blob server should serve the blob the beacon node missed");
-
-        assert_eq!(sidecars.len(), 1);
-        assert_eq!(sidecars[0].blobs, vec![Blob::ZERO]);
-        assert_eq!(beacon.requests_with_prefix("/eth/v1/beacon/blobs/").len(), 1);
-        assert_eq!(blob_server.requests_with_prefix(&format!("/blobs/{zero_hash}")).len(), 1);
     }
 
     #[test]

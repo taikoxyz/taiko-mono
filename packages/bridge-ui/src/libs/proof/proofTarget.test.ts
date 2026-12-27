@@ -39,7 +39,7 @@ describe('getProofTarget()', () => {
         address: routingContractsMap[L1_CHAIN_ID][L2_CHAIN_ID].signalServiceAddress,
         abi: signalServiceAbi,
         eventName: 'CheckpointSaved',
-        fromBlock: expect.any(BigInt),
+        fromBlock: 95_001n,
         toBlock: 100000n,
       });
     });

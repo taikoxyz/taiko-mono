@@ -30,7 +30,6 @@ use self::path::EngineBlockOutcome;
 pub struct UnsupportedInputError;
 
 impl From<UnsupportedInputError> for DriverError {
-    /// Convert an `UnsupportedInputError` into a generic `DriverError::Other`.
     fn from(err: UnsupportedInputError) -> Self {
         DriverError::Other(err.into())
     }

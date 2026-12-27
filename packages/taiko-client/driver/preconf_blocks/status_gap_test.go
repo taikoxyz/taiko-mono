@@ -36,6 +36,8 @@ func (insert insertFunc) InsertPreconfBlocksFromEnvelopes(
 	return insert(envelopes)
 }
 
+func (insertFunc) WithoutInsertions(f func() error) error { return f() }
+
 func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
 	s := &PreconfBlockAPIServer{
 		rpc:            new(rpc.Client),

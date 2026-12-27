@@ -11,9 +11,13 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
+	txmetrics "github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/rpc"
 	pkgerrors "github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -1906,4 +1910,125 @@ func TestSendingBackend_AnOutageIsNotAnAnsweredRefusal(t *testing.T) {
 	}
 
 	assert.Empty(t, public.sent, "an endpoint being down is what tripping handles")
+}
+
+// chainBackend is a public endpoint that knows which transactions are mined.
+type chainBackend struct {
+	fakeBackend
+	mined sync.Map
+}
+
+func (c *chainBackend) TransactionReceipt(_ context.Context, txHash common.Hash) (*types.Receipt, error) {
+	if _, ok := c.mined.Load(txHash); !ok {
+		return nil, ethereum.NotFound
+	}
+
+	return &types.Receipt{TxHash: txHash, BlockNumber: big.NewInt(1)}, nil
+}
+
+func (c *chainBackend) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	return &types.Header{Number: big.NewInt(1), BaseFee: big.NewInt(1)}, nil
+}
+
+func (c *chainBackend) NonceAt(context.Context, common.Address, *big.Int) (uint64, error) {
+	return 7, nil
+}
+
+func (c *chainBackend) CallContract(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+	return nil, nil
+}
+
+func (c *chainBackend) SuggestGasTipCap(context.Context) (*big.Int, error) {
+	return big.NewInt(1), nil
+}
+
+func (c *chainBackend) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error) {
+	return 21_000, nil
+}
+
+// senderFunc is a private endpoint that answers with a function.
+type senderFunc func(tx *types.Transaction) error
+
+func (f senderFunc) SendTransaction(_ context.Context, tx *types.Transaction) error { return f(tx) }
+
+// The backend reports only the last endpoint's answer. The transaction manager has to find a claim that the
+// first endpoint got mined, and still give up at once on one that lost its nonce.
+func TestSendingBackend_ClaimBehindNonceTooLow(t *testing.T) {
+	nonceTooLow := rpcRejection{core.ErrNonceTooLow.Error()}
+	alreadyKnown := rpcRejection{txpool.ErrAlreadyKnown.Error()}
+	underpriced := rpcRejection{txpool.ErrUnderpriced.Error()}
+	replaceUnderpriced := rpcRejection{txpool.ErrReplaceUnderpriced.Error()}
+
+	tests := []struct {
+		name          string
+		first, second error // the answers to the first version
+		mined         bool
+	}{
+		{"mined, first endpoint timed out", context.DeadlineExceeded, nonceTooLow, true},
+		{"mined, first endpoint already knew it", alreadyKnown, nonceTooLow, true},
+		{"mined, underpriced for the second endpoint", context.DeadlineExceeded, underpriced, true},
+		{"mined, replacement underpriced for the second endpoint", context.DeadlineExceeded, replaceUnderpriced, true},
+		{"nonce lost to another transaction, first endpoint down", context.DeadlineExceeded, nonceTooLow, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chain := &chainBackend{}
+			claim := common.Hash{}
+			first := senderFunc(func(tx *types.Transaction) error {
+				if claim != (common.Hash{}) {
+					return nonceTooLow
+				}
+
+				claim = tx.Hash()
+
+				if tt.mined {
+					chain.mined.Store(claim, true)
+				}
+
+				return tt.first
+			})
+			second := senderFunc(func(tx *types.Transaction) error {
+				if tx.Hash() != claim {
+					return nonceTooLow
+				}
+
+				return tt.second
+			})
+
+			cfg := &txmgr.Config{
+				Backend:                   NewSendingBackend(chain, []TxSender{first, second}, nil, nil),
+				ChainID:                   big.NewInt(1),
+				NumConfirmations:          1,
+				NetworkTimeout:            time.Second,
+				ReceiptQueryInterval:      10 * time.Millisecond,
+				TxNotInMempoolTimeout:     time.Minute,
+				SafeAbortNonceTooLowCount: 3,
+				GasPriceEstimatorFn:       txmgr.DefaultGasPriceEstimatorFn,
+				Signer: func(_ context.Context, _ common.Address, tx *types.Transaction) (*types.Transaction, error) {
+					return tx, nil
+				},
+			}
+			cfg.ResubmissionTimeout.Store(int64(time.Minute))
+			cfg.FeeLimitMultiplier.Store(5)
+
+			manager, err := txmgr.NewSimpleTxManagerFromConfig(
+				"test", log.NewLogger(log.DiscardHandler()), &txmetrics.NoopTxMetrics{}, cfg,
+			)
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			receipt, err := manager.Send(ctx, txmgr.TxCandidate{To: &common.Address{}, GasLimit: 21_000})
+
+			if !tt.mined {
+				require.ErrorIs(t, err, core.ErrNonceTooLow, "the claim must get a new nonce at once")
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, claim, receipt.TxHash)
+		})
+	}
 }

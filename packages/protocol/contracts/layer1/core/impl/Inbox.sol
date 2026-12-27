@@ -432,21 +432,14 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     }
 
     /// @inheritdoc IForcedInclusionStore
-    /// @dev This function will revert if called before the first non-activation proposal is
-    /// submitted to make sure blocks have been produced already and the derivation can use the
-    /// parent's block timestamp.
-    function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference) external payable {
-        bytes32 proposalHash = _proposalHashes[1];
-        require(proposalHash != bytes32(0), IncorrectProposalCount());
-
-        uint256 refund = _forcedInclusionStorage.saveForcedInclusion(
-            _forcedInclusionFeeInGwei, _forcedInclusionFeeDoubleThreshold, _blobReference
-        );
-
-        // Refund excess payment to the sender
-        if (refund > 0) {
-            msg.sender.sendEtherAndVerify(refund);
-        }
+    /// @dev Forced inclusion is disabled: this function always reverts.
+    function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference)
+        external
+        payable
+        virtual
+    {
+        _saveForcedInclusion(_blobReference);
+        revert();
     }
 
     /// @inheritdoc ICodec
@@ -565,6 +558,29 @@ contract Inbox is IInbox, ICodec, IForcedInclusionStore, IBondManager, Essential
     /// expected proposal.
     function getProposalHash(uint256 _proposalId) public view returns (bytes32) {
         return _proposalHashes[_proposalId % _ringBufferSize];
+    }
+
+    // ---------------------------------------------------------------
+    // Internal State-Changing Functions
+    // ---------------------------------------------------------------
+
+    /// @dev Stores a forced inclusion request and refunds the excess payment.
+    /// This function will revert if called before the first non-activation proposal is
+    /// submitted to make sure blocks have been produced already and the derivation can use the
+    /// parent's block timestamp.
+    /// @param _blobReference The blob locator that contains the forced inclusion's data.
+    function _saveForcedInclusion(LibBlobs.BlobReference memory _blobReference) internal {
+        bytes32 proposalHash = _proposalHashes[1];
+        require(proposalHash != bytes32(0), IncorrectProposalCount());
+
+        uint256 refund = _forcedInclusionStorage.saveForcedInclusion(
+            _forcedInclusionFeeInGwei, _forcedInclusionFeeDoubleThreshold, _blobReference
+        );
+
+        // Refund excess payment to the sender
+        if (refund > 0) {
+            msg.sender.sendEtherAndVerify(refund);
+        }
     }
 
     // ---------------------------------------------------------------

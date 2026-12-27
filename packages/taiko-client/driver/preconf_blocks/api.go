@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-node/p2p"
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -158,11 +157,14 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	)
 
 	// Check that the current L1 slot falls inside this operator's sequencing window
-	// (current or next, covering the handover window).
+	// (current or next, covering the handover window). An end of sequencing block ends the epoch of that slot.
+	var epoch uint64
 	if s.rpc.L1Beacon != nil {
-		if err := s.CheckLookaheadHandover(s.rpc.L1Beacon.CurrentSlot()); err != nil {
+		slot := s.rpc.L1Beacon.CurrentSlot()
+		if err := s.CheckLookaheadHandover(slot); err != nil {
 			return s.returnError(c, http.StatusBadRequest, err)
 		}
+		epoch = slot / s.rpc.L1Beacon.SlotsPerEpoch
 	}
 
 	mixHash, err := encoding.CalculateShastaMixHash(
@@ -239,47 +241,52 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 				"baseFee", header.BaseFee,
 			)
 		} else {
-			// sign the block hash, persist it to L1Origin as the signature
-			sigBytes, err := s.p2pSigner.Sign(
-				ctx,
-				p2p.SigningDomainBlocksV1,
-				s.rpc.L2.ChainID,
-				header.Hash().Bytes(),
-			)
-			if err != nil {
-				log.Warn(
-					"Failed to sign the preconfirmation block payload",
-					"blockHash", executablePayload.BlockHash.Hex(),
-					"blockID", header.Number.Uint64(),
-				)
-				return s.returnError(c, http.StatusInternalServerError, fmt.Errorf("failed to sign payload: %w", err))
-			}
-
-			if _, err = s.rpc.L2Engine.SetL1OriginSignature(ctx, header.Number, *sigBytes); err != nil {
-				return s.returnError(
-					c,
-					http.StatusInternalServerError,
-					fmt.Errorf("failed to update L1 origin signature: %w", err),
-				)
-			}
-
-			// Build envelope once, cache locally, then publish to P2P.
 			env, err := headerToEnvelope(
 				header,
 				[]eth.Data{reqBody.ExecutableData.Transactions},
 				reqBody.EndOfSequencing,
 				&isForcedInclusion,
-				sigBytes,
+				nil,
 			)
 			if err != nil {
 				return s.returnError(c, http.StatusInternalServerError, err)
 			}
 
-			// Cache locally so this node can perform orphan handling without relying on receiving our own gossip.
-			s.tryPutEnvelopeIntoCache(env, s.p2pNode.Host().ID())
+			signature, err := s.sign(ctx, header.Hash())
+			if err == nil {
+				err = s.ifCanonical(ctx, header, func() error { return s.storeSignature(ctx, env, signature) })
+			}
+			if err != nil {
+				log.Warn(
+					"Failed to sign the preconfirmation block payload, will retry",
+					"blockHash", header.Hash(),
+					"blockID", header.Number.Uint64(),
+				)
+				s.keepUnpublished(env)
+				return s.returnError(c, http.StatusInternalServerError, err)
+			}
 
-			if err := s.p2pNode.GossipOut().PublishL2Payload(ctx, env, s.p2pSigner); err != nil {
-				log.Warn("Failed to propagate the preconfirmation block to the P2P network", "error", err)
+			signature, gossipErr := s.p2pNode.GossipOut().SignL2Payload(ctx, env, s.p2pSigner)
+			err = s.ifCanonical(ctx, header, func() error {
+				// Peers would mark the new epoch as ended, so the block goes out without that mark later.
+				if gossipErr == nil && endOfSequencing && s.rpc.L1Beacon != nil && s.rpc.L1Beacon.CurrentEpoch() != epoch {
+					gossipErr = fmt.Errorf("epoch %d ended before the signer answered", epoch)
+				}
+				if gossipErr == nil {
+					gossipErr = s.p2pNode.GossipOut().PublishSignedL2Payload(ctx, env, signature)
+				}
+				return nil
+			})
+			if err != nil {
+				// The block was or may have been replaced, so it must not count as built. The retry checks it again.
+				s.keepUnpublished(env)
+				return s.returnError(c, http.StatusInternalServerError, err)
+			}
+			if gossipErr != nil {
+				log.Warn("Failed to propagate the preconfirmation block to the P2P network, will retry", "error", gossipErr)
+				s.keepUnpublished(env)
+			} else {
+				s.dropUnpublished(header.Hash())
 			}
 		}
 	} else {
@@ -298,13 +305,12 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	}
 
 	if endOfSequencing && s.rpc.L1Beacon != nil {
-		currentEpoch := s.rpc.L1Beacon.CurrentEpoch()
-		s.sequencingEndedForEpochCache.Add(currentEpoch, header.Hash())
+		s.sequencingEndedForEpochCache.Add(epoch, header.Hash())
 		log.Info(
 			"End of sequencing block marker created",
 			"blockID", header.Number.Uint64(),
 			"hash", header.Hash().Hex(),
-			"currentEpoch", currentEpoch,
+			"epoch", epoch,
 		)
 	}
 

@@ -14,7 +14,6 @@ alloy-primitives = { workspace = true }
 alloy-provider = { workspace = true }
 alloy-rpc-types = { workspace = true }
 alloy-rpc-types-engine = { workspace = true, features = ["ssz"] }
-alloy-rpc-types-engine-2 = { workspace = true }
 alloy-signer = { workspace = true }
 alloy-signer-local = { workspace = true }
 arc-swap = { workspace = true }

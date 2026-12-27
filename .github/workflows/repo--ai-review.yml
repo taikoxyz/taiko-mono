@@ -1,0 +1,31 @@
+name: AI review
+
+# Which AIs review, and when, is set for the whole organization: https://github.com/taikoxyz/pr-ai-review
+# To ask for a review, set the label review:claude or review:openai, or comment `/review`.
+# A pull request from a fork needs the comment: GitHub gives its other events no API keys.
+# The shared workflow skips drafts, and checks who may comment, before any job gets an API key.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  ai:
+    if: >-
+      (github.event_name == 'pull_request'
+        && (github.event.action != 'labeled' || startsWith(github.event.label.name, 'review:')))
+      || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/review'))
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: taikoxyz/pr-ai-review/.github/workflows/review.yml@main
+    with:
+      reviewers: ${{ vars.AI_REVIEWERS }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

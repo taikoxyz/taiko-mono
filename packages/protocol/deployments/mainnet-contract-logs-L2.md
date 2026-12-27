@@ -55,9 +55,6 @@
   - erc721_vault@1: `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa`
   - erc1155_vault: `0x1670000000000000000000000000000000000004`
   - erc1155_vault@1: `0xaf145913EA4a56BE22E120ED9C24589659881702`
-  - bridged_erc20: `0xD6601cdea5857338EbdEE4CF38298aff43f01431`
-  - bridged_erc721: `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0`
-  - bridged_erc1155: `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F`
 - logs:
   - deployed on Sep 1, 2026 @commit`cd847999b` @tx`0x80c14fa5cece0c4e97331057fa7d72f915e58633315c555df68bd82d29d06174`
   - register `bridge@1` to `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` on Oct 8, 2026 @tx`0xc61c925bbc9b815715c6bc009cfcb50c16e93904dc07e799c913953a2b6be095` (Proposal0024)
@@ -71,6 +68,9 @@
   - register `erc1155_vault` to `0x1670000000000000000000000000000000000004` on Oct 12, 2026 @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
   - register `bridged_erc721` to `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` on Oct 12, 2026 @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
   - register `bridged_erc1155` to `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` on Oct 12, 2026 @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - remove `bridged_erc20` on Dec 21, 2026 @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
+  - remove `bridged_erc721` on Dec 21, 2026 @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
+  - remove `bridged_erc1155` on Dec 21, 2026 @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### bridge
 
@@ -95,7 +95,7 @@
 #### erc20_vault
 
 - proxy: `0x1670000000000000000000000000000000000002`
-- impl: `0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c`
+- impl: `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`
 - owner: `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -108,11 +108,12 @@
   - change owner to delegate controller @tx`0x777b65f0e1bbbc5555007b63a93a4881598c90ac73684f6ad850b737d46c2434`
   - upgraded to `0xa01d464ca3982DAa97B19fa7F8a232eB11A9DDb3` on Oct 8, 2026 @commit`fda424de5` @tx`0xc61c925bbc9b815715c6bc009cfcb50c16e93904dc07e799c913953a2b6be095` (Proposal0024)
   - upgraded to `0x25D8465fD0C8D89bfdE910E47c41f4E465672B5c` on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - upgraded to `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A` on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### erc721_vault
 
 - proxy: `0x1670000000000000000000000000000000000003`
-- impl: `0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0`
+- impl: `0x10050d29cD19a7B18D0A34106965FAf318694ABF`
 - owner: `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -122,11 +123,12 @@
   - upgrade impl to `0xd532f20a4751156C566Da7745db95E7f80145B36` @commit`9345f14` @tx`0xdbe9caf2b1282d0fecf9a752f2c1aeade8820bb66bb5ad210f0081996504173b`
   - change owner to delegate controller @tx`0x777b65f0e1bbbc5555007b63a93a4881598c90ac73684f6ad850b737d46c2434`
   - upgraded to `0x4cAb75DBE321084fD15c7AA9f7398e073A7EaBd0` on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - upgraded to `0x10050d29cD19a7B18D0A34106965FAf318694ABF` on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### erc1155_vault
 
 - proxy: `0x1670000000000000000000000000000000000004`
-- impl: `0xe148CceFFcd5494301c20e047634995C60611e57`
+- impl: `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`
 - owner: `0xfA06E15B8b4c5BF3FC5d9cfD083d45c53Cbe8C7C`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -136,24 +138,28 @@
   - upgrade impl to `0xBBBC4ad39488b990E095042fa6c59A90d3817846` @commit`9345f14` @tx`0xdbe9caf2b1282d0fecf9a752f2c1aeade8820bb66bb5ad210f0081996504173b`
   - change owner to delegate controller @tx`0x777b65f0e1bbbc5555007b63a93a4881598c90ac73684f6ad850b737d46c2434`
   - upgraded to `0xe148CceFFcd5494301c20e047634995C60611e57` on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - upgraded to `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D` on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### bridged_erc20
 
-- impl: `0xD6601cdea5857338EbdEE4CF38298aff43f01431`
+- impl: `0x9A871574295b07d00afDbC3c4cFe26D230fa7810`
 - logs:
   - `BridgedERC20V2` `0xD6601cdea5857338EbdEE4CF38298aff43f01431` registered as `bridged_erc20` on shared_resolver on Oct 8, 2026 @commit`fda424de5` @tx`0xc61c925bbc9b815715c6bc009cfcb50c16e93904dc07e799c913953a2b6be095` (Proposal0024)
+  - `BridgedERC20V2` `0x9A871574295b07d00afDbC3c4cFe26D230fa7810` became the token logic of erc20_vault and `bridged_erc20` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### bridged_erc721
 
-- impl: `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0`
+- impl: `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB`
 - logs:
   - `BridgedERC721` `0x71c2f41AEDe913AAEf2c62596E03702E348D6Cd0` registered as `bridged_erc721` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - `BridgedERC721` `0xDC9c78a20B1ddBb206Aa7B4ce0aec77470f20CbB` became the token logic of erc721_vault and `bridged_erc721` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### bridged_erc1155
 
-- impl: `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F`
+- impl: `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`
 - logs:
   - `BridgedERC1155` `0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F` registered as `bridged_erc1155` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0xe8c9d02693ed235dce16a36685a7d07f2929b6927054e07be41293cec00d194d` (Proposal0025)
+  - `BridgedERC1155` `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` became the token logic of erc1155_vault and `bridged_erc1155` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0xf9ef02a1defd0015d5b7c88d433738b06aca23aec8e54da6c82a31102acfd9d8` (Proposal0029)
 
 #### signal_service
 

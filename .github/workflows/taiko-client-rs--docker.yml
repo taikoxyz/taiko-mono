@@ -9,7 +9,9 @@ on:
     tags:
       - "taiko-alethia-client-rs-v*"
     paths:
+      - "packages/protocol/contracts/layer1/etna/iface/IEtnaInbox.sol"
       - "packages/taiko-client-rs/**"
+      - ".github/workflows/taiko-client-rs--docker.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -88,11 +90,21 @@ jobs:
           context: .
           file: packages/taiko-client-rs/Dockerfile
           platforms: ${{ matrix.platform }}
+          cache-from: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
+          cache-to: type=registry,ref=${{ env.REGISTRY_IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max,ignore-error=true
           push: true
           tags: ${{ env.REGISTRY_IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY_IMAGE
             }},push-by-digest=true,name-canonical=true,push=true
+
+      # Pull requests do not build this image.
+      - name: Check that both executables start
+        env:
+          IMAGE: ${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm "$IMAGE" --help
+          docker run --rm --entrypoint /app/etna-comet "$IMAGE" init --home /tmp/comet
 
       - name: Export digest
         run: |

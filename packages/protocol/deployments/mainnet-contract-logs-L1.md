@@ -10,7 +10,7 @@
 
 - ens: `token.taiko.eth`
 - proxy: `0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800`
-- impl: `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106`
+- impl: `0xb67664A773389E84B86686357F3556E2EBe2Af6F`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on April 25, 2024 @commit`2f6d3c62e`
@@ -22,6 +22,7 @@
   - upgrade impl to `0x87C752b0F70cAa237Edd7571B0845470A37DE040` @commit`619af45e72b76bdbd9a71f99d32b08dec373d72a` @tx`0xdb7d5de46738ad3f676db47b61772db531f9858b7a01e8c3b5aee49fa74cac95`
   - upgrade impl to `0x5C96Ff5B7F61b9E3436Ef04DA1377C8388dfC106` @PR[19457](https://github.com/taikoxyz/taiko-mono/pull/19461) @tx`0x986fc2c7ae945cdd358b2f2ae54364b350026f965f5861ed470f78e145f12626`
   - change owner to `controller.taiko.eth` @tx`https://etherscan.io/tx/0xa4dfb66625f58d2056a180be420cd7c33f103547848c4eae848089c8808288da`
+  - upgraded to `0xb67664A773389E84B86686357F3556E2EBe2Af6F` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### signal_service
 
@@ -87,7 +88,7 @@
 
 - ens: `v20.based.taiko.eth`
 - proxy: `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab`
-- impl: `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92`
+- impl: `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -101,12 +102,13 @@
   - upgraded to `0x024253C6FDC27d3161aFd43fb0241411A28dDc3c` on Jun 29, 2026 @commit`b73608696` @tx`0xae7122add731c935d54d726ebe542e7d4f9f7321e3bdf4ec794309f813d981f7` (Proposal0017)
   - upgraded to `0x32E47c04E8c329E8c10062731448e7658aDEEB8e` on Oct 8, 2026 @commit`fda424de5` @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
   - upgraded to `0xd429A698d19b5789ce6Eb72d8B3ae9fad3b28A92` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0x035D3Ae28fE53e064775F1BBb46be716b8D09C8D` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### erc721_vault
 
 - ens: `v721.based.taiko.eth`
 - proxy: `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa`
-- impl: `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802`
+- impl: `0xF166BEEc87503e997c88b090605F25f31F65A628`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -117,12 +119,13 @@
   - upgraded from `0xD961e3Ef2D7DF58cDc67BFd9055255430E5e3fEc` to `0xA4C5c20aB33C96B1c281Dca37D03E23609274C49` @commit`9345f14` @tx`0x13ea4d044a313cf667d16514465e6b96227ef7198bda7b19c70eefee44e9bccd`
   - change owner to controller.taiko.eth @tx`0xc67a1ab94e6c4ccc5a357269c54a15b99f64ac9ed0c089b853d634772dbe40e0`
   - upgraded to `0x611f3Dc278A14b6ED14410Cd9d56E1721cf33802` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0xF166BEEc87503e997c88b090605F25f31F65A628` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### erc1155_vault
 
 - ens: `v1155.based.taiko.eth`
 - proxy: `0xaf145913EA4a56BE22E120ED9C24589659881702`
-- impl: `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E`
+- impl: `0xd1164BF04da699FAc42188D8a5d0561611850Ee8`
 - owner: `controller.taiko.eth`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
@@ -133,28 +136,32 @@
   - upgraded from `0x89C68Bc7028f8b1e69A91382b0a4b1825085617b` to `0x838ed469db456b67EB3b0B74D759Be4DA999b9c8` @commit`9345f14` @tx`0x13ea4d044a313cf667d16514465e6b96227ef7198bda7b19c70eefee44e9bccd`
   - change owner to controller.taiko.eth @tx`0xc67a1ab94e6c4ccc5a357269c54a15b99f64ac9ed0c089b853d634772dbe40e0`
   - upgraded to `0xca775D0Bb8CEFe388E344f75De91Aebd0E73c58E` on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - upgraded to `0xd1164BF04da699FAc42188D8a5d0561611850Ee8` on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc20
 
-- impl: `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`
+- impl: `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - deployed on Jul 25, 2024 @commit`ba6bf94`
   - `BridgedERC20V2` `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` registered as `bridged_erc20` on shared_resolver on Oct 8, 2026 @commit`fda424de5` @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
+  - `BridgedERC20V2` `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` became the token logic of erc20_vault and `bridged_erc20` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc721
 
-- impl: `0xD9c9dB7519011437C54BCD32495c0347A410bc4D`
+- impl: `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - `BridgedERC721` `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` registered as `bridged_erc721` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - `BridgedERC721` `0x94563F84f8B5Bb5d54695a4b875e64856b5e592A` became the token logic of erc721_vault and `bridged_erc721` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### bridged_erc1155
 
-- impl: `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e`
+- impl: `0x10050d29cD19a7B18D0A34106965FAf318694ABF`
 - logs:
   - deployed on May 1, 2024 @commit`56dddf2b6`
   - `BridgedERC1155` `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` registered as `bridged_erc1155` on shared_resolver on Oct 12, 2026 @commit`3ef2366f6` @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - `BridgedERC1155` `0x10050d29cD19a7B18D0A34106965FAf318694ABF` became the token logic of erc1155_vault and `bridged_erc1155` was removed from shared_resolver on Dec 21, 2026 @commit`d4396bbf8` @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### shared_resolver
 
@@ -174,15 +181,15 @@
   - erc721_vault@167000: `0x1670000000000000000000000000000000000003`
   - erc1155_vault: `0xaf145913EA4a56BE22E120ED9C24589659881702`
   - erc1155_vault@167000: `0x1670000000000000000000000000000000000004`
-  - bridged_erc20: `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b`
-  - bridged_erc721: `0xD9c9dB7519011437C54BCD32495c0347A410bc4D`
-  - bridged_erc1155: `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e`
 - logs:
   - deployed on May 15, 2025 @commit`cf55838b2` @tx `0x0a48a276897935e7406b4cc8f17a9b1480c56cb866d6504fd28184ac8e79e8a0`
   - remove `bridge_watchdog` on May 16, 2025 @tx`0x48961d6d5c2a3301f6d6b5e0a78f1ddee396bf55b3b654a5067d0768d61f978b`
   - register `bridged_erc20` to `0x9ccB9eBa4335096c5B64f050C3c734632D497c3b` on Oct 8, 2026 @tx`0x17c27b257bb1445a512d4426c962de5c5f4b282f459c7e851c413702ad11d10c` (Proposal0024)
   - register `bridged_erc721` to `0xD9c9dB7519011437C54BCD32495c0347A410bc4D` on Oct 12, 2026 @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
   - register `bridged_erc1155` to `0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e` on Oct 12, 2026 @tx`0x935e4a93cf26e7bef2ac3c445815e253496d82d51e4205e7073a3d511a9111f4` (Proposal0025)
+  - remove `bridged_erc20` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
+  - remove `bridged_erc721` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
+  - remove `bridged_erc1155` on Dec 21, 2026 @tx`0x2d69b3bc07954aba0eff720b9a1790142af102b3689222cb7d68c52760237310` (Proposal0029)
 
 #### shared_address_manager (sam)
 
@@ -222,7 +229,7 @@
 ### inbox
 
 - proxy : `0x6f21C543a4aF5189eBdb0723827577e1EF57ef1f`
-- impl : `0xA18431d42C8dF9778905fBEa912aCF1881b49D2e`
+- impl : `0x7d79bd16FBD5544B1FBBfE04a89c6F26dF5e589a`
 - logs:
   - implementation deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x8a7c1e426b8fb8d7c00c7ffd9d1c41e3ce907f57f696f18fe3718abcd234a6de`
   - proxy deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x7576f1179250453948b37648a748aaade28c40b33e358fa0cbe21be6b0368601`
@@ -231,6 +238,8 @@
   - upgraded to `0x5253D4C91e80b880DdB54B78E74082Abe066F6b9` on Aug 3, 2026 @commit`907827890` @tx`0x64875b5b84b41b520551854696c0ce408fb3e0aa2ede604cc95a5919b6140ea7` (Proposal0019 — Unzen)
   - called `init3()` in the same bundle @commit`907827890` @tx`0x64875b5b84b41b520551854696c0ce408fb3e0aa2ede604cc95a5919b6140ea7`
   - upgraded to `0xA18431d42C8dF9778905fBEa912aCF1881b49D2e` on Oct 19, 2026 @commit`9deb5b590` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026)
+  - upgraded to `0x568cd772d8d8e0893105C45F4946a032C0A34406` on Dec 26, 2026 @commit`4d1c6c3e5` @tx`0xde8c25020abf6b146bd28b1599d6125925590c7d497d7cebcd9d9e4b26dab071` (Proposal0031)
+  - upgraded to `0x7d79bd16FBD5544B1FBBfE04a89c6F26dF5e589a` on Dec 26, 2026 @commit`4d1c6c3e5` plus a final `revert();` in `saveForcedInclusion` @tx`0x4c88aa4124272fe62d77061940fe34b0062d574b146ecb17b5bd937ed2c182a0` (emergency proposal 35: forced inclusion disabled)
 
 #### automata_dcap_attestation
 
@@ -256,6 +265,9 @@
   - rotated the trusted MRENCLAVEs to raiko2 v0.9.0 on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026). The trusted MRSIGNER allowlist is unchanged.
     - untrusted: `0x3564b6a30089fcb3e2f69c19b22d23f84ce148387cd7a15f5c1df165b2ae5847` (non-EDMM), `0xae2c7b92b2a71238226cb624ecd1171b66bf943cc372314affca0e6748ccecdf` (EDMM)
     - trusted: `0xfeabd725eb5bb621b5c6a5071d1702bcbe06a643b42a0db8f381d5bc07dd81bf` (non-EDMM), `0x6f3c8c55ec62fe48b83e57463e8717aa9f8594418203c9520f0f80e6f4fc4d87` (EDMM)
+  - rotated the trusted MRENCLAVEs to raiko2 v0.10.0 on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028). The trusted MRSIGNER allowlist is unchanged.
+    - untrusted: `0xfeabd725eb5bb621b5c6a5071d1702bcbe06a643b42a0db8f381d5bc07dd81bf` (non-EDMM), `0x6f3c8c55ec62fe48b83e57463e8717aa9f8594418203c9520f0f80e6f4fc4d87` (EDMM)
+    - trusted: `0x523012e6db12da04c57f16b0541473097ba0cfd326b9df57b8a6889b5a8cada1` (non-EDMM), `0xc4b576e64ffb489bb402c8823171496557e0d766b8b445619473c6eaba882cbb` (EDMM)
 
 #### sgx_geth_automata
 
@@ -273,6 +285,9 @@
   - rotated the trusted MRENCLAVE to raiko2 v0.9.0 on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026). The trusted MRSIGNER allowlist is unchanged.
     - untrusted: `0x5f7da556f3b75dcc71465030e1b7274e82df9e9120c0b3eaf5bb76246a514005`
     - trusted: `0x8c23c79045b9b6bb827eab208e0fe58d7446a57a55f3dfc825c90e904953105b`
+  - rotated the trusted MRENCLAVE to raiko2 v0.10.0 on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028). The trusted MRSIGNER allowlist is unchanged.
+    - untrusted: `0x8c23c79045b9b6bb827eab208e0fe58d7446a57a55f3dfc825c90e904953105b`
+    - trusted: `0x73d600c3adbc208e86c69b0cef95fd5083b958cc839edd5eb141042134d37a71`
 
 ### token_unlock
 
@@ -294,6 +309,8 @@
   - registered the raiko2 v0.8.0-rc1 replacement instance on Sep 21, 2026 @tx`0x448987a9cd34dadf7fffbaa6cec9934aaf73a6dcfbcaad440fe8da9916c7b87e` — instance ID `2`, signer `0x3f35EF8639dca43d9c03a7Ab3737161F75EDE069`, attesting the non-EDMM MRENCLAVE.
   - deleted instance ID `2` on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026) — removed the sole registered instance, signer `0x3f35EF8639dca43d9c03a7Ab3737161F75EDE069`.
   - registered the raiko2 v0.9.0 replacement instance on Oct 19, 2026 @tx`0xa77469188a70c255cf8bad84f3248eef7b67ed0e03db763b0f008d4410278bf9` — instance ID `3`, signer `0x538432c550cC507d429C84Aa05c2D63b0CA5fE55`, attesting the non-EDMM MRENCLAVE.
+  - deleted instance ID `3` on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028) — removed the sole registered instance, signer `0x538432c550cC507d429C84Aa05c2D63b0CA5fE55`.
+  - registered the raiko2 v0.10.0 replacement instance on Dec 25, 2026 @tx`0xa6281930df770ba92f886eb367fb40d926d58768086453e5df3b8125a38c02d2` — instance ID `4`, signer `0x95f8B29a82E2D9cEB7cD5dC7111bBAA50711DE6A`, attesting the non-EDMM MRENCLAVE.
 
 ### sgx_verifier_geth
 
@@ -307,6 +324,8 @@
   - registered the raiko2 v0.8.0-rc1 replacement instance on Sep 21, 2026 @tx`0x448987a9cd34dadf7fffbaa6cec9934aaf73a6dcfbcaad440fe8da9916c7b87e` — instance ID `2`, signer `0x51901a17b3D2b546C0AD816090215Ea35DBE7E7D`.
   - deleted instance ID `2` on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026) — removed the sole registered instance, signer `0x51901a17b3D2b546C0AD816090215Ea35DBE7E7D`.
   - registered the raiko2 v0.9.0 replacement instance on Oct 19, 2026 @tx`0xa77469188a70c255cf8bad84f3248eef7b67ed0e03db763b0f008d4410278bf9` — instance ID `3`, signer `0x4671851681a276f8beb88d998F10be21b8E5ac95`.
+  - deleted instance ID `3` on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028) — removed the sole registered instance, signer `0x4671851681a276f8beb88d998F10be21b8E5ac95`.
+  - registered the raiko2 v0.10.0 replacement instance on Dec 25, 2026 @tx`0xa6281930df770ba92f886eb367fb40d926d58768086453e5df3b8125a38c02d2` — instance ID `4`, signer `0x2f6b1942Bd782b829e024CB107a8c3Ee577c0f47`.
 
 ### risc0_verifier
 
@@ -324,6 +343,9 @@
   - rotated the trusted image IDs to raiko2 v0.9.0 on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026)
     - untrusted (raiko2 v0.8.0-rc1): proposal `0xd6ab71c22201c23ef512b706f2e2d720f6da1b559fb76834aa9d4e35276f6e10`, aggregation `0xdd9b8abff96c409ae2418edfb51d893ea2bd10f4873a0226f17a6998c1afc1b7`
     - trusted (raiko2 v0.9.0): proposal `0x88712dad7dc78126ee7bb592282d3102569c706f1b9db80580a582e5ffd1dfb0`, aggregation `0x04480b22e244d60165f3d0898bc61ea084d9c76221464a8a3c3343c74889040a`
+  - rotated the trusted image IDs to raiko2 v0.10.0 on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028)
+    - untrusted (raiko2 v0.9.0): proposal `0x88712dad7dc78126ee7bb592282d3102569c706f1b9db80580a582e5ffd1dfb0`, aggregation `0x04480b22e244d60165f3d0898bc61ea084d9c76221464a8a3c3343c74889040a`
+    - trusted (raiko2 v0.10.0): proposal `0xbdef9b67c00d367ba001fc32a2f6a24bd6d500ff865307bd8be843d51e3b19b9`, aggregation `0x5fee817e954089c6123ff7356f448031fd5d28628463bfba09d3572951d48efa`
 
 ### sp1_verifier
 
@@ -341,10 +363,13 @@
   - rotated the trusted program vkeys to raiko2 v0.9.0 on Oct 19, 2026 @commit`6d1d62741` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026)
     - untrusted (raiko2 v0.8.0-rc1): proposal bn256 `0x0025425c22e827507428a3d9c7b0f89635be5462f34bb6780563e3d6086be7c7`, proposal hash-bytes `0x12a12e113a09d41d05147b387b0f89632df2a3174d2ed9e00ac7c7ac086be7c7`, aggregation bn256 `0x0051ac1d9e8cfd4196e37f9cfefd08e9b0f7ce653bad4634cd1ee84b71ca3be6`, aggregation hash-bytes `0x28d60ecf233f50655c6ff39f6fd08e9b07be73296eb518d31a3dd09671ca3be6`
     - trusted (raiko2 v0.9.0): proposal bn256 `0x0012b97234e59f2319d44202c7b093fed9c9a51b2068e38d26625c139d668c97`, proposal hash-bytes `0x095cb91a3967c8c63a8840587b093fed4e4d28d901a38e344cc4b8271d668c97`, aggregation bn256 `0x0017912dfd72308e2e2cd4211b05ed73a97eb7f576816adec2606a37507de51e`, aggregation hash-bytes `0x0bc896fe5c8c238b459a8423305ed73a4bf5bfab5a05ab7b04c0d46e507de51e`
+  - rotated the trusted program vkeys to raiko2 v0.10.0 on Dec 25, 2026 @commit`f07a4b598` @tx`0x5ef67b5e6a81867bea3d75362431f05579e7832e0ad806fb2a417ee476f2d8b2` (Proposal0028)
+    - untrusted (raiko2 v0.9.0): proposal bn256 `0x0012b97234e59f2319d44202c7b093fed9c9a51b2068e38d26625c139d668c97`, proposal hash-bytes `0x095cb91a3967c8c63a8840587b093fed4e4d28d901a38e344cc4b8271d668c97`, aggregation bn256 `0x0017912dfd72308e2e2cd4211b05ed73a97eb7f576816adec2606a37507de51e`, aggregation hash-bytes `0x0bc896fe5c8c238b459a8423305ed73a4bf5bfab5a05ab7b04c0d46e507de51e`
+    - trusted (raiko2 v0.10.0): proposal bn256 `0x00c97a2da9129fdef9b18fae12db4aea5fb02dd90fa5a8999bee3b945d6c9aca`, proposal hash-bytes `0x64bd16d444a7f7be3631f5c22db4aea57d816ec83e96a26637dc77285d6c9aca`, aggregation bn256 `0x0071ddf506df20dbdca08715774787e8736d01b20f40165be5097af5ce45300f`, aggregation hash-bytes `0x38eefa8337c836f71410e2ae74787e871b680d903d00596f4a12f5eb4e45300f`
 
 ### mainnet_verifier
 
-- impl : `0x7284aaC05555Ae6559bdAd8B4221eC9584254Eec`
+- impl : `0x07F6EaF2006728d4166542Df6FD0BB88D73F5B35`
 - sub-verifier addresses (unchanged since Proposal0017; their trust rotations and SGX instance changes are logged in the sections above):
   - sgx_geth: `0x41e79EB4F03aBB5DF8716B759528dc5d8f6a84Ee`
   - sgx_reth: `0x9D3C595BFf6Ff7D2b2CbdEcF94aD917eB2fCFFd8`
@@ -354,6 +379,7 @@
   - deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x18e0a43926b02144951bc6f0c233667f9f40651a3b86e9b575c09768f9670d13`
   - upgraded to `0x71808449A6217898d602c1a392D95b931Ac5d878` on Jun 27, 2026 @commit`462920aae` @tx`0x6f26b1ee9c0965df9dc4ec14bd5721fa6f2041e17e18bd87f7a7d04eebc0dcd9` (Proposal0017)
   - `ZkRequiredVerifier` `0x7284aaC05555Ae6559bdAd8B4221eC9584254Eec` deployed on Jul 10, 2026 @commit`907827890` @tx`0x7b1befce6cbfc73793151fe233ec917003a45c66ffe07506bf8c305b626bbe64`
+  - `SgxAndZkVerifier` `0x07F6EaF2006728d4166542Df6FD0BB88D73F5B35` deployed on Dec 8, 2026 @commit`4d1c6c3e5` @tx`0xc7858a30875c4ba14b8d43a6e1bb20d313d9a7924ae91a3a349cb483ffa41792`, used by the inbox since Dec 26, 2026 (Proposal0031)
 
 ### preconf_whitelist
 

@@ -17,6 +17,18 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
+      # A GitHub App rather than GITHUB_TOKEN: pull requests opened with GITHUB_TOKEN do not trigger
+      # workflows. The token only works for this repository and is revoked at the end of the job.
+      - name: Create the release token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}

@@ -24,7 +24,8 @@ on:
       - "packages/bridge-ui/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Labels that start no build get their own group, so that they do not cancel a running build
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'option.workflow_on' && 'label' || 'build' }}
   cancel-in-progress: true
 
 permissions:

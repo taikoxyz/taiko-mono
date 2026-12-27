@@ -20,7 +20,7 @@ const (
 	// SubscribeChainHead pass their own cadence (e.g. the driver gives L2 a
 	// faster cadence than L1).
 	l1PollInterval = 3 * time.Second
-	// maxPollRange caps the block range queried per Filter* tick so that long
+	// maxPollRange caps the block range of one Filter* query so that long
 	// catch-ups don't issue a single oversized eth_getLogs call.
 	maxPollRange = uint64(1000)
 )

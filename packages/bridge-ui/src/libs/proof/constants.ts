@@ -1,4 +1,5 @@
-export const MAX_CHECKPOINT_SEARCH_BLOCKS = 10000n;
+// The public L1 RPC rejects eth_getLogs over more than 5,000 blocks, counting both ends of the range
+export const MAX_CHECKPOINT_SEARCH_BLOCKS = 4999n;
 
 export const anchorGetBlockStateAbi = [
   {

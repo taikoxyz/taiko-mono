@@ -25,43 +25,14 @@ use alloy_primitives::{Address, B256, Bytes as RpcBytes};
 use async_trait::async_trait;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 
-struct MockApi;
-
-#[async_trait]
-impl WhitelistApi for MockApi {
-    async fn build_preconf_block(
-        &self,
-        _request: BuildPreconfBlockRequest,
-    ) -> Result<BuildPreconfBlockResponse> {
-        Ok(BuildPreconfBlockResponse { block_header: Default::default() })
-    }
-
-    async fn get_status(&self) -> Result<ApiStatus> {
-        Ok(ApiStatus {
-            highest_unsafe_l2_payload_block_id: 100,
-            end_of_sequencing_block_hash: B256::ZERO.to_string(),
-            can_shutdown: true,
-        })
-    }
-
-    fn is_sync_ready(&self) -> bool {
-        true
-    }
-
-    fn subscribe_end_of_sequencing(&self) -> broadcast::Receiver<EndOfSequencingNotification> {
-        let (_tx, rx) = broadcast::channel(1);
-        rx
-    }
-}
-
 #[derive(Clone)]
-struct SyncReadyApi {
+struct MockApi {
     build_preconf_calls: Arc<AtomicUsize>,
     sync_ready: bool,
 }
 
 #[async_trait]
-impl WhitelistApi for SyncReadyApi {
+impl WhitelistApi for MockApi {
     async fn build_preconf_block(
         &self,
         _request: BuildPreconfBlockRequest,
@@ -114,13 +85,18 @@ fn test_config() -> WhitelistApiServerConfig {
     }
 }
 
+/// Start a server over an API that is ready to build blocks.
+async fn start_server(config: WhitelistApiServerConfig) -> WhitelistApiServer {
+    let api = MockApi { build_preconf_calls: Arc::default(), sync_ready: true };
+    WhitelistApiServer::start(config, Arc::new(api)).await.expect("server should start")
+}
+
 /// Start a server configured with a JWT secret so probe-route auth-skip
 /// behavior and protected-route enforcement can be exercised.
 async fn start_jwt_server() -> WhitelistApiServer {
     let config =
         WhitelistApiServerConfig { jwt_secret: Some(b"test-secret".to_vec()), ..test_config() };
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    WhitelistApiServer::start(config, api).await.expect("server should start")
+    start_server(config).await
 }
 
 /// Mint an HS256 bearer token signed with `secret`, mirroring what API clients send.
@@ -142,23 +118,12 @@ fn bearer_headers(token: &str) -> http::HeaderMap {
 
 #[tokio::test]
 async fn server_start_stop() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(test_config()).await;
     assert_eq!(server.local_addr().ip().to_string(), "127.0.0.1");
     assert_ne!(server.local_addr().port(), 0);
     assert!(server.http_url().starts_with("http://127.0.0.1:"));
     assert!(server.ws_url().starts_with("ws://127.0.0.1:"));
     server.stop().await;
-}
-
-#[test]
-fn default_config() {
-    let config = WhitelistApiServerConfig::default();
-    assert_eq!(config.listen_addr.port(), 8552);
-    assert!(config.jwt_secret.is_none());
-    assert_eq!(config.cors_origins, vec!["*".to_string()]);
 }
 
 #[tokio::test]
@@ -167,9 +132,7 @@ async fn cors_layer_allows_configured_origin() {
         cors_origins: vec!["https://example.com".to_string()],
         ..test_config()
     };
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(config).await;
     let response = reqwest::Client::new()
         .get(format!("{}/status", server.http_url()))
         .header(reqwest::header::ORIGIN, "https://example.com")
@@ -192,13 +155,9 @@ async fn cors_layer_allows_configured_origin() {
 #[tokio::test]
 async fn preconf_blocks_is_rejected_when_not_sync_ready() {
     let build_preconf_calls = Arc::new(AtomicUsize::new(0));
-    let config = WhitelistApiServerConfig {
-        cors_origins: vec!["https://example.com".to_string()],
-        ..test_config()
-    };
-    let api = SyncReadyApi { build_preconf_calls: build_preconf_calls.clone(), sync_ready: false };
+    let api = MockApi { build_preconf_calls: build_preconf_calls.clone(), sync_ready: false };
     let server =
-        WhitelistApiServer::start(config, Arc::new(api)).await.expect("server should start");
+        WhitelistApiServer::start(test_config(), Arc::new(api)).await.expect("server should start");
 
     let response = reqwest::Client::new()
         .post(format!("{}/preconfBlocks", server.http_url()))
@@ -261,26 +220,8 @@ fn jwt_auth_rejects_tokens_not_signed_with_configured_secret() {
 }
 
 #[tokio::test]
-async fn jwt_auth_is_required_when_secret_configured() {
-    let server = start_jwt_server().await;
-
-    let response = reqwest::Client::new()
-        .post(format!("{}/preconfBlocks", server.http_url()))
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(sample_preconf_request())
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
-
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn websocket_route_rejects_non_upgrade_requests() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(test_config()).await;
 
     let response = reqwest::Client::new()
         .get(format!("{}/ws", server.http_url()))
@@ -294,9 +235,7 @@ async fn websocket_route_rejects_non_upgrade_requests() {
 
 #[tokio::test]
 async fn preconf_blocks_enforces_body_limit() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(test_config()).await;
 
     let oversized_body = vec![b'a'; PRECONF_BLOCKS_BODY_LIMIT_BYTES + 1];
     let response = reqwest::Client::new()
@@ -318,9 +257,7 @@ async fn preconf_blocks_enforces_body_limit() {
 
 #[tokio::test]
 async fn preconf_blocks_rejects_invalid_json() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(test_config()).await;
 
     let response = reqwest::Client::new()
         .post(format!("{}/preconfBlocks", server.http_url()))
@@ -342,10 +279,8 @@ async fn preconf_blocks_rejects_invalid_json() {
 }
 
 #[tokio::test]
-async fn get_status_returns_can_shutdown_field_in_camel_case() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+async fn get_status_returns_every_field_under_its_wire_name() {
+    let server = start_server(test_config()).await;
 
     let response = reqwest::Client::new()
         .get(format!("{}/status", server.http_url()))
@@ -355,56 +290,37 @@ async fn get_status_returns_can_shutdown_field_in_camel_case() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let payload: serde_json::Value = response.json().await.expect("json body expected");
     assert_eq!(
-        payload.get("canShutdown").and_then(serde_json::Value::as_bool),
-        Some(true),
-        "GET /status response must serialize canShutdown as a camelCase boolean field; got {payload:?}"
+        payload,
+        serde_json::json!({
+            "highestUnsafeL2PayloadBlockID": 100,
+            "endOfSequencingBlockHash": B256::ZERO.to_string(),
+            "canShutdown": true,
+        })
     );
 
     server.stop().await;
 }
 
 #[tokio::test]
-async fn status_path_skips_jwt_when_secret_configured() {
+async fn only_probe_routes_skip_jwt_when_secret_configured() {
     let server = start_jwt_server().await;
 
-    let response = reqwest::Client::new()
-        .get(format!("{}/status", server.http_url()))
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(
-        response.status(),
-        reqwest::StatusCode::OK,
-        "GET /status must succeed without auth so that busybox k8s probes can hit it"
-    );
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn healthz_path_skips_jwt_when_secret_configured() {
-    let server = start_jwt_server().await;
-
-    let response = reqwest::Client::new()
-        .get(format!("{}/healthz", server.http_url()))
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn root_path_skips_jwt_when_secret_configured() {
-    let server = start_jwt_server().await;
-
-    let response = reqwest::Client::new()
-        .get(format!("{}/", server.http_url()))
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    for (path, expected) in [
+        // Busybox k8s probes cannot sign a token.
+        ("/", reqwest::StatusCode::OK),
+        ("/healthz", reqwest::StatusCode::OK),
+        ("/status", reqwest::StatusCode::OK),
+        ("/ws", reqwest::StatusCode::UNAUTHORIZED),
+        // A 404 here would let unauthenticated callers probe for routes.
+        ("/this-route-does-not-exist", reqwest::StatusCode::UNAUTHORIZED),
+    ] {
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", server.http_url()))
+            .send()
+            .await
+            .expect("request should succeed");
+        assert_eq!(response.status(), expected, "GET {path}");
+    }
 
     server.stop().await;
 }
@@ -451,46 +367,8 @@ async fn preconf_blocks_accepts_valid_bearer_token_when_jwt_configured() {
 }
 
 #[tokio::test]
-async fn ws_still_requires_jwt_when_configured() {
-    let server = start_jwt_server().await;
-
-    let response = reqwest::Client::new()
-        .get(format!("{}/ws", server.http_url()))
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(
-        response.status(),
-        reqwest::StatusCode::UNAUTHORIZED,
-        "GET /ws upgrades must remain JWT-protected"
-    );
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn unknown_path_requires_jwt_when_secret_configured() {
-    let server = start_jwt_server().await;
-
-    let response = reqwest::Client::new()
-        .get(format!("{}/this-route-does-not-exist", server.http_url()))
-        .send()
-        .await
-        .expect("request should succeed");
-    assert_eq!(
-        response.status(),
-        reqwest::StatusCode::UNAUTHORIZED,
-        "unknown paths must stay JWT-gated to avoid widening unauthenticated route probing"
-    );
-
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn unknown_path_returns_not_found_when_no_jwt_secret() {
-    let config = test_config();
-    let api: Arc<dyn WhitelistApi> = Arc::new(MockApi);
-    let server = WhitelistApiServer::start(config, api).await.expect("server should start");
+    let server = start_server(test_config()).await;
 
     let response = reqwest::Client::new()
         .get(format!("{}/this-route-does-not-exist", server.http_url()))

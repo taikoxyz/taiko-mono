@@ -1,5 +1,9 @@
 [default]
 # False positives
+extend-ignore-re = [
+  '--inh-caps\b',
+  '"signature": "[A-Za-z0-9+/]{87}="',
+]
 extend-ignore-identifiers-re = [
   "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG",
   "bafybeiegdqpwx3he5dvoxqklspdjekjepjcobfaakyficksratn73qbbyy",

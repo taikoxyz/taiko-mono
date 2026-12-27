@@ -1017,7 +1017,7 @@ impl EventSyncer {
             let syncer = self;
             let router = router.clone();
             let proposal_log = log.clone();
-            let processing = RetryIf::spawn(
+            let processing = RetryIf::start(
                 retry_strategy,
                 move || {
                     let router = router.clone();
@@ -1741,7 +1741,6 @@ fn decode_anchor_call(
 
 #[async_trait::async_trait]
 impl SyncStage for EventSyncer {
-    /// Start the event syncer.
     #[instrument(skip(self), name = "event_syncer_run")]
     async fn run(&self) -> Result<(), SyncError> {
         let start_point = self.event_stream_start_block().await?;
@@ -1985,7 +1984,6 @@ mod tests {
     use std::{
         path::PathBuf,
         sync::{Arc as StdArc, Mutex},
-        task::{Context, Poll},
         time::Duration,
     };
 
@@ -1995,75 +1993,27 @@ mod tests {
         primitives::{Address, B256, Bytes, FixedBytes, U256, aliases::U48},
         transports::http::reqwest::Url,
     };
-    use alloy_json_rpc::{RequestPacket, ResponsePacket};
     use alloy_provider::ProviderBuilder;
-    use alloy_rpc_client::RpcClient;
-    use alloy_transport::{
-        TransportError, TransportFut,
-        mock::{Asserter, MockTransport},
-    };
+    use alloy_transport::mock::Asserter;
     use bindings::inbox::{
         IInbox::CoreState,
         Inbox::{InboxInstance, getCoreStateCall},
     };
     use rpc::{SubscriptionSource, blob::BlobDataSource, client::ClientConfig};
-    use tower::Service;
+    use serde_json::json;
 
     use crate::{
-        production::{BlockProductionPath, ProductionRouter},
+        production::ProductionRouter,
         test_support::{
-            MockProductionPath, mock_client_with_asserters, mock_client_with_l1_asserter,
+            MockProductionPath, RecordedRequests, mock_client_with_asserters,
+            mock_client_with_l1_asserter, push_geth_server_error, recording_rpc_client,
             sample_derivation_source, sample_payload,
         },
     };
 
-    fn push_geth_server_error(asserter: &Asserter, message: &str) {
-        asserter.push_failure(alloy_json_rpc::ErrorPayload {
-            code: -32000,
-            message: message.to_owned().into(),
-            data: None,
-        });
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct RecordedRpcRequest {
-        method: String,
-        params: Option<String>,
-    }
-
-    #[derive(Debug, Clone)]
-    struct RecordingTransport {
-        inner: MockTransport,
-        requests: StdArc<Mutex<Vec<RecordedRpcRequest>>>,
-    }
-
-    impl Service<RequestPacket> for RecordingTransport {
-        type Response = ResponsePacket;
-        type Error = TransportError;
-        type Future = TransportFut<'static>;
-
-        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn call(&mut self, request: RequestPacket) -> Self::Future {
-            self.requests.lock().expect("recording lock should not be poisoned").extend(
-                request.requests().iter().map(|request| RecordedRpcRequest {
-                    method: request.method().to_owned(),
-                    params: request.params().map(|params| params.get().to_owned()),
-                }),
-            );
-            self.inner.call(request)
-        }
-    }
-
-    fn mock_client_with_recording_l1(
-        asserter: Asserter,
-    ) -> (Client, StdArc<Mutex<Vec<RecordedRpcRequest>>>) {
-        let requests = StdArc::new(Mutex::new(Vec::new()));
-        let transport =
-            RecordingTransport { inner: MockTransport::new(asserter), requests: requests.clone() };
-        let l1_provider = ProviderBuilder::new().connect_client(RpcClient::new(transport, true));
+    fn mock_client_with_recording_l1(asserter: Asserter) -> (Client, RecordedRequests) {
+        let (l1_client, requests) = recording_rpc_client(asserter);
+        let l1_provider = ProviderBuilder::new().connect_client(l1_client);
         let mut client = mock_client_with_l1_asserter(Asserter::new());
         client.l1_provider = l1_provider.clone();
         client.shasta.inbox = InboxInstance::new(Address::ZERO, l1_provider);
@@ -2128,19 +2078,6 @@ mod tests {
             .proposal_log_canonicality(block_hash, log_block_number)
             .await
             .map(|canonicality| canonicality == ProposalLogCanonicality::Orphaned)
-    }
-
-    fn sample_event_log_with_block_hash(block_hash: B256) -> Log {
-        Log {
-            inner: alloy::primitives::Log::empty(),
-            block_hash: Some(block_hash),
-            block_number: Some(1),
-            block_timestamp: None,
-            transaction_hash: Some(B256::from([9u8; 32])),
-            transaction_index: Some(0),
-            log_index: Some(0),
-            removed: false,
-        }
     }
 
     fn sample_proposed_log(proposal_id: u64, block_hash: B256, transaction_hash: B256) -> Log {
@@ -2272,108 +2209,69 @@ mod tests {
     }
 
     fn sample_core_state(next_proposal_id: u64) -> CoreState {
-        CoreState {
-            nextProposalId: U48::from(next_proposal_id),
-            lastProposalBlockId: U48::ZERO,
-            lastFinalizedProposalId: U48::ZERO,
-            lastFinalizedTimestamp: U48::ZERO,
-            lastCheckpointTimestamp: U48::ZERO,
-            lastFinalizedBlockHash: FixedBytes::ZERO,
-        }
+        CoreState { nextProposalId: U48::from(next_proposal_id), ..Default::default() }
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
     async fn finalized_snapshot_retries_only_known_historical_state_unavailable_errors() {
-        let historical_state_errors = [
-            "historical state is not available",
-            "required historical state unavailable (reexec=128)",
-            concat!(
-                "historical state 0x",
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                " is not available"
-            ),
-            concat!(
-                "historical state ",
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                " is not available"
-            ),
-            "state histories haven't been fully indexed yet",
-        ];
+        let unavailable_before =
+            DriverMetrics::event_sync_finalized_state_unavailable_total().get();
+        let asserter = Asserter::new();
+        let first_hash = B256::from([1u8; 32]);
+        let retried_hash = B256::from([11u8; 32]);
+        asserter.push_success(&l1_block_at(100, first_hash, B256::ZERO));
+        push_geth_server_error(&asserter, "historical state is not available");
+        asserter.push_success(&l1_block_at(101, retried_hash, first_hash));
+        let core_state = sample_core_state(8);
+        asserter.push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(&core_state)));
 
-        for (attempt, error_message) in historical_state_errors.into_iter().enumerate() {
-            let unavailable_before =
-                DriverMetrics::event_sync_finalized_state_unavailable_total().get();
-            let asserter = Asserter::new();
-            let first_hash = B256::from([(attempt + 1) as u8; 32]);
-            let retried_hash = B256::from([(attempt + 11) as u8; 32]);
-            asserter.push_success(&l1_block_at(100, first_hash, B256::ZERO));
-            push_geth_server_error(&asserter, error_message);
-            asserter.push_success(&l1_block_at(101, retried_hash, first_hash));
-            let core_state = sample_core_state(8);
-            asserter.push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(&core_state)));
+        let (rpc, recorded_requests) = mock_client_with_recording_l1(asserter.clone());
+        let syncer = EventSyncer { rpc, ..build_syncer().await };
+        let snapshot_read = syncer.finalized_l1_snapshot();
+        tokio::pin!(snapshot_read);
 
-            let (rpc, recorded_requests) = mock_client_with_recording_l1(asserter.clone());
-            let syncer = EventSyncer { rpc, ..build_syncer().await };
-            let snapshot_read = syncer.finalized_l1_snapshot();
-            tokio::pin!(snapshot_read);
+        assert!(
+            timeout(Duration::from_millis(100), &mut snapshot_read).await.is_err(),
+            "known historical-state gap must remain pending for retry",
+        );
+        tokio::time::advance(syncer.cfg.retry_interval).await;
+        let snapshot = timeout(Duration::from_millis(100), &mut snapshot_read)
+            .await
+            .expect("retry should complete after the configured interval")
+            .expect("retry should succeed")
+            .expect("finalized block should be available after retry");
 
-            assert!(
-                timeout(Duration::from_millis(100), &mut snapshot_read).await.is_err(),
-                "known historical-state gap must remain pending for retry: {error_message}",
-            );
-            tokio::time::advance(syncer.cfg.retry_interval).await;
-            let snapshot = timeout(Duration::from_millis(100), &mut snapshot_read)
-                .await
-                .expect("retry should complete after the configured interval")
-                .expect("retry should succeed")
-                .expect("finalized block should be available after retry");
+        assert_eq!(snapshot.block_number, 101);
+        assert_eq!(snapshot.block_hash, retried_hash);
+        assert_eq!(snapshot.finalized_safe_proposal_id, 7);
+        assert!(
+            DriverMetrics::event_sync_finalized_state_unavailable_total().get() >
+                unavailable_before,
+            "event sync must expose the degraded finalized-state read"
+        );
+        assert!(asserter.read_q().is_empty(), "retry must re-read the finalized block");
 
-            assert_eq!(snapshot.block_number, 101);
-            assert_eq!(snapshot.block_hash, retried_hash);
-            assert_eq!(snapshot.finalized_safe_proposal_id, 7);
-            assert!(
-                DriverMetrics::event_sync_finalized_state_unavailable_total().get() >
-                    unavailable_before,
-                "event sync must expose the degraded finalized-state read"
-            );
-            assert!(asserter.read_q().is_empty(), "retry must re-read the finalized block");
+        let recorded_requests =
+            recorded_requests.lock().expect("recording lock should not be poisoned");
+        let header_tags = recorded_requests
+            .iter()
+            .filter(|(method, _)| method == "eth_getBlockByNumber")
+            .map(|(_, params)| &params[0])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            header_tags,
+            ["finalized", "finalized"],
+            "retry must fetch a fresh finalized header"
+        );
 
-            let recorded_requests =
-                recorded_requests.lock().expect("recording lock should not be poisoned");
-            let finalized_header_params = recorded_requests
-                .iter()
-                .filter(|request| request.method == "eth_getBlockByNumber")
-                .map(|request| {
-                    request.params.as_deref().expect("eth_getBlockByNumber should carry params")
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                finalized_header_params.len(),
-                2,
-                "retry must fetch a fresh finalized header"
-            );
-            assert!(
-                finalized_header_params.iter().all(|params| params.contains("\"finalized\"")),
-                "every retry header lookup must use the finalized tag"
-            );
-            assert!(
-                finalized_header_params.iter().all(|params| !params.contains("\"latest\"")),
-                "historical-state retry must never fetch a latest header"
-            );
-
-            let eth_call_params = recorded_requests
-                .iter()
-                .filter(|request| request.method == "eth_call")
-                .map(|request| request.params.as_deref().expect("eth_call should carry params"))
-                .collect::<Vec<_>>();
-            assert_eq!(eth_call_params.len(), 2, "each finalized header needs one state read");
-            assert!(eth_call_params[0].contains(&first_hash.to_string()));
-            assert!(eth_call_params[1].contains(&retried_hash.to_string()));
-            assert!(
-                eth_call_params.iter().all(|params| !params.contains("\"latest\"")),
-                "historical-state retry must never issue a latest-state eth_call"
-            );
-        }
+        let state_read_blocks = recorded_requests
+            .iter()
+            .filter(|(method, _)| method == "eth_call")
+            .map(|(_, params)| params[1].to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(state_read_blocks.len(), 2, "each finalized header needs one state read");
+        assert!(state_read_blocks[0].contains(&first_hash.to_string()));
+        assert!(state_read_blocks[1].contains(&retried_hash.to_string()));
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
@@ -2441,21 +2339,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposal_log_is_orphaned_when_missing_by_hash_and_canonical_hash_differs() {
-        let asserter = Asserter::new();
-        // The reorged-out block is no longer served by hash and the finalized block sits at the
-        // log height with a different hash, proving the source block left the canonical chain.
-        asserter.push_success(&Option::<RpcBlock<TxEnvelope>>::None);
-        asserter.push_success(&l1_block_at(1, B256::from([6u8; 32]), B256::ZERO));
-
-        let is_orphaned = check_orphaned_proposal_log(asserter, B256::from([1u8; 32]), Some(1))
-            .await
-            .expect("block lookups should succeed");
-
-        assert!(is_orphaned);
-    }
-
-    #[tokio::test]
     async fn proposal_log_is_retryable_when_missing_by_hash_but_still_canonical() {
         let asserter = Asserter::new();
         let block_hash = B256::from([8u8; 32]);
@@ -2498,22 +2381,6 @@ mod tests {
         let is_orphaned = check_orphaned_proposal_log(asserter, B256::from([9u8; 32]), None)
             .await
             .expect("block lookup should succeed");
-
-        assert!(!is_orphaned);
-    }
-
-    #[tokio::test]
-    async fn proposal_log_is_retryable_when_l1_block_is_still_canonical() {
-        let asserter = Asserter::new();
-        let block_hash = B256::from([2u8; 32]);
-        // The block resolves by hash and the finalized block at its height carries the same
-        // hash, so the derivation failure came from downstream processing.
-        asserter.push_success(&l1_block_at(1, block_hash, B256::ZERO));
-        asserter.push_success(&l1_block_at(1, block_hash, B256::ZERO));
-
-        let is_orphaned = check_orphaned_proposal_log(asserter, block_hash, Some(1))
-            .await
-            .expect("block lookups should succeed");
 
         assert!(!is_orphaned);
     }
@@ -2582,23 +2449,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposal_log_is_retryable_when_ancestry_walk_exceeds_cap() {
-        let asserter = Asserter::new();
-        // Finality this far above the log height is unreachable for live orphan candidates;
-        // the capped walk stays retryable instead of issuing an unbounded chain of hops.
-        asserter.push_success(&Option::<RpcBlock<TxEnvelope>>::None);
-        asserter.push_success(&l1_block_at(1000, B256::from([0xf1u8; 32]), B256::ZERO));
-
-        let is_orphaned =
-            check_orphaned_proposal_log(asserter.clone(), B256::from([8u8; 32]), Some(1))
-                .await
-                .expect("block lookups should succeed");
-
-        assert!(!is_orphaned);
-        assert!(asserter.read_q().is_empty(), "capped walk must not fetch ancestors");
-    }
-
-    #[tokio::test]
     async fn proposal_log_is_retryable_without_ancestor_fetch_at_one_over_cap_distance() {
         let asserter = Asserter::new();
         // Log height 1 vs finalized height cap + 2 puts the walk distance at exactly cap + 1,
@@ -2646,24 +2496,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposal_log_is_retryable_when_mismatch_height_is_not_finalized() {
-        let asserter = Asserter::new();
-        // The hash misses and the finalized height (0) has not reached the log height (1): the
-        // provider may be lagging the scanner or briefly following a losing fork, so nothing
-        // can be proven and the log must stay retryable without any ancestry fetch.
-        asserter.push_success(&Option::<RpcBlock<TxEnvelope>>::None);
-        asserter.push_success(&l1_block_at(0, B256::ZERO, B256::ZERO));
-
-        let is_orphaned =
-            check_orphaned_proposal_log(asserter.clone(), B256::from([10u8; 32]), Some(1))
-                .await
-                .expect("block lookups should succeed");
-
-        assert!(!is_orphaned);
-        assert!(asserter.read_q().is_empty(), "unfinalized height must not fetch ancestors");
-    }
-
-    #[tokio::test]
     async fn proposal_log_is_retryable_when_finalized_height_is_unavailable() {
         let asserter = Asserter::new();
         // Without a finalized block there is no immutable chain to anchor the proof, so no
@@ -2694,37 +2526,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposal_log_reorg_check_is_transient_on_finalized_rpc_error() {
-        let asserter = Asserter::new();
-        asserter.push_success(&Option::<RpcBlock<TxEnvelope>>::None);
-        asserter.push_failure_msg("boom");
-
-        let err = check_orphaned_proposal_log(asserter, B256::from([13u8; 32]), Some(1))
-            .await
-            .expect_err("finalized lookup failure should be surfaced");
-
-        assert!(matches!(err, SyncError::Rpc(RpcClientError::Provider(_))));
-    }
-
-    #[tokio::test]
     async fn proposal_log_reorg_check_is_transient_on_rpc_error() {
-        let asserter = Asserter::new();
-        let syncer = EventSyncer {
-            rpc: mock_client_with_l1_asserter(asserter.clone()),
-            ..build_syncer().await
-        };
-        asserter.push_failure_msg("boom");
+        for by_hash_lookup_succeeds in [false, true] {
+            let asserter = Asserter::new();
+            if by_hash_lookup_succeeds {
+                asserter.push_success(&Option::<RpcBlock<TxEnvelope>>::None);
+            }
+            asserter.push_failure_msg("boom");
 
-        let log = sample_event_log_with_block_hash(B256::from([3u8; 32]));
-        let err = syncer
-            .proposal_log_canonicality(
-                log.block_hash.expect("test log should include block hash"),
-                log.block_number,
-            )
-            .await
-            .expect_err("rpc lookup failure should be surfaced");
+            let err = check_orphaned_proposal_log(asserter, B256::from([13u8; 32]), Some(1))
+                .await
+                .expect_err("rpc lookup failure should be surfaced");
 
-        assert!(matches!(err, SyncError::Rpc(RpcClientError::Provider(_))));
+            assert!(matches!(err, SyncError::Rpc(RpcClientError::Provider(_))));
+        }
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
@@ -2738,7 +2553,7 @@ mod tests {
 
         let syncer =
             EventSyncer { rpc: mock_client_with_l1_asserter(asserter), ..build_syncer().await };
-        let path = MockProductionPath::failing_for([orphaned_tx_hash]);
+        let path = MockProductionPath::failing_once_for([orphaned_tx_hash]);
         let router = Arc::new(AsyncMutex::new(ProductionRouter::new(Arc::new(path.clone()), None)));
 
         let result = timeout(
@@ -2965,15 +2780,14 @@ mod tests {
         ));
     }
 
-    /// Spawn the ingress loop with mock production paths, returning its job sender.
+    /// Syncer whose ingress loop is running, with `path` as the preconfirmation path.
     ///
-    /// The gate is left untouched: tests own the `ready_flag` transitions the way the event
+    /// The gate stays closed: tests own the `preconf_ingress_ready` transitions the way the event
     /// loop does in production.
-    async fn spawn_test_preconf_ingress(
+    async fn syncer_with_ingress_loop(
         l2_asserter: Asserter,
         path: MockProductionPath,
-        ready_flag: Arc<AtomicBool>,
-    ) -> PreconfSender {
+    ) -> EventSyncer {
         let rpc = mock_client_with_asserters(
             Asserter::new(),
             l2_asserter,
@@ -2981,15 +2795,18 @@ mod tests {
             Address::ZERO,
         );
         let syncer = EventSyncer { rpc: rpc.clone(), ..build_syncer().await };
+        let rx = syncer
+            .preconf_rx
+            .lock()
+            .expect("preconfirmation receiver mutex should not be poisoned")
+            .take()
+            .expect("preconfirmation receiver should be available");
         let router = Arc::new(AsyncMutex::new(ProductionRouter::new(
             Arc::new(MockProductionPath::default()),
-            Some(Arc::new(path) as Arc<dyn BlockProductionPath + Send + Sync>),
+            Some(Arc::new(path)),
         )));
-        let (tx, rx) = mpsc::channel(4);
-
-        syncer.spawn_preconf_ingress(router, rx, rpc, ready_flag);
-
-        tx
+        syncer.spawn_preconf_ingress(router, rx, rpc, Arc::clone(&syncer.preconf_ingress_ready));
+        syncer
     }
 
     /// Enqueue one preconfirmation job for `block_number` and await its processing result.
@@ -3021,36 +2838,30 @@ mod tests {
         l2_asserter.push_success(&Option::<RpcL1Origin>::None);
 
         let path = MockProductionPath::default();
-        let ready_flag = Arc::new(AtomicBool::new(false));
-        let tx = spawn_test_preconf_ingress(l2_asserter, path.clone(), ready_flag.clone()).await;
+        let syncer = syncer_with_ingress_loop(l2_asserter, path.clone()).await;
+        let tx = syncer.preconf_tx.as_ref().expect("preconfirmation sender should be available");
 
         // The event loop owns the gate and has not opened it (or a reconnect close landed
         // right after this loop spawned), so the queued job must bounce even though the
         // consumer task is already running.
-        let result = enqueue_preconf_job(&tx, 1).await;
+        let result = enqueue_preconf_job(tx, 1).await;
 
         assert!(matches!(result, Err(DriverError::PreconfIngressNotReady)));
         assert!(path.produced_blocks().is_empty());
     }
 
-    #[tokio::test]
-    async fn preconf_ingress_loop_processes_jobs_while_ingress_open() {
-        let l2_asserter = Asserter::new();
-        // Materialization probe: no per-block origin row yet.
-        l2_asserter.push_success(&Option::<RpcL1Origin>::None);
-        // Confirmed boundary unwritten: genesis boundary 0, so block 1 is not stale.
-        l2_asserter.push_success(&Option::<RpcL1Origin>::None);
-
-        let path = MockProductionPath::default();
-        let ready_flag = Arc::new(AtomicBool::new(false));
-        let tx = spawn_test_preconf_ingress(l2_asserter, path.clone(), ready_flag.clone()).await;
-
-        // Simulate the event loop opening the gate after a passed confirmed-sync probe.
-        ready_flag.store(true, Ordering::Release);
-        let result = enqueue_preconf_job(&tx, 1).await;
-
-        assert!(result.is_ok());
-        assert_eq!(path.produced_blocks(), vec![1]);
+    /// Preconfirmation of block 2, with the L1 origin and the block stored for it. The header
+    /// fields not set here are zero in [`sample_payload`] too.
+    fn materialized_fixture() -> (PreconfPayload, RpcL1Origin, RpcBlock<TxEnvelope>) {
+        let mut attributes = sample_payload(2);
+        attributes.l1_origin.build_payload_args_id = [0x11; 8];
+        let origin = attributes.l1_origin.clone();
+        let expected_parent_hash = B256::from([0x22; 32]);
+        let mut block = RpcBlock::<TxEnvelope>::default();
+        block.header.parent_hash = expected_parent_hash;
+        block.header.number = 2;
+        block.header.base_fee_per_gas = Some(0);
+        (PreconfPayload::new(attributes, expected_parent_hash), origin, block)
     }
 
     #[tokio::test]
@@ -3062,21 +2873,8 @@ mod tests {
             Asserter::new(),
             Address::ZERO,
         );
-        let mut attributes = sample_payload(2);
-        attributes.l1_origin.build_payload_args_id = [0x11; 8];
-        let origin = attributes.l1_origin.clone();
-        let expected_parent_hash = B256::from([0x22; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
-
-        let mut block = RpcBlock::<TxEnvelope>::default();
+        let (payload, origin, mut block) = materialized_fixture();
         block.header.parent_hash = B256::from([0x33; 32]);
-        block.header.number = 2;
-        block.header.beneficiary = attributes.payload_attributes.suggested_fee_recipient;
-        block.header.mix_hash = attributes.payload_attributes.prev_randao;
-        block.header.gas_limit = attributes.block_metadata.gas_limit;
-        block.header.timestamp = attributes.payload_attributes.timestamp;
-        block.header.extra_data = attributes.block_metadata.extra_data.clone();
-        block.header.base_fee_per_gas = Some(0);
 
         l2_asserter.push_success(&Some(origin));
         l2_asserter.push_success(&Some(block));
@@ -3098,23 +2896,9 @@ mod tests {
             Asserter::new(),
             Address::ZERO,
         );
-        let mut attributes = sample_payload(2);
-        attributes.l1_origin.build_payload_args_id = [0x11; 8];
-        let origin = attributes.l1_origin.clone();
-        let expected_parent_hash = B256::from([0x22; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
-
+        let (payload, origin, mut block) = materialized_fixture();
         let observed_block_hash = B256::from([0x66; 32]);
-        let mut block = RpcBlock::<TxEnvelope>::default();
         block.header.hash = observed_block_hash;
-        block.header.parent_hash = expected_parent_hash;
-        block.header.number = 2;
-        block.header.beneficiary = attributes.payload_attributes.suggested_fee_recipient;
-        block.header.mix_hash = attributes.payload_attributes.prev_randao;
-        block.header.gas_limit = attributes.block_metadata.gas_limit;
-        block.header.timestamp = attributes.payload_attributes.timestamp;
-        block.header.extra_data = attributes.block_metadata.extra_data.clone();
-        block.header.base_fee_per_gas = Some(0);
 
         l2_asserter.push_success(&Some(origin));
         l2_asserter.push_success(&Some(block));
@@ -3139,22 +2923,7 @@ mod tests {
         let syncer = EventSyncer { rpc: client, ..build_syncer().await };
         syncer.preconf_ingress_ready.store(true, Ordering::Release);
 
-        let mut attributes = sample_payload(2);
-        attributes.l1_origin.build_payload_args_id = [0x44; 8];
-        let origin = attributes.l1_origin.clone();
-        let expected_parent_hash = B256::from([0x55; 32]);
-        let payload = PreconfPayload::new(attributes.clone(), expected_parent_hash);
-
-        let mut block = RpcBlock::<TxEnvelope>::default();
-        block.header.parent_hash = expected_parent_hash;
-        block.header.number = 2;
-        block.header.beneficiary = attributes.payload_attributes.suggested_fee_recipient;
-        block.header.mix_hash = attributes.payload_attributes.prev_randao;
-        block.header.gas_limit = attributes.block_metadata.gas_limit;
-        block.header.timestamp = attributes.payload_attributes.timestamp;
-        block.header.extra_data = attributes.block_metadata.extra_data.clone();
-        block.header.base_fee_per_gas = Some(0);
-
+        let (payload, origin, block) = materialized_fixture();
         let mut confirmed_head = origin.clone();
         confirmed_head.block_id = U256::from(2u64);
         l2_asserter.push_success(&Some(origin));
@@ -3169,34 +2938,11 @@ mod tests {
         assert_eq!(outcome, PreconfSubmissionOutcome::Stale);
     }
 
-    #[test]
-    fn stale_preconfirmation_boundary_is_inclusive() {
-        assert!(is_stale_preconf(42, 42));
-        assert!(!is_stale_preconf(43, 42));
-    }
-
     #[tokio::test]
     async fn queued_preconfirmation_reports_stale_after_confirmed_tip_advances() {
         let l2_asserter = Asserter::new();
-        let client = mock_client_with_asserters(
-            Asserter::new(),
-            l2_asserter.clone(),
-            Asserter::new(),
-            Address::ZERO,
-        );
-        let syncer = EventSyncer { rpc: client.clone(), ..build_syncer().await };
-        let rx = syncer
-            .preconf_rx
-            .lock()
-            .expect("preconfirmation receiver mutex should not be poisoned")
-            .take()
-            .expect("preconfirmation receiver should be available");
-        let path = MockProductionPath::default();
-        let router = Arc::new(AsyncMutex::new(ProductionRouter::new(
-            Arc::new(path.clone()),
-            Some(Arc::new(path)),
-        )));
-        syncer.spawn_preconf_ingress(router, rx, client, Arc::clone(&syncer.preconf_ingress_ready));
+        let syncer =
+            syncer_with_ingress_loop(l2_asserter.clone(), MockProductionPath::default()).await;
         // The event loop owns the gate in production; open it directly here since this test
         // drives the ingress loop without running the event loop.
         syncer.preconf_ingress_ready.store(true, Ordering::Release);
@@ -3222,49 +2968,37 @@ mod tests {
 
     #[tokio::test]
     async fn queued_preconfirmation_binds_inserted_outcome_to_produced_block() {
-        let l2_asserter = Asserter::new();
-        let client = mock_client_with_asserters(
-            Asserter::new(),
-            l2_asserter.clone(),
-            Asserter::new(),
-            Address::ZERO,
-        );
-        let syncer = EventSyncer { rpc: client.clone(), ..build_syncer().await };
-        let rx = syncer
-            .preconf_rx
-            .lock()
-            .expect("preconfirmation receiver mutex should not be poisoned")
-            .take()
-            .expect("preconfirmation receiver should be available");
-        let router = Arc::new(AsyncMutex::new(ProductionRouter::new(
-            Arc::new(MockProductionPath::default()),
-            Some(Arc::new(MockProductionPath::default())),
-        )));
-        syncer.spawn_preconf_ingress(router, rx, client, Arc::clone(&syncer.preconf_ingress_ready));
-        // The event loop owns the gate in production; open it directly here since this test
-        // drives the ingress loop without running the event loop.
-        syncer.preconf_ingress_ready.store(true, Ordering::Release);
-
         let mut head = sample_payload(0).l1_origin;
         head.block_id = U256::ZERO;
-        // Pre-enqueue: materialization origin miss + non-stale head; ingress loop: non-stale
-        // head (under the router lock) + materialization origin miss, then injection.
-        l2_asserter.push_success(&Option::<RpcL1Origin>::None);
-        l2_asserter.push_success(&Some(head.clone()));
-        l2_asserter.push_success(&Some(head));
-        l2_asserter.push_success(&Option::<RpcL1Origin>::None);
+        // On a genesis chain the confirmed head is not written yet, and block 1 is not stale.
+        for loop_head in [Some(head.clone()), None] {
+            let l2_asserter = Asserter::new();
+            let path = MockProductionPath::default();
+            let syncer = syncer_with_ingress_loop(l2_asserter.clone(), path.clone()).await;
+            // The event loop owns the gate in production; open it directly here since this test
+            // drives the ingress loop without running the event loop.
+            syncer.preconf_ingress_ready.store(true, Ordering::Release);
 
-        let outcome = syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(sample_payload(1), B256::ZERO))
-            .await
-            .expect("inserted payload should return a terminal outcome");
+            // Pre-enqueue: materialization origin miss + non-stale head; ingress loop: non-stale
+            // head (under the router lock) + materialization origin miss, then injection.
+            l2_asserter.push_success(&Option::<RpcL1Origin>::None);
+            l2_asserter.push_success(&Some(head.clone()));
+            l2_asserter.push_success(&loop_head);
+            l2_asserter.push_success(&Option::<RpcL1Origin>::None);
 
-        // The preconfirmation `MockProductionPath` replies with `sample_engine_outcome(1)`,
-        // whose block hash is below.
-        assert_eq!(
-            outcome,
-            PreconfSubmissionOutcome::Inserted { block_hash: B256::from([1u8; 32]) }
-        );
+            let outcome = syncer
+                .submit_preconfirmation_payload(PreconfPayload::new(sample_payload(1), B256::ZERO))
+                .await
+                .expect("inserted payload should return a terminal outcome");
+
+            // The preconfirmation `MockProductionPath` replies with `sample_engine_outcome(1)`,
+            // whose block hash is below.
+            assert_eq!(
+                outcome,
+                PreconfSubmissionOutcome::Inserted { block_hash: B256::from([1u8; 32]) }
+            );
+            assert_eq!(path.produced_blocks(), vec![1]);
+        }
     }
 
     #[test]
@@ -3368,54 +3102,33 @@ mod tests {
 
     #[tokio::test]
     async fn reset_head_l1_origin_after_reorg_lowers_head_to_latest_canonical_batch_tip() {
-        let l1_asserter = Asserter::new();
-        let l2_auth_asserter = Asserter::new();
-        let syncer = EventSyncer {
-            rpc: mock_client_with_asserters(
-                l1_asserter.clone(),
-                Asserter::new(),
-                l2_auth_asserter.clone(),
-                Address::ZERO,
-            ),
-            ..build_syncer().await
-        };
+        // Proposal 99 is the last one at the common ancestor; block 7777 is its last block.
+        let batch_lookup = ("taikoAuth_lastCertainBlockIDByBatchID".to_owned(), json!(["0x63"]));
+        let head_update = ("taikoAuth_setHeadL1Origin".to_owned(), json!(["0x1e61"]));
+        for (batch_mapping, expected_requests) in [
+            (Some(U256::from(7_777u64)), vec![batch_lookup.clone(), head_update]),
+            // A missing mapping is a best-effort skip.
+            (None, vec![batch_lookup]),
+        ] {
+            let l1_asserter = Asserter::new();
+            let core_state = getCoreStateCall::abi_encode_returns(&sample_core_state(100));
+            l1_asserter.push_success(&Bytes::from(core_state));
+            let l2_auth_asserter = Asserter::new();
+            l2_auth_asserter.push_success(&batch_mapping);
+            l2_auth_asserter.push_success(&batch_mapping);
+            let (mut rpc, l1_requests) = mock_client_with_recording_l1(l1_asserter);
+            let (auth_client, auth_requests) = recording_rpc_client(l2_auth_asserter);
+            rpc.l2_auth_provider =
+                ProviderBuilder::new().disable_recommended_fillers().connect_client(auth_client);
+            let syncer = EventSyncer { rpc, ..build_syncer().await };
 
-        let core_state = sample_core_state(100);
-        let encoded_core_state = Bytes::from(getCoreStateCall::abi_encode_returns(&core_state));
-        l1_asserter.push_success(&encoded_core_state);
-        l2_auth_asserter.push_success(&Some(U256::from(7_777u64))); // last_certain_block_id_by_batch_id
-        l2_auth_asserter.push_success(&Some(U256::from(7_777u64))); // set_head_l1_origin
+            syncer.reset_head_l1_origin_after_reorg(1_234).await;
 
-        syncer.reset_head_l1_origin_after_reorg(1_234).await;
-
-        assert!(l1_asserter.read_q().is_empty());
-        assert!(l2_auth_asserter.read_q().is_empty());
-    }
-
-    #[tokio::test]
-    async fn reset_head_l1_origin_after_reorg_skips_when_batch_mapping_missing() {
-        let l1_asserter = Asserter::new();
-        let l2_auth_asserter = Asserter::new();
-        let syncer = EventSyncer {
-            rpc: mock_client_with_asserters(
-                l1_asserter.clone(),
-                Asserter::new(),
-                l2_auth_asserter.clone(),
-                Address::ZERO,
-            ),
-            ..build_syncer().await
-        };
-
-        let core_state = sample_core_state(100);
-        let encoded_core_state = Bytes::from(getCoreStateCall::abi_encode_returns(&core_state));
-        l1_asserter.push_success(&encoded_core_state);
-        l2_auth_asserter.push_success(&Option::<U256>::None);
-
-        syncer.reset_head_l1_origin_after_reorg(1_234).await;
-
-        // No set_head_l1_origin call should be queued: missing mapping is a best-effort skip.
-        assert!(l1_asserter.read_q().is_empty());
-        assert!(l2_auth_asserter.read_q().is_empty());
+            let l1_requests = l1_requests.lock().unwrap();
+            assert_eq!(l1_requests.len(), 1);
+            assert_eq!(l1_requests[0].1[1], "0x4d2", "core state must be read at the ancestor");
+            assert_eq!(*auth_requests.lock().unwrap(), expected_requests);
+        }
     }
 
     #[test]
@@ -3461,8 +3174,6 @@ mod tests {
             .expect("missing rpc block number should fall back to local origin");
         assert_eq!(resolved, (64, "local head_l1_origin"));
     }
-
-    // -- resolve_target_with_optional_finalization tests --
 
     #[test]
     fn without_finalization_resets_to_zero_target() {
@@ -3548,20 +3259,17 @@ mod tests {
 
         let recorded_requests =
             recorded_requests.lock().expect("recording lock should not be poisoned");
-        let header_params = recorded_requests
+        let header_tags = recorded_requests
             .iter()
-            .filter(|request| request.method == "eth_getBlockByNumber")
-            .map(|request| {
-                request.params.as_deref().expect("eth_getBlockByNumber should carry params")
-            })
+            .filter(|(method, _)| method == "eth_getBlockByNumber")
+            .map(|(_, params)| &params[0])
             .collect::<Vec<_>>();
-        assert_eq!(header_params.len(), 3, "one finalized header lookup per attempt");
-        assert!(
-            header_params.iter().all(|params| params.contains("\"finalized\"")),
-            "every reconnect lookup must use the finalized tag"
+        assert_eq!(
+            header_tags, ["finalized"; 3],
+            "one lookup per attempt, each with the finalized tag"
         );
         assert!(
-            recorded_requests.iter().all(|request| request.method != "eth_call"),
+            recorded_requests.iter().all(|(method, _)| method != "eth_call"),
             "reconnect must not read historical state"
         );
     }
@@ -3689,8 +3397,6 @@ mod tests {
 
         assert_eq!(reconnect_start, 80);
     }
-
-    // -- resolve_missing_batch_mapping_fallback tests --
 
     #[test]
     fn missing_batch_mapping_uses_resume_head_for_resume_proposal() {

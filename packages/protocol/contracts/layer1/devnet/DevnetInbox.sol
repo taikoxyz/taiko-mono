@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
+import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
 
 import "./DevnetInbox_Layout.sol"; // DO NOT DELETE
 
@@ -50,4 +51,18 @@ contract DevnetInbox is Inbox {
             0
         )
     { }
+
+    // ---------------------------------------------------------------
+    // External Functions
+    // ---------------------------------------------------------------
+
+    /// @inheritdoc Inbox
+    /// @dev Forced inclusion stays enabled on devnets, so that the client tests can cover it.
+    function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference)
+        external
+        payable
+        override
+    {
+        _saveForcedInclusion(_blobReference);
+    }
 }

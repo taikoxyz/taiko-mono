@@ -1,0 +1,689 @@
+//! `ProcessProposal`: every rejection, and its effect on `/status`.
+
+use std::time::Duration;
+
+use alloy_consensus::Header;
+use alloy_primitives::{Address, B256, Bytes, U256};
+
+use super::{
+    proposal::{
+        bft_time, hand_envelope, judge, jump, mid_epoch, next_height, prepare, prepare_req,
+        process, process_req, propose, rejected, set_anchor_age, validate,
+    },
+    *,
+};
+use crate::{
+    app::validate::Rejection,
+    engine::{EngineError, PayloadVerdict},
+    envelope::EtnaEnvelope,
+    l1::L1Error,
+    rules::RuleViolation,
+    test_utils::{edit_l1_header, rlp_list},
+};
+
+/// One in-place header mutation.
+type Mutation = dyn Fn(&mut Header);
+
+/// A mid-epoch app (next height plain) and the valid envelope it proposes for that height.
+async fn plain(fx: &Fixture, dir: &Path) -> (App<MockL1, MockEngine>, EtnaEnvelope) {
+    let mut app = mid_epoch(fx, dir, 5).await;
+    let env = propose(&mut app).await;
+    assert!(env.anchor.is_none());
+    (app, env)
+}
+
+/// Expects `env` to fail validation on `field` and to be rejected as `header_field`.
+async fn assert_header_field(app: &mut App<MockL1, MockEngine>, env: &EtnaEnvelope, field: &str) {
+    match validate(app, env) {
+        Err(Rejection::Rule(RuleViolation::HeaderField { field: got, .. })) => {
+            assert_eq!(got, field)
+        }
+        other => panic!("{field}: {other:?}"),
+    }
+    assert_eq!(rejected(app, env).await, "header_field", "{field}");
+}
+
+#[tokio::test]
+async fn transaction_count_and_garbage_are_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    let (h, t) = (next_height(&app), bft_time(&app));
+
+    let cases: [(Vec<Bytes>, &str, &str); 4] = [
+        (vec![], "zero txs", "placeholder_proposal"),
+        (vec![env.encode(), env.encode()], "two txs", "envelope"),
+        (vec![Bytes::from_static(&[0x01, 0xff, 0x00])], "garbage", "envelope"),
+        (vec![Bytes::from_static(&[0x02, 0xc0])], "wrong version", "envelope"),
+    ];
+    for (txs, case, label) in cases {
+        let req = process_req(&app, h, t, txs);
+        let resp = process(&mut app, req).await;
+        assert_eq!(resp, response::ProcessProposal::Reject, "{case}");
+        assert_eq!(app.halt.as_deref(), Some(label), "{case}");
+    }
+    let txs = vec![env.encode()];
+    let req = process_req(&app, h, t, txs.clone());
+    let resp = process(&mut app, req).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "the untouched envelope passes");
+    assert_eq!(app.halt, None, "an accepted proposal clears the halt reason");
+}
+
+/// Rejecting a placeholder must not mask the reason `/status` reports for the height.
+#[tokio::test]
+async fn placeholder_proposal_keeps_the_recorded_halt_reason() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let (h, t) = (next_height(&app), bft_time(&app));
+    let reject = response::ProcessProposal::Reject;
+
+    let req = process_req(&app, h, t, vec![]);
+    assert_eq!(process(&mut app, req).await, reject);
+    assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("placeholder_proposal"));
+
+    app.l1().state().fail = Some(L1Error::Rpc("down".into()));
+    let req = prepare_req(&app, h, t);
+    assert!(prepare(&mut app, req).await.is_empty());
+    assert_eq!(app.halt.as_deref(), Some("l1_error"));
+    let req = process_req(&app, h, t, vec![]);
+    assert_eq!(process(&mut app, req).await, reject);
+    assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("l1_error"));
+
+    let garbage = vec![Bytes::from_static(&[0x01, 0xff, 0x00])];
+    let req = process_req(&app, h, t, garbage);
+    assert_eq!(process(&mut app, req).await, reject);
+    assert_eq!(app.halt.as_deref(), Some("envelope"));
+}
+
+#[tokio::test]
+async fn wrong_height_number_and_parent_are_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+
+    let req = process_req(&app, next_height(&app) + 1, bft_time(&app), vec![env.encode()]);
+    assert_eq!(process(&mut app, req).await, response::ProcessProposal::Reject);
+    assert_eq!(app.halt.as_deref(), Some("height_mismatch"));
+
+    let mut bad = env.clone();
+    bad.block.header.number += 1;
+    assert_header_field(&mut app, &bad, "number").await;
+
+    let mut bad = env.clone();
+    bad.block.header.parent_hash = B256::repeat_byte(0x13);
+    assert_header_field(&mut app, &bad, "parent_hash").await;
+}
+
+#[tokio::test]
+async fn every_derived_header_field_is_checked() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    let pctg = |h: &mut Header| {
+        let mut extra = h.extra_data.to_vec();
+        extra[0] = 99; // basefeeSharingPctg
+        h.extra_data = extra.into();
+    };
+    let mutations: [(&str, &Mutation); 6] = [
+        ("timestamp", &|h| h.timestamp += 1),
+        ("extra_data", &pctg),
+        ("gas_limit", &|h| h.gas_limit += 1),
+        ("base_fee_per_gas", &|h| h.base_fee_per_gas = h.base_fee_per_gas.map(|f| f + 1)),
+        ("mix_hash", &|h| h.mix_hash = B256::repeat_byte(0x43)),
+        ("parent_beacon_block_root", &|h| h.parent_beacon_block_root = Some(B256::ZERO)),
+    ];
+    for (field, mutate) in mutations {
+        let mut bad = env.clone();
+        mutate(&mut bad.block.header);
+        assert_header_field(&mut app, &bad, field).await;
+    }
+}
+
+#[tokio::test]
+async fn generation_mismatch_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    let mut bad = env.clone();
+    bad.block.header.extra_data = crate::test_utils::extra_data(1, fx.genesis.l1_0);
+    assert_eq!(
+        validate(&app, &bad),
+        Err(Rejection::Rule(RuleViolation::GenerationMismatch { chain: 0, extra: 1 }))
+    );
+    assert_eq!(rejected(&mut app, &bad).await, "generation_mismatch");
+}
+
+#[tokio::test]
+async fn anchor_regression_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = initialized(&fx, dir.path()).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox);
+    let anchor = fx.anchor_state(app.l1(), 66);
+    jump(&mut app, fx.genesis.genesis_height + 5, anchor);
+
+    let witness = fx.anchor_witness(app.l1(), fx.genesis.l1_0);
+    let env = hand_envelope(&app, Some(witness));
+    assert_eq!(
+        validate(&app, &env).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorRegressed { parent: 66, anchor: 64 }))
+    );
+    assert_eq!(rejected(&mut app, &env).await, "anchor_regressed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn anchor_not_final_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    fx.plant_l1_block(app.l1(), 66, &fx.inbox); // canonical, not finalized
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    assert!(validate(&app, &env).is_ok(), "deterministically valid");
+    let started = tokio::time::Instant::now();
+    assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
+    assert_eq!(started.elapsed(), Duration::ZERO, "ProcessProposal never waits for finality");
+
+    // Accepted once this node's view catches up, as in a later round.
+    app.l1().set_finalized(66);
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+
+    // Final but not canonical: the own L1 holds another block 66.
+    let mut other = fx.anchor_witness(app.l1(), 66);
+    other.l1_header = edit_l1_header(&other.l1_header, |h| h.gas_used += 1);
+    app.l1().insert_header(other.l1_header.clone());
+    assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
+}
+
+/// An L1 header that does not parse.
+const UNPARSABLE: [u8; 2] = [0xc1, 0x80];
+
+/// The envelope of `env`'s block with the anchor item `[UNPARSABLE]`.
+fn unparsable_anchor_envelope(env: &EtnaEnvelope) -> Bytes {
+    let anchor = rlp_list(&[alloy_rlp::encode(Bytes::from_static(&UNPARSABLE))]);
+    let body = rlp_list(&[alloy_rlp::encode(&env.block), rlp_list(&[anchor])]);
+    [vec![crate::envelope::ENVELOPE_VERSION], body].concat().into()
+}
+
+/// Never waits on a number the proposer chose; FinalizeBlock still waits.
+#[tokio::test(start_paused = true)]
+async fn unparsable_anchor_the_own_l1_cannot_confirm_is_rejected_without_waiting() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut env) = plain(&fx, dir.path()).await;
+    let finalized = app.l1().state().finalized;
+    let (h, t) = (next_height(&app), bft_time(&app));
+    for (anchor, label) in
+        [(finalized + 1, "anchor_not_final"), ((1 << 48) - 1, "anchor_not_final"), (1, "envelope")]
+    {
+        env.block.header.extra_data = crate::test_utils::extra_data(0, anchor);
+        let req = process_req(&app, h, t, vec![unparsable_anchor_envelope(&env)]);
+        let resp = tokio::time::timeout(Duration::from_secs(60), process(&mut app, req.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("ProcessProposal waits forever for L1 block {anchor}"));
+        assert_eq!(resp, response::ProcessProposal::Reject, "anchor {anchor}");
+        assert_eq!(app.halt.as_deref(), Some(label), "anchor {anchor}");
+        let decided = super::proposal::finalize(&mut app, super::proposal::finalize_req(&req));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(60), decided).await.is_err(),
+            "FinalizeBlock waits for L1 block {anchor}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unparsable_anchor_with_an_own_l1_integrity_failure_halts() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut env) = plain(&fx, dir.path()).await;
+    let finalized = app.l1().state().finalized;
+    let malformed = L1Error::MalformedResponse("block without `hash`".into());
+    app.l1().state().canonical_script.push_back(Err(malformed));
+    env.block.header.extra_data = crate::test_utils::extra_data(0, finalized);
+    let tx = unparsable_anchor_envelope(&env);
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![tx]);
+    let result = app.handle(Request::ProcessProposal(req)).await;
+    assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "{result:?}");
+}
+
+#[tokio::test]
+async fn wrong_inbox_proof_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox_with(fx.genesis.genesis_height + 3));
+    let env = propose(&mut app).await;
+
+    let mut bad = env.clone();
+    let w = bad.anchor.as_mut().expect("the anchor moved");
+    w.inbox.storage[1].value += U256::from(1); // lastCheckpoint.height
+    assert!(matches!(validate(&app, &bad), Err(Rejection::Witness(_))));
+    assert_eq!(rejected(&mut app, &bad).await, "anchor_witness");
+
+    let mut bad = env.clone();
+    bad.anchor.as_mut().unwrap().inbox.address = Address::repeat_byte(0x22);
+    assert_eq!(rejected(&mut app, &bad).await, "anchor_witness");
+}
+
+/// The EL header reads `app` made after its first `from` engine calls.
+fn header_reads_since(app: &App<MockL1, MockEngine>, from: usize) -> Vec<u64> {
+    app.engine().calls()[from..]
+        .iter()
+        .filter_map(|call| match call {
+            EngineCall::HeaderByNumber(number) => Some(*number),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Genesis and parent hashes come from the committed state, a height between them from the EL.
+#[tokio::test]
+async fn anchored_checkpoint_on_the_local_chain_is_accepted() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let parent = app.state().unwrap().last_height;
+    for (number, checkpoint, reads) in
+        [(66, fx.genesis.genesis_height, vec![]), (67, 3, vec![3]), (68, parent, vec![])]
+    {
+        fx.advance_l1(app.l1(), number, &fx.inbox_with(checkpoint));
+        let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), number)));
+        let before = app.engine().calls().len();
+        let (resp, _) = judge(&mut app, &env).await;
+        assert_eq!(resp, response::ProcessProposal::Accept, "checkpoint {checkpoint}");
+        assert_eq!(header_reads_since(&app, before), reads, "checkpoint {checkpoint}");
+    }
+}
+
+/// Rejected before the EL executes it, although deterministically valid.
+#[tokio::test]
+async fn anchored_checkpoint_conflicting_with_the_local_chain_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let parent = app.state().unwrap().last_height;
+
+    fx.advance_l1(app.l1(), 66, &fx.inbox_with(parent + 1));
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    assert!(validate(&app, &env).is_ok(), "deterministically valid");
+    let before = app.engine().calls().len();
+    assert_eq!(rejected(&mut app, &env).await, "checkpoint_above_parent");
+    assert!(app.engine().calls()[before..].is_empty(), "refused without any EL call");
+
+    for (number, height) in [(67, 3), (68, parent)] {
+        let inbox = fx.inbox_at_checkpoint(height, B256::repeat_byte(0xc4));
+        fx.advance_l1(app.l1(), number, &inbox);
+        let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), number)));
+        let before = app.engine().calls().len();
+        assert_eq!(rejected(&mut app, &env).await, "checkpoint_conflict", "height {height}");
+        assert!(
+            !app.engine().calls()[before..]
+                .iter()
+                .any(|call| matches!(call, EngineCall::NewPayload(_))),
+            "never executed"
+        );
+    }
+    assert!(app.verdicts.0.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn checkpoint_lookup_failures_wait_without_a_false_rejection() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox_with(3));
+    let env = propose(&mut app).await;
+    assert!(env.anchor.is_some(), "the anchor moves");
+    {
+        let mut engine = app.engine().state();
+        engine.delay_script.push_back(app.opts.engine_timeout + Duration::from_secs(1));
+        engine.header_script.push_back(Err(EngineError::Transport("down".into())));
+    }
+    let before = app.engine().calls().len();
+    let (resp, _) = judge(&mut app, &env).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
+    assert!(app.engine().state().delay_script.is_empty(), "the first read ran out of time");
+    // The mock records a read once its delay ends, so the timed-out one is not listed.
+    assert_eq!(
+        header_reads_since(&app, before),
+        [5, 3],
+        "after the timed-out checkpoint read: the head read is down, then the checkpoint served"
+    );
+}
+
+#[tokio::test]
+async fn missing_required_witnesses_are_rejected() {
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+
+    // H_0 requires its anchor witness.
+    let mut app = initialized(&fx, dir.path()).await;
+    let env = propose(&mut app).await;
+    let mut bad = env.clone();
+    bad.anchor = None;
+    assert_eq!(validate(&app, &bad).map(|_| ()), Err(Rejection::MissingAnchorWitness));
+    assert_eq!(rejected(&mut app, &bad).await, "missing_anchor_witness");
+
+    // A moved anchor (per extraData) requires its witness.
+    let other_dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, other_dir.path(), 5).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox);
+    let mut bad = propose(&mut app).await;
+    bad.anchor = None;
+    assert_eq!(rejected(&mut app, &bad).await, "missing_anchor_witness");
+}
+
+#[tokio::test]
+async fn unexpected_witnesses_are_rejected() {
+    let fx = Fixture::genesis(2);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+
+    // An anchor witness that does not move the anchor, at a height that does not force one.
+    let mut bad = env.clone();
+    bad.anchor = Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0));
+    assert_eq!(validate(&app, &bad).map(|_| ()), Err(Rejection::UnexpectedAnchorWitness));
+    assert_eq!(rejected(&mut app, &bad).await, "unexpected_anchor_witness");
+}
+
+/// Back-pressure: `H − lastCheckpoint.height ≤ U`, the unsettled limit, inclusive.
+#[tokio::test]
+async fn back_pressure_boundary() {
+    let fx = Fixture::genesis(1);
+    let limit = fx.params.unsettled_limit;
+    let dir = tempfile::tempdir().unwrap();
+
+    // Depth exactly the limit; the anchored last checkpoint is S.
+    let mut app = mid_epoch(&fx, dir.path(), limit - 1).await;
+    assert_eq!(next_height(&app) - fx.genesis.genesis_height, limit);
+    let env = propose(&mut app).await;
+    let (resp, _) = super::proposal::judge(&mut app, &env).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
+
+    let other_dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, other_dir.path(), limit).await;
+    let env = hand_envelope(&app, None);
+    assert_eq!(
+        validate(&app, &env).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::BackPressure { depth: limit + 1, limit }))
+    );
+    assert_eq!(rejected(&mut app, &env).await, "back_pressure");
+}
+
+/// Anchor freshness is inclusive of `maxAnchorAge`.
+#[tokio::test]
+async fn stale_anchor_proposal_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let max = fx.max_anchor_age;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+
+    set_anchor_age(&mut app, max);
+    let env = hand_envelope(&app, None);
+    let (resp, _) = judge(&mut app, &env).await;
+    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
+
+    set_anchor_age(&mut app, max + 1);
+    let env = hand_envelope(&app, None);
+    assert_eq!(
+        validate(&app, &env).map(|_| ()),
+        Err(Rejection::Rule(RuleViolation::AnchorTooOld { age: max + 1, max }))
+    );
+    let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+    assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Reject);
+    assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
+    fx.advance_l1(app.l1(), 10_066, &fx.inbox);
+    assert_eq!(process(&mut app, req).await, response::ProcessProposal::Reject);
+    assert_eq!(app.halt.as_deref(), Some("anchor_too_old"));
+}
+
+/// Validity must not depend on the finalized head, or a retained proposal would expire.
+#[tokio::test]
+async fn finalized_head_advance_does_not_expire_a_proposal() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox);
+    let env = propose(&mut app).await;
+    assert!(env.anchor.is_some());
+    // 10,000 blocks (120,000 s) is far beyond the maxAnchorAge of 7,200 s.
+    fx.advance_l1(app.l1(), 10_066, &fx.inbox);
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+}
+
+/// A block above the bound is refused before L1 and the EL are asked.
+#[tokio::test]
+async fn process_bounds_the_block_size() {
+    use alloy_rlp::Encodable;
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut env) = plain(&fx, dir.path()).await;
+    env.block.transactions.push(Bytes::from(vec![0; 123_000]));
+    let padding = 124_000 - env.block.length();
+    env.block.transactions[0] = Bytes::from(vec![0; 123_000 + padding]);
+    assert_eq!(env.block.length(), 124_000);
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+
+    env.block.transactions[0] = Bytes::from(vec![0; 123_001 + padding]);
+    assert_eq!(env.block.length(), 124_001);
+    assert!(matches!(validate(&app, &env), Err(Rejection::BlockSizeBound { max: 124_000, .. })));
+    let before = app.engine().calls().len();
+    let (response, req) = judge(&mut app, &env).await;
+    assert_eq!(response, response::ProcessProposal::Reject);
+    assert_eq!(app.halt.as_deref(), Some("block_size_bound"));
+    assert_eq!(app.engine().calls().len(), before);
+    assert!(matches!(
+        super::proposal::finalize(&mut app, super::proposal::finalize_req(&req)).await,
+        Err(AbciError::SafetyHalt(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_anchor_of_a_later_generation_is_rejected() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let mut inbox = fx.inbox.clone();
+    inbox.recovery_generation = 1;
+    fx.advance_l1(app.l1(), 66, &inbox);
+
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    assert_eq!(validate(&app, &env).map(|_| ()), Err(Rejection::Superseded { chain: 0, inbox: 1 }));
+    assert_eq!(rejected(&mut app, &env).await, "superseded");
+    assert_eq!(app.status().unwrap().halt_reason.as_deref(), Some("superseded"));
+}
+
+/// A forged (non-final) L1 header claiming a later generation must not supersede the chain.
+#[tokio::test]
+async fn superseding_anchor_must_be_final() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    let mut inbox = fx.inbox.clone();
+    inbox.recovery_generation = 1;
+    fx.plant_l1_block(app.l1(), 66, &inbox);
+
+    let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), 66)));
+    assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
+}
+
+#[tokio::test]
+async fn invalid_execution_rejects_but_transient_execution_retries() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    app.engine()
+        .state()
+        .new_payload_script
+        .push_back(Ok(PayloadVerdict::Invalid("bad root".into())));
+    assert_eq!(rejected(&mut app, &env).await, "payload_invalid");
+    assert!(app.verdicts.0.is_empty());
+    for script in [Ok(PayloadVerdict::Syncing), Err(EngineError::Transport("down".into()))] {
+        app.engine().state().new_payload_script.push_back(script);
+        assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn engine_timeout_waits_without_a_false_rejection() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, env) = plain(&fx, dir.path()).await;
+    app.engine().state().delay = Some(app.opts.engine_timeout + Duration::from_secs(1));
+    assert!(tokio::time::timeout(Duration::from_secs(60), judge(&mut app, &env)).await.is_err());
+}
+
+/// An unreachable L1 has not finalized the anchor in this view.
+#[tokio::test(start_paused = true)]
+async fn l1_timeout_and_outage_reject_the_anchor_at_once() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = mid_epoch(&fx, dir.path(), 5).await;
+    fx.advance_l1(app.l1(), 66, &fx.inbox);
+    let env = propose(&mut app).await;
+    assert!(env.anchor.is_some());
+    app.l1().state().delay = Some(app.opts.l1_timeout + Duration::from_secs(1));
+    let started = tokio::time::Instant::now();
+    assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
+    assert!(started.elapsed() < app.opts.l1_timeout + Duration::from_secs(1), "no wait");
+
+    app.l1().state().delay = None;
+    app.l1().state().fail = Some(L1Error::Rpc("down".into()));
+    assert_eq!(rejected(&mut app, &env).await, "anchor_not_final");
+    app.l1().state().fail = None;
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+}
+
+#[tokio::test]
+async fn proposals_before_init_chain_are_errors() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fx.app(dir.path());
+    let req = process_req(&app, 1_001, 0, vec![]);
+    let err = app.handle(Request::ProcessProposal(req)).await.expect_err("not initialized");
+    assert!(matches!(err, AbciError::Uninitialized("ProcessProposal")), "{err:?}");
+    let req = super::proposal::prepare_req(&app, 1_001, 0);
+    let err = app.handle(Request::PrepareProposal(req)).await.expect_err("not initialized");
+    assert!(matches!(err, AbciError::Uninitialized("PrepareProposal")), "{err:?}");
+}
+
+#[tokio::test]
+async fn own_el_faults_halt_every_handler_and_survive_restart() {
+    let unavailable = EngineError::ErrorReply {
+        call: "engine build/import".into(),
+        code: -38100,
+        message: "historical state unavailable".into(),
+    };
+    for (method, error) in [
+        ("prepare", unavailable.clone()),
+        ("process", unavailable.clone()),
+        ("process", EngineError::BadReply("null payload status".into())),
+        ("finalize", unavailable),
+    ] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, env) = plain(&fx, dir.path()).await;
+        app.store.save(app.state().unwrap()).unwrap();
+        let reason = error.to_string();
+        let request = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+        let request = match method {
+            "prepare" => {
+                app.engine().state().build_script.push_back(Err(error));
+                Request::PrepareProposal(prepare_req(&app, next_height(&app), bft_time(&app)))
+            }
+            "process" => {
+                app.engine().state().new_payload_script.push_back(Err(error));
+                Request::ProcessProposal(request)
+            }
+            _ => {
+                app.engine().state().new_payload_script.push_back(Err(error));
+                Request::FinalizeBlock(super::proposal::finalize_req(&request))
+            }
+        };
+        assert!(matches!(app.handle(request).await, Err(AbciError::SafetyHalt(_))), "{method}");
+        assert!(app.store.fatal_evidence().unwrap().unwrap().contains(&reason));
+        let refused = super::info::refused_open(&fx, fx.params.clone(), dir.path());
+        assert!(matches!(refused, AbciError::SafetyHalt(_)), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn arbitrary_certified_beneficiary_is_valid() {
+    let fx = Fixture::genesis(1);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, mut env) = plain(&fx, dir.path()).await;
+    env.block.header.beneficiary = Address::repeat_byte(0x42);
+    assert_eq!(judge(&mut app, &env).await.0, response::ProcessProposal::Accept);
+}
+
+#[tokio::test(start_paused = true)]
+async fn canonical_unsupported_anchor_rejects_process_but_finalize_waits() {
+    use super::proposal::{finalize, finalize_req};
+    let unparsable = alloy_primitives::keccak256(UNPARSABLE);
+    // A 30-byte extraData, as a later ruleset may write after the 13-byte prefix, still names
+    // the anchor whose header the classification checks: only the prefix is read.
+    for (canonical, extra_len) in [(true, 29), (true, 30), (false, 29)] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        let witness = fx.anchor_witness(app.l1(), fx.genesis.l1_0);
+        let mut env = hand_envelope(&app, Some(witness));
+        let mut extra = env.block.header.extra_data.to_vec();
+        extra.resize(extra_len, 0xab);
+        env.block.header.extra_data = extra.into();
+        let tx = unparsable_anchor_envelope(&env);
+        let req = process_req(&app, next_height(&app), bft_time(&app), vec![tx]);
+        if canonical {
+            app.l1().state().canonical_script.push_back(Ok(unparsable));
+            assert_eq!(
+                tokio::time::timeout(Duration::from_millis(50), process(&mut app, req.clone()))
+                    .await
+                    .expect("canonical unsupported header must return control to Comet"),
+                response::ProcessProposal::Reject
+            );
+            assert!(app.store.fatal_evidence().unwrap().is_none());
+            assert!(app.pending.is_none());
+            app.l1().state().canonical_script.push_back(Ok(unparsable));
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_millis(50),
+                    finalize(&mut app, finalize_req(&req))
+                )
+                .await
+                .is_err()
+            );
+            assert!(app.store.fatal_evidence().unwrap().is_none());
+            assert!(app.pending.is_none());
+        } else {
+            assert_eq!(process(&mut app, req.clone()).await, response::ProcessProposal::Reject);
+            assert!(matches!(
+                finalize(&mut app, finalize_req(&req)).await,
+                Err(AbciError::SafetyHalt(_))
+            ));
+            assert!(app.store.fatal_evidence().unwrap().is_some());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn malformed_own_l1_reply_is_a_safety_halt_in_process_and_finalize() {
+    use super::proposal::{finalize, finalize_req};
+    for cold in [false, true] {
+        let fx = Fixture::genesis(1);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = initialized(&fx, dir.path()).await;
+        let env = hand_envelope(&app, Some(fx.anchor_witness(app.l1(), fx.genesis.l1_0)));
+        let req = process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]);
+        app.l1()
+            .state()
+            .canonical_script
+            .push_back(Err(L1Error::MalformedResponse("bad own-L1 hash".into())));
+        let result = if cold {
+            finalize(&mut app, finalize_req(&req)).await.map(|_| ())
+        } else {
+            app.handle(Request::ProcessProposal(req)).await.map(|_| ())
+        };
+        assert!(matches!(result, Err(AbciError::SafetyHalt(_))), "cold={cold}: {result:?}");
+        assert!(app.store.fatal_evidence().unwrap().is_some());
+    }
+}
