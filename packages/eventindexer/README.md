@@ -147,10 +147,18 @@ incorrect balances/duplicates require separate reconciliation. Unused runtime
 code and bindings are removed rather than kept as disabled features.
 
 Migration `20270906208859` widens `token_id` and `amount` to hold a uint256.
-Deploy this version of the indexer and the API first, then run the migration.
-Earlier versions can update the wrong token's row on the new columns. Nothing
-has to stop: reads continue, and NFT writes wait while MySQL copies the table.
-Earlier versions stored only the low 64 bits. To correct those rows, [rebuild
-the chain](#rebuilding-one-chain). Earlier versions cannot read values above the
-int64 maximum, so back up the database before the deploy if you may need to go
-back.
+Earlier versions stored only the low 64 bits. This version cannot match those
+rows, so after a transfer the old holder would keep a balance. Move to this
+version with a new database. Nothing has to stop:
+
+1. Create an empty database and run all migrations on it. Do not migrate the
+   database that an earlier version uses.
+2. For each chain, start a second indexer of this version on the new database
+   with `INDEX_NFTS=true` and `SYNC_MODE=resync`. The writer lock is per
+   database, so the current indexer and API keep running. Change to
+   `SYNC_MODE=sync` as described in [Rebuilding one
+   chain](#rebuilding-one-chain).
+3. When `eventindexer_nft_indexer_lag_blocks` is 0, deploy this version of the
+   API on the new database and stop the old indexer.
+
+Keep the old database until you are sure that you do not have to go back.
