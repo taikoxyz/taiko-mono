@@ -196,6 +196,37 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     }
 
     // ---------------------------------------------------------------
+    // Holdings from before the batch
+    // ---------------------------------------------------------------
+
+    /// @notice Tokens held and approvals given on the 22 Ethereum tokens while they run their old
+    /// implementations are still there after part A, and those approved can move the tokens.
+    function test_l1_partA_keepsEarlierBalancesAndApprovalsUsable() external {
+        (bool forked, Network memory c, address[3] memory forwarders) = _prepare(true);
+        if (!forked) return;
+        Proxy[] memory proxies = _l1Proxies();
+        _seedHoldings(c, proxies);
+        _executeAsDao(_l1PartAActions(forwarders));
+        _assertAtForwarders(proxies, forwarders);
+        _assertHoldingsUsable(proxies);
+    }
+
+    /// @notice The same for the 19 ERC1155 tokens part A moves on Taiko.
+    function test_l2_partA_keepsEarlierBalancesAndApprovalsUsable() external {
+        _rehearseHoldings(0);
+    }
+
+    /// @notice The same for the 33 ERC20 tokens part B moves on Taiko.
+    function test_l2_partB_keepsEarlierBalancesAndApprovalsUsable() external {
+        _rehearseHoldings(1);
+    }
+
+    /// @notice The same for the 61 ERC721 tokens part C moves on Taiko.
+    function test_l2_partC_keepsEarlierBalancesAndApprovalsUsable() external {
+        _rehearseHoldings(2);
+    }
+
+    // ---------------------------------------------------------------
     // The guard: Proposal0029 first
     // ---------------------------------------------------------------
 
@@ -848,6 +879,16 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// with it.
     function _wrapped(bytes4 _error) private pure returns (bytes memory) {
         return abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, abi.encodePacked(_error));
+    }
+
+    function _rehearseHoldings(uint256 _part) private {
+        (bool forked, Network memory c, address[3] memory forwarders) = _prepare(false);
+        if (!forked) return;
+        Proxy[] memory proxies = _l2Proxies(_part);
+        _seedHoldings(c, proxies);
+        _relayPart(_part, forwarders, false);
+        _assertAtForwarders(proxies, forwarders);
+        _assertHoldingsUsable(proxies);
     }
 
     function _rehearseLeaveAndReturn(uint256 _part) private {

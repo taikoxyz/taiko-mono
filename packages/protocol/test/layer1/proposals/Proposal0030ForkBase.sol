@@ -275,6 +275,11 @@ abstract contract Proposal0030ForkBase is Test {
     );
 
     uint256 internal constant _PERMIT_VALUE = 7;
+    // What the holdings tests mint before a batch, how much of it they approve, and the token id
+    // (NFTs). The id is far above any that a canonical token is likely to have bridged.
+    uint256 internal constant _HELD = 100;
+    uint256 internal constant _APPROVED = 60;
+    uint256 internal constant _HELD_ID = uint256(keccak256("Proposal0030 holding"));
     address internal constant _STRANGER = address(0xBEEF);
     // Ids for the rehearsed L1 to L2 messages, far above the live bridge's counter.
     uint64 internal constant _MESSAGE_ID = 9_300_000;
@@ -1460,6 +1465,89 @@ abstract contract Proposal0030ForkBase is Test {
         if (_kind == Kind.ERC20) BridgedERC20V2(_token).mint(_to, _amount);
         else if (_kind == Kind.ERC721) BridgedERC721(_token).mint(_to, _id);
         else BridgedERC1155(_token).mintBatch(_to, ids, amounts);
+    }
+
+    /// @dev Gives one holder tokens of every proxy and approves others to move them, through the
+    /// implementation each proxy runs at that moment. The spender gets an allowance (ERC20) or
+    /// one token id (ERC721), the operator `setApprovalForAll` (ERC721 and ERC1155).
+    function _seedHoldings(Network memory _c, Proxy[] memory _proxies) internal {
+        (address holder, address spender, address operator,) = _holdingAccounts();
+        for (uint256 i; i < _proxies.length; ++i) {
+            address token = _proxies[i].addr;
+            Kind kind = _proxies[i].kind;
+            address vault = _c.vaults[uint256(kind)];
+            _mintAsVault(token, kind, vault, holder, _HELD_ID, _HELD);
+
+            if (kind == Kind.ERC20) {
+                vm.prank(holder);
+                IERC20(token).approve(spender, _APPROVED);
+                continue;
+            }
+            if (kind == Kind.ERC721) {
+                _mintAsVault(token, kind, vault, holder, _HELD_ID + 1, 1);
+                vm.prank(holder);
+                BridgedERC721(token).approve(spender, _HELD_ID);
+            }
+            // The same function in both NFT standards.
+            vm.prank(holder);
+            BridgedERC1155(token).setApprovalForAll(operator, true);
+        }
+    }
+
+    /// @dev What `_seedHoldings` set up is still there and still works: the holder has the same
+    /// balance, and those it approved move its tokens without a new approval.
+    function _assertHoldingsUsable(Proxy[] memory _proxies) internal {
+        (address holder, address spender, address operator, address recipient) = _holdingAccounts();
+        for (uint256 i; i < _proxies.length; ++i) {
+            string memory id = vm.toString(_proxies[i].addr);
+            if (_proxies[i].kind == Kind.ERC20) {
+                IERC20 token = IERC20(_proxies[i].addr);
+                assertEq(token.balanceOf(holder), _HELD, string.concat(id, ": balance"));
+                assertEq(
+                    token.allowance(holder, spender), _APPROVED, string.concat(id, ": allowance")
+                );
+                vm.prank(spender);
+                assertTrue(token.transferFrom(holder, recipient, _APPROVED));
+                assertEq(token.balanceOf(holder), _HELD - _APPROVED, string.concat(id, ": left"));
+                assertEq(token.balanceOf(recipient), _APPROVED, string.concat(id, ": received"));
+                assertEq(token.allowance(holder, spender), 0, string.concat(id, ": not spent"));
+            } else if (_proxies[i].kind == Kind.ERC721) {
+                BridgedERC721 token = BridgedERC721(_proxies[i].addr);
+                assertEq(token.balanceOf(holder), 2, string.concat(id, ": balance"));
+                assertEq(token.ownerOf(_HELD_ID), holder, string.concat(id, ": owner"));
+                assertEq(token.ownerOf(_HELD_ID + 1), holder, string.concat(id, ": owner"));
+                vm.prank(spender);
+                token.transferFrom(holder, recipient, _HELD_ID);
+                vm.prank(operator);
+                token.transferFrom(holder, recipient, _HELD_ID + 1);
+                assertEq(token.balanceOf(holder), 0, string.concat(id, ": left"));
+                assertEq(token.ownerOf(_HELD_ID), recipient, string.concat(id, ": received"));
+                assertEq(token.ownerOf(_HELD_ID + 1), recipient, string.concat(id, ": received"));
+            } else {
+                BridgedERC1155 token = BridgedERC1155(_proxies[i].addr);
+                assertEq(token.balanceOf(holder, _HELD_ID), _HELD, string.concat(id, ": balance"));
+                vm.prank(operator);
+                token.safeTransferFrom(holder, recipient, _HELD_ID, _APPROVED, "");
+                assertEq(
+                    token.balanceOf(holder, _HELD_ID),
+                    _HELD - _APPROVED,
+                    string.concat(id, ": left")
+                );
+                assertEq(
+                    token.balanceOf(recipient, _HELD_ID), _APPROVED, string.concat(id, ": received")
+                );
+            }
+        }
+    }
+
+    function _holdingAccounts()
+        internal
+        returns (address holder_, address spender_, address operator_, address recipient_)
+    {
+        holder_ = makeAddr("Proposal0030 holder");
+        spender_ = makeAddr("Proposal0030 spender");
+        operator_ = makeAddr("Proposal0030 operator");
+        recipient_ = makeAddr("Proposal0030 recipient");
     }
 
     /// @dev Calls `_target` as `_sender` and returns the outcome instead of reverting, for
