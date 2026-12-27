@@ -7,7 +7,7 @@ use super::{App, deadline, validate::Rejection};
 use crate::{
     engine::{Engine, EngineError},
     l1::L1Source,
-    rules,
+    rules::RuleViolation,
     store::AppState,
     types::AnchorState,
 };
@@ -24,9 +24,19 @@ impl<L: L1Source, E: Engine> App<L, E> {
     ) -> Result<(), Rejection> {
         let inbox = &anchor.inbox;
         let (height, hash) = (inbox.last_checkpoint_height, inbox.last_checkpoint_hash);
-        rules::check_checkpoint_height(state.last_height, height)?;
+        // Refused before the read: the EL need not hold a block above the parent.
+        if height > state.last_height {
+            return Err(RuleViolation::CheckpointAboveParent {
+                checkpoint: height,
+                parent: state.last_height,
+            }
+            .into());
+        }
         let local = self.local_block_hash(state, height).await?;
-        Ok(rules::check_checkpoint(state.last_height, height, hash, local)?)
+        if hash != local {
+            return Err(RuleViolation::CheckpointConflict { height, proven: hash, local }.into());
+        }
+        Ok(())
     }
 
     /// The local chain's block hash at committed height `number`, from `state` or the EL.

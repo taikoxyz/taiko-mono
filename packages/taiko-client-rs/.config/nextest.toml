@@ -1,16 +1,9 @@
 nextest-version = "0.9.145"
 
-[profile.default]
-# Keep the 0.9.104 detection budget; newer nextest defaults to 200ms.
-leak-timeout = "100ms"
-
 [[profile.default.overrides]]
-# Integration test binaries (targets from any `tests/` dir) include the abci docker
-# scenarios, each of which boots its own devnet (anvil, alethia-reth, CometBFT).
-# Never run two of them at once, even outside `just test`, so they stay within the
-# docker daemon's memory. A direct `cargo nextest run --run-ignored only` uses this
-# profile, so it gets the same hang guard as the `integration` profile below: a
-# wedged scenario is terminated instead of stalling the serial lane forever.
+# Integration tests include the docker scenarios, each of which boots its own devnet. They run one
+# at a time to stay within the docker daemon's memory. A scenario is flagged after 2 minutes and
+# terminated after 10, above the harness's own deadlines, so a wedged one cannot stall the lane.
 filter = 'kind(test) & !binary(native_cli)'
 test-group = "docker"
 slow-timeout = { period = "120s", terminate-after = 5 }
@@ -24,13 +17,7 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 [test-groups.docker]
 max-threads = 1
 
-# `just test` (tests/entrypoint.sh): the docker scenarios, one at a time. Booting a
-# devnet and running a scenario on it takes minutes, so a scenario is only
-# flagged after 2 minutes and terminated after 10, which is above the harness's own
-# readiness and progress deadlines; a scenario that wedges past them would otherwise
-# stall the serial lane until the CI job timeout. Every scenario runs even after one
-# fails, so a CI run reports all failures at once.
+# `just test` (tests/entrypoint.sh): the default overrides apply, and every scenario runs even after
+# one fails, so a CI run reports all failures at once.
 [profile.integration]
-test-threads = 1
 fail-fast = false
-slow-timeout = { period = "120s", terminate-after = 5 }

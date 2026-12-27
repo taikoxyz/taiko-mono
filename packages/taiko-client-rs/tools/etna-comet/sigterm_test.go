@@ -177,19 +177,12 @@ func TestSigtermEndsTheNodeWhileTheAppHoldsARequest(t *testing.T) {
 		t.Fatal("no FinalizeBlock at height 2")
 	}
 	check(t, node.Process.Signal(syscall.SIGTERM))
-	at := time.Now()
 	select {
-	case err := <-ended:
-		t.Logf("ended %v after SIGTERM: %v", time.Since(at).Round(10*time.Millisecond), err)
+	case <-ended:
 	case <-time.After(25 * time.Second):
-		close(app.release)
-		select {
-		case <-ended:
-			t.Errorf("ignored SIGTERM for 25 s; ended once the app answered")
-		case <-time.After(10 * time.Second):
-			node.Process.Kill()
-			t.Errorf("ignored SIGTERM for 25 s and after the app's answer")
-		}
+		node.Process.Kill()
+		dump()
+		t.Fatal("ignored SIGTERM")
 	}
 }
 

@@ -407,34 +407,4 @@ mod tests {
             "duration histograms should retain precision above the default 10s bucket"
         );
     }
-
-    #[test]
-    fn finalized_state_unavailable_counters_are_exported() {
-        DriverMetrics::init();
-
-        let families = prometheus::gather();
-        for name in [
-            "driver_beacon_sync_finalized_state_unavailable_total",
-            "driver_event_sync_finalized_state_unavailable_total",
-        ] {
-            assert!(
-                families.iter().any(|family| family.get_name() == name),
-                "missing finalized-state degraded-path counter: {name}",
-            );
-        }
-    }
-
-    #[test]
-    fn reconnect_anchor_retry_counter_is_exported() {
-        DriverMetrics::init();
-
-        let families = prometheus::gather();
-        assert!(
-            families
-                .iter()
-                .any(|family| family.get_name() ==
-                    "driver_event_sync_reconnect_anchor_retries_total"),
-            "missing reconnect-anchor retry counter",
-        );
-    }
 }

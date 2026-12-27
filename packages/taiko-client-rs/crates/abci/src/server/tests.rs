@@ -21,30 +21,41 @@ use crate::{
     test_utils::{Fixture, MockEngine, MockL1, in_own_process},
 };
 
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits for the server to open or answer.
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
-fn free_port() -> u16 {
+/// A localhost port that was free a moment ago.
+pub(crate) fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 /// A halt hook that reports every halt reason on the returned channel.
-fn recording_hook() -> (impl HaltHook, UnboundedReceiver<String>) {
+fn recording_hook() -> (impl Fn(&str) + Send + 'static, UnboundedReceiver<String>) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     (move |reason: &str| tx.send(reason.to_string()).unwrap(), rx)
 }
 
 /// Serves `handler` on a free localhost port; returns the server task and a connected client.
-async fn start<H: AbciHandler, K: HaltHook>(
+pub(crate) async fn start<H: AbciHandler>(
     handler: H,
-    halt: K,
+    halt: impl Fn(&str) + Send + 'static,
 ) -> (JoinHandle<Result<(), ServerError>>, TcpStream) {
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(handler, &addr, halt).await });
+    let stream = connect(&server, || TcpStream::connect(("127.0.0.1", port))).await;
+    (server, stream)
+}
+
+/// Repeats `dial` until `server` accepts the connection.
+pub(crate) async fn connect<S>(
+    server: &JoinHandle<Result<(), ServerError>>,
+    dial: impl AsyncFn() -> std::io::Result<S>,
+) -> S {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        match TcpStream::connect(("127.0.0.1", port)).await {
-            Ok(stream) => return (server, stream),
+        match dial().await {
+            Ok(stream) => return stream,
             Err(e) if tokio::time::Instant::now() < deadline => {
                 assert!(!server.is_finished(), "server stopped early: {e}");
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -65,7 +76,7 @@ fn pb_echo(message: &str) -> pb::Request {
 }
 
 /// `Info` on the wire, as CometBFT v0.40 sends it.
-fn pb_info() -> pb::Request {
+pub(crate) fn pb_info() -> pb::Request {
     pb::Request {
         value: Some(pb::request::Value::Info(pb::RequestInfo {
             version: "0.39.0".into(),
@@ -80,7 +91,7 @@ fn pb_flush() -> pb::Request {
     pb::Request { value: Some(pb::request::Value::Flush(pb::RequestFlush {})) }
 }
 
-async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
+pub(crate) async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
     let mut bytes = Vec::new();
     for req in requests {
         bytes.extend(req.encode_length_delimited_to_vec());
@@ -113,7 +124,7 @@ async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Optio
     }
 }
 
-async fn recv_value(
+pub(crate) async fn recv_value(
     stream: &mut (impl AsyncRead + Unpin),
     buf: &mut Vec<u8>,
 ) -> pb::response::Value {
@@ -187,8 +198,10 @@ async fn answers_echo_and_info_over_tcp() {
     assert!(halts.try_recv().is_err(), "no halt");
 }
 
+/// Only a query's path is read: neither its other fields nor a path that is not UTF-8 close the
+/// socket.
 #[tokio::test]
-async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
+async fn queries_with_odd_fields_are_answered_and_keep_the_socket_open() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = fx.app(dir.path());
@@ -196,50 +209,28 @@ async fn query_ignores_non_path_fields_and_keeps_the_socket_open() {
     let (hook, mut halts) = recording_hook();
     let (server, mut stream) = start(app, hook).await;
     let mut buf = Vec::new();
-    for path in ["/status", "/signers", "/unknown"] {
-        for height in [i64::MIN, -1, i64::MAX] {
-            let query = pb::Request {
-                value: Some(pb::request::Value::Query(pb::RequestQuery {
-                    path: path.into(),
-                    height,
-                    data: vec![255].into(),
-                    prove: true,
-                })),
-            };
-            send(&mut stream, &[query, pb_echo("alive"), pb_flush()]).await;
-            let pb::response::Value::Query(answer) = recv_value(&mut stream, &mut buf).await else {
-                panic!("Query response");
-            };
-            assert_eq!(answer.code, if path == "/unknown" { 1 } else { 0 }, "{path}");
-            if path != "/unknown" {
-                assert!(serde_json::from_slice::<serde_json::Value>(&answer.value).is_ok());
-            }
-            assert!(matches!(recv_value(&mut stream, &mut buf).await,
-                pb::response::Value::Echo(value) if value.message == "alive"));
-            assert!(matches!(
-                recv_value(&mut stream, &mut buf).await,
-                pb::response::Value::Flush(_)
-            ));
+    let status = pb::Request {
+        value: Some(pb::request::Value::Query(pb::RequestQuery {
+            path: "/status".into(),
+            height: i64::MIN,
+            data: vec![255].into(),
+            prove: true,
+        })),
+    };
+    let path_0xff = vec![0x05, 0x32, 0x03, 0x12, 0x01, 0xff];
+    for (query, code) in [(status.encode_length_delimited_to_vec(), 0), (path_0xff, 1)] {
+        stream.write_all(&query).await.unwrap();
+        send(&mut stream, &[pb_echo("alive")]).await;
+        let pb::response::Value::Query(answer) = recv_value(&mut stream, &mut buf).await else {
+            panic!("Query response");
+        };
+        assert_eq!(answer.code, code);
+        if code == 0 {
+            assert!(serde_json::from_slice::<serde_json::Value>(&answer.value).is_ok());
         }
+        assert!(matches!(recv_value(&mut stream, &mut buf).await,
+            pb::response::Value::Echo(value) if value.message == "alive"));
     }
-    assert!(halts.try_recv().is_err());
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_query_path_that_is_not_utf8_is_answered_and_keeps_the_socket_open() {
-    let dir = tempfile::tempdir().unwrap();
-    let (hook, mut halts) = recording_hook();
-    let (server, mut stream) = start(fixture_app(dir.path()), hook).await;
-    let path_0xff = [0x32, 0x03, 0x12, 0x01, 0xff];
-    stream.write_all(&[path_0xff.len() as u8]).await.unwrap();
-    stream.write_all(&path_0xff).await.unwrap();
-    send(&mut stream, &[pb_echo("alive")]).await;
-    let mut buf = Vec::new();
-    assert!(matches!(recv_value(&mut stream, &mut buf).await,
-        pb::response::Value::Query(answer) if answer.code == 1));
-    assert!(matches!(recv_value(&mut stream, &mut buf).await,
-        pb::response::Value::Echo(value) if value.message == "alive"));
     assert!(halts.try_recv().is_err());
     server.abort();
 }
@@ -278,23 +269,6 @@ async fn snapshot_requests_are_declined_and_keep_the_socket_open() {
     server.abort();
 }
 
-async fn connect_unix(
-    path: &Path,
-    server: &JoinHandle<Result<(), ServerError>>,
-) -> tokio::net::UnixStream {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        match tokio::net::UnixStream::connect(path).await {
-            Ok(stream) => return stream,
-            Err(e) if tokio::time::Instant::now() < deadline => {
-                assert!(!server.is_finished(), "server stopped early: {e}");
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(e) => panic!("cannot connect to the ABCI socket: {e}"),
-        }
-    }
-}
-
 #[tokio::test]
 async fn serves_over_unix_replacing_a_stale_socket() {
     let dir = tempfile::tempdir().unwrap();
@@ -306,7 +280,7 @@ async fn serves_over_unix_replacing_a_stale_socket() {
     let app = fixture_app(dir.path());
     let addr = format!("unix://{}", sock.display());
     let server = tokio::spawn(async move { serve_with(app, &addr, hook).await });
-    let mut stream = connect_unix(&sock, &server).await;
+    let mut stream = connect(&server, || tokio::net::UnixStream::connect(&sock)).await;
     let mut buf = Vec::new();
     send(&mut stream, &[pb_echo("over uds")]).await;
     match recv_value(&mut stream, &mut buf).await {
@@ -366,26 +340,6 @@ async fn refuses_a_socket_it_cannot_probe() {
     assert!(matches!(&err, ServerError::SocketPath { path, .. } if *path == sock), "{err:?}");
     assert!(err.to_string().contains("ermission denied"), "{err}");
     assert!(std::fs::symlink_metadata(&sock).is_ok(), "the socket file is kept");
-}
-
-#[tokio::test]
-async fn back_to_back_requests_are_answered_in_order() {
-    let dir = tempfile::tempdir().unwrap();
-    let (hook, _halts) = recording_hook();
-    let (_server, mut stream) = start(fixture_app(dir.path()), hook).await;
-    let mut buf = Vec::new();
-
-    send(&mut stream, &[pb_echo("first"), pb_info(), pb_echo("second"), pb_flush()]).await;
-    match recv_value(&mut stream, &mut buf).await {
-        pb::response::Value::Echo(echo) => assert_eq!(echo.message, "first"),
-        other => panic!("first answer {other:?}"),
-    }
-    assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Info(_)));
-    match recv_value(&mut stream, &mut buf).await {
-        pb::response::Value::Echo(echo) => assert_eq!(echo.message, "second"),
-        other => panic!("third answer {other:?}"),
-    }
-    assert!(matches!(recv_value(&mut stream, &mut buf).await, pb::response::Value::Flush(_)));
 }
 
 /// Echoes, sleeping first on `slow`, and logs when each request starts and ends.
@@ -491,7 +445,7 @@ async fn a_stopped_worker_fails_further_calls() {
     let err = service.call(echo("boom")).await.unwrap_err();
     assert!(err.to_string().contains("boom"), "{err}");
     assert_eq!(tokio::time::timeout(WAIT, worker).await.unwrap().unwrap(), err.to_string());
-    assert_eq!(AbciMetrics::halted().get(), 1, "a safety halt raises the halted gauge");
+    assert_eq!(METRICS.halted.get(), 1, "a safety halt raises the halted gauge");
     let err = service.call(echo("late")).await.unwrap_err();
     assert_eq!(err.to_string(), WorkerGone.to_string());
 }

@@ -5,8 +5,7 @@ use alloy_consensus::Header;
 use alloy_primitives::B256;
 
 use super::{
-    AbciError, App, ErrorClass, app_hash, at_generation_start, classify, contradiction_halt,
-    finalize::Backoff, within,
+    AbciError, App, ErrorClass, app_hash, classify, contradiction_halt, finalize::Backoff, within,
 };
 use crate::{
     engine::Engine,
@@ -86,7 +85,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         req: request::InitChain,
     ) -> Result<response::InitChain, AbciError> {
         let state = self.state.as_ref().ok_or(AbciError::Uninitialized("InitChain"))?;
-        if !at_generation_start(state) {
+        if state.has_generation_commit() {
             return Err(AbciError::AlreadyInitialized);
         }
         let genesis = self.store.load_original_genesis()?;

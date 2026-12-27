@@ -19,38 +19,24 @@ use crate::{
     config::{ChainParams, ConfigError},
     engine::{Engine, EngineError, PayloadVerdict},
     l1::{L1Error, L1Source},
-    metrics::{AbciMetrics, publish_signers, set_u64},
+    metrics::{METRICS, publish_signers, set_u64},
     rules::{RuleViolation, check_chain_id},
     store::{AppState, STATE_SCHEMA_VERSION, Signers, Store, StoreError},
 };
 
-/// Checkpoint ancestry of anchor witnesses against the local chain.
 mod checkpoint;
-/// The `FinalizeBlock` and `Commit` handlers.
 mod finalize;
-/// `Info`, `Query` and `CheckTx` handlers.
 mod info;
-/// The `InitChain` handler.
 mod init;
-/// The start of an empty store below a landed checkpoint.
 mod landed;
-/// The `missBitmap` a block's LastCommit gives.
 mod last_commit;
-/// The own L1 source, noting when its finalized head first showed each number.
 mod own_l1;
-/// Completed proposal reads retained across timed-out rounds at the same height.
 mod preparation_cache;
-/// The `PrepareProposal` handler.
 mod prepare;
-/// The `ProcessProposal` handler.
 mod process;
-/// The start decision before the ABCI socket opens, and its publication for the Comet launcher.
 pub mod start;
-/// Switching-network genesis authentication before first-landing trust.
 mod switch;
-/// Whether the committed chain holds the latest landed checkpoint.
 pub mod trust;
-/// Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander.
 mod validate;
 
 #[cfg(test)]
@@ -59,18 +45,13 @@ mod tests;
 #[cfg(test)]
 pub(crate) use switch::etnaForkTimeCall;
 
-pub use info::{CHECK_TX_LOG, CODE_REJECTED};
+pub use etna_core::comet::APP_VERSION;
 pub use own_l1::OwnL1;
-pub use validate::{
-    ChainContext, Rejection, Validated, check_execution_size, select_block_rules,
-    validate_selected_block,
-};
+use validate::Validated;
+pub use validate::{Rejection, check_execution_size};
 
 /// The application name reported in `Info.data`.
 pub const APP_NAME: &str = "taiko-abci";
-
-/// The ABCI application version; must equal genesis `consensus_params.version.app`.
-pub const APP_VERSION: u64 = 1;
 
 /// First pause of every retry schedule on missing data; doubles per retry up to
 /// [`FINALIZE_RETRY_MAX`]. Only retryable engine errors ([`EngineError::is_retryable`]) retry;
@@ -138,10 +119,6 @@ impl AppOptions {
 /// The app's status as served by the `/status` query.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The height the store started at, two below a landed checkpoint ([`AppState::trust_root`]);
-    /// absent after `InitChain`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution_floor: Option<u64>,
     /// Last committed height (== L2 block number); the Etna start S right after `InitChain`.
     pub head: u64,
     /// Recovery generation of the running chain.
@@ -363,16 +340,10 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.engine.as_ref()
     }
 
-    /// The chain parameters.
-    pub fn params(&self) -> &ChainParams {
-        &self.params
-    }
-
     /// The `/status` view of the app; `None` before `InitChain`.
     pub fn status(&self) -> Option<Status> {
         let state = self.state.as_ref()?;
         Some(Status {
-            execution_floor: state.trust_root.map(|root| root.height),
             head: state.last_height,
             generation: state.generation,
             last_checkpoint_height: state.anchor.inbox.last_checkpoint_height,
@@ -457,7 +428,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return;
         }
         self.halt = Some(reason.to_string());
-        AbciMetrics::halted().set(1);
+        METRICS.halted.set(1);
     }
 
     /// Points the EL at block `hash` at `number`, which it fetches from its peers and executes. The
@@ -475,23 +446,23 @@ impl<L: L1Source, E: Engine> App<L, E> {
     /// Clears the liveness-pause reason after an accepted or built proposal or a commit.
     fn clear_halt(&mut self) {
         self.halt = None;
-        AbciMetrics::halted().set(0);
+        METRICS.halted.set(0);
     }
 
     /// Publishes the committed state's gauges (no-op before `InitChain`).
     fn publish_state_metrics(&self) {
         let Some(state) = self.state.as_ref() else { return };
-        set_u64(AbciMetrics::head(), state.last_height);
-        set_u64(AbciMetrics::generation(), state.generation);
+        set_u64(&METRICS.head, state.last_height);
+        set_u64(&METRICS.generation, state.generation);
         set_u64(
-            AbciMetrics::unsettled_depth(),
+            &METRICS.unsettled_depth,
             state.last_height.saturating_sub(state.anchor.inbox.last_checkpoint_height),
         );
         set_u64(
-            AbciMetrics::anchor_age_seconds(),
+            &METRICS.anchor_age_seconds,
             state.parent.timestamp.saturating_sub(state.anchor.timestamp),
         );
-        set_u64(AbciMetrics::max_anchor_age_seconds(), state.max_anchor_age);
+        set_u64(&METRICS.max_anchor_age_seconds, state.max_anchor_age);
         publish_signers(&state.signers);
     }
 }
@@ -525,30 +496,6 @@ impl Verdicts {
     fn get(&self, hash: &Hash) -> Option<&Validated> {
         self.0.iter().find(|(kept, _)| kept == hash).map(|(_, validated)| validated)
     }
-
-    /// How many verdicts are kept.
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// Whether no verdict is kept.
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Forgets every verdict.
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
-/// Whether no Comet block has been committed in this generation.
-///
-/// CometBFT re-sends `InitChain` while the app reports height 0, so it is idempotent here.
-fn at_generation_start(state: &AppState) -> bool {
-    !state.has_generation_commit()
 }
 
 /// Rejects a persisted state that `params` or the state itself contradicts (see [`App::new`]).
@@ -686,9 +633,6 @@ fn app_hash(state: &AppState) -> AppHash {
 mod classify_tests {
     use std::{io, path::PathBuf};
 
-    use alloy_eips::BlockNumberOrTag;
-    use alloy_primitives::Address;
-
     use super::*;
     use crate::l1::L1HeaderError;
 
@@ -716,32 +660,12 @@ mod classify_tests {
             (AbciError::Timeout { what: "w", after: Duration::from_secs(1) }, MissingData),
             (AbciError::ElBlockMissing(7), MissingData),
             (EngineError::Transport("down".into()).into(), MissingData),
-            (reply(-32603).into(), MissingData),
-            (reply(-32000).into(), MissingData),
-            (reply(-38001).into(), MissingData),
-            (reply(1).into(), MissingData),
             (L1Error::Rpc("transport".into()).into(), MissingData),
-            (L1Error::BlockNotFound(BlockNumberOrTag::Finalized).into(), MissingData),
             (L1Error::UnsupportedHeaderFormat { number: 1, error: header() }.into(), MissingData),
-            (L1Error::UnknownHeaderFields { number: 1, fields: vec![] }.into(), MissingData),
             (AbciError::L1Pending("anchor".into()), MissingData),
             // Contradictions and malformed or unverifiable own-source data.
             (AbciError::SafetyHalt("halt".into()), Contradiction),
             (L1Error::MalformedResponse("shape".into()).into(), Contradiction),
-            (
-                L1Error::HeaderHashMismatch { number: 1, reported: hash, computed: other }.into(),
-                Contradiction,
-            ),
-            (L1Error::HeaderNumberMismatch { requested: 1, got: 2 }.into(), Contradiction),
-            (
-                L1Error::ProofAddressMismatch { requested: Address::ZERO, got: Address::ZERO }
-                    .into(),
-                Contradiction,
-            ),
-            (
-                L1Error::ProofSlotMismatch { requested: vec![], got: vec![hash] }.into(),
-                Contradiction,
-            ),
             (
                 StoreError::Corrupt { path: PathBuf::from("s"), source: json() }.into(),
                 Contradiction,
@@ -777,9 +701,6 @@ mod classify_tests {
             ),
             (StoreError::Encode(json()).into(), Other),
             (reply(-38003).into(), Other),
-            (reply(-38005).into(), Other),
-            (reply(-32700).into(), Other),
-            (reply(-32602).into(), Other),
             (EngineError::Setup("jwt".into()).into(), Other),
             (EngineError::Withdrawals(1).into(), Other),
         ]

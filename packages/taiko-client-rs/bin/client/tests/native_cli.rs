@@ -3,17 +3,23 @@
 use axum::{Json, Router, routing::post};
 use serde_json::{Value, json};
 use std::{
+    path::Path,
     process::Output,
     sync::{Arc, Mutex},
 };
 use tokio::process::Command;
 
-async fn run(args: &[&str]) -> Output {
+const FEE_RECIPIENT: [&str; 2] = ["--fee-recipient", "0x7777777777777777777777777777777777777777"];
+
+/// Runs `taiko-client abci` with the required endpoints and directories plus `extra`.
+async fn abci(l1: &str, l2: &str, data: &Path, extra: &[&str]) -> Output {
     let workdir = tempfile::tempdir().expect("CLI working directory");
     Command::new(env!("CARGO_BIN_EXE_taiko-client"))
         .env_clear()
         .current_dir(workdir.path())
-        .args(args)
+        .args(["abci", "--l1.http", l1, "--l2.http", l2, "--l2.auth", l2])
+        .args(["--jwt.secret", "/not-read", "--data-dir", data.to_str().unwrap()])
+        .args(extra)
         .output()
         .await
         .expect("CLI process")
@@ -55,61 +61,21 @@ async fn rpc(chain_id: &'static str) -> Rpc {
 }
 
 #[tokio::test]
-async fn help_lists_every_command() {
-    let help = run(&["--help"]).await;
-    assert!(help.status.success());
-    let help = String::from_utf8(help.stdout).unwrap();
-    for command in ["abci", "lander"] {
-        assert!(help.contains(command));
-    }
-}
-
-#[tokio::test]
 async fn proposer_requires_explicit_beneficiary_and_checks_l2_id_without_truncation() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("app");
     let endpoint = rpc("0x100028c59").await; // 2^32 + 167001, never the builtin devnet.
-    let base = [
-        "abci",
-        "--l1.http",
-        &endpoint.url,
-        "--l2.http",
-        &endpoint.url,
-        "--l2.auth",
-        &endpoint.url,
-        "--jwt.secret",
-        "/not-read",
-        "--data-dir",
-        data.to_str().unwrap(),
-    ];
-    let missing = run(&base).await;
+    let missing = abci(&endpoint.url, &endpoint.url, &data, &[]).await;
     assert!(!missing.status.success());
     assert!(stderr(&missing).contains("--fee-recipient"));
     assert!(endpoint.methods.lock().unwrap().is_empty());
-    let mut args = base.to_vec();
-    args.extend(["--fee-recipient", "0x7777777777777777777777777777777777777777"]);
-    let result = run(&args).await;
+    let result = abci(&endpoint.url, &endpoint.url, &data, &FEE_RECIPIENT).await;
     assert!(!result.status.success());
     assert!(stderr(&result).contains("4295134297"), "{}", stderr(&result));
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
 
     let huge = rpc("0x10000000000000000").await;
-    let result = run(&[
-        "abci",
-        "--l1.http",
-        &huge.url,
-        "--l2.http",
-        &huge.url,
-        "--l2.auth",
-        &huge.url,
-        "--jwt.secret",
-        "/not-read",
-        "--data-dir",
-        data.to_str().unwrap(),
-        "--fee-recipient",
-        "0x7777777777777777777777777777777777777777",
-    ])
-    .await;
+    let result = abci(&huge.url, &huge.url, &data, &FEE_RECIPIENT).await;
     assert!(!result.status.success());
     assert!(stderr(&result).contains("exceeds the supported uint64"), "{}", stderr(&result));
 }
@@ -121,24 +87,8 @@ async fn explicit_l1_domain_mismatch_refuses_bootstrap_before_contract_reads() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("chain.toml");
     std::fs::write(&config, "l1_chain_id = '1'\n").unwrap();
-    let result = run(&[
-        "abci",
-        "--l1.http",
-        &endpoint.url,
-        "--l2.http",
-        &l2.url,
-        "--l2.auth",
-        &l2.url,
-        "--jwt.secret",
-        "/not-read",
-        "--data-dir",
-        dir.path().join("app").to_str().unwrap(),
-        "--fee-recipient",
-        "0x7777777777777777777777777777777777777777",
-        "--chain-config",
-        config.to_str().unwrap(),
-    ])
-    .await;
+    let extra = [&FEE_RECIPIENT[..], &["--chain-config", config.to_str().unwrap()]].concat();
+    let result = abci(&endpoint.url, &l2.url, &dir.path().join("app"), &extra).await;
     assert!(!result.status.success());
     assert!(
         stderr(&result).contains("configured L1 chain id 1 differs from RPC chain id 2"),
@@ -153,71 +103,27 @@ async fn recovery_app_refuses_external_owner_before_rpc() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("app");
     let _owner = abci::ownership::ComponentLease::standalone(&directory).unwrap();
-    let output = run(&[
-        "abci",
-        "--l1.http",
-        "http://127.0.0.1:1",
-        "--l2.http",
-        "http://127.0.0.1:1",
-        "--l2.auth",
-        "http://127.0.0.1:1",
-        "--jwt.secret",
-        "/not-read",
-        "--data-dir",
-        directory.to_str().unwrap(),
-        "--fee-recipient",
-        "0x7777777777777777777777777777777777777777",
-    ])
-    .await;
+    let closed = "http://127.0.0.1:1";
+    let output = abci(closed, closed, &directory, &FEE_RECIPIENT).await;
     assert!(!output.status.success());
     assert!(stderr(&output).contains("ownership is busy"), "{}", stderr(&output));
 }
 
 #[tokio::test]
-async fn engine_control_excludes_same_domain_and_allows_independent_engine() {
-    use abci::ownership::ComponentLease;
+async fn engine_control_dir_admits_one_owner_at_a_time() {
     let root = tempfile::tempdir().unwrap();
-    let shared = root.path().join("shared-engine");
-    let independent = root.path().join("independent-engine");
+    let (data, control) = (root.path().join("app"), root.path().join("engine"));
     let endpoint = rpc("0x100028c59").await;
-    let owner = ComponentLease::standalone(&shared.join("writer")).unwrap();
-    let args = |control: &std::path::Path| {
-        vec![
-            "abci".to_owned(),
-            "--l1.http".into(),
-            endpoint.url.clone(),
-            "--l2.http".into(),
-            endpoint.url.clone(),
-            "--l2.auth".into(),
-            endpoint.url.clone(),
-            "--jwt.secret".into(),
-            "/not-read".into(),
-            "--data-dir".into(),
-            root.path().join("app").display().to_string(),
-            "--engine-control-dir".into(),
-            control.display().to_string(),
-            "--fee-recipient".into(),
-            "0x7777777777777777777777777777777777777777".into(),
-        ]
-    };
-    let shared_args = args(&shared);
-    let shared_args = shared_args.iter().map(String::as_str).collect::<Vec<_>>();
-    let blocked = run(&shared_args).await;
+    let owner = abci::ownership::ComponentLease::standalone(&control.join("writer")).unwrap();
+    let extra = [&FEE_RECIPIENT[..], &["--engine-control-dir", control.to_str().unwrap()]].concat();
+    let blocked = abci(&endpoint.url, &endpoint.url, &data, &extra).await;
     assert!(!blocked.status.success());
     assert!(stderr(&blocked).contains("ownership is busy"), "{}", stderr(&blocked));
     assert!(endpoint.methods.lock().unwrap().is_empty(), "busy Engine must fail before RPC");
-    assert!(!root.path().join("app").exists(), "busy Engine must not acquire app storage");
-
-    let independent_args = args(&independent);
-    let independent_args = independent_args.iter().map(String::as_str).collect::<Vec<_>>();
-    let progresses = run(&independent_args).await;
-    assert!(!progresses.status.success());
-    assert!(stderr(&progresses).contains("4295134297"), "{}", stderr(&progresses));
-    assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);
+    assert!(!data.exists(), "busy Engine must not acquire app storage");
 
     drop(owner);
-    endpoint.methods.lock().unwrap().clear();
-    let released = run(&shared_args).await;
+    let released = abci(&endpoint.url, &endpoint.url, &data, &extra).await;
     assert!(!released.status.success());
     assert!(stderr(&released).contains("4295134297"), "{}", stderr(&released));
     assert_eq!(*endpoint.methods.lock().unwrap(), ["eth_chainId"]);

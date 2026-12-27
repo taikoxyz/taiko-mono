@@ -13,7 +13,6 @@ use crate::{
 
 mod el_loss;
 mod finalize;
-mod handle;
 mod info;
 mod init;
 mod landed;
@@ -28,17 +27,6 @@ mod rules_schedule;
 mod signers;
 mod start;
 mod startup_alignment;
-
-/// A fresh app over the given parts, with a store in `dir`.
-fn app_with(
-    l1: MockL1,
-    engine: MockEngine,
-    params: ChainParams,
-    dir: &Path,
-    opts: AppOptions,
-) -> App<MockL1, MockEngine> {
-    App::new(l1, engine, params, Store::volatile(dir.to_path_buf()), opts).expect("app starts")
-}
 
 /// Sends `InitChain` through [`App::handle`].
 async fn init_chain(

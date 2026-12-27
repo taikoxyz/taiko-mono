@@ -14,7 +14,7 @@ use crate::{
     engine::{Engine, PayloadVerdict},
     envelope::{AnchorWitness, single_envelope},
     l1::{L1Source, OwnFinality, own_finality},
-    metrics::AbciMetrics,
+    metrics::METRICS,
     store::AppState,
 };
 
@@ -27,7 +27,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &mut self,
         req: request::ProcessProposal,
     ) -> Result<response::ProcessProposal, AbciError> {
-        let _timer = AbciMetrics::process_seconds().start_timer();
+        let _timer = METRICS.process_seconds.start_timer();
         let height = req.height.value();
         let verdict = match &self.state {
             None => return Err(AbciError::Uninitialized("ProcessProposal")),
@@ -48,7 +48,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         match verdict {
             Ok(validated) => {
                 tracing::debug!(height, hash = %req.hash, "proposal accepted");
-                AbciMetrics::process_accepted().inc();
+                METRICS.process_accepted.inc();
                 self.clear_halt();
                 self.verdicts.insert(req.hash, validated);
                 Ok(response::ProcessProposal::Accept)
@@ -57,7 +57,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 if rejection.requires_dependency_repair() {
                     return Err(AbciError::SafetyHalt(rejection.to_string()));
                 }
-                AbciMetrics::process_rejected().with_label_values(&[rejection.label()]).inc();
+                METRICS.process_rejected.with_label_values(&[rejection.label()]).inc();
                 self.note_rejection("ProcessProposal", height, &rejection);
                 Ok(response::ProcessProposal::Reject)
             }
@@ -92,9 +92,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
             }
         };
         let (height, bft_secs) = (req.height.value(), unix_secs(req.time));
-        let chain = state.chain_context();
         // Select the ruleset before the seat-word read, so an unknown ruleset is refused at once.
-        let anchor = match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
+        let anchor = match select_block_rules(state, &self.params, &env, height, bft_secs) {
             Err(l1_fact @ Rejection::Superseded { .. }) => {
                 // Without a witness the facts are the committed parent's, already trusted.
                 if let Some(w) = &env.anchor {
@@ -105,7 +104,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             other => other?,
         };
         let miss_bitmap = self.miss_bitmap(state, &missing).await?;
-        validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)?;
+        validate_selected_block(state, &self.params, &env, bft_secs, miss_bitmap, &anchor)?;
         if let Some(w) = &env.anchor {
             self.check_anchor_final(w).await?;
             self.check_anchor_checkpoint(state, &anchor).await?;

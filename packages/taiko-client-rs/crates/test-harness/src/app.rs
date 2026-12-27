@@ -21,13 +21,13 @@ use url::Url;
 
 use crate::{
     boot::{POLL, RPC_TIMEOUT, RethNode},
-    wait::wait_until,
+    wait::{Fatal, wait_until},
 };
 
 /// How long a stopping app's runtime may take to finish its blocking tasks.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Deadline for a started app to listen on its port.
+/// How long a started app may take to listen on its port once its EL answers.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Everything needed to (re)start app `index`.
@@ -80,7 +80,6 @@ impl AppNode {
         )?)
     }
 
-    /// The host port it listens on.
     pub(crate) fn port(&self) -> u16 {
         self.config.port
     }
@@ -90,7 +89,6 @@ impl AppNode {
         self.halt.lock().ok().and_then(|h| h.clone())
     }
 
-    /// Whether its thread is running.
     pub(crate) fn is_running(&self) -> bool {
         self.running.as_ref().is_some_and(|t| !t.is_finished())
     }
@@ -108,36 +106,25 @@ impl AppNode {
         }
         ensure!(self.running.is_none(), "app {} is already running", self.config.index);
         let i = self.config.index;
-        let (ready_tx, ready_rx) = oneshot::channel();
         let (stop_tx, stop_rx) = oneshot::channel();
         let config = self.config.clone();
         let halt = self.halt.clone();
         let thread = thread::Builder::new()
             .name(format!("abci-app-{i}"))
-            .spawn(move || run(config, halt, ready_tx, stop_rx))
+            .spawn(move || run(config, halt, stop_rx))
             .context("spawning the app thread")?;
         self.running = Some(AppThread { stop: Some(stop_tx), thread: Some(thread) });
 
-        let ready = tokio::time::timeout(RPC_TIMEOUT + LISTEN_TIMEOUT, ready_rx)
-            .await
-            .map_err(|_| anyhow!("app {i} did not come up in time"))
-            .and_then(|r| r.map_err(|_| anyhow!("app {i} thread exited during startup")))
-            .and_then(|r| r.map_err(|e| anyhow!("app {i} failed to start: {e}")));
-        if let Err(e) = ready {
-            self.stop().await;
-            return Err(e);
-        }
         let port = self.config.port;
         let running = &self.running;
         let listening = wait_until(
             &format!("app {i} listening on {port}"),
-            LISTEN_TIMEOUT,
+            RPC_TIMEOUT + LISTEN_TIMEOUT,
             POLL,
             || async move {
-                ensure!(
-                    running.as_ref().is_some_and(|t| !t.is_finished()),
-                    "the app thread stopped"
-                );
+                if running.as_ref().is_none_or(AppThread::is_finished) {
+                    return Err(Fatal(anyhow!("the app thread stopped")).into());
+                }
                 Ok(TcpStream::connect(("127.0.0.1", port)).await.ok().map(drop))
             },
         )
@@ -192,12 +179,7 @@ impl Drop for AppThread {
 
 /// The app thread: opens and serves the app until `stop` fires or the server stops. A stop also
 /// ends a start decision that is still waiting for its inputs.
-fn run(
-    config: AppConfig,
-    halt: Arc<Mutex<Option<String>>>,
-    ready: oneshot::Sender<Result<(), String>>,
-    stop: oneshot::Receiver<()>,
-) {
+fn run(config: AppConfig, halt: Arc<Mutex<Option<String>>>, stop: oneshot::Receiver<()>) {
     let i = config.index;
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -207,7 +189,7 @@ fn run(
     {
         Ok(rt) => rt,
         Err(e) => {
-            let _ = ready.send(Err(format!("building the runtime: {e}")));
+            eprintln!("app {i}: building the runtime: {e}");
             return;
         }
     };
@@ -215,11 +197,10 @@ fn run(
         let app = match build_app(&config).await {
             Ok(app) => app,
             Err(e) => {
-                let _ = ready.send(Err(format!("{e:#}")));
+                eprintln!("app {i} failed to start: {e:#}");
                 return;
             }
         };
-        let _ = ready.send(Ok(()));
         let hook = move |reason: &str| {
             eprintln!("app {i} safety halt: {reason}");
             if let Ok(mut h) = halt.lock() {

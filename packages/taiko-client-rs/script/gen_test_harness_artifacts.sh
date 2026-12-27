@@ -29,7 +29,8 @@ import subprocess
 import sys
 
 build, output = map(pathlib.Path, sys.argv[1:])
-for name, manifest_name in [("InboxSetter", "manifest.json"), ("FeeRoutingFixture", "FeeRoutingFixture.manifest.json")]:
+manifest = {}
+for name, fields in [("InboxSetter", ["abi", "deployedBytecode"]), ("FeeRoutingFixture", ["bytecode"])]:
     artifact = json.loads((build / f"out/{name}.sol/{name}.json").read_text())
     metadata = json.loads(artifact["rawMetadata"])
     if metadata["compiler"]["version"] != "0.8.30+commit.73712a01":
@@ -44,31 +45,12 @@ for name, manifest_name in [("InboxSetter", "manifest.json"), ("FeeRoutingFixtur
     for bytecode in [artifact["bytecode"], artifact["deployedBytecode"]]:
         if bytecode.get("linkReferences"):
             raise SystemExit(f"unresolved library links in {name}")
-    exported = {
-        "contractName": name,
-        "abi": artifact["abi"],
-        "bytecode": {"object": artifact["bytecode"]["object"]},
-        "deployedBytecode": {"object": artifact["deployedBytecode"]["object"]},
-    }
-    encoded = (json.dumps(exported, indent=2, sort_keys=True) + "\n").encode()
-    (output / f"{name}.json").write_bytes(encoded)
-    manifest = {
-        "generator": "script/gen_test_harness_artifacts.sh",
-        "foundryVersion": subprocess.check_output(["forge", "--version"], text=True).splitlines(),
-        "compiler": metadata["compiler"],
-        "settings": settings,
-        "source": {
-            "path": f"crates/test-harness/contracts/{name}.sol",
-            "keccak256": digest,
-            "sha256": hashlib.sha256(source).hexdigest(),
-        },
-        "artifact": {
-            "path": f"crates/test-harness/contracts/{name}.json",
-            "sha256": hashlib.sha256(encoded).hexdigest(),
-        },
-    }
-    (output / manifest_name).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    print(f"exported {name} ABI and runtime with source/compiler provenance")
+    exported = {f: artifact[f] if f == "abi" else {"object": artifact[f]["object"]} for f in fields}
+    (output / f"{name}.json").write_text(json.dumps(exported, indent=2, sort_keys=True) + "\n")
+    for file in [f"{name}.sol", f"{name}.json"]:
+        manifest[file] = hashlib.sha256((output / file).read_bytes()).hexdigest()
+    print(f"exported {name}")
+(output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 PYTHON
 
 # Optional regeneration of the pinned EL inputs: `$1` is an alethia-reth checkout at the pinned

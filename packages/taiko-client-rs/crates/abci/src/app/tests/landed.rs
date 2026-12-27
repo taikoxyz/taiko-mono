@@ -9,7 +9,7 @@ use alloy_primitives::{B256, U256};
 use super::{
     finalize::{multi_height_run_of, short_limit},
     proposal::{MAX_TX_BYTES, commit, finalize, finalize_req, judge, propose},
-    recovery_init::{checkpoint, document, retained},
+    recovery_init::{checkpoint, checkpoint_at, retained},
     start::{landed_s, plant_landings},
     *,
 };
@@ -17,10 +17,7 @@ use crate::{
     EngineError,
     app::start::{GENESIS_FILE, StartError, TRUST_ROOT_FILE, header_floor},
     l1::L1Error,
-    test_utils::{
-        Recovery, TestState, extended_commit_info, filler_accounts, inbox_account,
-        init_chain_request, l1_header, recovery_fixture, test_options,
-    },
+    test_utils::{extended_commit_info, init_chain_request, recovery_fixture, test_options},
 };
 
 /// The landed checkpoint the joining node's EL is at.
@@ -83,7 +80,7 @@ async fn run_blocks(
 }
 
 /// Gives `to` the L1 blocks, states and finalized number `from` holds.
-fn copy_l1(from: &MockL1, to: &MockL1) {
+pub(super) fn copy_l1(from: &MockL1, to: &MockL1) {
     let from = from.state();
     let mut to = to.state();
     to.headers.extend(from.headers.clone());
@@ -410,117 +407,44 @@ async fn a_malformed_staking_snapshot_while_a_landed_start_is_installed_is_refus
     assert_refused_until_sound(&fx, broken, p.landed(&fx), "staking snapshot").await;
 }
 
-/// A generation-1 producer that recovered at c = 6 and its decided blocks from c + 1 on.
-struct RecoveryProducer {
-    fx: Fixture,
-    w: Recovery,
-    app: App<MockL1, MockEngine>,
-    decided: Vec<(request::FinalizeBlock, response::FinalizeBlock)>,
-    _dir: tempfile::TempDir,
-}
-
-impl RecoveryProducer {
-    /// Decides heights c + 1 through `last`, each anchor landing the height below its block.
-    async fn run(last: u64) -> Self {
-        let (fx, l1, engine, w) = recovery_fixture(1, 6);
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = app_with(l1, engine, fx.params.clone(), dir.path(), test_options());
-        init_chain(&mut app, init_chain_request(&document(&fx, &w))).await.unwrap();
-        let mut decided = vec![];
-        for l1_block in 111.. {
-            let state = app.state().unwrap();
-            if state.last_height == last {
-                break;
-            }
-            let checkpoint = (state.last_height, state.parent.hash);
-            plant_recovery_l1(&fx, &w, app.l1(), l1_block, checkpoint, &[]);
-            let env = propose(&mut app).await;
-            let (resp, req) = judge(&mut app, &env).await;
-            assert_eq!(resp, response::ProcessProposal::Accept, "{:?}", app.halt);
-            let req = finalize_req(&req);
-            let out = finalize(&mut app, req.clone()).await.expect("finalizes");
-            commit(&mut app).await.expect("commits");
-            decided.push((req, out));
-        }
-        Self { fx, w, app, decided, _dir: dir }
-    }
-
-    /// The own L1 and EL of a fresh node: the producer's L1 with a landing of `s` below its latest
-    /// one, and the producer's blocks `from` through `s`.
-    fn joiner(&self, from: u64, s: u64) -> (MockL1, MockEngine) {
-        let (_, l1, _, _) = recovery_fixture(1, 6);
-        copy_l1(self.app.l1(), &l1);
-        let chain = self.app.engine().state().chain.clone();
-        let latest = s + 2;
-        let landed = |height: u64, parent: u64| (height, parent, chain[&height].hash_slow());
-        let number = l1.state().finalized + 1;
-        let head = (latest, chain[&latest].hash_slow());
-        plant_recovery_l1(
-            &self.fx,
-            &self.w,
-            &l1,
-            number,
-            head,
-            &[landed(latest, s), landed(s, s - 1)],
-        );
-        (l1, engine_at(&chain, from, s))
-    }
-
-    /// Finalizes and commits the producer's blocks above `height` on `app`, expecting its
-    /// responses, and checks that `app` then holds the producer's state.
-    async fn replay_above(&self, app: &mut App<MockL1, MockEngine>, height: u64) {
-        run_blocks(app, &self.decided[usize::try_from(height - 6).unwrap()..]).await;
-        let (joined, executed) = (app.state().unwrap(), self.app.state().unwrap());
-        let mut expected = executed.clone();
-        expected.trust_root = joined.trust_root;
-        assert_eq!(joined, &expected);
-    }
-}
-
-/// The Comet hash of every landing [`plant_recovery_l1`] writes.
-const RECOVERY_COMET_HASH: B256 = B256::repeat_byte(0xc7);
-
-/// Finalizes own-L1 block `number` of generation 1 whose Inbox keeps the generation record and
-/// c's landing beside the latest checkpoint `(height, hash)`, with the extra slot 257 records
-/// `landings` of `(height, parent, el_hash)`.
-fn plant_recovery_l1(
-    fx: &Fixture,
-    w: &Recovery,
-    l1: &MockL1,
-    number: u64,
-    (height, hash): (u64, B256),
-    landings: &[(u64, u64, B256)],
-) {
-    use crate::l1::layout::inbox;
-    let mut inbox = fx.inbox_at_checkpoint(height, hash);
-    inbox.recovery_generation = 1;
-    inbox.last_checkpoint_comet_hash = RECOVERY_COMET_HASH;
-    let (address, nonce, balance, code_hash, slots) = inbox_account(fx.params.inbox, &inbox);
-    let mut words: std::collections::BTreeMap<B256, U256> = w.words.iter().copied().collect();
-    words.extend(slots);
-    for &(height, parent, el_hash) in landings {
-        let packed = U256::from(parent) | (U256::from(1) << 48);
-        let record = [packed, el_hash.into(), RECOVERY_COMET_HASH.into()];
-        words.extend(inbox::landing_record_slots(height).into_iter().zip(record));
-    }
-    let mut accounts = filler_accounts();
-    accounts.push((address, nonce, balance, code_hash, words.into_iter().collect()));
-    l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), TestState::new(accounts));
-    l1.set_finalized(number);
-}
-
 /// More than 255 blocks above c, past the unsettled limit, the EL a joiner installs holds neither
 /// c − 1 nor c.
 #[tokio::test]
 async fn a_recovery_generation_joins_without_the_el_blocks_at_c() {
-    let s = 264;
-    let p = RecoveryProducer::run(s + 3).await;
-    let floor = header_floor(6, s - 2, p.fx.params.unsettled_limit);
-    assert_eq!(floor, 7, "the header floor is above c");
-    let genesis = p.app.store.load_original_genesis().unwrap().unwrap();
+    let (c, s) = (6, 264);
+    let (fx, l1, engine, w) = recovery_fixture(1, c);
     let dir = tempfile::tempdir().unwrap();
-    let mut app = open(&p.fx, p.joiner(floor, s), dir.path()).await.unwrap();
+    let mut producer = fx.app_over(l1, engine, dir.path());
+    init_chain(&mut producer, init_chain_request(&w.doc(&fx))).await.unwrap();
+    let mut decided = vec![];
+    // Each anchor lands the height below its block.
+    for (l1_block, height) in (111..).zip(c..s + 3) {
+        let landed = [producer.state().unwrap().parent.hash, B256::repeat_byte(0xc7)];
+        checkpoint_at(&fx, producer.l1(), &w, l1_block, height, landed, 1);
+        let env = propose(&mut producer).await;
+        let (resp, req) = judge(&mut producer, &env).await;
+        assert_eq!(resp, response::ProcessProposal::Accept, "{:?}", producer.halt);
+        let req = finalize_req(&req);
+        let out = finalize(&mut producer, req.clone()).await.expect("finalizes");
+        commit(&mut producer).await.expect("commits");
+        decided.push((req, out));
+    }
+
+    let floor = header_floor(c, s - 2, fx.params.unsettled_limit);
+    assert_eq!(floor, 7, "the header floor is above c");
+    let (_, l1, _, _) = recovery_fixture(1, c);
+    copy_l1(producer.l1(), &l1);
+    let engine = engine_at(&producer.engine().state().chain, floor, s);
+    let landed = [engine.state().chain[&s].hash_slow(), B256::repeat_byte(0xc7)];
+    let number = l1.state().finalized + 1;
+    checkpoint_at(&fx, &l1, &w, number, s, landed, 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&fx, (l1, engine), dir.path()).await.unwrap();
+    let genesis = producer.store.load_original_genesis().unwrap().unwrap();
     assert_eq!(app.store.load_original_genesis().unwrap(), Some(genesis));
     info(&mut app).await.unwrap();
-    p.replay_above(&mut app, s - 2).await;
+    run_blocks(&mut app, &decided[usize::try_from(s - 2 - c).unwrap()..]).await;
+    let mut expected = producer.state().unwrap().clone();
+    expected.trust_root = app.state().unwrap().trust_root;
+    assert_eq!(app.state(), Some(&expected));
 }

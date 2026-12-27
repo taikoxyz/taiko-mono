@@ -333,14 +333,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn routes_resolve_below_a_path_prefix() {
-        let mut config = provider(Url::parse("http://raiko2/api").unwrap()).config;
-        assert_eq!(config.url.join("v4/proof/etna").unwrap().path(), "/api/v4/proof/etna");
-        config = provider(Url::parse("http://raiko2").unwrap()).config;
-        assert_eq!(config.url.join("v4/tasks/t").unwrap().path(), "/v4/tasks/t");
-    }
-
     fn provider(url: Url) -> Raiko2ProofProvider {
         Raiko2ProofProvider::new(Raiko2Config {
             url,
@@ -358,10 +350,10 @@ mod tests {
         let polls = Arc::new(Mutex::new(0));
         let counter = polls.clone();
         let (url, seen) = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
-            ("POST", "/v4/proof/etna") => {
+            ("POST", "/api/v4/proof/etna") => {
                 (200, json!({"status":"ok","data":{"task_id":"task_1","status":"registered"}}))
             }
-            ("GET", "/v4/tasks/task_1") => {
+            ("GET", "/api/v4/tasks/task_1") => {
                 let mut polls = counter.lock().unwrap();
                 *polls += 1;
                 let status = if *polls < 3 { "proving" } else { "completed" };
@@ -376,7 +368,7 @@ mod tests {
             other => panic!("unexpected request {other:?}"),
         })
         .await;
-        let proof = provider(url).prove(&batch).await.unwrap();
+        let proof = provider(url.join("api").unwrap()).prove(&batch).await.unwrap();
         let decoded = <Vec<SubProof>>::abi_decode(&proof).unwrap();
         assert_eq!(decoded.len(), 1);
         assert_eq!((decoded[0].verifierId, &decoded[0].proof[..]), (SGX_RETH, &[7; 89][..]));

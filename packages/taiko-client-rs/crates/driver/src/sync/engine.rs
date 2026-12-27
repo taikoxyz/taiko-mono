@@ -65,8 +65,6 @@ pub trait PayloadApplier {
 
 #[async_trait]
 impl PayloadApplier for Client {
-    /// Submit a single payload to the execution engine while internally managing forkchoice
-    /// state, returning the inserted-block outcome.
     #[instrument(skip(self, payload), fields(payload_id = tracing::field::Empty))]
     async fn apply_payload(
         &self,
@@ -137,13 +135,10 @@ trait EnginePayloadRpc: Sync {
 
 #[async_trait]
 impl EnginePayloadRpc for Client {
-    /// Return the chain id cached on the client at construction time.
     fn chain_id(&self) -> u64 {
         self.chain_id
     }
 
-    /// Delegate to `engine_forkchoiceUpdatedV2` on the authenticated engine endpoint,
-    /// mapping RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn forkchoice_updated_v2(
         &self,
         state: ForkchoiceState,
@@ -152,8 +147,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_forkchoice_updated_v2(state, attrs).await?)
     }
 
-    /// Delegate to `engine_getPayloadV2` on the authenticated engine endpoint, mapping
-    /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn get_payload_v2(
         &self,
         payload_id: PayloadId,
@@ -161,8 +154,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_get_payload_v2(payload_id).await?)
     }
 
-    /// Delegate to `engine_newPayloadV2` on the authenticated engine endpoint, mapping
-    /// RPC/transport failures into [`EngineSubmissionError::Rpc`].
     async fn new_payload_v2(
         &self,
         payload: &ExecutionPayloadInputV2,
@@ -171,9 +162,6 @@ impl EnginePayloadRpc for Client {
         Ok(self.engine_new_payload_v2(payload, sidecar).await?)
     }
 
-    /// Fetch the block at the given height from the public L2 provider, converting its
-    /// transactions into [`TxEnvelope`]s; provider failures map into
-    /// [`EngineSubmissionError::Provider`], while an unknown height yields `Ok(None)`.
     async fn block_by_number(
         &self,
         number: u64,
@@ -186,8 +174,6 @@ impl EnginePayloadRpc for Client {
             .map(|block| block.map_transactions(|tx: RpcTransaction| tx.into())))
     }
 
-    /// Return the hash of the latest block from the public L2 provider; provider failures and a
-    /// missing latest block map into [`EngineSubmissionError::Provider`].
     async fn latest_block_hash(&self) -> Result<B256, EngineSubmissionError> {
         self.l2_provider
             .get_block_by_number(BlockNumberOrTag::Latest)
@@ -197,7 +183,6 @@ impl EnginePayloadRpc for Client {
             .ok_or_else(|| EngineSubmissionError::Provider("latest L2 block not found".to_string()))
     }
 
-    /// Fetch the L1 origin for the given block number from the public engine API.
     async fn fetch_l1_origin(
         &self,
         block_id: u64,
@@ -205,7 +190,6 @@ impl EnginePayloadRpc for Client {
         Ok(Client::l1_origin_by_id(self, U256::from(block_id)).await?)
     }
 
-    /// Store the given L1 origin through the authenticated engine API.
     async fn store_l1_origin(&self, origin: &RpcL1Origin) -> Result<(), EngineSubmissionError> {
         Client::update_l1_origin(self, origin).await?;
         Ok(())
@@ -545,22 +529,8 @@ mod tests {
             amount: 3,
         }];
 
-        let payload_v1 = ExecutionPayloadV1 {
-            parent_hash: B256::from(U256::from(10u64)),
-            fee_recipient: Address::from([1u8; 20]),
-            state_root: B256::from(U256::from(2u64)),
-            receipts_root: B256::from(U256::from(3u64)),
-            logs_bloom: Bloom::default(),
-            prev_randao: B256::from(U256::from(4u64)),
-            block_number: 7,
-            gas_limit: 30_000_000,
-            gas_used: 0,
-            timestamp: 123,
-            extra_data: Bytes::new(),
-            base_fee_per_gas: U256::from(1u64),
-            block_hash: B256::from(U256::from(42u64)),
-            transactions: transactions.clone(),
-        };
+        let payload_v1 =
+            ExecutionPayloadV1 { transactions: transactions.clone(), ..sample_payload(123) };
 
         let payload_input = ExecutionPayloadInputV2 {
             execution_payload: payload_v1,
@@ -604,20 +574,6 @@ mod tests {
         let (_, sidecar, _, _) = envelope_into_submission(TAIKO_DEVNET_CHAIN_ID, envelope);
 
         assert_eq!(sidecar.header_difficulty, Some(U256::from(42u64)));
-    }
-
-    #[test]
-    fn valid_payload_status_is_ok() {
-        assert!(ensure_valid_payload_status(7, PayloadStatusEnum::Valid).is_ok());
-    }
-
-    #[test]
-    fn accepted_payload_status_is_rejected() {
-        let err = ensure_valid_payload_status(7, PayloadStatusEnum::Accepted).unwrap_err();
-        assert!(matches!(
-            err,
-            EngineSubmissionError::UnexpectedPayloadStatus(7, ref status) if status == "ACCEPTED"
-        ));
     }
 
     #[test]
@@ -981,7 +937,10 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert!(matches!(err, EngineSubmissionError::UnexpectedPayloadStatus(7, _)));
+        assert!(matches!(
+            err,
+            EngineSubmissionError::UnexpectedPayloadStatus(7, ref status) if status == "ACCEPTED"
+        ));
         assert_eq!(
             engine.calls(),
             vec![attrs_call(), get_payload_call(), new_payload_call()],
@@ -1041,7 +1000,8 @@ mod tests {
 
         assert!(matches!(
             err,
-            EngineSubmissionError::InsertedBlockHashMismatch { block_number: 7, .. }
+            EngineSubmissionError::InsertedBlockHashMismatch { block_number: 7, expected, actual }
+                if expected == sample_block_hash() && actual == B256::from(U256::from(43u64))
         ));
         assert_eq!(
             engine.calls(),
@@ -1197,26 +1157,5 @@ mod tests {
             vec![previous_origin],
             "the L1 origin stored before preparing the payload must be written back unchanged"
         );
-    }
-
-    #[test]
-    fn matching_readback_hash_is_ok() {
-        let hash = B256::from(U256::from(1u64));
-        assert!(ensure_inserted_block_hash(7, hash, hash).is_ok());
-    }
-
-    #[test]
-    fn mismatched_readback_hash_is_rejected() {
-        let expected = B256::from(U256::from(1u64));
-        let actual = B256::from(U256::from(2u64));
-        let err = ensure_inserted_block_hash(7, expected, actual).unwrap_err();
-        assert!(matches!(
-            err,
-            EngineSubmissionError::InsertedBlockHashMismatch {
-                block_number: 7,
-                expected: e,
-                actual: a,
-            } if e == expected && a == actual
-        ));
     }
 }

@@ -20,8 +20,7 @@ use crate::{
 /// Upper bound of the exponential retry delay, unless the poll interval is longer.
 pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
-/// Collection thresholds, deadlines and confirmation depth; the transaction manager has its own
-/// send policy.
+/// Collection thresholds and deadlines; the transaction manager has its own send policy.
 #[derive(Clone, Copy, Debug)]
 pub struct RunnerConfig {
     /// Decided blocks above the checkpoint that start a batch.

@@ -84,15 +84,6 @@ mod tests {
     }
 }
 
-/// The stock validator-set hash of `members`, given in any order.
-pub fn validators_hash(
-    members: &[(ConsensusKey, u64)],
-) -> Result<alloy_primitives::B256, KeyError> {
-    let mut sorted = members.to_vec();
-    sorted.sort_by_cached_key(|(key, power)| (core::cmp::Reverse(*power), key.address()));
-    validators_hash_in_order(sorted)
-}
-
 /// The stock validator-set hash of `members`, given in CometBFT order.
 pub(crate) fn validators_hash_in_order(
     members: impl IntoIterator<Item = (ConsensusKey, u64)>,
@@ -110,6 +101,7 @@ pub(crate) fn validators_hash_in_order(
 #[cfg(test)]
 mod validator_hash_tests {
     use super::*;
+    use crate::comet::validators::Validators;
     #[test]
     fn validators_hash_matches_stock_native_power_address_order() {
         let oracle: serde_json::Value =
@@ -127,20 +119,11 @@ mod validator_hash_tests {
             oracle["validators_hash"].as_str().unwrap().parse::<alloy_primitives::B256>().unwrap();
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             let permuted = order.map(|index| members[index]);
-            assert_eq!(validators_hash(&permuted).unwrap(), expected, "order {order:?}");
+            let hash = Validators::from_members(&permuted).unwrap().hash();
+            assert_eq!(hash.as_bytes(), expected.as_slice(), "order {order:?}");
         }
         let mut invalid = members;
         invalid[0].1 = 1_u64 << 63;
-        assert!(validators_hash(&invalid).is_err());
-    }
-
-    #[test]
-    fn empty_native_set_retains_the_stock_empty_merkle_hash() {
-        assert_eq!(
-            validators_hash(&[]).unwrap(),
-            alloy_primitives::b256!(
-                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-            )
-        );
+        assert!(validators_hash_in_order(invalid).is_err());
     }
 }

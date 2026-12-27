@@ -36,14 +36,11 @@ use url::Url;
 
 /// A throwaway CA whose keys and certificates exist only for one test.
 pub struct TestCa {
-    /// The self-signed CA certificate.
     cert: rcgen::Certificate,
-    /// Its key.
     key: KeyPair,
 }
 
 impl TestCa {
-    /// Generates the CA.
     pub fn generate() -> Self {
         let key = KeyPair::generate().expect("CA key");
         let mut params = CertificateParams::new(Vec::new()).expect("CA parameters");
@@ -117,7 +114,6 @@ pub enum SignerBehavior {
 pub struct FakeSigner {
     /// `https://localhost:<port>/`.
     pub url: Url,
-    /// The client certificate of every completed handshake, oldest first.
     client_certs: Arc<Mutex<Vec<CertificateDer<'static>>>>,
     /// The accept loop, which owns the connections.
     task: JoinHandle<()>,
@@ -154,7 +150,6 @@ impl FakeSigner {
 }
 
 impl Drop for FakeSigner {
-    /// Stops the server.
     fn drop(&mut self) {
         self.task.abort();
     }

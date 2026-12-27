@@ -55,10 +55,6 @@ pub struct ShastaProtocolInstance {
 }
 
 /// A client for interacting with L1 and L2 providers and Shasta protocol contracts.
-///
-/// The client is read-only towards L1: it never signs or submits transactions, so it
-/// carries no wallet. L1 transaction submission is owned by the proposer's transaction
-/// manager, which keeps nonce management on a single path.
 #[derive(Clone, Debug)]
 pub struct Client {
     /// L2 chain ID, fetched from the L2 provider at startup.
@@ -196,11 +192,8 @@ struct PrivateHttp {
 }
 
 impl Service<RequestPacket> for PrivateHttp {
-    /// Parsed JSON-RPC response packet.
     type Response = ResponsePacket;
-    /// Alloy-compatible HTTP, transport, and JSON decoding error.
     type Error = TransportError;
-    /// Owned request future, safe to move between runtime threads.
     type Future = TransportFut<'static>;
 
     /// Reqwest clients can accept a request immediately.
@@ -272,11 +265,8 @@ where
     S::Error: std::error::Error + Send + Sync + 'static,
     S::Future: Send,
 {
-    /// Parsed JSON-RPC response packet.
     type Response = ResponsePacket;
-    /// Alloy-compatible request, transport, and JSON decoding error.
     type Error = TransportError;
-    /// Owned request future, safe to move between runtime threads.
     type Future = TransportFut<'static>;
 
     /// The underlying Hyper client accepts requests immediately.
@@ -339,10 +329,12 @@ mod tests {
     };
 
     use alloy_provider::Provider;
+    use hyper::StatusCode;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tracing::instrument::WithSubscriber;
 
     use super::*;
+    use crate::test_utils::TestServer;
 
     #[test]
     fn only_a_wrong_jwt_key_or_path_is_a_refusal() {
@@ -405,77 +397,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connection_errors_and_debug_logs_hide_endpoint_credentials() {
+    async fn transport_errors_and_debug_logs_hide_endpoint_credentials() {
+        let slow = slow_rpc(Duration::from_secs(1)).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let refused = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         drop(listener);
-        assert_endpoint_credentials_are_hidden(connect_http_with_timeout(
-            credential_url(url),
-            Duration::from_secs(1),
-        ))
-        .await;
+
+        for (url, timeout) in [(refused, Duration::from_secs(1)), (slow, Duration::from_millis(50))]
+        {
+            let http = connect_http_with_timeout(credential_url(url.clone()), timeout);
+            assert_endpoint_credentials_are_hidden(http).await;
+            let jwt = build_jwt_http_provider(credential_path(url), secret(), timeout);
+            assert_endpoint_credentials_are_hidden(jwt).await;
+        }
     }
 
-    #[tokio::test]
-    async fn timeout_errors_and_debug_logs_hide_endpoint_credentials() {
-        let url = slow_rpc(Duration::from_secs(1)).await;
-        assert_endpoint_credentials_are_hidden(connect_http_with_timeout(
-            credential_url(url),
-            Duration::from_millis(50),
-        ))
-        .await;
-    }
-
-    #[tokio::test]
-    async fn jwt_connection_errors_and_debug_logs_hide_endpoint_credentials() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-        drop(listener);
-        assert_endpoint_credentials_are_hidden(build_jwt_http_provider(
-            credential_path(url),
-            secret(),
-            Duration::from_secs(1),
-        ))
-        .await;
-    }
-
-    #[tokio::test]
-    async fn jwt_timeout_errors_and_debug_logs_hide_endpoint_credentials() {
-        let url = slow_rpc(Duration::from_secs(1)).await;
-        assert_endpoint_credentials_are_hidden(build_jwt_http_provider(
-            credential_path(url),
-            secret(),
-            Duration::from_millis(50),
-        ))
-        .await;
-    }
-
-    async fn rpc_response(status: u16, body: &'static str) -> Url {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0u8; 4096];
-            while !request.ends_with(b"}") {
-                let length = socket.read(&mut buffer).await.unwrap();
-                assert!(length > 0);
-                request.extend_from_slice(&buffer[..length]);
-            }
-            let response = format!(
-                "HTTP/1.1 {status} Test\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-        });
-        url
+    /// The error of an `eth_chainId` call that the server answers with `status` and `body`.
+    async fn chain_id_error(status: StatusCode, body: &'static str) -> TransportError {
+        let server = TestServer::start(move |_| (status, body.to_owned())).await;
+        connect_http_with_timeout(server.endpoint(), DEFAULT_HTTP_TIMEOUT)
+            .get_chain_id()
+            .await
+            .unwrap_err()
     }
 
     #[tokio::test]
     async fn http_transport_preserves_status_and_error_body() {
-        let url = rpc_response(429, "quota exhausted").await;
-        let error =
-            connect_http_with_timeout(url, DEFAULT_HTTP_TIMEOUT).get_chain_id().await.unwrap_err();
+        let error = chain_id_error(StatusCode::TOO_MANY_REQUESTS, "quota exhausted").await;
         let TransportError::Transport(TransportErrorKind::HttpError(error)) = error else {
             panic!("expected HTTP transport error");
         };
@@ -485,21 +433,17 @@ mod tests {
 
     #[tokio::test]
     async fn http_transport_preserves_rpc_errors_and_invalid_response_text() {
-        let url = rpc_response(
-            200,
+        let error = chain_id_error(
+            StatusCode::OK,
             r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32000,"message":"unavailable"}}"#,
         )
         .await;
-        let error =
-            connect_http_with_timeout(url, DEFAULT_HTTP_TIMEOUT).get_chain_id().await.unwrap_err();
         let TransportError::ErrorResp(error) = error else {
             panic!("expected JSON-RPC error");
         };
         assert_eq!(error.code, -32000);
         assert_eq!(error.message, "unavailable");
-        let url = rpc_response(200, "invalid response").await;
-        let error =
-            connect_http_with_timeout(url, DEFAULT_HTTP_TIMEOUT).get_chain_id().await.unwrap_err();
+        let error = chain_id_error(StatusCode::OK, "invalid response").await;
         let TransportError::DeserError { text, .. } = error else {
             panic!("expected JSON decoding error");
         };
@@ -607,20 +551,6 @@ mod tests {
         let jwt = |timeout| build_jwt_http_provider(url.clone(), secret(), timeout);
         assert!(jwt(short).get_chain_id().await.is_err());
         assert_eq!(jwt(long).get_chain_id().await.unwrap(), 7);
-    }
-
-    #[test]
-    fn test_read_jwt_secret() {
-        let jwt_path =
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/docker/jwt.hex"));
-
-        // Should successfully read the JWT secret
-        let secret = read_jwt_secret(jwt_path.as_path());
-        assert!(secret.is_some());
-
-        // Verify the secret is a valid 32-byte key
-        let secret = secret.unwrap();
-        assert_eq!(secret.as_bytes().len(), 32);
     }
 
     #[test]

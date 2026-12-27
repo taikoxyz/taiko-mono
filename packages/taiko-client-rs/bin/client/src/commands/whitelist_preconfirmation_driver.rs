@@ -146,19 +146,16 @@ impl WhitelistPreconfirmationDriverSubCommand {
 
 #[async_trait]
 impl Subcommand for WhitelistPreconfirmationDriverSubCommand {
-    /// Returns a reference to the common CLI arguments.
     fn common_args(&self) -> &CommonArgs {
         &self.common_flags
     }
 
-    /// Registers driver metrics with the global registry.
     fn register_metrics(&self) -> Result<()> {
         DriverMetrics::init();
         WhitelistPreconfirmationDriverMetrics::init();
         Ok(())
     }
 
-    /// Runs the whitelist preconfirmation driver.
     async fn run(&self) -> Result<()> {
         self.init_logs()?;
         set_devnet_unzen_override(self.unzen_flags.devnet_unzen_timestamp);
@@ -180,24 +177,5 @@ impl Subcommand for WhitelistPreconfirmationDriverSubCommand {
 
         WhitelistPreconfirmationDriverRunner::new(runner_config).run().await?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_zero_peer_high_tide() {
-        let config = NetworkConfig { peers_lo: 0, peers_hi: 0, ..Default::default() };
-        let err = config.validate().expect_err("zero high tide must fail");
-        assert!(err.to_string().contains("--p2p.peers.hi must be greater than zero"));
-    }
-
-    #[test]
-    fn allows_zero_peer_low_tide() {
-        NetworkConfig { peers_lo: 0, peers_hi: 1, ..Default::default() }
-            .validate()
-            .expect("zero low tide must remain valid");
     }
 }

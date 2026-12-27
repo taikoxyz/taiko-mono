@@ -6,7 +6,6 @@ use std::{
 use abci::{
     ChainParams, ChainParamsExt, ExecutionBlock,
     domain::{DeploymentDomain, chain_id},
-    l1::layout::inbox::LandingRecord,
     rules::{ExtraData, encode_extra_data},
 };
 use alloy_consensus::Header;
@@ -65,7 +64,6 @@ pub(crate) fn l1_hash(number: u64) -> B256 {
 
 pub(crate) struct State {
     pub(crate) snapshot: LandingSnapshot,
-    pub(crate) landings: BTreeMap<u64, LandingRecord>,
     pub(crate) blocks: BTreeMap<u64, DecidedBlock>,
     pub(crate) tip: u64,
     pub(crate) chain_id: String,
@@ -83,21 +81,9 @@ impl State {
 
     pub(crate) fn land(&mut self, height: u64) {
         let block = &self.blocks[&height];
-        let record = LandingRecord {
-            parent_height: self.snapshot.checkpoint_height,
-            generation: self.snapshot.generation,
-            el_hash: block.execution.header.hash_slow(),
-            comet_hash: block.comet_hash,
-        };
-        self.landings.insert(height, record);
-        self.checkpoint(height);
-    }
-
-    pub(crate) fn checkpoint(&mut self, height: u64) {
-        let record = self.landings[&height];
         self.snapshot.checkpoint_height = height;
-        self.snapshot.checkpoint_hash = record.el_hash;
-        self.snapshot.checkpoint_comet_hash = record.comet_hash;
+        self.snapshot.checkpoint_hash = block.execution.header.hash_slow();
+        self.snapshot.checkpoint_comet_hash = block.comet_hash;
     }
 }
 
@@ -113,9 +99,9 @@ impl Chain {
             parent = block.execution.header.hash_slow();
             blocks.insert(height, block);
         }
-        let el_hash = blocks[&start].execution.header.hash_slow();
-        let record =
-            LandingRecord { parent_height: start, generation: 0, el_hash, comet_hash: B256::ZERO };
+        let first = blocks.get_mut(&start).expect("the start block");
+        first.comet_hash = B256::ZERO;
+        let checkpoint_hash = first.execution.header.hash_slow();
         let snapshot = LandingSnapshot {
             l1_block_hash: l1_hash(20),
             l1_block_number: 20,
@@ -124,7 +110,7 @@ impl Chain {
             inbox: Address::repeat_byte(0x11),
             generation: 0,
             checkpoint_height: start,
-            checkpoint_hash: el_hash,
+            checkpoint_hash,
             checkpoint_comet_hash: B256::ZERO,
             config_hash: params.config_hash(),
             max_batch_blocks: 120,
@@ -132,7 +118,6 @@ impl Chain {
         Self(Mutex::new(State {
             chain_id: comet_chain_id(&snapshot),
             snapshot,
-            landings: [(start, record)].into(),
             blocks,
             tip,
             block_reads: vec![],
@@ -204,10 +189,6 @@ impl LandingSource for Chain {
     }
 
     async fn canonical_hash(&self, number: u64) -> Result<B256> {
-        let state = self.state();
-        if number > state.snapshot.l1_block_number {
-            return Err(LanderError::Temporary(format!("L1 block {number} not found")));
-        }
         Ok(l1_hash(number))
     }
 

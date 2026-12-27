@@ -10,9 +10,7 @@ CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROTOCOL_DIR="$(cd "$SCRIPT_DIR/../../protocol" && pwd -P)"
 PROTOCOL_CHECKOUT="$(git -C "$PROTOCOL_DIR" rev-parse --show-toplevel)"
 
-INSTALL_FLAGS=(--filter @taiko/protocol --frozen-lockfile --ignore-scripts)
-if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
-(cd "$PROTOCOL_CHECKOUT" && pnpm install "${INSTALL_FLAGS[@]}")
+(cd "$PROTOCOL_CHECKOUT" && pnpm install --filter @taiko/protocol --frozen-lockfile --ignore-scripts)
 
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT

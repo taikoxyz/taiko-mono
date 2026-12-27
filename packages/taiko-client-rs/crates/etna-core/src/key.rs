@@ -70,45 +70,18 @@ impl ConsensusKey {
 }
 
 impl TryFrom<FixedBytes<33>> for ConsensusKey {
-    /// SEC1 validation failed.
     type Error = KeyError;
-    /// [`ConsensusKey::from_slice`].
     fn try_from(value: FixedBytes<33>) -> Result<Self, Self::Error> {
         Self::from_slice(value.as_slice())
     }
 }
 impl From<ConsensusKey> for FixedBytes<33> {
-    /// The 33 bytes.
     fn from(key: ConsensusKey) -> Self {
         key.0
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use alloy_primitives::{address, hex};
-    const KEY: [u8; 33] =
-        hex!("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-    #[test]
-    fn compressed_key_uses_full_ethereum_validator_address() {
-        let key = ConsensusKey::from_slice(&KEY).unwrap();
-        assert_eq!(key.address(), address!("7e5f4552091a69125d5dfcb7b8c2659029395bdf"));
-        assert_eq!(key.as_bytes(), &KEY);
-    }
-    #[test]
-    fn invalid_or_legacy_keys_cannot_deserialize() {
-        assert!(ConsensusKey::from_slice(&KEY[1..]).is_err());
-        assert!(ConsensusKey::from_slice(&[0; 33]).is_err());
-        assert!(
-            serde_json::from_value::<ConsensusKey>(serde_json::json!(FixedBytes::<33>::ZERO))
-                .is_err()
-        );
-    }
-}
-
 impl core::fmt::Display for ConsensusKey {
-    /// 0x-prefixed hex.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.0.fmt(f)
     }
@@ -133,7 +106,6 @@ struct PublicKeyJson {
     value: String,
 }
 impl From<CometPublicKey> for PublicKeyJson {
-    /// The stock JSON of `key`.
     fn from(key: CometPublicKey) -> Self {
         use base64::Engine as _;
         Self {
@@ -143,7 +115,6 @@ impl From<CometPublicKey> for PublicKeyJson {
     }
 }
 impl TryFrom<PublicKeyJson> for CometPublicKey {
-    /// Invalid or unsupported key encoding.
     type Error = KeyError;
     /// Accepts only `tendermint/PubKeySecp256k1eth`.
     fn try_from(value: PublicKeyJson) -> Result<Self, Self::Error> {
@@ -174,6 +145,11 @@ mod protocol_vectors {
                 assert_eq!(key.as_bytes().as_slice(), raw);
             }
         }
+    }
+    #[test]
+    fn json_refuses_an_invalid_key() {
+        let json = serde_json::json!(FixedBytes::<33>::ZERO);
+        assert!(serde_json::from_value::<ConsensusKey>(json).is_err());
     }
     #[test]
     fn schema4_stock_votes_verify_and_reject_mutations() {

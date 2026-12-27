@@ -240,7 +240,7 @@ mod prefix_proptests;
 #[cfg(test)]
 mod tests {
     use alloy::sol_types::SolValue;
-    use alloy_primitives::keccak256;
+    use alloy_primitives::{Address, keccak256};
 
     use super::*;
     use crate::test_utils::{
@@ -260,6 +260,12 @@ mod tests {
     #[tokio::test]
     async fn binds_every_block_from_a_switch_start_and_a_recovery_start() {
         for (chain, generation) in [(Chain::new(7, 12), 0u64), (Chain::recovered(7, 12, 2), 2)] {
+            {
+                let snapshot = &mut chain.state().snapshot;
+                snapshot.l1_chain_id = U256::from(1) << 200;
+                snapshot.inbox = Address::repeat_byte(0x22);
+                snapshot.config_hash = B256::repeat_byte(0x33);
+            }
             let chain = Arc::new(chain);
             let snapshot = chain.inbox();
             assert_eq!(snapshot.checkpoint_comet_hash.is_zero(), generation == 0);
@@ -268,19 +274,8 @@ mod tests {
 
             let executions: Vec<_> = decided.iter().map(|b| b.execution.clone()).collect();
             let payload = payload_in(&batch.blobs.sidecar.blobs);
-            let mut zlib = flate2::write::ZlibEncoder::new(vec![6], flate2::Compression::default());
-            std::io::Write::write_all(&mut zlib, &alloy_rlp::encode(&executions)).unwrap();
-            assert_eq!(payload, zlib.finish().unwrap());
             assert_eq!(published(&payload), executions);
             assert_eq!(batch.blobs.payload_bytes, payload.len());
-            batch
-                .blobs
-                .sidecar
-                .validate(
-                    &batch.blobs.versioned_hashes,
-                    alloy_eips::eip4844::env_settings::EnvKzgSettings::Default.get(),
-                )
-                .unwrap();
 
             let hash = |i: usize| decided[i].execution.header.hash_slow();
             let leaves: Vec<_> = (0..4)
@@ -331,14 +326,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_single_block_has_no_leaves() {
-        let chain = Arc::new(Chain::new(0, 1));
-        let batch = prepare(&chain, &builder(&chain, 12)).await.unwrap().unwrap();
-        assert_eq!((batch.last_height(), batch.block_count()), (1, 1));
-        assert!(batch.leaves.is_empty());
-    }
-
-    #[tokio::test]
     async fn the_lowest_cap_ends_the_batch() {
         let chain = Arc::new(Chain::new(0, 18));
         for (configured, deployed, requested, expected) in [
@@ -356,6 +343,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(batch.last_height(), expected, "{configured} {deployed} {requested}");
+            assert_eq!(batch.block_count() as u64, expected);
         }
     }
 

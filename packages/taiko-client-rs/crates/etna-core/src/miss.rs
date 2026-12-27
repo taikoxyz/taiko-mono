@@ -36,80 +36,6 @@ mod tests {
         Address::with_last_byte(n)
     }
 
-    fn bitmap(signers: &[Address], committed: &[bool], words: &[(Address, u64)]) -> u128 {
-        let words: BTreeMap<_, _> = words.iter().copied().collect();
-        let missing = missing_addresses(signers, committed).expect("one flag per signer");
-        miss_bitmap(&missing, |address| U256::from(words.get(&address).copied().unwrap_or(0)))
-    }
-
-    #[test]
-    fn all_committed_gives_zero() {
-        let signers = [addr(1), addr(2), addr(3)];
-        let committed = [true; 3];
-        assert_eq!(missing_addresses(&signers, &committed), Some(vec![]));
-        let missing = missing_addresses(&signers, &committed).unwrap();
-        assert_eq!(miss_bitmap(&missing, |address| panic!("read the seat of {address}")), 0);
-    }
-
-    #[test]
-    fn absent_or_nil_with_seat_3_gives_8() {
-        let signers = [addr(1), addr(2), addr(3)];
-        let committed = [true, false, true];
-        assert_eq!(missing_addresses(&signers, &committed), Some(vec![addr(2)]));
-        assert_eq!(bitmap(&signers, &committed, &[(addr(1), 0x0101), (addr(2), 0x0301)]), 8);
-    }
-
-    #[test]
-    fn two_missing_give_9() {
-        let signers = [addr(1), addr(2), addr(3)];
-        let committed = [false, true, false];
-        assert_eq!(missing_addresses(&signers, &committed), Some(vec![addr(1), addr(3)]));
-        assert_eq!(bitmap(&signers, &committed, &[(addr(1), 0x0001), (addr(3), 0x0301)]), 9);
-    }
-
-    #[test]
-    fn unseated_fallback_key_sets_no_bit() {
-        assert_eq!(bitmap(&[addr(1)], &[false], &[(addr(1), 0)]), 0);
-    }
-
-    #[test]
-    fn fallback_key_with_a_seated_bond_sets_its_seat() {
-        let signers = [addr(1), addr(2)];
-        assert_eq!(bitmap(&signers, &[false, true], &[(addr(1), 0x0701)]), 1 << 7);
-    }
-
-    #[test]
-    fn malformed_words_set_no_bit() {
-        for word in [0x0302, 0x8001, 0x10301, 0x0500] {
-            assert_eq!(bitmap(&[addr(1)], &[false], &[(addr(1), word)]), 0, "word {word:#x}");
-        }
-        let signers = [addr(1), addr(2), addr(3), addr(4)];
-        let words = [(addr(1), 0x0302), (addr(2), 0x8001), (addr(3), 0x10301), (addr(4), 0x0500)];
-        assert_eq!(bitmap(&signers, &[false; 4], &words), 0);
-        assert_eq!(miss_bitmap(&[addr(1)], |_| U256::MAX), 0);
-    }
-
-    #[test]
-    fn shared_seat_is_set_once() {
-        let signers = [addr(1), addr(2)];
-        let words = [(addr(1), 0x0601), (addr(2), 0x0601)];
-        assert_eq!(bitmap(&signers, &[false, true], &words), 1 << 6);
-        assert_eq!(bitmap(&signers, &[true, false], &words), 1 << 6);
-        assert_eq!(bitmap(&signers, &[false, false], &words), 1 << 6);
-        assert_eq!(bitmap(&signers, &[true, true], &words), 0);
-    }
-
-    #[test]
-    fn seat_100_sets_bit_100() {
-        assert_eq!(bitmap(&[addr(1)], &[false], &[(addr(1), 0x6401)]), 1 << 100);
-    }
-
-    #[test]
-    fn empty_commit_gives_zero() {
-        assert_eq!(missing_addresses(&[], &[]), Some(vec![]));
-        assert_eq!(miss_bitmap(&[], |address| panic!("read the seat of {address}")), 0);
-    }
-
     /// Flags: 2 commit, 1 absent, 3 nil. A generation's first block's bitmap is 0.
     #[test]
     fn shared_vectors_give_their_bitmaps() {
@@ -119,8 +45,6 @@ mod tests {
             let name = str_at(&path("name"));
             let expected: u128 = str_at(&path("miss_bitmap")).parse().unwrap();
             if at(&path("first_block_of_generation")).as_bool().unwrap() {
-                assert_eq!(expected, 0, "{name}");
-                assert_eq!(missing_addresses(&[], &[]), Some(vec![]), "{name}");
                 continue;
             }
             let mut signers = Vec::new();

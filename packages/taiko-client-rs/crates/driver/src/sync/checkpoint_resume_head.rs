@@ -16,7 +16,6 @@ pub struct CheckpointResumeHead {
 }
 
 impl Default for CheckpointResumeHead {
-    /// Initializes with no checkpoint head set.
     fn default() -> Self {
         Self { value: AtomicU64::new(CHECKPOINT_HEAD_UNSET) }
     }
@@ -47,12 +46,6 @@ impl CheckpointResumeHead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::mem::size_of;
-
-    #[test]
-    fn checkpoint_resume_head_uses_single_atomic_storage() {
-        assert_eq!(size_of::<CheckpointResumeHead>(), size_of::<AtomicU64>());
-    }
 
     #[test]
     fn checkpoint_resume_head_round_trip() {

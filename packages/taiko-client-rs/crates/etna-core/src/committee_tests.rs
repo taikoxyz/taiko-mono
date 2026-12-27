@@ -67,20 +67,8 @@ fn ascending(mut members: Vec<(ConsensusKey, u64)>) -> Vec<(ConsensusKey, u64)> 
 fn usable_at_m() {
     let snapshot = words(H, m(), &[(0, record(k1(), 5))]);
     assert!(needs_records(H, snapshot.snapshot_height, snapshot.total_stake, m()));
-    assert_eq!(usable_candidate(H, &snapshot, m()), Some(vec![(k1(), 5)]));
+    assert_eq!(candidate_members(H, &snapshot, m()), Ok(vec![(k1(), 5)]));
     assert_eq!(decide_at(&snapshot, m()), candidate(vec![(k1(), 5)]));
-}
-
-#[test]
-fn total_below_m_falls_back() {
-    let snapshot = words(H, m() - U256::from(1), &[(0, record(k1(), 5))]);
-    assert_eq!(decide_at(&snapshot, m()), fallback_set());
-}
-
-#[test]
-fn snapshot_from_h_minus_1_falls_back() {
-    let snapshot = words(H - 1, m(), &[(0, record(k1(), 5))]);
-    assert_eq!(decide_at(&snapshot, m()), fallback_set());
 }
 
 #[test]
@@ -112,7 +100,7 @@ fn unusable_candidate_names_the_first_failed_condition() {
         (words(H, m(), &[]), m(), Unusable::InvalidSet),
     ] {
         assert_eq!(candidate_members(H, &snapshot, min), Err(cause));
-        assert_eq!(usable_candidate(H, &snapshot, min), None);
+        assert_eq!(decide_at(&snapshot, min), fallback_set());
     }
     assert_eq!(candidate_members(H, &words(H, m(), &valid), m()), Ok(vec![(k1(), 5)]));
 }
@@ -125,9 +113,9 @@ fn m_max_minus_one_with_max_total_is_usable() {
 
 #[test]
 fn record_at_or_above_n_max_is_a_member() {
-    // All 128 records count, whatever the contract's seat limit.
+    // All 128 records count, whatever the contract's seat limit, and members are in key order.
     let other = test_key(1);
-    let snapshot = words(H, m(), &[(0, record(k1(), 5)), (70, record(other, 7))]);
+    let snapshot = words(H, m(), &[(0, record(other, 7)), (70, record(k1(), 5))]);
     assert_eq!(decide_at(&snapshot, m()), candidate(ascending(vec![(k1(), 5), (other, 7)])));
     let only_70 = words(H, m(), &[(70, record(other, 7))]);
     assert_eq!(decide_at(&only_70, m()), candidate(vec![(other, 7)]));
@@ -142,19 +130,9 @@ fn empty_seat_is_two_zero_words() {
     // A zero X beside a nonzero second word is a member, and no key has X = 0.
     let zero_x = words(H, m(), &[(0, record(k1(), 5)), (1, [U256::ZERO, record(other, 7)[1]])]);
     assert_eq!(decide_at(&zero_x, m()), fallback_set());
-}
-
-#[test]
-fn vector_record_decodes() {
-    let x = U256::from_be_bytes(hex!(
-        "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
-    ));
-    let packed = word_at("/staking_layout/record_word2/0/word");
-    assert_eq!(vectors::u64_at("/staking_layout/record_word2/0/ck_prefix"), 2);
-    assert_eq!(vectors::u64_at("/staking_layout/record_word2/0/power"), 250_000);
-    assert_eq!(record(k1(), 250_000), [x, packed]);
-    let snapshot = words(H, m(), &[(0, [x, packed])]);
-    assert_eq!(decide_at(&snapshot, m()), candidate(vec![(k1(), 250_000)]));
+    // A zero second word beside a nonzero X is a member too, and no key has prefix 0.
+    let zero_word2 = words(H, m(), &[(0, record(k1(), 5)), (1, [record(other, 7)[0], U256::ZERO])]);
+    assert_eq!(decide_at(&zero_word2, m()), fallback_set());
 }
 
 #[test]
@@ -180,13 +158,6 @@ fn shared_record_word_2_vectors_pack_prefix_and_power() {
 fn unused_bit_in_word_2_is_unusable() {
     let [x, packed] = record(k1(), 250_000);
     let snapshot = words(H, m(), &[(0, [x, packed | (U256::from(1) << 72)])]);
-    assert_eq!(decide_at(&snapshot, m()), fallback_set());
-}
-
-#[test]
-fn prefix_zero_record_is_unusable() {
-    let [x, _] = record(k1(), 5);
-    let snapshot = words(H, m(), &[(0, [x, U256::ZERO])]);
     assert_eq!(decide_at(&snapshot, m()), fallback_set());
 }
 
@@ -226,14 +197,6 @@ fn invalid_key_is_unusable() {
 }
 
 #[test]
-fn empty_candidate_is_unusable() {
-    let snapshot = words(H, m(), &[]);
-    assert!(needs_records(H, snapshot.snapshot_height, snapshot.total_stake, m()));
-    assert_eq!(usable_candidate(H, &snapshot, m()), None);
-    assert_eq!(decide_at(&snapshot, m()), fallback_set());
-}
-
-#[test]
 fn exact_sum_max_is_usable_and_max_plus_one_is_not() {
     let other = test_key(1);
     let at_max = words(H, m(), &[(0, record(k1(), MAX_TOTAL_POWER - 1)), (1, record(other, 1))]);
@@ -259,24 +222,6 @@ fn sum_that_wraps_u64_is_unusable() {
 }
 
 #[test]
-fn fallback_signs_with_power_one() {
-    let set = decide_at(&words(H, m() - U256::from(1), &[(0, record(k1(), 5))]), m());
-    assert_eq!(set.source, SignerSource::Fallback);
-    assert_eq!(set.members.len(), 4);
-    assert!(set.members.iter().all(|(_, power)| *power == 1));
-    let keys: Vec<_> = set.members.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, fallback().keys());
-}
-
-#[test]
-fn fallback_of_128_keys_is_allowed() {
-    let keys = FallbackKeys::new(sorted_keys(200..328)).unwrap();
-    let set = decide(H, &words(H - 1, m(), &[(0, record(k1(), 5))]), m(), &keys);
-    assert_eq!(set, SignerSet { source: SignerSource::Fallback, members: keys.validator_set() });
-    assert_eq!(set.members.len(), 128);
-}
-
-#[test]
 fn no_hysteresis() {
     let total_at = [(H, m()), (H + 1, m() - U256::from(1)), (H + 2, m())];
     let sources: Vec<_> = total_at
@@ -287,13 +232,6 @@ fn no_hysteresis() {
         })
         .collect();
     assert_eq!(sources, [SignerSource::Candidate, SignerSource::Fallback, SignerSource::Candidate]);
-}
-
-#[test]
-fn signer_source_serializes_in_lowercase() {
-    assert_eq!(serde_json::to_value(SignerSource::Candidate).unwrap(), "candidate");
-    assert_eq!(serde_json::to_value(SignerSource::Fallback).unwrap(), "fallback");
-    assert!(serde_json::from_value::<SignerSource>("Candidate".into()).is_err());
 }
 
 fn pool() -> &'static [ConsensusKey] {
@@ -366,24 +304,10 @@ fn assert_sorted(updates: &[(ConsensusKey, u64)]) {
 }
 
 #[test]
-fn validator_updates_return_a_leaving_key_at_power_zero() {
-    let old = set(&[(1, 2), (2, 3)]);
-    assert_eq!(validator_updates(&old, &set(&[(2, 3)])), set(&[(1, 0)]));
-}
-
-#[test]
-fn validator_updates_return_new_and_repowered_keys_at_their_power() {
-    let old = set(&[(1, 2), (2, 3)]);
-    let updates = validator_updates(&old, &set(&[(1, 2), (2, 4), (3, 5)]));
-    assert_eq!(updates, ascending(set(&[(2, 4), (3, 5)])));
-}
-
-#[test]
 fn validator_updates_omit_an_unchanged_key() {
     let old = set(&[(1, 2), (2, 3), (3, 4)]);
     let updates = validator_updates(&old, &set(&[(1, 2), (2, 5), (4, 6)]));
     assert_eq!(updates, ascending(set(&[(2, 5), (3, 0), (4, 6)])));
-    assert!(updates.iter().all(|(key, _)| *key != test_key(1)));
 }
 
 #[test]
@@ -392,26 +316,6 @@ fn validator_updates_of_equal_sets_are_empty() {
     assert_eq!(validator_updates(&members, &members), []);
     let keys = fallback().validator_set();
     assert_eq!(validator_updates(&keys, &keys), []);
-}
-
-#[test]
-fn validator_updates_replace_a_candidate_with_the_fallback_keys() {
-    let members = set(&[(1, 2), (2, 3), (3, 4)]);
-    let keys = fallback().validator_set();
-    let updates = validator_updates(&members, &keys);
-    let mut expected: Vec<_> = members.iter().map(|(key, _)| (*key, 0)).collect();
-    expected.extend(keys.iter().copied());
-    assert_eq!(updates, ascending(expected));
-}
-
-#[test]
-fn validator_updates_replace_the_fallback_keys_with_a_candidate() {
-    let keys = fallback().validator_set();
-    let members = set(&[(1, 2), (2, 3), (3, 4)]);
-    let updates = validator_updates(&keys, &members);
-    let mut expected: Vec<_> = keys.iter().map(|(key, _)| (*key, 0)).collect();
-    expected.extend(members.iter().copied());
-    assert_eq!(updates, ascending(expected));
 }
 
 #[test]

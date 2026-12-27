@@ -187,7 +187,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
 
 #[cfg(test)]
 mod tests {
-    use alethia_reth_primitives::addresses::get_treasury_address;
     use alloy_primitives::Address;
 
     use super::*;
@@ -198,31 +197,29 @@ mod tests {
         test_utils::{EngineCall, Fixture, MockEngine, MockL1},
     };
 
-    /// The built-in `EtnaStaking` implementation of [`switching_app`].
+    /// The built-in implementations of [`switching_app`].
+    const SIGNAL_SERVICE_IMPLEMENTATION: Address = Address::with_last_byte(2);
     const STAKING_IMPLEMENTATION: Address = Address::with_last_byte(0x56);
-
-    fn implement(
-        app: &App<MockL1, MockEngine>,
-        genesis: &GenesisRecord,
-        proxy: Address,
-        implementation: Address,
-    ) {
-        let word = U256::from_be_bytes(implementation.into_word().0);
-        let mut engine = app.engine().state();
-        let words = engine.storage.entry(genesis.genesis_hash).or_default();
-        words.insert((proxy, IMPLEMENTATION_SLOT), word);
-    }
 
     /// The L1 SignalService of [`switching_app`]'s Inbox.
     const L1_SIGNAL_SERVICE: Address = Address::with_last_byte(0x57);
 
     const UNZEN_INBOX: Address = Address::with_last_byte(1);
 
-    fn switching_app(
-        fx: &Fixture,
-        implementation: Address,
-        fork_timestamp: u64,
-    ) -> (App<MockL1, MockEngine>, GenesisRecord, tempfile::TempDir) {
+    fn word(implementation: Address) -> U256 {
+        U256::from_be_bytes(implementation.into_word().0)
+    }
+
+    fn halted(result: Result<(), AbciError>, expected: &str) {
+        assert!(
+            matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
+            "{expected}: {result:?}"
+        );
+    }
+
+    /// An app that switches at block 1, whose EL holds the built-in implementations there. The
+    /// fork is 1 s after that block.
+    fn switching_app(fx: &Fixture) -> (App<MockL1, MockEngine>, GenesisRecord, tempfile::TempDir) {
         let mut start = fx.el_chain[0].clone();
         start.number = 1;
         let genesis = GenesisRecord {
@@ -241,14 +238,22 @@ mod tests {
         let mut params = fx.params.clone();
         params.switch = Some(SwitchConfig {
             unzen_inbox: UNZEN_INBOX,
-            fork_timestamp,
-            signal_service_implementation: implementation,
+            fork_timestamp: fx.el_chain[0].timestamp + 1,
+            signal_service_implementation: SIGNAL_SERVICE_IMPLEMENTATION,
             staking_implementation: STAKING_IMPLEMENTATION,
         });
+        let engine = MockEngine::with_chain([start]);
+        for (proxy, implementation) in [
+            (l2_signal_service_address(params.l2_chain_id), SIGNAL_SERVICE_IMPLEMENTATION),
+            (params.staking, STAKING_IMPLEMENTATION),
+        ] {
+            let word = word(implementation);
+            engine.set_storage(genesis.genesis_hash, proxy, IMPLEMENTATION_SLOT, word);
+        }
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
             l1,
-            MockEngine::with_chain([start]),
+            engine,
             params,
             Store::volatile(dir.path().to_owned()),
             Default::default(),
@@ -258,81 +263,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switch_genesis_requires_the_built_in_signal_service_at_s() {
+    async fn switch_genesis_requires_the_built_in_implementations_at_s() {
         let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
-        let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
+        let (app, genesis, _dir) = switching_app(&fx);
         let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
+        let staking = fx.params.staking;
         let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
-        let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
-        let halted = |result: Result<(), AbciError>| {
-            assert!(
-                matches!(result, Err(AbciError::SafetyHalt(ref reason))
-                if reason.contains("SignalService implementation")),
-                "{result:?}"
-            );
-        };
-        implement(fx.params.staking, STAKING_IMPLEMENTATION);
-
-        halted(verify().await);
-        // The Anchor proxy is not switch evidence.
-        implement(get_treasury_address(fx.params.l2_chain_id), implementation);
-        halted(verify().await);
-        implement(signal_service, Address::with_last_byte(3));
-        halted(verify().await);
-        implement(signal_service, implementation);
-        verify().await.unwrap();
-        let padded = U256::from_be_bytes(implementation.into_word().0) | (U256::ONE << 160);
-        let slot = (signal_service, IMPLEMENTATION_SLOT);
-        app.engine().state().storage.get_mut(&genesis.genesis_hash).unwrap().insert(slot, padded);
-        halted(verify().await);
-    }
-
-    #[tokio::test]
-    async fn switch_genesis_requires_the_built_in_staking_implementation_at_s() {
-        let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
-        let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
-        let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
-        let implement = |proxy, implementation| implement(&app, &genesis, proxy, implementation);
-        let halted_on_staking = |result: &Result<(), AbciError>| {
-            matches!(result, Err(AbciError::SafetyHalt(reason))
-                if reason.contains("EtnaStaking implementation"))
-        };
-
-        implement(signal_service, Address::with_last_byte(3));
-        implement(fx.params.staking, Address::with_last_byte(4));
-        let result = verify().await;
-        assert!(
-            matches!(result, Err(AbciError::SafetyHalt(ref reason))
-            if reason.contains("SignalService implementation")),
-            "{result:?}"
-        );
-        implement(signal_service, implementation);
-        for wrong in [Address::with_last_byte(4), implementation, Address::ZERO] {
-            implement(fx.params.staking, wrong);
-            implement(Address::with_last_byte(0x99), STAKING_IMPLEMENTATION);
-            let result = verify().await;
-            assert!(halted_on_staking(&result), "{result:?}");
+        for (proxy, built_in, other, contract) in [
+            (
+                signal_service,
+                SIGNAL_SERVICE_IMPLEMENTATION,
+                STAKING_IMPLEMENTATION,
+                "SignalService",
+            ),
+            (staking, STAKING_IMPLEMENTATION, SIGNAL_SERVICE_IMPLEMENTATION, "EtnaStaking"),
+        ] {
+            let install = |word| {
+                app.engine().set_storage(genesis.genesis_hash, proxy, IMPLEMENTATION_SLOT, word)
+            };
+            // The last one is the built-in address with a bit set above it.
+            for wrong in [U256::ZERO, word(other), word(built_in) | (U256::ONE << 160)] {
+                install(wrong);
+                halted(verify().await, &format!("{contract} implementation"));
+            }
+            install(word(built_in));
         }
-        implement(fx.params.staking, STAKING_IMPLEMENTATION);
+
         app.engine().state().calls.clear();
         verify().await.unwrap();
-        let reads: Vec<_> = app
-            .engine()
-            .calls()
-            .into_iter()
-            .filter(|call| matches!(call, EngineCall::StorageAt { .. }))
-            .collect();
+        let mut reads = app.engine().calls();
+        reads.retain(|call| matches!(call, EngineCall::StorageAt { .. }));
         let at_s = |address| EngineCall::StorageAt {
             address,
             slots: vec![IMPLEMENTATION_SLOT],
             hash: genesis.genesis_hash,
         };
-        assert_eq!(reads, [at_s(signal_service), at_s(fx.params.staking)]);
+        assert_eq!(reads, [at_s(signal_service), at_s(staking)]);
     }
 
     /// The own header of S must carry the state root of the L1 SignalService
@@ -340,24 +306,13 @@ mod tests {
     #[tokio::test]
     async fn switch_genesis_requires_the_l1_signal_service_checkpoint_state_root_at_s() {
         let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
-        let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
-        let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        implement(&app, &genesis, signal_service, implementation);
-        implement(&app, &genesis, fx.params.staking, STAKING_IMPLEMENTATION);
+        let (app, genesis, _dir) = switching_app(&fx);
         let state_root = app.engine().state().chain[&genesis.genesis_height].state_root;
         let height = genesis.genesis_height;
         let plant = |signal_service, checkpoint| {
             app.l1().plant_start_checkpoint(fx.params.inbox, signal_service, height, checkpoint)
         };
         let verify = || app.verify_switch_genesis(&genesis, &fx.l1_header);
-        let halted = |result: Result<(), AbciError>, expected: &str| {
-            assert!(
-                matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
-                "{expected}: {result:?}"
-            );
-        };
 
         verify().await.unwrap();
         assert!(app.l1().calls().contains(&crate::test_utils::L1Call::CallAt {
@@ -387,12 +342,7 @@ mod tests {
     #[tokio::test]
     async fn an_earlier_checkpointed_start_under_the_finalized_tip_hash_halts() {
         let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
-        let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (app, honest, _dir) = switching_app(&fx, implementation, fork_timestamp);
-        let signal_service = l2_signal_service_address(fx.params.l2_chain_id);
-        implement(&app, &honest, signal_service, implementation);
-        implement(&app, &honest, fx.params.staking, STAKING_IMPLEMENTATION);
+        let (app, honest, _dir) = switching_app(&fx);
         app.verify_switch_genesis(&honest, &fx.l1_header).await.unwrap();
 
         let start = app.engine().state().chain[&honest.genesis_height].clone();
@@ -409,12 +359,6 @@ mod tests {
             engine.chain.insert(tip.number, tip.clone());
         }
         let wrong = GenesisRecord { genesis_hash: tip.hash_slow(), ..honest.clone() };
-        let halted = |result: Result<(), AbciError>, expected: &str| {
-            assert!(
-                matches!(&result, Err(AbciError::SafetyHalt(reason)) if reason.contains(expected)),
-                "{expected}: {result:?}"
-            );
-        };
 
         halted(
             app.verify_switch_genesis(&wrong, &fx.l1_header).await,
@@ -437,9 +381,8 @@ mod tests {
     #[tokio::test]
     async fn fork_time_is_the_switching_inbox_immutable_at_the_finalized_hash() {
         let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
+        let (app, genesis, _dir) = switching_app(&fx);
         let finalized = B256::repeat_byte(0x77);
         let verify = || app.verify_fork_time(&genesis, finalized);
 
@@ -456,12 +399,7 @@ mod tests {
         app.l1().state().fail = None;
         for value in [fork_timestamp - 1, fork_timestamp + 1] {
             app.l1().state().etna_fork_time = Some((fx.params.inbox, value));
-            let result = verify().await;
-            assert!(
-                matches!(result, Err(AbciError::SafetyHalt(ref reason))
-                if reason.contains("etnaForkTime")),
-                "{result:?}"
-            );
+            halted(verify().await, "etnaForkTime");
         }
         app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
         verify().await.unwrap();
@@ -479,9 +417,8 @@ mod tests {
     #[tokio::test]
     async fn a_nonzero_start_without_switch_configuration_keeps_trust_closed() {
         let fx = Fixture::genesis(1);
-        let implementation = Address::with_last_byte(2);
         let fork_timestamp = fx.el_chain[0].timestamp + 1;
-        let (mut app, genesis, _dir) = switching_app(&fx, implementation, fork_timestamp);
+        let (mut app, genesis, _dir) = switching_app(&fx);
         app.l1().state().etna_fork_time = Some((fx.params.inbox, fork_timestamp));
         app.verify_fork_time(&genesis, genesis.genesis_hash).await.unwrap();
         app.params.switch = None;

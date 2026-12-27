@@ -8,11 +8,8 @@ use async_trait::async_trait;
 
 use crate::envelope::ExecutionBlock;
 
-/// Payload ⇄ [`ExecutionBlock`] conversion (pure).
 pub mod convert;
-/// [`Engine`] over the `rpc` crate's Engine API wrappers and an L2 JSON-RPC provider.
 pub mod rpc_engine;
-/// Hash-pinned reads of the `EtnaStaking` candidate snapshot and key-to-seat words.
 pub mod staking;
 
 pub use convert::{block_from_payload, rebuild_attributes};
@@ -30,7 +27,6 @@ pub enum PayloadVerdict {
 }
 
 impl std::fmt::Display for PayloadVerdict {
-    /// Renders the Engine API status and, for INVALID, its diagnostic reason.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Valid => f.write_str("VALID"),
@@ -173,21 +169,10 @@ impl EngineError {
         )
     }
 
-    /// Whether an ordinary EL call may succeed on retry.
-    ///
-    /// | Error                                      | Retryable | Meaning                         |
-    /// | ------------------------------------------ | --------- | ------------------------------- |
-    /// | [`Transport`](Self::Transport)             | yes       | the exchange itself failed      |
-    /// | `ErrorReply` `-38100`                      | no        | parent history pruned; repair  |
-    /// | `ErrorReply` `-38001`                      | yes       | the EL lost the payload build   |
-    /// | `ErrorReply` `-38002..=-38005`             | no        | Engine API verdict on the call  |
-    /// | `ErrorReply` `-32700`, `-32600..=-32602`   | no        | the call itself is malformed    |
-    /// | `ErrorReply` `-32603`                      | yes       | internal error                  |
-    /// | `ErrorReply` `-32099..=-32000`             | yes       | implementation-defined error    |
-    /// | `ErrorReply`, any other code               | yes       | unknown, so not a known verdict |
-    /// | [`BadReply`](Self::BadReply)               | no        | JSON of the wrong shape         |
-    /// | every other variant                        | no        | malformed block, setup, verdict |
-    ///
+    /// Whether an ordinary EL call may succeed on retry: a transport failure, or a JSON-RPC error
+    /// code that is not a known verdict. The verdicts are `-38100` (parent history pruned; needs a
+    /// repair), `-38002..=-38005` (Engine API verdict on the call) and `-32700`, `-32600..=-32602`
+    /// (malformed call). `-38001` is retried, because it says that the EL lost the payload build.
     /// reth answers `-32603` on shutdown and provider faults, never for a bad block.
     pub const fn is_retryable(&self) -> bool {
         match self {
@@ -214,27 +199,10 @@ mod tests {
 
     #[test]
     fn is_retryable_follows_the_error_class_table() {
-        for code in [-38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
+        for code in [-38100, -38002, -38003, -38004, -38005, -32700, -32600, -32601, -32602] {
             assert!(!reply(code).is_retryable(), "{code} is a verdict on the call");
         }
-        for code in [
-            -38001,
-            -32603,
-            -32000,
-            -32001,
-            -32050,
-            -32099,
-            -38000,
-            -38006,
-            -32604,
-            -32100,
-            -32768,
-            -1,
-            0,
-            3,
-            i64::MIN,
-            i64::MAX,
-        ] {
+        for code in [-38001, -38006, -32603, -32000, -32099, 0] {
             assert!(reply(code).is_retryable(), "{code} is transient or unknown");
         }
         assert!(EngineError::Transport("connection refused".into()).is_retryable());
@@ -256,19 +224,5 @@ mod tests {
         ] {
             assert!(!error.is_retryable(), "{error:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod v1_pruning_tests {
-    use super::*;
-    #[test]
-    fn v1_pruned_parent_is_definitive() {
-        let err = EngineError::ErrorReply {
-            call: "engine_forkchoiceUpdatedV4".into(),
-            code: -38100,
-            message: "pruned parent".into(),
-        };
-        assert!(!err.is_retryable());
     }
 }

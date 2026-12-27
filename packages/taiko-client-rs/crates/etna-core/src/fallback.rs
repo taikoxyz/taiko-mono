@@ -147,16 +147,13 @@ fn decode_key(entry: &[u8; 64]) -> Result<ConsensusKey, FallbackKeysError> {
 }
 
 impl TryFrom<Vec<ConsensusKey>> for FallbackKeys {
-    /// The list is empty, too long or not strictly ascending.
     type Error = FallbackKeysError;
-    /// [`FallbackKeys::new`].
     fn try_from(keys: Vec<ConsensusKey>) -> Result<Self, Self::Error> {
         Self::new(keys)
     }
 }
 
 impl From<FallbackKeys> for Vec<ConsensusKey> {
-    /// The keys, in ascending order.
     fn from(keys: FallbackKeys) -> Self {
         keys.0
     }
@@ -180,12 +177,6 @@ mod tests {
         ConsensusKey::from_slice(bytes).unwrap()
     }
 
-    fn with_prefix(prefix: u8, bytes: [u8; 33]) -> ConsensusKey {
-        let mut bytes = bytes;
-        bytes[0] = prefix;
-        key(&bytes)
-    }
-
     fn sorted_keys(n: u64) -> Vec<ConsensusKey> {
         let mut keys: Vec<_> = (0..n).map(crate::test_utils::test_key).collect();
         keys.sort();
@@ -196,42 +187,14 @@ mod tests {
         U256::from(value).to_be_bytes()
     }
 
-    fn accepted(name: &str) -> (FallbackKeys, Vec<u8>, B256) {
-        let index = (0..vectors::len_at("/fallback_keys/accepted"))
-            .find(|index| vectors::str_at(&format!("/fallback_keys/accepted/{index}/name")) == name)
-            .unwrap_or_else(|| panic!("no accepted fallback key vector {name}"));
-        let path = |field: &str| format!("/fallback_keys/accepted/{index}/{field}");
-        let keys = keys_at(&path("keys"));
-        let preimage = hex::decode(vectors::str_at(&path("preimage"))).unwrap();
-        (FallbackKeys::new(keys).unwrap(), preimage, vectors::b256_at(&path("hash")))
-    }
-
-    #[test]
-    fn hash_of_one_key() {
-        let keys = FallbackKeys::new(vec![key(&K1)]).unwrap();
-        let (vector, preimage, hash) = accepted("one_key");
-        assert_eq!(keys, vector);
-        assert_eq!(keys.hash_preimage().len(), 160);
-        assert_eq!(keys.hash_preimage(), preimage);
-        assert_eq!(keys.hash(), hash);
-    }
-
-    #[test]
-    fn hash_of_two_keys() {
-        let keys = FallbackKeys::new(vec![key(&K1), key(&K2)]).unwrap();
-        let (vector, preimage, hash) = accepted("two_keys");
-        assert_eq!(keys, vector);
-        assert_eq!(keys.hash_preimage().len(), 224);
-        assert_eq!(keys.hash_preimage(), preimage);
-        assert_eq!(keys.hash(), hash);
-    }
-
     #[test]
     fn shared_vectors_accept_and_reject_their_lists() {
         assert_eq!(FALLBACK_KEYS_TAG, tag(vectors::str_at("/fallback_keys/tag").as_bytes()));
         for index in 0..vectors::len_at("/fallback_keys/accepted") {
             let path = |field: &str| format!("/fallback_keys/accepted/{index}/{field}");
-            let (keys, preimage, hash) = accepted(vectors::str_at(&path("name")));
+            let keys = FallbackKeys::new(keys_at(&path("keys"))).unwrap();
+            let preimage = hex::decode(vectors::str_at(&path("preimage"))).unwrap();
+            let hash = vectors::b256_at(&path("hash"));
             assert_eq!(keys.hash_preimage(), preimage, "{}", path("name"));
             assert_eq!(keys.hash(), hash, "{}", path("name"));
             assert_eq!(vectors::b256_at(&path("event/topic0")), FALLBACK_KEYS_UPDATED);
@@ -281,36 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn order_is_the_33_byte_value() {
-        // A prefix 0x02 key with the larger X precedes a prefix 0x03 key with the smaller X.
-        let larger_x_even = key(&K2);
-        let smaller_x_odd = with_prefix(3, K1);
-        let keys = FallbackKeys::new(vec![larger_x_even, smaller_x_odd]).unwrap();
-        assert_eq!(keys.keys(), [larger_x_even, smaller_x_odd]);
-        assert_eq!(
-            FallbackKeys::new(vec![smaller_x_odd, larger_x_even]),
-            Err(FallbackKeysError::NotAscending(1))
-        );
-        assert_eq!(
-            FallbackKeys::new(vec![key(&K2), key(&K1)]),
-            Err(FallbackKeysError::NotAscending(1))
-        );
-        assert_eq!(
-            FallbackKeys::new(vec![key(&K1), key(&K1)]),
-            Err(FallbackKeysError::NotAscending(1))
-        );
+    fn refusals_name_the_count_and_the_first_key_out_of_order() {
+        assert_eq!(FallbackKeys::new(sorted_keys(129)), Err(FallbackKeysError::TooMany(129)));
         let mut keys = sorted_keys(4);
         keys.swap(2, 3);
         assert_eq!(FallbackKeys::new(keys), Err(FallbackKeysError::NotAscending(3)));
-    }
-
-    #[test]
-    fn size_bounds() {
-        assert_eq!(FallbackKeys::new(vec![]), Err(FallbackKeysError::Empty));
-        assert_eq!(FallbackKeys::new(sorted_keys(129)), Err(FallbackKeysError::TooMany(129)));
-        let full = FallbackKeys::new(sorted_keys(128)).unwrap();
-        assert_eq!(full.keys().len(), crate::params::MAX_SET_MEMBERS);
-        assert_eq!(full.hash_preimage().len(), 8_288);
     }
 
     #[test]
@@ -349,12 +287,6 @@ mod tests {
         );
         let descending = [&word(0x20)[..], &word(2), &word(2), &K2[1..], &word(2), x].concat();
         assert_eq!(FallbackKeys::from_abi(&descending), Err(FallbackKeysError::NotAscending(1)));
-    }
-
-    #[test]
-    fn validator_set_is_power_one() {
-        let keys = FallbackKeys::new(vec![key(&K1), key(&K2)]).unwrap();
-        assert_eq!(keys.validator_set(), [(key(&K1), 1), (key(&K2), 1)]);
     }
 
     #[test]

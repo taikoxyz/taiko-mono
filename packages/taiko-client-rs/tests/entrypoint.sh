@@ -47,19 +47,8 @@ esac
 
 run_args=(-p abci -p lander -p taiko-client -p test-harness --all-features --profile integration
           --run-ignored only -E "$filter")
-for arg in "$@"; do
-    case "$arg" in
-        --) break ;;
-        --help|-h|--no-run) exec cargo nextest run "${run_args[@]}" "$@" ;;
-    esac
-done
-
-if ! command -v docker > /dev/null 2>&1; then
-    echo "ERROR: required command 'docker' not found in PATH"
-    exit 1
-fi
 if ! docker info > /dev/null 2>&1; then
-    echo "ERROR: the docker daemon is not reachable"
+    echo "ERROR: docker is not installed or its daemon is not reachable"
     exit 1
 fi
 

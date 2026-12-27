@@ -3,12 +3,11 @@ use crate::{
     CmtClient, StandaloneReth,
     app::{AppConfig, AppNode, free_port},
     boot::{RethNode, jwt_path},
-    cleanup,
     comet_node::{CometNode, start_validators},
     wait_until,
 };
 use abci::{ChainParams, RpcL1Source, build_genesis};
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 use url::Url;
@@ -19,8 +18,8 @@ pub struct ContractConsensus {
     pub cmt: CmtClient,
     /// Every validator's RPC.
     pub peers: Vec<CmtClient>,
-    /// The genesis document shared by all Comet nodes.
-    pub genesis_json: String,
+    /// The genesis chain ID every validator signs for.
+    pub chain_id: String,
     /// The ABCI apps.
     apps: Vec<AppNode>,
     comets: Vec<CometNode>,
@@ -38,8 +37,6 @@ impl ContractConsensus {
         params: ChainParams,
         key_dirs: Vec<PathBuf>,
     ) -> Result<Self> {
-        ensure!(!key_dirs.is_empty(), "validators required");
-        cleanup::install()?;
         let tmp = tempfile::Builder::new().prefix("real-consensus-").tempdir_in("/tmp")?;
         let provider =
             rpc::client::connect_http_with_timeout(l1_http.clone(), Duration::from_secs(10));
@@ -68,7 +65,7 @@ impl ContractConsensus {
         let this = Self {
             cmt: peers[0].clone(),
             peers,
-            genesis_json: genesis.to_json_pretty(),
+            chain_id: genesis.chain_id,
             apps,
             comets,
             extra_el,
@@ -93,10 +90,6 @@ impl ContractConsensus {
             .chain(self.extra_el.iter().map(|el| el.provider.clone()))
             .collect()
     }
-    /// Validator `i`'s app store.
-    pub fn app_dir(&self, i: usize) -> PathBuf {
-        self.tmp.path().join(format!("app-{i}"))
-    }
     /// Validator `i`'s Comet home.
     pub fn comet_home(&self, i: usize) -> PathBuf {
         self.tmp.path().join(format!("comet-{i}"))
@@ -112,12 +105,6 @@ impl ContractConsensus {
 
     pub fn signing_state_path(&self, i: usize) -> PathBuf {
         self.comets[i].state_path()
-    }
-
-    /// The genesis chain ID every validator signs for.
-    pub fn chain_id(&self) -> Result<String> {
-        let genesis: serde_json::Value = serde_json::from_str(&self.genesis_json)?;
-        Ok(genesis["chain_id"].as_str().context("genesis chain_id")?.to_owned())
     }
 
     pub async fn stop_node(&mut self, i: usize) {
@@ -171,7 +158,7 @@ impl Drop for ContractConsensus {
 }
 
 /// A [`Fatal`](crate::wait::Fatal) error for a halted or exited app, so polling stops at once.
-fn check_app_running(halt: Option<String>, exited: bool) -> Result<()> {
+pub(crate) fn check_app_running(halt: Option<String>, exited: bool) -> Result<()> {
     if let Some(reason) = halt {
         return Err(crate::wait::Fatal(anyhow::anyhow!("ABCI halted: {reason}")).into());
     }

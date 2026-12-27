@@ -16,10 +16,12 @@ use alloy::primitives::{
     aliases::{U24, U48},
 };
 use alloy_consensus::TxEnvelope;
+use alloy_json_rpc::RequestPacket;
 use alloy_provider::ProviderBuilder;
+use alloy_rpc_client::RpcClient;
 use alloy_rpc_types::eth::Block as RpcBlock;
 use alloy_rpc_types_engine::{PayloadAttributes as EthPayloadAttributes, PayloadId};
-use alloy_transport::mock::Asserter;
+use alloy_transport::mock::{Asserter, MockTransport};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use bindings::{
@@ -27,6 +29,7 @@ use bindings::{
     inbox::{IInbox::DerivationSource, Inbox::InboxInstance, LibBlobs::BlobSlice},
 };
 use rpc::client::{Client, ShastaProtocolInstance};
+use tower::Service;
 
 use crate::{
     derivation::DerivationError,
@@ -120,6 +123,35 @@ pub(crate) fn mock_client_with_asserters(
     Client { chain_id: 0, l1_provider, l2_provider, l2_auth_provider, shasta }
 }
 
+/// Method and JSON parameters of every request sent, in order.
+pub(crate) type RecordedRequests = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+/// RPC client that replays `asserter` and records the requests it receives.
+pub(crate) fn recording_rpc_client(asserter: Asserter) -> (RpcClient, RecordedRequests) {
+    let requests = RecordedRequests::default();
+    let recorded = requests.clone();
+    let mut inner = MockTransport::new(asserter);
+    let transport = tower::service_fn(move |request: RequestPacket| {
+        recorded.lock().unwrap().extend(request.requests().iter().map(|request| {
+            let params = request.params().map_or(serde_json::Value::Null, |params| {
+                serde_json::from_str(params.get()).unwrap()
+            });
+            (request.method().to_owned(), params)
+        }));
+        inner.call(request)
+    });
+    (RpcClient::new(transport, true), requests)
+}
+
+/// Queue a JSON-RPC error with geth's generic server error code.
+pub(crate) fn push_geth_server_error(asserter: &Asserter, message: &str) {
+    asserter.push_failure(alloy_json_rpc::ErrorPayload {
+        code: -32000,
+        message: message.to_owned().into(),
+        data: None,
+    });
+}
+
 /// Behavior knob applied by [`MockProductionPath`] to L1 proposal-log inputs.
 ///
 /// Preconfirmation inputs always succeed: failure injection is only exercised on the
@@ -129,8 +161,6 @@ pub(crate) enum MockProductionBehavior {
     /// Succeed on every input.
     #[default]
     Succeed,
-    /// Always fail (retryably) for proposal logs whose transaction hash is in the set.
-    FailFor(HashSet<B256>),
     /// Fail (retryably) the first attempt for each transaction hash in the set, then succeed.
     FailOnceFor(Mutex<HashSet<B256>>),
     /// Always fail with a deterministic engine verdict.
@@ -155,11 +185,6 @@ pub(crate) struct MockProductionPath {
 }
 
 impl MockProductionPath {
-    /// Mock that always fails for proposal logs with the given transaction hashes.
-    pub(crate) fn failing_for(tx_hashes: impl IntoIterator<Item = B256>) -> Self {
-        Self::with_behavior(MockProductionBehavior::FailFor(tx_hashes.into_iter().collect()))
-    }
-
     /// Mock that fails the first attempt for each given transaction hash, then succeeds.
     pub(crate) fn failing_once_for(tx_hashes: impl IntoIterator<Item = B256>) -> Self {
         Self::with_behavior(MockProductionBehavior::FailOnceFor(Mutex::new(
@@ -221,14 +246,6 @@ impl BlockProductionPath for MockProductionPath {
 
                 match self.behavior.as_ref() {
                     MockProductionBehavior::Succeed => {}
-                    MockProductionBehavior::FailFor(tx_hashes) => {
-                        if log.transaction_hash.is_some_and(|tx_hash| tx_hashes.contains(&tx_hash))
-                        {
-                            return Err(DriverError::Other(anyhow!(
-                                "mock orphaned proposal failure"
-                            )));
-                        }
-                    }
                     MockProductionBehavior::FailOnceFor(tx_hashes) => {
                         if let Some(tx_hash) = log.transaction_hash &&
                             tx_hashes

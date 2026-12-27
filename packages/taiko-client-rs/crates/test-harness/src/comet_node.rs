@@ -113,12 +113,13 @@ pub(crate) fn start_validators(
             },
         )?;
         init_signing_state(&key_dirs[i], chain_id)?;
-        let comet = CometNode::new(
+        let comet = CometNode {
             home,
-            dir.join(format!("app-{i}")),
-            key_dirs[i].clone(),
-            chain_id.to_owned(),
-        );
+            app_store: dir.join(format!("app-{i}")),
+            key_dir: Mutex::new(key_dirs[i].clone()),
+            chain_id: chain_id.to_owned(),
+            pid: Mutex::new(None),
+        };
         comet.start()?;
         comets.push(comet);
         clients.push(CmtClient::new(local_url(rpc_port)?));
@@ -136,15 +137,6 @@ pub(crate) struct CometNode {
 }
 
 impl CometNode {
-    pub(crate) fn new(
-        home: PathBuf,
-        app_store: PathBuf,
-        key_dir: PathBuf,
-        chain_id: String,
-    ) -> Self {
-        Self { home, app_store, key_dir: Mutex::new(key_dir), chain_id, pid: Mutex::new(None) }
-    }
-
     fn log(&self) -> PathBuf {
         self.home.with_extension("log")
     }

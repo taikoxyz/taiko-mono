@@ -41,11 +41,6 @@ pub(crate) fn u64s_at(pointer: &str) -> Vec<u64> {
     (0..len_at(pointer)).map(|i| u64_at(&format!("{pointer}/{i}"))).collect()
 }
 
-/// The decimal integer at `pointer`.
-pub(crate) fn usize_at(pointer: &str) -> usize {
-    str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
-}
-
 /// The 32-byte hex word at `pointer`.
 pub(crate) fn b256_at(pointer: &str) -> B256 {
     str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
@@ -59,10 +54,8 @@ pub(crate) fn b256s_at(pointer: &str) -> Vec<B256> {
 /// The storage word holding `fields` at their offsets in the packing table at `packing`.
 pub(crate) fn pack(packing: &str, fields: &[(&str, U256)]) -> U256 {
     fields.iter().fold(U256::ZERO, |word, (name, value)| {
-        let (offset, bits) = (
-            usize_at(&format!("{packing}/{name}/offset")),
-            usize_at(&format!("{packing}/{name}/bits")),
-        );
+        let field = |part| u64_at(&format!("{packing}/{name}/{part}")) as usize;
+        let (offset, bits) = (field("offset"), field("bits"));
         assert!(value.bit_len() <= bits, "{packing}/{name}: {value} exceeds {bits} bits");
         word | (*value << offset)
     })

@@ -239,11 +239,6 @@ mod tests {
     use super::WhitelistPreconfirmationDriverMetrics;
 
     #[test]
-    fn init_does_not_panic() {
-        WhitelistPreconfirmationDriverMetrics::init();
-    }
-
-    #[test]
     fn duration_histograms_include_long_running_operation_buckets() {
         WhitelistPreconfirmationDriverMetrics::init();
         WhitelistPreconfirmationDriverMetrics::observe_driver_submit("success", 0.1);

@@ -15,7 +15,7 @@ use crate::{
     engine::Engine,
     envelope::{AnchorWitness, EtnaEnvelope},
     l1::{L1Error, L1Source, header_at, layout::inbox, verify_anchor_witness},
-    metrics::{AbciMetrics, set_u64},
+    metrics::{METRICS, set_u64},
     rules,
     store::AppState,
     types::AnchorState,
@@ -64,7 +64,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let txs = match built {
             Ok(envelope) => {
                 tracing::debug!(height, bytes = envelope.len(), "proposal built");
-                AbciMetrics::proposals_built().inc();
+                METRICS.proposals_built.inc();
                 self.clear_halt();
                 vec![envelope.0]
             }
@@ -72,7 +72,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 if rejection.requires_dependency_repair() {
                     return Err(AbciError::SafetyHalt(rejection.to_string()));
                 }
-                AbciMetrics::proposals_placeholder().inc();
+                METRICS.proposals_placeholder.inc();
                 self.note_rejection("PrepareProposal", height, &rejection);
                 vec![]
             }
@@ -92,7 +92,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let height = req.height.value();
         let bft_secs = unix_secs(req.time);
         let finalized = self.l1_read("L1 finalized read", self.l1.finalized_number()).await?;
-        set_u64(AbciMetrics::l1_finality_lag(), finalized.saturating_sub(state.anchor.number));
+        set_u64(&METRICS.l1_finality_lag, finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
         let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
         Ok(Selection { missing, anchor, anchor_state })
@@ -112,7 +112,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         self.prefetch_fallback_keys(state, &anchor_state).await?;
         let miss_bitmap = self.miss_bitmap(state, &missing).await?;
         let expected = expected_header(
-            &state.chain_context(),
+            state,
             params,
             height,
             &anchor_state,
@@ -265,8 +265,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             } else {
                 (None, state.anchor.clone())
             };
-        let anchor =
-            check_anchor(&state.chain_context(), &self.params, height, state.generation, anchor)?;
+        let anchor = check_anchor(state, &self.params, height, state.generation, anchor)?;
         Ok((witness, anchor))
     }
 

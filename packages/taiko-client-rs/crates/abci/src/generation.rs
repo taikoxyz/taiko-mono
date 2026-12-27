@@ -112,7 +112,7 @@ pub async fn read_generation_start<L: L1Source + ?Sized>(
     let hash = record.fallback_keys_hash;
     let start_header = header_at(l1, record.l1_number).await?;
     let holder = if at.inbox.fallback_keys_hash == hash { at.hash } else { start_header.hash() };
-    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, holder, record.l1_number, 0)
+    let fallback_keys = fetch_fallback_keys(l1, params.inbox, hash, holder, record.l1_number)
         .await
         .map_err(|error| match error {
             FallbackFetchError::L1(error) => error.into(),
@@ -250,7 +250,7 @@ mod tests {
         l1::L1Error,
         test_utils::{
             Fixture, GenesisSpec, L1Call, MockL1, fallback_list, inbox_words_state, l1_header,
-            recovery_fallback_keys, recovery_fixture, serve_fallback_keys,
+            recovery_fixture, serve_fallback_keys,
         },
     };
 
@@ -260,7 +260,7 @@ mod tests {
         number: u64,
         words: Vec<(B256, U256)>,
     ) -> Result<GenerationStart, GenesisError> {
-        let state = inbox_words_state(&fx.params, words);
+        let state = inbox_words_state(fx.params.inbox, words);
         l1.insert_block(l1_header(number, Fixture::l1_timestamp(number)), state);
         l1.set_finalized(number);
         read_generation_start(l1, &fx.params, &fx.anchor_state(l1, number)).await
@@ -275,7 +275,7 @@ mod tests {
         l1.state().states.clear();
         let start = read_at(&fx, &l1, 900, inbox.slots()).await.unwrap();
         assert_eq!((start.start_height(), start.start_hash()), (6, fx.genesis_hash()));
-        assert_eq!(start.doc, fx.doc());
+        assert_eq!(start.doc, fx.doc);
         assert_eq!(start.doc.initial_height, "7");
         let parent = fx.expected_state().parent;
         assert_eq!(start.state(parent, start.anchor.clone()), fx.expected_state());
@@ -283,8 +283,8 @@ mod tests {
         let (fx, l1, _, w) = recovery_fixture(2, 6);
         let start = read_at(&fx, &l1, 900, w.words.clone()).await.unwrap();
         assert_eq!((start.start_height(), start.start_hash()), (6, w.el_header.hash_slow()));
-        assert_eq!(start.doc, w.doc(&fx.params));
-        assert_eq!(start.fallback_keys, recovery_fallback_keys());
+        assert_eq!(start.doc, w.doc(&fx));
+        assert_eq!(start.fallback_keys, fx.fallback_keys);
         assert_eq!(start.anchor.hash, w.recovery_header.hash());
         for call in l1.calls() {
             if let L1Call::AccountWitness { block, .. } = call {
@@ -296,7 +296,7 @@ mod tests {
     #[tokio::test]
     async fn a_replaced_key_list_is_read_at_the_start_or_found_by_its_log() {
         let (fx, l1, _, w) = recovery_fixture(1, 6);
-        let (keys, replacement) = (recovery_fallback_keys(), fallback_list(&[5]));
+        let (keys, replacement) = (fx.fallback_keys.clone(), fallback_list(&[5]));
         let mut words = w.words;
         words.push((inbox::slot(inbox::FALLBACK_KEYS_HASH), replacement.hash().into()));
         serve_fallback_keys(&l1, fx.params.inbox, &replacement);

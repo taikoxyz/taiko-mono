@@ -3,7 +3,7 @@
 # lander fixture and bindings from this checkout's `packages/protocol` byte for byte.
 # Needs pnpm, python3 and the Foundry build whose `Commit SHA:` bytecode.json records; release
 # channels print different version lines for one commit, so only the commit is compared.
-# `pnpm install` needs the network unless PNPM_OFFLINE=1 with a warm pnpm store.
+# `pnpm install` needs the network.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

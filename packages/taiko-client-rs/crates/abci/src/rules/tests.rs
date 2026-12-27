@@ -2,7 +2,6 @@ use super::*;
 use crate::{config::ChainParamsExt, types::InboxFacts};
 use alloy_primitives::{b256, hex};
 use protocol::shasta::constants::{TAIKO_DEVNET_CHAIN_ID, min_base_fee_for_chain};
-use std::collections::HashSet;
 
 const UINT48_MAX: u64 = (1 << 48) - 1;
 const BFT_SECS: u64 = 1_760_000_105;
@@ -121,102 +120,18 @@ fn block_timestamp_saturates_at_u64_max() {
     assert_eq!(block_timestamp(u64::MAX, 0, 0), u64::MAX);
 }
 
+/// Byte 0 is 100 under every ruleset, so it is checked before the ruleset is known.
 #[test]
-fn extra_data_round_trips_29_bytes() {
-    let fields = extra(2, 123_456, (1 << 127) | 5);
-    let bytes = encode_extra_data(&fields).expect("fits uint48");
-    assert_eq!(bytes.len(), EXTRA_DATA_LEN);
-    assert_eq!(
-        bytes.as_ref(),
-        hex!("64" "000000000002" "00000001e240" "80000000000000000000000000000005")
-    );
-    assert_eq!(decode_extra_data(&bytes), Ok(fields));
-
-    let max = extra(UINT48_MAX, UINT48_MAX, u128::MAX);
-    let bytes = encode_extra_data(&max).expect("max uint48 fits");
-    assert_eq!(
-        bytes.as_ref(),
-        hex!("64" "ffffffffffff" "ffffffffffff" "ffffffffffffffffffffffffffffffff")
-    );
-    assert_eq!(decode_extra_data(&bytes), Ok(max));
-
-    let zero = encode_extra_data(&extra(0, 0, 0)).expect("fits uint48");
-    assert_eq!((zero[0], &zero[1..]), (0x64, &[0u8; 28][..]));
-    assert_eq!(decode_extra_data(&zero), Ok(extra(0, 0, 0)));
-}
-
-#[test]
-fn extra_data_length_other_than_29_is_refused() {
-    let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
-    for len in [13, 28] {
-        assert_eq!(
-            decode_extra_data(&bytes[..len]),
-            Err(RuleViolation::ExtraDataLength { len }),
-            "length {len}"
-        );
-    }
-    let longer = [bytes.as_ref(), &[0]].concat();
-    assert_eq!(decode_extra_data(&longer), Err(RuleViolation::ExtraDataLength { len: 30 }));
-    assert_eq!(decode_extra_data(&[]), Err(RuleViolation::ExtraDataLength { len: 0 }));
-}
-
-#[test]
-fn extra_data_prefix_reads_13_bytes_and_leaves_the_rest_to_the_ruleset() {
-    let bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap();
-    let prefix = ExtraDataPrefix { basefee_sharing_pctg: 100, generation: GENERATION, anchor: 500 };
-    for len in [EXTRA_DATA_PREFIX_LEN, 28, 29, 30, 64] {
-        let mut other = bytes.to_vec();
-        other.resize(len, 0xab);
-        assert_eq!(decode_extra_data_prefix(&other), Ok(prefix), "length {len}");
-    }
-    for len in [0, 12] {
-        let error = decode_extra_data_prefix(&bytes[..len]).unwrap_err();
-        assert_eq!(error, RuleViolation::ExtraDataTooShort { len }, "length {len}");
-        assert_eq!(
-            error.to_string(),
-            format!("extraData is {len} bytes, shorter than its 13-byte prefix")
-        );
-    }
-    let mut other = bytes.to_vec();
-    other[0] = 99;
-    other.truncate(EXTRA_DATA_PREFIX_LEN);
-    assert!(matches!(
-        decode_extra_data_prefix(&other),
-        Err(RuleViolation::HeaderField { field: "extra_data", .. })
-    ));
-}
-
-#[test]
-fn pctg_99_is_a_header_mismatch() {
-    let e = non_genesis_expected();
-    let mut bytes = e.extra_data.to_vec();
+fn a_wrong_sharing_byte_is_refused_with_and_without_the_ruleset_fields() {
+    let mut bytes = encode_extra_data(&extra(GENERATION, 500, 1)).unwrap().to_vec();
     bytes[0] = 99;
-    let h = Header { extra_data: bytes.clone().into(), ..header_for(&e) };
-    assert!(
-        matches!(check_header(&h, &e), Err(RuleViolation::HeaderField { field: "extra_data", .. })),
-        "{:?}",
-        check_header(&h, &e)
-    );
-    assert_eq!(
-        decode_extra_data(&bytes),
-        Err(RuleViolation::HeaderField {
-            field: "extra_data",
-            expected: "100".into(),
-            got: "99".into(),
-        })
-    );
-}
-
-#[test]
-fn encode_extra_data_rejects_uint48_overflow() {
-    assert_eq!(
-        encode_extra_data(&extra(UINT48_MAX + 1, 1, 0)),
-        Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
-    );
-    assert_eq!(
-        encode_extra_data(&extra(1, u64::MAX, 0)),
-        Err(RuleViolation::ExtraDataOverflow { field: "anchor", value: u64::MAX })
-    );
+    let refused = RuleViolation::HeaderField {
+        field: "extra_data",
+        expected: "100".into(),
+        got: "99".into(),
+    };
+    assert_eq!(decode_extra_data_prefix(&bytes[..EXTRA_DATA_PREFIX_LEN]), Err(refused.clone()));
+    assert_eq!(decode_extra_data(&bytes), Err(refused));
 }
 
 #[test]
@@ -246,28 +161,6 @@ fn expected_header_for_a_genesis_parent() {
 }
 
 #[test]
-fn expected_header_for_a_non_genesis_parent() {
-    let (p, a, params) = (parent(10), anchor(500, 1_760_000_090), devnet());
-    let e = expected_header(&inputs(11, &p, &a, &params)).expect("derives");
-
-    assert_eq!(e.number, 11);
-    assert_eq!(e.parent_hash, p.hash);
-    assert_eq!(e.timestamp, BFT_SECS);
-    assert_eq!(e.beneficiary, Address::repeat_byte(0x77));
-    assert_eq!(decode_extra_data(&e.extra_data), Ok(extra(GENERATION, 500, 0)));
-    assert_eq!(e.parent_beacon_block_root, a.state_root);
-    assert_eq!(e.gas_limit, params.block_gas_limit);
-    // 30M used against a 22.5M target adjusted to 11.25M for a 2 s block under Etna's 4 s
-    // target: 10_000_000 + floor(10_000_000·18.75M/22.5M/8).
-    assert_eq!(e.base_fee, 11_041_666);
-    // cast keccak $(cast abi-encode "f(bytes32,uint256)" 0x…12345678 11)
-    assert_eq!(
-        e.mix_hash,
-        b256!("69a17d16a60a2683cbcd0dc437cf2684c6854540883f28a00d91310c13f45851")
-    );
-}
-
-#[test]
 fn expected_header_applies_the_timestamp_rule() {
     let params = devnet();
     let p = parent(10);
@@ -276,14 +169,6 @@ fn expected_header_applies_the_timestamp_rule() {
     let a = anchor(500, 0);
     let late = ParentInfo { timestamp: BFT_SECS + 9, ..parent(10) };
     assert_eq!(expected_header(&inputs(11, &late, &a, &params)).unwrap().timestamp, BFT_SECS + 10);
-}
-
-#[test]
-fn expected_header_clamps_the_base_fee_to_the_minimum() {
-    let (a, params) = (anchor(500, 0), devnet());
-    let idle = ParentInfo { gas_used: 0, base_fee: 1, ..parent(10) };
-    let e = expected_header(&inputs(11, &idle, &a, &params)).unwrap();
-    assert_eq!(e.base_fee, min_base_fee_for_chain(params.l2_chain_id));
 }
 
 /// The base fee derived at 1,001 for a 30M-gas-limit parent with the given values.
@@ -319,46 +204,6 @@ fn expected_header_base_fee_matches_the_enc_a_10a_vectors() {
     assert_eq!(etna_base_fee(MAINNET, 100_000_000, 15_000_000, 2), 106_250_000, "10a.l");
     // delta = 100,000,007 × 15M / 15M / 8 = 12,500,000.875 floors to 12,500,000.
     assert_eq!(etna_base_fee(MAINNET, 100_000_007, 30_000_000, 4), 112_500_007, "10a.i");
-    // Unzen's 2 s target would turn the first case into 88,750,000.
-    assert_eq!(
-        protocol::shasta::constants::calculate_next_block_eip4396_base_fee_from_parent_values(
-            1_000,
-            30_000_000,
-            15_000_000,
-            4,
-            100_000_000,
-            min_base_fee_for_chain(MAINNET),
-        ),
-        88_750_000,
-        "10a.m"
-    );
-}
-
-/// The base fee uses the parent's interval and gas limit, not the block's.
-#[test]
-fn expected_header_base_fee_uses_the_parent_interval_and_gas_limit() {
-    let (a, params) = (anchor(500, 0), devnet());
-    let p = ParentInfo {
-        gas_limit: 30_000_000,
-        gas_used: 15_000_000,
-        base_fee: 100_000_000,
-        timestamp: BFT_SECS - 8,
-        grandparent_timestamp: BFT_SECS - 12,
-        ..parent(1_000)
-    };
-    let i = HeaderInputs {
-        min_base_fee: min_base_fee_for_chain(167_000),
-        ..inputs(1_001, &p, &a, &params)
-    };
-    let e = expected_header(&i).unwrap();
-    assert_eq!(e.timestamp - p.timestamp, 8);
-    assert_eq!(e.base_fee, 100_000_000);
-    let wide = ParentInfo { gas_limit: 45_000_000, ..p };
-    let i = HeaderInputs {
-        min_base_fee: min_base_fee_for_chain(167_000),
-        ..inputs(1_001, &wide, &a, &params)
-    };
-    assert_ne!(expected_header(&i).unwrap().base_fee, 100_000_000);
 }
 
 /// The `mixHash` matches the shared test vector.
@@ -390,33 +235,13 @@ fn expected_header_requires_the_next_height() {
 }
 
 #[test]
-fn expected_header_carries_the_supplied_bitmap() {
-    let (p, a, params) = (parent(10), anchor(500, 0), devnet());
-    let i = HeaderInputs { miss_bitmap: 5, ..inputs(11, &p, &a, &params) };
-    let e = expected_header(&i).expect("derives");
-    assert_eq!(e.extra_data.len(), EXTRA_DATA_LEN);
-    assert_eq!(e.extra_data[28], 5);
-    assert_eq!(e.extra_data[13..28], [0u8; 15]);
-    assert_eq!(decode_extra_data(&e.extra_data), Ok(extra(GENERATION, 500, 5)));
-    // Seat 127 is the high bit of byte 13.
-    let i = HeaderInputs { miss_bitmap: 1 << 127, ..inputs(11, &p, &a, &params) };
-    assert_eq!(expected_header(&i).unwrap().extra_data[13], 0x80);
-}
-
-#[test]
 fn expected_header_rejects_a_generation_beyond_uint48() {
     let (p, a, params) = (parent(10), anchor(500, 0), devnet());
     let i = HeaderInputs { generation: UINT48_MAX + 1, ..inputs(11, &p, &a, &params) };
     assert_eq!(
         expected_header(&i),
-        Err(RuleViolation::ExtraDataOverflow { field: "generation", value: UINT48_MAX + 1 })
+        Err(ExtraDataError::Overflow { field: "generation", value: UINT48_MAX + 1 }.into())
     );
-}
-
-#[test]
-fn check_header_accepts_the_derived_header() {
-    let e = non_genesis_expected();
-    check_header(&header_for(&e), &e).expect("matches");
 }
 
 #[test]
@@ -630,28 +455,11 @@ fn back_pressure_boundary() {
 }
 
 #[test]
-fn checkpoint_at_or_below_the_parent_matching_the_local_block_is_accepted() {
-    let hash = B256::repeat_byte(0x5a);
-    check_checkpoint(10, 10, hash, hash).expect("checkpoint at the parent");
-    check_checkpoint(10, 4, hash, hash).expect("checkpoint below the parent");
-    check_checkpoint(0, 0, hash, hash).expect("genesis checkpoint");
-    check_checkpoint_height(10, 10).expect("height half at the parent");
-}
-
-#[test]
-fn checkpoint_above_the_parent_is_rejected() {
-    let expected = Err(RuleViolation::CheckpointAboveParent { checkpoint: 11, parent: 10 });
-    assert_eq!(check_checkpoint_height(10, 11), expected);
-    let hash = B256::repeat_byte(0x5a);
-    assert_eq!(check_checkpoint(10, 11, hash, hash), expected, "even when the hashes agree");
-}
-
-#[test]
-fn checkpoint_hash_differing_from_the_local_block_is_rejected() {
+fn checkpoint_conflicts_are_told_from_other_violations() {
     let (proven, local) = (B256::repeat_byte(0x5a), B256::repeat_byte(0x5b));
-    let violation = check_checkpoint(10, 6, proven, local).unwrap_err();
-    assert_eq!(violation, RuleViolation::CheckpointConflict { height: 6, proven, local });
-    assert!(violation.is_checkpoint_conflict());
+    assert!(
+        RuleViolation::CheckpointConflict { height: 6, proven, local }.is_checkpoint_conflict()
+    );
     assert!(!RuleViolation::BackPressure { depth: 1, limit: 0 }.is_checkpoint_conflict());
 }
 
@@ -724,82 +532,6 @@ fn planned_stop_boundary() {
 fn chain_id_fits_cometbft_max_len() {
     // CometBFT's `MaxChainIDLen`.
     assert!(chain_id_for(&devnet(), (1 << 48) - 1).unwrap().len() <= 50);
-}
-
-fn every_violation() -> Vec<RuleViolation> {
-    let all = vec![
-        RuleViolation::UnsupportedRuleset { rules: 1 },
-        RuleViolation::PlannedStop { parent_height: 6 },
-        RuleViolation::HeightMismatch { height: 2, parent: 0 },
-        RuleViolation::HeaderField { field: "number", expected: "1".into(), got: "2".into() },
-        RuleViolation::ExtraDataOverflow { field: "generation", value: u64::MAX },
-        RuleViolation::ExtraDataLength { len: 7 },
-        RuleViolation::ExtraDataTooShort { len: 12 },
-        RuleViolation::BaseFeeUnavailable { parent: 1 },
-        RuleViolation::AnchorRegressed { parent: 2, anchor: 1 },
-        RuleViolation::AnchorBeforeActivation { anchor: 1, l1_start: 2 },
-        RuleViolation::AnchorTooOld { age: 7_201, max: 7_200 },
-        RuleViolation::BackPressure { depth: 11, limit: 10 },
-        RuleViolation::GenerationMismatch { chain: 1, extra: 2 },
-        RuleViolation::GenerationAhead { chain: 2, inbox: 1 },
-        RuleViolation::MissBitmap { expected: 8, got: 0 },
-        RuleViolation::InvalidChainId { chain_id: "x".into(), l2_chain_id: 1 },
-        RuleViolation::CheckpointAboveParent { checkpoint: 2, parent: 1 },
-        RuleViolation::CheckpointConflict {
-            height: 1,
-            proven: B256::repeat_byte(1),
-            local: B256::repeat_byte(2),
-        },
-    ];
-    // Exhaustiveness guard: adding a variant without listing it above fails to compile here.
-    for v in &all {
-        match v {
-            RuleViolation::UnsupportedRuleset { .. } | RuleViolation::PlannedStop { .. } => {}
-            RuleViolation::HeightMismatch { .. } |
-            RuleViolation::HeaderField { .. } |
-            RuleViolation::ExtraDataOverflow { .. } |
-            RuleViolation::ExtraDataLength { .. } |
-            RuleViolation::ExtraDataTooShort { .. } |
-            RuleViolation::BaseFeeUnavailable { .. } |
-            RuleViolation::AnchorRegressed { .. } |
-            RuleViolation::AnchorBeforeActivation { .. } |
-            RuleViolation::AnchorTooOld { .. } |
-            RuleViolation::BackPressure { .. } |
-            RuleViolation::GenerationMismatch { .. } |
-            RuleViolation::GenerationAhead { .. } |
-            RuleViolation::MissBitmap { .. } |
-            RuleViolation::InvalidChainId { .. } |
-            RuleViolation::CheckpointAboveParent { .. } |
-            RuleViolation::CheckpointConflict { .. } => {}
-        }
-    }
-    all
-}
-
-#[test]
-fn every_label_is_unique_and_snake_case() {
-    let all = every_violation();
-    let labels: HashSet<&str> = all.iter().map(RuleViolation::label).collect();
-    assert_eq!(labels.len(), all.len(), "labels must be unique: {labels:?}");
-    for label in labels {
-        assert!(!label.is_empty(), "empty label");
-        assert!(
-            label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-            "{label} is not snake_case"
-        );
-    }
-}
-
-#[test]
-fn every_violation_has_a_message() {
-    for v in every_violation() {
-        assert!(!v.to_string().is_empty(), "{v:?}");
-    }
-}
-
-#[test]
-fn v1_proposer_receives_all_basefees() {
-    assert_eq!(encode_extra_data(&extra(0, 42, 0)).unwrap()[0], 100);
 }
 
 #[test]

@@ -25,8 +25,7 @@ pub enum SignerSource {
 }
 
 /// The set that signs a block, and where it comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignerSet {
     /// Whether the candidate or the fallback key set signs.
     pub source: SignerSource,
@@ -56,15 +55,6 @@ pub fn needs_records(
     min_total_stake: U256,
 ) -> bool {
     check_header(height, snapshot_height, total_stake, min_total_stake).is_ok()
-}
-
-/// [`candidate_members`], or `None` when unusable.
-pub fn usable_candidate(
-    height: u64,
-    words: &StakingWords,
-    min_total_stake: U256,
-) -> Option<Vec<(ConsensusKey, u64)>> {
-    candidate_members(height, words, min_total_stake).ok()
 }
 
 /// The members of a usable candidate in ascending key order, or the first condition it fails.
@@ -122,9 +112,9 @@ pub fn decide(
     min_total_stake: U256,
     fallback: &FallbackKeys,
 ) -> SignerSet {
-    match usable_candidate(height, words, min_total_stake) {
-        Some(members) => SignerSet { source: SignerSource::Candidate, members },
-        None => SignerSet { source: SignerSource::Fallback, members: fallback.validator_set() },
+    match candidate_members(height, words, min_total_stake) {
+        Ok(members) => SignerSet { source: SignerSource::Candidate, members },
+        Err(_) => SignerSet { source: SignerSource::Fallback, members: fallback.validator_set() },
     }
 }
 

@@ -6,11 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLIENT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(git -C "$CLIENT_DIR" rev-parse --show-toplevel)"
-# Dependencies must be installed before invoking Foundry. Offline regeneration is supported
-# with PNPM_OFFLINE=1 after the lockfile's dependencies have been cached.
-INSTALL_FLAGS=(--filter @taiko/protocol --frozen-lockfile --ignore-scripts)
-if [[ "${PNPM_OFFLINE:-0}" == 1 ]]; then INSTALL_FLAGS+=(--offline); fi
-(cd "$REPO_ROOT" && pnpm install "${INSTALL_FLAGS[@]}")
+# Dependencies must be installed before invoking Foundry.
+(cd "$REPO_ROOT" && pnpm install --filter @taiko/protocol --frozen-lockfile --ignore-scripts)
 (cd "$REPO_ROOT/packages/protocol" && FOUNDRY_PROFILE=layer1 forge build \
     contracts/layer1/etna/impl/EtnaInbox.sol \
     contracts/shared/signal/EtnaSignalService.sol test/layer1/etna/EtnaInboxTestBase.sol \

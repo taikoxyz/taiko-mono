@@ -54,7 +54,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
             return Ok(());
         }
         let l1 = ReadBounded { l1: Arc::clone(&self.l1), limit: self.opts.list_read_timeout() };
-        let keys = fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number, 0)
+        let keys = fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number)
             .await
             .map_err(|error| {
                 tracing::warn!(%hash, %error, "the own L1 gives no fallback key list yet");

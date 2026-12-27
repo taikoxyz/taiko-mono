@@ -2,24 +2,12 @@
 //! app state rebuilt from CometBFT history. A restart before the first block is racy at a 1 s
 //! cadence; `init_chain_is_idempotent_at_genesis` covers it.
 
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
-use abci::key::ConsensusKey;
 use alloy_eips::BlockNumberOrTag;
 use alloy_provider::Provider;
 use anyhow::Context;
 use test_harness::{Devnet, DevnetSpec, wait_until};
-
-async fn validator_set(
-    devnet: &Devnet,
-    height: u64,
-) -> anyhow::Result<BTreeSet<(ConsensusKey, u64)>> {
-    let set = devnet.cmt(0).validators(Some(height)).await?;
-    Ok(set.into_iter().map(|v| (v.pubkey, v.power)).collect())
-}
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
@@ -28,14 +16,14 @@ async fn fallback_signer_restart_and_state_loss_recover_on_one_devnet() -> anyho
     let mut devnet = Devnet::start(DevnetSpec::default()).await?;
     // Well past the generation's first two blocks, which the generation record's list signs.
     let h = 21;
-    devnet.wait_for_height(0, (h + 5).max(26), Duration::from_secs(90)).await?;
+    devnet.wait_for_height(0, h + 5, Duration::from_secs(90)).await?;
 
     // 1. A minimum total stake of 2^256 − 1 leaves the fallback key alone at power 1.
     let key = devnet.keys()[0].pubkey();
     for height in 1..=h {
         assert_eq!(
-            validator_set(&devnet, height).await?,
-            BTreeSet::from([(key, 1)]),
+            devnet.cmt(0).signing_set(height).await?,
+            [(key, 1)],
             "the set that signs {height}"
         );
     }

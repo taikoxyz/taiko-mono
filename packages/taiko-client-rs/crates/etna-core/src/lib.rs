@@ -4,33 +4,20 @@
 //! with their own range and execution rules.
 
 #![cfg_attr(not(test), no_std)]
-#![cfg_attr(not(test), deny(missing_docs, clippy::missing_docs_in_private_items))]
 extern crate alloc;
 #[cfg(test)]
 extern crate std;
-/// CometBFT wire codecs, certificate and body-commitment checks.
 pub mod comet;
-/// The signing-set decision and validator updates.
 pub mod committee;
-/// Deployment and generation signing domain.
 pub mod domain;
-/// The block `extraData`.
 pub mod extra_data;
-/// The DAO fallback key set.
 pub mod fallback;
-/// Validated consensus identities and stock key JSON.
 pub mod key;
-/// A raw L1 header, read by position.
 pub mod l1_header;
-/// The `missBitmap` of a block's LastCommit.
 pub mod miss;
-/// Canonical deployment data and pure parameter validation.
 pub mod params;
-/// L2 staking contract storage layout.
 pub mod staking;
 #[cfg(test)]
 mod test_utils;
-/// Canonical genesis and generation records.
 pub mod types;
-/// Stock native validator protobuf and commitments.
 pub mod validator;

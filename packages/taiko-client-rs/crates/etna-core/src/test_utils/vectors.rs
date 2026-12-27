@@ -1,46 +1,13 @@
-//! The Etna vectors shared with the contracts (`testdata/etna_vectors/vectors.json`). Paths are
-//! JSON pointers; integers are decimal strings.
+//! abci's readers of the shared Etna vectors, and the keys and number words only etna-core reads.
 
-use std::sync::OnceLock;
-
-use alloy_primitives::{B256, U256};
-use serde_json::Value;
+use alloy_primitives::U256;
 
 use crate::key::{ConsensusKey, KeyError};
 
-/// The vectors document, parsed once.
-pub(crate) fn vectors() -> &'static Value {
-    static VECTORS: OnceLock<Value> = OnceLock::new();
-    VECTORS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../../../testdata/etna_vectors/vectors.json"))
-            .expect("the shared Etna vectors are valid JSON")
-    })
-}
-
-/// The vector at `pointer`.
-pub(crate) fn at(pointer: &str) -> &'static Value {
-    vectors().pointer(pointer).unwrap_or_else(|| panic!("no Etna vector at {pointer}"))
-}
-
-/// The string at `pointer`.
-pub(crate) fn str_at(pointer: &str) -> &'static str {
-    at(pointer).as_str().unwrap_or_else(|| panic!("Etna vector {pointer} is not a string"))
-}
-
-/// The number of elements of the array at `pointer`.
-pub(crate) fn len_at(pointer: &str) -> usize {
-    at(pointer).as_array().unwrap_or_else(|| panic!("Etna vector {pointer} is not an array")).len()
-}
-
-/// The decimal integer at `pointer`.
-pub(crate) fn u64_at(pointer: &str) -> u64 {
-    str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
-}
-
-/// The 32-byte hex word at `pointer`.
-pub(crate) fn b256_at(pointer: &str) -> B256 {
-    str_at(pointer).parse().unwrap_or_else(|e| panic!("Etna vector {pointer}: {e}"))
-}
+#[allow(dead_code)]
+#[path = "../../../abci/src/test_utils/vectors.rs"]
+mod shared;
+pub(crate) use shared::{at, b256_at, len_at, str_at, u64_at};
 
 /// The 32-byte hex word at `pointer`, as a number.
 pub(crate) fn word_at(pointer: &str) -> U256 {

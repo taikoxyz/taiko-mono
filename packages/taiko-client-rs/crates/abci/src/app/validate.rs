@@ -1,7 +1,6 @@
-//! Deterministic block validation shared by `ProcessProposal`, `FinalizeBlock` and the lander:
-//! every check except the node-local ones, marked ¹ here, which affect liveness only.
-//! [`select_block_rules`], then [`validate_selected_block`], read no L1 and no EL, only a
-//! [`ChainContext`].
+//! Deterministic block validation shared by `ProcessProposal` and `FinalizeBlock`: every check
+//! except the node-local ones, marked ¹ here, which affect liveness only. [`select_block_rules`],
+//! then [`validate_selected_block`], read no L1 and no EL, only the committed [`AppState`].
 
 use alloy_consensus::Header;
 use alloy_primitives::B256;
@@ -14,51 +13,8 @@ use crate::{
     l1::{L1Error, WitnessError, verify_anchor_witness},
     rules::{self, ExpectedHeader, GenerationCheck, HeaderInputs, RuleViolation},
     store::AppState,
-    types::{AnchorState, GenesisRecord, ParentInfo},
+    types::AnchorState,
 };
-
-/// The committed chain a block is validated on top of, filled by the app or the lander.
-#[derive(Clone, Copy)]
-pub struct ChainContext<'a> {
-    /// The genesis record: the Etna start and `L1_0`.
-    pub genesis: &'a GenesisRecord,
-    /// The generation's maximum anchor age in seconds.
-    pub max_anchor_age: u64,
-    /// The chain's recovery generation.
-    pub generation: u64,
-    /// Fixed authenticated generation start; absent for generation zero.
-    pub recovery: Option<&'a crate::generation::RecoveryStart>,
-    /// The committed parent block; the block must be at `parent.number + 1`.
-    pub parent: &'a ParentInfo,
-    /// The parent's anchor and the Inbox facts proven at it.
-    pub anchor: &'a AnchorState,
-}
-
-impl ChainContext<'_> {
-    /// Global boundary preceding this generation's first consensus block.
-    pub fn start_height(&self) -> u64 {
-        self.recovery.map_or(self.genesis.genesis_height, |recovery| recovery.height)
-    }
-
-    /// Earliest L1 anchor allowed in this generation.
-    pub fn anchor_floor(&self) -> u64 {
-        self.recovery.map_or(self.genesis.l1_0, |recovery| recovery.l1_number)
-    }
-}
-
-impl AppState {
-    /// The committed chain the next block extends.
-    pub fn chain_context(&self) -> ChainContext<'_> {
-        ChainContext {
-            genesis: &self.genesis,
-            max_anchor_age: self.max_anchor_age,
-            generation: self.generation,
-            recovery: self.recovery.as_ref(),
-            parent: &self.parent,
-            anchor: &self.anchor,
-        }
-    }
-}
 
 /// A block that passed [`validate_selected_block`], with everything `FinalizeBlock` needs to commit
 /// it.
@@ -249,22 +205,11 @@ impl Rejection {
     }
 }
 
-/// A candidate's anchor witness and `extraData` claims, for [`check_candidate`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Candidate<'a> {
-    /// The anchor witness, if the candidate carries one.
-    pub(crate) anchor: Option<&'a AnchorWitness>,
-    /// The generation in the candidate's `extraData`.
-    pub(crate) extra_generation: u64,
-    /// The anchor L1 block number in the candidate's `extraData`.
-    pub(crate) extra_anchor: u64,
-}
-
 /// Validates `env` as the block at `height` on top of `chain` up to ruleset selection, before the
 /// caller reads staking or EL state for `missBitmap`. `bft_secs` is BFT time in whole seconds.
 /// Returns the proven anchor or the one inherited from the parent.
-pub fn select_block_rules(
-    chain: &ChainContext<'_>,
+pub(super) fn select_block_rules(
+    chain: &AppState,
     params: &ChainParams,
     env: &EtnaEnvelope,
     height: u64,
@@ -280,23 +225,20 @@ pub fn select_block_rules(
     // Only the extraData prefix is read before ruleset selection: later rulesets may change
     // the rest, and an unknown ruleset must wait for an upgrade, not fail ruleset 0's layout.
     let prefix = rules::decode_extra_data_prefix(&header.extra_data)?;
-    check_candidate(
-        chain,
-        params,
-        height,
-        bft_secs,
-        &Candidate {
-            anchor: env.anchor.as_ref(),
-            extra_generation: prefix.generation,
-            extra_anchor: prefix.anchor,
-        },
-    )
+    let anchor = candidate_anchor(chain, params, height, env.anchor.as_ref(), prefix.anchor)?;
+    let anchor = check_anchor(chain, params, height, prefix.generation, anchor)?;
+    rules::check_rules_schedule(
+        anchor.inbox.rules_schedule,
+        &chain.parent,
+        rules::block_timestamp(chain.parent.timestamp, bft_secs, anchor.timestamp),
+    )?;
+    Ok(anchor)
 }
 
 /// The ruleset 0 checks after [`select_block_rules`], which returned `anchor`: `extraData` and
 /// its `missBitmap`, and the derived header.
-pub fn validate_selected_block(
-    chain: &ChainContext<'_>,
+pub(super) fn validate_selected_block(
+    chain: &AppState,
     params: &ChainParams,
     env: &EtnaEnvelope,
     bft_secs: u64,
@@ -321,7 +263,7 @@ pub fn validate_selected_block(
 
 /// The derived header fields of the block at `height`.
 pub(crate) fn expected_header(
-    chain: &ChainContext<'_>,
+    chain: &AppState,
     params: &ChainParams,
     height: u64,
     anchor: &AnchorState,
@@ -330,7 +272,7 @@ pub(crate) fn expected_header(
 ) -> Result<ExpectedHeader, Rejection> {
     rules::expected_header(&HeaderInputs {
         height,
-        parent: chain.parent,
+        parent: &chain.parent,
         anchor,
         bft_time_secs: bft_secs,
         generation: chain.generation,
@@ -342,38 +284,10 @@ pub(crate) fn expected_header(
     .map_err(Into::into)
 }
 
-/// Checks the candidate anchor before selecting the rules schedule.
-fn check_candidate(
-    chain: &ChainContext<'_>,
-    params: &ChainParams,
-    height: u64,
-    bft_secs: u64,
-    c: &Candidate<'_>,
-) -> Result<AnchorState, Rejection> {
-    let anchor = check_candidate_anchor(chain, params, height, c)?;
-    rules::check_rules_schedule(
-        anchor.inbox.rules_schedule,
-        chain.parent,
-        rules::block_timestamp(chain.parent.timestamp, bft_secs, anchor.timestamp),
-    )?;
-    Ok(anchor)
-}
-
-/// Authenticates or inherits the anchor, then checks progress, generation and back pressure.
-pub(crate) fn check_candidate_anchor(
-    chain: &ChainContext<'_>,
-    params: &ChainParams,
-    height: u64,
-    c: &Candidate<'_>,
-) -> Result<AnchorState, Rejection> {
-    let anchor = candidate_anchor(chain, params, height, c)?;
-    check_anchor(chain, params, height, c.extra_generation, anchor)
-}
-
 /// Checks the anchor's progress, the generation in `extraData` and back-pressure for the block
 /// at `height` anchored at `anchor`, already proven or inherited.
 pub(crate) fn check_anchor(
-    chain: &ChainContext<'_>,
+    chain: &AppState,
     params: &ChainParams,
     height: u64,
     extra_generation: u64,
@@ -406,16 +320,18 @@ fn check_link(header: &Header, height: u64, parent: B256) -> Result<(), RuleViol
     Ok(())
 }
 
-/// The candidate's anchor, proven by its witness or inherited from the parent.
-fn candidate_anchor(
-    chain: &ChainContext<'_>,
+/// The candidate's anchor, proven by its `witness` or inherited from the parent. `extra_anchor` is
+/// the anchor number in its `extraData`.
+pub(crate) fn candidate_anchor(
+    chain: &AppState,
     params: &ChainParams,
     height: u64,
-    c: &Candidate<'_>,
+    witness: Option<&AnchorWitness>,
+    extra_anchor: u64,
 ) -> Result<AnchorState, Rejection> {
     let first = chain.start_height().checked_add(1) == Some(height);
-    match c.anchor {
-        None if first || c.extra_anchor != chain.anchor.number => {
+    match witness {
+        None if first || extra_anchor != chain.anchor.number => {
             Err(Rejection::MissingAnchorWitness)
         }
         None => Ok(chain.anchor.clone()),
@@ -438,30 +354,10 @@ pub fn check_execution_size(block: &crate::ExecutionBlock) -> Result<(), Rejecti
 }
 
 #[cfg(test)]
-mod v1_size_tests {
+mod tests {
     use super::*;
     use alloy_primitives::Bytes;
-    use alloy_rlp::Encodable;
-    #[test]
-    fn v1_raw_block_limit_rejects_compressible_overflow() {
-        let mut block = crate::ExecutionBlock {
-            header: Default::default(),
-            transactions: vec![Bytes::from(vec![0; 123400])],
-        };
-        while block.length() < 124000 {
-            block.transactions[0] = Bytes::from(vec![0; block.transactions[0].len() + 1]);
-        }
-        assert_eq!(block.length(), 124000);
-        assert!(check_execution_size(&block).is_ok());
-        block.transactions[0] = Bytes::from(vec![0; block.transactions[0].len() + 1]);
-        assert_eq!(block.length(), 124001);
-        assert!(check_execution_size(&block).is_err());
-    }
-
-    /// RLP header length for a payload of `len` bytes.
-    fn rlp_header_len(len: usize) -> usize {
-        if len < 56 { 1 } else { 1 + (usize::BITS - len.leading_zeros()).div_ceil(8) as usize }
-    }
+    use alloy_rlp::{Encodable, length_of_length};
 
     fn legacy(input: usize) -> Bytes {
         use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy};
@@ -490,10 +386,10 @@ mod v1_size_tests {
                 header: Default::default(),
                 transactions: vec![tx.clone(), tx.clone()],
             };
-            let item = rlp_header_len(tx.len()) + tx.len();
-            let list = rlp_header_len(2 * item) + 2 * item;
+            let item = length_of_length(tx.len()) + tx.len();
+            let list = length_of_length(2 * item) + 2 * item;
             let payload = alloy_rlp::encode(&block.header).len() + list;
-            assert_eq!(block.length(), rlp_header_len(payload) + payload, "input {input}");
+            assert_eq!(block.length(), length_of_length(payload) + payload, "input {input}");
         }
 
         let mut input = 123_000;

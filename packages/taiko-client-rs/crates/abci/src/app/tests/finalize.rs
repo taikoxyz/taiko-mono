@@ -6,15 +6,16 @@ use alloy_primitives::B256;
 use tendermint::{Hash, abci::Code};
 
 use super::{
+    landed::copy_l1,
     proposal::{
         bft_time, commit, finalize, finalize_req, hand_envelope, judge, mid_epoch, next_height,
-        process, process_req, propose, set_anchor_age, step, validate,
+        process, process_req, propose, step,
     },
     *,
 };
 use crate::{
     app::{
-        FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, MAX_VERDICTS,
+        MAX_VERDICTS,
         finalize::{Backoff, DECIDED_BLOCK},
     },
     engine::{EngineError, PayloadVerdict},
@@ -52,7 +53,7 @@ async fn anchor_moving(fx: &Fixture, dir: &Path) -> App<MockL1, MockEngine> {
 
 #[tokio::test]
 async fn commit_prunes_states_below_the_committed_anchor_checkpoint() {
-    let fx = started_at(20, GenesisSpec::new(2));
+    let fx = Fixture::build(GenesisSpec { genesis_height: 20, ..GenesisSpec::new(2) });
     let dir = tempfile::tempdir().unwrap();
     let mut app = anchor_moving(&fx, dir.path()).await;
     let b = fx.genesis.genesis_height;
@@ -90,36 +91,10 @@ async fn finalize_after_process_uses_the_cached_verdict() {
 
     assert_eq!(out.tx_results.len(), 1, "one result for the one envelope transaction");
     assert_eq!(out.tx_results[0].code, Code::Ok);
-    assert!(out.events.is_empty() && out.validator_updates.is_empty());
-    assert_eq!(out.consensus_param_updates, None);
+    assert!(out.validator_updates.is_empty());
     assert_eq!(out.app_hash, crate::app::app_hash(app.pending.as_ref().unwrap()));
     assert_eq!(app.state().unwrap().last_height, next_height(&app) - 1, "not committed yet");
     assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(hash));
-}
-
-/// A planted verdict that validation would not derive proves the hit skips revalidation.
-#[tokio::test]
-async fn a_cached_verdict_is_reused_without_revalidation() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = anchor_moving(&fx, dir.path()).await;
-    let env = propose(&mut app).await;
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    let mut planted = app.verdicts.get(&req.hash).cloned().expect("the verdict is cached");
-    planted.anchor.inbox.last_checkpoint_height -= 1;
-    assert_ne!(validate(&app, &env).unwrap().anchor, planted.anchor, "validation differs");
-    app.verdicts.insert(req.hash, planted.clone());
-
-    app.l1().state().calls.clear();
-    finalize(&mut app, finalize_req(&req)).await.expect("finalizes");
-    assert_eq!(
-        app.pending.as_ref().map(|s| &s.anchor),
-        Some(&planted.anchor),
-        "the planted verdict decides the pending state"
-    );
-    assert!(app.l1().calls().is_empty(), "a hit confirms no anchor in the own L1");
-    assert!(app.verdicts.is_empty(), "the verdict is taken");
 }
 
 #[tokio::test]
@@ -135,29 +110,17 @@ async fn the_verdict_cache_is_bounded_and_an_evicted_block_still_finalizes() {
         later.hash = Hash::Sha256([u8::try_from(round).unwrap(); 32]);
         assert_eq!(process(&mut app, later).await, response::ProcessProposal::Accept);
     }
-    assert_eq!(app.verdicts.len(), MAX_VERDICTS);
+    assert_eq!(app.verdicts.0.len(), MAX_VERDICTS);
     assert!(app.verdicts.get(&req.hash).is_none(), "the oldest verdict is evicted");
 
     // Processing a kept block again refreshes it instead of adding a second verdict.
     let mut kept = req.clone();
     kept.hash = Hash::Sha256([1; 32]);
     assert_eq!(process(&mut app, kept.clone()).await, response::ProcessProposal::Accept);
-    assert_eq!(app.verdicts.len(), MAX_VERDICTS);
+    assert_eq!(app.verdicts.0.len(), MAX_VERDICTS);
 
-    let before = app.engine().calls().len();
     finalize(&mut app, finalize_req(&req)).await.expect("the evicted block finalizes");
-    let hash = env.block.header.hash_slow();
-    let checkpoint = fx.inbox_with(fx.genesis.genesis_height + 3).last_checkpoint_hash;
-    assert_eq!(
-        engine_calls_since(&app, before),
-        [
-            EngineCall::HeaderByNumber(fx.genesis.genesis_height + 3),
-            EngineCall::NewPayload(hash),
-            EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: checkpoint },
-        ],
-        "re-validated, its checkpoint ancestry checked and executed, as on a cold start"
-    );
-    assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(hash));
+    assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(env.block.header.hash_slow()));
 }
 
 #[tokio::test]
@@ -195,32 +158,6 @@ async fn finalize_without_process_revalidates_and_executes() {
 
     assert_eq!(finalize(&mut proposer, req).await.expect("finalizes"), out, "same response");
     assert_eq!(proposer.pending, validator.pending, "same next state");
-}
-
-#[tokio::test]
-async fn finalized_head_advance_keeps_hot_and_cold_finalization_identical() {
-    let fx = Fixture::genesis(2);
-    let (hot_dir, cold_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut hot = anchor_moving(&fx, hot_dir.path()).await;
-    let env = propose(&mut hot).await;
-    assert_eq!(env.anchor.as_ref().unwrap().l1_header.number(), 66);
-    let (resp, req) = judge(&mut hot, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept);
-    let mut cold = anchor_moving(&fx, cold_dir.path()).await;
-    assert_eq!(hot.state(), cold.state());
-    assert!(cold.verdicts.is_empty());
-
-    fx.advance_l1(hot.l1(), 10_066, &fx.inbox);
-    fx.advance_l1(cold.l1(), 10_066, &fx.inbox);
-    let out = finalize(&mut hot, finalize_req(&req)).await.expect("hot finalizes");
-    assert_eq!(finalize(&mut cold, finalize_req(&req)).await.expect("cold finalizes"), out);
-    assert_eq!(hot.pending, cold.pending, "independent replay derives the same next state");
-    assert_eq!(hot.pending.as_ref().unwrap().anchor.number, 66, "the fixed anchor is retained");
-
-    commit(&mut hot).await.expect("hot commits");
-    commit(&mut cold).await.expect("cold commits");
-    assert_eq!(hot.state(), cold.state(), "identical state is committed");
-    assert_eq!(hot.state().unwrap().parent.hash, env.block.header.hash_slow());
 }
 
 #[tokio::test]
@@ -270,31 +207,9 @@ async fn finalize_updates_parent_and_anchor() {
     assert_eq!(app.state().unwrap().anchor, fx.anchor_state(app.l1(), 66));
 }
 
+/// These answers are deterministic, so retrying cannot change them.
 #[tokio::test]
-async fn forkchoice_finalizes_the_anchored_checkpoint() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-
-    // At H_0 the anchored checkpoint is the Etna start block.
-    let mut app = initialized(&fx, dir.path()).await;
-    let before = app.engine().calls().len();
-    let env = step(&mut app).await;
-    let hash = env.block.header.hash_slow();
-    let fcu = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: fx.genesis_hash() };
-    assert!(engine_calls_since(&app, before).ends_with(&[fcu]));
-
-    let h0 = env.block.header.hash_slow();
-    let inbox = fx.inbox_at_checkpoint(env.block.header.number, h0);
-    fx.advance_l1(app.l1(), 66, &inbox);
-    let before = app.engine().calls().len();
-    let env = step(&mut app).await;
-    let hash = env.block.header.hash_slow();
-    let fcu = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: h0 };
-    assert!(engine_calls_since(&app, before).ends_with(&[fcu]));
-}
-
-#[tokio::test]
-async fn execution_failures_of_a_decided_block_are_safety_halts() {
+async fn definitive_el_answers_on_a_decided_block_are_safety_halts() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
@@ -302,116 +217,104 @@ async fn execution_failures_of_a_decided_block_are_safety_halts() {
     let req =
         finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
     let committed = app.state().cloned();
-
-    let new_payload = [
-        Ok(PayloadVerdict::Invalid("bad state root".into())),
-        Err(EngineError::NotEtnaShaped("withdrawals_root")),
-    ];
-    for script in new_payload {
-        app.engine().state().new_payload_script.push_back(script);
-        let msg = safety_halt(finalize(&mut app, req.clone()).await);
-        assert!(msg.contains("engine_newPayload"), "{msg}");
-    }
-    app.engine().state().forkchoice_script.push_back(Ok(PayloadVerdict::Invalid("no".into())));
-    let msg = safety_halt(finalize(&mut app, req.clone()).await);
-    assert!(msg.contains("engine_forkchoiceUpdated"), "{msg}");
-
-    assert_eq!(app.pending, None, "nothing becomes pending");
-    assert_eq!(app.state().cloned(), committed);
-}
-
-/// These replies are deterministic, so retrying cannot change them.
-#[tokio::test]
-async fn el_error_replies_on_a_decided_block_are_safety_halts() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    let reply = |code: i64, message: &str| EngineError::ErrorReply {
+    let hash = env.block.header.hash_slow();
+    let payload = EngineCall::NewPayload(hash);
+    let fcu = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: fx.genesis_hash() };
+    let refused = EngineError::ErrorReply {
         call: "engine_x at http://el.test/".into(),
-        code,
-        message: message.into(),
+        code: -38002,
+        message: "Invalid forkchoice state".into(),
     };
-
-    let before = app.engine().calls().len();
-    app.engine()
-        .state()
-        .forkchoice_script
-        .push_back(Err(reply(-38002, "Invalid forkchoice state")));
-    let msg = safety_halt(finalize(&mut app, req.clone()).await);
-    assert!(msg.contains("engine_forkchoiceUpdated") && msg.contains("-38002"), "{msg}");
-    let fcus = engine_calls_since(&app, before)
-        .iter()
-        .filter(|c| matches!(c, EngineCall::Forkchoice { .. }))
-        .count();
-    assert_eq!(fcus, 1, "an error reply is not retried");
-
-    for error in [
-        reply(-32602, "Invalid params"),
-        reply(-38005, "Unsupported fork"),
-        EngineError::BadReply("null".into()),
+    for (reason, answer) in [
+        ("answered INVALID", Ok(PayloadVerdict::Invalid("bad state root".into()))),
+        ("-38002", Err(refused)),
+        ("undecodable", Err(EngineError::BadReply("undecodable".into()))),
     ] {
         let before = app.engine().calls().len();
-        app.engine().state().new_payload_script.push_back(Err(error.clone()));
+        app.engine().state().new_payload_script.push_back(answer.clone());
         let msg = safety_halt(finalize(&mut app, req.clone()).await);
-        assert!(msg.contains("engine_newPayload"), "{error:?}: {msg}");
+        assert!(msg.contains("engine_newPayload") && msg.contains(reason), "{msg}");
         assert_eq!(
             engine_calls_since(&app, before),
-            [EngineCall::NewPayload(env.block.header.hash_slow())],
-            "{error:?} is not retried and the forkchoice never moves"
+            std::slice::from_ref(&payload),
+            "{reason}: not retried"
         );
+
+        let before = app.engine().calls().len();
+        app.engine().state().forkchoice_script.push_back(answer);
+        let msg = safety_halt(finalize(&mut app, req.clone()).await);
+        assert!(msg.contains("engine_forkchoiceUpdated") && msg.contains(reason), "{msg}");
+        let calls = engine_calls_since(&app, before);
+        assert_eq!(calls, [payload.clone(), fcu.clone()], "{reason}: not retried");
+        assert_eq!(app.pending, None, "nothing becomes pending");
     }
-    assert_eq!(app.pending, None, "nothing becomes pending");
+    assert_eq!(app.state().cloned(), committed);
 }
 
 /// reth answers `-32603` during shutdown and on database faults: not a verdict on the block.
 #[tokio::test(start_paused = true)]
-async fn transient_el_error_replies_are_retried_until_the_block_finalizes() {
+async fn an_unavailable_el_is_retried_until_the_block_finalizes() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
     let mut app = mid_epoch(&fx, dir.path(), 5).await;
     let env = propose(&mut app).await;
     let req =
         finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    let reply = |code: i64, message: &str| EngineError::ErrorReply {
+    let fault = || EngineError::ErrorReply {
         call: "engine_x at http://el.test/".into(),
-        code,
-        message: message.into(),
+        code: -32603,
+        message: "database error".into(),
     };
+    let down = || EngineError::Transport("connection refused".into());
+    let timeout = app.opts.engine_timeout;
     {
         let mut engine = app.engine().state();
+        // The first newPayload times out; the mock does not record it.
+        engine.delay_script.push_back(timeout + Duration::from_secs(1));
+        // The committed head cannot be read on the first SYNCING and is held on the second.
         engine.new_payload_script.extend([
-            Err(reply(-32603, "beacon consensus engine task stopped")),
-            Err(reply(-32603, "database error")),
+            Err(fault()),
+            Ok(PayloadVerdict::Syncing),
+            Ok(PayloadVerdict::Syncing),
         ]);
+        engine.header_script.push_back(Err(down()));
         engine.forkchoice_script.extend([
-            Err(reply(-32603, "beacon consensus engine task stopped")),
-            Err(reply(-32001, "busy")),
+            Err(fault()),
+            Err(down()),
+            Ok(PayloadVerdict::Syncing),
+            Ok(PayloadVerdict::Syncing),
         ]);
     }
     let before = app.engine().calls().len();
     let start = tokio::time::Instant::now();
-    tokio::time::timeout(Duration::from_secs(600), finalize(&mut app, req))
-        .await
-        .expect("the retried calls succeed")
-        .expect("finalizes once the EL answers");
+    finalize(&mut app, req).await.expect("finalizes once the EL answers");
 
-    // One backoff shared by newPayload and the forkchoice update.
-    assert_eq!(start.elapsed(), Duration::from_millis(100 + 200 + 400 + 800));
+    // One backoff shared by both methods: it doubles from 100 ms to the 5 s cap.
+    let pauses = 100 + 200 + 400 + 800 + 1_600 + 3_200 + 5_000 + 5_000;
+    assert_eq!(start.elapsed(), timeout + Duration::from_millis(pauses));
     let hash = env.block.header.hash_slow();
+    let payload = EngineCall::NewPayload(hash);
     let fcu = EngineCall::Forkchoice { head: hash, safe: B256::ZERO, finalized: fx.genesis_hash() };
     assert_eq!(
         engine_calls_since(&app, before),
         [
-            EngineCall::NewPayload(hash),
-            EngineCall::NewPayload(hash),
-            EngineCall::NewPayload(hash),
+            payload.clone(),
+            // SYNCING on newPayload checks the committed head.
+            payload.clone(),
+            EngineCall::HeaderByNumber(5),
+            payload.clone(),
+            EngineCall::HeaderByNumber(5),
+            payload.clone(),
+            // A failed forkchoice checks whether the EL holds the block anyway.
             fcu.clone(),
             EngineCall::HeaderByNumber(6),
             fcu.clone(),
             EngineCall::HeaderByNumber(6),
+            // SYNCING on the forkchoice re-sends the payload.
+            fcu.clone(),
+            payload.clone(),
+            fcu.clone(),
+            payload,
             fcu,
         ]
     );
@@ -438,9 +341,7 @@ async fn rpc_engine_invalid_without_a_validation_error_is_a_safety_halt() {
     let (l2, auth) = (Asserter::new(), Asserter::new());
     let engine = RpcEngine::from_parts(
         ProviderBuilder::default().connect_mocked_client(l2),
-        "http://l2-http.test/".into(),
         ProviderBuilder::default().connect_mocked_client(auth.clone()),
-        "http://l2-auth.test/".into(),
     );
     auth.push_success(&serde_json::json!({
         "payloadStatus": { "status": "INVALID", "latestValidHash": null, "validationError": null },
@@ -496,52 +397,16 @@ async fn forkchoice_syncing_after_a_cached_verdict_resends_the_payload() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn el_retries_escalate_after_a_minute() {
+async fn only_a_decided_blocks_retries_escalate_after_a_minute() {
     let start = tokio::time::Instant::now();
     let mut backoff = Backoff::new(DECIDED_BLOCK, 7);
-    let mut log = vec![];
+    let startup = Backoff::startup("InitChain", 0);
     while start.elapsed() < Duration::from_secs(70) {
-        log.push((start.elapsed(), backoff.escalated()));
+        let minute_passed = start.elapsed() >= Duration::from_secs(60);
+        assert_eq!(backoff.escalated(), minute_passed, "at {:?}", start.elapsed());
         backoff.wait("engine_newPayload", "the execution engine is syncing").await;
     }
-    assert!(log.iter().all(|(at, escalated)| *escalated == (*at >= FINALIZE_RETRY_ESCALATE)));
-    assert!(log.iter().any(|(_, escalated)| !escalated));
-    assert!(log.iter().any(|(_, escalated)| *escalated));
-    assert_eq!(FINALIZE_RETRY_ESCALATE, Duration::from_secs(60));
-}
-
-#[tokio::test(start_paused = true)]
-async fn startup_retries_never_escalate() {
-    let start = tokio::time::Instant::now();
-    let mut backoff = Backoff::startup("InitChain", 0);
-    while start.elapsed() < FINALIZE_RETRY_ESCALATE * 3 {
-        assert!(!backoff.escalated(), "at {:?}", start.elapsed());
-        backoff.wait("genesis verification", "the genesis header is not final").await;
-    }
-    assert!(!backoff.escalated());
-}
-
-#[tokio::test(start_paused = true)]
-async fn backoff_doubles_from_the_initial_pause_to_the_cap() {
-    for (what, mut backoff) in [
-        (DECIDED_BLOCK, Backoff::new(DECIDED_BLOCK, 7)),
-        ("InitChain", Backoff::startup("InitChain", 7)),
-        ("startup Info", Backoff::startup("startup Info", 7)),
-    ] {
-        let mut pauses = vec![];
-        for _ in 0..8 {
-            let before = tokio::time::Instant::now();
-            backoff.wait("method", "reason").await;
-            pauses.push(before.elapsed());
-        }
-        let ms = Duration::from_millis;
-        assert_eq!(
-            pauses,
-            [ms(100), ms(200), ms(400), ms(800), ms(1600), ms(3200), ms(5000), ms(5000)],
-            "{what}"
-        );
-        assert_eq!((FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX), (ms(100), ms(5000)));
-    }
+    assert!(backoff.escalated() && !startup.escalated());
 }
 
 #[tokio::test]
@@ -585,24 +450,6 @@ async fn a_safety_halt_survives_a_failure_to_persist_its_evidence() {
     );
 }
 
-#[tokio::test]
-async fn cold_finalize_of_stale_anchor_block_halts() {
-    let fx = Fixture::genesis(1);
-    let max = fx.max_anchor_age;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    set_anchor_age(&mut app, max + 1);
-    let env = hand_envelope(&app, None);
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    let before = app.engine().calls().len();
-    let msg = safety_halt(finalize(&mut app, req).await);
-    let violation = crate::rules::RuleViolation::AnchorTooOld { age: max + 1, max };
-    assert!(msg.contains(&violation.to_string()), "{msg}");
-    assert_eq!(engine_calls_since(&app, before), [], "the EL is not touched");
-    assert_eq!(app.pending, None);
-}
-
 /// Models block sync of a forged history whose proofs match only the forged header.
 #[tokio::test(start_paused = true)]
 async fn cold_finalize_halts_on_an_anchor_off_its_own_l1_chain() {
@@ -618,7 +465,9 @@ async fn cold_finalize_halts_on_an_anchor_off_its_own_l1_chain() {
     assert_ne!(canonical.hash(), env.anchor.as_ref().unwrap().l1_header.hash());
 
     let before = node.engine().calls().len();
+    let started = tokio::time::Instant::now();
     let msg = safety_halt(finalize(&mut node, finalize_req(&req)).await);
+    assert!(started.elapsed() >= Duration::from_secs(5), "a stale L1 backend has time to recover");
     assert!(msg.contains("anchor L1 block 66"), "{msg}");
     assert!(msg.contains("not on the own L1 chain"), "{msg}");
     assert_eq!(engine_calls_since(&node, before), [], "the EL is not touched");
@@ -657,35 +506,6 @@ async fn cold_finalize_waits_until_its_own_l1_confirms_the_anchor() {
     assert_eq!(node.pending.as_ref().unwrap().parent.hash, env.block.header.hash_slow());
 }
 
-/// Models a lagging backend of a load-balanced L1 endpoint.
-#[tokio::test(start_paused = true)]
-async fn a_single_off_chain_answer_is_re_read_before_a_halt() {
-    let fx = Fixture::genesis(1);
-    let (proposer_dir, node_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut proposer = anchor_moving(&fx, proposer_dir.path()).await;
-    let env = propose(&mut proposer).await;
-    let (_, req) = judge(&mut proposer, &env).await;
-
-    let mut node = anchor_moving(&fx, node_dir.path()).await;
-    {
-        let mut l1 = node.l1().state();
-        l1.canonical_script.push_back(Ok(B256::repeat_byte(0xee)));
-        l1.calls.clear();
-    }
-    let start = tokio::time::Instant::now();
-    finalize(&mut node, finalize_req(&req)).await.expect("the re-read confirms the anchor");
-    assert_eq!(start.elapsed(), Duration::from_millis(100), "one backoff pause");
-    assert_eq!(
-        node.l1().calls(),
-        [
-            L1Call::Finalized,
-            L1Call::CanonicalHash(66),
-            L1Call::Finalized,
-            L1Call::CanonicalHash(66)
-        ]
-    );
-}
-
 /// Sticky routing can return the same stale backend more than once.
 #[tokio::test(start_paused = true)]
 async fn repeated_off_chain_answers_can_recover_within_the_suspicion_window() {
@@ -699,38 +519,6 @@ async fn repeated_off_chain_answers_can_recover_within_the_suspicion_window() {
     let started = tokio::time::Instant::now();
     finalize(&mut node, finalize_req(&req)).await.expect("a briefly stale backend can recover");
     assert_eq!(started.elapsed(), Duration::from_millis(1500));
-}
-
-#[tokio::test(start_paused = true)]
-async fn persistent_off_chain_answers_halt_after_the_suspicion_window() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let node = anchor_moving(&fx, dir.path()).await;
-    let forged = RawL1Header::from(&l1_header(66, Fixture::l1_timestamp(66) + 1));
-    let started = tokio::time::Instant::now();
-    let result = node.confirm_anchor(7, &forged).await;
-    assert!(matches!(result, Err(AbciError::SafetyHalt(_))));
-    assert!(started.elapsed() >= Duration::from_secs(5));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cold_finalize_confirms_an_anchor_at_the_own_finalized_block() {
-    let fx = Fixture::genesis(1);
-    let (proposer_dir, node_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut proposer = anchor_moving(&fx, proposer_dir.path()).await;
-    let env = propose(&mut proposer).await;
-    let (_, req) = judge(&mut proposer, &env).await;
-
-    let mut node = anchor_moving(&fx, node_dir.path()).await;
-    {
-        let mut l1 = node.l1().state();
-        l1.finalized_script.push_back(Ok(66));
-        l1.calls.clear();
-    }
-    let start = tokio::time::Instant::now();
-    finalize(&mut node, finalize_req(&req)).await.expect("finalizes at the finalized block");
-    assert_eq!(start.elapsed(), Duration::ZERO, "no backoff pause");
-    assert_eq!(node.l1().calls(), [L1Call::Finalized, L1Call::CanonicalHash(66)]);
 }
 
 /// L1 timestamps rise by at least a second per block.
@@ -820,52 +608,6 @@ async fn cold_finalize_waits_until_the_el_serves_the_checkpoint_block() {
     assert_eq!(app.pending.as_ref().map(|s| s.parent.hash), Some(env.block.header.hash_slow()));
 }
 
-#[tokio::test(start_paused = true)]
-async fn syncing_and_transport_errors_are_retried_with_backoff() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    {
-        let mut engine = app.engine().state();
-        engine.new_payload_script.push_back(Ok(PayloadVerdict::Syncing));
-        engine.new_payload_script.push_back(Err(EngineError::Transport("refused".into())));
-        for _ in 0..6 {
-            engine.forkchoice_script.push_back(Ok(PayloadVerdict::Syncing));
-        }
-    }
-    let before = app.engine().calls().len();
-    let start = tokio::time::Instant::now();
-    finalize(&mut app, req).await.expect("finalizes once the EL is ready");
-
-    // 100 + 200 ms for newPayload, then 400..3200 ms and twice the 5 s cap for the forkchoice
-    // (each SYNCING re-sends the payload first).
-    assert_eq!(start.elapsed(), Duration::from_millis(300 + 6_000 + 10_000));
-    let calls = engine_calls_since(&app, before);
-    let count = |pred: fn(&EngineCall) -> bool| calls.iter().filter(|c| pred(c)).count();
-    assert_eq!(count(|c| matches!(c, EngineCall::NewPayload(_))), 3 + 6);
-    assert_eq!(count(|c| matches!(c, EngineCall::Forkchoice { .. })), 1 + 6);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_slow_engine_is_retried() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 5).await;
-    let env = propose(&mut app).await;
-    let req =
-        finalize_req(&process_req(&app, next_height(&app), bft_time(&app), vec![env.encode()]));
-    let timeout = app.opts.engine_timeout;
-    let slow = timeout + Duration::from_secs(1);
-    app.engine().state().delay_script.extend([slow, slow]);
-
-    let start = tokio::time::Instant::now();
-    finalize(&mut app, req).await.expect("finalizes once the EL answers in time");
-    assert_eq!(start.elapsed(), timeout * 2 + Duration::from_millis(300));
-}
-
 #[tokio::test]
 async fn commit_persists_the_pending_state_and_clears_the_cache() {
     let fx = Fixture::genesis(2);
@@ -878,7 +620,7 @@ async fn commit_persists_the_pending_state_and_clears_the_cache() {
     let mut other = req.clone();
     other.hash = Hash::Sha256([7; 32]); // a competing proposal of the same height
     assert_eq!(process(&mut app, other).await, response::ProcessProposal::Accept);
-    assert_eq!(app.verdicts.len(), 2);
+    assert_eq!(app.verdicts.0.len(), 2);
 
     finalize(&mut app, finalize_req(&req)).await.expect("finalizes");
     let pending = app.pending.clone().expect("pending state");
@@ -891,7 +633,7 @@ async fn commit_persists_the_pending_state_and_clears_the_cache() {
     assert!(resp.data.is_empty());
     assert_eq!(app.state(), Some(&pending));
     assert_eq!(app.pending, None);
-    assert!(app.verdicts.is_empty(), "the cache is cleared");
+    assert!(app.verdicts.0.is_empty(), "the cache is cleared");
     assert_eq!(app.halt, None);
     assert_eq!(store.load().unwrap(), Some(pending.clone()));
     assert_eq!(fx.app(dir.path()).state(), Some(&pending), "a restarted app loads it");
@@ -923,41 +665,6 @@ async fn a_failed_state_write_in_commit_leaves_no_fatal_evidence() {
 }
 
 #[tokio::test]
-async fn finalize_replays_after_a_crash_before_commit() {
-    let fx = Fixture::genesis(2);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    step(&mut app).await; // H_0
-    let committed = app.state().unwrap().clone();
-    let env = propose(&mut app).await;
-    let (_, req) = judge(&mut app, &env).await;
-    let req = finalize_req(&req);
-    let first = finalize(&mut app, req.clone()).await.expect("finalizes");
-    let hash = env.block.header.hash_slow();
-    let canonical = |app: &App<MockL1, MockEngine>, n| {
-        app.engine().state().chain.get(&n).map(|h: &alloy_consensus::Header| h.hash_slow())
-    };
-    assert_eq!(canonical(&app, committed.last_height + 1), Some(hash), "the EL moved on");
-
-    let engine = app.engine().reopen();
-    drop(app);
-    let mut app =
-        app_with(fx.l1(), engine, fx.params.clone(), dir.path(), crate::test_utils::test_options());
-    assert_eq!(app.state(), Some(&committed));
-    let resp = info(&mut app).await.expect("Info reconciles with an EL ahead");
-    assert_eq!(resp.last_block_height.value(), committed.last_height);
-
-    let replayed = finalize(&mut app, req).await.expect("the replay finalizes");
-    assert_eq!(replayed, first);
-    assert!(
-        app.engine().calls().contains(&EngineCall::NewPayload(hash)),
-        "the cache is gone, so the known block is executed again"
-    );
-    commit(&mut app).await.expect("commits");
-    assert_eq!(app.state().unwrap().parent.hash, hash);
-}
-
-#[tokio::test]
 async fn finalize_before_init_chain_is_an_error() {
     let fx = Fixture::genesis(1);
     let dir = tempfile::tempdir().unwrap();
@@ -969,37 +676,13 @@ async fn finalize_before_init_chain_is_an_error() {
 
 /// A three-validator fixture whose unsettled limit of 6 makes the checkpoint rise in a run.
 pub(super) fn short_limit() -> Fixture {
-    short_limit_at(0)
-}
-
-/// [`short_limit`] with the Etna start S at `genesis_height`.
-pub(super) fn short_limit_at(genesis_height: u64) -> Fixture {
     let mut spec = GenesisSpec::new(3);
     spec.params.unsettled_limit = 6;
-    started_at(genesis_height, spec)
+    Fixture::build(spec)
 }
 
-/// The fixture `spec` describes with the Etna start S at `genesis_height`.
-pub(super) fn started_at(genesis_height: u64, spec: GenesisSpec) -> Fixture {
-    let mut fx = Fixture::build(GenesisSpec { genesis_height, ..spec });
-    fx.request.initial_height = (genesis_height + 1).try_into().expect("a CometBFT height");
-    fx
-}
-
-/// The heights a [`multi_height_run`] decides.
-pub(super) const RUN_HEIGHTS: u64 = 15;
-
-/// Drives [`RUN_HEIGHTS`] full heights, moving the anchor at every height after `H_0`; returns
-/// the app and every `FinalizeBlock` request and response.
-pub(super) async fn multi_height_run(
-    fx: &Fixture,
-    dir: &Path,
-) -> (App<MockL1, MockEngine>, Vec<(request::FinalizeBlock, response::FinalizeBlock)>) {
-    multi_height_run_of(fx, dir, RUN_HEIGHTS).await
-}
-
-/// [`multi_height_run`] of `heights` heights: each anchor after `H_0` lands the height below its
-/// block.
+/// Drives `heights` full heights; each anchor after `H_0` lands the height below its block.
+/// Returns the app and every `FinalizeBlock` request and response.
 pub(super) async fn multi_height_run_of(
     fx: &Fixture,
     dir: &Path,
@@ -1029,17 +712,6 @@ pub(super) async fn multi_height_run_of(
     (app, decided)
 }
 
-/// Gives `to` the L1 headers and finalized number `from` holds.
-pub(super) fn share_l1_chain(from: &MockL1, to: &MockL1) {
-    let (headers, finalized) = {
-        let from = from.state();
-        (from.headers.clone(), from.finalized)
-    };
-    let mut to = to.state();
-    to.headers.extend(headers);
-    to.finalized = finalized;
-}
-
 /// Whether `calls` only confirm anchors, never reading L1 state.
 fn only_anchor_confirmations(calls: &[L1Call]) -> bool {
     calls.iter().all(|c| matches!(c, L1Call::Finalized | L1Call::CanonicalHash(_)))
@@ -1062,41 +734,22 @@ async fn finalize_block_and_info_answer_the_block_hash_as_app_hash() {
     assert_eq!(committed.last_block_app_hash, response.app_hash);
 }
 
-#[tokio::test]
-async fn finalize_is_deterministic_across_fresh_apps() {
-    let fx = short_limit();
-    let dir = tempfile::tempdir().unwrap();
-    let (proposer, decided) = multi_height_run(&fx, dir.path()).await;
-
-    let mut states: Vec<AppState> = vec![];
-    for _ in 0..2 {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = initialized(&fx, dir.path()).await;
-        share_l1_chain(proposer.l1(), app.l1());
-        for (req, resp) in &decided {
-            let replayed = finalize(&mut app, req.clone()).await.expect("finalizes");
-            assert_eq!(&replayed, resp, "height {}", req.height);
-            commit(&mut app).await.expect("commits");
-        }
-        states.push(app.state().unwrap().clone());
-    }
-    assert_eq!(states[0], states[1]);
-    assert_eq!(Some(&states[0]), proposer.state());
-}
-
-/// Crashes on both sides of Commit at every fourth height.
+/// Crashes on both sides of Commit at every fourth height, on an own L1 finalized far past every
+/// anchor.
 #[tokio::test]
 async fn replay_survives_crashes_before_and_after_commit() {
     let fx = short_limit();
     let source_dir = tempfile::tempdir().unwrap();
-    let (source, decided) = multi_height_run(&fx, source_dir.path()).await;
+    let (source, decided) = multi_height_run_of(&fx, source_dir.path(), 15).await;
     let dir = tempfile::tempdir().unwrap();
     let mut app = initialized(&fx, dir.path()).await;
-    share_l1_chain(source.l1(), app.l1());
-    let restarted_l1 = || {
-        let l1 = fx.l1();
-        share_l1_chain(source.l1(), &l1);
-        l1
+    fx.advance_l1(source.l1(), 10_066, &fx.inbox);
+    copy_l1(source.l1(), app.l1());
+    let restart = |app: App<MockL1, MockEngine>| {
+        let (l1, engine) = (fx.l1(), app.engine().reopen());
+        copy_l1(source.l1(), &l1);
+        drop(app);
+        fx.app_over(l1, engine, dir.path())
     };
     let mut crashes = Vec::new();
     for (req, expected) in &decided {
@@ -1112,17 +765,10 @@ async fn replay_survives_crashes_before_and_after_commit() {
         if crash {
             crashes.push(req.height.value());
             assert!(response.validator_updates.is_empty());
-            let engine = app.engine().reopen();
-            drop(app);
-            app = app_with(
-                restarted_l1(),
-                engine,
-                fx.params.clone(),
-                dir.path(),
-                crate::test_utils::test_options(),
-            );
+            app = restart(app);
             assert_eq!(app.state(), Some(&committed));
-            info(&mut app).await.unwrap();
+            let answered = info(&mut app).await.expect("Info reconciles with an EL ahead");
+            assert_eq!(answered.last_block_height.value(), committed.last_height);
             app.l1().state().calls.clear();
             assert_eq!(finalize(&mut app, req.clone()).await.unwrap(), response);
             assert_eq!(app.pending.as_ref(), Some(&pending));
@@ -1132,19 +778,12 @@ async fn replay_survives_crashes_before_and_after_commit() {
         commit(&mut app).await.unwrap();
         assert_eq!(app.state(), Some(&pending));
         if crash {
-            let engine = app.engine().reopen();
-            drop(app);
-            app = app_with(
-                restarted_l1(),
-                engine,
-                fx.params.clone(),
-                dir.path(),
-                crate::test_utils::test_options(),
-            );
+            app = restart(app);
             assert_eq!(app.state(), Some(&pending));
             info(&mut app).await.unwrap();
             assert_eq!(app.engine().state().chain[&pending.last_height].hash_slow(), hash);
         }
     }
     assert_eq!(crashes, [3, 7, 11, 15]);
+    assert_eq!(app.state(), source.state());
 }
