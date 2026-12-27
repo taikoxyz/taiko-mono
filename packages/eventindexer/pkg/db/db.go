@@ -93,7 +93,7 @@ func OpenDBConnection(opts DBConnectionOpts) (DB, error) {
 	sqlDB.SetMaxIdleConns(int(opts.MaxIdleConns))
 
 	// SetConnMaxLifetime sets the maximum amount of time a connection may be reused.
-	sqlDB.SetConnMaxLifetime(time.Duration(opts.MaxConnLifetime))
+	sqlDB.SetConnMaxLifetime(time.Duration(opts.MaxConnLifetime) * time.Second)
 
 	return db, nil
 }
