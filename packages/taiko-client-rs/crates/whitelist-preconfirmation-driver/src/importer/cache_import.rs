@@ -10,6 +10,7 @@ use rpc::RpcClientError;
 use tracing::{debug, info, warn};
 
 use crate::{
+    cache::EnvelopeCache,
     codec::{WhitelistExecutionPayloadEnvelope, decompress_tx_list},
     error::{Result, WhitelistPreconfirmationDriverError},
     metrics::WhitelistPreconfirmationDriverMetrics,
@@ -38,7 +39,7 @@ impl WhitelistPreconfirmationImporter {
     /// Attempt to import cached envelopes if sync is ready.
     pub(crate) async fn maybe_import_from_cache(&mut self) -> Result<()> {
         self.refresh_sync_ready().await?;
-        if !self.sync_ready || self.cache.is_empty() {
+        if !self.sync_ready || self.state.lock_pending().await.is_empty() {
             return Ok(());
         }
 
@@ -59,18 +60,19 @@ impl WhitelistPreconfirmationImporter {
             // (`block_number <= head_l1_origin` stays rejected at ingress). An unwritten origin
             // means no confirmed boundary yet (genesis cold start).
             let head_l1_origin_block_id = self.head_l1_origin_block_id().await?.unwrap_or(0);
-            let hashes = self.cache.sorted_hashes_by_block_number();
+            let hashes = self.state.lock_pending().await.sorted_hashes_by_block_number();
 
             for hash in hashes {
-                let Some(entry) = self.cache.get(&hash).cloned() else {
+                let mut pending = self.state.lock_pending().await;
+                let Some(entry) = pending.get(&hash).cloned() else {
                     continue;
                 };
-                match self.try_import_cached(&entry, head_l1_origin_block_id).await {
+                match self.try_import_cached(&mut pending, &entry, head_l1_origin_block_id).await {
                     Ok(true) => {
                         WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                             "progressed",
                         );
-                        self.cache.remove(&hash);
+                        pending.remove(&hash);
                         progressed = true;
                     }
                     Ok(false) => {
@@ -96,7 +98,7 @@ impl WhitelistPreconfirmationImporter {
                                 error = %err,
                                 "dropping cached whitelist preconfirmation payload after invalid import"
                             );
-                            self.cache.remove(&hash);
+                            pending.remove(&hash);
                             self.state.remove_recent(&entry).await;
                             progressed = true;
                         }
@@ -104,7 +106,7 @@ impl WhitelistPreconfirmationImporter {
                             WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                                 "fatal_error",
                             );
-                            self.update_pending_cache_gauge();
+                            Self::update_pending_cache_gauge(&pending);
                             return Err(err);
                         }
                     },
@@ -116,13 +118,14 @@ impl WhitelistPreconfirmationImporter {
             }
         }
 
-        self.update_pending_cache_gauge();
+        Self::update_pending_cache_gauge(&*self.state.lock_pending().await);
         Ok(())
     }
 
     /// Try to import one cached envelope against the pass-level confirmed boundary.
     async fn try_import_cached(
         &mut self,
+        pending: &mut EnvelopeCache,
         envelope: &WhitelistExecutionPayloadEnvelope,
         head_l1_origin_block_id: u64,
     ) -> Result<bool> {
@@ -147,7 +150,7 @@ impl WhitelistPreconfirmationImporter {
                 block_hash = %block_hash,
                 "dropping already-inserted whitelist preconfirmation payload"
             );
-            self.record_reached_block(&block_hash).await;
+            self.record_reached_block(pending, &block_hash).await;
             return Ok(true);
         }
 
@@ -210,12 +213,12 @@ impl WhitelistPreconfirmationImporter {
                     self.state.remove_recent(envelope).await;
                 }
                 self.state.record_inserted_block(block_number);
-                self.record_reached_block(&inserted_block_hash).await;
+                self.record_reached_block(pending, &inserted_block_hash).await;
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
                 block_hash: materialized_block_hash,
             } => {
-                self.record_reached_block(&materialized_block_hash).await;
+                self.record_reached_block(pending, &materialized_block_hash).await;
                 if materialized_block_hash == block_hash {
                     debug!(
                         block_number,
@@ -246,9 +249,9 @@ impl WhitelistPreconfirmationImporter {
 
     /// Drop the pending gossip of a block on this node's chain and the older cached blocks that it
     /// supersedes.
-    async fn record_reached_block(&mut self, hash: &B256) {
+    async fn record_reached_block(&self, pending: &mut EnvelopeCache, hash: &B256) {
         self.state.retire_reached_gossip(hash).await;
-        self.cache.remove_older_siblings(hash);
+        pending.remove_older_siblings(hash);
     }
 }
 

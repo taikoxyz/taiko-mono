@@ -116,8 +116,9 @@ impl WhitelistPreconfirmationImporter {
         }
 
         let eos_epoch = self.end_of_sequencing_epoch(&envelope, ingress_source);
-        store_admitted_envelope(&mut self.cache, &self.state, envelope, source, eos_epoch).await;
-        self.update_pending_cache_gauge();
+        let mut pending = self.state.lock_pending().await;
+        store_admitted_envelope(&mut pending, &self.state, envelope, source, eos_epoch).await;
+        Self::update_pending_cache_gauge(&pending);
     }
 
     /// Return the beacon epoch of the envelope timestamp when `end_of_sequencing` is set.
@@ -288,7 +289,9 @@ impl WhitelistPreconfirmationImporter {
         })?;
 
         let end_of_sequencing = self
-            .cache
+            .state
+            .lock_pending()
+            .await
             .get(&hash)
             .and_then(|envelope| envelope.end_of_sequencing)
             .filter(|&enabled| enabled);
