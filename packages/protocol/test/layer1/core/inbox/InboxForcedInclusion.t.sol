@@ -6,6 +6,7 @@ pragma solidity ^0.8.24;
 import { InboxTestBase } from "./InboxTestBase.sol";
 import { IForcedInclusionStore } from "src/layer1/core/iface/IForcedInclusionStore.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
+import { Inbox } from "src/layer1/core/impl/Inbox.sol";
 import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
 import { LibForcedInclusion } from "src/layer1/core/libs/LibForcedInclusion.sol";
 
@@ -37,6 +38,30 @@ contract InboxForcedInclusionTest is InboxTestBase {
 
         // Should have been refunded the excess
         assertEq(balanceBefore - balanceAfter, requiredFee, "only required fee deducted");
+    }
+
+    function test_saveForcedInclusion_RevertWhen_Disabled() public {
+        _setBlobHashes(2);
+        _proposeAndDecode(_defaultProposeInput());
+
+        LibBlobs.BlobReference memory forcedRef =
+            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
+        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
+
+        // The same call is accepted by the test inbox and refused by the production one.
+        vm.prank(proposer);
+        inbox.saveForcedInclusion{ value: fee }(forcedRef);
+
+        inbox.upgradeTo(address(new Inbox(config, 0)));
+
+        fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
+        vm.expectRevert(bytes(""));
+        vm.prank(proposer);
+        inbox.saveForcedInclusion{ value: fee }(forcedRef);
+
+        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
+        assertEq(head, 0, "head");
+        assertEq(tail, 1, "tail");
     }
 
     function test_saveForcedInclusion_RevertWhen_InsufficientFee() public {

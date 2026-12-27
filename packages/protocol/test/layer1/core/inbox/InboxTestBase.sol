@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import { ForcedInclusionInbox } from "./mocks/ForcedInclusionInbox.sol";
 import { MockProofVerifier } from "./mocks/MockContracts.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { Vm } from "forge-std/src/Vm.sol";
@@ -98,7 +99,7 @@ abstract contract InboxTestBase is CommonTest {
     }
 
     function _deployInbox() internal virtual returns (Inbox) {
-        address impl = address(new Inbox(config, 0));
+        address impl = address(new ForcedInclusionInbox(config));
         return _deployProxy(impl);
     }
 
