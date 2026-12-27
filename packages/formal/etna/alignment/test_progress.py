@@ -1,6 +1,8 @@
 """Preserve local commit boundaries and the sibling selected by the parent vote."""
 
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 
 import progress
@@ -13,12 +15,22 @@ def observed(path=2, schedule=1):
     rows = []
     for h in (133, 134):
         proposer = 1 if h == 133 else 2
-        absent = path in (2, 4) if h == 133 else schedule == 3
+        absent = path in (2, 4) if h == 133 else schedule in (3, 6)
         flag = 1 if absent else 2
         seen_a = 1 if h == 133 and schedule == 4 else 2
-        seen_b = 1 if h == 133 and schedule == 3 else 2
-        for event in range(1, 8):
+        seen_b = 1 if h == 133 and schedule in (3, 5, 6) else 2
+        events = list(range(1, 8))
+        if h == 134 and schedule in (5, 6):
+            events.insert(1 if schedule == 5 else 2, 11)
+        for event in events:
+            if event == 11:
+                rows.append(rows[-1]._replace(event=11, live_b=2 if schedule == 5 else 1))
+                continue
             left, right = h - int(event < 7), h - int(event < 6)
+            live = 0
+            if right == 133:
+                held = schedule in (3, 6) or (schedule == 5 and (h == 133 or event == 1))
+                live = 1 if held else 2
             target = 128 if schedule == 1 else h-4-int(event == 1)
             late = schedule == 1 and event == 2 and h == 133
             rows.append(progress.Vote(
@@ -26,7 +38,7 @@ def observed(path=2, schedule=1):
                 h-4-int(event == 1), h-4-int(event == 1 or late),
                 target, target, 1, 1, 0 if event == 1 else flag, 3 if event == 1 else 2-flag,
                 (0, proposer, 3, 3, 3, 3, 3)[event-1], (0, 0, 0, 2, 3, 3, 3)[event-1],
-                seen_a * (event == 7), seen_b * (event >= 6)))
+                seen_a * (event == 7), seen_b * (event >= 6), live))
     return tuple(rows)
 
 
@@ -40,6 +52,27 @@ def refresh(rows):
 class TestProgress(unittest.TestCase):
     def setUp(self):
         self.stores = roster_wire.index_stores(ledgers())
+
+    def test_batches_pair_every_schedule_with_its_controls_and_check_every_result(self):
+        a, b = (progress.join(self.stores, observed(2, schedule)) for schedule in (5, 6))
+        logs = {h[0][:4]: h for h in (a, b)}
+        controls = [a[:-1], b[:-1], b[1:]]
+
+        def run(subset):
+            with redirect_stdout(StringIO()):
+                progress.compare(None, "RosterProgress", "ProgressTrace", progress.Row, logs, logs,
+                                 logs, lambda _: subset, False, control_batch=1,
+                                 control_key=lambda h: h[0][:4])
+
+        with patch("restart.tlc", side_effect=[{a}, {b}, {b}]) as tlc:
+            run(controls)
+            self.assertEqual([set(call.args[2]) for call in tlc.call_args_list],
+                             [{a, controls[0]}, {b, controls[1]}, {b, controls[2]}])
+        with patch("restart.tlc", return_value={a}), self.assertRaisesRegex(SystemExit, "Unchecked"):
+            run(controls[:1])
+        for final in (set(), {b, controls[2]}):
+            with patch("restart.tlc", side_effect=[{a}, {b}, final]), self.assertRaisesRegex(SystemExit, "Missing"):
+                run(controls)
 
     def test_commit_selects_the_observed_branch_and_keeps_it_until_the_next_commit(self):
         for path in (1, 2):
@@ -55,7 +88,7 @@ class TestProgress(unittest.TestCase):
 
     def test_only_the_four_inputs_cross_into_the_driver(self):
         expected = {(p, r, k, t) for p in range(1, 4) for r in (3, 4)
-                    for k in range(1, 5) for t in range(1, 5)}
+                    for k in range(1, 5) for t in range(1, 7)}
         self.assertEqual(progress.INPUTS, expected)
         cases = []
         for p, r, k, t in sorted(expected):
@@ -65,6 +98,10 @@ class TestProgress(unittest.TestCase):
         model = [progress.join(self.stores, case) for case in cases]
         with self.assertRaisesRegex(SystemExit, "Incomplete"):
             progress.index([model[0][:-1], *model[1:]])
+        early = list(model[4])
+        early[8], early[9] = early[9], early[8]
+        with self.assertRaisesRegex(SystemExit, "Incomplete"):
+            progress.index([*model[:4], tuple(early), *model[5:]])
         with patch("progress.tlc", return_value=model), patch("progress.compare"), \
                 patch("progress.replay", return_value=cases) as replay:
             progress.verify(None, None, self.stores, False)
@@ -99,6 +136,22 @@ class TestProgress(unittest.TestCase):
         for prefix, other in ((a, b), (b, a)):
             changed_block = tuple(row._replace(schedule=prefix[0].schedule) for row in other[7:])
             self.assertIn(prefix[:7] + changed_block, controls)
+
+    def test_late_vote_changes_the_live_commit_only_during_new_height(self):
+        early, late = (progress.join(self.stores, observed(2, schedule)) for schedule in (5, 6))
+        for rows in (early, late):
+            self.assertEqual((rows[6].seen_b, rows[7].live_b), (1, 1))
+            self.assertEqual([r.live_b for r in rows[-2:]], [0, 0])
+            i = next(i for i, r in enumerate(rows) if r.event == 11)
+            bad = progress.controls({rows[0][:4]: rows})
+            self.assertNotIn(rows, bad)
+            self.assertIn(changed(rows, i, live_b=3-rows[i].live_b), bad)
+            self.assertIn(rows[:i]+rows[i+1:], bad)
+        self.assertEqual([(r.event, r.live_b, r.embedded) for r in early[8:10]],
+                         [(11, 2, 0), (2, 2, 2)])
+        self.assertEqual([(r.event, r.live_b, r.embedded) for r in late[8:10]],
+                         [(2, 1, 1), (11, 1, 1)])
+        self.assertEqual((early[-1].count_a, late[-1].count_a), (0, 4))
 
     def test_detect_differences_even_after_both_workers_or_commits_converge(self):
         rows = progress.join(self.stores, observed())

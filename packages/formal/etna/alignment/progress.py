@@ -9,10 +9,10 @@ from client import replay
 from restart import compare, typed
 from wait import index as by_input
 
-INPUTS = {(*prefix, schedule) for prefix in catch_up.INPUTS for schedule in range(1, 5)}
+INPUTS = {(*prefix, schedule) for prefix in catch_up.INPUTS for schedule in range(1, 7)}
 Vote = namedtuple("Vote", "profile route path schedule event height proposer applied_a applied_b "
                           "cut_a cut_b final_a final_b target_a target_b ready_a ready_b embedded miss "
-                          "prevotes precommits seen_a seen_b")
+                          "prevotes precommits seen_a seen_b live_b")
 Row = namedtuple("Row", (*Vote._fields, *roster_wire.ACCOUNTING))
 
 
@@ -29,7 +29,13 @@ def index(histories):
     rounds = [(h, event) for h in (133, 134) for event in range(1, 8)]
     polls = [(134, event) for event in range(8, 11)]
     for key, trace in logs.items():
-        expected = rounds + polls if key[-1] == 1 else rounds
+        schedule = key[-1]
+        expected = rounds.copy()
+        if schedule == 1:
+            expected.extend(polls)
+        if schedule in (5, 6):
+            before = 2 if schedule == 5 else 3
+            expected.insert(rounds.index((134, before)), (134, 11))
         if [(r.height, r.event) for r in trace] != expected:
             raise SystemExit(f"Incomplete or reordered signed continuation for {key}")
     return logs
@@ -49,7 +55,12 @@ def controls(logs):
         for i, row in enumerate(trace):
             bad.append(trace[:i] + trace[i + 1:])
             h = row.height
-            if row.event == 1:
+            if row.event == 11:
+                bad.extend([
+                    changed(trace, i, live_b=3-row.live_b),
+                    changed(trace, i, embedded=2), changed(trace, i, applied_b=134),
+                ])
+            elif row.event == 1:
                 bad.extend([changed(trace, i, final_a=h-4), changed(trace, i, prevotes=row.proposer)])
             elif row.event == 2:
                 bad.extend([
@@ -100,4 +111,4 @@ def verify(jar, client, stores, traces):
     native = observe(None)
     driven = observe(model.keys())
     compare(jar, "RosterProgress", module, Row, model, driven, native, controls, traces,
-            peer="signed continuation", control_batch=180)
+            peer="signed continuation", control_batch=180, control_key=lambda trace: trace[0][:4])

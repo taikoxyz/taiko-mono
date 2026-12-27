@@ -1,34 +1,40 @@
 --------------------------- MODULE ProgressTrace ---------------------------
 EXTENDS CatchUpSteps, TLC, TraceData
-VARIABLES schedule, samples, peerFinal, peerMatched, pendingRead
+VARIABLES schedule, samples, peerFinal, peerMatched, pendingRead, lateVote
 
 Compatible ==
     Exporting \/ \E log \in Logs :
         Len(samples) <= Len(log) /\ samples = SubSeq(log,1,Len(samples))
+HasInput ==
+    Exporting \/ \E log \in Logs :
+        Len(log) > 0 /\ SubSeq(log[1],1,4) = <<profile,route,path,schedule>>
 TraceInit ==
-    /\ CatchUpStart /\ schedule \in 1..4 /\ samples = <<>>
-    /\ peerFinal = ParentCut /\ peerMatched = ParentCut /\ pendingRead = FALSE /\ Compatible
+    /\ CatchUpStart /\ schedule \in 1..6 /\ samples = <<>> /\ lateVote = "none"
+    /\ peerFinal = ParentCut /\ peerMatched = ParentCut /\ pendingRead = FALSE /\ HasInput
 
 \* After the stalled voter catches up, A proposes 133 and B proposes
-\* 134. Each proposer embeds its own saved commit from the parent.
+\* 134. Each proposer uses the parent commit in memory at proposal time.
 Leader(h) == IF h = 45 THEN "A" ELSE "B"
-\* A signature may still be in transit when a node commits. Only B
-\* proposes 134, so only B's arrivals at 133 feed its LastCommit.
+\* A signature may still be in transit when either node saves its commit.
 Arrivals(h,node) ==
-    IF h = 45 /\ ((schedule = 3 /\ node = "B") \/ (schedule = 4 /\ node = "A"))
+    IF h = 45 /\ ((schedule \in {3,5,6} /\ node = "B") \/ (schedule = 4 /\ node = "A"))
     THEN f.precommits[h] \ {"A"} ELSE f.precommits[h]
-Embedded(h) == Flag(Arrivals(h-1,Leader(h)))
+LiveCommit(status) ==
+    Arrivals(45,"B") \cup (IF status = "added" THEN {"A"} ELSE {})
+Embedded(h) == IF h = 45 THEN Flag(f.precommits[44]) ELSE Flag(LiveCommit(lateVote))
 Output(event) ==
-    LET h == IF event <= 7 THEN Applied + 1 ELSE Applied
-        mask == IF event = 1 THEN 3 ELSE SeatMask(local,Embedded(h))
+    LET h == IF event \in 8..10 THEN Applied ELSE Applied + 1
+        empty == event = 1 \/ (event = 11 /\ f.votes[h] = {})
+        mask == IF empty THEN 3 ELSE SeatMask(local,Embedded(h))
         row == <<profile,route,path,schedule,event,h+88,IF Leader(h) = "A" THEN 1 ELSE 2,
                  Applied'+88,Decided'+88,c'.cuts[Applied'-41].height+88,c'.cuts[Decided'-41].height+88,
                  c'.final.height+88,peerFinal'.height+88,
                  (IF pendingRead' THEN c'.final.height ELSE c'.matched.height)+88,
                  peerMatched'.height+88,IF pendingRead' THEN 0 ELSE 1,1,
-                 IF event = 1 THEN 0 ELSE Embedded(h),mask,Mask(f'.votes[h]),Mask(f'.precommits[h]),
+                 IF empty THEN 0 ELSE Embedded(h),mask,Mask(f'.votes[h]),Mask(f'.precommits[h]),
                  IF Applied' = h THEN Flag(Arrivals(h,"A")) ELSE 0,
-                 IF Decided' = h THEN Flag(Arrivals(h,"B")) ELSE 0>>
+                 IF Decided' = h THEN Flag(Arrivals(h,"B")) ELSE 0,
+                 IF Decided' = 45 THEN Flag(LiveCommit(lateVote')) ELSE 0>>
     IN /\ ledger' = IF event = 6 THEN RosterPost(ledger,mask) ELSE ledger
        /\ local' = IF event = 7 THEN RosterPost(local,mask) ELSE local
        /\ samples' = Append(samples,row \o StakeRow(local'))
@@ -86,13 +92,27 @@ PollAfterCommit ==
          [] OTHER ->
               /\ pendingRead /\ ReadRecord /\ c'.matched = c.final
               /\ UNCHANGED peerMatched /\ pendingRead' = FALSE /\ Output(10)
+\* The prior vote changes neither the decided block nor the saved quorum.
+\* Deliver it during NewHeight after the placeholder, or after the signed
+\* proposal and B's prevote. The second delivery cannot edit the proposal.
+WaitingForLateVote ==
+    /\ Applied = 45 /\ Decided = 45 /\ lateVote = "none"
+    /\ \/ schedule = 5 /\ c.included.height = 42
+       \/ schedule = 6 /\ f.votes[46] = {"B"}
+ReceiveLateVote ==
+    /\ "A" \in f.precommits[45] /\ "A" \notin Arrivals(45,"B")
+    /\ UNCHANGED <<vars,peerFinal,peerMatched,pendingRead>>
+    /\ lateVote' = IF f.votes[46] = {} THEN "added" ELSE "ignored"
+    /\ Output(11)
 TraceNext ==
     /\ UNCHANGED schedule
-    /\ IF Applied < 44 THEN CatchUpStep /\ UNCHANGED <<samples,peerFinal,peerMatched,pendingRead>>
+    /\ IF Applied < 44 THEN CatchUpStep /\ UNCHANGED <<samples,peerFinal,peerMatched,pendingRead,lateVote>>
        ELSE /\ UNCHANGED <<history,path,children,profile,route,ahead>> /\ Next
-            /\ IF Applied = 46 THEN PollAfterCommit
-               ELSE /\ UNCHANGED pendingRead
-                    /\ IF Within(Applied+1,c.candidate) THEN Round(Applied+1) ELSE Refresh(Applied+1)
+            /\ IF WaitingForLateVote THEN ReceiveLateVote
+               ELSE /\ UNCHANGED lateVote
+                    /\ IF Applied = 46 THEN PollAfterCommit
+                       ELSE /\ UNCHANGED pendingRead
+                            /\ IF Within(Applied+1,c.candidate) THEN Round(Applied+1) ELSE Refresh(Applied+1)
     /\ Compatible'
 
 Complete == Applied = 46 /\ c.matched = c.final /\ peerMatched = peerFinal
@@ -109,9 +129,14 @@ SignedLedger ==
              /\ Decided >= h => f.precommits[h] = {"A","B"} /\ Quorum(h,Arrivals(h,"B"))
              /\ Applied >= h => Quorum(h,Arrivals(h,"A"))
     /\ Applied = 46 => local.bond.count =
-         IF profile = 1 /\ schedule = 3 THEN (IF CommitFirst(44) THEN 4 ELSE 1) ELSE 0
+         IF profile = 1 /\ schedule \in {3,6} THEN (IF CommitFirst(44) THEN 4 ELSE 1) ELSE 0
+    /\ lateVote # "none" =>
+         /\ Applied >= 45 /\ Arrivals(45,"B") = {"B"}
+         /\ lateVote = (IF schedule = 5 THEN "added" ELSE "ignored")
     /\ pendingRead => schedule = 1 /\ Applied = 46 /\ c.matched = ParentCut /\ ~Trusted
-    /\ Complete => ~pendingRead /\ Trusted /\ Len(samples) = (IF schedule = 1 THEN 17 ELSE 14)
+    /\ Complete =>
+         /\ ~pendingRead /\ Trusted /\ (lateVote # "none") = (schedule \in {5,6})
+         /\ Len(samples) = (CASE schedule = 1 -> 17 [] schedule \in {5,6} -> 15 [] OTHER -> 14)
 Report ==
     IF Complete /\ (Exporting \/ samples \in Logs)
     THEN PrintT("ETNA " \o ToString(samples))

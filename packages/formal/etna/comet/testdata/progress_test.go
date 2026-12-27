@@ -70,6 +70,8 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 	t.Helper()
 	var rows [][]int64
 	seen133 := make(map[*lateNode]*types.Commit)
+	var held *types.Vote
+	var confirmed133 *types.Commit
 	for height := int64(133); height <= 134; height++ {
 		parent := a.stored()
 		require.Equal(t, height-1, parent.LastBlockHeight)
@@ -133,13 +135,48 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			t.Helper()
 			left, sa := observe(a, aw)
 			right, sb := observe(b, bw)
+			var live int64
+			if right.Height == 133 {
+				require.Equal(t, right.Height, b.LastCommit.GetHeight())
+				live = int64(b.LastCommit.GetByAddress(a.key.Key.Address).CommitSig().BlockIDFlag)
+			}
 			rows = append(rows, []int64{in.Profile, in.Route, in.CatchUp, in.Progress, event, height, bit,
 				left.Height, right.Height, left.Checkpoint, right.Checkpoint, left.Finalized, right.Finalized,
-				left.Target, right.Target, left.Ready, right.Ready, embedded, miss, prevotes, precommits, sa, sb})
+				left.Target, right.Target, left.Ready, right.Ready, embedded, miss, prevotes, precommits, sa, sb, live})
+		}
+		deliverHeld := func(step cstypes.RoundStepType) {
+			t.Helper()
+			require.Equal(t, int64(134), b.Height)
+			require.Equal(t, step, b.Step)
+			require.NotNil(t, held)
+			require.Equal(t, seen133[a].Signatures[i], held.CommitSig())
+			require.Nil(t, b.LastCommit.GetByAddress(a.key.Key.Address))
+			before, calls := b.saved(), len(b.app.calls)
+			b.deliver(held)
+			if step == cstypes.RoundStepNewHeight {
+				require.Equal(t, held, b.LastCommit.GetByAddress(a.key.Key.Address))
+			} else {
+				require.Nil(t, b.LastCommit.GetByAddress(a.key.Key.Address))
+			}
+			held = nil
+			require.Equal(t, before, b.saved())
+			require.Equal(t, step, b.Step)
+			require.Len(t, b.app.calls, calls)
+			require.Empty(t, b.internalMsgQueue)
+			require.True(t, parent.Equals(b.stored()))
+			require.Equal(t, seen133[b].ToProto(), b.blockStore.LoadSeenCommit(133).ToProto())
+			require.Nil(t, b.blockStore.LoadBlockCommit(133))
+			sample(11)
 		}
 
 		progressPlaceholder(t, proposer, peer)
 		sample(1)
+		expected := saved
+		if height == 134 && in.Progress == 5 {
+			// B can still add A's vote to its live set during NewHeight.
+			deliverHeld(cstypes.RoundStepNewHeight)
+			expected = seen133[a]
+		}
 		late := height == 133 && in.Progress == 1
 		pw.progressEcho(t, "final", height)
 		if !late {
@@ -161,8 +198,11 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		require.Equal(t, addr, block.ProposerAddress)
 		require.Len(t, block.Txs, 1)
 		require.NotEmpty(t, block.Txs[0])
-		require.Equal(t, saved.ToProto(), block.LastCommit.ToProto())
+		require.Equal(t, expected.ToProto(), block.LastCommit.ToProto())
 		require.NoError(t, parent.LastValidators.VerifyCommit(parent.ChainID, parent.LastBlockID, height-1, block.LastCommit))
+		if height == 134 {
+			confirmed133 = expected
+		}
 		embedded = int64(block.LastCommit.Signatures[i].BlockIDFlag)
 		var bPV *types.Vote
 		prevote := func(n *lateNode) {
@@ -180,17 +220,23 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		require.Equal(t, block.Txs.ToSliceOfBytes(), proposer.app.process.Txs)
 		require.Equal(t, []byte(id.Hash), proposer.app.process.Hash)
 		local, proposed := pw.prepare.LocalLastCommit, proposer.app.process.ProposedLastCommit
-		require.Equal(t, saved.Round, local.Round)
+		require.Equal(t, block.LastCommit.Round, local.Round)
 		require.Equal(t, local.Round, proposed.Round)
 		require.Len(t, local.Votes, parent.LastValidators.Size())
 		require.Len(t, proposed.Votes, len(local.Votes))
 		for j, val := range parent.LastValidators.Validators {
 			require.Equal(t, types.TM2PB.Validator(val), local.Votes[j].Validator)
-			require.Equal(t, cmtproto.BlockIDFlag(saved.Signatures[j].BlockIDFlag), local.Votes[j].BlockIdFlag)
+			require.Equal(t, cmtproto.BlockIDFlag(block.LastCommit.Signatures[j].BlockIDFlag), local.Votes[j].BlockIdFlag)
 			require.Equal(t, local.Votes[j].Validator, proposed.Votes[j].Validator)
 			require.Equal(t, local.Votes[j].BlockIdFlag, proposed.Votes[j].BlockIdFlag)
 		}
 		sample(2)
+		if height == 134 && in.Progress == 6 {
+			// The previous-height vote arrives after B signed its proposal and prevote.
+			deliverHeld(cstypes.RoundStepPrevote)
+			require.Equal(t, saved.ToProto(), block.LastCommit.ToProto())
+			require.True(t, block.HashesTo(id.Hash))
+		}
 
 		if late {
 			rw.progressEcho(t, "final", height)
@@ -215,11 +261,15 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		precommits |= 1
 		sample(5)
 
-		// Both signed. At 133, withhold A's precommit from B in case 3
-		// and from A in case 4. B has 3/4 voting power on either node.
+		if height == 133 && in.Progress >= 5 {
+			held = aPC
+		}
+		// Both signed. At 133, withhold A's precommit from B in cases
+		// 3, 5 and 6, and from A in case 4. B has 3/4 voting power.
+		withholdFromB := in.Progress == 3 || in.Progress >= 5
 		apply := func(n *lateNode) {
 			t.Helper()
-			omitA := height == 133 && ((in.Progress == 3 && n == b) || (in.Progress == 4 && n == a))
+			omitA := height == 133 && ((withholdFromB && n == b) || (in.Progress == 4 && n == a))
 			if !omitA {
 				n.deliver(aPC)
 				require.Equal(t, height-1, n.stored().LastBlockHeight)
@@ -246,7 +296,7 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 				seen133[n] = seen
 				require.Nil(t, n.blockStore.LoadBlockCommit(133))
 			}
-			require.Equal(t, saved.ToProto(), n.blockStore.LoadBlockCommit(height-1).ToProto())
+			require.Equal(t, block.LastCommit.ToProto(), n.blockStore.LoadBlockCommit(height-1).ToProto())
 			require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
 			require.Equal(t, n.app.process.Txs, n.app.finalize.Txs)
 			require.Equal(t, n.app.process.ProposedLastCommit, n.app.finalize.DecidedLastCommit)
@@ -274,12 +324,13 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			require.Equal(t, beforeB, b.saved())
 		}
 	}
-	// The successor confirms B's copy on both nodes. Each local seen
-	// commit still reflects the votes delivered at 133.
+	require.Nil(t, held)
+	// The successor confirms B's embedded set on both nodes. A late
+	// delivery never changes the original locally saved commit.
 	for _, n := range []*lateNode{a, b} {
 		require.Equal(t, seen133[n].ToProto(), n.blockStore.LoadSeenCommit(133).ToProto())
-		require.Equal(t, seen133[b].ToProto(), n.blockStore.LoadBlockCommit(133).ToProto())
-		require.Equal(t, seen133[b].ToProto(), n.blockStore.LoadBlock(134).LastCommit.ToProto())
+		require.Equal(t, confirmed133.ToProto(), n.blockStore.LoadBlockCommit(133).ToProto())
+		require.Equal(t, confirmed133.ToProto(), n.blockStore.LoadBlock(134).LastCommit.ToProto())
 	}
 	return rows
 }

@@ -529,7 +529,7 @@ def wal_controls(logs):
 
 
 def compare(jar, scenario, module, row_type, model, actual, logs, negative, traces, *,
-            setup_rows=0, peer="client", control_batch=None):
+            setup_rows=0, peer="client", control_batch=None, control_key=None):
     for key, trace in model.items():
         if actual[key] != trace:
             raise SystemExit(f"Schedule {key}\nTLC {trace}\n{peer} {actual[key]}")
@@ -547,15 +547,24 @@ def compare(jar, scenario, module, row_type, model, actual, logs, negative, trac
     if len(set(bad)) != len(bad) or independent.intersection(bad):
         raise SystemExit(f"Redundant {scenario} negative controls")
     # Large literal histories can exhaust the parser's heap. Repeat all
-    # positives in each run and split only the negative controls.
+    # positives unless each control identifies its original input. In that
+    # case keep those positives in the same batch and require full coverage.
     size = max(1, len(bad)) if control_batch is None else control_batch
     if size <= 0:
         raise ValueError("control_batch must be positive")
+    unchecked = independent.copy()
     for offset in range(0, max(1, len(bad)), size):
-        batch = [*independent, *bad[offset:offset + size]]
+        controls = bad[offset:offset + size]
+        expected = independent
+        if control_key is not None and controls:
+            expected = {logs[control_key(trace)] for trace in controls}
+        batch = [*expected, *controls]
         matched = tlc(jar, scenario, batch, module=module, row_type=row_type)
-        if matched != independent:
-            raise SystemExit(f"Missing {independent - matched}, unexpected {matched - independent}")
+        if matched != expected:
+            raise SystemExit(f"Missing {expected - matched}, unexpected {matched - expected}")
+        unchecked.difference_update(matched)
+    if unchecked:
+        raise SystemExit(f"Unchecked {scenario} histories: {len(unchecked)}")
     print(f"{label} {peer} -> TLC: {len(logs)} independent histories, "
           f"{len(bad)} negative controls rejected")
 

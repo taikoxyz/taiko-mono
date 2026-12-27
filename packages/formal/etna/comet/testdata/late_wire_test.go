@@ -179,7 +179,7 @@ func TestEtnaLateWire(t *testing.T) {
 		require.NotZero(t, in.CatchUp)
 	}
 	if in.Progress != 0 {
-		require.Contains(t, []int64{1, 2, 3, 4}, in.Progress)
+		require.Contains(t, []int64{1, 2, 3, 4, 5, 6}, in.Progress)
 		require.NotZero(t, in.CatchUp)
 		require.Zero(t, in.Finality)
 	}

@@ -4566,9 +4566,9 @@ Yes, under the deliveries below. Start from the same 24 catch-up histories
 in a fresh run. In each one the [Go driver](comet/testdata/progress_test.go)
 uses the stock round-zero proposer, A at 133 and B at 134. They supply
 different parent commits. At 133 A can include its own vote for 132
-even though B decided that height without A. At 134 B includes the
-commit it saw for 133. The driver verifies each saved commit against
-the parent validator set and compares the embedded signatures to B's copy.
+even though B decided that height without A. At 134 B includes its
+in-memory commit for 133. The driver verifies each saved and embedded
+commit against the parent validator set and the actual signatures.
 
 Run the [comparison](alignment/progress.py) on its own with
 
@@ -4598,7 +4598,7 @@ schedules 1 and 2.
 
 For schedule 1, A sees finality at 129 before B. B sees it between events
 2 and 3, before delivery of the proposal. Both see 130 before B builds the
-next block. Neither worker polls during these rounds. For schedules 2–4 both nodes see
+next block. Neither worker polls during these rounds. For schedules 2–6 both nodes see
 each landing as finalized and match its full record before the proposal.
 The [Rust observer](alignment/progress.rs) checks the anchor witness, the
 local finalized L1 and canonical hash, the EL ancestor and the candidate
@@ -4610,12 +4610,14 @@ The test store writes files with fsync disabled.
 
 After the inputs, each row gives `event height proposer applied_a applied_b`,
 `cut_a cut_b final_a final_b target_a target_b ready_a ready_b`, then `embedded miss`,
-`prevotes precommits seen_a seen_b` and A's staking fields. The cuts come
+`prevotes precommits seen_a seen_b live_b` and A's staking fields. The cuts come
 from committed anchors. Finalized values and worker targets are L2 heights.
 Each ready flag reports whether the app has matched its last observed
 target. An installed key can still sign while the worker knows only 128.
 For the proposer and signed vote sets A is 1, B is 2 and both are 3.
 The saved flags refer to A at the current height, with zero until Commit.
+While B's applied height is 133, `live_b` reports A's flag in B's
+in-memory commit for that height. At all other heights it is zero.
 The embedded flag refers to A at the previous height. One means absent
 and two means commit. Bitmap 3 means no accepted header yet.
 
@@ -4658,6 +4660,8 @@ the start of the next round. No late vote is delivered in these runs.
 | 2        | A and B        | A and B        | A and B         | 0                               |
 | 3        | A and B        | B only         | B only          | 1                               |
 | 4        | B only         | A and B        | A and B         | 0                               |
+| 5        | A and B        | B only         | A and B         | 0                               |
+| 6        | A and B        | B only         | B only          | 1                               |
 
 At 134 both nodes keep their original `LoadSeenCommit(133)`. Both
 `LoadBlockCommit(133)` results now equal the commit in block 134.
@@ -4671,9 +4675,23 @@ and [gossips from the local vote set](https://github.com/cometbft/cometbft/blob/
 The control isolates which copy the handlers use. It does not establish
 that normal gossip can produce this order.
 
+Schedules 5 and 6 start like schedule 3. At event 11 B receives A's
+actual signed precommit for 133. The driver sets no wall-clock deadline
+and uses `SkipTimeoutCommit=false`.
+
+- In schedule 5 delivery follows event 1 at 134. B is still at `NewHeight`.
+  Its in-memory flag for A changes from absent to commit. B includes both signatures.
+- In schedule 6 delivery follows event 2 at 134. B has already signed the
+  proposal and prevote. Its flag for A stays absent. The block stays unchanged.
+
+The [previous-height vote handler](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2186-L2202)
+checks the consensus step. The [proposer](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1316-L1342)
+uses that live commit. Event 11 is a step in the trace projection. The
+shared model's decided block, signed votes and applied height stay fixed.
+
 In profile 1, A still holds a seat. On paths 2 and 4 the absent vote at
 132 raises its consecutive miss count from two to three at 133. On paths
-1 and 3 the count resets to zero. With schedule 3 it reaches **four or
+1 and 3 the count resets to zero. With schedules 3 and 6 it reaches **four or
 one** at 134 even though the current bitmap is the same. With any other
 schedule it resets to zero. In profiles 2 and 3 A has already released
 or vacated its seat, so omitting A does not charge another member.
@@ -4685,10 +4703,12 @@ keeps the parent bitmap with every 134 result. It shares Rust input only
 when all three key slots and all 258 snapshot words agree. This gives
 47 contract observations and 45 distinct client inputs.
 
-The signed comparison covers 96 histories and 1,416 observations. The
+The signed comparison covers 144 histories and 2,136 observations. The
 reverse check also swaps entire 134 histories between schedules 3 and 4.
-Each suffix is valid on its own, but only one follows the quorum B saw
-in that particular history.
+Each suffix is valid on its own, but only one follows B's deliveries
+in that particular history. To bound parser memory, each reverse batch
+includes the original histories for its controls. The runner checks that
+every original history was admitted.
 
 ## Assumptions and limits
 

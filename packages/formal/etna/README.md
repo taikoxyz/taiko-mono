@@ -23,16 +23,18 @@ with a small parameter. It makes no prediction about how long a production pause
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
 proposal only after B sees finality. They commit 133. Block 134 requires another landing.
-B proposes that block and includes the commit it saw for 133. Both nodes can do this
+B proposes that block with its current in-memory commit for 133. Both nodes can do this
 while their checkpoint workers still report the earlier match at 128.
 After Commit at 134 the stores retain only 130–134. Watch the workers
 read checkpoint 130 even after the old record has been pruned.
 
 **If A signed 133, can 134 still record a miss for A?**
-Yes. B has three quarters of the voting power. If B commits before A's vote
-arrives, B can propose 134 with just its own signature for 133. Even
-when A saved both signatures, it checks the commit in B's block.
-Compare [the two delivery orders](TLA.md#whose-commit-does-134-confirm).
+Yes. B has three quarters of the voting power. It can commit 133 alone.
+If A's vote arrives while B is still waiting for the next round, B can include
+it in 134. If it arrives after B has signed the next proposal and prevote,
+the proposal includes only B's signature for 133. In both runs B's saved
+commit for 133 has only B's vote.
+Compare [the delivery orders](TLA.md#whose-commit-does-134-confirm).
 
 ## Walk through the evidence
 
@@ -90,6 +92,8 @@ The next row shows both at 133. The first row for 134 shows that inclusion
 alone still leaves the proposer blocked.
 For `profile=1 route=4 path=2`, compare schedules 3 and 4. Both show two
 signed precommits at 133. Follow `seen_b` into `embedded` and `miss` at 134.
+Then compare schedules 5 and 6. Event 11 shows when B receives the
+delayed vote. Watch `live_b` and compare the commits in block 134.
 
 ## Other review paths
 
