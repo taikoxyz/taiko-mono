@@ -19,17 +19,6 @@ executed and relayed in any order. **Each of them must execute after Proposal002
 the vaults beacons; a part that runs earlier reverts as a whole and can be executed again later
 (see [Ordering with Proposal0029](#ordering-with-proposal0029)).
 
-A fourth, **Proposal0030D**, upgrades both bridges to implementations built from the current
-`Bridge.sol`, which hardens `processMessage` for relayed deliveries to the token vaults
-([#22482](https://github.com/taikoxyz/taiko-mono/pull/22482)): a relayed delivery that fails while
-its recipient vault is inside one of its own non-reentrant functions now reverts with
-`B_RECIPIENT_LOCKED` and stays `NEW`, instead of being recorded `RETRIABLE` with the relayer paid.
-The new implementations also re-enable recalls, so that a stuck L2 → L1 TAIKO withdrawal above the
-TAIKO quota can be cancelled. Part D touches only the two bridge proxies and must execute after
-Proposal0027. It upgrades none of the proxies of parts A–C, but their L2 messages should be `DONE`
-before its L2 leg executes (see [Ordering with Part D](#ordering-with-part-d)). See
-[Part D: Upgrade the Bridges](#part-d-upgrade-the-bridges).
-
 | Part | Ethereum                                               | Taiko                                  | Aragon payload |
 | ---- | ------------------------------------------------------ | -------------------------------------- | -------------: |
 | A    | 13 BridgedERC20 (4 through `init2()`), 9 BridgedERC721 | 19 BridgedERC1155                      |       11,172 B |
@@ -237,7 +226,7 @@ Three rules for every later vault and bridged-token implementation, which the fo
   message stays `RETRIABLE` and no proxy in that batch moves. Anyone can retry it with
   `retryMessage`; the destination owner, reachable by anyone through `PERMISSIONLESS_EXECUTOR`, can
   retry with all remaining gas. This is how the Taiko bridge behaves today, with recalls
-  disabled. See [Ordering with Part D](#ordering-with-part-d) for what changes once they are on.
+  disabled.
 - **Trust.** No new party is trusted. The controller that owns a token also owns its vault; it
   could already replace each token's implementation, and now does so through the vault. A token
   whose ownership is later transferred still follows the vault until its new owner calls
@@ -308,17 +297,6 @@ of the batches before Proposal0029 skipped. They last ran at Ethereum 26,612,227
 15,205,460, where the rehearsal first executes Proposal0029's own batch on the fork, through the
 real controllers.
 
-### Ordering with Part D
-
-Part D turns recalls on for both bridges. With recalls on, a message that is `RETRIABLE` on Taiko
-can be marked `FAILED` by its destination owner, and `FAILED` is final: the batch could then only
-be sent again with a new proposal. The governance messages name `PERMISSIONLESS_EXECUTOR` as
-destination owner, which acts for any caller. **Relay the L2 messages of parts A, B and C until
-they are `DONE` before Part D is executed on Ethereum.** That execution sends Part D's L2
-message, which anyone can relay from then on, so the order can only be controlled before it.
-[Executing Part D](#executing-part-d) lists the check. A part executed after Part D relies on
-its message being delivered at the first attempt.
-
 ## Gas
 
 Both chains run Osaka, so every transaction is capped at 16,777,216 gas (EIP-7825).
@@ -380,8 +358,7 @@ gives the same `Multisig.execute` and plugin `execute` figures as the table abov
   a higher limit, up to the block gas limit (60,000,000 at that block). The approval that reaches
   the threshold with `_tryExecution = true` pays for `Multisig.execute` and needs the higher limit
   too.
-- **Deploying** an Ethereum forwarder costs 4,898,419 gas instead of 711,519, and Part D's
-  Ethereum Bridge implementation 24,648,275 instead of 3,480,473.
+- **Deploying** an Ethereum forwarder costs 4,898,419 gas instead of 711,519.
 
 ### Taiko: the L2 messages
 
@@ -528,169 +505,3 @@ cast call <erc20 proxy> "eip712Domain()(bytes1,string,string,uint256,address,byt
 - **Use `upgradeTo` when the upgrade needs no call.** `upgradeToAndCall` always makes the call,
   also with empty data, and the tokens reject a call with empty calldata. This is OpenZeppelin 4.9
   behaviour, the same for a token behind a forwarder as for one that is not.
-
-## Part D: Upgrade the Bridges
-
-Proposal0030D moves both bridge proxies to implementations built from the current `Bridge.sol`,
-which carries the vault-lock check of [#22482](https://github.com/taikoxyz/taiko-mono/pull/22482).
-That check is the reason for the upgrade. The other constructor arguments are the live ones, except
-`recallEnabled`, which is `true` (see [Recalls](#recalls)).
-
-| Chain    | Bridge proxy                                 | Implementation (Proposal0027 → Part D)                   | Deployed by             |
-| -------- | -------------------------------------------- | -------------------------------------------------------- | ----------------------- |
-| Ethereum | `0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC` | `0x56438dC221456De95fBFAe0161AADF0384690882` → (pending) | `DeployProposal0030DL1` |
-| Taiko    | `0x1670000000000000000000000000000000000001` | `0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64` → (pending) | `DeployProposal0030DL2` |
-
-Part D executes **2 L1 actions** (the L1 upgrade and the `sendMessage` `BuildProposal` appends)
-and **1 L2 action**, the same shape as Proposal0027: a 1,312-byte Aragon payload, and a 388-byte
-L2 message with a 5,000,000 gas limit, which gives a relayer an invocation budget of 4,186,688
-gas. The L2 upgrade runs inside the bridge's own `processMessage` frame, which Proposal0024, 0025
-and 0027 already do (see `Proposal0030D.s.sol`).
-
-### Why upgrade the bridges
-
-#22482 hardens `Bridge.processMessage` for relayed deliveries to the token vaults. When the
-invocation fails and the caller is not the message's `destOwner`:
-
-1. The bridge checks whether the recipient is the address its resolver holds for `erc20_vault`,
-   `erc721_vault` or `erc1155_vault` on this chain.
-2. Only if it is, the bridge asks the recipient whether it is inside one of its own non-reentrant
-   functions: a staticcall to `inNonReentrant()`, which every `EssentialContract` exposes, with at
-   most 30,000 gas, reading at most one word of the answer.
-3. If the vault answers `true`, `processMessage` reverts with the new error `B_RECIPIENT_LOCKED`.
-
-A failure in that state comes from the vault already running earlier in the same transaction, not
-from the message, so nothing is recorded, nobody is paid, and the message stays `NEW` for a later
-relay. The live implementations record it `RETRIABLE` and pay the relayer fee, and the message's
-owner then has to complete it by hand. No funds were at risk; the effect was on delivery.
-
-Everything else is unchanged. A failed relayed delivery to any other recipient, or to a vault that
-is not locked or does not answer within the allowance, ends `RETRIABLE` with the relayer paid, and
-anyone can retry it. The owner's own call and successful deliveries never run the check.
-
-The check covers the mainnet vaults once Part D executes. At Ethereum block 26,575,965 and Taiko
-block 14,986,863 both shared resolvers named the live vaults under the three names, and each vault
-answered `inNonReentrant()`. `test_l1_upgradeRejectsRelayedDeliveryToALockedVault` and
-`test_l2_upgradeRejectsRelayedDeliveryToALockedVault` relay, on each fork, a message that each
-vault rejects. While the vault reports its lock held (mocked), the relay ends `RETRIABLE` with the
-relayer paid before the upgrade, and reverts with `B_RECIPIENT_LOCKED` after it. With the vault
-answering for itself, it ends `RETRIABLE` as before.
-
-A failed relayed delivery costs its owner more gas, because the check is part of what the relayer
-is paid for: about 11,300 gas when the recipient is not a vault (three resolver lookups), and 9,400
-to 16,700 when it is a proxied vault that is not locked, as measured in #22482. Successful
-deliveries and the owner's own call cost the same as before.
-
-### Recalls
-
-The implementations are built with `recallEnabled = true`, which turns `failMessage`,
-`recallMessage` and the `FAILED` branch of `retryMessage` back on. Recalls are re-enabled to rescue
-a stuck L2 → L1 TAIKO withdrawal larger than the `QuotaManager`'s TAIKO quota (10,000,000 per 24
-hours). Its delivery on Ethereum always fails with `QM_OUT_OF_QUOTA`, so it parks `RETRIABLE`. With
-recalls on, its owner fails it on Ethereum and recalls it on Taiko, which returns the tokens. A
-recall needs both bridges enabled, which also restores recalls of L1 → L2 deposits, and makes the
-messages stranded since Proposal0025 (#22156: 2 `FAILED`, 10 `RETRIABLE`) recallable.
-
-Neither failing nor recalling debits the quota. The risk this accepts: the L1 quota does not bound
-recalls of L1 → L2 deposits, so whoever could forge a Taiko failure proof could recall deposits that
-were already delivered, up to L1 custody rather than one day's quota. `recallMessage` is
-`whenNotPaused`, so the pauser (`admin.taiko.eth`) or the owner can stop it, and a `RECALLED` status
-on Ethereum whose message is not `FAILED` on Taiko is worth an alert. The remaining fork tests
-rehearse failing on Ethereum, recalling on Taiko, and the quota around both.
-
-### Ordering with Proposal0027
-
-At Ethereum block 26,575,965 and Taiko block 14,986,863 both proxies still ran the Proposal0025
-implementations (`0xe6BF63dCc936063caD2300f32DaA67d9eE5c57b6`,
-`0xF372Db3F06AcaB3347697866d2047a54D1BA8eB3`): Proposal0027 had not executed. **Part D must
-execute after Proposal0027.** Proposal0027's implementations predate the vault-lock check and carry
-`recallEnabled = false`, so if it executes after Part D it undoes both
-(`test_l1_proposal0027AfterPartD_turnsRecallsOffAgain`).
-
-Part D's `Bridge.sol` differs from Proposal0027's build (`bd48a19f`) by #22482 alone: since then,
-the rest of the bridge's dependency tree has changed only in comments (`ISignalService.sol`,
-`ICheckpointStore.sol`, `LibNames.sol`). If Proposal0027 is withdrawn instead, Part D ships its
-changes and inherits its Before Execution steps (relayers on `v0.14.0`, empty-proof consumers).
-
-### Users and relayers
-
-- `B_RECIPIENT_LOCKED` is new in the bridge's ABI. It can only occur in a transaction that entered
-  a vault before calling `processMessage`: the vault's lock is transient storage, empty at the
-  start of every transaction and of every gas estimation.
-- The relayer in this repository (`packages/relayer/processor/process_message.go`) and the bridge
-  UI (`packages/bridge-ui/src/libs/bridge/Bridge.ts`) call `processMessage` directly from an
-  account, so they cannot meet the new revert and need no change. A relayer that calls the bridge
-  through a contract of its own must not enter a vault before it relays. The relayer's bindings and
-  the UI's checked-in ABI do not list the new error yet.
-- A relayer that sets a tight gas limit for a delivery that fails needs the extra gas above.
-- The bridge UI reads `recallEnabled()` from the bridges
-  (`packages/bridge-ui/src/libs/bridge/recall.ts`) and offers Release and "retry one final time"
-  once they report `true`, provided the deployment leaves `PUBLIC_BRIDGE_RECALL_ENABLED` unset or
-  `"true"`. Relayers do not call `failMessage` or `recallMessage`.
-
-### Before Submitting Part D
-
-1. **Deploy** the two implementations from a commit that includes #22482 (`fa17eaf0` or later).
-   Each script first checks that the live proxy carries the four address immutables with recalls
-   off, and afterwards that the new implementation carries them with `recallEnabled = true`:
-
-   ```bash
-   cd packages/protocol
-   export ETHERSCAN_API_KEY=<key>
-   PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer1 forge script \
-     script/layer1/mainnet/DeployProposal0030DL1.s.sol:DeployProposal0030DL1 \
-     --rpc-url <L1_RPC> --broadcast --verify
-   PRIVATE_KEY=<deployer> FOUNDRY_PROFILE=layer2 forge script \
-     script/layer2/mainnet/DeployProposal0030DL2.s.sol:DeployProposal0030DL2 \
-     --rpc-url https://rpc.mainnet.taiko.xyz --broadcast --verify
-   ```
-
-2. **Record** both addresses in `Proposal0030D.s.sol` (`BRIDGE_NEW_IMPL_L1`, `BRIDGE_NEW_IMPL_L2`)
-   and as the `DEPLOYED_*` literals in `Proposal0030D.t.sol`. Add a codediff link to each constant
-   and to the table above, against Proposal0027's implementations:
-   `https://codediff.taiko.xyz/?addr=0x56438dC221456De95fBFAe0161AADF0384690882&newimpl=<new>&chainid=1`
-   and
-   `https://codediff.taiko.xyz/?addr=0xdb627bfD79e81fE42138Eb875287F94FAd5BBc64&newimpl=<new>&chainid=167000`.
-   The diff must show the vault-lock check of #22482 (`_LOCK_PROBE_GAS_LIMIT`, the
-   `B_RECIPIENT_LOCKED` branch in `processMessage`, `_isVaultLocked` and the error), comments, and
-   the `recallEnabled` constructor argument, and nothing else.
-
-3. **Generate** the action file and run the checks:
-
-   ```bash
-   P=0030D pnpm proposal
-   FOUNDRY_PROFILE=layer1 forge test --match-path "test/layer1/proposals/Proposal0030D*.t.sol"
-   L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
-     FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0030DForkTest -vv
-   P=0030D pnpm proposal:dryrun:l1 && P=0030D pnpm proposal:dryrun:l2
-   ```
-
-   `test_codediffLinks_NameTheNewImplementations` and `test_actionFile_MatchesTheBuiltCalldata`
-   stop skipping once the constants are set. The fork rehearsal runs at the latest blocks; where
-   Proposal0027 has not executed, it executes Proposal0027 first.
-
-### Executing Part D
-
-Before executing Part D on Ethereum, confirm both:
-
-1. Proposal0027 has executed on Ethereum and its L2 message is `DONE` on Taiko.
-2. The L2 message of every one of parts A, B and C that has executed on Ethereum is `DONE` on
-   Taiko. Part D's Ethereum execution sends its L2 message, which anyone can relay; once that
-   has turned recalls on, an A–C message still `RETRIABLE` can be marked `FAILED` for good (see
-   [Ordering with Part D](#ordering-with-part-d)).
-
-   One exception: a message that was sent again after a confirmed `BTF_BEACON_MISMATCH` (see
-   [Ordering with Proposal0029](#ordering-with-proposal0029)) never becomes `DONE`. Check `DONE`
-   on its recorded replacement instead. This applies to a confirmed mismatch only: a message
-   that is `RETRIABLE` for any other reason can still execute, and has to be `DONE` itself.
-
-Then execute Part D, relay its L2 message, or process it through `PERMISSIONLESS_EXECUTOR`, and
-confirm it is `DONE`.
-
-```bash
-# Both bridges report recalls on and name the new implementations.
-cast call 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC "recallEnabled()(bool)" --rpc-url <l1 rpc>
-cast call 0x1670000000000000000000000000000000000001 "recallEnabled()(bool)" --rpc-url https://rpc.mainnet.taiko.xyz
-cast implementation 0xd60247c6848B7Ca29eDdF63AA924E53dB6Ddd8EC --rpc-url <l1 rpc>
-cast implementation 0x1670000000000000000000000000000000000001 --rpc-url https://rpc.mainnet.taiko.xyz
-```
