@@ -884,16 +884,19 @@ func (c *Client) GetActivationBlockNumber(ctx context.Context) (*big.Int, error)
 		return common.Big0, nil
 	}
 
-	// If L1 beacon is not set, we will find the execution block number by timestamp through binary search.
-	if c.L1Beacon == nil {
-		return c.findExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
+	if c.L1Beacon != nil {
+		height, err := c.L1Beacon.ExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
+		if err == nil {
+			return height, nil
+		}
+		log.Warn("Activation block not available from the L1 beacon node, search the L1 headers instead", "error", err)
 	}
 
-	return c.L1Beacon.ExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
+	return c.findExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
 }
 
-// findExecutionBlockNumberByTimestamp finds the L1 block number with the largest timestamp that is smaller than or
-// equal to the given timestamp.
+// findExecutionBlockNumberByTimestamp finds the first L1 block whose timestamp is greater than or equal to the given
+// timestamp.
 func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timestamp uint64) (*big.Int, error) {
 	latestHeader, err := c.L1.HeaderByNumber(ctx, nil)
 	if err != nil {
@@ -907,7 +910,20 @@ func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timest
 		)
 	}
 
+	// Step back from the head in growing steps, to not ask for much older blocks than needed.
 	low, high := uint64(0), latestHeader.Number.Uint64()
+	for step := uint64(1024); step < high; step *= 2 {
+		header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(high-step))
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch L1 header %d: %w", high-step, err)
+		}
+		if header.Time < timestamp {
+			low = high - step + 1
+			break
+		}
+		high -= step
+	}
+
 	for low < high {
 		mid := low + (high-low)/2
 

@@ -3,7 +3,6 @@ package state
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,9 +39,6 @@ type State struct {
 	l2Head    atomic.Value // Current L2 execution engine's local chain head
 	l1Current atomic.Value // Current L1 block sync cursor
 
-	// Constants
-	GenesisL1Height *big.Int
-
 	// RPC clients
 	rpc *rpc.Client
 
@@ -69,12 +65,6 @@ func (s *State) Close() {
 
 // init fetches the latest status and initializes the state instance.
 func (s *State) init(ctx context.Context) error {
-	if err := s.initGenesisHeight(ctx); err != nil {
-		return fmt.Errorf("failed to initialize genesis height: %w", err)
-	}
-
-	log.Info("Genesis L1 height", "height", s.GenesisL1Height)
-
 	// L1 head
 	l1Head, err := s.rpc.L1.HeaderByNumber(ctx, nil)
 	if err != nil {
@@ -235,17 +225,4 @@ func (s *State) GetL2Head() *types.Header {
 // SubL1HeadsFeed registers a subscription of new L1 heads.
 func (s *State) SubL1HeadsFeed(ch chan *types.Header) event.Subscription {
 	return s.l1HeadsFeed.Subscribe(ch)
-}
-
-// initGenesisHeight fetches the L1 activation height for the current inbox.
-func (s *State) initGenesisHeight(ctx context.Context) error {
-	// GetActivationBlockNumber returns the L1 block number whose timestamp matches the
-	// inbox activation timestamp.
-	genesisHeight, err := s.rpc.GetActivationBlockNumber(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get activation block number: %w", err)
-	}
-
-	s.GenesisL1Height = genesisHeight
-	return nil
 }
