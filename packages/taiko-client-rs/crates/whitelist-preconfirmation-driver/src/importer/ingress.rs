@@ -215,7 +215,7 @@ impl WhitelistPreconfirmationImporter {
                 source,
                 "refusing to serve stale whitelist preconfirmation envelope"
             );
-            self.state.remove_recent(&hash).await;
+            self.state.remove_recent(&envelope).await;
             return Ok(None);
         }
 

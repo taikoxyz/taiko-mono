@@ -97,15 +97,15 @@ impl SharedPreconfState {
         self.recent_envelopes.lock().await.get(hash).cloned()
     }
 
-    /// Remove a recent envelope that is no longer safe to serve.
-    pub(crate) async fn remove_recent(
-        &self,
-        hash: &B256,
-    ) -> Option<Arc<WhitelistExecutionPayloadEnvelope>> {
+    /// Remove a recent envelope that is no longer safe to serve. A different envelope with the same
+    /// block hash stays.
+    pub(crate) async fn remove_recent(&self, envelope: &WhitelistExecutionPayloadEnvelope) {
+        let hash = &envelope.execution_payload.block_hash;
         let mut recent = self.recent_envelopes.lock().await;
-        let removed = recent.remove(hash);
-        WhitelistPreconfirmationDriverMetrics::set_cache_recent_count(recent.len());
-        removed
+        if recent.get(hash).is_some_and(|served| **served == *envelope) {
+            recent.remove(hash);
+            WhitelistPreconfirmationDriverMetrics::set_cache_recent_count(recent.len());
+        }
     }
 
     /// Track a preconfBlocks payload for [`Self::highest_unsafe`], ignoring timestamps more than
@@ -258,6 +258,20 @@ impl EnvelopeCache {
         self.entries.remove(hash).map(|entry| entry.envelope)
     }
 
+    /// Remove the envelopes that are older than the cached one with this hash and share its parent,
+    /// so a retry of theirs cannot replace its block.
+    pub fn remove_older_siblings(&mut self, hash: &B256) {
+        let Some(parent) = self.get(hash).map(|envelope| envelope.execution_payload.parent_hash)
+        else {
+            return;
+        };
+        let mut older = true;
+        self.entries.retain_with_order(|entry_hash, entry| {
+            older &= entry_hash != hash;
+            !older || entry.envelope.execution_payload.parent_hash != parent
+        });
+    }
+
     /// Returns all cached envelope hashes sorted by block number, and by age at one height, so the
     /// newest of several blocks at a height is imported last.
     pub fn sorted_hashes_by_block_number(&self) -> Vec<B256> {
@@ -370,6 +384,34 @@ mod tests {
         cache.insert(Arc::new(sample_envelope(h3, 8)));
 
         assert_eq!(cache.sorted_hashes_by_block_number(), vec![h2, h1, h3]);
+    }
+
+    #[test]
+    fn envelope_cache_removes_only_older_siblings() {
+        let mut cache = EnvelopeCache::with_capacity(5);
+        let [older, other_parent, imported, newer, child] =
+            [0x11, 0x22, 0x33, 0x44, 0x55].map(B256::repeat_byte);
+        let parent = B256::repeat_byte(0x01);
+        for (hash, number, parent) in [
+            (older, 7, parent),
+            (other_parent, 7, B256::repeat_byte(0x02)),
+            (imported, 7, parent),
+            (newer, 7, parent),
+            (child, 8, imported),
+        ] {
+            let mut envelope = sample_envelope(hash, number);
+            envelope.execution_payload.parent_hash = parent;
+            cache.insert(Arc::new(envelope));
+        }
+
+        cache.remove_older_siblings(&B256::repeat_byte(0x66));
+        assert_eq!(cache.len(), 5);
+
+        cache.remove_older_siblings(&imported);
+        assert_eq!(
+            cache.sorted_hashes_by_block_number(),
+            vec![other_parent, imported, newer, child]
+        );
     }
 
     #[test]
@@ -516,14 +558,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_state_removes_only_the_named_recent_envelope() {
+    async fn shared_state_removes_only_the_given_recent_envelope() {
         let state = SharedPreconfState::new(0);
         let [older, hash, newer] = [0x41, 0x42, 0x43].map(B256::repeat_byte);
         for (number, hash) in [(7, older), (8, hash), (9, newer)] {
             state.insert_recent(Arc::new(sample_envelope(hash, number))).await;
         }
 
-        assert!(state.remove_recent(&hash).await.is_some());
+        let mut other_copy = sample_envelope(hash, 8);
+        other_copy.execution_payload.gas_limit += 1;
+        state.remove_recent(&other_copy).await;
+        assert!(state.get_recent(&hash).await.is_some());
+
+        state.remove_recent(&sample_envelope(hash, 8)).await;
         assert!(state.get_recent(&hash).await.is_none());
         assert!(state.get_recent(&older).await.is_some());
         assert!(state.get_recent(&newer).await.is_some());

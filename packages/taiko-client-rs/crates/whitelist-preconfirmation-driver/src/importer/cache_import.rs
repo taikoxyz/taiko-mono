@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
+use alloy_primitives::B256;
 use alloy_rpc_types_engine::INVALID_PAYLOAD_ATTRIBUTES_ERROR;
 use driver::{PreconfPayload, PreconfSubmissionOutcome};
 use rpc::RpcClientError;
@@ -96,6 +97,7 @@ impl WhitelistPreconfirmationImporter {
                                 "dropping cached whitelist preconfirmation payload after invalid import"
                             );
                             self.cache.remove(&hash);
+                            self.state.remove_recent(&entry).await;
                             progressed = true;
                         }
                         CachedImportDisposition::Propagate => {
@@ -145,7 +147,7 @@ impl WhitelistPreconfirmationImporter {
                 block_hash = %block_hash,
                 "dropping already-inserted whitelist preconfirmation payload"
             );
-            self.state.retire_reached_gossip(&block_hash).await;
+            self.record_reached_block(&block_hash).await;
             return Ok(true);
         }
 
@@ -185,22 +187,6 @@ impl WhitelistPreconfirmationImporter {
             if submit_result.is_ok() { "success" } else { "failure" },
             submit_start.elapsed().as_secs_f64(),
         );
-        if let Err(driver::DriverError::PreconfInjectionFailed {
-            source:
-                driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch { actual, .. },
-            ..
-        }) = &submit_result
-        {
-            // The envelope does not build the block whose hash it carries, so the block was not
-            // inserted; stop re-serving the envelope to peers.
-            warn!(
-                block_number,
-                envelope_block_hash = %block_hash,
-                built_block_hash = %actual,
-                "envelope hash mismatches built block; purging envelope"
-            );
-            self.state.remove_recent(&block_hash).await;
-        }
         match submit_result? {
             PreconfSubmissionOutcome::Inserted { block_hash: inserted_block_hash } => {
                 if inserted_block_hash == block_hash {
@@ -221,15 +207,15 @@ impl WhitelistPreconfirmationImporter {
                         inserted_block_hash = %inserted_block_hash,
                         "operator-signed envelope hash mismatches inserted block; purging envelope"
                     );
-                    self.state.remove_recent(&block_hash).await;
+                    self.state.remove_recent(envelope).await;
                 }
                 self.state.record_inserted_block(block_number);
-                self.state.retire_reached_gossip(&inserted_block_hash).await;
+                self.record_reached_block(&inserted_block_hash).await;
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
                 block_hash: materialized_block_hash,
             } => {
-                self.state.retire_reached_gossip(&materialized_block_hash).await;
+                self.record_reached_block(&materialized_block_hash).await;
                 if materialized_block_hash == block_hash {
                     debug!(
                         block_number,
@@ -243,7 +229,7 @@ impl WhitelistPreconfirmationImporter {
                         materialized_block_hash = %materialized_block_hash,
                         "operator-signed envelope hash mismatches materialized block; purging envelope"
                     );
-                    self.state.remove_recent(&block_hash).await;
+                    self.state.remove_recent(envelope).await;
                 }
             }
             PreconfSubmissionOutcome::Stale => {
@@ -256,6 +242,13 @@ impl WhitelistPreconfirmationImporter {
         }
 
         Ok(true)
+    }
+
+    /// Drop the pending gossip of a block on this node's chain and the older cached blocks that it
+    /// supersedes.
+    async fn record_reached_block(&mut self, hash: &B256) {
+        self.state.retire_reached_gossip(hash).await;
+        self.cache.remove_older_siblings(hash);
     }
 }
 
