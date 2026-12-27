@@ -1,0 +1,81 @@
+# Etna state transitions
+
+Start with one question. **At the height limit, can a proposer and a validator disagree about the same block?**
+
+Yes. In this example both nodes have applied block 132. Their last anchored checkpoint is 128.
+The test sets the unsettled block limit to four, so height 133 needs a checkpoint of at least 129.
+A proposes. B checks the proposal against its own finalized L1 view.
+
+| What each node knows                     | A prepares                | A accepts | B accepts |
+| ---------------------------------------- | ------------------------- | --------- | --------- |
+| Both see only checkpoint 128             | Placeholder               | No        | No        |
+| L1 includes the landing for 129          | Placeholder               | No        | No        |
+| Only A sees finality                     | Block with the new anchor | Yes       | No        |
+| Both see finality                        | Same request as above     | Yes       | Yes       |
+| Both checkpoint workers match the record | Same request again        | Yes       | Yes       |
+
+If B sees finality first, A still prepares a placeholder. The two nodes reject it.
+This [unsigned comparison](TLA.md#when-can-a-propose-again-after-catching-up)
+explicitly retries the same request. It stops at 132 without signing 133.
+The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/protocol/docs/etna/SPEC.md#L443-L454)
+with a small parameter. It makes no prediction about how long a production pause lasts.
+
+## Walk through the evidence
+
+1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
+   [RosterLimit.cfg](RosterLimit.cfg) selects the inputs. Find `NoRosterFinal` in the model.
+   It asks TLC to rule out the state where finality has advanced but the worker still lags.
+   The runner expects TLC to reach that state in a separate witness run.
+2. [LimitTrace.tla](alignment/LimitTrace.tla) selects histories and exposes comparable fields.
+   Model heights 40–45 correspond to L2 heights 128–133 in this fixture.
+   Look at `LimitSample` and compare the two finality orders.
+3. [The Go driver](comet/testdata/limit_test.go) delivers the same proposal over two ABCI sockets.
+   [The Rust observer](alignment/limit.rs) records what each app reads and returns.
+   [The comparison](alignment/limit.py) sends inputs to the implementation, checks its observations
+   and asks TLC to reproduce independently selected implementation histories.
+   It also changes individual observations and requires the checker to reject those histories.
+
+## Run locally
+
+From this directory, use Python 3.10+, Java 17 and the [TLC 2.19 tools jar](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4).
+Set `TLA2TOOLS_JAR` to the jar path. TLC needs a local port for Java RMI.
+
+```sh
+python3 check.py "$TLA2TOOLS_JAR" --modules-only
+python3 check.py "$TLA2TOOLS_JAR" --scenario RosterLimit --traces
+```
+
+The first command checks the alignment modules with SANY. The second runs TLC on the model
+and prints the witnesses. The normal run must finish without errors. In a witness run,
+`Error: Invariant NoRosterFinal is violated.` followed by `Reached RosterFinal` means TLC found
+the requested state. Omit `--scenario RosterLimit --traces` to check every configuration.
+
+For the socket comparison, use a checkout containing [the pinned revision](https://github.com/taikoxyz/taiko-mono/commit/4c0f1cae81822bd37323af4158a3098029a1e0fa).
+Prepare the [Rust dependencies](TLA.md#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app),
+[Go toolchain and module cache](TLA.md#does-the-first-vote-stay-in-the-waiting-round) and
+[Forge dependencies](TLA.md#compare-settlement-and-recovery-with-solidity) first.
+Use the [launcher's Go version](../../taiko-client-rs/tools/etna-comet/go.mod) or newer.
+
+```sh
+python3 alignment/drift.py HEAD
+python3 alignment/wait_wire.py "$TLA2TOOLS_JAR" --traces --staking
+```
+
+The drift check compares committed inputs. The runners stage the selected revision in temporary
+directories. Go files under `testdata` compile there with their host packages.
+Look for `RosterLimit` in the output and compare `profile=1 route=4 path=2` with orders 1 and 2.
+
+## Other review paths
+
+| Question                                                 | Start here                                                                             |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| How does one validator catch up after a delayed payload? | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)   |
+| How does a signature reach the next block's miss bitmap? | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement) |
+| What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                           |
+| When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                      |
+| How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                     |
+
+These checks cover finite configurations and selected implementation histories. The socket example
+uses stock CometBFT and the Rust app with controlled delivery and simulated L1 and execution layer
+responses. See [assumptions and limits](TLA.md#assumptions-and-limits) for fairness, omitted behavior
+and the separate local devnet checks.
