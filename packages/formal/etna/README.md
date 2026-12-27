@@ -41,6 +41,11 @@ At tip 133, the [commit RPC](TLA.md#what-does-the-commit-rpc-return-for-133)
 reports the signatures the node saved at 133. Once that node commits 134,
 it reports the signatures embedded in 134. The hash of block 133 stays the same.
 
+**What if B rebuilds consensus before proposing?**
+In both runs of the [WAL comparison](TLA.md#does-rebuilding-consensus-keep-the-late-vote),
+B saves only its own vote at 133, then receives A's vote during `NewHeight`.
+Only the run that replays the vote from the write-ahead log includes it in 134.
+
 ## Walk through the evidence
 
 1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
@@ -101,6 +106,8 @@ Then compare schedules 5 and 6. Event 11 shows when B receives the
 delayed vote. Watch `live_b` and compare the commits in block 134.
 At event 6 of height 134 only B has committed the successor. Compare
 `rpc_a canonical_a` with `rpc_b canonical_b` before and after A catches up.
+For schedules 7 and 8, follow `live_b` at events 11, 12 and 13. A's vote
+arrives, disappears on reconstruction and returns only in schedule 8.
 
 ## Other review paths
 

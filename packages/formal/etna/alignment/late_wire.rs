@@ -307,7 +307,7 @@ pub(super) async fn compare(
     };
     let progress = match tail {
         Tail::Progress { schedule, .. } => {
-            assert!((1..=6).contains(&schedule));
+            assert!((1..=8).contains(&schedule));
             schedule
         }
         _ => 0,

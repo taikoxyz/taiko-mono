@@ -74,6 +74,7 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 	t.Helper()
 	var rows [][]int64
 	seen133 := make(map[*lateNode]*types.Commit)
+	var walPath string
 	var held *types.Vote
 	var confirmed133 *types.Commit
 	var id133 types.BlockID
@@ -195,7 +196,14 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			require.Equal(t, seen133[a].Signatures[i], held.CommitSig())
 			require.Nil(t, b.LastCommit.GetByAddress(a.key.Key.Address))
 			before, calls := b.saved(), len(b.app.calls)
-			b.deliver(held)
+			if in.Progress >= 7 {
+				// The receive loop writes peer messages before handling them.
+				mi := msgInfo{Msg: &VoteMessage{Vote: held}, PeerID: "peer"}
+				require.NoError(t, b.wal.Write(mi))
+				b.handleMsg(mi)
+			} else {
+				b.deliver(held)
+			}
 			if step == cstypes.RoundStepNewHeight {
 				require.Equal(t, held, b.LastCommit.GetByAddress(a.key.Key.Address))
 			} else {
@@ -215,10 +223,16 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		progressPlaceholder(t, proposer, peer)
 		sample(1)
 		expected := saved
-		if height == 134 && in.Progress == 5 {
+		if height == 134 && (in.Progress == 5 || in.Progress >= 7) {
 			// B can still add A's vote to its live set during NewHeight.
+			vote := held
 			deliverHeld(cstypes.RoundStepNewHeight)
-			expected = seen133[a]
+			if in.Progress >= 7 {
+				b.replayProgress(walPath, vote, in.Progress == 8, sample)
+			}
+			if in.Progress != 7 {
+				expected = seen133[a]
+			}
 		}
 		late := height == 133 && in.Progress == 1
 		pw.progressEcho(t, "final", height)
@@ -310,7 +324,7 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			held = aPC
 		}
 		// Both signed. At 133, withhold A's precommit from B in cases
-		// 3, 5 and 6, and from A in case 4. B has 3/4 voting power.
+		// 3 and 5–8, and from A in case 4. B has 3/4 voting power.
 		withholdFromB := in.Progress == 3 || in.Progress >= 5
 		apply := func(n *lateNode) {
 			t.Helper()
@@ -345,6 +359,12 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
 			require.Equal(t, n.app.process.Txs, n.app.finalize.Txs)
 			require.Equal(t, n.app.process.ProposedLastCommit, n.app.finalize.DecidedLastCommit)
+		}
+		if height == 133 && in.Progress >= 7 {
+			// Start recording before B's own precommit triggers the stock
+			// end-height marker in finalizeCommit.
+			walPath = b.startProgressWAL(nil)
+			b.writeInternalMsgToWAL(msgInfo{Msg: &VoteMessage{Vote: bPC}})
 		}
 		apply(b)
 		sample(6)

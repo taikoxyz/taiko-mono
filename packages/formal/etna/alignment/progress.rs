@@ -81,7 +81,7 @@ impl Probe {
                 assert!(self.next.replace(NextBlock::new(next, checkpoint)).is_none());
             }
             "progress/poll" => {
-                assert!((2..=6).contains(&self.schedule));
+                assert!((2..=8).contains(&self.schedule));
                 assert_eq!(finalized, next);
                 read_record(app, false, checkpoint, next).await?;
                 assert_eq!(app.trust.target.as_ref().unwrap().l1_number, next);
@@ -221,11 +221,11 @@ impl Probe {
                 assert_eq!(env.anchor, Some(self.fx.anchor_witness(app.l1(), pin)));
                 let id = p.hash;
                 let votes = &p.proposed_last_commit.as_ref().unwrap().votes;
-                // H134 uses B's live LastCommit. Only the earlier
-                // delivery in schedule 5 can add A after B saved 133.
+                // H134 uses B's live LastCommit. A's late vote can reach
+                // it by direct delivery (5) or consensus WAL replay (8).
                 let absent = match height {
                     133 => matches!(self.path, 2 | 4),
-                    134 => matches!(self.schedule, 3 | 6),
+                    134 => matches!(self.schedule, 3 | 6 | 7),
                     _ => unreachable!(),
                 };
                 let a = test_key(1).address().into_array();

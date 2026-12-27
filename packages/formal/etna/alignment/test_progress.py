@@ -14,30 +14,32 @@ from test_roster_wire import ledgers
 def observed(path=2, schedule=1):
     rows = []
     saved_a = 1 if schedule == 4 else 2
-    saved_b = 1 if schedule in (3, 5, 6) else 2
-    confirmed = 1 if schedule in (3, 6) else 2
+    saved_b = 1 if schedule in (3, 5, 6, 7, 8) else 2
+    confirmed = 1 if schedule in (3, 6, 7) else 2
 
     def view(tip, saved):
         return {132: (0, 0), 133: (saved, 0), 134: (confirmed, 1)}[tip]
 
     for h in (133, 134):
         proposer = 1 if h == 133 else 2
-        absent = path in (2, 4) if h == 133 else schedule in (3, 6)
+        absent = path in (2, 4) if h == 133 else confirmed == 1
         flag = 1 if absent else 2
         seen_a = saved_a if h == 133 else 2
         seen_b = saved_b if h == 133 else 2
         events = list(range(1, 8))
         if h == 134 and schedule in (5, 6):
             events.insert(1 if schedule == 5 else 2, 11)
+        if h == 134 and schedule in (7, 8):
+            events[1:1] = [11, 12, 13]
         for event in events:
-            if event == 11:
-                rows.append(rows[-1]._replace(event=11, live_b=2 if schedule == 5 else 1))
+            if event in (11, 12, 13):
+                present = (event == 11 and schedule != 6) or (event == 13 and schedule == 8)
+                rows.append(rows[-1]._replace(event=event, live_b=2 if present else 1))
                 continue
             left, right = h - int(event < 7), h - int(event < 6)
             live = 0
             if right == 133:
-                held = schedule in (3, 6) or (schedule == 5 and (h == 133 or event == 1))
-                live = 1 if held else 2
+                live = saved_b if h == 133 or event == 1 else confirmed
             target = 128 if schedule == 1 else h-4-int(event == 1)
             late = schedule == 1 and event == 2 and h == 133
             rows.append(progress.Vote(
@@ -96,12 +98,12 @@ class TestProgress(unittest.TestCase):
 
     def test_only_the_four_inputs_cross_into_the_driver(self):
         expected = {(p, r, k, t) for p in range(1, 4) for r in (3, 4)
-                    for k in range(1, 5) for t in range(1, 7)}
+                    for k in range(1, 5) for t in range(1, 9)}
         self.assertEqual(progress.INPUTS, expected)
         cases = []
         for p, r, k, t in sorted(expected):
             events = refresh(observed(k)) if t == 1 else observed(k, t)
-            cases.append(tuple(v._replace(profile=p, route=r, miss=v.miss if p == 1 or v.event == 1 else 0)
+            cases.append(tuple(v._replace(profile=p, route=r, miss=v.miss if p == 1 or v.embedded == 0 else 0)
                                for v in events))
         model = [progress.join(self.stores, case) for case in cases]
         with self.assertRaisesRegex(SystemExit, "Incomplete"):
@@ -110,9 +112,17 @@ class TestProgress(unittest.TestCase):
         early[8], early[9] = early[9], early[8]
         with self.assertRaisesRegex(SystemExit, "Incomplete"):
             progress.index([*model[:4], tuple(early), *model[5:]])
-        with patch("progress.tlc", return_value=model), patch("progress.compare"), \
-                patch("progress.replay", return_value=cases) as replay:
+        restored = list(model[7])
+        restored[9], restored[10] = restored[10], restored[9]
+        with self.assertRaisesRegex(SystemExit, "Incomplete"):
+            progress.index([*model[:7], tuple(restored), *model[8:]])
+        # Rust and TLC can enumerate the same four inputs in different orders.
+        with patch("progress.tlc", return_value=model), patch("progress.compare") as compare, \
+                patch("progress.replay", side_effect=[cases[::-1], cases[1:]+cases[:1]]) as replay:
             progress.verify(None, None, self.stores, False)
+        expected_rows, driven, native = compare.call_args.args[4:7]
+        self.assertEqual(expected_rows, driven)
+        self.assertEqual(expected_rows, native)
         self.assertEqual(len(replay.call_args_list), 2)
         self.assertIsNone(replay.call_args_list[0].args[2])
         self.assertEqual(set(replay.call_args_list[1].args[2]), expected)
@@ -160,6 +170,24 @@ class TestProgress(unittest.TestCase):
         self.assertEqual([(r.event, r.live_b, r.embedded) for r in late[8:10]],
                          [(2, 1, 1), (11, 1, 1)])
         self.assertEqual((early[-1].count_a, late[-1].count_a), (0, 4))
+
+    def test_new_state_uses_seen_commit_before_replaying_the_wal_prefix(self):
+        prefix, retained = (progress.join(self.stores, observed(2, s)) for s in (7, 8))
+        bad = progress.controls({rows[0][:4]: rows for rows in (prefix, retained)})
+        self.assertEqual(len(set(bad)), len(bad))
+        for rows, other, flag, count in ((prefix, retained, 1, 4), (retained, prefix, 2, 0)):
+            with self.subTest(schedule=rows[0].schedule):
+                self.assertEqual([(r.event, r.live_b, r.embedded) for r in rows[8:12]],
+                                 [(11, 2, 0), (12, 1, 0), (13, flag, 0), (2, flag, flag)])
+                self.assertEqual({(r.rpc_b, r.canonical_b, r.snap) for r in rows[8:12]}, {(1, 0, 133)})
+                self.assertEqual((rows[-1].rpc_b, rows[-1].canonical_b, rows[-1].count_a), (flag, 1, count))
+                self.assertNotIn(rows, bad)
+                for i in (9, 10):
+                    self.assertIn(rows[:i]+rows[i+1:], bad)
+                    self.assertIn(changed(rows, i, live_b=3-rows[i].live_b), bad)
+                    self.assertIn(changed(rows, i, rpc_b=2), bad)
+                swapped = tuple(r._replace(schedule=rows[0].schedule) for r in other[10:])
+                self.assertIn(rows[:10]+swapped, bad)
 
     def test_each_commit_query_switches_only_at_the_local_successor(self):
         early, late = (progress.join(self.stores, observed(2, schedule)) for schedule in (5, 6))

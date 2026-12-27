@@ -4598,7 +4598,7 @@ schedules 1 and 2.
 
 For schedule 1, A sees finality at 129 before B. B sees it between events
 2 and 3, before delivery of the proposal. Both see 130 before B builds the
-next block. Neither worker polls during these rounds. For schedules 2–6 both nodes see
+next block. Neither worker polls during these rounds. For schedules 2–8 both nodes see
 each landing as finalized and match its full record before the proposal.
 The [Rust observer](alignment/progress.rs) checks the anchor witness, the
 local finalized L1 and canonical hash, the EL ancestor and the candidate
@@ -4663,6 +4663,8 @@ the start of the next round. No late vote is delivered in these runs.
 | 4        | B only         | A and B        | A and B         | 0                               |
 | 5        | A and B        | B only         | A and B         | 0                               |
 | 6        | A and B        | B only         | B only          | 1                               |
+| 7        | A and B        | B only         | B only          | 1                               |
+| 8        | A and B        | B only         | A and B         | 0                               |
 
 At 134 both nodes keep their original `LoadSeenCommit(133)`. Both
 `LoadBlockCommit(133)` results now equal the commit in block 134.
@@ -4692,7 +4694,7 @@ shared model's decided block, signed votes and applied height stay fixed.
 
 In profile 1, A still holds a seat. On paths 2 and 4 the absent vote at
 132 raises its consecutive miss count from two to three at 133. On paths
-1 and 3 the count resets to zero. With schedules 3 and 6 it reaches **four or
+1 and 3 the count resets to zero. With schedules 3, 6 and 7 it reaches **four or
 one** at 134 even though the current bitmap is the same. With any other
 schedule it resets to zero. In profiles 2 and 3 A has already released
 or vacated its seat, so omitting A does not charge another member.
@@ -4704,11 +4706,11 @@ keeps the parent bitmap with every 134 result. It shares Rust input only
 when all three key slots and all 258 snapshot words agree. This gives
 47 contract observations and 45 distinct client inputs.
 
-The signed comparison covers 144 histories and 2,136 observations. Among
-10,240 negative controls, the reverse check swaps entire 134 histories
-between schedules 3 and 4.
-Each suffix is valid on its own, but only one follows B's deliveries
-in that particular history. To bound parser memory, each reverse batch
+The signed comparison covers 192 histories and 2,952 observations. Among
+14,184 negative controls, the reverse check swaps entire 134 histories
+between schedules 3 and 4. It also exchanges the suffix starting at WAL
+replay between schedules 7 and 8. Each continuation is valid on its own,
+but only one follows B's inputs. To bound parser memory, each reverse batch
 includes the original histories for its controls. The runner checks that
 every original history was admitted.
 
@@ -4745,6 +4747,39 @@ uses the ABCI last commit and the parent's seat mapping to compute the miss
 bitmap. The RPC call only observes the store. Its canonical flag says nothing
 about L1 settlement. Calls run between controlled events. HTTP transport
 and reads concurrent with writes are outside this check.
+
+### Does rebuilding consensus keep the late vote?
+
+Both runs start like schedule 5. B saves a quorum at 133 before A's vote
+arrives. B then receives A's signed precommit during `NewHeight`. Before
+any proposal is signed at 134, the [driver](comet/testdata/progress_replay_test.go)
+rebuilds B's consensus state and reloads its signing file.
+
+| Event at 134 | Observation                            | Schedule 7 | Schedule 8 |
+| ------------ | -------------------------------------- | ---------- | ---------- |
+| 11           | B receives A's vote                    | A and B    | A and B    |
+| 12           | Fresh consensus reads the saved commit | B only     | B only     |
+| 13           | Consensus replays the log              | B only     | A and B    |
+| 2            | B signs the proposal                   | B only     | A and B    |
+
+The [stock constructor](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L175-L193)
+initializes the live vote set from the [saved commit](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L595-L644)
+with vote extensions disabled. The driver records B's own precommit,
+the [end marker](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1790-L1800)
+and the later peer vote. It flushes and closes the write-ahead log (WAL)
+and reopens a copy. Both copies include the end marker for 133 and the
+`NewHeight` step at 134. Schedule 7 ends just before the vote record.
+Schedule 8 includes it. [Replay](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L120-L165)
+runs before the round-zero timeout. Through event 13 both runs still
+report only B for the commit query at 133. Neither reconstruction nor
+replay changes the saved signing state.
+
+The driver selects a log boundary in each independent run. The comparison
+uses signer flags across runs. Each run checks its own timestamps and
+signatures against its own records. The ABCI app and stores stay open.
+This checks the reconstruction of one consensus object with
+no further delivery of A's vote. It does not simulate a process crash,
+measure write durability or restart the launcher.
 
 ## Assumptions and limits
 

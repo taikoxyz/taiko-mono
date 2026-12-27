@@ -152,7 +152,7 @@ async fn delayed(run: Delayed) {
         for route in 3..=4 {
             for choice in 1..=if matches!(run, Delayed::Ahead) { 2 } else { 4 } {
                 if matches!(run, Delayed::Limit | Delayed::Progress) {
-                    let count = if matches!(run, Delayed::Progress) { 6 } else { 2 };
+                    let count = if matches!(run, Delayed::Progress) { 8 } else { 2 };
                     for schedule in 1..=count {
                         inputs.push(vec![profile, route, choice, schedule]);
                     }
