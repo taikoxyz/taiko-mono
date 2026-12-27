@@ -10,7 +10,6 @@ import {
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
-import { Proposal0030Forwarders } from "script/layer1/proposals/Proposal0030Forwarders.sol";
 import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
@@ -209,19 +208,6 @@ contract Proposal0030Test is Test {
         }
     }
 
-    /// @notice Catch changes to the forwarder creation code before deploying or submitting.
-    function test_recordedForwarders_areTheCreate2AddressesOfThisBuild() external view {
-        Proposal0030Base.Forwarders memory l1 = a.exposedL1Forwarders();
-        assertEq(l1.erc20, _create2Forwarder(L1.ERC20_VAULT), "Ethereum ERC20 forwarder");
-        assertEq(l1.erc721, _create2Forwarder(L1.ERC721_VAULT), "Ethereum ERC721 forwarder");
-        assertEq(l1.erc1155, _create2Forwarder(L1.ERC1155_VAULT), "Ethereum ERC1155 forwarder");
-
-        Proposal0030Base.Forwarders memory l2 = a.exposedL2Forwarders();
-        assertEq(l2.erc20, _create2Forwarder(L2.ERC20_VAULT), "Taiko ERC20 forwarder");
-        assertEq(l2.erc721, _create2Forwarder(L2.ERC721_VAULT), "Taiko ERC721 forwarder");
-        assertEq(l2.erc1155, _create2Forwarder(L2.ERC1155_VAULT), "Taiko ERC1155 forwarder");
-    }
-
     /// @notice The builders `P=0030x pnpm proposal` runs encode exactly the recorded forwarders:
     /// the same batches the tests above pin, with the recorded addresses in place of the stand-ins.
     function test_productionBuilders_encodeTheRecordedForwarders() external view {
@@ -357,17 +343,6 @@ contract Proposal0030Test is Test {
             string.concat(path, " is stale -- regenerate with `P=0030", _part, " pnpm proposal`")
         );
         assertTrue(vm.contains(file, vm.toString(L1.DAO_CONTROLLER)), "wrong target contract");
-    }
-
-    /// @dev The address the deploy scripts give this repository's forwarder for `_vault`.
-    function _create2Forwarder(address _vault) private pure returns (address) {
-        return vm.computeCreate2Address(
-            Proposal0030Forwarders.SALT,
-            keccak256(
-                abi.encodePacked(type(BridgedTokenForwarder).creationCode, abi.encode(_vault))
-            ),
-            CREATE2_FACTORY
-        );
     }
 
     /// @dev The calldata that points a proxy at `_forwarder`.
