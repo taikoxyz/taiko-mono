@@ -9,7 +9,7 @@ use std::{
 };
 
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
-use alloy_rlp::{Decodable, EMPTY_STRING_CODE, Header, PayloadView};
+use alloy_rlp::{Decodable, EMPTY_STRING_CODE};
 use alloy_trie::{
     EMPTY_ROOT_HASH, Nibbles, TrieAccount,
     nodes::TrieNode,
@@ -93,7 +93,7 @@ fn verify_witness(
         storage_root: w.storage_root,
         code_hash: w.code_hash,
     };
-    verify_nodes(
+    verify_proof(
         state_root,
         Nibbles::unpack(keccak256(w.address)),
         Some(alloy_rlp::encode(account)),
@@ -125,9 +125,9 @@ fn verify_storage_value(
     proof: &[Bytes],
 ) -> Result<(), ProofVerificationError> {
     if !value.is_zero() {
-        return verify_nodes(storage_root, key, Some(alloy_rlp::encode(value)), proof);
+        return verify_proof(storage_root, key, Some(alloy_rlp::encode(value)), proof);
     }
-    verify_nodes(storage_root, key, None, proof)?;
+    verify_proof(storage_root, key, None, proof)?;
     if proves_absence(storage_root, &key, proof) {
         Ok(())
     } else {
@@ -194,36 +194,9 @@ fn proves_absence(root: B256, key: &Nibbles, proof: &[Bytes]) -> bool {
     false
 }
 
-/// [`verify_proof`], after rejecting proof nodes whose compact path exceeds 64 nibbles (which
-/// panic in `alloy-trie`). In-place nodes are at most 32 bytes, too short for such a path.
-fn verify_nodes(
-    root: B256,
-    key: Nibbles,
-    expected_value: Option<Vec<u8>>,
-    proof: &[Bytes],
-) -> Result<(), ProofVerificationError> {
-    if proof.iter().any(|node| has_overlong_path(node)) {
-        return Err(alloy_rlp::Error::Custom("trie node path longer than 64 nibbles").into());
-    }
-    verify_proof(root, key, expected_value, proof)
-}
-
-/// Decodes a trie node, or `None` if malformed or its compact path exceeds 64 nibbles.
+/// Decodes a trie node, or `None` if malformed.
 fn decode_node(node: &[u8]) -> Option<TrieNode> {
-    if has_overlong_path(node) {
-        return None;
-    }
     TrieNode::decode(&mut &node[..]).ok()
-}
-
-/// Whether `node` is a leaf or extension whose compact path exceeds 64 nibbles.
-fn has_overlong_path(mut node: &[u8]) -> bool {
-    let Ok(PayloadView::List(items)) = Header::decode_raw(&mut node) else { return false };
-    let [mut path, _] = items[..] else { return false };
-    let Ok(path) = Header::decode_bytes(&mut path, false) else { return false };
-    // The flag byte carries one nibble when its odd bit (`0x10`) is set; other bytes carry two.
-    path.split_first()
-        .is_some_and(|(flag, rest)| 2 * rest.len() + usize::from(flag & 0x10 != 0) > 64)
 }
 
 #[cfg(test)]
@@ -506,10 +479,10 @@ mod tests {
         .collect()
     }
 
-    /// Proofs the library cannot process, flagged `true` when rejected before the library runs.
+    /// Proofs the library cannot process, flagged `true` when it panics on them.
     fn malformed_proofs(key: B256) -> Vec<(&'static str, Vec<Bytes>, bool)> {
         let nibble = key[0] >> 4;
-        // (a) A branch whose in-place extension child points at a leaf: `unreachable!`.
+        // (a) A branch whose in-place extension child points at a leaf.
         let in_place_leaf = rlp_list(&[&[0x20], &[0x01]]);
         let in_place_extension = rlp_list(&[&[0x15], &in_place_leaf]);
         let a = vec![branch_with(nibble, &in_place_extension).into()];
@@ -519,10 +492,10 @@ mod tests {
 
         let mut proofs = vec![
             ("in-place extension over a leaf", a, false),
-            ("64-nibble leaf under a branch", b, false),
+            ("64-nibble leaf under a branch", b, true),
         ];
         // (c) A root node whose compact path is longer than 64 nibbles.
-        proofs.extend(overlong_path_proofs().into_iter().map(|(name, proof)| (name, proof, true)));
+        proofs.extend(overlong_path_proofs().into_iter().map(|(name, proof)| (name, proof, false)));
         proofs
     }
 
@@ -547,15 +520,15 @@ mod tests {
 
     #[test]
     fn rejects_malformed_account_proofs_without_panicking() {
-        for (name, proof, guarded) in malformed_proofs(keccak256(INBOX)) {
+        for (name, proof, panics) in malformed_proofs(keccak256(INBOX)) {
             let state_root = keccak256(&proof[0]);
             let (_, mut witness) = witness_over(EMPTY_ROOT_HASH, vec![]);
             witness.account_proof = proof;
             let err = verify_account_witness(state_root, &witness, &[]).unwrap_err();
-            if guarded {
-                assert!(matches!(err, MptError::Account(ProofVerificationError::Rlp(_))), "{name}");
-            } else {
+            if panics {
                 assert_eq!(err, MptError::MalformedProof, "{name}");
+            } else {
+                assert!(matches!(err, MptError::Account(ProofVerificationError::Rlp(_))), "{name}");
             }
         }
     }
@@ -567,19 +540,19 @@ mod tests {
         let (root, witness) = witness_over(EMPTY_ROOT_HASH, vec![absent]);
         verify_account_witness(root, &witness, &[s]).unwrap();
 
-        for (name, proof, guarded) in malformed_proofs(keccak256(s)) {
+        for (name, proof, panics) in malformed_proofs(keccak256(s)) {
             for value in [U256::ZERO, WORD] {
                 let storage = vec![StorageProof { slot: s, value, proof: proof.clone() }];
                 let (root, witness) = witness_over(keccak256(&proof[0]), storage);
                 let err = verify_account_witness(root, &witness, &[s]).unwrap_err();
-                if guarded {
+                if panics {
+                    assert_eq!(err, MptError::MalformedProof, "{name}, value {value}");
+                } else {
                     assert!(
                         matches!(&err, MptError::Storage { slot: got, source }
                             if *got == s && matches!(**source, ProofVerificationError::Rlp(_))),
                         "{name}, value {value}: {err:?}"
                     );
-                } else {
-                    assert_eq!(err, MptError::MalformedProof, "{name}, value {value}");
                 }
             }
         }
