@@ -60,7 +60,7 @@ describe('createTransports', () => {
   });
 
   it('keeps the batch size bounded so one rate-limited request cannot drop a whole page', () => {
-    expect(RPC_BATCH_CONFIG.batchSize).toBe(50);
+    expect(RPC_BATCH_CONFIG.batchSize).toBe(10);
     // wait must be non-zero: the second read wave resolves on later ticks and would not group.
     // Pinned to the exact value, not just "> 0", so a silent change from 20 to 200 fails the test.
     expect(RPC_BATCH_CONFIG.wait).toBe(20);
