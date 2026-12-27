@@ -18,7 +18,9 @@ use crate::{
 };
 
 use super::{
-    cache_import::{CachedImportDisposition, classify_cached_import_error},
+    cache_import::{
+        CachedImportDisposition, classify_cached_import_error, driver_payload_from_envelope,
+    },
     ingress::{IngressSource, is_stale_at_confirmed_tip, store_admitted_envelope},
     should_enable_preconf_imports,
     validation::{normalize_unsafe_payload_envelope, validate_execution_payload_for_preconf},
@@ -257,6 +259,30 @@ fn validate_payload_rejects_zero_fields() {
     ] {
         assert_rejected("zero field", &payload, expected);
     }
+}
+
+#[test]
+fn validate_payload_rejects_base_fee_above_64_bits() {
+    let mut payload = valid_payload();
+    payload.base_fee_per_gas = U256::from(u64::MAX);
+    validate(&payload).expect("the largest base fee of a header must be accepted");
+
+    for base_fee in [U256::from(u64::MAX) + U256::from(1), U256::MAX] {
+        payload.base_fee_per_gas = base_fee;
+        assert_rejected("base fee", &payload, "base fee per gas exceeds 64 bits");
+    }
+}
+
+/// The engine rejects attributes with a non-zero root, and no L2 block commits to one.
+#[test]
+fn driver_payload_leaves_out_the_envelope_beacon_root() {
+    let mut envelope =
+        sample_execution_payload_with_transactions(valid_payload().transactions.clone());
+    envelope.parent_beacon_block_root = None;
+    let expected = driver_payload_from_envelope(&envelope).unwrap();
+
+    envelope.parent_beacon_block_root = Some(B256::repeat_byte(0x07));
+    assert_eq!(driver_payload_from_envelope(&envelope).unwrap(), expected);
 }
 
 #[test]

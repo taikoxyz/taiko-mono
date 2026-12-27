@@ -2,7 +2,7 @@
 //! preconfirmation blocks.
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
-use alloy_primitives::{B256, Bytes, U256};
+use alloy_primitives::{Bytes, U256};
 use alloy_rpc_types_engine::ExecutionPayloadV1;
 use protocol::shasta::{PayloadAttributesInput, build_payload_attributes_with_id};
 
@@ -14,7 +14,6 @@ use protocol::shasta::{PayloadAttributesInput, build_payload_attributes_with_id}
 pub(crate) fn build_driver_payload(
     execution_payload: &ExecutionPayloadV1,
     tx_list: Vec<u8>,
-    parent_beacon_block_root: Option<B256>,
     is_forced_inclusion: bool,
     signature: [u8; 65],
 ) -> TaikoPayloadAttributes {
@@ -32,7 +31,8 @@ pub(crate) fn build_driver_payload(
             l1_block_hash: None,
             is_forced_inclusion,
             signature,
-            parent_beacon_block_root,
+            // Always zero before Etna, so a root in the envelope is ignored, as in the Go driver.
+            parent_beacon_block_root: None,
             anchor_transaction: None,
         },
         &execution_payload.parent_hash,

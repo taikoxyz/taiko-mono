@@ -17,7 +17,7 @@ use crate::{
 use super::WhitelistPreconfirmationImporter;
 
 /// Build the driver payload from a whitelist envelope.
-fn driver_payload_from_envelope(
+pub(super) fn driver_payload_from_envelope(
     envelope: &WhitelistExecutionPayloadEnvelope,
 ) -> Result<TaikoPayloadAttributes> {
     let compressed_tx_list = envelope.execution_payload.transactions.first().ok_or_else(|| {
@@ -28,7 +28,6 @@ fn driver_payload_from_envelope(
     Ok(crate::payload::build_driver_payload(
         &envelope.execution_payload,
         tx_list,
-        envelope.parent_beacon_block_root,
         envelope.is_forced_inclusion.unwrap_or(false),
         envelope.signature.unwrap_or([0u8; 65]),
     ))
