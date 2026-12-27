@@ -125,16 +125,17 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
 
         // Ether alone, nothing at all, and ether along with a call. No bridged token takes any
         // of them, and the revert carries no data, as that of a beacon proxy token.
-        bytes[3] memory datas = [bytes(""), bytes(""), transfer.data];
+        bytes[3] memory payloads = [bytes(""), bytes(""), transfer.data];
         uint256[3] memory values = [uint256(1 ether), 0, 1 ether];
-        for (uint256 i; i < datas.length; ++i) {
+        for (uint256 i; i < payloads.length; ++i) {
             vm.prank(transfer.caller);
-            (bool success, bytes memory returnData) = forwarded.call{ value: values[i] }(datas[i]);
+            (bool success, bytes memory returnData) =
+                forwarded.call{ value: values[i] }(payloads[i]);
             assertFalse(success, "forwarded token took the call");
             assertEq(returnData, "");
 
             vm.prank(transfer.caller);
-            (success, returnData) = viaBeacon.call{ value: values[i] }(datas[i]);
+            (success, returnData) = viaBeacon.call{ value: values[i] }(payloads[i]);
             assertFalse(success, "beacon proxy token took the call");
             assertEq(returnData, "");
         }
@@ -153,11 +154,11 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
 
         // A selector no implementation has, a function the vault's implementation does not have
         // yet, and calldata too short to hold a selector.
-        bytes[4] memory datas =
+        bytes[4] memory payloads =
             [bytes(hex"deadbeef"), abi.encodeCall(IVersioned.version, ()), hex"01", hex"a9059c"];
-        for (uint256 i; i < datas.length; ++i) {
-            _assertReverts(forwarded, TokenCall(Alice, datas[i]), "");
-            _assertReverts(viaBeacon, TokenCall(Alice, datas[i]), "");
+        for (uint256 i; i < payloads.length; ++i) {
+            _assertReverts(forwarded, TokenCall(Alice, payloads[i]), "");
+            _assertReverts(viaBeacon, TokenCall(Alice, payloads[i]), "");
         }
     }
 

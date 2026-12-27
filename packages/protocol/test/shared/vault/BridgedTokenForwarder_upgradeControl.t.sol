@@ -126,13 +126,13 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         // A selector the new implementation does not have, and no calldata at all: OpenZeppelin's
         // `upgradeToAndCall` makes the call even then, so it is `upgradeTo` that moves a token
         // without a call.
-        bytes[2] memory datas = [bytes(hex"deadbeef"), bytes("")];
-        for (uint256 i; i < datas.length; ++i) {
+        bytes[2] memory payloads = [bytes(hex"deadbeef"), bytes("")];
+        for (uint256 i; i < payloads.length; ++i) {
             _assertReverts(
                 token,
                 TokenCall(
                     deployer,
-                    abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (dedicated, datas[i]))
+                    abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (dedicated, payloads[i]))
                 ),
                 _reason(DELEGATECALL_FAILED)
             );
