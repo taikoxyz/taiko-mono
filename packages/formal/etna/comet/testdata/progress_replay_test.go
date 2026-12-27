@@ -7,8 +7,10 @@ import (
 
 	cstypes "github.com/cometbft/cometbft/consensus/types"
 	"github.com/cometbft/cometbft/privval"
+	sm "github.com/cometbft/cometbft/state"
 	"github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 func (n *lateNode) startProgressWAL(prefix []byte) string {
@@ -31,8 +33,46 @@ func (n *lateNode) startProgressWAL(prefix []byte) string {
 	return path
 }
 
-// Reconstruct just B's consensus object. Keep the app, event bus and
-// stores open. The prefix choice is explicit and independent of flush timing.
+// Reopen both databases without bootstrapping either. Keep the same ABCI
+// connection and event bus, but give consensus a new executor and FilePV.
+func (n *lateNode) reopenProgress() sm.State {
+	t := n.t
+	t.Helper()
+	parent := n.stored()
+	height := n.blockStore.Height()
+	require.Equal(t, parent.LastBlockHeight, height)
+	block := n.blockStore.LoadBlock(height)
+	seen := n.blockStore.LoadSeenCommit(height)
+	require.NotNil(t, block)
+	require.NotNil(t, seen)
+	bus := n.eventBus
+	n.State = nil
+	require.NoError(t, n.stores.close())
+	n.stores.open(t)
+
+	loaded, err := n.stores.states.Load()
+	require.NoError(t, err)
+	require.Equal(t, height, loaded.LastBlockHeight)
+	require.True(t, parent.Equals(loaded))
+	blocks := n.stores.blocks
+	require.Equal(t, height, blocks.Height())
+	recovered := blocks.LoadBlock(height)
+	require.Equal(t, block, recovered)
+	require.True(t, recovered.HashesTo(loaded.LastBlockID.Hash))
+	saved := blocks.LoadSeenCommit(height)
+	require.NotNil(t, saved)
+	require.Equal(t, seen.ToProto(), saved.ToProto())
+	require.NoError(t, loaded.LastValidators.VerifyCommit(loaded.ChainID, loaded.LastBlockID, height, saved))
+	require.Nil(t, blocks.LoadBlockCommit(height))
+
+	n.State = n.stores.consensus(loaded)
+	n.SetEventBus(bus)
+	n.key = privval.LoadFilePV(filepath.Join(n.dir, "key"), filepath.Join(n.dir, "state"))
+	n.SetPrivValidator(n.key)
+	return parent
+}
+
+// The prefix choice is explicit and independent of flush timing.
 func (n *lateNode) replayProgress(path string, vote *types.Vote, retain bool, sample func(int64)) {
 	t := n.t
 	t.Helper()
@@ -66,13 +106,15 @@ func (n *lateNode) replayProgress(path string, vote *types.Vote, retain bool, sa
 		data = data[:beforeVote]
 	}
 
-	parent := n.stored()
 	signed, calls := n.saved(), len(n.app.calls)
-	old := n.State
-	n.State = NewState(old.config, parent, old.blockExec, old.blockStore, old.txNotifier, old.evpool)
-	n.SetEventBus(old.eventBus)
-	n.key = privval.LoadFilePV(filepath.Join(n.dir, "key"), filepath.Join(n.dir, "state"))
-	n.SetPrivValidator(n.key)
+	previous, key := n.State, n.key
+	parent := n.reopenProgress()
+	// A warm block store can return the same signatures from its cache.
+	require.NotSame(t, previous.blockStore, n.blockStore)
+	require.NotSame(t, previous.blockExec, n.blockExec)
+	require.NotSame(t, key, n.key)
+	_, err = previous.blockExec.Store().Load()
+	require.ErrorIs(t, err, leveldb.ErrClosed)
 	n.startProgressWAL(data)
 	check := func(event int64, want *types.Vote) {
 		t.Helper()

@@ -3,6 +3,7 @@ package consensus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,29 +159,56 @@ func etnaWaitParent(t *testing.T, keys []*privval.FilePV, vs *types.ValidatorSet
 	return st, seen
 }
 
-func etnaWaitNode(t *testing.T, local *privval.FilePV, app abcicli.Client, st sm.State, seen *types.Commit) (*State, sm.Store) {
+type etnaWaitStores struct {
+	dir    string
+	conn   proxy.AppConnConsensus
+	states sm.Store
+	blocks *store.BlockStore
+}
+
+func (s *etnaWaitStores) open(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
-	stateDB, err := dbm.NewGoLevelDB("state", dir)
+	require.Nil(t, s.states)
+	require.Nil(t, s.blocks)
+	stateDB, err := dbm.NewGoLevelDB("state", s.dir)
 	require.NoError(t, err)
-	states := sm.NewStore(stateDB, sm.StoreOptions{})
-	t.Cleanup(func() { require.NoError(t, states.Close()) })
-	blockDB, err := dbm.NewGoLevelDB("blockstore", dir)
+	s.states = sm.NewStore(stateDB, sm.StoreOptions{})
+	blockDB, err := dbm.NewGoLevelDB("blockstore", s.dir)
 	require.NoError(t, err)
-	blocks := store.NewBlockStore(blockDB)
-	t.Cleanup(func() { require.NoError(t, blocks.Close()) })
-	require.NoError(t, states.Bootstrap(st))
-	require.NoError(t, blocks.SaveSeenCommit(st.LastBlockHeight, seen))
-	conn := proxy.NewAppConnConsensus(app, proxy.NopMetrics())
+	s.blocks = store.NewBlockStore(blockDB)
+}
+
+func (s *etnaWaitStores) close() error {
+	var blockErr, stateErr error
+	if s.blocks != nil {
+		blockErr, s.blocks = s.blocks.Close(), nil
+	}
+	if s.states != nil {
+		stateErr, s.states = s.states.Close(), nil
+	}
+	return errors.Join(blockErr, stateErr)
+}
+
+func (s *etnaWaitStores) consensus(st sm.State) *State {
 	pool, evidence := &mempool.NopMempool{}, sm.EmptyEvidencePool{}
-	exec := sm.NewBlockExecutor(states, log.NewNopLogger(), conn, pool, evidence, blocks)
-	cs := NewState(cfg.DefaultConsensusConfig(), st, exec, blocks, pool, evidence)
+	exec := sm.NewBlockExecutor(s.states, log.NewNopLogger(), s.conn, pool, evidence, s.blocks)
+	return NewState(cfg.DefaultConsensusConfig(), st, exec, s.blocks, pool, evidence)
+}
+
+func etnaWaitNode(t *testing.T, local *privval.FilePV, app abcicli.Client, st sm.State, seen *types.Commit) (*State, *etnaWaitStores) {
+	t.Helper()
+	s := &etnaWaitStores{dir: t.TempDir(), conn: proxy.NewAppConnConsensus(app, proxy.NopMetrics())}
+	t.Cleanup(func() { require.NoError(t, s.close()) })
+	s.open(t)
+	require.NoError(t, s.states.Bootstrap(st))
+	require.NoError(t, s.blocks.SaveSeenCommit(st.LastBlockHeight, seen))
+	cs := s.consensus(st)
 	bus := types.NewEventBus()
 	require.NoError(t, bus.Start())
 	t.Cleanup(func() { require.NoError(t, bus.Stop()) })
 	cs.SetEventBus(bus)
 	cs.SetPrivValidator(local)
-	return cs, states
+	return cs, s
 }
 
 func (a *etnaWaitApp) start(t *testing.T, local, proposer *privval.FilePV, power int64) (*State, sm.Store, types.BlockID) {
@@ -194,7 +222,7 @@ func (a *etnaWaitApp) start(t *testing.T, local, proposer *privval.FilePV, power
 	vs := types.NewValidatorSet(vals)
 	require.Equal(t, proposer.Key.Address, vs.GetProposer().Address)
 	st, seen := etnaWaitParent(t, keys, vs)
-	cs, states := etnaWaitNode(t, local, abcicli.NewLocalClient(nil, a), st, seen)
+	cs, stores := etnaWaitNode(t, local, abcicli.NewLocalClient(nil, a), st, seen)
 	cs.updateRoundStep(0, cstypes.RoundStepPropose)
 	block, err := st.MakeBlock(42, []types.Tx{{'X'}}, seen, nil, proposer.Key.Address)
 	require.NoError(t, err)
@@ -212,7 +240,7 @@ func (a *etnaWaitApp) start(t *testing.T, local, proposer *privval.FilePV, power
 		sender = "proposer"
 	}
 	require.NoError(t, cs.SetProposalAndBlock(proposal, block, parts, sender))
-	return cs, states, id
+	return cs, stores.states, id
 }
 
 // A continuation can deliver the still-queued inputs after the first signed

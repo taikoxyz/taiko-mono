@@ -52,6 +52,7 @@ func (a *lateApp) PrepareProposal(context.Context, *abci.RequestPrepareProposal)
 
 type lateNode struct {
 	*State
+	stores            *etnaWaitStores
 	app               lateApp
 	key               *privval.FilePV
 	dir               string
@@ -166,7 +167,7 @@ func etnaLateTrace(t *testing.T, power, route int64) [][10]int64 {
 	require.Equal(t, b.key.Key.Address, vs.CopyIncrementProposerPriority(1).GetProposer().Address)
 	parent, seen := etnaWaitParent(t, []*privval.FilePV{a.key, b.key}, vs)
 	for _, n := range []*lateNode{a, b} {
-		n.State, _ = etnaWaitNode(t, n.key, abcicli.NewLocalClient(nil, &n.app), parent.Copy(), seen)
+		n.State, n.stores = etnaWaitNode(t, n.key, abcicli.NewLocalClient(nil, &n.app), parent.Copy(), seen)
 	}
 	return driveLate(t, power, route, a, b, nil)
 }

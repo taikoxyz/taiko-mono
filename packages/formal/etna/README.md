@@ -44,7 +44,8 @@ it reports the signatures embedded in 134. The hash of block 133 stays the same.
 **What if B rebuilds consensus before proposing?**
 In both runs of the [WAL comparison](TLA.md#does-rebuilding-consensus-keep-the-late-vote),
 B saves only its own vote at 133, then receives A's vote during `NewHeight`.
-Only the run that replays the vote from the write-ahead log includes it in 134.
+When B reopens the state and block stores, the saved commit still has only B's vote.
+Only the run that replays A's vote from the write-ahead log includes it in 134.
 
 ## Walk through the evidence
 

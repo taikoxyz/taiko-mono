@@ -234,7 +234,7 @@ func RunEtnaLateWire(t *testing.T, readCommit commitReader) {
 		require.NoError(t, client.Start())
 		t.Cleanup(func() { client.Stop() })
 		wire := &lateWireApp{Client: client, log: &n.app, control: gate}
-		n.State, _ = etnaWaitNode(t, n.key, wire, st.Copy(), seen)
+		n.State, n.stores = etnaWaitNode(t, n.key, wire, st.Copy(), seen)
 		return wire
 	}
 	aw := connect(a, in.Socket, control)

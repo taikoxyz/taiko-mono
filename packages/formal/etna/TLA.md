@@ -4753,14 +4753,21 @@ and reads concurrent with writes are outside this check.
 Both runs start like schedule 5. B saves a quorum at 133 before A's vote
 arrives. B then receives A's signed precommit during `NewHeight`. Before
 any proposal is signed at 134, the [driver](comet/testdata/progress_replay_test.go)
-rebuilds B's consensus state and reloads its signing file.
+closes B's state and block databases, reopens the same files and reloads its
+signing file. It rebuilds consensus using the state read from disk.
 
-| Event at 134 | Observation                            | Schedule 7 | Schedule 8 |
-| ------------ | -------------------------------------- | ---------- | ---------- |
-| 11           | B receives A's vote                    | A and B    | A and B    |
-| 12           | Fresh consensus reads the saved commit | B only     | B only     |
-| 13           | Consensus replays the log              | B only     | A and B    |
-| 2            | B signs the proposal                   | B only     | A and B    |
+| Event at 134 | Observation                                         | Schedule 7 | Schedule 8 |
+| ------------ | --------------------------------------------------- | ---------- | ---------- |
+| 11           | B receives A's vote                                 | A and B    | A and B    |
+| 12           | B reopens both stores and restores the saved commit | B only     | B only     |
+| 13           | Consensus replays the log                           | B only     | A and B    |
+| 2            | B signs the proposal                                | B only     | A and B    |
+
+The [block store](https://github.com/cometbft/cometbft/blob/v0.40.1/store/store.go#L66-L94)
+caches commits. Reopening it forces the first [read at 133](https://github.com/cometbft/cometbft/blob/v0.40.1/store/store.go#L329-L356)
+to use LevelDB. The driver checks the [state](https://github.com/cometbft/cometbft/blob/v0.40.1/state/store.go#L155-L181),
+block ID and saved signatures against their values before closing the stores.
+It does not bootstrap either database again.
 
 The [stock constructor](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L175-L193)
 initializes the live vote set from the [saved commit](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L595-L644)
@@ -4776,10 +4783,9 @@ replay changes the saved signing state.
 
 The driver selects a log boundary in each independent run. The comparison
 uses signer flags across runs. Each run checks its own timestamps and
-signatures against its own records. The ABCI app and stores stay open.
-This checks the reconstruction of one consensus object with
-no further delivery of A's vote. It does not simulate a process crash,
-measure write durability or restart the launcher.
+signatures against its own records. B receives no further copy of A's vote.
+Both ABCI apps stay open. This is an orderly database reopen. It does
+not test a process crash, power loss, the launcher or the ABCI handshake.
 
 ## Assumptions and limits
 
