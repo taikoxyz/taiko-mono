@@ -21,13 +21,17 @@ func (w *lateWireApp) progressEcho(t *testing.T, command string, height int64) p
 	t.Helper()
 	echo, err := w.Echo(t.Context(), "progress/"+command)
 	require.NoError(t, err)
-	view := progressView{Miss: -1, Ready: -1}
+	view := progressView{Miss: -1, Ready: -1, Target: -1}
 	require.NoError(t, json.Unmarshal([]byte(echo.Message), &view))
 	require.Equal(t, height-4, view.Included)
 	require.LessOrEqual(t, view.Checkpoint, view.Finalized)
 	require.LessOrEqual(t, view.Finalized, view.Included)
-	// The worker can still be at 128 after the application advances.
-	require.GreaterOrEqual(t, view.Target, int64(128))
+	if command == "reopen" {
+		require.Zero(t, view.Target)
+	} else {
+		// The worker can still be at 128 after the application advances.
+		require.GreaterOrEqual(t, view.Target, int64(128))
+	}
 	require.LessOrEqual(t, view.Target, view.Finalized)
 	require.Contains(t, []int64{0, 1}, view.Ready)
 	return view
@@ -86,8 +90,12 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 	// returns the original locally saved commit.
 	rpc133 := func(n *lateNode, applied int64) (int64, int64) {
 		t.Helper()
-		require.Equal(t, applied, n.blockStore.Height())
-		result, err := readCommit(n.blockStore, 133)
+		blocks := n.stores.blocks
+		if n.State != nil {
+			require.Same(t, n.blockStore, blocks)
+		}
+		require.Equal(t, applied, blocks.Height())
+		result, err := readCommit(blocks, 133)
 		if applied < 133 {
 			require.Nil(t, result)
 			require.EqualError(t, err, "height 133 must be less than or equal to the current blockchain height 132")
@@ -98,17 +106,17 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		require.NoError(t, result.SignedHeader.ValidateBasic(base.ChainID))
 		require.Equal(t, int64(133), result.Height)
 		require.Equal(t, id133.Hash, result.Header.Hash())
-		require.Equal(t, n.blockStore.LoadBlock(133).Header.ToProto(), result.Header.ToProto())
+		require.Equal(t, blocks.LoadBlock(133).Header.ToProto(), result.Header.ToProto())
 		require.NoError(t, base.Validators.VerifyCommit(base.ChainID, id133, 133, result.Commit))
-		require.Equal(t, seen133[n].ToProto(), n.blockStore.LoadSeenCommit(133).ToProto())
+		require.Equal(t, seen133[n].ToProto(), blocks.LoadSeenCommit(133).ToProto())
 		require.Equal(t, applied > 133, result.CanonicalCommit)
 		var canonical int64
 		if result.CanonicalCommit {
 			canonical = 1
 			require.Equal(t, confirmed133.ToProto(), result.Commit.ToProto())
-			require.Equal(t, n.blockStore.LoadBlockCommit(133).ToProto(), result.Commit.ToProto())
+			require.Equal(t, blocks.LoadBlockCommit(133).ToProto(), result.Commit.ToProto())
 		} else {
-			require.Nil(t, n.blockStore.LoadBlockCommit(133))
+			require.Nil(t, blocks.LoadBlockCommit(133))
 			require.Equal(t, seen133[n].ToProto(), result.Commit.ToProto())
 		}
 		return int64(result.Commit.Signatures[index].BlockIDFlag), canonical
@@ -147,10 +155,17 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 		var embedded, prevotes, precommits int64
 		var hash []byte
 		miss := int64(3)
-		observe := func(n *lateNode, w *lateWireApp) (progressView, int64) {
+		observe := func(n *lateNode, view progressView) int64 {
 			t.Helper()
-			view := w.progressEcho(t, "read", height)
-			require.Equal(t, n.stored().LastBlockHeight, view.Height)
+			var state sm.State
+			if n.State != nil {
+				state = n.stored()
+			} else {
+				var err error
+				state, err = n.stores.states.Load()
+				require.NoError(t, err)
+			}
+			require.Equal(t, state.LastBlockHeight, view.Height)
 			if n.app.process == nil {
 				require.Equal(t, int64(3), view.Miss)
 				require.Empty(t, view.Hash)
@@ -163,21 +178,22 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 				require.Equal(t, hash, view.Hash)
 				require.Equal(t, miss, view.Miss)
 			}
-			seen := n.blockStore.LoadSeenCommit(height)
+			seen := n.stores.blocks.LoadSeenCommit(height)
 			if seen == nil {
 				require.Equal(t, height-1, view.Height)
-				return view, 0
+				return 0
 			}
 			require.Equal(t, height, view.Height)
-			require.Equal(t, hash, n.stored().AppHash)
-			return view, int64(seen.Signatures[ai].BlockIDFlag)
+			require.Equal(t, hash, state.AppHash)
+			return int64(seen.Signatures[ai].BlockIDFlag)
 		}
-		sample := func(event int64) {
+		record := func(event int64, left, right progressView) {
 			t.Helper()
-			left, sa := observe(a, aw)
-			right, sb := observe(b, bw)
+			require.NotNil(t, a.State)
+			require.Equal(t, event >= 14 && event <= 16, b.State == nil)
+			sa, sb := observe(a, left), observe(b, right)
 			var live int64
-			if right.Height == 133 {
+			if right.Height == 133 && b.State != nil {
 				require.Equal(t, right.Height, b.LastCommit.GetHeight())
 				live = int64(b.LastCommit.GetByAddress(a.key.Key.Address).CommitSig().BlockIDFlag)
 			}
@@ -187,6 +203,10 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 				left.Height, right.Height, left.Checkpoint, right.Checkpoint, left.Finalized, right.Finalized,
 				left.Target, right.Target, left.Ready, right.Ready, embedded, miss, prevotes, precommits, sa, sb, live,
 				rpcA, canonicalA, rpcB, canonicalB})
+		}
+		sample := func(event int64) {
+			t.Helper()
+			record(event, aw.progressEcho(t, "read", height), bw.progressEcho(t, "read", height))
 		}
 		deliverHeld := func(step cstypes.RoundStepType) {
 			t.Helper()
@@ -227,10 +247,19 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			// B can still add A's vote to its live set during NewHeight.
 			vote := held
 			deliverHeld(cstypes.RoundStepNewHeight)
+			retain := in.Progress == 8 || in.Progress == 10
 			if in.Progress >= 7 {
-				b.replayProgress(walPath, vote, in.Progress == 8, sample)
+				var offline func(sm.State)
+				if in.Progress >= 9 {
+					offline = func(loaded sm.State) {
+						b.coldProgress(bw, loaded, func(event int64, right progressView) {
+							record(event, aw.progressEcho(t, "read", height), right)
+						})
+					}
+				}
+				b.replayProgress(walPath, vote, retain, sample, offline)
 			}
-			if in.Progress != 7 {
+			if in.Progress == 5 || retain {
 				expected = seen133[a]
 			}
 		}
@@ -324,7 +353,7 @@ func driveProgress(t *testing.T, in lateWireInput, a, b *lateNode, aw, bw *lateW
 			held = aPC
 		}
 		// Both signed. At 133, withhold A's precommit from B in cases
-		// 3 and 5–8, and from A in case 4. B has 3/4 voting power.
+		// 3 and 5–10, and from A in case 4. B has 3/4 voting power.
 		withholdFromB := in.Progress == 3 || in.Progress >= 5
 		apply := func(n *lateNode) {
 			t.Helper()

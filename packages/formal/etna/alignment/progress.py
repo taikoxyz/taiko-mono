@@ -9,7 +9,7 @@ from client import replay
 from restart import compare, typed
 from wait import index as by_input
 
-INPUTS = {(*prefix, schedule) for prefix in catch_up.INPUTS for schedule in range(1, 9)}
+INPUTS = {(*prefix, schedule) for prefix in catch_up.INPUTS for schedule in range(1, 11)}
 Vote = namedtuple("Vote", "profile route path schedule event height proposer applied_a applied_b "
                           "cut_a cut_b final_a final_b target_a target_b ready_a ready_b embedded miss "
                           "prevotes precommits seen_a seen_b live_b rpc_a canonical_a rpc_b canonical_b")
@@ -36,9 +36,10 @@ def index(histories):
         if schedule in (5, 6):
             before = 2 if schedule == 5 else 3
             expected.insert(rounds.index((134, before)), (134, 11))
-        if schedule in (7, 8):
+        if schedule >= 7:
             before = rounds.index((134, 2))
-            expected[before:before] = [(134, event) for event in (11, 12, 13)]
+            events = (11, 12, 13) if schedule <= 8 else (11, 14, 15, 16, 12, 13)
+            expected[before:before] = [(134, event) for event in events]
         if [(r.height, r.event) for r in trace] != expected:
             raise SystemExit(f"Incomplete or reordered signed continuation for {key}")
     return logs
@@ -49,13 +50,17 @@ def controls(logs):
     for (profile, route, path, schedule), trace in logs.items():
         # Swap a valid continuation after H133 (different saved vote) or
         # after reconstruction (same saved signer set, different WAL prefix).
-        sibling = {3: 4, 4: 3, 7: 8, 8: 7}.get(schedule)
+        sibling = {3: 4, 4: 3, 7: 8, 8: 7, 9: 10, 10: 9}.get(schedule)
         if sibling is not None:
             other = logs.get((profile, route, path, sibling))
             if other:
                 event = 1 if schedule in (3, 4) else 13
                 cut = next(i for i, row in enumerate(trace) if row.height == 134 and row.event == event)
                 bad.append(trace[:cut] + tuple(row._replace(schedule=schedule) for row in other[cut:]))
+        if schedule in (9, 10):
+            # Without all three app events this is a valid warm restart
+            # under a different schedule, with exactly the same final row.
+            bad.append(tuple(row for row in trace if row.event not in (14, 15, 16)))
         for i, row in enumerate(trace):
             bad.append(trace[:i] + trace[i + 1:])
             h = row.height
@@ -68,7 +73,18 @@ def controls(logs):
             if row.event == 7:
                 bad.extend([changed(trace, i, rpc_a=3-row.rpc_a),
                             changed(trace, i, canonical_b=1-row.canonical_b)])
-            if row.event in (11, 12, 13):
+            if row.event in (14, 15, 16):
+                # A stored head provides neither a live consensus vote set
+                # nor a matched record in the new ABCI app.
+                bad.extend([
+                    changed(trace, i, ready_b=1-row.ready_b),
+                    changed(trace, i, target_b=129 if row.target_b == 0 else 0),
+                    changed(trace, i, target_b=130), changed(trace, i, final_b=130),
+                    changed(trace, i, live_b=1), changed(trace, i, live_b=2),
+                    changed(trace, i, rpc_b=2), changed(trace, i, applied_b=134),
+                    changed(trace, i, cut_b=130), changed(trace, i, canonical_b=1),
+                ])
+            elif row.event in (11, 12, 13):
                 bad.extend([
                     changed(trace, i, live_b=3-row.live_b), changed(trace, i, rpc_b=2),
                     changed(trace, i, embedded=2), changed(trace, i, applied_b=134),

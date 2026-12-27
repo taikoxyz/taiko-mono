@@ -35,7 +35,7 @@ func (n *lateNode) startProgressWAL(prefix []byte) string {
 
 // Reopen both databases without bootstrapping either. Keep the same ABCI
 // connection and event bus, but give consensus a new executor and FilePV.
-func (n *lateNode) reopenProgress() sm.State {
+func (n *lateNode) reopenProgress(offline func(sm.State)) sm.State {
 	t := n.t
 	t.Helper()
 	parent := n.stored()
@@ -46,7 +46,7 @@ func (n *lateNode) reopenProgress() sm.State {
 	require.NotNil(t, block)
 	require.NotNil(t, seen)
 	bus := n.eventBus
-	n.State = nil
+	n.State, n.key = nil, nil
 	require.NoError(t, n.stores.close())
 	n.stores.open(t)
 
@@ -65,15 +65,19 @@ func (n *lateNode) reopenProgress() sm.State {
 	require.NoError(t, loaded.LastValidators.VerifyCommit(loaded.ChainID, loaded.LastBlockID, height, saved))
 	require.Nil(t, blocks.LoadBlockCommit(height))
 
+	if offline != nil {
+		offline(loaded)
+	}
 	n.State = n.stores.consensus(loaded)
 	n.SetEventBus(bus)
 	n.key = privval.LoadFilePV(filepath.Join(n.dir, "key"), filepath.Join(n.dir, "state"))
+	require.LessOrEqual(t, n.key.LastSignState.Height, loaded.LastBlockHeight)
 	n.SetPrivValidator(n.key)
 	return parent
 }
 
 // The prefix choice is explicit and independent of flush timing.
-func (n *lateNode) replayProgress(path string, vote *types.Vote, retain bool, sample func(int64)) {
+func (n *lateNode) replayProgress(path string, vote *types.Vote, retain bool, sample func(int64), offline func(sm.State)) {
 	t := n.t
 	t.Helper()
 	require.NoError(t, n.wal.FlushAndSync())
@@ -108,7 +112,7 @@ func (n *lateNode) replayProgress(path string, vote *types.Vote, retain bool, sa
 
 	signed, calls := n.saved(), len(n.app.calls)
 	previous, key := n.State, n.key
-	parent := n.reopenProgress()
+	parent := n.reopenProgress(offline)
 	// A warm block store can return the same signatures from its cache.
 	require.NotSame(t, previous.blockStore, n.blockStore)
 	require.NotSame(t, previous.blockExec, n.blockExec)

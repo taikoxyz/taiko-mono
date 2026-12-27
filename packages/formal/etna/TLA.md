@@ -4598,7 +4598,7 @@ schedules 1 and 2.
 
 For schedule 1, A sees finality at 129 before B. B sees it between events
 2 and 3, before delivery of the proposal. Both see 130 before B builds the
-next block. Neither worker polls during these rounds. For schedules 2–8 both nodes see
+next block. Neither worker polls during these rounds. For schedules 2–10 both nodes see
 each landing as finalized and match its full record before the proposal.
 The [Rust observer](alignment/progress.rs) checks the anchor witness, the
 local finalized L1 and canonical hash, the EL ancestor and the candidate
@@ -4618,7 +4618,8 @@ target. An installed key can still sign while the worker knows only 128.
 For the proposer and signed vote sets A is 1, B is 2 and both are 3.
 The saved flags refer to A at the current height, with zero until Commit.
 While B's applied height is 133, `live_b` reports A's flag in B's
-in-memory commit for that height. At all other heights it is zero.
+in-memory commit for that height. It is zero at other heights and while
+B has no consensus object. A zero worker target means no target yet.
 The embedded flag refers to A at the previous height. One means absent
 and two means commit. Bitmap 3 means no accepted header yet.
 
@@ -4665,11 +4666,14 @@ the start of the next round. No late vote is delivered in these runs.
 | 6        | A and B        | B only         | B only          | 1                               |
 | 7        | A and B        | B only         | B only          | 1                               |
 | 8        | A and B        | B only         | A and B         | 0                               |
+| 9        | A and B        | B only         | B only          | 1                               |
+| 10       | A and B        | B only         | A and B         | 0                               |
 
 At 134 both nodes keep their original `LoadSeenCommit(133)`. Both
 `LoadBlockCommit(133)` results now equal the commit in block 134.
 The signed set, the locally observed quorum and the successor's commit
-are separate observations. Both validators are online in these examples.
+are separate observations. Both validators sign 133 before the restart
+steps in schedules 7–10.
 
 Schedule 4 is a synthetic control. The driver takes A's signed vote from
 its internal queue and delivers it to B before A processes it. Stock
@@ -4694,7 +4698,7 @@ shared model's decided block, signed votes and applied height stay fixed.
 
 In profile 1, A still holds a seat. On paths 2 and 4 the absent vote at
 132 raises its consecutive miss count from two to three at 133. On paths
-1 and 3 the count resets to zero. With schedules 3, 6 and 7 it reaches **four or
+1 and 3 the count resets to zero. With schedules 3, 6, 7 and 9 it reaches **four or
 one** at 134 even though the current bitmap is the same. With any other
 schedule it resets to zero. In profiles 2 and 3 A has already released
 or vacated its seat, so omitting A does not charge another member.
@@ -4706,11 +4710,12 @@ keeps the parent bitmap with every 134 result. It shares Rust input only
 when all three key slots and all 258 snapshot words agree. This gives
 47 contract observations and 45 distinct client inputs.
 
-The signed comparison covers 192 histories and 2,952 observations. Among
-14,184 negative controls, the reverse check swaps entire 134 histories
+The signed comparison covers 240 histories and 3,912 observations. Among
+19,760 negative controls, the reverse check swaps entire 134 histories
 between schedules 3 and 4. It also exchanges the suffix starting at WAL
-replay between schedules 7 and 8. Each continuation is valid on its own,
-but only one follows B's inputs. To bound parser memory, each reverse batch
+replay between schedules 7 and 8 and between 9 and 10. Each continuation
+is valid on its own, but only one follows B's inputs.
+To bound parser memory, each reverse batch
 includes the original histories for its controls. The runner checks that
 every original history was admitted.
 
@@ -4784,8 +4789,57 @@ replay changes the saved signing state.
 The driver selects a log boundary in each independent run. The comparison
 uses signer flags across runs. Each run checks its own timestamps and
 signatures against its own records. B receives no further copy of A's vote.
-Both ABCI apps stay open. This is an orderly database reopen. It does
-not test a process crash, power loss, the launcher or the ABCI handshake.
+Both ABCI apps stay open in schedules 7 and 8. This is an orderly database
+reopen. It does not test a process crash, power loss, the launcher or the
+ABCI handshake.
+
+### Does reopening the app restore checkpoint trust?
+
+No. The committed head survives, but the Rust worker starts without a
+matched checkpoint. Compare schedules 7 and 9, then 8 and 10. Each pair
+uses the same WAL boundary. In 9 and 10 the [Go driver](comet/testdata/progress_cold_test.go)
+also asks the [Rust fixture](alignment/progress.rs) to construct a fresh
+application on the same store and run [startup alignment](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/taiko-client-rs/crates/abci/src/app/info.rs#L53-L92).
+The test retains the external L1 and EL views and the ABCI socket.
+
+After event 11, B reopens both CometBFT databases. Before constructing
+consensus again at event 12, the driver reads the actual ABCI `/status`
+response after each of three additional steps. These event numbers
+identify actions. Their order in the trace is 11, 14, 15, 16, 12, 13.
+
+| Event | B's worker                                           | Status        | Target | Ready |
+| ----- | ---------------------------------------------------- | ------------- | ------ | ----- |
+| 14    | Fresh application, before its first poll             | `acquiring`   | None   | 0     |
+| 15    | Checkpoint 129 observed, slot 257 record unavailable | `catching_up` | 129    | 0     |
+| 16    | Same finalized L1 block, record available            | `ready`       | 129    | 1     |
+
+The head stays at 133. Checkpoint 130 is included but has yet to finalize.
+The [worker](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
+matches the record at 129 against retained history. B has no live vote
+set during these steps. The test still calls the commit handler directly
+on the reopened block store. This does not imply an HTTP server is running.
+
+Removing all three steps reproduces the observations of the matching
+warm restart, including its final state. The reverse check requires TLC
+to reject that shorter trace under schedule 9 or 10. It also checks for
+premature changes to the anchor and the commit's canonical flag at each
+of the three steps.
+
+Only after event 16 does the fixture run the [stock handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L246-L274).
+The app's `Info` response matches the stored height and app hash, so the
+handshaker replays zero blocks. This is separate from replaying consensus
+messages at event 13. The signing file remains unchanged. As in 7 and 8,
+only the run retaining the peer vote in the WAL includes it in 134.
+
+Before the handshake, a [separate launcher test](alignment/testdata/progress_gate_test.go)
+loads B's saved signing state at 133. It passes the four captured
+`/status` replies, including the one before the restart, through
+[`keyMustWait`](https://github.com/taikoxyz/taiko-mono/blob/4c0f1cae81822bd37323af4158a3098029a1e0fa/packages/taiko-client-rs/tools/etna-comet/start.go#L201-L225).
+Here the app head covers the last signed height, so the decisions
+match the worker's readiness flags (allow, wait, wait, allow).
+The driver controls polling and attaches FilePV directly after the
+handshake. For a restart through the launcher itself, see
+[key admission](#when-does-a-restarting-validator-get-its-key).
 
 ## Assumptions and limits
 

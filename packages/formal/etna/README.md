@@ -47,6 +47,12 @@ B saves only its own vote at 133, then receives A's vote during `NewHeight`.
 When B reopens the state and block stores, the saved commit still has only B's vote.
 Only the run that replays A's vote from the write-ahead log includes it in 134.
 
+**Does a committed block make a fresh app ready to sign?**
+In the [app restart comparison](TLA.md#does-reopening-the-app-restore-checkpoint-trust),
+B still reports height 133. Its new worker first has no target, then knows about
+checkpoint 129 but lacks its landing record. The launcher's `keyMustWait`
+still asks B to wait. Only a successful retry makes B ready.
+
 ## Walk through the evidence
 
 1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
@@ -109,6 +115,8 @@ At event 6 of height 134 only B has committed the successor. Compare
 `rpc_a canonical_a` with `rpc_b canonical_b` before and after A catches up.
 For schedules 7 and 8, follow `live_b` at events 11, 12 and 13. A's vote
 arrives, disappears on reconstruction and returns only in schedule 8.
+Schedules 9 and 10 insert events 14–16 before event 12. Follow `target_b`
+and `ready_b` while `applied_b` stays at 133.
 
 ## Other review paths
 

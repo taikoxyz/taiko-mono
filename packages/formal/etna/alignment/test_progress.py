@@ -14,8 +14,8 @@ from test_roster_wire import ledgers
 def observed(path=2, schedule=1):
     rows = []
     saved_a = 1 if schedule == 4 else 2
-    saved_b = 1 if schedule in (3, 5, 6, 7, 8) else 2
-    confirmed = 1 if schedule in (3, 6, 7) else 2
+    saved_b = 1 if schedule == 3 or schedule >= 5 else 2
+    confirmed = 1 if schedule in (3, 6, 7, 9) else 2
 
     def view(tip, saved):
         return {132: (0, 0), 133: (saved, 0), 134: (confirmed, 1)}[tip]
@@ -29,11 +29,15 @@ def observed(path=2, schedule=1):
         events = list(range(1, 8))
         if h == 134 and schedule in (5, 6):
             events.insert(1 if schedule == 5 else 2, 11)
-        if h == 134 and schedule in (7, 8):
-            events[1:1] = [11, 12, 13]
+        if h == 134 and schedule >= 7:
+            events[1:1] = [11, 12, 13] if schedule <= 8 else [11, 14, 15, 16, 12, 13]
         for event in events:
+            if event in (14, 15, 16):
+                rows.append(rows[-1]._replace(event=event, live_b=0, target_b=0 if event == 14 else 129,
+                                              ready_b=int(event == 16)))
+                continue
             if event in (11, 12, 13):
-                present = (event == 11 and schedule != 6) or (event == 13 and schedule == 8)
+                present = (event == 11 and schedule != 6) or (event == 13 and schedule in (8, 10))
                 rows.append(rows[-1]._replace(event=event, live_b=2 if present else 1))
                 continue
             left, right = h - int(event < 7), h - int(event < 6)
@@ -98,7 +102,7 @@ class TestProgress(unittest.TestCase):
 
     def test_only_the_four_inputs_cross_into_the_driver(self):
         expected = {(p, r, k, t) for p in range(1, 4) for r in (3, 4)
-                    for k in range(1, 5) for t in range(1, 9)}
+                    for k in range(1, 5) for t in range(1, 11)}
         self.assertEqual(progress.INPUTS, expected)
         cases = []
         for p, r, k, t in sorted(expected):
@@ -116,6 +120,11 @@ class TestProgress(unittest.TestCase):
         restored[9], restored[10] = restored[10], restored[9]
         with self.assertRaisesRegex(SystemExit, "Incomplete"):
             progress.index([*model[:7], tuple(restored), *model[8:]])
+        for i in (9, 10, 11):
+            cold = list(model[8])
+            cold[i], cold[i+1] = cold[i+1], cold[i]
+            with self.assertRaisesRegex(SystemExit, "Incomplete"):
+                progress.index([*model[:8], tuple(cold), *model[9:]])
         # Rust and TLC can enumerate the same four inputs in different orders.
         with patch("progress.tlc", return_value=model), patch("progress.compare") as compare, \
                 patch("progress.replay", side_effect=[cases[::-1], cases[1:]+cases[:1]]) as replay:
@@ -188,6 +197,36 @@ class TestProgress(unittest.TestCase):
                     self.assertIn(changed(rows, i, rpc_b=2), bad)
                 swapped = tuple(r._replace(schedule=rows[0].schedule) for r in other[10:])
                 self.assertIn(rows[:10]+swapped, bad)
+
+    def test_reopening_the_app_loses_trust_until_the_record_returns(self):
+        logs = {}
+        for schedule in (7, 8, 9, 10):
+            rows = progress.join(self.stores, observed(2, schedule))
+            logs[rows[0][:4]] = rows
+        bad = progress.controls(logs)
+        self.assertEqual(len(set(bad)), len(bad))
+        for s, other, warm_schedule, flag in ((9, 10, 7, 1), (10, 9, 8, 2)):
+            rows = logs[1, 4, 2, s]
+            self.assertNotIn(rows, bad)
+            self.assertEqual([(r.event, r.live_b, r.target_b, r.ready_b) for r in rows[8:14]],
+                             [(11, 2, 129, 1), (14, 0, 0, 0), (15, 0, 129, 0), (16, 0, 129, 1),
+                              (12, 1, 129, 1), (13, flag, 129, 1)])
+            self.assertEqual({(r.applied_b, r.final_b, r.rpc_b, r.canonical_b, r.snap)
+                              for r in rows[8:14]}, {(133, 129, 1, 0, 133)})
+            for i in (9, 10, 11):
+                self.assertIn(rows[:i]+rows[i+1:], bad)
+                for fields in (dict(ready_b=1-rows[i].ready_b), dict(target_b=130),
+                               dict(live_b=1), dict(rpc_b=2), dict(applied_b=134),
+                               dict(cut_b=130), dict(canonical_b=1)):
+                    self.assertIn(changed(rows, i, **fields), bad)
+            self.assertIn(changed(rows, 9, target_b=129), bad)
+            self.assertIn(changed(rows, 10, target_b=0), bad)
+            self.assertIn(changed(rows, 10, ready_b=1), bad)
+            sibling = logs[1, 4, 2, other]
+            self.assertIn(rows[:13]+tuple(r._replace(schedule=s) for r in sibling[13:]), bad)
+            warm = logs[1, 4, 2, warm_schedule]
+            self.assertEqual(rows[:9]+rows[12:], tuple(r._replace(schedule=s) for r in warm))
+            self.assertIn(rows[:9]+rows[12:], bad)
 
     def test_each_commit_query_switches_only_at_the_local_successor(self):
         early, late = (progress.join(self.stores, observed(2, schedule)) for schedule in (5, 6))

@@ -1,6 +1,6 @@
 //! Resume signed consensus at the unsettled limit on two independent L1 views.
 use super::*;
-use crate::{EtnaEnvelope, rules, store::AppState, test_utils::test_key};
+use crate::{EtnaEnvelope, app::trust::TrustPhase, rules, store::AppState, test_utils::test_key};
 use roster_wire::Roster;
 use serde_json::json;
 use successor::NextBlock;
@@ -16,6 +16,8 @@ pub(super) struct Probe {
     next: Option<NextBlock>,
     prepared: Option<B256>,
     checked: Option<(B256, u128)>,
+    status_reads: usize,
+    handshake: bool,
 }
 
 impl Probe {
@@ -30,6 +32,8 @@ impl Probe {
             next: None,
             prepared: None,
             checked: None,
+            status_reads: 0,
+            handshake: false,
         }
     }
 
@@ -49,6 +53,10 @@ impl Probe {
             }
             assert_eq!(app.engine().state().chain[&old.last_height].hash_slow(), old.parent.hash);
         }
+    }
+
+    fn restarting(&self, head: u64) -> bool {
+        !self.is_a && self.schedule >= 9 && head == 133
     }
 
     async fn echo(&mut self, app: &mut Node, command: &str) -> Result<Response, AbciError> {
@@ -74,14 +82,16 @@ impl Probe {
             "progress/final" => {
                 assert_eq!(finalized, parent.anchor.number);
                 assert!(app.l1().state().headers.contains_key(&next));
-                if self.is_a == (height == 133) {
+                if self.restarting(parent.last_height) {
+                    assert!(self.handshake && app.halt.is_none());
+                } else if self.is_a == (height == 133) {
                     assert_eq!(app.halt.as_deref(), Some("back_pressure"));
                 }
                 app.l1().set_finalized(next);
                 assert!(self.next.replace(NextBlock::new(next, checkpoint)).is_none());
             }
             "progress/poll" => {
-                assert!((2..=8).contains(&self.schedule));
+                assert!((2..=10).contains(&self.schedule));
                 assert_eq!(finalized, next);
                 read_record(app, false, checkpoint, next).await?;
                 assert_eq!(app.trust.target.as_ref().unwrap().l1_number, next);
@@ -104,6 +114,27 @@ impl Probe {
                 assert!(NextBlock::writes_since(app, start).is_empty());
                 self.check_history(app);
             }
+            "progress/reopen" => {
+                assert!(self.restarting(parent.last_height));
+                assert_eq!((self.status_reads, finalized), (1, self.pin + 1));
+                assert_eq!(app.halt.as_deref(), Some("back_pressure"));
+                assert!(self.prepared.is_none() && self.checked.is_none() && self.next.is_none());
+                *app = restart::reopen_committed(app).await;
+                assert!(app.halt.is_none());
+                self.check_history(app);
+            }
+            "progress/reopen-missing" | "progress/reopen-ready" => {
+                assert!(self.restarting(parent.last_height));
+                let missing = command == "progress/reopen-missing";
+                assert_eq!(self.status_reads, if missing { 2 } else { 3 });
+                assert_eq!(finalized, self.pin + 1);
+                let start = app.engine().calls().len();
+                read_record(app, missing, 129, finalized).await?;
+                assert_eq!(app.trust.target.as_ref().unwrap().l1_number, finalized);
+                assert_eq!(app.trust.is_ready(), !missing);
+                assert!(NextBlock::writes_since(app, start).is_empty());
+                self.check_history(app);
+            }
             "progress/read" => {}
             _ => panic!("unexpected progress command {command}"),
         }
@@ -113,22 +144,32 @@ impl Probe {
         };
         let cut = |number| self.fx.anchor_state(app.l1(), number).inbox.last_checkpoint_height;
         let state = app.state().unwrap();
-        let target = app.trust.target.as_ref().unwrap();
-        let known = &self.history[(target.height - 128) as usize];
-        assert_eq!(target.l1_hash, app.l1().state().headers[&target.l1_number].hash());
-        assert_eq!(target.hash, known.parent.hash);
-        if app.trust.is_ready() {
-            assert_eq!(target.comet_hash, Some(known.last_comet_hash));
-            assert!(app.trust.reason.is_none());
+        let target_height = if let Some(target) = &app.trust.target {
+            let known = &self.history[(target.height - 128) as usize];
+            assert_eq!(target.l1_hash, app.l1().state().headers[&target.l1_number].hash());
+            assert_eq!(target.hash, known.parent.hash);
+            if app.trust.is_ready() {
+                assert_eq!(target.comet_hash, Some(known.last_comet_hash));
+                assert!(app.trust.reason.is_none());
+            } else {
+                if self.restarting(state.last_height) {
+                    assert_eq!(target.height, 129);
+                } else {
+                    assert!(self.is_a && self.schedule == 1 && state.last_height == 134);
+                    assert_eq!(target.height, 130);
+                }
+                assert!(target.comet_hash.is_none());
+                assert!(app.trust.reason.as_ref().unwrap().contains("record unavailable"));
+            }
+            target.height
         } else {
-            assert!(self.is_a && self.schedule == 1 && state.last_height == 134);
-            assert_eq!(target.height, 130);
-            assert!(target.comet_hash.is_none());
-            assert!(app.trust.reason.as_ref().unwrap().contains("record unavailable"));
-        }
+            assert!(self.restarting(state.last_height));
+            assert_eq!(command, "progress/reopen");
+            0
+        };
         let message = json!({
             "height": state.last_height, "checkpoint": state.anchor.inbox.last_checkpoint_height,
-            "included": cut(tip), "finalized": cut(finalized), "target": target.height,
+            "included": cut(tip), "finalized": cut(finalized), "target": target_height,
             "ready": u64::from(app.trust.is_ready()),
             "miss": self.checked.map_or(3, |(_, miss)| miss),
             "hash": self.checked.as_ref().map(|(hash, _)| hash.as_slice()),
@@ -156,7 +197,8 @@ impl Probe {
         let finalized = app.l1().state().finalized;
         let l1_start = app.l1().state().calls.len();
         let polling = matches!(&req, Request::Echo(e) if matches!(e.message.as_str(),
-            "progress/poll" | "progress/missing" | "progress/latest"));
+            "progress/poll" | "progress/missing" | "progress/latest" |
+            "progress/reopen-missing" | "progress/reopen-ready"));
         let committing = matches!(&req, Request::Commit);
         let pending = app.pending.clone();
         if matches!(&req, Request::PrepareProposal(_) | Request::ProcessProposal(_)) &&
@@ -168,6 +210,32 @@ impl Probe {
         let reply = match &req {
             Request::Flush => app.handle(req).await?,
             Request::Echo(e) => self.echo(app, &e.message).await?,
+            Request::Query(q) if q.path == b"/status" && self.restarting(parent.last_height) => {
+                let reply = app.handle(req).await?;
+                let Response::Query(ref query) = reply else { unreachable!() };
+                let status: crate::app::Status = serde_json::from_slice(&query.value).unwrap();
+                let phases = [
+                    TrustPhase::Ready,
+                    TrustPhase::Acquiring,
+                    TrustPhase::CatchingUp,
+                    TrustPhase::Ready,
+                ];
+                assert_eq!(status.trust_phase, phases[self.status_reads]);
+                self.status_reads += 1;
+                reply
+            }
+            Request::Info(_) if self.restarting(parent.last_height) => {
+                assert_eq!(self.status_reads, 4);
+                assert!(app.trust.is_ready() && !self.handshake);
+                let start = app.engine().calls().len();
+                let reply = app.handle(req).await?;
+                let Response::Info(ref info) = reply else { unreachable!() };
+                assert_eq!(info.last_block_height.value(), parent.last_height);
+                assert_eq!(info.last_block_app_hash.as_bytes(), parent.parent.hash.as_slice());
+                assert!(NextBlock::writes_since(app, start).is_empty());
+                self.handshake = true;
+                reply
+            }
             Request::PrepareProposal(p) => {
                 assert!(proposer && self.prepared.is_none());
                 assert_eq!(p.height.value(), height);
@@ -222,10 +290,10 @@ impl Probe {
                 let id = p.hash;
                 let votes = &p.proposed_last_commit.as_ref().unwrap().votes;
                 // H134 uses B's live LastCommit. A's late vote can reach
-                // it by direct delivery (5) or consensus WAL replay (8).
+                // it by direct delivery (5) or consensus WAL replay (8 or 10).
                 let absent = match height {
                     133 => matches!(self.path, 2 | 4),
-                    134 => matches!(self.schedule, 3 | 6 | 7),
+                    134 => matches!(self.schedule, 3 | 6 | 7 | 9),
                     _ => unreachable!(),
                 };
                 let a = test_key(1).address().into_array();

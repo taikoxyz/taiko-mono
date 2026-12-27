@@ -15,7 +15,7 @@ import roster_wire
 import successor
 from check import REVISION, ROOT, changed, run, tlc
 from client import replay, stage
-from restart import compare, stock_consensus, typed
+from restart import build_launcher, compare, stock_consensus, typed
 from wait import index as index_inputs
 
 Row = namedtuple("Row", "mode event result app pending anchor signed saved response comet")
@@ -71,6 +71,8 @@ def main():
         stock = stock_consensus(client / "tools/etna-comet", "--build-wire",
                                 str(client / "crates/abci/etna-wire.test"))
         print(f"Etna ABCI at {revision} with {stock['module']}", flush=True)
+        if args.staking or args.signed_only:
+            build_launcher(client, extra=("progress_gate_test.go",))
         if args.signed_only:
             progress.verify(jar, client, roster_wire.stage_stores(revision, client), args.traces)
             return
