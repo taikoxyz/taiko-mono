@@ -10,6 +10,9 @@ import {
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
+import {
+    Proposal0030Forwarders as Forwarders
+} from "script/layer1/proposals/Proposal0030Forwarders.sol";
 import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
@@ -261,6 +264,84 @@ contract Proposal0030Test is Test {
         _assertActionFile("A", a);
         _assertActionFile("B", b);
         _assertActionFile("C", c);
+    }
+
+    /// @dev Nothing else ties the links, which are text, to the recorded forwarders.
+    function test_codediffLinks_compareEachForwarderWithWhatItReplaces() external {
+        _assertCodediff(
+            1, 0x79BC0Aada00fcF6E7AB514Bfeb093b5Fae3653e3, Forwarders.BRIDGED_ERC20_FORWARDER_L1
+        );
+        _assertCodediff(
+            1, 0x65666141a541423606365123Ed280AB16a09A2e1, Forwarders.BRIDGED_ERC20_FORWARDER_L1
+        );
+        _assertCodediff(
+            1, 0x9ccB9eBa4335096c5B64f050C3c734632D497c3b, Forwarders.BRIDGED_ERC20_FORWARDER_L1
+        );
+        _assertCodediff(
+            1, 0xC3310905E2BC9Cfb198695B75EF3e5B69C6A1Bf7, Forwarders.BRIDGED_ERC721_FORWARDER_L1
+        );
+        _assertCodediff(
+            1, 0xD9c9dB7519011437C54BCD32495c0347A410bc4D, Forwarders.BRIDGED_ERC721_FORWARDER_L1
+        );
+        _assertCodediff(
+            1, 0x35001aB6f53CF9fE583653Ca3F56cae75E8C385e, Forwarders.BRIDGED_ERC1155_FORWARDER_L1
+        );
+        _assertCodediff(
+            167_000,
+            0x0167000000000000000000000000000000010096,
+            Forwarders.BRIDGED_ERC20_FORWARDER_L2
+        );
+        _assertCodediff(
+            167_000,
+            0x98161D67f762A9E589E502348579FA38B1Ac47A8,
+            Forwarders.BRIDGED_ERC20_FORWARDER_L2
+        );
+        _assertCodediff(
+            167_000,
+            0xD6601cdea5857338EbdEE4CF38298aff43f01431,
+            Forwarders.BRIDGED_ERC20_FORWARDER_L2
+        );
+        _assertCodediff(
+            167_000,
+            0x0167000000000000000000000000000000010097,
+            Forwarders.BRIDGED_ERC721_FORWARDER_L2
+        );
+        _assertCodediff(
+            167_000,
+            0x0167000000000000000000000000000000010098,
+            Forwarders.BRIDGED_ERC1155_FORWARDER_L2
+        );
+        _assertCodediff(
+            167_000,
+            0x7dF8bfBf0f09e94200b6a158b421e2CCaCc4830F,
+            Forwarders.BRIDGED_ERC1155_FORWARDER_L2
+        );
+    }
+
+    /// @dev Requires the link in both the address file and the runbook.
+    function _assertCodediff(uint256 _chainId, address _old, address _forwarder) private {
+        string memory url = string.concat(
+            "https://codediff.taiko.xyz/?addr=",
+            vm.toString(_old),
+            "&newimpl=",
+            vm.toString(_forwarder),
+            "&chainid=",
+            vm.toString(_chainId)
+        );
+        string memory dir = "script/layer1/proposals/";
+        assertTrue(
+            vm.contains(
+                vm.readFile(string.concat(dir, "Proposal0030Forwarders.sol")),
+                string.concat(url, "\n")
+            ),
+            string.concat("Proposal0030Forwarders.sol: ", url)
+        );
+        assertTrue(
+            vm.contains(
+                vm.readFile(string.concat(dir, "Proposal0030.md")), string.concat(url, ")")
+            ),
+            string.concat("Proposal0030.md: ", url)
+        );
     }
 
     function _assertForwarderCheck(
