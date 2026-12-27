@@ -160,6 +160,12 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 	increaseOpts eventindexer.UpdateNFTBalanceOpts,
 	decreaseOpts eventindexer.UpdateNFTBalanceOpts,
 ) (increasedBalance *eventindexer.NFTBalance, decreasedBalance *eventindexer.NFTBalance, err error) {
+	// A self transfer changes no balance. Adding first could cap the amount, and a claim without
+	// any balance would stop the next start.
+	if isSelfTransfer(increaseOpts, decreaseOpts) {
+		return nil, nil, nil
+	}
+
 	retries := 10
 	for retries > 0 {
 		var replayed bool
@@ -176,11 +182,6 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 			if !applied {
 				replayed = true
 
-				return nil
-			}
-
-			// Adding first could cap the amount, and the subtraction would then lose the difference.
-			if isSelfTransfer(increaseOpts, decreaseOpts) {
 				return nil
 			}
 

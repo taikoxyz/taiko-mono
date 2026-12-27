@@ -147,13 +147,16 @@ are removed rather than kept as disabled features.
 
 Migration `20270906208859` merges duplicate `nft_balances` rows into the oldest
 row, adds a unique key for each holding, and widens `token_id` and `amount` to
-hold a uint256. Stop the indexer, run the migration, then start this version:
-MySQL copies the table and blocks writes, and older versions compare the new
-columns as numbers, which is slow and inexact. Earlier versions stored only the
-low 64 bits of a token ID or amount and could lose concurrent updates. The
-migration cannot recover those values. To correct them, [rebuild the
-chain](#rebuilding-one-chain) with this version.
+hold a uint256. Stop the indexer, back up the whole database, run the migration,
+then start this version: MySQL copies the table and blocks writes, and older
+versions compare the new columns as numbers, which is slow and inexact. Earlier
+versions stored only the low 64 bits of a token ID or amount and could lose
+concurrent updates. The migration cannot recover those values. To correct them,
+[rebuild the chain](#rebuilding-one-chain) with this version.
 
-The down migration restores `DECIMAL(65, 0)`. If a token ID or amount has more
-than 65 digits, it fails and does not change the table. To go back, delete those
-rows first, or restore a backup. Merged duplicates are not split again.
+To go back to an earlier version, stop the indexer and restore that backup, so
+that the balances, transfer claims, checkpoint and Goose version match. The down
+migration is not enough. Earlier versions cannot read a token ID or amount above
+the int64 maximum, and the down migration fails without a change if a value has
+more than 65 digits. Do not delete single holdings: their claims stay, so the
+indexer does not build them again.
