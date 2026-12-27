@@ -112,7 +112,6 @@ impl OperatorSetPoller {
         whitelist: &PreconfWhitelistInstance<DefaultProvider>,
     ) -> Result<HashSet<Address>> {
         let count: u8 = whitelist.operatorCount().call().await.map_err(|err| {
-            WhitelistPreconfirmationDriverMetrics::inc_whitelist_lookup_failure();
             WhitelistPreconfirmationDriverError::WhitelistLookup(format!(
                 "failed to fetch operatorCount: {err}"
             ))
@@ -121,7 +120,6 @@ impl OperatorSetPoller {
         // Fetch all proposer addresses in parallel.
         let proposer_futs = (0..count).map(|i| async move {
             whitelist.operatorMapping(U256::from(i)).call().await.map_err(|err| {
-                WhitelistPreconfirmationDriverMetrics::inc_whitelist_lookup_failure();
                 WhitelistPreconfirmationDriverError::WhitelistLookup(format!(
                     "failed to fetch operatorMapping({i}): {err}"
                 ))
@@ -139,7 +137,6 @@ impl OperatorSetPoller {
                     .await
                     .map(|info| info.sequencerAddress)
                     .map_err(|err| {
-                        WhitelistPreconfirmationDriverMetrics::inc_whitelist_lookup_failure();
                         WhitelistPreconfirmationDriverError::WhitelistLookup(format!(
                             "failed to fetch operators({proposer}): {err}"
                         ))

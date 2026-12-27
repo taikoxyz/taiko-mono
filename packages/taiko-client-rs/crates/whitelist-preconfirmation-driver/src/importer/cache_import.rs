@@ -3,7 +3,9 @@
 use std::time::Instant;
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
+use alloy_rpc_types_engine::INVALID_PAYLOAD_ATTRIBUTES_ERROR;
 use driver::{PreconfPayload, PreconfSubmissionOutcome};
+use rpc::RpcClientError;
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -304,6 +306,14 @@ fn classify_cached_driver_error(err: &driver::DriverError) -> CachedImportDispos
             EngineSubmissionError::EngineSyncing(_) |
             EngineSubmissionError::MissingPayloadId |
             EngineSubmissionError::MissingInsertedBlock(_) => CachedImportDisposition::Defer,
+            // An error answer means the engine is up, so the other envelopes can still import.
+            EngineSubmissionError::Rpc(RpcClientError::Rpc(err)) => match err.as_error_resp() {
+                Some(resp) if resp.code == i64::from(INVALID_PAYLOAD_ATTRIBUTES_ERROR) => {
+                    CachedImportDisposition::Drop
+                }
+                Some(_) => CachedImportDisposition::Defer,
+                None => CachedImportDisposition::Propagate,
+            },
             _ => CachedImportDisposition::Propagate,
         },
         _ => CachedImportDisposition::Propagate,

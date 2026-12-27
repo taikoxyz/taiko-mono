@@ -211,16 +211,11 @@ impl WhitelistApi for WhitelistApiService {
                 ))
             })?;
             self.state.record_end_of_sequencing(epoch, block_hash).await;
-            if let Err(err) = self
-                .eos_notification_tx
-                .send(EndOfSequencingNotification { current_epoch: epoch, end_of_sequencing: true })
-            {
-                warn!(
-                    error = %err,
-                    current_epoch = epoch,
-                    "failed to deliver end-of-sequencing websocket notification"
-                );
-            }
+            // Sending fails only while no websocket client is connected.
+            let _ = self.eos_notification_tx.send(EndOfSequencingNotification {
+                current_epoch: epoch,
+                end_of_sequencing: true,
+            });
         }
 
         crate::metrics::WhitelistPreconfirmationDriverMetrics::observe_build_preconf_block_duration(

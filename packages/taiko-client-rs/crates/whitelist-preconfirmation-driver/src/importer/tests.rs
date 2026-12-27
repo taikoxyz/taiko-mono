@@ -190,12 +190,20 @@ fn assert_rejected(case: &str, payload: &ExecutionPayloadV1, expected: &str) {
 #[test]
 fn classifies_cached_import_errors() {
     use CachedImportDisposition::{Defer, Drop, Propagate};
+    use alloy_provider::transport::{TransportError, TransportErrorKind};
+    use alloy_rpc_types_engine::INVALID_PAYLOAD_ATTRIBUTES_ERROR;
     use driver::{DriverError, sync::error::EngineSubmissionError};
 
     let expected = B256::from([0x11; 32]);
     let actual = B256::from([0x22; 32]);
     let injection_failed =
         |source| DriverError::PreconfInjectionFailed { block_number: 42, source }.into();
+    let engine_failed =
+        |err: TransportError| injection_failed(EngineSubmissionError::Rpc(err.into()));
+    let engine_answered = |code: i64| {
+        let answer = serde_json::json!({ "code": code, "message": "error" });
+        engine_failed(TransportError::ErrorResp(serde_json::from_value(answer).unwrap()))
+    };
 
     for (err, disposition) in [
         (WhitelistPreconfirmationDriverError::InvalidPayload("bad payload".to_string()), Drop),
@@ -215,6 +223,9 @@ fn classifies_cached_import_errors() {
             Drop,
         ),
         (injection_failed(EngineSubmissionError::MissingPayloadId), Defer),
+        (engine_answered(INVALID_PAYLOAD_ATTRIBUTES_ERROR.into()), Drop),
+        (engine_answered(-32603), Defer),
+        (engine_failed(TransportErrorKind::backend_gone()), Propagate),
     ] {
         assert_eq!(classify_cached_import_error(&err), disposition, "{err:?}");
     }

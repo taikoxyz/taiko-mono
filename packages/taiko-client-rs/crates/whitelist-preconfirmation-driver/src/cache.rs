@@ -258,14 +258,15 @@ impl EnvelopeCache {
         self.entries.remove(hash).map(|entry| entry.envelope)
     }
 
-    /// Returns all cached envelope hashes sorted by block number and hash.
+    /// Returns all cached envelope hashes sorted by block number, and by age at one height, so the
+    /// newest of several blocks at a height is imported last.
     pub fn sorted_hashes_by_block_number(&self) -> Vec<B256> {
         let mut hashes = self
             .entries
             .iter()
             .map(|(hash, entry)| (*hash, entry.envelope.execution_payload.block_number))
             .collect::<Vec<_>>();
-        hashes.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        hashes.sort_by_key(|(_, block_number)| *block_number);
         hashes.into_iter().map(|(hash, _)| hash).collect()
     }
 
@@ -358,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_cache_sort_tiebreak_is_deterministic() {
+    fn envelope_cache_sorts_blocks_at_one_height_by_age() {
         let mut cache = EnvelopeCache::with_capacity(4);
         let h1 = B256::from([0x11u8; 32]);
         let h2 = B256::from([0x22u8; 32]);
@@ -368,7 +369,7 @@ mod tests {
         cache.insert(Arc::new(sample_envelope(h1, 7)));
         cache.insert(Arc::new(sample_envelope(h3, 8)));
 
-        assert_eq!(cache.sorted_hashes_by_block_number(), vec![h1, h2, h3]);
+        assert_eq!(cache.sorted_hashes_by_block_number(), vec![h2, h1, h3]);
     }
 
     #[test]

@@ -1,8 +1,11 @@
 use bytes::Bytes;
 use http_body_util::Full;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio::sync::broadcast;
 
@@ -28,6 +31,8 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 #[derive(Clone)]
 struct MockApi {
     build_preconf_calls: Arc<AtomicUsize>,
+    /// How long a build takes before it counts as a call.
+    build_time: Duration,
     sync_ready: bool,
 }
 
@@ -37,6 +42,7 @@ impl WhitelistApi for MockApi {
         &self,
         _request: BuildPreconfBlockRequest,
     ) -> Result<BuildPreconfBlockResponse> {
+        tokio::time::sleep(self.build_time).await;
         self.build_preconf_calls.fetch_add(1, Ordering::SeqCst);
         Ok(BuildPreconfBlockResponse { block_header: Default::default() })
     }
@@ -87,7 +93,11 @@ fn test_config() -> WhitelistApiServerConfig {
 
 /// Start a server over an API that is ready to build blocks.
 async fn start_server(config: WhitelistApiServerConfig) -> WhitelistApiServer {
-    let api = MockApi { build_preconf_calls: Arc::default(), sync_ready: true };
+    let api = MockApi {
+        build_preconf_calls: Arc::default(),
+        build_time: Duration::ZERO,
+        sync_ready: true,
+    };
     WhitelistApiServer::start(config, Arc::new(api)).await.expect("server should start")
 }
 
@@ -101,7 +111,11 @@ async fn start_jwt_server() -> WhitelistApiServer {
 
 /// Mint an HS256 bearer token signed with `secret`, mirroring what API clients send.
 fn bearer_token(secret: &[u8]) -> String {
-    let claims = serde_json::json!({ "sub": "whitelist-preconfirmation-driver-test" });
+    token_with_claims(secret, serde_json::json!({ "sub": "whitelist-preconfirmation-driver-test" }))
+}
+
+/// Mint an HS256 token that carries `claims`, signed with `secret`.
+fn token_with_claims(secret: &[u8], claims: serde_json::Value) -> String {
     encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(secret))
         .expect("token should encode")
 }
@@ -155,7 +169,11 @@ async fn cors_layer_allows_configured_origin() {
 #[tokio::test]
 async fn preconf_blocks_is_rejected_when_not_sync_ready() {
     let build_preconf_calls = Arc::new(AtomicUsize::new(0));
-    let api = MockApi { build_preconf_calls: build_preconf_calls.clone(), sync_ready: false };
+    let api = MockApi {
+        build_preconf_calls: build_preconf_calls.clone(),
+        build_time: Duration::ZERO,
+        sync_ready: false,
+    };
     let server =
         WhitelistApiServer::start(test_config(), Arc::new(api)).await.expect("server should start");
 
@@ -168,6 +186,30 @@ async fn preconf_blocks_is_rejected_when_not_sync_ready() {
         .expect("request should succeed");
     assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
     assert_eq!(build_preconf_calls.load(Ordering::SeqCst), 0);
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_client_that_disconnects_does_not_stop_the_build() {
+    let build_preconf_calls = Arc::new(AtomicUsize::new(0));
+    let build_time = Duration::from_secs(1);
+    let api =
+        MockApi { build_preconf_calls: build_preconf_calls.clone(), build_time, sync_ready: true };
+    let server =
+        WhitelistApiServer::start(test_config(), Arc::new(api)).await.expect("server should start");
+
+    let error = reqwest::Client::new()
+        .post(format!("{}/preconfBlocks", server.http_url()))
+        .timeout(build_time / 2)
+        .body(sample_preconf_request())
+        .send()
+        .await
+        .expect_err("the client should give up before the build ends");
+    assert!(error.is_timeout(), "{error:?}");
+    assert_eq!(build_preconf_calls.load(Ordering::SeqCst), 0, "the build should still run");
+    tokio::time::sleep(build_time).await;
+    assert_eq!(build_preconf_calls.load(Ordering::SeqCst), 1);
 
     server.stop().await;
 }
@@ -217,6 +259,17 @@ fn jwt_auth_rejects_tokens_not_signed_with_configured_secret() {
     let malformed = bearer_headers("not-a-jwt");
     let err = auth.validate_headers(&malformed).expect_err("malformed token must fail");
     assert!(err.contains("invalid bearer token"));
+}
+
+#[test]
+fn jwt_auth_rejects_an_expired_token() {
+    let secret = b"test-secret";
+    let auth = JwtAuth::new(secret);
+    // 2001 and 2286.
+    for (exp, accepted) in [(1_000_000_000, false), (9_999_999_999_u64, true)] {
+        let headers = bearer_headers(&token_with_claims(secret, serde_json::json!({ "exp": exp })));
+        assert_eq!(auth.validate_headers(&headers).is_ok(), accepted, "exp {exp}");
+    }
 }
 
 #[tokio::test]

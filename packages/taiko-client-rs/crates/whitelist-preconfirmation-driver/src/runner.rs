@@ -149,6 +149,9 @@ impl WhitelistPreconfirmationDriverRunner {
             );
             Some(server)
         } else {
+            if self.config.rpc_listen_addr.is_some() {
+                warn!("no P2P signer key is configured; the REST server stays off");
+            }
             None
         };
 
