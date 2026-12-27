@@ -281,4 +281,22 @@ mod tests {
         assert_eq!(manifest.blocks[0].timestamp, 1_200);
         assert_eq!(manifest.blocks[0].coinbase, Address::repeat_byte(0xAA));
     }
+
+    /// Only this check stops an empty forced inclusion source from deriving no block.
+    #[test]
+    fn an_empty_forced_inclusion_manifest_is_refused() {
+        let ctx = ValidationContext {
+            parent_timestamp: 1_000,
+            parent_gas_limit: 30_000_000,
+            parent_block_number: 1,
+            parent_anchor_block_number: 90,
+            proposal_timestamp: 1_010,
+            origin_block_number: 100,
+            is_forced_inclusion: true,
+            fork_timestamp: 0,
+            chain_id: TAIKO_HOODI_CHAIN_ID,
+        };
+        let manifest = DerivationSourceManifest { blocks: vec![] };
+        assert_eq!(validate_source_manifest(&manifest, &ctx), Err(ValidationError::EmptyManifest));
+    }
 }

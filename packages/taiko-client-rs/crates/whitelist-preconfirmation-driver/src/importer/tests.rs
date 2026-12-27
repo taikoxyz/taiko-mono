@@ -201,6 +201,7 @@ fn classifies_cached_import_errors() {
         (WhitelistPreconfirmationDriverError::InvalidPayload("bad payload".to_string()), Drop),
         (WhitelistPreconfirmationDriverError::InvalidSignature("bad signature".to_string()), Drop),
         (WhitelistPreconfirmationDriverError::MissingInsertedBlock(42), Propagate),
+        (DriverError::EngineSyncing(42).into(), Defer),
         (DriverError::PreconfParentMismatch { block_number: 42, expected, actual }.into(), Defer),
         (DriverError::PreconfEnqueueTimeout { waited: Duration::from_secs(1) }.into(), Defer),
         (DriverError::PreconfResponseTimeout { waited: Duration::from_secs(12) }.into(), Defer),
