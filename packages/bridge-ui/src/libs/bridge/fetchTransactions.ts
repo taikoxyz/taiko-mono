@@ -25,7 +25,8 @@ async function fetchAllRelayerPages(
   const failedTxs: FailedBridgeTx[] = [];
 
   let firstPage = 0;
-  let lastPage = Number.MAX_SAFE_INTEGER;
+  let lastPage = 0;
+  let truncated = false;
 
   for (let page = 0; page <= lastPage; page++) {
     let pageTxs;
@@ -55,14 +56,17 @@ async function fetchAllRelayerPages(
     txs.push(...pageTxs);
     failedTxs.push(...pageFailedTxs);
 
-    lastPage = Math.min(lastPage, paginationInfo.max_page ?? page);
-    if (page === 0 && lastPage >= MAX_RELAYER_PAGES) {
-      firstPage = lastPage - MAX_RELAYER_PAGES + 1;
+    const maxPage = paginationInfo.max_page ?? page;
+    if (page === 0 && maxPage >= MAX_RELAYER_PAGES) {
+      firstPage = maxPage - MAX_RELAYER_PAGES + 1;
       page = firstPage - 1;
     }
+    // The history can grow during the fetch, so follow the latest page count up to the limit.
+    lastPage = Math.min(maxPage, firstPage + MAX_RELAYER_PAGES - 1);
+    truncated = firstPage > 0 || maxPage > lastPage;
   }
 
-  if (firstPage > 0) {
+  if (truncated) {
     log(`relayer history truncated at ${MAX_RELAYER_PAGES} pages for ${userAddress}`);
     return {
       txs,

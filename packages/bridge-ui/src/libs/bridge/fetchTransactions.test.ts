@@ -332,16 +332,29 @@ describe('fetchTransactions', () => {
   it.each([
     { lastPage: 9, requests: 10 },
     { lastPage: 11, requests: 11 },
-  ])('stops at page $lastPage when another page appears during the fetch', async ({ lastPage, requests }) => {
+  ])('stops at page $lastPage and warns when another page appears', async ({ lastPage, requests }) => {
     getAllByAddress.mockImplementation(async (_address, { page: index }) =>
       page([tx(String(index))], index === 0 ? lastPage : lastPage + 1),
     );
 
-    const { mergedTransactions } = await fetchTransactions(ADDRESS);
+    const { mergedTransactions, error } = await fetchTransactions(ADDRESS);
 
     expect(getAllByAddress).toHaveBeenCalledTimes(requests);
     expect(mergedTransactions[0].srcTxHash).toBe(String(lastPage));
     expect(mergedTransactions).toHaveLength(10);
+    expect(error).toBeInstanceOf(RelayerHistoryTruncatedError);
+  });
+
+  it('lists a transaction that starts a new page during the fetch', async () => {
+    getAllByAddress
+      .mockResolvedValueOnce(page([tx('0xa')], 1))
+      .mockResolvedValueOnce(page([tx('0xb')], 2))
+      .mockResolvedValueOnce(page([tx('0xc')], 2));
+
+    const { mergedTransactions, error } = await fetchTransactions(ADDRESS);
+
+    expect(mergedTransactions.map(({ srcTxHash }) => srcTxHash)).toEqual(['0xc', '0xb', '0xa']);
+    expect(error).toBeUndefined();
   });
 
   it('keeps page zero and its failed rows if the jump to recent history fails', async () => {
