@@ -58,7 +58,6 @@ contract Proposal0030MarkedERC20 is BridgedERC20V2 {
     }
 }
 
-/// @dev The ERC721 counterpart of `Proposal0030MarkedERC20`.
 contract Proposal0030MarkedERC721 is BridgedERC721 {
     uint256 public immutable proposal0030Marker;
 
@@ -67,7 +66,6 @@ contract Proposal0030MarkedERC721 is BridgedERC721 {
     }
 }
 
-/// @dev The ERC1155 counterpart of `Proposal0030MarkedERC20`.
 contract Proposal0030MarkedERC1155 is BridgedERC1155 {
     uint256 public immutable proposal0030Marker;
 
@@ -289,9 +287,7 @@ abstract contract Proposal0030ForkBase is Test {
     mapping(bytes32 key => uint256 state) private _slotState;
     uint256 private _diffRun;
 
-    // ---------------------------------------------------------------
     // Forks and chains
-    // ---------------------------------------------------------------
 
     /// @dev Forks Ethereum at block `L1_FORK_BLOCK`, or at the latest block when that is not set,
     /// or skips the test when no endpoint is configured.
@@ -329,9 +325,7 @@ abstract contract Proposal0030ForkBase is Test {
         });
     }
 
-    // ---------------------------------------------------------------
     // The listed proxies, per batch
-    // ---------------------------------------------------------------
 
     /// @dev The 22 proxies part A's Ethereum batch moves, in the order of `Proposal0030Tokens`.
     function _l1Proxies() internal pure returns (Proxy[] memory proxies_) {
@@ -383,9 +377,7 @@ abstract contract Proposal0030ForkBase is Test {
         }
     }
 
-    // ---------------------------------------------------------------
     // Prerequisite: Proposal0029
-    // ---------------------------------------------------------------
 
     /// @dev Whether the chain's vaults are beacons, which Proposal0029 makes them.
     function _proposal0029Executed(Network memory _c) internal view returns (bool executed_) {
@@ -500,9 +492,7 @@ abstract contract Proposal0030ForkBase is Test {
         return BridgedERC1155(_token).erc1155Vault();
     }
 
-    // ---------------------------------------------------------------
     // Forwarders
-    // ---------------------------------------------------------------
 
     /// @dev The chain's three recorded forwarders, deployed on the fork by the deploy script when
     /// the chain does not have them yet. Either way each must follow the vault of its chain and
@@ -647,9 +637,7 @@ abstract contract Proposal0030ForkBase is Test {
         });
     }
 
-    // ---------------------------------------------------------------
     // Building and delivering the batches
-    // ---------------------------------------------------------------
 
     function _harness(uint256 _part) internal returns (Proposal0030HarnessBase) {
         if (_part == 0) return new Proposal0030AHarness();
@@ -935,9 +923,7 @@ abstract contract Proposal0030ForkBase is Test {
         return (true, abi.decode(ret, (uint256)));
     }
 
-    // ---------------------------------------------------------------
     // Token state
-    // ---------------------------------------------------------------
 
     /// @dev Reads every proxy's state and checks the storage the forwarder will rely on.
     function _snapshot(Proxy[] memory _proxies)
@@ -1223,9 +1209,7 @@ abstract contract Proposal0030ForkBase is Test {
         }
     }
 
-    // ---------------------------------------------------------------
     // Forwarded tokens
-    // ---------------------------------------------------------------
 
     /// @dev Moves every legacy proxy of one standard on the chain to its forwarder, by the batch
     /// that does so: part A on Ethereum, the standard's part on Taiko.
@@ -1565,9 +1549,7 @@ abstract contract Proposal0030ForkBase is Test {
         (ok_, ret_) = _target.call(_data);
     }
 
-    // ---------------------------------------------------------------
     // Recorded storage accesses
-    // ---------------------------------------------------------------
 
     /// @dev What a batch may have written, from the accesses recorded while it ran:
     /// - per listed proxy, the only slots left with another value are the implementation slot
@@ -1842,9 +1824,7 @@ abstract contract Proposal0030ForkBase is Test {
         }
     }
 
-    // ---------------------------------------------------------------
     // Utilities
-    // ---------------------------------------------------------------
 
     function _view(address _target, string memory _sig) internal view returns (bytes memory) {
         (bool ok, bytes memory ret) = _target.staticcall(abi.encodeWithSignature(_sig));

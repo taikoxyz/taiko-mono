@@ -31,14 +31,9 @@ import { LibBytes } from "src/shared/libs/LibBytes.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
-/// @notice Rehearses Proposal0030's three parts against live Ethereum and Taiko state, through the
-/// contracts that will execute them: the DAO controller on Ethereum, and the bridge and the
-/// DelegateController on Taiko. `Proposal0030.t.sol` pins the encoding without an RPC.
-/// @dev Skipped unless `L1_FORK_URL` (Ethereum tests) or `L2_FORK_URL` (Taiko tests) is set. The
-/// tests fork the latest block, or the block `L1_FORK_BLOCK` or `L2_FORK_BLOCK` names: a named
-/// block lets forge's RPC cache serve repeated runs, which a rate-limited public endpoint needs.
-/// Proposal0030 requires Proposal0029: where that has not executed on the forked chain, a test
-/// executes Proposal0029's own batch first and logs that it did.
+/// @notice Rehearses all parts through the Ethereum DAO controller and the Taiko bridge.
+/// @dev Set L1_FORK_URL and L2_FORK_URL. Pin blocks with L1_FORK_BLOCK and L2_FORK_BLOCK.
+/// On older forks the rehearsal executes Proposal0029 first. Signal proofs are mocked.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// @dev One standard on one chain after its batch: every legacy proxy of the standard behind
@@ -60,9 +55,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     uint256 private constant _MARKER_NEXT = 0x0030;
     uint256 private constant _MARKER_OWN = 0x0031;
 
-    // ---------------------------------------------------------------
     // Forwarder deployment
-    // ---------------------------------------------------------------
 
     /// @notice The deploy script yields one forwarder per Ethereum vault, before Proposal0029 as
     /// well as after it, and each one's guard passes exactly for its own vault once the vaults
@@ -72,7 +65,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseDeployScript(_l1());
     }
 
-    /// @notice The Taiko counterpart of `test_l1_deployScript_deploysOneForwarderPerVault`.
     function test_l2_deployScript_deploysOneForwarderPerVault() external {
         if (!_selectL2()) return;
         _rehearseDeployScript(_l2());
@@ -128,7 +120,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         script.run();
     }
 
-    /// @notice The counterpart of `test_l1_deployScript_RevertWhen_RunOnTaiko`.
     function test_l2_deployScript_RevertWhen_RunOnEthereum() external {
         if (!_selectL1()) return;
         DeployProposal0030ForwardersL2 script = new DeployProposal0030ForwardersL2();
@@ -136,9 +127,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         script.run();
     }
 
-    // ---------------------------------------------------------------
     // The parts
-    // ---------------------------------------------------------------
 
     /// @notice Part A on Ethereum, executed by the DAO through the DAO controller, points the 13
     /// BridgedERC20 and 9 BridgedERC721 proxies at their forwarders, sends the Taiko batch, and
@@ -195,9 +184,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseL2Part(2, 61);
     }
 
-    // ---------------------------------------------------------------
     // Holdings from before the batch
-    // ---------------------------------------------------------------
 
     /// @notice Tokens held and approvals given on the 22 Ethereum tokens while they run their old
     /// implementations are still there after part A, and those approved can move the tokens.
@@ -211,24 +198,19 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertHoldingsUsable(proxies);
     }
 
-    /// @notice The same for the 19 ERC1155 tokens part A moves on Taiko.
     function test_l2_partA_keepsEarlierBalancesAndApprovalsUsable() external {
         _rehearseHoldings(0);
     }
 
-    /// @notice The same for the 33 ERC20 tokens part B moves on Taiko.
     function test_l2_partB_keepsEarlierBalancesAndApprovalsUsable() external {
         _rehearseHoldings(1);
     }
 
-    /// @notice The same for the 61 ERC721 tokens part C moves on Taiko.
     function test_l2_partC_keepsEarlierBalancesAndApprovalsUsable() external {
         _rehearseHoldings(2);
     }
 
-    // ---------------------------------------------------------------
     // The guard: Proposal0029 first
-    // ---------------------------------------------------------------
 
     /// @notice Executed before Proposal0029, part A's Ethereum batch reverts as a whole at its
     /// first action, the `checkBeacon` of the ERC20 forwarder, and moves no proxy. Skipped once
@@ -317,9 +299,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    // ---------------------------------------------------------------
     // The guard: every forwarder against its vault
-    // ---------------------------------------------------------------
 
     /// @notice With two forwarder addresses swapped in the configuration, part A's Ethereum batch
     /// reverts with `BTF_BEACON_MISMATCH` at the first forwarder that follows another vault, and
@@ -410,9 +390,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    // ---------------------------------------------------------------
     // The forwarders are deployed first
-    // ---------------------------------------------------------------
 
     /// @notice The forwarders' addresses are known before they are deployed, so the proposals can
     /// be too. `checkBeacon` does not stop a batch that runs that early, because a call to an
@@ -435,8 +413,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertAtForwarders(proxies, forwarders);
     }
 
-    /// @notice The Taiko counterpart, for each part: the message stays RETRIABLE with no proxy
-    /// moved, and anyone can retry it successfully once the forwarders are there.
+    /// @notice No proxy moves until a relay succeeds after deployment.
     function test_l2_parts_stayRetriableUntilTheForwardersAreDeployed() external {
         (bool forked,, address[3] memory forwarders) = _prepare(false);
         if (!forked) return;
@@ -469,9 +446,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    // ---------------------------------------------------------------
     // Why the batches use `upgradeTo`
-    // ---------------------------------------------------------------
 
     /// @notice The legacy implementations run OpenZeppelin 4.9, whose `upgradeToAndCall` always
     /// delegatecalls the new implementation, even with empty data. With empty data that call is
@@ -484,8 +459,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertEmptyUpgradeToAndCallReverts(c, _l1Proxies(), forwarders);
     }
 
-    /// @notice The Taiko counterpart of `test_l1_upgradeToAndCall_RevertWhen_DataIsEmpty`, on
-    /// every one of the 113 Taiko proxies.
     function test_l2_upgradeToAndCall_RevertWhen_DataIsEmpty() external {
         (bool forked, Network memory c, address[3] memory forwarders) = _prepare(false);
         if (!forked) return;
@@ -494,9 +467,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    // ---------------------------------------------------------------
     // Forwarded tokens
-    // ---------------------------------------------------------------
 
     /// @notice After part A, each of the 22 Ethereum tokens runs the implementation its vault
     /// names, and every ERC20, formerly version 1 or not, accepts a signed `permit`.
@@ -507,7 +478,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertRunTheVaultsImplementation(c, _l1Proxies(), forwarders);
     }
 
-    /// @notice The Taiko counterpart, after parts A, B and C, on all 113 tokens.
     function test_l2_forwardedTokens_runTheImplementationTheirVaultNames() external {
         (bool forked, Network memory c, address[3] memory forwarders) = _prepare(false);
         if (!forked) return;
@@ -526,24 +496,19 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertEveryProxyCanLeaveAndReturn(c, _l1Proxies(), forwarders);
     }
 
-    /// @notice The same for the 19 ERC1155 tokens part A moves on Taiko.
     function test_l2_partA_everyProxyCanLeaveItsForwarderAndReturn() external {
         _rehearseLeaveAndReturn(0);
     }
 
-    /// @notice The same for the 33 ERC20 tokens part B moves on Taiko.
     function test_l2_partB_everyProxyCanLeaveItsForwarderAndReturn() external {
         _rehearseLeaveAndReturn(1);
     }
 
-    /// @notice The same for the 61 ERC721 tokens part C moves on Taiko.
     function test_l2_partC_everyProxyCanLeaveItsForwarderAndReturn() external {
         _rehearseLeaveAndReturn(2);
     }
 
-    // ---------------------------------------------------------------
     // One vault upgrade switches every token
-    // ---------------------------------------------------------------
 
     /// @notice What Proposal0030 is for. One `upgradeTo` on Ethereum's ERC20Vault switches every
     /// legacy BridgedERC20 and a token the vault deployed after Proposal0029 to the next
@@ -572,9 +537,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseVaultSwitch(false, Kind.ERC1155);
     }
 
-    // ---------------------------------------------------------------
     // One token leaves its forwarder
-    // ---------------------------------------------------------------
 
     /// @notice The owner can still run a single Ethereum ERC20 on an implementation of its own:
     /// the token leaves the forwarder, stops following the vault while its siblings keep
@@ -583,29 +546,23 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseSingleTokenExit(true, Kind.ERC20);
     }
 
-    /// @notice The same for one Ethereum ERC721.
     function test_l1_singleErc721_leavesItsForwarderAndReturns() external {
         _rehearseSingleTokenExit(true, Kind.ERC721);
     }
 
-    /// @notice The same for one Taiko ERC20.
     function test_l2_singleErc20_leavesItsForwarderAndReturns() external {
         _rehearseSingleTokenExit(false, Kind.ERC20);
     }
 
-    /// @notice The same for one Taiko ERC721.
     function test_l2_singleErc721_leavesItsForwarderAndReturns() external {
         _rehearseSingleTokenExit(false, Kind.ERC721);
     }
 
-    /// @notice The same for one Taiko ERC1155.
     function test_l2_singleErc1155_leavesItsForwarderAndReturns() external {
         _rehearseSingleTokenExit(false, Kind.ERC1155);
     }
 
-    // ---------------------------------------------------------------
     // The vault stops naming an implementation
-    // ---------------------------------------------------------------
 
     /// @notice If Ethereum's ERC20Vault named an address without code, every forwarded call would
     /// revert with `BTF_INVALID_IMPL` rather than succeed without doing anything, and the owner
@@ -615,29 +572,23 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseBeaconFailure(true, Kind.ERC20);
     }
 
-    /// @notice The same for Ethereum's ERC721Vault.
     function test_l1_erc721_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
         _rehearseBeaconFailure(true, Kind.ERC721);
     }
 
-    /// @notice The same for Taiko's ERC20Vault.
     function test_l2_erc20_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
         _rehearseBeaconFailure(false, Kind.ERC20);
     }
 
-    /// @notice The same for Taiko's ERC721Vault.
     function test_l2_erc721_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
         _rehearseBeaconFailure(false, Kind.ERC721);
     }
 
-    /// @notice The same for Taiko's ERC1155Vault.
     function test_l2_erc1155_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
         _rehearseBeaconFailure(false, Kind.ERC1155);
     }
 
-    // ---------------------------------------------------------------
     // Inventory
-    // ---------------------------------------------------------------
 
     /// @notice Every contract Ethereum's vaults ever created is either a listed legacy proxy or a
     /// beacon proxy of its vault, and every listed proxy was created by its vault: no legacy
@@ -647,16 +598,12 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _assertInventory(_l1(), [uint256(13), 9, 0]);
     }
 
-    /// @notice The Taiko counterpart of
-    /// `test_l1_inventory_listsExactlyTheLegacyProxiesOfTheVaults`.
     function test_l2_inventory_listsExactlyTheLegacyProxiesOfTheVaults() external {
         if (!_selectL2()) return;
         _assertInventory(_l2(), [uint256(33), 61, 19]);
     }
 
-    // ---------------------------------------------------------------
     // Dryruns
-    // ---------------------------------------------------------------
 
     /// @notice What `P=0030A pnpm proposal:dryrun:l1` runs: part A's whole Ethereum batch,
     /// including the `sendMessage`, through the DAO controller's `dryrun`.
@@ -686,9 +633,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    // ---------------------------------------------------------------
     // Gas
-    // ---------------------------------------------------------------
 
     /// @notice Part A's Ethereum batch, as the DAO executes it through the DAO controller, with
     /// every account and storage slot cold.
@@ -791,9 +736,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         console2.log("forwarding overhead: warm", gas[1][1] - gas[2][1]);
     }
 
-    // ---------------------------------------------------------------
     // Private Functions
-    // ---------------------------------------------------------------
 
     /// @dev Forks one chain and brings it to the state Proposal0030 requires: Proposal0029
     /// executed and the forwarders deployed.

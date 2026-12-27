@@ -19,30 +19,13 @@ import { Controller } from "src/shared/governance/Controller.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
-/// @notice Pins Proposal0030's three parts without an RPC: which proxies each part points at a
-/// forwarder, which forwarders each batch checks against their vault first, how every action is
-/// encoded, how the L2 batch is wrapped, and the payload sizes and gas limits the gas analysis in
-/// Proposal0030.md rests on.
-/// `Proposal0030Fork.t.sol` rehearses the same parts against live state.
+/// @notice Checks the proxy lists, encoded actions and gas budgets for Proposal0030A, B and C.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030Test is Test {
-    /// @dev One batch as one controller executes it, with what it may touch on its chain. The
-    /// arrays are ordered ERC20, ERC721, ERC1155.
-    struct Batch {
-        string name;
-        Controller.Action[] actions;
-        address[3] vaults;
-        address[3] forwarders;
-        address[][3] proxies;
-    }
-
     // EIP-7825 caps every transaction at 2^24 gas.
     uint256 private constant _TX_GAS_CAP = 16_777_216;
 
-    // The largest payload a part's single Aragon action may carry. `Multisig.execute` stores the
-    // payload a second time in one transaction; measured on a mainnet fork at about 620 gas per
-    // byte for the largest of these payloads (Proposal0030.md), so 15,000 bytes is about 9,300,000
-    // gas, 55% of the cap.
+    // The Osaka rehearsal measured about 620 gas per byte in Multisig.execute.
     uint256 private constant _MAX_DAO_ACTION_BYTES = 15_000;
 
     // Taiko tokens the vault did not deploy, which no part may touch.
@@ -70,10 +53,6 @@ contract Proposal0030Test is Test {
         c = new Proposal0030CHarness();
     }
 
-    // ---------------------------------------------------------------
-    // Token lists
-    // ---------------------------------------------------------------
-
     function test_tokenLists_haveTheEnumeratedSizes() external pure {
         assertEq(Tokens.l1Erc20V1().length, 4);
         assertEq(Tokens.l1Erc20V2().length, 9);
@@ -97,14 +76,9 @@ contract Proposal0030Test is Test {
         }
     }
 
-    // ---------------------------------------------------------------
-    // Coverage and encoding
-    // ---------------------------------------------------------------
-
-    /// @notice Every batch is laid out as reviewed: first one `checkBeacon(vault)` call on each
-    /// forwarder it installs, then one upgrade per listed proxy, each on its own chain, to the
-    /// forwarder of its standard, with `init2()` exactly for the version-1 ERC20 proxies.
-    function test_parts_upgradeEveryListedProxyOnceWithTheRightCall() external view {
+    /// @notice Pin each batch in execution order, including the vault checks before any upgrade.
+    function test_parts_checkBeaconsThenUpgradeEachProxyWithTheRightCall() external view {
+        assertEq(BridgedTokenForwarder.checkBeacon.selector, bytes4(0x26a2541a));
         Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
 
@@ -134,99 +108,27 @@ contract Proposal0030Test is Test {
         _assertForwarderCheck(l2C[0], l2.erc721, L2.ERC721_VAULT);
         _assertUpgradeCalls(l2C, 1, Tokens.l2Erc721(), l2.erc721, false);
         assertEq(l2C.length, 62);
-
-        // The five forwarder checks are not upgrades: the parts still upgrade exactly the 135
-        // listed proxies.
-        uint256 forwarderChecks = 2 + 1 + 1 + 1;
-        assertEq(
-            l1Actions.length + l2A.length + l2B.length + l2C.length - forwarderChecks,
-            _allListed().length
-        );
     }
 
-    /// @notice The guard actions, byte for byte. Each is a call to the forwarder the batch is about
-    /// to install, `checkBeacon` with the vault whose tokens move there, so a forwarder recorded
-    /// under the wrong standard stops its batch before the first upgrade.
-    function test_parts_guardEachBatchWithCheckBeaconOnTheForwardersTheyInstall() external view {
-        Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
-        Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
-        assertEq(BridgedTokenForwarder.checkBeacon.selector, bytes4(0x26a2541a));
-
-        Controller.Action[] memory l1Actions = a.exposedBuildL1Actions(l1);
-        assertEq(l1Actions[0].target, l1.erc20, "part A L1 action 0 target");
-        assertEq(l1Actions[0].value, 0, "part A L1 action 0 value");
-        assertEq(
-            l1Actions[0].data,
-            abi.encodeWithSelector(bytes4(0x26a2541a), L1.ERC20_VAULT),
-            "part A L1 action 0 calldata"
-        );
-        assertEq(l1Actions[1].target, l1.erc721, "part A L1 action 1 target");
-        assertEq(l1Actions[1].value, 0, "part A L1 action 1 value");
-        assertEq(
-            l1Actions[1].data,
-            abi.encodeWithSelector(bytes4(0x26a2541a), L1.ERC721_VAULT),
-            "part A L1 action 1 calldata"
-        );
-
-        (,, Controller.Action[] memory l2A) = a.exposedBuildL2Actions(l2);
-        assertEq(l2A[0].target, l2.erc1155, "part A L2 action 0 target");
-        assertEq(l2A[0].value, 0, "part A L2 action 0 value");
-        assertEq(
-            l2A[0].data,
-            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC1155_VAULT),
-            "part A L2 action 0 calldata"
-        );
-
-        (,, Controller.Action[] memory l2B) = b.exposedBuildL2Actions(l2);
-        assertEq(l2B[0].target, l2.erc20, "part B L2 action 0 target");
-        assertEq(l2B[0].value, 0, "part B L2 action 0 value");
-        assertEq(
-            l2B[0].data,
-            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC20_VAULT),
-            "part B L2 action 0 calldata"
-        );
-
-        (,, Controller.Action[] memory l2C) = c.exposedBuildL2Actions(l2);
-        assertEq(l2C[0].target, l2.erc721, "part C L2 action 0 target");
-        assertEq(l2C[0].value, 0, "part C L2 action 0 value");
-        assertEq(
-            l2C[0].data,
-            abi.encodeWithSelector(bytes4(0x26a2541a), L2.ERC721_VAULT),
-            "part C L2 action 0 calldata"
-        );
-
-        // No batch carries a second guard further down.
-        Batch[4] memory batches = _batches();
-        uint256[4] memory guards = [uint256(2), 1, 1, 1];
-        for (uint256 i; i < batches.length; ++i) {
-            uint256 found;
-            for (uint256 j; j < batches[i].actions.length; ++j) {
-                if (_isForwarderCheck(batches[i].actions[j])) {
-                    assertLt(
-                        j, guards[i], string.concat(batches[i].name, ": guard after an upgrade")
-                    );
-                    ++found;
-                }
-            }
-            assertEq(found, guards[i], string.concat(batches[i].name, ": guard count"));
-        }
-    }
-
-    /// @notice Counted independently of where an action sits in its batch: across the four
-    /// batches every listed proxy is the target of exactly one upgrade, and no action is anything
-    /// but a forwarder check or an upgrade of a listed proxy.
+    /// @notice Count upgrades independently of their positions using the recorded addresses.
     function test_parts_upgradeEachListedProxyExactlyOnceAcrossAllBatches() external view {
+        Controller.Action[][4] memory batches;
+        batches[0] = a.exposedBuildL1Actions();
+        (,, batches[1]) = a.exposedBuildL2Actions();
+        (,, batches[2]) = b.exposedBuildL2Actions();
+        (,, batches[3]) = c.exposedBuildL2Actions();
+
         address[] memory all = _allListed();
         uint256[] memory upgrades = new uint256[](all.length);
-        Batch[4] memory batches = _batches();
-
         uint256 total;
         for (uint256 i; i < batches.length; ++i) {
-            Controller.Action[] memory actions = batches[i].actions;
+            Controller.Action[] memory actions = batches[i];
             for (uint256 j; j < actions.length; ++j) {
-                if (_isForwarderCheck(actions[j])) continue;
+                if (bytes4(actions[j].data) == BridgedTokenForwarder.checkBeacon.selector) {
+                    continue;
+                }
                 uint256 at = _indexOf(all, actions[j].target);
-                assertLt(at, all.length, string.concat(batches[i].name, ": unlisted target"));
+                assertLt(at, all.length, "unlisted upgrade target");
                 ++upgrades[at];
                 ++total;
             }
@@ -238,28 +140,7 @@ contract Proposal0030Test is Test {
         }
     }
 
-    /// @notice A proxy pointed at a forwarder whose vault is not a beacon yet reverts on every
-    /// call, and one pointed at another standard's forwarder runs the wrong token logic. So every
-    /// batch checks, before its first upgrade, the forwarder of each standard it moves against
-    /// that standard's vault, sends each proxy to the forwarder checked for its standard, and
-    /// checks no forwarder it does not install: a check on an unrelated one would only add a way
-    /// for the batch to fail.
-    function test_parts_checkEveryForwarderTheyInstallBeforeTheFirstUpgrade() external view {
-        Batch[4] memory batches = _batches();
-        for (uint256 i; i < batches.length; ++i) {
-            _assertForwarderChecks(batches[i]);
-        }
-
-        // Pinned on top of the rule above: which standards each batch checks today.
-        _assertChecked(batches[0], [true, true, false]);
-        _assertChecked(batches[1], [false, false, true]);
-        _assertChecked(batches[2], [true, false, false]);
-        _assertChecked(batches[3], [false, true, false]);
-    }
-
-    /// @notice Each part is what `BuildProposal` submits: its L1 actions, then one `sendMessage`
-    /// from the DAO controller to the DelegateController, unordered (execution id 0), carrying no
-    /// value or fee, relayable by anyone and processable by the permissionless executor.
+    /// @notice Each proposal sends one unordered, zero-fee message to the DelegateController.
     function test_parts_wrapTheL2BatchInOneUnorderedMessage() external view {
         Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
@@ -298,10 +179,6 @@ contract Proposal0030Test is Test {
         }
     }
 
-    // ---------------------------------------------------------------
-    // Recorded forwarders
-    // ---------------------------------------------------------------
-
     /// @notice No part can be generated while a forwarder of its chain is missing, whether or not
     /// the part uses that forwarder.
     function test_RevertWhen_AForwarderIsMissing() external {
@@ -332,11 +209,7 @@ contract Proposal0030Test is Test {
         }
     }
 
-    /// @notice Each recorded forwarder is where the deploy script puts it: at the CREATE2 address
-    /// of this repository's `BridgedTokenForwarder` built for the vault of its chain and standard.
-    /// Fails when the forwarder's source or the compiler setup changes. Until the forwarders are
-    /// deployed, record the new addresses in `Proposal0030Forwarders` and generate the action files
-    /// again; once they are, the addresses are final and this test has done its work.
+    /// @notice Catch changes to the forwarder creation code before deploying or submitting.
     function test_recordedForwarders_areTheCreate2AddressesOfThisBuild() external view {
         Proposal0030Base.Forwarders memory l1 = a.exposedL1Forwarders();
         assertEq(l1.erc20, _create2Forwarder(L1.ERC20_VAULT), "Ethereum ERC20 forwarder");
@@ -375,24 +248,18 @@ contract Proposal0030Test is Test {
         }
     }
 
-    // ---------------------------------------------------------------
-    // Gas
-    // ---------------------------------------------------------------
-
-    /// @notice The payload each part's Aragon proposal stores. Sizes do not depend on the
-    /// forwarder addresses. A change that grows a part past the limit needs the Aragon flow
-    /// re-measured (Proposal0030.md) before it is trusted.
+    /// @notice Pin the payload sizes used in the Aragon gas estimate.
     function test_daoActionPayloads_stayWellUnderTheTransactionGasCap() external view {
         Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
         Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
 
-        assertEq(a.exposedDaoActionData(l1, l2).length, 11_172, "part A payload moved");
-        assertEq(b.exposedDaoActionData(l1, l2).length, 9988, "part B payload moved");
-        assertEq(c.exposedDaoActionData(l1, l2).length, 14_820, "part C payload moved");
-
-        assertLe(a.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
-        assertLe(b.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
-        assertLe(c.exposedDaoActionData(l1, l2).length, _MAX_DAO_ACTION_BYTES);
+        Proposal0030HarnessBase[3] memory parts = _parts();
+        uint256[3] memory sizes = [uint256(11_172), 9988, 14_820];
+        for (uint256 i; i < parts.length; ++i) {
+            uint256 size = parts[i].exposedDaoActionData(l1, l2).length;
+            assertEq(size, sizes[i], "payload size changed");
+            assertLe(size, _MAX_DAO_ACTION_BYTES);
+        }
     }
 
     /// @notice Each message's invocation budget, its gas limit minus the bridge's own minimum,
@@ -404,22 +271,11 @@ contract Proposal0030Test is Test {
         _assertL2Budget(c, 14_052, _L2_GAS_C);
     }
 
-    // ---------------------------------------------------------------
-    // Action files
-    // ---------------------------------------------------------------
-
-    /// @dev Each `Proposal0030x.action.md` is the payload the DAO executes, generated out of band
-    /// by `P=0030x pnpm proposal`. This compares the committed calldata against what the part
-    /// builds now.
     function test_actionFiles_MatchTheBuiltCalldata() external {
         _assertActionFile("A", a);
         _assertActionFile("B", b);
         _assertActionFile("C", c);
     }
-
-    // ---------------------------------------------------------------
-    // Helpers
-    // ---------------------------------------------------------------
 
     function _assertForwarderCheck(
         Controller.Action memory _action,
@@ -438,12 +294,6 @@ contract Proposal0030Test is Test {
         );
     }
 
-    /// @dev Whether an action calls `checkBeacon`, whatever its target and argument.
-    function _isForwarderCheck(Controller.Action memory _action) private pure returns (bool) {
-        return _action.data.length >= 4
-            && bytes4(_action.data) == BridgedTokenForwarder.checkBeacon.selector;
-    }
-
     function _assertUpgradeCalls(
         Controller.Action[] memory _actions,
         uint256 _from,
@@ -459,80 +309,6 @@ contract Proposal0030Test is Test {
             assertEq(action.target, _proxies[i], "target");
             assertEq(action.value, 0, "value");
             assertEq(action.data, _upgradeCall(_forwarder, _withInit2), "calldata");
-        }
-    }
-
-    /// @dev Walks one batch in execution order. An action is either the check of one standard's
-    /// forwarder against that standard's vault, or the upgrade of a proxy listed for the batch's
-    /// chain to the forwarder checked for its standard; nothing else may appear.
-    function _assertForwarderChecks(Batch memory _batch) private pure {
-        bool[3] memory checked;
-        bool[3] memory moved;
-
-        for (uint256 i; i < _batch.actions.length; ++i) {
-            Controller.Action memory action = _batch.actions[i];
-            string memory at = string.concat(_batch.name, " action ", vm.toString(i));
-            assertEq(action.value, 0, string.concat(at, ": value"));
-
-            if (_isForwarderCheck(action)) {
-                uint256 checkedStandard = _standardOfForwarder(_batch, action.target);
-                assertLt(checkedStandard, 3, string.concat(at, ": checks no forwarder"));
-                assertEq(
-                    action.data,
-                    abi.encodeCall(
-                        BridgedTokenForwarder.checkBeacon, (_batch.vaults[checkedStandard])
-                    ),
-                    string.concat(at, ": forwarder checked against another standard's vault")
-                );
-                assertFalse(
-                    checked[checkedStandard], string.concat(at, ": forwarder checked twice")
-                );
-                assertFalse(
-                    moved[0] || moved[1] || moved[2],
-                    string.concat(at, ": forwarder check after an upgrade")
-                );
-                checked[checkedStandard] = true;
-                continue;
-            }
-
-            uint256 standard = _standardOfProxy(_batch, action.target);
-            assertLt(standard, 3, string.concat(at, ": not a proxy listed for this chain"));
-            assertTrue(
-                checked[standard], string.concat(at, ": moved before its forwarder is checked")
-            );
-            bytes32 data = keccak256(action.data);
-            address forwarder = _batch.forwarders[standard];
-            assertTrue(
-                data == keccak256(_upgradeCall(forwarder, false))
-                    || data == keccak256(_upgradeCall(forwarder, true)),
-                string.concat(at, ": not an upgrade to the forwarder checked for its standard")
-            );
-            moved[standard] = true;
-        }
-
-        for (uint256 s; s < 3; ++s) {
-            assertEq(
-                checked[s],
-                moved[s],
-                string.concat(_batch.name, ": checks a forwarder it does not install")
-            );
-        }
-    }
-
-    /// @dev Asserts which of the batch's ERC20, ERC721 and ERC1155 forwarders it checks against
-    /// their vault.
-    function _assertChecked(Batch memory _batch, bool[3] memory _expected) private pure {
-        for (uint256 s; s < 3; ++s) {
-            bytes32 check =
-                keccak256(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_batch.vaults[s])));
-            bool checked;
-            for (uint256 i; i < _batch.actions.length; ++i) {
-                Controller.Action memory action = _batch.actions[i];
-                if (action.target == _batch.forwarders[s] && keccak256(action.data) == check) {
-                    checked = true;
-                }
-            }
-            assertEq(checked, _expected[s], string.concat(_batch.name, ": check set moved"));
         }
     }
 
@@ -611,67 +387,8 @@ contract Proposal0030Test is Test {
             : abi.encodeCall(UUPSUpgradeable.upgradeTo, (_forwarder));
     }
 
-    /// @dev The four batches, built against stand-in forwarders: part A on Ethereum, then parts A,
-    /// B and C on Taiko. Parts B and C have no L1 actions.
-    function _batches() private view returns (Batch[4] memory batches_) {
-        Proposal0030Base.Forwarders memory l1 = _standIns(0x10);
-        Proposal0030Base.Forwarders memory l2 = _standIns(0x20);
-
-        batches_[0].name = "part A on Ethereum";
-        batches_[0].actions = a.exposedBuildL1Actions(l1);
-        batches_[0].vaults = [L1.ERC20_VAULT, L1.ERC721_VAULT, L1.ERC1155_VAULT];
-        batches_[0].forwarders = [l1.erc20, l1.erc721, l1.erc1155];
-        batches_[0].proxies[0] = _concat(Tokens.l1Erc20V1(), Tokens.l1Erc20V2());
-        batches_[0].proxies[1] = Tokens.l1Erc721();
-        batches_[0].proxies[2] = new address[](0);
-
-        Proposal0030HarnessBase[3] memory parts = _parts();
-        string[3] memory names = ["part A on Taiko", "part B on Taiko", "part C on Taiko"];
-        for (uint256 p; p < parts.length; ++p) {
-            Batch memory batch = batches_[p + 1];
-            batch.name = names[p];
-            (,, batch.actions) = parts[p].exposedBuildL2Actions(l2);
-            batch.vaults = [L2.ERC20_VAULT, L2.ERC721_VAULT, L2.ERC1155_VAULT];
-            batch.forwarders = [l2.erc20, l2.erc721, l2.erc1155];
-            batch.proxies[0] = _concat(Tokens.l2Erc20V1(), Tokens.l2Erc20V2());
-            batch.proxies[1] = Tokens.l2Erc721();
-            batch.proxies[2] = Tokens.l2Erc1155();
-        }
-    }
-
     function _parts() private view returns (Proposal0030HarnessBase[3] memory) {
         return [Proposal0030HarnessBase(a), Proposal0030HarnessBase(b), Proposal0030HarnessBase(c)];
-    }
-
-    /// @dev The standard (0 ERC20, 1 ERC721, 2 ERC1155) whose forwarder on the batch's chain is
-    /// `_forwarder`, or 3.
-    function _standardOfForwarder(
-        Batch memory _batch,
-        address _forwarder
-    )
-        private
-        pure
-        returns (uint256)
-    {
-        for (uint256 s; s < 3; ++s) {
-            if (_batch.forwarders[s] == _forwarder) return s;
-        }
-        return 3;
-    }
-
-    /// @dev The standard under which `_proxy` is listed for the batch's chain, or 3.
-    function _standardOfProxy(
-        Batch memory _batch,
-        address _proxy
-    )
-        private
-        pure
-        returns (uint256)
-    {
-        for (uint256 s; s < 3; ++s) {
-            if (_indexOf(_batch.proxies[s], _proxy) < _batch.proxies[s].length) return s;
-        }
-        return 3;
     }
 
     /// @dev The index of `_item` in `_list`, or the list's length.
@@ -715,23 +432,6 @@ contract Proposal0030Test is Test {
             for (uint256 j; j < lists[i].length; ++j) {
                 all_[k++] = lists[i][j];
             }
-        }
-    }
-
-    function _concat(
-        address[] memory _a,
-        address[] memory _b
-    )
-        private
-        pure
-        returns (address[] memory c_)
-    {
-        c_ = new address[](_a.length + _b.length);
-        for (uint256 i; i < _a.length; ++i) {
-            c_[i] = _a[i];
-        }
-        for (uint256 i; i < _b.length; ++i) {
-            c_[_a.length + i] = _b[i];
         }
     }
 }
