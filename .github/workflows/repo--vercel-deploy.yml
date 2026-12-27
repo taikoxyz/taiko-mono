@@ -64,10 +64,12 @@ jobs:
 
       # The build runs project and dependency code, and the whole job can sign in to Vercel. So the
       # build runs in a container without the token and the OIDC variables, on a copy of the
-      # checkout. A separate job would need an artifact, and the build output holds private values.
+      # checkout without the OIDC token that `vercel pull` saves. A separate job would need an
+      # artifact, and the build output holds private values.
       - name: Build Project Artifacts
         run: |
           cp -a "$GITHUB_WORKSPACE" "$RUNNER_TEMP/build"
+          sed -i '/^VERCEL_OIDC_TOKEN=/d' "$RUNNER_TEMP"/build/.vercel/.env.*.local
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             --volume "$RUNNER_TEMP/build:/build" \
