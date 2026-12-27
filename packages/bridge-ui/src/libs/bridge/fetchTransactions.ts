@@ -13,7 +13,7 @@ import { type BridgeTransaction, MessageStatus } from './types';
 const log = getLogger('bridge:fetchTransactions');
 
 const RELAYER_PAGE_SIZE = 500;
-// Backstop against unbounded relayer histories; each page is one API call
+// A long history needs one extra request for the page count.
 const MAX_RELAYER_PAGES = 10;
 
 async function fetchAllRelayerPages(
@@ -25,7 +25,7 @@ async function fetchAllRelayerPages(
   const failedTxs: FailedBridgeTx[] = [];
 
   let firstPage = 0;
-  let lastPage = 0;
+  let lastPage = Number.MAX_SAFE_INTEGER;
 
   for (let page = 0; page <= lastPage; page++) {
     let pageTxs;
@@ -42,33 +42,27 @@ async function fetchAllRelayerPages(
         chainId,
       ));
     } catch (error) {
-      // Keep the pages already fetched: losing a later page should degrade the history,
-      // not blank it. Only a failure of firstPage means nothing was fetched at all, and the
-      // caller needs to hear about that as a rejection. Keyed on the page index, not on
-      // `txs.length`: a completed page whose rows all failed to enhance leaves `txs` empty
-      // while still carrying failed hashes, and rethrowing there would discard them.
-      if (page === firstPage) throw error;
+      if (page === 0) throw error;
       log(`relayer page ${page} failed, returning ${txs.length} transactions already fetched`, error);
-      // Degrading is fine; degrading in silence is not. A partial history that looks
-      // complete is the one outcome the user cannot tell apart from a correct one.
-      // failedTxs carries what the completed pages already lost to failed on-chain reads.
       return { txs, failedTxs, error: error as Error };
     }
-    lastPage = paginationInfo.max_page ?? page;
-    if (page === 0 && lastPage >= MAX_RELAYER_PAGES) {
-      // The relayer returns the oldest events first, so the most recent ones are on the last pages
-      firstPage = lastPage - MAX_RELAYER_PAGES + 1;
-      page = firstPage - 1;
-      continue;
-    }
 
+    // Keep page zero as a fallback until the first recent page succeeds.
+    if (firstPage > 0 && page === firstPage) {
+      txs.length = 0;
+      failedTxs.length = 0;
+    }
     txs.push(...pageTxs);
     failedTxs.push(...pageFailedTxs);
+
+    lastPage = Math.min(lastPage, paginationInfo.max_page ?? page);
+    if (page === 0 && lastPage >= MAX_RELAYER_PAGES) {
+      firstPage = lastPage - MAX_RELAYER_PAGES + 1;
+      page = firstPage - 1;
+    }
   }
 
   if (firstPage > 0) {
-    // Same rule as a failed page: degrading is fine, degrading in silence is not. A
-    // history cut off at the backstop looks exactly like a complete one.
     log(`relayer history truncated at ${MAX_RELAYER_PAGES} pages for ${userAddress}`);
     return {
       txs,
