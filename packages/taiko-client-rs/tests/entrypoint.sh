@@ -116,7 +116,7 @@ prepare_image "$ANVIL_IMAGE"
 # Contract fixtures require canonical zero-storage proofs and modern EIP-7594 wrappers.
 export LANDER_ANVIL_IMAGE=${LANDER_ANVIL_IMAGE:-ghcr.io/foundry-rs/foundry:v1.8.5}
 prepare_image "$LANDER_ANVIL_IMAGE"
-export ALETHIA_RETH_IMAGE=${ALETHIA_RETH_IMAGE:-us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390}
+export ALETHIA_RETH_IMAGE=${ALETHIA_RETH_IMAGE:-us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:a4c2129d4e70e2408e9fdcb3e7e28754d98b50c22c027590d1e744cd8288c5bd}
 prepare_image "$ALETHIA_RETH_IMAGE"
 
 run_child bash ./script/build_comet.sh

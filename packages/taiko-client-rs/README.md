@@ -56,7 +56,7 @@ yet, so run the client only on development chains.
 Run the EL from the published `alethia-reth` image of that revision, which `just test` also runs;
 `ALETHIA_RETH_IMAGE` overrides it. When updating the EL revision, also update the image digest in
 `tests/entrypoint.sh`, the test harness and `.github/workflows/taiko-client-rs--test.yml`, which
-checks the image's revision against `Cargo.toml`. The client requires Rust 1.99.
+checks the image's revision against `Cargo.toml`. The client requires Rust 1.100.
 
 Never reset signed state or Comet history to force a start. At each `Commit` the app writes its
 state to `state/<height>` under the app data directory, and it deletes the states below the
@@ -82,7 +82,7 @@ to propose or accept an unsupported ruleset, and waits for upgraded software dur
 
 ## Prerequisites
 
-- Rust toolchain (1.99 or later)
+- Rust toolchain (1.100 or later)
 - [Just](https://github.com/casey/just) and [cargo-nextest](https://nexte.st) 0.9.145 or later
 - Python 3 and `anvil` from [Foundry](https://getfoundry.sh) (for `just unit`)
 - Docker (for the integration tests)
@@ -471,10 +471,9 @@ sign, consensus halts until enough of them return or governance recovery replace
    ```
 
    `etna-l2-genesis.json` must preserve the pinned Alethia devnet genesis fields outside `alloc` and
-   `config.chainId` (a chain id other than 167001 needs alethia-reth `284fcd7` or later) and include
-   the canonical EIP-4788 beacon-roots and EIP-2935 history-storage predeploy code at their
-   protocol addresses. The timestamp override alone does not install these contracts. Build the
-   allocation with the Etna genesis builder,
+   `config.chainId` and include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage
+   predeploy code at their protocol addresses. The timestamp override alone does not install these
+   contracts. Build the allocation with the Etna genesis builder,
    `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and
    state root when initializing the Inbox. For a chain id other than 167001, first set
    `config.chainId` in the builder's base genesis and remove the accounts at 167001's constant

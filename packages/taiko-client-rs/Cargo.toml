@@ -16,7 +16,7 @@ resolver = "2"
 [workspace.package]
 version = "2.4.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = ["Taiko Labs"]
 license = "MIT"
 repository = "https://github.com/taikoxyz/taiko-mono"
@@ -45,25 +45,25 @@ jsonrpsee = { version = "0.26", features = ["http-client"] }
 tower = { version = "0.5", features = ["util"] }
 
 # ethereum
-alloy = { version = "2.4.2", default-features = false }
-alloy-consensus = { version = "2.4.2", default-features = false, features = [
+alloy = { version = "2.7.0", default-features = false }
+alloy-consensus = { version = "2.7.0", default-features = false, features = [
     "serde",
 ] }
-alloy-contract = { version = "2.4.2", default-features = false }
-alloy-eips = { version = "2.4.2", default-features = false }
-alloy-hardforks = { version = "0.4.8", default-features = false }
-alloy-json-rpc = { version = "2.4.2", default-features = false }
+alloy-contract = { version = "2.7.0", default-features = false }
+alloy-eips = { version = "2.7.0", default-features = false }
+alloy-hardforks = { version = "0.4.12", default-features = false }
+alloy-json-rpc = { version = "2.7.0", default-features = false }
 alloy-primitives = { version = "1.6.1", default-features = false }
-alloy-provider = { version = "2.4.2", default-features = false }
+alloy-provider = { version = "2.7.0", default-features = false }
 alloy-rlp = { version = "0.3.16", default-features = false }
-alloy-rpc-client = { version = "2.4.2", default-features = false }
-alloy-rpc-types = { version = "2.4.2", default-features = false }
-alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
-alloy-signer = { version = "2.4.2", default-features = false }
-alloy-signer-local = { version = "2.4.2", default-features = false }
+alloy-rpc-client = { version = "2.7.0", default-features = false }
+alloy-rpc-types = { version = "2.7.0", default-features = false }
+alloy-rpc-types-engine = { version = "2.7.0", default-features = false }
+alloy-signer = { version = "2.7.0", default-features = false }
+alloy-signer-local = { version = "2.7.0", default-features = false }
 alloy-sol-types = { version = "1.6.1", default-features = false }
-alloy-transport = { version = "2.4.2", default-features = false }
-alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
+alloy-transport = { version = "2.7.0", default-features = false }
+alloy-transport-http = { version = "2.7.0", features = ["hyper", "jwt-auth"] }
 alloy-trie = { version = "0.9.5", default-features = false }
 base-common-signer = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
 base-tx-manager = { git = "https://github.com/base/base", rev = "5f281faa8d799ed07b08ef8a25517c40c71dce85" }
@@ -72,9 +72,9 @@ k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 robust-provider = "1.0.2"
 
 # taiko
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false }
-alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "f022efafb2517716c692f7c052f17d7e30f7d215", default-features = false, features = [
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "951a55c40eb2063a83ab0b2ac1ad8e71fca2c933", default-features = false }
+alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "951a55c40eb2063a83ab0b2ac1ad8e71fca2c933", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "951a55c40eb2063a83ab0b2ac1ad8e71fca2c933", default-features = false, features = [
     "serde",
 ] }
 
