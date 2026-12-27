@@ -7,15 +7,17 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionResult,
+  getAbiItem,
   type Hash,
   type Hex,
+  keccak256,
   multicall3Abi,
   numberToHex,
   pad,
 } from 'viem';
 
-import { bridgeAbi } from '$abi';
-import { MessageStatus } from '$libs/bridge';
+import { bridgeAbi, signalServiceAbi } from '$abi';
+import { type Message, MessageStatus } from '$libs/bridge';
 
 import { RelayerAPIService } from './RelayerAPIService';
 
@@ -25,6 +27,7 @@ const LOCAL_L1 = 32382;
 const LOCAL_L2 = 167001;
 const USER = '0xD23D1e189ecFAb978c8573e7708Ed603cAaa1f47';
 const BRIDGE = '0x1670000000000000000000000000000000000001';
+const SIGNAL_SERVICE = '0x1670000000000000000000000000000000000005';
 
 const rpc = vi.hoisted(() => ({
   config: undefined as unknown,
@@ -44,7 +47,10 @@ vi.mock('$libs/chain', async (importOriginal) => ({
   isSupportedChain: () => true,
 }));
 vi.mock('$bridgeConfig', () => {
-  const route = { bridgeAddress: '0x1670000000000000000000000000000000000001' };
+  const route = {
+    bridgeAddress: '0x1670000000000000000000000000000000000001',
+    signalServiceAddress: '0x1670000000000000000000000000000000000005',
+  };
   return {
     routingContractsMap: {
       1: { 167000: route },
@@ -71,11 +77,20 @@ const answerStatus = (data: Hex): Hex => {
   return encodeFunctionResult({ abi: bridgeAbi, functionName: 'messageStatus', result: statusOf(msgHash) });
 };
 
+const reorgedOut = new Set<Hash>();
+
+const answerSignal = (data: Hex): Hex => {
+  const { args } = decodeFunctionData({ abi: signalServiceAbi, data });
+  const [, msgHash] = args as [Address, Hash];
+  return encodeAbiParameters([{ type: 'bool' }], [!reorgedOut.has(msgHash)]);
+};
+
 const answerCall = ({ to, data }: { to: Address; data: Hex }): Hex => {
-  if (to.toLowerCase() === BRIDGE.toLowerCase()) return answerStatus(data);
+  if (to === SIGNAL_SERVICE) return answerSignal(data);
+  if (to === BRIDGE) return answerStatus(data);
   const { args } = decodeFunctionData({ abi: multicall3Abi, data });
   return encodeAbiParameters(multicall3Abi[0].outputs, [
-    args[0].map(({ callData }) => ({ success: true, returnData: answerStatus(callData) })),
+    args[0].map(({ target, callData }) => ({ success: true, returnData: answerCall({ to: target, data: callData }) })),
   ]);
 };
 
@@ -85,7 +100,15 @@ const answer = (_chainId: number, { method, params }: { method: string; params: 
   throw new Error(`unexpected ${method}`);
 };
 
-const row = (id: number, srcChainId: number, destChainId: number) => ({
+const sentHash = (message: Message) =>
+  keccak256(
+    encodeAbiParameters(
+      [{ type: 'string' }, getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs[0]],
+      ['TAIKO_MESSAGE', message],
+    ),
+  );
+
+const row = (id: number, srcChainId: number, destChainId: number, msgHash?: Hash) => ({
   id,
   name: 'MessageSent',
   data: {
@@ -109,7 +132,21 @@ const row = (id: number, srcChainId: number, destChainId: number) => ({
   chainID: srcChainId,
   destChainID: destChainId,
   amount: '1',
-  msgHash: hashOf(id),
+  msgHash:
+    msgHash ??
+    sentHash({
+      id: BigInt(id),
+      fee: 0n,
+      gasLimit: 0,
+      from: USER,
+      srcChainId: BigInt(srcChainId),
+      srcOwner: USER,
+      destChainId: BigInt(destChainId),
+      destOwner: USER,
+      to: USER,
+      value: 1n,
+      data: '0x',
+    }),
   messageOwner: USER,
   event: 'MessageSent',
 });
@@ -125,9 +162,10 @@ const callsTo = (chainId: number) =>
 const rows = (count: number, srcChainId: number, destChainId: number, from = 1) =>
   Array.from({ length: count }, (_, i) => row(from + i, srcChainId, destChainId));
 
-describe('reading the message statuses of a history page', () => {
+describe('the RPC reads of a history page', () => {
   beforeEach(() => {
     rpc.request.mockReset().mockImplementation(answer);
+    reorgedOut.clear();
     const chains = [L1, L2, LOCAL_L1, LOCAL_L2].map(chainOf) as [Chain, ...Chain[]];
     rpc.config = createConfig({
       chains,
@@ -150,30 +188,56 @@ describe('reading the message statuses of a history page', () => {
     expect(callsTo(L2)).toBeLessThanOrEqual(10);
   });
 
+  it('reads a receipt only for a row that the source chain does not confirm', async () => {
+    const mismatched = row(9, L2, L1, hashOf(9));
+    const stale = row(10, L2, L1);
+    reorgedOut.add(stale.msgHash);
+
+    const { txs, failedTxs } = await load([...rows(3, L2, L1), mismatched, stale]);
+
+    expect(failedTxs).toEqual([]);
+    expect(txs).toHaveLength(5);
+    expect(txs[0].blockNumber).toBe('0x1');
+    const receipts = rpc.request.mock.calls.filter(([, { method }]) => method === 'eth_getTransactionReceipt');
+    expect(receipts.map(([, { params }]) => params)).toEqual([[hashOf(9)], [hashOf(10)]]);
+  });
+
   it('reads each status on its own on a chain without Multicall3', async () => {
     const { txs, failedTxs } = await load(rows(3, LOCAL_L1, LOCAL_L2));
 
     expect(failedTxs).toEqual([]);
-    expect(txs.map(({ msgHash, msgStatus }) => [msgHash, msgStatus])).toEqual(
-      [1, 2, 3].map((id) => [hashOf(id), statusOf(hashOf(id))]),
-    );
+    expect(txs).toHaveLength(3);
+    for (const tx of txs) expect(tx.msgStatus).toBe(statusOf(tx.msgHash));
     expect(callsTo(LOCAL_L2)).toBe(3);
   });
 
-  it('counts the rows of a refused call as failed and keeps the others', async () => {
+  const refuseFirstCallTo = (refusedChainId: number) => {
     let refused = false;
     rpc.request.mockImplementation((chainId, request) => {
-      if (request.method === 'eth_call' && !refused) {
+      if (chainId === refusedChainId && request.method === 'eth_call' && !refused) {
         refused = true;
         throw new Error('rate limited');
       }
       return answer(chainId, request);
     });
+  };
 
-    const { txs, failedTxs } = await load(rows(100, L1, L2));
+  it('counts the rows of a refused status read as failed and keeps the others', async () => {
+    refuseFirstCallTo(L2);
+
+    const { txs, failedTxs } = await load(rows(200, L1, L2));
 
     expect(failedTxs.length).toBeGreaterThan(0);
     expect(txs.length).toBeGreaterThan(0);
-    expect(txs.length + failedTxs.length).toBe(100);
+    expect(txs.length + failedTxs.length).toBe(200);
+  });
+
+  it('loses no row when the source chain refuses to confirm a message', async () => {
+    refuseFirstCallTo(L1);
+
+    const { txs, failedTxs } = await load(rows(200, L1, L2));
+
+    expect(failedTxs).toEqual([]);
+    expect(txs).toHaveLength(200);
   });
 });

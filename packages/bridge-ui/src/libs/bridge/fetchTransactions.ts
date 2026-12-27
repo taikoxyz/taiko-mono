@@ -61,8 +61,8 @@ async function fetchAllRelayerPages(
       firstPage = maxPage - MAX_RELAYER_PAGES + 1;
       page = firstPage - 1;
     }
-    // The history can grow during the fetch, so follow the latest page count up to the limit.
-    lastPage = Math.min(maxPage, firstPage + MAX_RELAYER_PAGES - 1);
+    // The history can grow during the fetch, so leave room for one more page.
+    lastPage = Math.min(maxPage, firstPage + MAX_RELAYER_PAGES);
     truncated = firstPage > 0 || maxPage > lastPage;
   }
 

@@ -11,8 +11,8 @@ export const publicClient = async (chainId: number) => {
   return await getPublicClient(config, { chainId });
 };
 
-// Every transaction row on /transactions costs two RPC reads, and they all fire at once: a
-// 300-transaction history was 600 separate HTTP requests, enough to trip the RPC gateway's rate
+// Rows on /transactions can each need their own RPC read, and those all fire at once: a
+// 300-transaction history was once 600 separate HTTP requests, enough to trip the RPC gateway's rate
 // limiter, which answers 429 with an HTML body that viem cannot parse. Batching collapses them
 // into a handful of requests. This assumes every configured RPC accepts JSON-RPC batch requests.
 export const RPC_BATCH_CONFIG = { batchSize: 50, wait: 20 } as const;

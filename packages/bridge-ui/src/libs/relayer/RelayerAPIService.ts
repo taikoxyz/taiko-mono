@@ -2,18 +2,22 @@ import { getTransactionReceipt, readContracts } from '@wagmi/core';
 import axios from 'axios';
 import { Buffer } from 'buffer';
 import {
+  type Abi,
   type Address,
   decodeAbiParameters,
   decodeEventLog,
   decodeFunctionData,
+  encodeAbiParameters,
+  getAbiItem,
   getAddress,
   type Hash,
   type Hex,
+  keccak256,
   numberToHex,
   type TransactionReceipt,
 } from 'viem';
 
-import { bridgeAbi } from '$abi';
+import { bridgeAbi, signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
 import { apiService } from '$config';
 import { type BridgeTransaction, type Message, MessageStatus } from '$libs/bridge';
@@ -50,6 +54,38 @@ const log = getLogger('RelayerAPIService');
 // The same address on every chain that has it. Listed here: Ethereum, Hoodi, Taiko and Taiko Hoodi.
 const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const MULTICALL3_CHAIN_IDS = new Set([1, 560048, 167000, 167013]);
+const MULTICALL3_CALLDATA_BYTES = 4096;
+
+type ContractRead = { address: Address; abi: Abi; chainId: number; functionName: string; args: readonly unknown[] };
+
+/**
+ * @dev Reads the contracts of a whole page together. One eth_call per row made a long history
+ *      hundreds of calls at once, enough for the RPC gateway to refuse some of them.
+ */
+const _readTogether = (contracts: ContractRead[]) => {
+  const hasMulticall3 = contracts.every(({ chainId }) => MULTICALL3_CHAIN_IDS.has(chainId));
+
+  // Without an address wagmi reads each contract on its own, which is what a local chain needs
+  return readContracts(config, {
+    contracts,
+    batchSize: MULTICALL3_CALLDATA_BYTES,
+    ...(hasMulticall3 && { multicallAddress: MULTICALL3_ADDRESS }),
+  });
+};
+
+/**
+ * @dev Whether a relayer row pairs a message with its own hash, computed as Bridge.hashMessage does.
+ */
+const _matchesHash = (message: Message, msgHash: Hash): boolean => {
+  const [messageParameter] = getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs;
+  try {
+    const encoded = encodeAbiParameters([{ type: 'string' }, messageParameter], ['TAIKO_MESSAGE', message]);
+    return keccak256(encoded) === msgHash?.toLowerCase();
+  } catch (error) {
+    log('Could not hash the relayer message', { error, msgHash });
+    return false;
+  }
+};
 
 const relayerMessageIntegerFields = ['Fee', 'Value', 'Id', 'SrcChainId', 'DestChainId', 'amount', 'fee'];
 // The whole numeric token is matched, not just its leading digits. These fields come off Go
@@ -389,9 +425,31 @@ export class RelayerAPIService {
   }
 
   /**
-   * @dev Reads the statuses of a whole page together. One eth_call per row made a long history
-   *      hundreds of calls at once, enough for the RPC gateway to refuse some of them.
+   * @dev The rows whose message the source chain has sent, exactly as the relayer describes it. The
+   *      hash alone does not prove that: a reorg leaves rows behind whose transaction ended up
+   *      sending another message.
    */
+  private static async _findSentMessages(bridgeTxs: BridgeTransaction[]): Promise<Set<BridgeTransaction>> {
+    const reads = bridgeTxs.flatMap((bridgeTx) => {
+      const { message, msgHash } = bridgeTx;
+      const srcChainId = Number(bridgeTx.srcChainId);
+      const route = routingContractsMap[srcChainId]?.[Number(bridgeTx.destChainId)];
+      if (!route || !message || !_matchesHash(message, msgHash)) return [];
+
+      const contract: ContractRead = {
+        address: route.signalServiceAddress,
+        abi: signalServiceAbi,
+        chainId: srcChainId,
+        functionName: 'isSignalSent',
+        args: [route.bridgeAddress, msgHash],
+      };
+      return [{ bridgeTx, contract }];
+    });
+
+    const results = await _readTogether(reads.map(({ contract }) => contract));
+    return new Set(reads.filter((_, index) => results[index].result === true).map(({ bridgeTx }) => bridgeTx));
+  }
+
   private static async _readMessageStatuses(bridgeTxs: BridgeTransaction[]) {
     const reads = bridgeTxs.flatMap((bridgeTx) => {
       const { msgHash } = bridgeTx;
@@ -406,25 +464,17 @@ export class RelayerAPIService {
         return [];
       }
 
-      const contract = {
+      const contract: ContractRead = {
         address,
         abi: bridgeAbi,
         chainId: destChainId,
         functionName: 'messageStatus',
         args: [msgHash],
-      } as const;
+      };
       return [{ bridgeTx, contract }];
     });
 
-    const contracts = reads.map(({ contract }) => contract);
-    const hasMulticall3 = contracts.every(({ chainId }) => MULTICALL3_CHAIN_IDS.has(chainId));
-
-    // Without an address wagmi reads each contract on its own, which is what a local chain needs
-    const results = await readContracts(config, {
-      contracts,
-      ...(hasMulticall3 && { multicallAddress: MULTICALL3_ADDRESS }),
-    });
-
+    const results = await _readTogether(reads.map(({ contract }) => contract));
     return reads.map(({ bridgeTx }, index) => ({ bridgeTx, read: results[index] }));
   }
 
@@ -533,10 +583,12 @@ export class RelayerAPIService {
       log('Skipping transaction that failed to enhance', { error, srcTxHash });
     };
 
+    const sentMessages = await RelayerAPIService._findSentMessages(txs);
+
     const txsPromises = txs.map(async (bridgeTx) => {
       if (!bridgeTx) return;
       try {
-        return await RelayerAPIService._enhanceTransaction(bridgeTx, address);
+        return await RelayerAPIService._enhanceTransaction(bridgeTx, address, sentMessages.has(bridgeTx));
       } catch (error) {
         // One failing RPC read must not reject the surrounding Promise.all and wipe the list
         skipFailed(bridgeTx, error);
@@ -682,12 +734,18 @@ export class RelayerAPIService {
   private static async _enhanceTransaction(
     bridgeTx: BridgeTransaction,
     address: Address,
+    isSent: boolean,
   ): Promise<BridgeTransaction | undefined> {
     {
       const senderMatch = getAddress(bridgeTx.from) === getAddress(address);
       const receiverMatch = bridgeTx.message && getAddress(bridgeTx.message.destOwner) === getAddress(address);
 
       if (!senderMatch && !receiverMatch) return;
+
+      // The receipt could only repeat what the relayer says
+      if (bridgeTx.message && isSent) {
+        return Object.assign(bridgeTx, RelayerAPIService._getAssetDetailsFromMessage(bridgeTx.message));
+      }
 
       const { destChainId, srcChainId, srcTxHash } = bridgeTx;
 

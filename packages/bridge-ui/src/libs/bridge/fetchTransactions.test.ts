@@ -330,18 +330,31 @@ describe('fetchTransactions', () => {
   });
 
   it.each([
-    { lastPage: 9, requests: 10 },
-    { lastPage: 11, requests: 11 },
-  ])('stops at page $lastPage and warns when another page appears', async ({ lastPage, requests }) => {
-    getAllByAddress.mockImplementation(async (_address, { page: index }) =>
-      page([tx(String(index))], index === 0 ? lastPage : lastPage + 1),
-    );
+    { total: 5000, oldest: 1, truncated: false },
+    { total: 5500, oldest: 501, truncated: true },
+  ])('lists the event that follows $total others during the fetch', async ({ total, oldest, truncated }) => {
+    getAllByAddress.mockImplementation(async (_address, { page: index, size }) => {
+      const count = index === 0 ? total : total + 1;
+      const ids = Array.from({ length: Math.min(size, count - index * size) }, (_, i) => index * size + i + 1);
+      return page(
+        ids.map((id) => tx(`${id}`)),
+        Math.ceil(count / size) - 1,
+      );
+    });
 
     const { mergedTransactions, error } = await fetchTransactions(ADDRESS);
 
-    expect(getAllByAddress).toHaveBeenCalledTimes(requests);
-    expect(mergedTransactions[0].srcTxHash).toBe(String(lastPage));
-    expect(mergedTransactions).toHaveLength(10);
+    expect(mergedTransactions[0].srcTxHash).toBe(`${total + 1}`);
+    expect(mergedTransactions[mergedTransactions.length - 1].srcTxHash).toBe(`${oldest}`);
+    expect(error instanceof RelayerHistoryTruncatedError).toBe(truncated);
+  });
+
+  it('stops and warns when the relayer keeps adding pages', async () => {
+    getAllByAddress.mockImplementation(async (_address, { page: index }) => page([tx(String(index))], index + 1));
+
+    const { error } = await fetchTransactions(ADDRESS);
+
+    expect(getAllByAddress).toHaveBeenCalledTimes(11);
     expect(error).toBeInstanceOf(RelayerHistoryTruncatedError);
   });
 
