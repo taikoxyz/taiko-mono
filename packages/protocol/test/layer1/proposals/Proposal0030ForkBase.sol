@@ -504,35 +504,43 @@ abstract contract Proposal0030ForkBase is Test {
     // Forwarders
     // ---------------------------------------------------------------
 
-    /// @dev The chain's three forwarders: the `BRIDGED_*_FORWARDER_*` constants once they are
-    /// recorded, otherwise deployed on the fork by the deploy script. Either way each must follow
-    /// the vault of its chain and standard.
+    /// @dev The chain's three recorded forwarders, deployed on the fork by the deploy script when
+    /// the chain does not have them yet. Either way each must follow the vault of its chain and
+    /// standard and hold this repository's code.
     function _forwarders(Network memory _c) internal returns (address[3] memory forwarders_) {
-        Proposal0030HarnessBase harness = new Proposal0030AHarness();
-        forwarders_ =
-            _byKind(_c.isL1 ? harness.exposedL1Forwarders() : harness.exposedL2Forwarders());
-        uint256 recorded;
+        forwarders_ = _recordedForwarders(_c);
+        uint256 deployed;
         for (uint256 k; k < 3; ++k) {
-            if (forwarders_[k] != address(0)) ++recorded;
+            if (forwarders_[k].code.length != 0) ++deployed;
         }
 
-        if (recorded == 0) {
-            forwarders_ = _deployForwarders(_c);
-            console2.log(string.concat(_c.name, ": forwarders deployed on the fork by the script"));
+        if (deployed == 3) {
+            console2.log(string.concat(_c.name, ": using the deployed forwarders"));
         } else {
-            assertEq(recorded, 3, "only some forwarder constants are set");
-            console2.log(string.concat(_c.name, ": using the recorded forwarder constants"));
+            _deployForwarders(_c);
+            console2.log(string.concat(_c.name, ": forwarders deployed on the fork by the script"));
         }
         _assertForwarders(_c, forwarders_);
     }
 
-    /// @dev Runs the script that will deploy the chain's forwarders.
-    function _deployForwarders(Network memory _c) internal returns (address[3] memory) {
-        return _byKind(
+    /// @dev The chain's three forwarders as `Proposal0030Forwarders` records them.
+    function _recordedForwarders(Network memory _c) internal returns (address[3] memory) {
+        Proposal0030HarnessBase harness = _harness(0);
+        return _byKind(_c.isL1 ? harness.exposedL1Forwarders() : harness.exposedL2Forwarders());
+    }
+
+    /// @dev Runs the script that deploys the chain's forwarders, which must leave them at the
+    /// recorded addresses.
+    function _deployForwarders(Network memory _c) internal returns (address[3] memory forwarders_) {
+        forwarders_ = _byKind(
             _c.isL1
                 ? new DeployProposal0030ForwardersL1().run()
                 : new DeployProposal0030ForwardersL2().run()
         );
+        address[3] memory recorded = _recordedForwarders(_c);
+        for (uint256 k; k < 3; ++k) {
+            assertEq(forwarders_[k], recorded[k], string.concat(_c.name, ": not as recorded"));
+        }
     }
 
     /// @dev A forwarder recorded under the wrong standard would run its tokens on another
@@ -651,21 +659,14 @@ abstract contract Proposal0030ForkBase is Test {
 
     /// @dev Everything the DAO controller executes for part A: the Ethereum batch and the
     /// `sendMessage` carrying the Taiko batch. On an Ethereum fork the Taiko forwarders are only
-    /// encoded into that message: the recorded constants, or stand-ins while they are placeholders.
+    /// encoded into that message.
     function _l1PartAActions(address[3] memory _forwarders_)
         internal
         returns (Controller.Action[] memory)
     {
         Proposal0030HarnessBase harness = _harness(0);
-        return harness.exposedBuildAllActions(_asStruct(_forwarders_), _l2ForwardersToEncode());
-    }
-
-    /// @dev The Taiko forwarders an Ethereum fork encodes into part A's message.
-    function _l2ForwardersToEncode() internal returns (Proposal0030Base.Forwarders memory l2_) {
-        l2_ = _harness(0).exposedL2Forwarders();
-        if (l2_.erc20 == address(0)) l2_.erc20 = address(0x20);
-        if (l2_.erc721 == address(0)) l2_.erc721 = address(0x721);
-        if (l2_.erc1155 == address(0)) l2_.erc1155 = address(0x1155);
+        return
+            harness.exposedBuildAllActions(_asStruct(_forwarders_), harness.exposedL2Forwarders());
     }
 
     /// @dev Executes a batch as the DAO does, through the DAO controller, recording every account

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import { BuildProposal } from "../governance/BuildProposal.sol";
+import { Proposal0030Forwarders as Recorded } from "./Proposal0030Forwarders.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
@@ -44,35 +45,7 @@ abstract contract Proposal0030Base is BuildProposal {
         address erc1155;
     }
 
-    // The six forwarders, deployed by `DeployProposal0030ForwardersL1` (Ethereum) and
-    // `DeployProposal0030ForwardersL2` (Taiko). While any constant is zero, every builder reverts
-    // with `ForwarderNotDeployed`.
-    //
-    // TODO: deploy the forwarders (see "Before Submission" in Proposal0030.md), set the six
-    // constants below, and run `P=0030A pnpm proposal`, `P=0030B pnpm proposal` and
-    // `P=0030C pnpm proposal` to generate the action files.
-
-    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC20_VAULT`.
-    address public constant BRIDGED_ERC20_FORWARDER_L1 = address(0);
-
-    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC721_VAULT`.
-    address public constant BRIDGED_ERC721_FORWARDER_L1 = address(0);
-
-    /// @dev On Ethereum; `beacon()` = `LibL1Addrs.ERC1155_VAULT`. Ethereum has no bridged ERC1155
-    /// proxy today, so no part upgrades to it. It is declared so that the six forwarders are
-    /// deployed and reviewed together.
-    address public constant BRIDGED_ERC1155_FORWARDER_L1 = address(0);
-
-    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC20_VAULT`.
-    address public constant BRIDGED_ERC20_FORWARDER_L2 = address(0);
-
-    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC721_VAULT`.
-    address public constant BRIDGED_ERC721_FORWARDER_L2 = address(0);
-
-    /// @dev On Taiko; `beacon()` = `LibL2Addrs.ERC1155_VAULT`.
-    address public constant BRIDGED_ERC1155_FORWARDER_L2 = address(0);
-
-    error ForwarderNotDeployed();
+    error ForwarderNotRecorded();
 
     /// @inheritdoc BuildProposal
     function buildL1Actions() internal pure override returns (Controller.Action[] memory) {
@@ -90,7 +63,7 @@ abstract contract Proposal0030Base is BuildProposal {
     }
 
     /// @dev This part's L1 actions against injectable forwarders, so tests can rehearse the
-    /// encoding while the constants above are placeholders.
+    /// encoding with others than the recorded ones.
     /// @param _forwarders The Ethereum forwarders.
     /// @return The L1 actions, in execution order.
     function buildL1Actions(Forwarders memory _forwarders)
@@ -114,9 +87,9 @@ abstract contract Proposal0030Base is BuildProposal {
     /// @return The forwarders.
     function _l1Forwarders() internal pure returns (Forwarders memory) {
         return Forwarders({
-            erc20: BRIDGED_ERC20_FORWARDER_L1,
-            erc721: BRIDGED_ERC721_FORWARDER_L1,
-            erc1155: BRIDGED_ERC1155_FORWARDER_L1
+            erc20: Recorded.BRIDGED_ERC20_FORWARDER_L1,
+            erc721: Recorded.BRIDGED_ERC721_FORWARDER_L1,
+            erc1155: Recorded.BRIDGED_ERC1155_FORWARDER_L1
         });
     }
 
@@ -124,20 +97,22 @@ abstract contract Proposal0030Base is BuildProposal {
     /// @return The forwarders.
     function _l2Forwarders() internal pure returns (Forwarders memory) {
         return Forwarders({
-            erc20: BRIDGED_ERC20_FORWARDER_L2,
-            erc721: BRIDGED_ERC721_FORWARDER_L2,
-            erc1155: BRIDGED_ERC1155_FORWARDER_L2
+            erc20: Recorded.BRIDGED_ERC20_FORWARDER_L2,
+            erc721: Recorded.BRIDGED_ERC721_FORWARDER_L2,
+            erc1155: Recorded.BRIDGED_ERC1155_FORWARDER_L2
         });
     }
 
-    /// @dev Reverts unless all three forwarders are set. Every part checks all three, so a part
-    /// cannot be generated while any forwarder of its chain is still a placeholder.
+    /// @dev Reverts unless all three forwarders are recorded. Every part checks all three, so a
+    /// part cannot be generated while any forwarder of its chain is missing. Whether they are
+    /// deployed is not checked here: a batch that runs before they are reverts at its first
+    /// upgrade, as the tokens accept only an implementation that answers `proxiableUUID()`.
     /// @param _forwarders The forwarders to check.
-    function _requireDeployed(Forwarders memory _forwarders) internal pure {
+    function _requireRecorded(Forwarders memory _forwarders) internal pure {
         require(
             _forwarders.erc20 != address(0) && _forwarders.erc721 != address(0)
                 && _forwarders.erc1155 != address(0),
-            ForwarderNotDeployed()
+            ForwarderNotRecorded()
         );
     }
 

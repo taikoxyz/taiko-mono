@@ -27,7 +27,7 @@ contract Proposal0030A is Proposal0030Base {
         override
         returns (Controller.Action[] memory actions_)
     {
-        _requireDeployed(_forwarders);
+        _requireRecorded(_forwarders);
 
         address[] memory erc20V1 = Tokens.l1Erc20V1();
         address[] memory erc20V2 = Tokens.l1Erc20V2();
@@ -48,7 +48,7 @@ contract Proposal0030A is Proposal0030Base {
         override
         returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions)
     {
-        _requireDeployed(_forwarders);
+        _requireRecorded(_forwarders);
 
         address[] memory erc1155 = Tokens.l2Erc1155();
 

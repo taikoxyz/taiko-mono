@@ -35,7 +35,7 @@ contract Proposal0030C is Proposal0030Base {
         override
         returns (uint64 l2ExecutionId, uint32 l2GasLimit, Controller.Action[] memory actions)
     {
-        _requireDeployed(_forwarders);
+        _requireRecorded(_forwarders);
 
         address[] memory erc721 = Tokens.l2Erc721();
 

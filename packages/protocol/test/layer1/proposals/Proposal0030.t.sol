@@ -10,6 +10,7 @@ import {
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { Test } from "forge-std/src/Test.sol";
 import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
+import { Proposal0030Forwarders } from "script/layer1/proposals/Proposal0030Forwarders.sol";
 import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import { LibL1Addrs as L1 } from "src/layer1/mainnet/LibL1Addrs.sol";
 import { LibL2Addrs as L2 } from "src/layer2/mainnet/LibL2Addrs.sol";
@@ -298,11 +299,11 @@ contract Proposal0030Test is Test {
     }
 
     // ---------------------------------------------------------------
-    // Placeholders
+    // Recorded forwarders
     // ---------------------------------------------------------------
 
-    /// @notice No part can be generated while a forwarder of its chain is a placeholder, whether
-    /// or not the part uses that forwarder.
+    /// @notice No part can be generated while a forwarder of its chain is missing, whether or not
+    /// the part uses that forwarder.
     function test_RevertWhen_AForwarderIsMissing() external {
         // One struct per case: array elements built from one memory struct would all alias it,
         // and every case would end up with all three forwarders missing.
@@ -320,80 +321,57 @@ contract Proposal0030Test is Test {
         }
 
         for (uint256 i; i < missing.length; ++i) {
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
+            vm.expectRevert(Proposal0030Base.ForwarderNotRecorded.selector);
             a.exposedBuildL1Actions(missing[i]);
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
+            vm.expectRevert(Proposal0030Base.ForwarderNotRecorded.selector);
             a.exposedBuildL2Actions(missing[i]);
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
+            vm.expectRevert(Proposal0030Base.ForwarderNotRecorded.selector);
             b.exposedBuildL2Actions(missing[i]);
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
+            vm.expectRevert(Proposal0030Base.ForwarderNotRecorded.selector);
             c.exposedBuildL2Actions(missing[i]);
         }
     }
 
-    /// @notice The builders `P=0030x pnpm proposal` runs read the forwarder constants. While a
-    /// chain's constants are placeholders they revert, so no action file can be generated with a
-    /// zero forwarder in it. Skipped once both chains' forwarders are recorded;
-    /// `test_productionBuilders_encodeTheRecordedForwarders` takes over then.
-    function test_productionBuilders_RevertWhen_ForwardersArePlaceholders() external {
-        bool l1Pending = _anyPlaceholder(a.exposedL1Forwarders());
-        bool l2Pending = _anyPlaceholder(a.exposedL2Forwarders());
-        if (!l1Pending && !l2Pending) {
-            vm.skip(true, "Proposal0030 forwarders are recorded for both chains");
-            return;
-        }
+    /// @notice Each recorded forwarder is where the deploy script puts it: at the CREATE2 address
+    /// of this repository's `BridgedTokenForwarder` built for the vault of its chain and standard.
+    /// Fails when the forwarder's source or the compiler setup changes. Until the forwarders are
+    /// deployed, record the new addresses in `Proposal0030Forwarders` and generate the action files
+    /// again; once they are, the addresses are final and this test has done its work.
+    function test_recordedForwarders_areTheCreate2AddressesOfThisBuild() external view {
+        Proposal0030Base.Forwarders memory l1 = a.exposedL1Forwarders();
+        assertEq(l1.erc20, _create2Forwarder(L1.ERC20_VAULT), "Ethereum ERC20 forwarder");
+        assertEq(l1.erc721, _create2Forwarder(L1.ERC721_VAULT), "Ethereum ERC721 forwarder");
+        assertEq(l1.erc1155, _create2Forwarder(L1.ERC1155_VAULT), "Ethereum ERC1155 forwarder");
 
-        if (l1Pending) {
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
-            a.exposedBuildL1Actions();
-        }
-        if (l2Pending) {
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
-            a.exposedBuildL2Actions();
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
-            b.exposedBuildL2Actions();
-            vm.expectRevert(Proposal0030Base.ForwarderNotDeployed.selector);
-            c.exposedBuildL2Actions();
-        }
-
-        // Parts B and C have no L1 actions, so nothing of theirs waits for an Ethereum forwarder.
-        assertEq(b.exposedBuildL1Actions().length, 0, "part B has L1 actions");
-        assertEq(c.exposedBuildL1Actions().length, 0, "part C has L1 actions");
+        Proposal0030Base.Forwarders memory l2 = a.exposedL2Forwarders();
+        assertEq(l2.erc20, _create2Forwarder(L2.ERC20_VAULT), "Taiko ERC20 forwarder");
+        assertEq(l2.erc721, _create2Forwarder(L2.ERC721_VAULT), "Taiko ERC721 forwarder");
+        assertEq(l2.erc1155, _create2Forwarder(L2.ERC1155_VAULT), "Taiko ERC1155 forwarder");
     }
 
-    /// @notice Once a chain's forwarders are recorded, the production builders encode exactly
-    /// those: the same batches the tests above pin, with the constants in place of the stand-ins.
-    /// Skipped while both chains' constants are placeholders.
-    function test_productionBuilders_encodeTheRecordedForwarders() external {
+    /// @notice The builders `P=0030x pnpm proposal` runs encode exactly the recorded forwarders:
+    /// the same batches the tests above pin, with the recorded addresses in place of the stand-ins.
+    function test_productionBuilders_encodeTheRecordedForwarders() external view {
         Proposal0030Base.Forwarders memory l1 = a.exposedL1Forwarders();
         Proposal0030Base.Forwarders memory l2 = a.exposedL2Forwarders();
-        bool l1Pending = _anyPlaceholder(l1);
-        bool l2Pending = _anyPlaceholder(l2);
-        if (l1Pending && l2Pending) {
-            vm.skip(true, "Proposal0030 forwarders are not deployed yet");
-            return;
-        }
 
-        if (!l1Pending) {
-            _assertDistinct(l1);
-            assertEq(
-                abi.encode(a.exposedBuildL1Actions()),
-                abi.encode(a.exposedBuildL1Actions(l1)),
-                "part A L1 actions"
-            );
-        }
-        if (!l2Pending) {
-            _assertDistinct(l2);
-            Proposal0030HarnessBase[3] memory parts = _parts();
-            for (uint256 p; p < parts.length; ++p) {
-                (uint64 id, uint32 gasLimit, Controller.Action[] memory actions) =
-                    parts[p].exposedBuildL2Actions();
-                (uint64 expectedId, uint32 expectedGasLimit, Controller.Action[] memory expected) =
-                    parts[p].exposedBuildL2Actions(l2);
-                assertEq(id, expectedId, "execution id");
-                assertEq(gasLimit, expectedGasLimit, "gas limit");
-                assertEq(abi.encode(actions), abi.encode(expected), "L2 actions");
-            }
+        assertEq(
+            abi.encode(a.exposedBuildL1Actions()),
+            abi.encode(a.exposedBuildL1Actions(l1)),
+            "part A L1 actions"
+        );
+        assertEq(b.exposedBuildL1Actions().length, 0, "part B has L1 actions");
+        assertEq(c.exposedBuildL1Actions().length, 0, "part C has L1 actions");
+
+        Proposal0030HarnessBase[3] memory parts = _parts();
+        for (uint256 p; p < parts.length; ++p) {
+            (uint64 id, uint32 gasLimit, Controller.Action[] memory actions) =
+                parts[p].exposedBuildL2Actions();
+            (uint64 expectedId, uint32 expectedGasLimit, Controller.Action[] memory expected) =
+                parts[p].exposedBuildL2Actions(l2);
+            assertEq(id, expectedId, "execution id");
+            assertEq(gasLimit, expectedGasLimit, "gas limit");
+            assertEq(abi.encode(actions), abi.encode(expected), "L2 actions");
         }
     }
 
@@ -432,14 +410,8 @@ contract Proposal0030Test is Test {
 
     /// @dev Each `Proposal0030x.action.md` is the payload the DAO executes, generated out of band
     /// by `P=0030x pnpm proposal`. This compares the committed calldata against what the part
-    /// builds now. Skipped while the forwarders are placeholders: no action file can exist
-    /// before them, and `test_productionBuilders_RevertWhen_ForwardersArePlaceholders` pins that
-    /// phase.
+    /// builds now.
     function test_actionFiles_MatchTheBuiltCalldata() external {
-        if (_placeholdersPending()) {
-            vm.skip(true, "Proposal0030 forwarders are not deployed yet");
-            return;
-        }
         _assertActionFile("A", a);
         _assertActionFile("B", b);
         _assertActionFile("C", c);
@@ -611,26 +583,15 @@ contract Proposal0030Test is Test {
         assertTrue(vm.contains(file, vm.toString(L1.DAO_CONTROLLER)), "wrong target contract");
     }
 
-    /// @dev True while any of the six forwarder constants is still a placeholder.
-    function _placeholdersPending() private view returns (bool) {
-        return _anyPlaceholder(a.exposedL1Forwarders()) || _anyPlaceholder(a.exposedL2Forwarders());
-    }
-
-    function _anyPlaceholder(Proposal0030Base.Forwarders memory _forwarders)
-        private
-        pure
-        returns (bool)
-    {
-        return _forwarders.erc20 == address(0) || _forwarders.erc721 == address(0)
-            || _forwarders.erc1155 == address(0);
-    }
-
-    /// @dev One chain's forwarders are three contracts: a repeated address is a forwarder recorded
-    /// under the wrong standard. `Proposal0030Fork.t.sol` checks each one's `beacon()`.
-    function _assertDistinct(Proposal0030Base.Forwarders memory _forwarders) private pure {
-        assertTrue(_forwarders.erc20 != _forwarders.erc721, "ERC20 and ERC721 forwarder equal");
-        assertTrue(_forwarders.erc20 != _forwarders.erc1155, "ERC20 and ERC1155 forwarder equal");
-        assertTrue(_forwarders.erc721 != _forwarders.erc1155, "ERC721 and ERC1155 forwarder equal");
+    /// @dev The address the deploy scripts give this repository's forwarder for `_vault`.
+    function _create2Forwarder(address _vault) private pure returns (address) {
+        return vm.computeCreate2Address(
+            Proposal0030Forwarders.SALT,
+            keccak256(
+                abi.encodePacked(type(BridgedTokenForwarder).creationCode, abi.encode(_vault))
+            ),
+            CREATE2_FACTORY
+        );
     }
 
     /// @dev The calldata that points a proxy at `_forwarder`.

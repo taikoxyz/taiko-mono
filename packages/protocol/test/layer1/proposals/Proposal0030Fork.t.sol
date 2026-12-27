@@ -80,7 +80,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
     /// @notice The code comparison every fork test applies to the forwarders it installs accepts
     /// this repository's forwarder built for the vault in question. Needs no RPC.
-    function test_forwarderCodeCheck_acceptsThisRepositorysForwarder() external {
+    function test_forwarderCodeCheck_acceptsTheForwarderOfThisRepository() external {
         address vault = address(new Proposal0030GasMeter());
         address forwarder = address(new BridgedTokenForwarder(vault));
 
@@ -358,7 +358,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// 19 ERC1155 proxies on ERC721 logic. Both batches revert with `BTF_BEACON_MISMATCH`, relayed
     /// through the bridge both messages stay RETRIABLE, and every one of the 80 proxies keeps the
     /// implementation it had.
-    function test_l2_partsAandC_RevertWhen_TheErc721AndErc1155ForwardersAreSwapped() external {
+    function test_l2_partsAAndC_RevertWhen_TheErc721AndErc1155ForwardersAreSwapped() external {
         if (!_selectL2()) return;
         Network memory c = _l2();
         _ensureProposal0029(c);
@@ -407,6 +407,65 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
                 _assertL2PartStoppedByMismatch(c, part, swapped);
                 _assertImplementations(proxies, implsBefore, "moved with swapped forwarders");
             }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // The forwarders are deployed first
+    // ---------------------------------------------------------------
+
+    /// @notice The forwarders' addresses are known before they are deployed, so the proposals can
+    /// be too. `checkBeacon` does not stop a batch that runs that early, because a call to an
+    /// address without code succeeds. The first upgrade does: the running implementation refuses
+    /// one that does not answer `proxiableUUID()`. Part A's Ethereum batch reverts as a whole, and
+    /// passes once the forwarders are there.
+    function test_l1_partA_RevertWhen_TheForwardersAreNotDeployed() external {
+        (bool forked,, address[3] memory forwarders) = _prepare(true);
+        if (!forked) return;
+        Proxy[] memory proxies = _l1Proxies();
+        address[] memory implsBefore = _implementations(proxies);
+
+        bytes[3] memory code = _removeCode(forwarders);
+        (bool ok,,) = _tryExecuteAsDao(_l1PartAActions(forwarders));
+        assertFalse(ok, "part A executed without forwarders");
+        _assertImplementations(proxies, implsBefore, "moved to an address without code");
+
+        _restoreCode(forwarders, code);
+        _executeAsDao(_l1PartAActions(forwarders));
+        _assertAtForwarders(proxies, forwarders);
+    }
+
+    /// @notice The Taiko counterpart, for each part: the message stays RETRIABLE with no proxy
+    /// moved, and anyone can retry it successfully once the forwarders are there.
+    function test_l2_parts_stayRetriableUntilTheForwardersAreDeployed() external {
+        (bool forked,, address[3] memory forwarders) = _prepare(false);
+        if (!forked) return;
+        Bridge bridge = Bridge(payable(L2.BRIDGE));
+
+        for (uint256 part; part < 3; ++part) {
+            Proxy[] memory proxies = _l2Proxies(part);
+            address[] memory implsBefore = _implementations(proxies);
+            IBridge.Message memory message = _l2Message(part, forwarders);
+            string memory id = string.concat("part ", _partName(part));
+
+            bytes[3] memory code = _removeCode(forwarders);
+            Delivery memory delivery = _relay(message, true);
+            assertEq(
+                uint8(delivery.status),
+                uint8(IBridge.Status.RETRIABLE),
+                string.concat(id, ": not RETRIABLE")
+            );
+            _assertImplementations(proxies, implsBefore, "moved to an address without code");
+
+            _restoreCode(forwarders, code);
+            vm.prank(_STRANGER);
+            bridge.retryMessage(message, false);
+            assertEq(
+                uint8(bridge.messageStatus(delivery.msgHash)),
+                uint8(IBridge.Status.DONE),
+                string.concat(id, ": retry did not finish the message")
+            );
+            _assertAtForwarders(proxies, forwarders);
         }
     }
 
@@ -762,8 +821,23 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         assertEq(EssentialContract(s_.vault).owner(), s_.c.controller, "vault owner");
     }
 
-    /// @dev Runs the chain's deploy script whether or not the forwarder constants are recorded,
-    /// in the state the chain is in, and again once its vaults are beacons.
+    /// @dev Takes the code of the three forwarders away, as if they were not deployed yet.
+    function _removeCode(address[3] memory _forwarders_) private returns (bytes[3] memory code_) {
+        for (uint256 k; k < 3; ++k) {
+            code_[k] = _forwarders_[k].code;
+            vm.etch(_forwarders_[k], "");
+        }
+    }
+
+    /// @dev Undoes `_removeCode`.
+    function _restoreCode(address[3] memory _forwarders_, bytes[3] memory _code) private {
+        for (uint256 k; k < 3; ++k) {
+            vm.etch(_forwarders_[k], _code[k]);
+        }
+    }
+
+    /// @dev Runs the chain's deploy script in the state the chain is in, and again once its vaults
+    /// are beacons, when it finds the forwarders deployed and leaves them as they are.
     function _rehearseDeployScript(Network memory _c) private {
         bool executed = _proposal0029Executed(_c);
         address[3] memory forwarders = _deployForwarders(_c);
