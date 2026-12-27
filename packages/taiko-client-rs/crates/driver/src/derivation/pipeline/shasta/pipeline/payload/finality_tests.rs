@@ -2,8 +2,10 @@ use super::*;
 use std::sync::Arc;
 
 use alethia_reth_primitives::payload::attributes::RpcL1Origin;
+use alloy_consensus::{SignableTransaction, TxLegacy, transaction::Recovered};
+use alloy_primitives::Signature;
 use alloy_provider::ProviderBuilder;
-use alloy_rpc_types::eth::Block as RpcBlock;
+use alloy_rpc_types::{BlockTransactions, TransactionInfo, eth::Block as RpcBlock};
 use alloy_rpc_types_engine::ForkchoiceState;
 use alloy_transport::mock::Asserter;
 use protocol::shasta::constants::TAIKO_MAINNET_CHAIN_ID;
@@ -254,6 +256,37 @@ async fn canonical_origin_refresh_retries_checkpoint_rpc_errors() {
         );
         assert!(fixture.engine.read_q().is_empty());
         assert!(fixture.l2.read_q().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn canonical_block_must_be_the_one_its_origin_records() {
+    let fixture = finality_fixture().await;
+    let anchor_tx: TxEnvelope = TxLegacy::default().into_signed(Signature::test_signature()).into();
+    let mut block = block_at(20);
+    block.header.base_fee_per_gas = Some(0);
+    block.transactions = BlockTransactions::Full(vec![anchor_tx.clone()]);
+    let block = block.map_transactions(|tx| {
+        let tx = Recovered::new_unchecked(tx, Address::ZERO);
+        RpcTransaction::from_transaction(tx, TransactionInfo::default())
+    });
+    let mut derived = BlockDerivationContext {
+        payload: sample_payload(20),
+        anchor_tx,
+        parent_hash: B256::ZERO,
+        block_number: 20,
+        anchor_block_number: 0,
+        is_final_block: true,
+    };
+    derived.payload.l1_origin.build_payload_args_id = [1; 8];
+
+    for (l2_block_hash, canonical) in [(block.header.hash, true), (B256::ZERO, false)] {
+        let origin = RpcL1Origin { l2_block_hash, ..derived.payload.l1_origin.clone() };
+        fixture.l2.push_success(&Some(origin));
+        fixture.l2.push_success(&Some(block.clone()));
+        let verified =
+            fixture.pipeline.verify_canonical_block(&fixture.meta, &derived).await.unwrap();
+        assert_eq!(verified.is_some(), canonical, "origin hash {l2_block_hash}");
     }
 }
 

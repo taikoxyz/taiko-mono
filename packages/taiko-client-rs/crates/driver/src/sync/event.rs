@@ -1504,21 +1504,27 @@ impl EventSyncer {
     /// Resolve the finalized snapshot used for initial event-sync bootstrap.
     ///
     /// Startup must remain finalized-safe, so a recognized temporary state gap retries a freshly
-    /// resolved finalized header instead of substituting a latest-state boundary.
-    async fn finalized_l1_snapshot(&self) -> Result<Option<FinalizedL1Snapshot>, SyncError> {
+    /// resolved finalized header instead of substituting a latest-state boundary. A missing
+    /// finalized block is such a gap once the resume head holds a proposal: geth drops the marker
+    /// after an unclean restart. This also waits for the first finality of a new devnet's L1.
+    /// Returns `None` only for `resume_proposal_id` zero.
+    async fn finalized_l1_snapshot(
+        &self,
+        resume_proposal_id: u64,
+    ) -> Result<Option<FinalizedL1Snapshot>, SyncError> {
         loop {
-            match self.try_finalized_l1_snapshot().await {
-                Err(err @ SyncError::HistoricalStateUnavailable { .. }) => {
-                    DriverMetrics::event_sync_finalized_state_unavailable_total().inc();
-                    warn!(
-                        error = %err,
-                        retry_after_secs = self.cfg.retry_interval.as_secs_f64(),
-                        "finalized L1 state is temporarily unavailable; retrying"
-                    );
-                    sleep(self.cfg.retry_interval).await;
-                }
+            let reason = match self.try_finalized_l1_snapshot().await {
+                Ok(None) if resume_proposal_id != 0 => "no finalized L1 block".to_string(),
+                Err(err @ SyncError::HistoricalStateUnavailable { .. }) => err.to_string(),
                 result => return result,
-            }
+            };
+            DriverMetrics::event_sync_finalized_state_unavailable_total().inc();
+            warn!(
+                reason,
+                retry_after_secs = self.cfg.retry_interval.as_secs_f64(),
+                "finalized L1 state is temporarily unavailable; retrying"
+            );
+            sleep(self.cfg.retry_interval).await;
         }
     }
 
@@ -1539,9 +1545,9 @@ impl EventSyncer {
         let anchor_address = *self.rpc.shasta.anchor.address();
         let resume_proposal_id = decode_anchor_proposal_id(&resume_head_block)?;
 
-        // Try to get finalized snapshot. When unavailable, replay proposal zero from the inbox
-        // activation block, which is safe because derivation is idempotent.
-        let finalized_snapshot = self.finalized_l1_snapshot().await?;
+        // Without a finalized snapshot the resume head holds no proposal yet: start at the inbox
+        // activation block.
+        let finalized_snapshot = self.finalized_l1_snapshot(resume_proposal_id).await?;
 
         let (target_proposal_id, finalized_safe_proposal_id) =
             resolve_target_with_optional_finalization(
@@ -2227,7 +2233,7 @@ mod tests {
 
         let (rpc, recorded_requests) = mock_client_with_recording_l1(asserter.clone());
         let syncer = EventSyncer { rpc, ..build_syncer().await };
-        let snapshot_read = syncer.finalized_l1_snapshot();
+        let snapshot_read = syncer.finalized_l1_snapshot(1);
         tokio::pin!(snapshot_read);
 
         assert!(
@@ -2272,6 +2278,24 @@ mod tests {
         assert_eq!(state_read_blocks.len(), 2, "each finalized header needs one state read");
         assert!(state_read_blocks[0].contains(&first_hash.to_string()));
         assert!(state_read_blocks[1].contains(&retried_hash.to_string()));
+    }
+
+    #[test_log::test(tokio::test(start_paused = true))]
+    async fn missing_finalized_block_is_retried_once_the_resume_head_holds_a_proposal() {
+        for resume_proposal_id in [0, 1] {
+            let asserter = Asserter::new();
+            asserter.push_success(&None::<RpcBlock>);
+            asserter.push_success(&l1_block_at(101, B256::from([11u8; 32]), B256::ZERO));
+            let core_state = sample_core_state(8);
+            asserter.push_success(&Bytes::from(getCoreStateCall::abi_encode_returns(&core_state)));
+            let syncer =
+                EventSyncer { rpc: mock_client_with_l1_asserter(asserter), ..build_syncer().await };
+
+            let snapshot = syncer.finalized_l1_snapshot(resume_proposal_id).await.unwrap();
+
+            let expected = (resume_proposal_id != 0).then_some(101);
+            assert_eq!(snapshot.map(|snapshot| snapshot.block_number), expected);
+        }
     }
 
     #[test_log::test(tokio::test(start_paused = true))]
