@@ -34,16 +34,18 @@ Each part is atomic on each chain, but not across the two chains:
 | B    | —                                                      | 33 BridgedERC20 (15 through `init2()`) |        9,988 B |
 | C    | —                                                      | 61 BridgedERC721                       |       14,820 B |
 
-The six forwarders, one per vault, are not deployed yet (see [Before Submission](#before-submission)):
+The six forwarders, one per vault, are deployed with CREATE2, so their addresses are fixed by the
+forwarder's code and vault and known before they are deployed. They are not deployed yet (see
+[Before Submission](#before-submission)):
 
-| Chain    | Forwarder for    | Address   | `beacon()`: the vault proxy                  |
-| -------- | ---------------- | --------- | -------------------------------------------- |
-| Ethereum | `BridgedERC20`   | (pending) | `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab` |
-| Ethereum | `BridgedERC721`  | (pending) | `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa` |
-| Ethereum | `BridgedERC1155` | (pending) | `0xaf145913EA4a56BE22E120ED9C24589659881702` |
-| Taiko    | `BridgedERC20`   | (pending) | `0x1670000000000000000000000000000000000002` |
-| Taiko    | `BridgedERC721`  | (pending) | `0x1670000000000000000000000000000000000003` |
-| Taiko    | `BridgedERC1155` | (pending) | `0x1670000000000000000000000000000000000004` |
+| Chain    | Forwarder for    | Address                                      | `beacon()`: the vault proxy                  |
+| -------- | ---------------- | -------------------------------------------- | -------------------------------------------- |
+| Ethereum | `BridgedERC20`   | `0x90aDEc392B40019b910dC8F736520d5e1117be61` | `0x996282cA11E5DEb6B5D122CC3B9A1FcAAD4415Ab` |
+| Ethereum | `BridgedERC721`  | `0x38d0A0C2837117200F610c14C97f32D4183373C6` | `0x0b470dd3A0e1C41228856Fb319649E7c08f419Aa` |
+| Ethereum | `BridgedERC1155` | `0x6063F573a7Bef1fA456f57314fe9552CFB24D902` | `0xaf145913EA4a56BE22E120ED9C24589659881702` |
+| Taiko    | `BridgedERC20`   | `0x46DaC73DED459B5C0832d3339E990AD5367c3e38` | `0x1670000000000000000000000000000000000002` |
+| Taiko    | `BridgedERC721`  | `0x47b5202E738C170d2D20A1a832eb06CE98759Bca` | `0x1670000000000000000000000000000000000003` |
+| Taiko    | `BridgedERC1155` | `0x4Dd79b94A8ed71D1a729B4643791b5C056530Aa0` | `0x1670000000000000000000000000000000000004` |
 
 The implementations the tokens run once Proposal0029 and this proposal have executed are the ones
 Proposal0029 deployed and its vaults name (Ethereum block 26,540,199, Taiko block 14,771,640):
@@ -58,8 +60,7 @@ Proposal0029 deployed and its vaults name (Ethereum block 26,540,199, Taiko bloc
 | Taiko    | `BridgedERC1155` | `0xA51B040b4E6eBB1c484131eF42589b26deCe74B9` | `0x1670000000000000000000000000000000000004` |
 
 One deployer served both chains, so the same address can hold different contracts on Ethereum and
-Taiko; always pair an address with its chain. `Proposal0030A/B/C.action.md` will carry the
-calldata; they are generated once the forwarders are deployed.
+Taiko; always pair an address with its chain. `Proposal0030A/B/C.action.md` carry the calldata.
 
 ## Scope
 
@@ -72,6 +73,26 @@ rescanned through the blocks in which Proposal0029 took effect, Ethereum 26,677,
 (Ethereum) or the DelegateController (Taiko), with no pending ownership transfer.
 `Proposal0030Fork.t.sol` repeats the cross-check at the latest block: it walks each vault's creation
 nonces and fails if a vault has created a legacy proxy that is not listed.
+
+The list was also rebuilt from the chains alone, without this file as input, at Ethereum block
+26,720,220 and Taiko block 15,856,110. Every source gives the same 22 and 113 proxies:
+
+- **Creation nonces.** The vaults have created 13, 9 and 0 contracts on Ethereum and 33, 61 and 19
+  on Taiko (ERC20, ERC721, ERC1155). All are legacy proxies: no vault has deployed a token since
+  Proposal0029.
+- **Deployment events.** `BridgedTokenDeployed` was searched for on each whole chain, not only at
+  the vaults' addresses. No contract other than the six vaults has ever emitted it.
+- **Implementations.** `Upgraded` was searched for on each whole chain, for every bridged-token
+  implementation a listed proxy has ever run and for those in `LibL1Addrs` and `LibL2Addrs`. No
+  proxy outside the list has ever pointed at one of them.
+- **Ownership.** Of the contracts whose ownership was ever transferred to the DAO controller or the
+  DelegateController, the only bridged token outside the list is Taiko's bridged TAIKO.
+
+Each listed proxy is filed under the right standard and, for ERC20, the right initializer version.
+Each is owned by its chain's controller, is not paused, and is the token its vault maps the
+canonical token to. The committed action files were decoded independently as well: each of the 135
+proxies is upgraded exactly once, to the forwarder of the vault that deployed it, with `init2()`
+exactly on the 19 version-1 ERC20s.
 
 | Chain    | Standard | Proxies | Running today                                                                                                  |
 | -------- | -------- | ------: | -------------------------------------------------------------------------------------------------------------- |
@@ -273,28 +294,33 @@ there.
 The call changes nothing. It reverts, and with it the whole batch, in three cases:
 
 - **The forwarder follows another vault.** If two forwarder addresses were swapped in
-  `Proposal0030Base.sol`, part C would otherwise move all 61 ERC721 proxies onto ERC1155 logic.
+  `Proposal0030Forwarders.sol`, part C would otherwise move all 61 ERC721 proxies onto ERC1155 logic.
 - **The vault is not a beacon yet**, because Proposal0029 has not executed on that chain.
 - **The vault names an address without code.**
 
-What a reverted batch leaves behind depends on why it reverted. No proxy has moved in either
-case.
+The call does not catch **a forwarder that is not deployed yet**, because a call to an address
+without code succeeds. The first upgrade catches it: the running implementation refuses a new one
+that does not answer `proxiableUUID()`, and the whole batch reverts.
 
-**The vault was not ready**: Proposal0029 had not executed on that chain, or the vault named an
-address without code. Nothing has to change in the proposal:
+What a reverted batch leaves behind depends on why it reverted. No proxy has moved in any case.
+
+**The vault or the forwarders were not ready**: Proposal0029 had not executed on that chain, the
+vault named an address without code, or the forwarders were not deployed. Nothing has to change in
+the proposal:
 
 - On Ethereum, part A's DAO execution reverts, and the proposal stays executable.
-- On Taiko, the message ends `RETRIABLE`. Retry it once Proposal0029's L2 message is `DONE`.
+- On Taiko, the message ends `RETRIABLE`. Retry it once Proposal0029's L2 message is `DONE` and the
+  Taiko forwarders are deployed.
 
 **A forwarder address is recorded under the wrong vault** (`BTF_BEACON_MISMATCH`). Waiting and
 retrying cannot repair this: a forwarder's vault is immutable, and the address is part of the
 calldata the proposal carries.
 
-- On Ethereum, part A's DAO execution reverts every time. Correct `Proposal0030Base.sol` and
-  submit part A as a new proposal.
+- On Ethereum, part A's DAO execution reverts every time. Correct `Proposal0030Forwarders.sol`
+  and submit part A as a new proposal.
 - On Taiko, the message stays `RETRIABLE` and can never succeed: `retryMessage` accepts only the
-  original message, whose hash covers its calldata. Correct `Proposal0030Base.sol` and send the
-  batch again in a new proposal. If part A's Ethereum actions have executed by then, the new
+  original message, whose hash covers its calldata. Correct `Proposal0030Forwarders.sol` and send
+  the batch again in a new proposal. If part A's Ethereum actions have executed by then, the new
   proposal carries only part A's L2 message: its Ethereum actions would revert at the first
   `init2()`, which cannot run twice. Record the hash of the superseded message next to that of
   its replacement: the superseded one stays `RETRIABLE` after the corrected batch has succeeded.
@@ -306,7 +332,8 @@ rehearses the parts. For the ERC20 batches the 19 `init2()` calls are a second c
 the batch if the ERC20Vault names an implementation without `init2()`.
 
 `Proposal0030Fork.t.sol` rehearses these outcomes: the batches fail before Proposal0029, fail
-with two forwarders swapped, and succeed after Proposal0029 with the forwarders in place.
+with two forwarders swapped, fail before the forwarders are deployed, and succeed after
+Proposal0029 with the forwarders in place.
 At the blocks of the last rehearsal, Ethereum 26,677,107 and Taiko 15,595,807, Proposal0029 had
 executed on both chains, so the rehearsal ran the parts against the live vaults, and the two tests
 of the batches before Proposal0029 skipped. They last ran at Ethereum 26,612,227 and Taiko
@@ -374,7 +401,8 @@ gives the same `Multisig.execute` and plugin `execute` figures as the table abov
   a higher limit, up to the block gas limit (60,000,000 at that block). The approval that reaches
   the threshold with `_tryExecution = true` pays for `Multisig.execute` and needs the higher limit
   too.
-- **Deploying** an Ethereum forwarder costs 4,898,419 gas instead of 711,519.
+- **Deploying** an Ethereum forwarder costs 4,898,419 gas instead of 711,519, measured with a plain
+  CREATE. Through the CREATE2 factory it costs 712,997 today.
 
 ### Taiko: the L2 messages
 
@@ -399,13 +427,16 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
 
 1. **Proposal0029 has executed** on both chains, at Ethereum block 26,677,009 and Taiko block
    15,595,306. The vaults are beacons, which the fork rehearsal and the dryruns below need.
-2. **Deploy** the six forwarders. The scripts check that the chain's resolver names the three
-   vaults, deploy one forwarder for each, and check each forwarder's `beacon()` and
-   `proxiableUUID()`. A forwarder has no owner and no state, so any account can deploy it.
+2. **Deploy** the six forwarders. The scripts deploy each one with CREATE2, through the
+   deterministic deployment proxy `0x4e59b44847b379578588920cA78FbF26c0B4956C`, to its address in
+   `Proposal0030Forwarders.sol`. A forwarder has no owner and no state, and nobody can deploy
+   anything else at that address, so any account can run them. They check that the chain's resolver
+   names the three vaults, skip a forwarder that is already deployed, and check each forwarder's
+   `beacon()` and `proxiableUUID()`.
 
    Deploy with forge 1.4.2, the version in `.tool-versions`. Another version can give the same
-   source a different metadata hash, as forge 1.11.0 does, and the code comparison below then
-   fails.
+   source a different metadata hash, as forge 1.11.0 does. The addresses would then be different
+   ones, and the scripts stop with `ForwarderAddressMismatch` before they send a transaction.
 
    ```bash
    cd packages/protocol
@@ -419,19 +450,36 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
      --rpc-url https://rpc.mainnet.taiko.xyz --private-key <deployer> --broadcast --verify
    ```
 
-   Record the six addresses in `Proposal0030Base.sol` (`BRIDGED_*_FORWARDER_L1/L2`) and in the
-   table above, each with a link to its verified source. For every forwarder, confirm
-   `beacon()` returns the vault of its chain and standard: a forwarder recorded under the wrong
-   standard would run tokens on another standard's implementation. Each batch checks this on
-   chain before it moves a proxy. Once the constants are set, the fork tests also compare the
-   code at each recorded address with this repository's `BridgedTokenForwarder` built for that
-   vault. The compared code ends in the compiler's hash of the source text, so the comparison
-   holds only for a forwarder built from exactly this source: deploy from the commit under
-   review, and do not edit `BridgedTokenForwarder.sol` afterwards, not even a comment.
+   Afterwards, link each address in the table above to its verified source. The fork tests then use
+   the deployed forwarders and compare their code, byte for byte, with this repository's
+   `BridgedTokenForwarder` built for the same vault.
+
+   The addresses depend on the compiler's hash of the source text and settings. Do not edit
+   `BridgedTokenForwarder.sol` before the forwarders are deployed, not even a comment. If the
+   source or the compiler setup has to change,
+   `test_recordedForwarders_areTheCreate2AddressesOfThisBuild` fails: record the new addresses in
+   `Proposal0030Forwarders.sol` and in the table above, and generate the action files again.
 
 3. **Review** what the tokens will run: for each implementation in [Scope](#scope),
    `https://codediff.taiko.xyz/?addr=<running>&newimpl=<the vault's implementation>&chainid=<1|167000>`,
    where the new implementation is `cast call <vault> "implementation()(address)"`.
+
+   - [x] Compared the verified sources of every running implementation with those of the one its
+         vault names. The new ones match this repository's sources file for file and use the same
+         OpenZeppelin files as the running ones. For a token that is already initialized, the
+         differences are:
+     - `mint` and `burn` are authorized through the vault immutable instead of the AddressManager
+       (see [What Changes](#what-changes)). An unauthorized caller gets `ACCESS_DENIED` instead of
+       `RESOLVER_DENIED`.
+     - The views `addressManager()`, `resolve()` and `lastUnpausedAt()` are gone and `resolver()` is
+       new. No listed token has ever been unpaused, so `lastUnpausedAt()` is zero on all of them.
+     - On Taiko, 109 of the 113 tokens stop keeping the reentrancy lock in storage and use
+       transient storage, as the tokens on Ethereum and the four newest on Taiko (those on
+       `0xD6601cde…1431` and `0x7dF8bfBf…830F`) already do. The value left in slot 201 is no
+       longer read.
+     - `upgradeBeaconTo` is new and always reverts on these tokens, which are not beacon proxies.
+     - The 19 version-1 ERC20s gain `permit`.
+
 4. **Re-enumerate.** A bridged token deployed after the snapshot and before Proposal0029 is a
    legacy proxy that the snapshot inventory does not cover. The L1 endpoint must serve logs back
    to the snapshot block.
@@ -461,18 +509,20 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
    version, `cast storage <proxy> 0`), then run the tests again. The fork test's inventory check
    needs no log access and fails on the same omission.
 
-5. **Generate** the three action files and run the checks:
+5. **Run the checks.** The three action files are generated. After a change to the token lists or
+   the forwarder addresses, generate them again with
+   `P=0030A pnpm proposal && P=0030B pnpm proposal && P=0030C pnpm proposal`.
 
    ```bash
-   P=0030A pnpm proposal && P=0030B pnpm proposal && P=0030C pnpm proposal
    FOUNDRY_PROFILE=layer1 forge test --match-path "test/layer1/proposals/Proposal0030*.t.sol"
    L1_FORK_URL=<l1 rpc> L2_FORK_URL=https://rpc.mainnet.taiko.xyz \
      FOUNDRY_PROFILE=layer1 forge test --match-contract Proposal0030ForkTest -vv
    P=0030A pnpm proposal:dryrun:l1   # and l2; B and C have an L2 leg only
    ```
 
-   `test_actionFiles_MatchTheBuiltCalldata` stops skipping once the constants are set, and fails
-   if an action file is stale.
+   `test_actionFiles_MatchTheBuiltCalldata` fails if an action file is stale. Until the forwarders
+   are deployed, the fork tests deploy them on the fork with the scripts above. The dryruns run
+   against the live chains and need them deployed.
 
    The fork tests read about 2,300 storage slots from Taiko, and the public endpoint limits
    `eth_getStorageAt`. If tests fail with HTTP 429, add `L2_FORK_BLOCK=<recent block>` (and
