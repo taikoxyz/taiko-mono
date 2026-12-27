@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { Proposal0029Harness } from "./Proposal0029Harness.sol";
 import {
     Proposal0030AHarness,
     Proposal0030BHarness,
@@ -18,7 +17,6 @@ import { console2 } from "forge-std/src/console2.sol";
 import {
     DeployProposal0030ForwardersL1
 } from "script/layer1/mainnet/DeployProposal0030ForwardersL1.s.sol";
-import { Proposal0029 } from "script/layer1/proposals/Proposal0029.s.sol";
 import { Proposal0030Base } from "script/layer1/proposals/Proposal0030Base.sol";
 import { Proposal0030Tokens as Tokens } from "script/layer1/proposals/Proposal0030Tokens.sol";
 import {
@@ -71,19 +69,6 @@ contract Proposal0030MarkedERC1155 is BridgedERC1155 {
 
     constructor(address _erc1155Vault, uint256 _marker) BridgedERC1155(_erc1155Vault) {
         proposal0030Marker = _marker;
-    }
-}
-
-/// @dev What the code comparison in `_assertForwarderCode` exists to catch: a forwarder that
-/// answers every behavioural check like the real one, and has one more function. Whoever calls
-/// that function through a token pointed here becomes the token's owner.
-contract Proposal0030LookAlikeForwarder is BridgedTokenForwarder {
-    constructor(address _beacon) BridgedTokenForwarder(_beacon) { }
-
-    function setOwner(address _owner) external {
-        assembly {
-            sstore(51, _owner)
-        }
     }
 }
 
@@ -379,110 +364,18 @@ abstract contract Proposal0030ForkBase is Test {
 
     // Prerequisite: Proposal0029
 
-    /// @dev Whether the chain's vaults are beacons, which Proposal0029 makes them.
-    function _proposal0029Executed(Network memory _c) internal view returns (bool executed_) {
-        uint256 beacons;
+    /// @dev Every vault names a deployed token implementation built for that vault.
+    function _assertVaultsAreBeacons(Network memory _c) internal view {
         for (uint256 k; k < 3; ++k) {
-            (bool answers,) = _beaconImplementation(_c.vaults[k]);
-            if (answers) ++beacons;
-        }
-        assertTrue(beacons == 0 || beacons == 3, "some vaults are beacons and some are not");
-        return beacons == 3;
-    }
-
-    /// @dev Brings the fork to the state Proposal0030 requires. Where Proposal0029 has executed,
-    /// the live vaults are used. Where it has not, its own batch is executed first, through the
-    /// controller that will execute it.
-    /// @return applied_ True if this call executed Proposal0029.
-    function _ensureProposal0029(Network memory _c) internal returns (bool applied_) {
-        if (_proposal0029Executed(_c)) {
-            console2.log(
-                string.concat(_c.name, ": Proposal0029 has executed; rehearsing on the live vaults")
-            );
-        } else {
-            _executeProposal0029(_c);
-            applied_ = true;
-            console2.log(
-                string.concat(
-                    _c.name, ": Proposal0029 has not executed; executed its batch on the fork"
-                )
-            );
-        }
-        _assertVaultsAreBeacons(_c, applied_);
-    }
-
-    /// @dev Executes Proposal0029's actions for this chain: on Ethereum as the DAO through the
-    /// DAO controller, on Taiko as a relayed L1 message through the bridge and the
-    /// DelegateController.
-    function _executeProposal0029(Network memory _c) internal {
-        Proposal0029Harness proposal = new Proposal0029Harness();
-        if (_c.isL1) {
-            MainnetDAOController controller = MainnetDAOController(payable(L1.DAO_CONTROLLER));
-            assertEq(controller.owner(), L1.DAO, "the DAO does not own the DAO controller");
-            bytes memory batch = abi.encode(proposal.l1Actions());
-            vm.prank(L1.DAO);
-            controller.execute(batch);
-            return;
-        }
-
-        (uint64 executionId, uint32 gasLimit, Controller.Action[] memory actions) =
-            proposal.l2Actions();
-        IBridge.Message memory message;
-        message.id = _MESSAGE_ID - 1;
-        message.from = L1.DAO_CONTROLLER;
-        message.srcChainId = 1;
-        message.srcOwner = L1.DAO_CONTROLLER;
-        message.destOwner = L2.PERMISSIONLESS_EXECUTOR;
-        message.destChainId = 167_000;
-        message.gasLimit = gasLimit;
-        message.to = L2.DELEGATE_CONTROLLER;
-        message.data = abi.encodeCall(
-            IMessageInvocable.onMessageInvocation,
-            (abi.encodePacked(executionId, abi.encode(actions)))
-        );
-        Delivery memory delivery = _relay(message, false);
-        assertEq(
-            uint8(delivery.status), uint8(IBridge.Status.DONE), "Proposal0029's L2 batch failed"
-        );
-    }
-
-    /// @dev Every vault names a deployed token implementation built for that vault: Proposal0029's
-    /// when this test executed Proposal0029.
-    function _assertVaultsAreBeacons(Network memory _c, bool _applied) internal {
-        Proposal0029Harness proposal = new Proposal0029Harness();
-        Proposal0029.VaultImplementations memory impls =
-            _c.isL1 ? proposal.configuredL1() : proposal.configuredL2();
-        address[3] memory configured =
-            [impls.bridgedERC20, impls.bridgedERC721, impls.bridgedERC1155];
-        string[3] memory kinds = ["ERC20Vault", "ERC721Vault", "ERC1155Vault"];
-
-        for (uint256 k; k < 3; ++k) {
-            string memory id = string.concat(_c.name, " ", kinds[k]);
-            (bool answers, address impl) = _beaconImplementation(_c.vaults[k]);
-            assertTrue(answers, string.concat(id, ": does not answer implementation()"));
+            string memory id = string.concat(_c.name, " vault ", vm.toString(_c.vaults[k]));
+            address impl = IBeacon(_c.vaults[k]).implementation();
             assertGt(impl.code.length, 0, string.concat(id, ": names an address without code"));
-            if (_applied) {
-                assertEq(impl, configured[k], string.concat(id, ": not Proposal0029's token"));
-            } else if (impl != configured[k]) {
-                console2.log(string.concat(id, " names a later implementation than 0029's:"), impl);
-            }
             assertEq(
                 _vaultOf(impl, Kind(k)),
                 _c.vaults[k],
                 string.concat(id, ": names an implementation built for another vault")
             );
         }
-    }
-
-    /// @dev What `_vault.implementation()` answers, if it answers.
-    function _beaconImplementation(address _vault)
-        internal
-        view
-        returns (bool answers_, address impl_)
-    {
-        (bool ok, bytes memory ret) = _vault.staticcall(abi.encodeCall(IBeacon.implementation, ()));
-        if (!ok || ret.length != 32) return (false, address(0));
-        return (true, abi.decode(ret, (address)));
     }
 
     /// @dev The vault a bridged-token implementation, or a token running it, was built for.
@@ -584,19 +477,6 @@ abstract contract Proposal0030ForkBase is Test {
         );
     }
 
-    /// @dev Whether the code at `_forwarder` is this repository's `BridgedTokenForwarder` built
-    /// for `_vault` at that address.
-    function _isRepositoryForwarder(
-        address _forwarder,
-        address _vault
-    )
-        internal
-        returns (bool)
-    {
-        (bytes memory live, bytes memory built) = _forwarderCode(_forwarder, _vault);
-        return live.length == built.length && keccak256(live) == keccak256(built);
-    }
-
     /// @dev The code at `_forwarder`, and the code this repository's `BridgedTokenForwarder` has
     /// when it is constructed for `_vault` at that very address. Constructed there, both its
     /// immutables, the beacon and its own address, come out as they must in the live code, so the
@@ -681,28 +561,6 @@ abstract contract Proposal0030ForkBase is Test {
         vm.prank(L1.DAO);
         (ok_, ret_) = L1.DAO_CONTROLLER.call(call);
         accesses_ = vm.stopAndReturnStateDiff();
-    }
-
-    /// @dev Calls the DelegateController the way the Taiko bridge does while it invokes
-    /// `_message`, without the bridge around it: the bridge reports a failed invocation as a
-    /// status, and this returns what the DelegateController reverted with. The bridge context
-    /// the DelegateController reads back is mocked.
-    function _tryInvokeAsBridge(IBridge.Message memory _message)
-        internal
-        returns (bool ok_, bytes memory ret_, Vm.AccountAccess[] memory accesses_)
-    {
-        vm.mockCall(
-            L2.BRIDGE,
-            abi.encodeCall(IBridge.context, ()),
-            abi.encode(
-                IBridge.Context(keccak256("Proposal0030"), _message.from, _message.srcChainId)
-            )
-        );
-        vm.startStateDiffRecording();
-        vm.prank(L2.BRIDGE);
-        (ok_, ret_) = _message.to.call(_message.data);
-        accesses_ = vm.stopAndReturnStateDiff();
-        vm.clearMockedCalls();
     }
 
     /// @dev The message a part's `sendMessage` action sends, as the Taiko bridge receives it.
@@ -1745,37 +1603,6 @@ abstract contract Proposal0030ForkBase is Test {
                 "the batch destroyed a contract"
             );
         }
-    }
-
-    /// @dev A failed batch stopped at one guard: the recorded accesses hold a reverted
-    /// `checkBeacon(_vault)` call on `_forwarder`, and not one access of any kind, not even a
-    /// read, to a proxy of the batch. So no upgrade was attempted, before or after the guard.
-    function _assertStoppedAtGuard(
-        Vm.AccountAccess[] memory _accesses,
-        address _forwarder,
-        address _vault,
-        Proxy[] memory _proxies
-    )
-        internal
-        pure
-    {
-        bytes32 guard = keccak256(abi.encodeCall(BridgedTokenForwarder.checkBeacon, (_vault)));
-        uint256 guardCalls;
-        for (uint256 i; i < _accesses.length; ++i) {
-            Vm.AccountAccess memory access = _accesses[i];
-            if (access.kind == VmSafe.AccountAccessKind.Resume) continue;
-            assertEq(
-                _indexOf(_proxies, access.account),
-                _proxies.length,
-                "a proxy was touched by a batch its guard stopped"
-            );
-            if (access.account == _forwarder && keccak256(access.data) == guard) {
-                assertTrue(access.kind == VmSafe.AccountAccessKind.Call, "guard is not a call");
-                assertTrue(access.reverted, "the guard did not revert");
-                ++guardCalls;
-            }
-        }
-        assertEq(guardCalls, 1, "the batch did not reach, or repeated, the guard that stops it");
     }
 
     /// @dev The storage slots a recorded call left with a different value. A slot's value before

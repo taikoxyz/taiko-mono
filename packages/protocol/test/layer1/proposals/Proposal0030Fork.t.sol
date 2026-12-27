@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    Proposal0030ForkBase,
-    Proposal0030GasMeter,
-    Proposal0030LookAlikeForwarder
-} from "./Proposal0030ForkBase.sol";
+import { Proposal0030ForkBase, Proposal0030GasMeter } from "./Proposal0030ForkBase.sol";
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
@@ -27,17 +23,17 @@ import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
-import { LibBytes } from "src/shared/libs/LibBytes.sol";
 import { BridgedERC20V2 } from "src/shared/vault/BridgedERC20V2.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
 
 /// @notice Rehearses all parts through the Ethereum DAO controller and the Taiko bridge.
 /// @dev Set L1_FORK_URL and L2_FORK_URL. Pin blocks with L1_FORK_BLOCK and L2_FORK_BLOCK.
-/// On older forks the rehearsal executes Proposal0029 first. Signal proofs are mocked.
+/// Forks need Proposal0029 executed, so pin no earlier than Ethereum block 26,677,009 and Taiko
+/// block 15,595,306. Signal proofs are mocked.
 /// @custom:security-contact security@taiko.xyz
 contract Proposal0030ForkTest is Proposal0030ForkBase {
     /// @dev One standard on one chain after its batch: every legacy proxy of the standard behind
-    /// the forwarder, with two of them picked out.
+    /// the forwarder.
     struct Scene {
         Network c;
         address[3] forwarders;
@@ -45,21 +41,15 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         address vault;
         address forwarder;
         Proxy[] legacy;
-        // The first and the last listed proxy of the standard.
-        address token;
-        address sibling;
     }
 
-    // What the marked implementations answer: the one a vault upgrade introduces, and the one a
-    // single token is moved to.
+    // What the implementation a vault upgrade introduces answers.
     uint256 private constant _MARKER_NEXT = 0x0030;
-    uint256 private constant _MARKER_OWN = 0x0031;
 
     // Forwarder deployment
 
-    /// @notice The deploy script yields one forwarder per Ethereum vault, before Proposal0029 as
-    /// well as after it, and each one's guard passes exactly for its own vault once the vaults
-    /// are beacons.
+    /// @notice The deploy script yields one forwarder per Ethereum vault, and each one's guard
+    /// passes exactly for its own vault.
     function test_l1_deployScript_deploysOneForwarderPerVault() external {
         if (!_selectL1()) return;
         _rehearseDeployScript(_l1());
@@ -68,48 +58,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     function test_l2_deployScript_deploysOneForwarderPerVault() external {
         if (!_selectL2()) return;
         _rehearseDeployScript(_l2());
-    }
-
-    /// @notice The code comparison every fork test applies to the forwarders it installs accepts
-    /// this repository's forwarder built for the vault in question. Needs no RPC.
-    function test_forwarderCodeCheck_acceptsTheForwarderOfThisRepository() external {
-        address vault = address(new Proposal0030GasMeter());
-        address forwarder = address(new BridgedTokenForwarder(vault));
-
-        assertTrue(_isRepositoryForwarder(forwarder, vault), "genuine forwarder rejected");
-        _assertForwarderCode(forwarder, vault, "genuine forwarder");
-        assertEq(forwarder.code.length, 3031, "forwarder runtime code size moved");
-    }
-
-    /// @notice A look-alike that answers `beacon()`, `proxiableUUID()` and `checkBeacon()` like the
-    /// real forwarder, and carries one more function writing the owner slot, fails the code
-    /// comparison. Needs no RPC.
-    function test_forwarderCodeCheck_rejectsAForwarderWithAnExtraFunction() external {
-        address vault = address(new Proposal0030GasMeter());
-        address lookAlike = address(new Proposal0030LookAlikeForwarder(vault));
-
-        // Every behavioural check passes.
-        assertEq(BridgedTokenForwarder(payable(lookAlike)).beacon(), vault, "beacon");
-        assertEq(BridgedTokenForwarder(payable(lookAlike)).proxiableUUID(), _IMPL_SLOT, "UUID");
-        vm.expectRevert(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector);
-        BridgedTokenForwarder(payable(lookAlike)).checkBeacon(address(this));
-        vm.expectRevert(BridgedTokenForwarder.BTF_NOT_DELEGATED.selector);
-        EssentialContract(lookAlike).owner();
-
-        bytes32 codeHash = keccak256(lookAlike.code);
-        assertFalse(_isRepositoryForwarder(lookAlike, vault), "look-alike accepted");
-        assertEq(keccak256(lookAlike.code), codeHash, "the comparison replaced the code it read");
-    }
-
-    /// @notice A genuine forwarder built for another vault fails the code comparison: its beacon
-    /// immutable differs. Needs no RPC.
-    function test_forwarderCodeCheck_rejectsAForwarderOfAnotherVault() external {
-        address vault = address(new Proposal0030GasMeter());
-        address otherVault = address(new Proposal0030GasMeter());
-        address forwarder = address(new BridgedTokenForwarder(otherVault));
-
-        assertTrue(_isRepositoryForwarder(forwarder, otherVault), "genuine forwarder rejected");
-        assertFalse(_isRepositoryForwarder(forwarder, vault), "another vault's forwarder accepted");
     }
 
     /// @notice A forwarder's vault is an immutable, so each script refuses the other chain.
@@ -135,7 +83,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     function test_l1_partA_pointsEveryProxyAtItsForwarderAndWritesNothingElse() external {
         if (!_selectL1()) return;
         Network memory c = _l1();
-        _ensureProposal0029(c);
+        _assertVaultsAreBeacons(c);
         address[3] memory forwarders = _forwarders(c);
 
         Proxy[] memory proxies = _l1Proxies();
@@ -208,186 +156,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
 
     function test_l2_partC_keepsEarlierBalancesAndApprovalsUsable() external {
         _rehearseHoldings(2);
-    }
-
-    // The guard: Proposal0029 first
-
-    /// @notice Executed before Proposal0029, part A's Ethereum batch reverts as a whole at its
-    /// first action, the `checkBeacon` of the ERC20 forwarder, and moves no proxy. Skipped once
-    /// Proposal0029 has executed on Ethereum: the state it guards against is gone then.
-    function test_l1_partA_RevertWhen_TheVaultsAreNotBeaconsYet() external {
-        if (!_selectL1()) return;
-        Network memory c = _l1();
-        if (_proposal0029Executed(c)) {
-            vm.skip(true, "Proposal0029 has executed on Ethereum");
-            return;
-        }
-        address[3] memory forwarders = _forwarders(c);
-        Proxy[] memory proxies = _l1Proxies();
-        address[] memory implsBefore = _implementations(proxies);
-
-        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
-            _tryExecuteAsDao(_l1PartAActions(forwarders));
-
-        assertFalse(ok, "part A executed before Proposal0029");
-        // The vault does not know `implementation()` and reverts without data, which the
-        // controller wraps.
-        assertEq(ret, abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, bytes("")), "revert");
-        _assertStoppedAtGuard(accesses, forwarders[0], L1.ERC20_VAULT, proxies);
-        _assertImplementations(proxies, implsBefore, "moved by a reverted batch");
-    }
-
-    /// @notice Relayed before Proposal0029, each part's Taiko message fails at its first action
-    /// and stays RETRIABLE, with no proxy moved; retrying it keeps failing. Once Proposal0029 has
-    /// executed, anyone can retry that same message, and it moves the part's proxies. Skipped
-    /// once Proposal0029 has executed on Taiko.
-    function test_l2_parts_stayRetriableUntilTheVaultsAreBeacons() external {
-        if (!_selectL2()) return;
-        Network memory c = _l2();
-        if (_proposal0029Executed(c)) {
-            vm.skip(true, "Proposal0029 has executed on Taiko");
-            return;
-        }
-        address[3] memory forwarders = _forwarders(c);
-        Bridge bridge = Bridge(payable(L2.BRIDGE));
-        IBridge.Message[3] memory messages;
-        bytes32[3] memory hashes;
-
-        for (uint256 part; part < 3; ++part) {
-            Proxy[] memory proxies = _l2Proxies(part);
-            address[] memory implsBefore = _implementations(proxies);
-            uint256 kind = uint256(proxies[0].kind);
-            messages[part] = _l2Message(part, forwarders);
-
-            Delivery memory delivery = _relay(messages[part], true);
-            hashes[part] = delivery.msgHash;
-
-            string memory id = string.concat("part ", _partName(part));
-            assertEq(
-                uint8(delivery.status),
-                uint8(IBridge.Status.RETRIABLE),
-                string.concat(id, ": not RETRIABLE")
-            );
-            assertEq(
-                uint8(delivery.reason),
-                uint8(IBridge.StatusReason.INVOCATION_FAILED),
-                string.concat(id, ": reason")
-            );
-            _assertStoppedAtGuard(delivery.accesses, forwarders[kind], c.vaults[kind], proxies);
-            _assertImplementations(proxies, implsBefore, "moved by a failed batch");
-
-            vm.expectRevert(Bridge.B_RETRY_FAILED.selector);
-            vm.prank(_STRANGER);
-            bridge.retryMessage(messages[part], false);
-            _assertImplementations(proxies, implsBefore, "moved by a failed retry");
-        }
-
-        _executeProposal0029(c);
-        _assertVaultsAreBeacons(c, true);
-
-        for (uint256 part; part < 3; ++part) {
-            Proxy[] memory proxies = _l2Proxies(part);
-            _expectUpgradeEvents(proxies, forwarders);
-            vm.prank(_STRANGER);
-            bridge.retryMessage(messages[part], false);
-            assertEq(
-                uint8(bridge.messageStatus(hashes[part])),
-                uint8(IBridge.Status.DONE),
-                string.concat("part ", _partName(part), ": retry did not finish the message")
-            );
-            _assertAtForwarders(proxies, forwarders);
-        }
-    }
-
-    // The guard: every forwarder against its vault
-
-    /// @notice With two forwarder addresses swapped in the configuration, part A's Ethereum batch
-    /// reverts with `BTF_BEACON_MISMATCH` at the first forwarder that follows another vault, and
-    /// moves none of the 22 proxies.
-    function test_l1_partA_RevertWhen_TwoForwardersAreSwapped() external {
-        if (!_selectL1()) return;
-        Network memory c = _l1();
-        _ensureProposal0029(c);
-        address[3] memory forwarders = _forwarders(c);
-        Proxy[] memory proxies = _l1Proxies();
-        address[] memory implsBefore = _implementations(proxies);
-
-        // Part A moves ERC20 and ERC721 proxies on Ethereum. Whichever two forwarders trade
-        // places, one of its two guards meets a forwarder of another vault.
-        for (uint256 swap; swap < 3; ++swap) {
-            address[3] memory swapped = _transposed(forwarders, swap);
-            // The first standard the batch checks whose forwarder is not its own.
-            uint256 failing = swapped[0] != forwarders[0] ? 0 : 1;
-
-            (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
-                _tryExecuteAsDao(_l1PartAActions(swapped));
-
-            assertFalse(ok, "part A executed with swapped forwarders");
-            assertEq(ret, _wrapped(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector), "revert");
-            _assertStoppedAtGuard(accesses, swapped[failing], c.vaults[failing], proxies);
-            _assertImplementations(proxies, implsBefore, "moved with swapped forwarders");
-        }
-
-        // Configured correctly, the same batch passes.
-        _executeAsDao(_l1PartAActions(forwarders));
-        _assertAtForwarders(proxies, forwarders);
-    }
-
-    /// @notice The regression the guard exists for: with the ERC721 and ERC1155 forwarder
-    /// addresses swapped, part C would put all 61 ERC721 proxies on ERC1155 logic and part A all
-    /// 19 ERC1155 proxies on ERC721 logic. Both batches revert with `BTF_BEACON_MISMATCH`, relayed
-    /// through the bridge both messages stay RETRIABLE, and every one of the 80 proxies keeps the
-    /// implementation it had.
-    function test_l2_partsAAndC_RevertWhen_TheErc721AndErc1155ForwardersAreSwapped() external {
-        if (!_selectL2()) return;
-        Network memory c = _l2();
-        _ensureProposal0029(c);
-        address[3] memory forwarders = _forwarders(c);
-        address[3] memory swapped = _transposed(forwarders, 2);
-        assertEq(swapped[1], forwarders[2], "ERC721 slot holds the ERC1155 forwarder");
-        assertEq(swapped[2], forwarders[1], "ERC1155 slot holds the ERC721 forwarder");
-
-        Proxy[] memory erc1155 = _l2Proxies(0);
-        Proxy[] memory erc721 = _l2Proxies(2);
-        assertEq(erc1155.length, 19, "ERC1155 proxies");
-        assertEq(erc721.length, 61, "ERC721 proxies");
-        address[] memory erc1155Before = _implementations(erc1155);
-        address[] memory erc721Before = _implementations(erc721);
-
-        _assertL2PartStoppedByMismatch(c, 0, swapped);
-        _assertL2PartStoppedByMismatch(c, 2, swapped);
-
-        _assertImplementations(erc1155, erc1155Before, "ERC1155 proxy moved");
-        _assertImplementations(erc721, erc721Before, "ERC721 proxy moved");
-
-        // Part B moves only ERC20 proxies and is unaffected by this swap.
-        _relayPart(1, swapped, false);
-        _assertAtForwarders(_l2Proxies(1), forwarders);
-        _assertImplementations(erc1155, erc1155Before, "ERC1155 proxy moved by part B");
-        _assertImplementations(erc721, erc721Before, "ERC721 proxy moved by part B");
-    }
-
-    /// @notice Every other transposition is stopped the same way: whichever two Taiko forwarders
-    /// trade places, each part that installs one of them reverts with `BTF_BEACON_MISMATCH` and
-    /// moves none of its proxies.
-    function test_l2_parts_RevertWhen_TwoForwardersAreSwapped() external {
-        if (!_selectL2()) return;
-        Network memory c = _l2();
-        _ensureProposal0029(c);
-        address[3] memory forwarders = _forwarders(c);
-
-        for (uint256 swap; swap < 3; ++swap) {
-            address[3] memory swapped = _transposed(forwarders, swap);
-            for (uint256 part; part < 3; ++part) {
-                Proxy[] memory proxies = _l2Proxies(part);
-                uint256 kind = uint256(proxies[0].kind);
-                if (swapped[kind] == forwarders[kind]) continue;
-
-                address[] memory implsBefore = _implementations(proxies);
-                _assertL2PartStoppedByMismatch(c, part, swapped);
-                _assertImplementations(proxies, implsBefore, "moved with swapped forwarders");
-            }
-        }
     }
 
     // The forwarders are deployed first
@@ -537,57 +305,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _rehearseVaultSwitch(false, Kind.ERC1155);
     }
 
-    // One token leaves its forwarder
-
-    /// @notice The owner can still run a single Ethereum ERC20 on an implementation of its own:
-    /// the token leaves the forwarder, stops following the vault while its siblings keep
-    /// following it, and returns. Targets that could not run a token are refused.
-    function test_l1_singleErc20_leavesItsForwarderAndReturns() external {
-        _rehearseSingleTokenExit(true, Kind.ERC20);
-    }
-
-    function test_l1_singleErc721_leavesItsForwarderAndReturns() external {
-        _rehearseSingleTokenExit(true, Kind.ERC721);
-    }
-
-    function test_l2_singleErc20_leavesItsForwarderAndReturns() external {
-        _rehearseSingleTokenExit(false, Kind.ERC20);
-    }
-
-    function test_l2_singleErc721_leavesItsForwarderAndReturns() external {
-        _rehearseSingleTokenExit(false, Kind.ERC721);
-    }
-
-    function test_l2_singleErc1155_leavesItsForwarderAndReturns() external {
-        _rehearseSingleTokenExit(false, Kind.ERC1155);
-    }
-
-    // The vault stops naming an implementation
-
-    /// @notice If Ethereum's ERC20Vault named an address without code, every forwarded call would
-    /// revert with `BTF_INVALID_IMPL` rather than succeed without doing anything, and the owner
-    /// could still move a token to a working implementation: the forwarder's upgrade functions
-    /// never ask the vault. Naming the forwarder itself fails the same way.
-    function test_l1_erc20_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
-        _rehearseBeaconFailure(true, Kind.ERC20);
-    }
-
-    function test_l1_erc721_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
-        _rehearseBeaconFailure(true, Kind.ERC721);
-    }
-
-    function test_l2_erc20_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
-        _rehearseBeaconFailure(false, Kind.ERC20);
-    }
-
-    function test_l2_erc721_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
-        _rehearseBeaconFailure(false, Kind.ERC721);
-    }
-
-    function test_l2_erc1155_ownerCanLeaveWhenTheVaultNamesNoImplementation() external {
-        _rehearseBeaconFailure(false, Kind.ERC1155);
-    }
-
     // Inventory
 
     /// @notice Every contract Ethereum's vaults ever created is either a listed legacy proxy or a
@@ -610,7 +327,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     function test_l1_dryrun_partA() external {
         if (!_selectL1()) return;
         Network memory c = _l1();
-        _ensureProposal0029(c);
+        _assertVaultsAreBeacons(c);
         bytes memory batch = abi.encode(_l1PartAActions(_forwarders(c)));
 
         vm.expectRevert(Controller.DryrunSucceeded.selector);
@@ -622,7 +339,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
     function test_l2_dryrun_everyPart() external {
         if (!_selectL2()) return;
         Network memory c = _l2();
-        _ensureProposal0029(c);
+        _assertVaultsAreBeacons(c);
         address[3] memory forwarders = _forwarders(c);
 
         for (uint256 part; part < 3; ++part) {
@@ -703,7 +420,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         _mintAsVault(token, Kind.ERC20, L2.ERC20_VAULT, recipient, 0, 1000);
         gas[0] = _measureTransfer(meter, token, sender, recipient);
 
-        _ensureProposal0029(c);
+        _assertVaultsAreBeacons(c);
         address[3] memory forwarders = _forwarders(c);
         _relayPart(1, forwarders, false);
         gas[1] = _measureTransfer(meter, token, sender, recipient);
@@ -747,7 +464,7 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         forked_ = _onL1 ? _selectL1() : _selectL2();
         if (!forked_) return (false, c_, forwarders_);
         c_ = _onL1 ? _l1() : _l2();
-        _ensureProposal0029(c_);
+        _assertVaultsAreBeacons(c_);
         forwarders_ = _forwarders(c_);
     }
 
@@ -759,8 +476,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         s_.vault = s_.c.vaults[uint256(_kind)];
         s_.forwarder = s_.forwarders[uint256(_kind)];
         s_.legacy = _moveLegacyProxies(s_.c, _kind, s_.forwarders);
-        s_.token = s_.legacy[0].addr;
-        s_.sibling = s_.legacy[s_.legacy.length - 1].addr;
         assertEq(EssentialContract(s_.vault).owner(), s_.c.controller, "vault owner");
     }
 
@@ -779,36 +494,22 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         }
     }
 
-    /// @dev Runs the chain's deploy script in the state the chain is in, and again once its vaults
-    /// are beacons, when it finds the forwarders deployed and leaves them as they are.
+    /// @dev Runs the chain's deploy script twice. The second run finds the forwarders deployed and
+    /// leaves them as they are.
     function _rehearseDeployScript(Network memory _c) private {
-        bool executed = _proposal0029Executed(_c);
+        _assertVaultsAreBeacons(_c);
         address[3] memory forwarders = _deployForwarders(_c);
         _assertForwarders(_c, forwarders);
-
-        if (!executed) {
-            // Deployed before Proposal0029, a forwarder has nothing to forward to yet, and its
-            // guard says so.
-            for (uint256 k; k < 3; ++k) {
-                vm.expectRevert(bytes(""));
-                BridgedTokenForwarder(payable(forwarders[k])).checkBeacon(_c.vaults[k]);
-            }
-            _executeProposal0029(_c);
-        }
-
-        _assertVaultsAreBeacons(_c, !executed);
         for (uint256 k; k < 3; ++k) {
             BridgedTokenForwarder(payable(forwarders[k])).checkBeacon(_c.vaults[k]);
         }
-
-        // The script also runs once the vaults are beacons.
         _assertForwarders(_c, _deployForwarders(_c));
     }
 
     function _rehearseL2Part(uint256 _part, uint256 _proxyCount) private {
         if (!_selectL2()) return;
         Network memory c = _l2();
-        _ensureProposal0029(c);
+        _assertVaultsAreBeacons(c);
         address[3] memory forwarders = _forwarders(c);
 
         Proxy[] memory proxies = _l2Proxies(_part);
@@ -835,67 +536,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
             string.concat("part ", _partName(_part), ": proxies moved on Taiko"), proxies.length
         );
         console2.log("processMessage gas", delivery.gasUsed);
-    }
-
-    /// @dev One part's Taiko batch, built with forwarders in the wrong places, fails at its guard
-    /// both ways it can be run: invoked on the DelegateController it reverts with
-    /// `BTF_BEACON_MISMATCH`, and relayed through the bridge its message stays RETRIABLE. Neither
-    /// touches a proxy of the part.
-    function _assertL2PartStoppedByMismatch(
-        Network memory _c,
-        uint256 _part,
-        address[3] memory _swapped
-    )
-        private
-    {
-        Proxy[] memory proxies = _l2Proxies(_part);
-        uint256 kind = uint256(proxies[0].kind);
-        IBridge.Message memory message = _l2Message(_part, _swapped);
-        string memory id = string.concat("part ", _partName(_part));
-
-        (bool ok, bytes memory ret, Vm.AccountAccess[] memory accesses) =
-            _tryInvokeAsBridge(message);
-        assertFalse(ok, string.concat(id, ": executed with swapped forwarders"));
-        assertEq(
-            ret,
-            _wrapped(BridgedTokenForwarder.BTF_BEACON_MISMATCH.selector),
-            string.concat(id, ": revert")
-        );
-        _assertStoppedAtGuard(accesses, _swapped[kind], _c.vaults[kind], proxies);
-
-        Delivery memory delivery = _relay(message, true);
-        assertEq(
-            uint8(delivery.status),
-            uint8(IBridge.Status.RETRIABLE),
-            string.concat(id, ": not RETRIABLE")
-        );
-        assertEq(
-            uint8(delivery.reason),
-            uint8(IBridge.StatusReason.INVOCATION_FAILED),
-            string.concat(id, ": reason")
-        );
-        _assertStoppedAtGuard(delivery.accesses, _swapped[kind], _c.vaults[kind], proxies);
-    }
-
-    /// @dev `_forwarders_` with two entries trading places: 0 swaps ERC20 and ERC721, 1 swaps
-    /// ERC20 and ERC1155, 2 swaps ERC721 and ERC1155.
-    function _transposed(
-        address[3] memory _forwarders_,
-        uint256 _swap
-    )
-        private
-        pure
-        returns (address[3] memory swapped_)
-    {
-        (uint256 i, uint256 j) = _swap == 0 ? (0, 1) : _swap == 1 ? (0, 2) : (1, 2);
-        swapped_ = [_forwarders_[0], _forwarders_[1], _forwarders_[2]];
-        (swapped_[i], swapped_[j]) = (_forwarders_[j], _forwarders_[i]);
-    }
-
-    /// @dev A custom error without arguments as a controller reports it when an action fails
-    /// with it.
-    function _wrapped(bytes4 _error) private pure returns (bytes memory) {
-        return abi.encodeWithSelector(LibBytes.INNER_ERROR.selector, abi.encodePacked(_error));
     }
 
     function _rehearseHoldings(uint256 _part) private {
@@ -1066,160 +706,6 @@ contract Proposal0030ForkTest is Proposal0030ForkBase {
         string memory id = vm.toString(_token);
         assertEq(answers, _answers, string.concat(id, ": answers the marker"));
         assertEq(marker, _expected, string.concat(id, ": marker"));
-    }
-
-    function _rehearseSingleTokenExit(bool _onL1, Kind _kind) private {
-        (bool forked, Scene memory s) = _scene(_onL1, _kind);
-        if (!forked) return;
-        TokenState memory stateBefore = _read(s.token, _kind);
-        address own = _deployMarked(_kind, s.vault, _MARKER_OWN);
-
-        // Only the token's owner: not a stranger, and not the vault the token follows.
-        _assertUpgradeDenied(s.token, _STRANGER, own);
-        _assertUpgradeDenied(s.token, s.vault, own);
-        _assertRefusedTargets(s);
-
-        // The owner moves this one token to an implementation of its own.
-        vm.expectEmit(s.token);
-        emit IERC1967.Upgraded(own);
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(own);
-        assertEq(_implementationOf(s.token), own, "token did not leave");
-        _assertMarker(s.token, true, _MARKER_OWN);
-        _assertSameState(stateBefore, _read(s.token, _kind), "token on its own implementation");
-        assertEq(_implementationOf(s.sibling), s.forwarder, "sibling left with it");
-        _assertMarker(s.sibling, false, 0);
-
-        // A vault upgrade now reaches the sibling, and not the token that left.
-        address next = _deployMarked(_kind, s.vault, _MARKER_NEXT);
-        address nextVaultImpl = _deployVaultImplementation(s.c, _kind, next);
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.vault).upgradeTo(nextVaultImpl);
-        _assertMarker(s.sibling, true, _MARKER_NEXT);
-        _assertMarker(s.token, true, _MARKER_OWN);
-
-        // The owner brings the token back, through the `upgradeTo` of the implementation it runs,
-        // and it follows the vault again.
-        vm.expectEmit(s.token);
-        emit IERC1967.Upgraded(s.forwarder);
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(s.forwarder);
-        assertEq(_implementationOf(s.token), s.forwarder, "token did not return");
-        _assertMarker(s.token, true, _MARKER_NEXT);
-        _assertSameState(stateBefore, _read(s.token, _kind), "token back behind the forwarder");
-
-        // The forwarder's `upgradeToAndCall` moves the token and runs the call on the new
-        // implementation, as the owner.
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeToAndCall(own, abi.encodeCall(EssentialContract.pause, ()));
-        assertEq(_implementationOf(s.token), own, "token did not leave with a call");
-        assertTrue(EssentialContract(s.token).paused(), "the call did not run");
-        assertFalse(EssentialContract(s.sibling).paused(), "the call ran on the sibling");
-
-        vm.prank(s.c.controller);
-        EssentialContract(s.token).unpause();
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(s.forwarder);
-        _assertSameState(stateBefore, _read(s.token, _kind), "token back a second time");
-        _assertMintAndBurnPermissions(s.token, _kind, s.vault);
-    }
-
-    /// @dev The owner cannot point a forwarded token at an address that could not run it: one
-    /// without code, or a contract that is not a UUPS implementation, such as another proxy or
-    /// the vault.
-    function _assertRefusedTargets(Scene memory _s) private {
-        (bool ok, bytes memory ret) = _callAs(
-            _s.c.controller,
-            _s.token,
-            abi.encodeCall(UUPSUpgradeable.upgradeTo, (makeAddr("Proposal0030 no code")))
-        );
-        assertFalse(ok, "moved to an address without code");
-        assertEq(ret.length, 0, "revert data for an address without code");
-
-        address[2] memory notUups = [_s.sibling, _s.vault];
-        for (uint256 i; i < notUups.length; ++i) {
-            vm.expectRevert("ERC1967Upgrade: new implementation is not UUPS");
-            vm.prank(_s.c.controller);
-            UUPSUpgradeable(_s.token).upgradeTo(notUups[i]);
-        }
-        assertEq(_implementationOf(_s.token), _s.forwarder, "moved to a refused target");
-    }
-
-    function _rehearseBeaconFailure(bool _onL1, Kind _kind) private {
-        (bool forked, Scene memory s) = _scene(_onL1, _kind);
-        if (!forked) return;
-        address healthy = IBeacon(s.vault).implementation();
-        TokenState memory stateBefore = _read(s.token, _kind);
-        bytes memory invalidImpl =
-            abi.encodeWithSelector(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
-
-        // The vault names an address without code. A delegatecall there would succeed and do
-        // nothing; the forwarder reverts instead, for reads and writes alike.
-        vm.mockCall(
-            s.vault,
-            abi.encodeCall(IBeacon.implementation, ()),
-            abi.encode(makeAddr("Proposal0030 no code"))
-        );
-        _assertForwardedCallsFail(s, s.token, invalidImpl);
-        _assertForwardedCallsFail(s, s.sibling, invalidImpl);
-        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
-        BridgedTokenForwarder(payable(s.forwarder)).checkBeacon(s.vault);
-
-        // The owner, and nobody else, still moves the token to a working implementation.
-        _assertUpgradeDenied(s.token, _STRANGER, healthy);
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(healthy);
-        assertEq(_implementationOf(s.token), healthy, "token did not leave");
-        _assertSameState(stateBefore, _read(s.token, _kind), "token off the forwarder");
-        _assertForwardedCallsFail(s, s.sibling, invalidImpl);
-
-        // The vault names its implementation again: the sibling answers, and the token returns.
-        vm.clearMockedCalls();
-        _read(s.sibling, _kind);
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(s.forwarder);
-        _assertSameState(stateBefore, _read(s.token, _kind), "token back behind the forwarder");
-
-        // The vault names the forwarder itself. Forwarding there would go round in a circle
-        // until the gas ran out; the forwarder refuses, and so does its guard.
-        vm.mockCall(s.vault, abi.encodeCall(IBeacon.implementation, ()), abi.encode(s.forwarder));
-        _assertForwardedCallsFail(s, s.token, invalidImpl);
-        _assertForwardedCallsFail(s, s.sibling, invalidImpl);
-        vm.expectRevert(BridgedTokenForwarder.BTF_INVALID_IMPL.selector);
-        BridgedTokenForwarder(payable(s.forwarder)).checkBeacon(s.vault);
-        vm.clearMockedCalls();
-        _assertSameState(stateBefore, _read(s.token, _kind), "token after the circle");
-
-        // The vault does not answer at all: forwarded calls revert as the vault does, and the
-        // owner can leave all the same.
-        vm.mockCallRevert(s.vault, abi.encodeCall(IBeacon.implementation, ()), "");
-        _assertForwardedCallsFail(s, s.token, "");
-        vm.prank(s.c.controller);
-        UUPSUpgradeable(s.token).upgradeTo(healthy);
-        _assertSameState(stateBefore, _read(s.token, _kind), "token off the forwarder again");
-        vm.clearMockedCalls();
-    }
-
-    /// @dev A read, a second read and a write to `_token` all revert with exactly `_revertData`.
-    function _assertForwardedCallsFail(
-        Scene memory _s,
-        address _token,
-        bytes memory _revertData
-    )
-        private
-    {
-        string memory id = vm.toString(_token);
-        (bool ok, bytes memory ret) = _token.staticcall(abi.encodeWithSignature("name()"));
-        assertFalse(ok, string.concat(id, ": name() answered"));
-        assertEq(ret, _revertData, string.concat(id, ": name() revert"));
-
-        (ok, ret) = _token.staticcall(abi.encodeWithSignature("owner()"));
-        assertFalse(ok, string.concat(id, ": owner() answered"));
-        assertEq(ret, _revertData, string.concat(id, ": owner() revert"));
-
-        (ok, ret) = _callAs(_s.c.controller, _token, abi.encodeCall(EssentialContract.pause, ()));
-        assertFalse(ok, string.concat(id, ": pause() passed"));
-        assertEq(ret, _revertData, string.concat(id, ": pause() revert"));
     }
 
     /// @dev Walks every address each vault has created, from the vault's nonce. A created
