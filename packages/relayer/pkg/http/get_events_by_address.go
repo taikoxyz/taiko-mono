@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 
 	"github.com/cyberhorsey/webutils"
 	"github.com/ethereum/go-ethereum/common"
@@ -121,13 +122,16 @@ func (srv *Server) GetEventsByAddress(c echo.Context) error {
 
 	items := *page.Items.(*[]relayer.Event)
 
+	ctx := c.Request().Context()
+	headers := &headerHashes{}
+
 	var group errgroup.Group
 
 	group.SetLimit(maxConcurrentClaims)
 
 	for i := range items {
 		group.Go(func() error {
-			srv.addClaim(c.Request().Context(), &items[i])
+			srv.addClaim(ctx, &items[i], headers)
 
 			return nil
 		})
@@ -140,8 +144,8 @@ func (srv *Server) GetEventsByAddress(c echo.Context) error {
 
 // addClaim fills in the claim transaction and the claimer of an event's message, each only if
 // it can be looked up.
-func (srv *Server) addClaim(ctx context.Context, event *relayer.Event) {
-	claim, err := srv.claimLog(ctx, event.MsgHash)
+func (srv *Server) addClaim(ctx context.Context, event *relayer.Event, cache *headerHashes) {
+	claim, err := srv.claimLog(ctx, event.MsgHash, cache)
 	if err != nil || claim == nil {
 		return
 	}
@@ -189,19 +193,61 @@ type claim struct {
 	chainID int64
 }
 
+// headerHashes caches, for one request, the hash of the canonical header at a height on a
+// chain, so a block that several rows or messages sit in is fetched once.
+type headerHashes struct {
+	blocks sync.Map
+}
+
+// headerHash is one block of the cache. Its lock is held while the header is fetched, so the
+// other lookups of the block wait for the answer, and the next one asks again after a failure.
+type headerHash struct {
+	sync.Mutex
+	hash *common.Hash
+}
+
+// canonicalHash is the hash of the block a chain has at a height.
+func (srv *Server) canonicalHash(
+	ctx context.Context,
+	chainID int64,
+	block uint64,
+	cache *headerHashes,
+) (common.Hash, error) {
+	key := strconv.FormatInt(chainID, 10) + ":" + strconv.FormatUint(block, 10)
+	value, _ := cache.blocks.LoadOrStore(key, &headerHash{})
+	entry := value.(*headerHash)
+
+	entry.Lock()
+	defer entry.Unlock()
+
+	if entry.hash != nil {
+		return *entry.hash, nil
+	}
+
+	header, err := srv.clientForChain(chainID).HeaderByNumber(ctx, new(big.Int).SetUint64(block))
+	if err != nil {
+		return common.Hash{}, err
+	}
+
+	hash := header.Hash()
+	entry.hash = &hash
+
+	return hash, nil
+}
+
 // canonical reports whether the chain a row is filed under still has the block the row
 // names. Both writers file a row under the chain its log was emitted on - the indexer under
 // the chain it watches, the processor under the message's destination - so that column is
 // the chain to ask.
-func (srv *Server) canonical(ctx context.Context, row statusRow) (bool, error) {
-	header, err := srv.clientForChain(row.chainID).HeaderByNumber(ctx, new(big.Int).SetUint64(row.block))
+func (srv *Server) canonical(ctx context.Context, row statusRow, cache *headerHashes) (bool, error) {
+	hash, err := srv.canonicalHash(ctx, row.chainID, row.block, cache)
 	if err != nil {
 		slog.Debug("could not check a status row against its chain", "chainID", row.chainID, "error", err)
 
 		return false, err
 	}
 
-	return header.Hash() == common.HexToHash(row.raw.BlockHash), nil
+	return hash == common.HexToHash(row.raw.BlockHash), nil
 }
 
 // claimLog returns the log to read a message's claim from, or nil when the message is not
@@ -229,7 +275,7 @@ func (srv *Server) canonical(ctx context.Context, row statusRow) (bool, error) {
 // its fork. A row the chain cannot vouch for, because the header lookup failed, settles
 // nothing: it is neither a claim nor, for a recall, a veto that can be dismissed, so the
 // answer is that the message is not known to be claimed.
-func (srv *Server) claimLog(ctx context.Context, msgHash string) (*claim, error) {
+func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHashes) (*claim, error) {
 	rows, err := srv.eventRepo.FindAllByEventAndMsgHash(ctx, relayer.EventNameMessageStatusChanged, msgHash)
 	if err != nil {
 		slog.Warn("could not read the status rows of a message", "msgHash", msgHash, "error", err)
@@ -275,7 +321,7 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string) (*claim, error)
 	}
 
 	for _, recall := range recalls {
-		vetoes, err := srv.canonical(ctx, recall)
+		vetoes, err := srv.canonical(ctx, recall, cache)
 		if err != nil || vetoes {
 			return nil, nil
 		}
@@ -312,7 +358,7 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string) (*claim, error)
 	for i := len(transitions) - 1; i >= 0; i-- {
 		row := transitions[i]
 
-		ok, err := srv.canonical(ctx, row)
+		ok, err := srv.canonical(ctx, row, cache)
 		if err != nil {
 			return nil, nil
 		}

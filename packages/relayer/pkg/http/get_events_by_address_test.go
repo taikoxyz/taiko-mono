@@ -427,15 +427,28 @@ func Test_GetEventsByAddress_claimedByTheRelayer(t *testing.T) {
 	})
 }
 
-// busyClient records the most header requests open at once, and derives a claimer from its
-// transaction's index.
+const busyChainID = 167002
+
+// busyClient counts the header requests and the most transaction requests open at once, and
+// derives a claimer from its transaction's index.
 type busyClient struct {
 	claimSenderClient
-	mu         sync.Mutex
-	open, most int
+	headerTime          time.Duration
+	mu                  sync.Mutex
+	headers, open, most int
 }
 
 func (c *busyClient) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	c.mu.Lock()
+	c.headers++
+	c.mu.Unlock()
+
+	time.Sleep(c.headerTime)
+
+	return c.claimSenderClient.HeaderByNumber(ctx, number)
+}
+
+func (c *busyClient) TransactionByHash(ctx context.Context, hash common.Hash) (*types.Transaction, bool, error) {
 	c.mu.Lock()
 	c.open++
 	c.most = max(c.most, c.open)
@@ -447,7 +460,7 @@ func (c *busyClient) HeaderByNumber(ctx context.Context, number *big.Int) (*type
 	c.open--
 	c.mu.Unlock()
 
-	return c.claimSenderClient.HeaderByNumber(ctx, number)
+	return c.claimSenderClient.TransactionByHash(ctx, hash)
 }
 
 func (c *busyClient) TransactionSender(
@@ -459,64 +472,78 @@ func (c *busyClient) TransactionSender(
 	return common.BigToAddress(new(big.Int).SetUint64(uint64(index))), nil
 }
 
+// claimedPage serves a page of messages from client and checks the claim of each. blockOf is the
+// block that the claim of a message sits in.
+func claimedPage(t *testing.T, client ethClient, messages int, blockOf func(i int) uint64) {
+	const owner = "0x0000000000000000000000000000000000000123"
+
+	srv := newTestServer()
+	srv.srcChainID = big.NewInt(167001)
+	srv.destChainID = big.NewInt(busyChainID)
+	srv.destEthClient = client
+
+	hash := func(i int) string { return common.BigToHash(big.NewInt(int64(i))).Hex() }
+
+	for i := 1; i <= messages; i++ {
+		_, err := srv.eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Event:       relayer.EventNameMessageSent,
+			Data:        fmt.Sprintf(`{"Owner": "%s"}`, owner),
+			ChainID:     srv.srcChainID,
+			DestChainID: srv.destChainID,
+			MsgHash:     hash(i),
+		})
+		assert.Nil(t, err)
+
+		_, err = srv.eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Event: relayer.EventNameMessageStatusChanged,
+			Data: fmt.Sprintf(
+				`{"Raw":{"transactionHash": "%s", "transactionIndex": "0x%x", "blockHash": "%s", "blockNumber": "0x%x"}}`,
+				hash(1000+i), i, canonicalHash(busyChainID, blockOf(i)).Hex(), blockOf(i),
+			),
+			ChainID:     srv.destChainID,
+			DestChainID: srv.srcChainID,
+			Status:      relayer.EventStatusDone,
+			MsgHash:     hash(i),
+		})
+		assert.Nil(t, err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, testutils.NewUnauthenticatedRequest(echo.GET, "/events?address="+owner, nil))
+
+	var page struct {
+		Items []relayer.Event `json:"items"`
+	}
+
+	assert.Nil(t, json.Unmarshal(rec.Body.Bytes(), &page))
+	assert.Len(t, page.Items, messages)
+
+	for i, event := range page.Items {
+		assert.Equal(t, hash(i+1), event.MsgHash)
+		assert.Equal(t, hash(1001+i), event.ProcessedTxHash)
+		assert.Equal(t, common.BigToAddress(big.NewInt(int64(i+1))).Hex(), event.ClaimedBy)
+	}
+}
+
 func Test_GetEventsByAddress_looksUpClaimsTogether(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const (
-			destChainID = 167002
-			owner       = "0x0000000000000000000000000000000000000123"
-			messages    = 3*maxConcurrentClaims + 1
-		)
+		client := &busyClient{claimSenderClient: claimSenderClient{chainID: busyChainID}}
 
-		client := &busyClient{claimSenderClient: claimSenderClient{chainID: destChainID}}
-		srv := newTestServer()
-		srv.srcChainID = big.NewInt(167001)
-		srv.destChainID = big.NewInt(destChainID)
-		srv.destEthClient = client
-
-		hash := func(i int) string { return common.BigToHash(big.NewInt(int64(i))).Hex() }
-
-		for i := 1; i <= messages; i++ {
-			_, err := srv.eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
-				Event:       relayer.EventNameMessageSent,
-				Data:        fmt.Sprintf(`{"Owner": "%s"}`, owner),
-				ChainID:     srv.srcChainID,
-				DestChainID: srv.destChainID,
-				MsgHash:     hash(i),
-			})
-			assert.Nil(t, err)
-
-			_, err = srv.eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
-				Event: relayer.EventNameMessageStatusChanged,
-				Data: fmt.Sprintf(
-					`{"Raw":{"transactionHash": "%s", "transactionIndex": "0x%x", "blockHash": "%s", "blockNumber": "0x%x"}}`,
-					hash(1000+i), i, canonicalHash(destChainID, uint64(i)).Hex(), i,
-				),
-				ChainID:     srv.destChainID,
-				DestChainID: srv.srcChainID,
-				Status:      relayer.EventStatusDone,
-				MsgHash:     hash(i),
-			})
-			assert.Nil(t, err)
-		}
-
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, testutils.NewUnauthenticatedRequest(echo.GET, "/events?address="+owner, nil))
-
-		var page struct {
-			Items []relayer.Event `json:"items"`
-		}
-
-		assert.Nil(t, json.Unmarshal(rec.Body.Bytes(), &page))
-		assert.Len(t, page.Items, messages)
-
-		for i, event := range page.Items {
-			assert.Equal(t, hash(i+1), event.MsgHash)
-			assert.Equal(t, hash(1001+i), event.ProcessedTxHash)
-			assert.Equal(t, common.BigToAddress(big.NewInt(int64(i+1))).Hex(), event.ClaimedBy)
-		}
+		claimedPage(t, client, 3*maxConcurrentClaims+1, func(i int) uint64 { return uint64(i) })
 
 		assert.Equal(t, maxConcurrentClaims, client.most)
 	})
+}
+
+func Test_GetEventsByAddress_fetchesASharedBlockOnce(t *testing.T) {
+	client := &busyClient{
+		claimSenderClient: claimSenderClient{chainID: busyChainID},
+		headerTime:        10 * time.Millisecond,
+	}
+
+	claimedPage(t, client, maxConcurrentClaims, func(int) uint64 { return 7 })
+
+	assert.Equal(t, 1, client.headers)
 }
 
 // The processor stores its own claim as the binding's event marshalled whole, the way the
@@ -560,7 +587,7 @@ func Test_claimLog_readsTheRowTheProcessorWrites(t *testing.T) {
 	})
 	assert.Nil(t, err)
 
-	claim, err := srv.claimLog(context.Background(), msgHash)
+	claim, err := srv.claimLog(context.Background(), msgHash, &headerHashes{})
 	assert.Nil(t, err)
 	assert.NotNil(t, claim)
 	assert.Equal(t, claimTxHash.Hex(), claim.raw.TransactionHash)
