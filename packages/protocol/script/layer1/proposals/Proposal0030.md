@@ -381,15 +381,19 @@ relayed. A relayer must provide the budget plus 1/63 and the proof verification,
 
 ## Before Submission
 
-1. **Wait for Proposal0029** to execute on Ethereum and for its L2 message to be `DONE`. The
-   forwarders can be deployed earlier, but the fork rehearsal and the dryruns below run against
-   vaults that are beacons.
+1. **Proposal0029 has executed** on both chains, at Ethereum block 26,677,009 and Taiko block
+   15,595,306. The vaults are beacons, which the fork rehearsal and the dryruns below need.
 2. **Deploy** the six forwarders. The scripts check that the chain's resolver names the three
    vaults, deploy one forwarder for each, and check each forwarder's `beacon()` and
-   `proxiableUUID()`. A forwarder has no owner and no state, so any account can deploy it:
+   `proxiableUUID()`. A forwarder has no owner and no state, so any account can deploy it.
+
+   Deploy with forge 1.4.2, the version in `.tool-versions`. Another version can give the same
+   source a different metadata hash, as forge 1.11.0 does, and the code comparison below then
+   fails.
 
    ```bash
    cd packages/protocol
+   forge --version # 1.4.2
    export ETHERSCAN_API_KEY=<key>
    FOUNDRY_PROFILE=layer1 forge script \
      script/layer1/mainnet/DeployProposal0030ForwardersL1.s.sol:DeployProposal0030ForwardersL1 \
