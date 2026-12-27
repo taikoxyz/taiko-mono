@@ -295,6 +295,86 @@ func TestIntegration_NFTBalance_Uint256(t *testing.T) {
 		`"contractAddress":"0x1155","contractType":"ERC1155"}]`, string(body))
 }
 
+func TestIntegration_NFTBalance_SelfTransfer(t *testing.T) {
+	database, close, err := testMysql(t)
+	assert.NoError(t, err)
+
+	defer close()
+
+	nftBalanceRepo, err := NewNFTBalanceRepository(database)
+	assert.NoError(t, err)
+
+	tests := []struct {
+		name            string
+		balance, amount *big.Int
+	}{
+		{"small", big.NewInt(10), big.NewInt(1)},
+		{"part of the maximum", math.MaxBig256, big.NewInt(1)},
+		{"all of the maximum", math.MaxBig256, math.MaxBig256},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			address := fmt.Sprintf("0x%d", i)
+			opts := func(amount *big.Int) eventindexer.UpdateNFTBalanceOpts {
+				return eventindexer.UpdateNFTBalanceOpts{
+					ChainID:         1,
+					Address:         address,
+					TokenID:         big.NewInt(1),
+					ContractAddress: "0x1155",
+					ContractType:    "ERC1155",
+					Amount:          amount,
+				}
+			}
+
+			mint := testRef(eventindexer.TransferKindNFT, uint(2*i))
+			_, _, err := nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(
+				context.Background(), mint, opts(tt.balance), eventindexer.UpdateNFTBalanceOpts{})
+			assert.NoError(t, err)
+
+			self := testRef(eventindexer.TransferKindNFT, uint(2*i+1))
+
+			for _, pass := range []string{"first pass", "replay"} {
+				_, _, err = nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(
+					context.Background(), self, opts(tt.amount), opts(tt.amount))
+				assert.NoError(t, err, pass)
+
+				var rows []eventindexer.NFTBalance
+
+				assert.NoError(t, database.GormDB().Where("address = ?", address).Find(&rows).Error)
+				assert.Len(t, rows, 1, pass)
+
+				for _, row := range rows {
+					assert.Equal(t, tt.balance.String(), row.Amount.String(), pass)
+				}
+			}
+		})
+	}
+}
+
+func TestIntegration_NFTBalance_MigrationDownKeepsLargeValues(t *testing.T) {
+	database, close, err := testMysql(t, "sql_mode=''")
+	assert.NoError(t, err)
+
+	defer close()
+
+	sqlDB, err := database.DB()
+	assert.NoError(t, err)
+
+	insert := "INSERT INTO nft_balances (chain_id, address, contract_address, contract_type, token_id, amount) VALUES "
+	assert.NoError(t, database.GormDB().Exec(insert+"(1, '0xa', '0xc', 'ERC721', ?, 1)", math.MaxBig256.String()).Error)
+
+	assert.ErrorContains(t, goose.DownTo(sqlDB, "../../migrations", 20270906208858), "Out of range value")
+
+	var row eventindexer.NFTBalance
+
+	assert.NoError(t, database.GormDB().First(&row).Error)
+	assert.Equal(t, math.MaxBig256.String(), row.TokenID.String())
+
+	assert.NoError(t, database.GormDB().Delete(&row).Error)
+	assert.NoError(t, goose.DownTo(sqlDB, "../../migrations", 20270906208858))
+}
+
 func TestIntegration_NFTBalance_MigrationMergesDuplicates(t *testing.T) {
 	database, close, err := testMysql(t)
 	assert.NoError(t, err)
