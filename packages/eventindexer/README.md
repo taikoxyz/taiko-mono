@@ -153,3 +153,7 @@ columns as numbers, which is slow and inexact. Earlier versions stored only the
 low 64 bits of a token ID or amount and could lose concurrent updates. The
 migration cannot recover those values. To correct them, [rebuild the
 chain](#rebuilding-one-chain) with this version.
+
+The down migration restores `DECIMAL(65, 0)`. If a token ID or amount has more
+than 65 digits, it fails and does not change the table. To go back, delete those
+rows first, or restore a backup. Merged duplicates are not split again.

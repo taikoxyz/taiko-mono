@@ -31,6 +31,10 @@ DROP INDEX `address_contract_address_token_id_and_chain_id_index`;
 -- +goose StatementEnd
 
 -- +goose Down
+-- Without strict mode, MySQL would cut values that have more than 65 digits.
+-- +goose StatementBegin
+SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',STRICT_ALL_TABLES');
+-- +goose StatementEnd
 -- +goose StatementBegin
 ALTER TABLE `nft_balances`
 MODIFY COLUMN `token_id` DECIMAL(65, 0) NOT NULL,

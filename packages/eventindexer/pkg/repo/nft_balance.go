@@ -145,6 +145,15 @@ func (r *NFTBalanceRepository) decreaseBalanceInDB(
 	return b, nil
 }
 
+func isSelfTransfer(increase, decrease eventindexer.UpdateNFTBalanceOpts) bool {
+	return decrease.Amount != nil &&
+		increase.ChainID == decrease.ChainID &&
+		increase.Address == decrease.Address &&
+		increase.ContractAddress == decrease.ContractAddress &&
+		increase.TokenID.Cmp(decrease.TokenID) == 0 &&
+		increase.Amount.Cmp(decrease.Amount) == 0
+}
+
 func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 	ctx context.Context,
 	ref eventindexer.TransferLogRef,
@@ -167,6 +176,11 @@ func (r *NFTBalanceRepository) IncreaseAndDecreaseBalancesInTx(
 			if !applied {
 				replayed = true
 
+				return nil
+			}
+
+			// Adding first could cap the amount, and the subtraction would then lose the difference.
+			if isSelfTransfer(increaseOpts, decreaseOpts) {
 				return nil
 			}
 
