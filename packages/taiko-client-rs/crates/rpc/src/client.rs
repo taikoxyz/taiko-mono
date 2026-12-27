@@ -2,7 +2,7 @@
 //! API provider.
 
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     task::{Context, Poll},
     time::Duration,
@@ -39,7 +39,7 @@ use hyper_util::{
     rt::TokioExecutor,
 };
 use reqwest::{Client as ReqwestClient, Url};
-use tower::{Service, ServiceBuilder, timeout::TimeoutLayer};
+use tower::{Layer, Service};
 use tracing::info;
 
 /// L1 provider type used by [`Client`]: recommended fillers over an HTTP/WS root provider.
@@ -163,16 +163,22 @@ pub fn http_timeout_for(deadline: Duration) -> Duration {
 }
 
 /// Build a reqwest HTTP client whose requests time out after `timeout`.
-fn reqwest_client_with_timeout(timeout: Duration) -> ReqwestClient {
+pub(crate) fn reqwest_client_with_timeout(timeout: Duration) -> ReqwestClient {
     ReqwestClient::builder().timeout(timeout).build().expect("http client")
 }
 
 /// Build a [`RootProvider`] over HTTP(S) whose requests time out after `timeout`. A caller with
 /// a longer deadline must pass at least that deadline, or the transport cuts its calls short.
 pub fn connect_http_with_timeout(url: Url, timeout: Duration) -> RootProvider {
+    let client = private_http_client(reqwest_client_with_timeout(timeout), url);
+    ProviderBuilder::default().connect_client(client)
+}
+
+/// Build a JSON-RPC client that sends its requests to `url` through `client` and keeps the URL's
+/// credentials out of errors and logs.
+pub(crate) fn private_http_client(client: ReqwestClient, url: Url) -> RpcClient {
     let is_local = guess_local_url(url.as_str());
-    let transport = PrivateHttp { client: reqwest_client_with_timeout(timeout), url };
-    ProviderBuilder::default().connect_client(RpcClient::new(transport, is_local))
+    RpcClient::new(PrivateHttp { client, url }, is_local)
 }
 
 /// Whether the endpoint refused the request for its JWT, API key or path.
@@ -239,24 +245,20 @@ pub fn build_jwt_http_provider(url: Url, secret: JwtSecret, timeout: Duration) -
     let hyper_client: HyperService<HttpConnector, Full<Bytes>> =
         HyperService::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
 
-    let auth_layer = AuthLayer::new(secret);
-    let service = ServiceBuilder::new()
-        .map_err(io::Error::other)
-        .layer(TimeoutLayer::new(timeout))
-        .layer(auth_layer)
-        .service(hyper_client);
-
-    let transport = PrivateHyper { service, url };
+    let service = AuthLayer::new(secret).layer(hyper_client);
+    let transport = PrivateHyper { service, url, timeout };
     ProviderBuilder::default().connect_client(RpcClient::new(transport, true))
 }
 
-/// JWT HTTP transport using the same timeout and AuthLayer as Alloy, without its full-URL span.
+/// JWT HTTP transport using the same AuthLayer as Alloy, without its full-URL span.
 #[derive(Clone)]
 struct PrivateHyper<S> {
-    /// Authenticated, timeout-bounded Hyper service.
+    /// Authenticated Hyper service.
     service: S,
     /// Configured endpoint, used only to send requests.
     url: Url,
+    /// Deadline of one request, up to the last byte of its response.
+    timeout: Duration,
 }
 
 impl<S> Service<RequestPacket> for PrivateHyper<S>
@@ -289,15 +291,16 @@ where
             let request = builder
                 .body(Full::new(Bytes::copy_from_slice(serialized.get().as_bytes())))
                 .map_err(TransportErrorKind::custom)?;
-            let response =
-                transport.service.call(request).await.map_err(TransportErrorKind::custom)?;
-            let status = response.status();
-            let body = response
-                .into_body()
-                .collect()
-                .await
-                .map_err(TransportErrorKind::custom)?
-                .to_bytes();
+            let (status, body) = tokio::time::timeout(transport.timeout, async {
+                let response =
+                    transport.service.call(request).await.map_err(TransportErrorKind::custom)?;
+                let status = response.status();
+                let body =
+                    response.into_body().collect().await.map_err(TransportErrorKind::custom)?;
+                Ok::<_, TransportError>((status, body.to_bytes()))
+            })
+            .await
+            .map_err(TransportErrorKind::custom)??;
             if !status.is_success() {
                 return Err(TransportErrorKind::http_error(
                     status.as_u16(),
@@ -323,7 +326,7 @@ pub fn read_jwt_secret(path: &Path) -> Option<JwtSecret> {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::Write,
+        io::{self, Write},
         path::PathBuf,
         sync::{Arc, Mutex},
     };
@@ -403,6 +406,9 @@ mod tests {
         let refused = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         drop(listener);
 
+        let source = SubscriptionSource::Http(credential_url(refused.clone()));
+        let provider = source.to_provider().await.unwrap();
+        assert_endpoint_credentials_are_hidden(provider.root().clone()).await;
         for (url, timeout) in [(refused, Duration::from_secs(1)), (slow, Duration::from_millis(50))]
         {
             let http = connect_http_with_timeout(credential_url(url.clone()), timeout);
@@ -495,8 +501,8 @@ mod tests {
         server.await.unwrap();
     }
 
-    /// Answers every HTTP request on a local port with an `eth_chainId` result of 7 after
-    /// `delay`; returns the endpoint.
+    /// Answers every HTTP request on a local port with an `eth_chainId` result of 7, whose head
+    /// arrives halfway through `delay` and whose body arrives at its end; returns the endpoint.
     async fn slow_rpc(delay: Duration) -> Url {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
@@ -511,14 +517,16 @@ mod tests {
                             Ok(n) => request.extend_from_slice(&chunk[..n]),
                         }
                     }
-                    tokio::time::sleep(delay).await;
                     let body = r#"{"jsonrpc":"2.0","id":0,"result":"0x7"}"#;
-                    let response = format!(
+                    let head = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-                         content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                         content-length: {}\r\nconnection: close\r\n\r\n",
                         body.len()
                     );
-                    let _ = socket.write_all(response.as_bytes()).await;
+                    for part in [&head, body] {
+                        tokio::time::sleep(delay / 2).await;
+                        let _ = socket.write_all(part.as_bytes()).await;
+                    }
                 });
             }
         });
@@ -543,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn providers_time_out_after_the_given_timeout() {
         let url = slow_rpc(Duration::from_millis(400)).await;
-        let short = Duration::from_millis(100);
+        let short = Duration::from_millis(300);
         let long = Duration::from_secs(5);
 
         assert!(connect_http_with_timeout(url.clone(), short).get_chain_id().await.is_err());

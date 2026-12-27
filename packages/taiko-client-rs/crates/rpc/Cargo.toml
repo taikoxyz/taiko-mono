@@ -23,15 +23,16 @@ alloy-provider = { workspace = true, features = ["ws", "reqwest"] }
 alloy-rpc-types = { workspace = true }
 alloy-rpc-types-engine = { workspace = true }
 alloy-transport-http = { workspace = true }
+event-scanner = { workspace = true }
 once_cell = { workspace = true }
 reqwest = { workspace = true }
+robust-provider = { workspace = true, features = ["http-subscription"] }
 tokio = { workspace = true, features = ["sync"] }
 url = { workspace = true }
 
 # taiko
 alethia-reth-primitives = { workspace = true, features = ["net"] }
 bindings = { path = "../bindings" }
-protocol = { path = "../protocol" }
 
 # types
 anyhow = { workspace = true }
@@ -43,5 +44,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+alloy = { workspace = true, features = ["node-bindings"] }
 hyper = { workspace = true, features = ["server"] }
+tokio-stream = { workspace = true }
 tracing-subscriber = { workspace = true }

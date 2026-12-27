@@ -42,7 +42,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client", "http1", "tokio"] }
 jsonrpsee = { version = "0.26", features = ["http-client"] }
-tower = { version = "0.5", features = ["timeout", "util"] }
+tower = { version = "0.5", features = ["util"] }
 
 # ethereum
 alloy = { version = "2.4.2", default-features = false }

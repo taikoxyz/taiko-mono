@@ -6,8 +6,10 @@ pub mod blob;
 pub mod client;
 pub mod error;
 pub mod l1_origin;
+/// Provider/event-scanner subscription source abstraction.
+pub mod subscription_source;
 #[cfg(test)]
 mod test_utils;
 
 pub use error::{Result, RpcClientError};
-pub use protocol::subscription_source::{SubscriptionSource, SubscriptionSourceError};
+pub use subscription_source::{SubscriptionSource, SubscriptionSourceError};

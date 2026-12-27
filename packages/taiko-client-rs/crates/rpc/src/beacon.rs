@@ -101,6 +101,10 @@ struct ExecutionPayloadHeader {
     block_number: String,
 }
 
+/// How many slots without an execution block the block-number lookup walks back over before it
+/// reports that the beacon node does not hold the block.
+const MAX_MISSED_SLOTS: u64 = 1024;
+
 /// Minimal beacon client capable of retrieving blobs.
 pub struct BeaconClient {
     /// Base beacon REST endpoint URL.
@@ -273,13 +277,13 @@ impl BeaconClient {
 
     /// Resolve the execution-layer block number for the provided timestamp by querying the beacon
     /// node. If the computed slot does not contain a block (missed slot), the search walks
-    /// backwards until a block with an execution payload or header is found.
+    /// back over at most [`MAX_MISSED_SLOTS`] slots to a block with an execution payload or header.
     pub async fn execution_block_number_by_timestamp(
         &self,
         timestamp: u64,
     ) -> Result<u64, BlobDataError> {
-        let mut slot = self.timestamp_to_slot(timestamp)?;
-        loop {
+        let start = self.timestamp_to_slot(timestamp)?;
+        for slot in (start.saturating_sub(MAX_MISSED_SLOTS)..=start).rev() {
             match self.execution_block_number_by_slot(slot).await {
                 Ok(Some(number)) => return Ok(number),
                 Ok(None) => {
@@ -290,15 +294,11 @@ impl BeaconClient {
                 }
                 Err(err) => return Err(err),
             }
-
-            if slot == 0 {
-                break;
-            }
-            slot -= 1;
         }
 
         Err(BlobDataError::Beacon(format!(
-            "unable to locate execution block for timestamp {timestamp}"
+            "no execution block at or just below slot {start} (timestamp {timestamp}); the beacon \
+             node may not keep blocks that old"
         )))
     }
 
@@ -795,6 +795,28 @@ mod tests {
             .expect("beacon node should serve the blob");
 
         assert!(serves(&sidecars, &[&requested]));
+    }
+
+    #[tokio::test]
+    async fn block_number_lookup_walks_back_over_a_bounded_number_of_slots() {
+        const HELD_SLOT: u64 = 10;
+        let beacon = start_beacon(|uri| {
+            if uri.path() == format!("/eth/v2/beacon/blocks/{HELD_SLOT}") {
+                let block =
+                    r#"{"data":{"message":{"body":{"execution_payload":{"block_number":"7"}}}}}"#;
+                (StatusCode::OK, block.to_owned())
+            } else {
+                (StatusCode::NOT_FOUND, String::new())
+            }
+        })
+        .await;
+        let client =
+            BeaconClient::new(beacon.endpoint()).await.expect("beacon client should build");
+        let lookup = |slot: u64| client.execution_block_number_by_timestamp(slot * 12);
+
+        assert_eq!(lookup(HELD_SLOT + MAX_MISSED_SLOTS).await.unwrap(), 7);
+        let result = lookup(HELD_SLOT + MAX_MISSED_SLOTS + 1).await;
+        assert!(matches!(result, Err(BlobDataError::Beacon(_))), "{result:?}");
     }
 
     #[tokio::test]
