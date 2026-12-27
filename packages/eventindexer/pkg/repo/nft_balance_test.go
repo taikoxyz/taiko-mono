@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -168,6 +169,64 @@ func TestIntegration_NFTBalance_FindByAddress(t *testing.T) {
 			assert.Equal(t, tt.wantErr, err)
 		})
 	}
+}
+
+func TestIntegration_NFTBalance_FindByAddress_QueryParams(t *testing.T) {
+	db, close, err := testMysql(t)
+	assert.NoError(t, err)
+
+	defer close()
+
+	nftBalanceRepo, err := NewNFTBalanceRepository(db)
+	assert.NoError(t, err)
+
+	for tokenID := int64(1); tokenID <= 501; tokenID++ {
+		_, _, err = nftBalanceRepo.IncreaseAndDecreaseBalancesInTx(context.Background(),
+			testRef(eventindexer.TransferKindNFT, uint(tokenID)),
+			eventindexer.UpdateNFTBalanceOpts{
+				ChainID:         1,
+				Address:         "0x123",
+				TokenID:         tokenID,
+				ContractAddress: "0x123",
+				ContractType:    "ERC721",
+				Amount:          1,
+			}, eventindexer.UpdateNFTBalanceOpts{})
+		assert.NoError(t, err)
+	}
+
+	tests := []struct {
+		name      string
+		query     url.Values
+		wantPage  int64
+		wantItems int
+	}{
+		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
+		{"other parameters", url.Values{"filters": {`["token_id",1]`}, "sort": {"no_such_column"}}, 0, 100},
+		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500},
+		{"negative size", url.Values{"size": {"-1"}}, 0, 100},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "/nftsByAddress?"+tt.query.Encode(), nil)
+			assert.NoError(t, err)
+
+			page, err := nftBalanceRepo.FindByAddress(context.Background(), req, "0x123", "1")
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantPage, page.Page)
+			assert.Len(t, *page.Items.(*[]eventindexer.NFTBalance), tt.wantItems)
+			assert.EqualValues(t, 501, page.Total)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/nftsByAddress", nil)
+	assert.NoError(t, err)
+
+	_, err = nftBalanceRepo.FindByAddress(ctx, req, "0x123", "1")
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIntegration_NFTBalance_RestartReplayDoesNotDoubleCount(t *testing.T) {

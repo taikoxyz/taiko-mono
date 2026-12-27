@@ -18,8 +18,7 @@ pub struct GenesisRecord {
 }
 
 /// A generation's record (slot 258), written once.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenerationRecord {
     /// Start height o: S for generation 0, else the recovery start.
     pub start_height: u64,

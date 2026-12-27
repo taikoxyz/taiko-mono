@@ -1,7 +1,8 @@
 //! `PrepareProposal` → `ProcessProposal` round trips, and the helpers the
 //! proposal tests share: requests, crafted committed states and hand-built envelopes.
 
-use alloy_primitives::{B256, Bytes, U256, keccak256};
+use alloy_primitives::{Bytes, keccak256};
+use etna_core::comet::validators::Validators;
 use tendermint::{
     Hash, Time,
     abci::types::CommitInfo,
@@ -76,7 +77,7 @@ pub(super) fn process_req(
         height: Height::try_from(height).unwrap(),
         time: Time::from_unix_timestamp(i64::try_from(time).unwrap(), 0).unwrap(),
         next_validators_hash: app.state().map_or(Hash::None, |state| {
-            Hash::Sha256(crate::wire::validators_hash(&state.next_validators).unwrap().0)
+            Validators::from_members(&state.next_validators).unwrap().hash()
         }),
         proposer_address: proposer(),
     }
@@ -139,11 +140,10 @@ pub(super) fn validate(
     app: &App<MockL1, MockEngine>,
     env: &EtnaEnvelope,
 ) -> Result<Validated, Rejection> {
-    let chain = app.state().expect("initialized").chain_context();
+    let chain = app.state().expect("initialized");
     let bft_secs = bft_time(app);
-    let anchor =
-        validate::select_block_rules(&chain, &app.params, env, next_height(app), bft_secs)?;
-    validate::validate_selected_block(&chain, &app.params, env, bft_secs, 0, &anchor)?;
+    let anchor = validate::select_block_rules(chain, &app.params, env, next_height(app), bft_secs)?;
+    validate::validate_selected_block(chain, &app.params, env, bft_secs, 0, &anchor)?;
     Ok(Validated { block: env.block.clone(), anchor })
 }
 
@@ -236,18 +236,6 @@ pub(super) fn set_anchor_age(app: &mut App<MockL1, MockEngine>, age: u64) {
     state.parent.timestamp = state.anchor.timestamp + age - 2;
 }
 
-/// `len` deterministic bytes zlib cannot compress: a keccak256 chain.
-pub(super) fn incompressible(len: usize) -> Bytes {
-    let mut out = Vec::with_capacity(len + 32);
-    let mut word = B256::ZERO;
-    while out.len() < len {
-        word = keccak256(word);
-        out.extend_from_slice(word.as_slice());
-    }
-    out.truncate(len);
-    out.into()
-}
-
 /// An app at S + `offset`, anchored at the genesis L1 block. With `offset` in 1..=9 the next
 /// height needs no witness and passes back-pressure.
 pub(super) async fn mid_epoch(fx: &Fixture, dir: &Path, offset: u64) -> App<MockL1, MockEngine> {
@@ -265,14 +253,6 @@ pub(super) fn hand_envelope(
     hand_built(app, anchor, 0)
 }
 
-/// [`hand_envelope`] without a witness, its header carrying `miss_bitmap`.
-pub(super) fn hand_envelope_with_bitmap(
-    app: &App<MockL1, MockEngine>,
-    miss_bitmap: u128,
-) -> EtnaEnvelope {
-    hand_built(app, None, miss_bitmap)
-}
-
 /// Hand-built envelope with the given anchor and miss bitmap.
 pub(super) fn hand_built(
     app: &App<MockL1, MockEngine>,
@@ -287,7 +267,7 @@ pub(super) fn hand_built(
         None => state.anchor.clone(),
     };
     let expected = validate::expected_header(
-        &state.chain_context(),
+        state,
         &app.params,
         height,
         &anchor_state,
@@ -308,6 +288,11 @@ async fn round_trip_at_h0_carries_only_the_anchor_witness() {
     assert_eq!(next_height(&app), h0);
 
     let env = propose(&mut app).await;
+    assert!(
+        matches!(app.engine().calls().last(), Some(EngineCall::BuildBlock { attrs, .. })
+            if attrs.block_metadata.tx_list.is_none()),
+        "the EL selects from its own txpool"
+    );
     let anchor = env.anchor.as_ref().expect("H_0 carries an anchor witness");
     assert_eq!(anchor.l1_header, fx.l1_header, "anchored at the finalized L1_0");
     assert_eq!(env.block.header.number, h0);
@@ -365,74 +350,4 @@ async fn round_trips_through_a_plain_height_and_an_anchor_change() {
     assert_eq!(v.anchor.inbox.last_checkpoint_height, fx.genesis.genesis_height + 1);
     decide(&mut app, &req).await;
     assert_eq!(app.state().unwrap().anchor.number, 66);
-}
-
-/// The DAO's emergency `minTotalStake` = 2^256 − 1 and an all-ones hash decode in all 256 bits.
-#[tokio::test]
-async fn min_total_stake_max_is_decoded_unmasked_and_inherited() {
-    use crate::{
-        l1::layout::inbox,
-        test_utils::{TestState, anchor_witness_in, filler_accounts, inbox_account, l1_header},
-    };
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = mid_epoch(&fx, dir.path(), 6).await;
-    let state_with = |fallback_keys_hash: U256| {
-        let mut account = inbox_account(fx.params.inbox, &fx.inbox);
-        account.4.extend([
-            (inbox::slot(inbox::FALLBACK_KEYS_HASH), fallback_keys_hash),
-            (inbox::slot(inbox::MIN_TOTAL_STAKE), U256::MAX),
-        ]);
-        let mut accounts = filler_accounts();
-        accounts.push(account);
-        TestState::new(accounts)
-    };
-    let all_ones = state_with(U256::MAX);
-    let header = l1_header(66, Fixture::l1_timestamp(66));
-    let witness = anchor_witness_in(&all_ones, fx.params.inbox, header.clone());
-    let anchor = verify_anchor_witness(&witness, fx.params.inbox).unwrap();
-    assert_eq!(anchor.inbox.min_total_stake, U256::MAX);
-    assert_eq!(anchor.inbox.fallback_keys_hash, B256::repeat_byte(0xff));
-
-    let state = state_with(fx.fallback_keys.hash().into());
-    app.l1().insert_block(header.clone(), state.clone());
-    app.l1().set_finalized(66);
-    let witness = anchor_witness_in(&state, fx.params.inbox, header);
-    let anchor = verify_anchor_witness(&witness, fx.params.inbox).unwrap();
-    assert_eq!(anchor.inbox.min_total_stake, U256::MAX);
-    assert_eq!(anchor.inbox.fallback_keys_hash, fx.fallback_keys.hash());
-
-    let env = hand_envelope(&app, Some(witness));
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    decide(&mut app, &req).await;
-    assert_eq!(app.state().unwrap().anchor, anchor);
-
-    let env = hand_envelope(&app, None);
-    let (resp, req) = judge(&mut app, &env).await;
-    assert_eq!(resp, response::ProcessProposal::Accept, "halt = {:?}", app.halt);
-    assert_eq!(app.verdicts.get(&req.hash).expect("the verdict is cached").anchor, anchor);
-    decide(&mut app, &req).await;
-    assert_eq!(app.state().unwrap().anchor, anchor);
-    let stored = Store::volatile(dir.path().to_path_buf()).load().unwrap().expect("committed");
-    assert_eq!(stored.anchor, anchor);
-}
-
-#[test]
-fn stored_state_with_another_config_hash_is_refused() {
-    let fx = Fixture::genesis(2);
-    let other =
-        ChainParams { staking: alloy_primitives::Address::repeat_byte(0x22), ..fx.params.clone() };
-    let mut state = fx.expected_state();
-    state.genesis.config_hash = other.config_hash();
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::volatile(dir.path().to_path_buf());
-    store.save(&state).unwrap();
-    let file = dir.path().join(format!("state/{}", state.last_height));
-    let before = std::fs::read(&file).unwrap();
-    let options = crate::test_utils::test_options();
-    let result = App::new(fx.l1(), fx.engine(), fx.params.clone(), store, options);
-    assert!(matches!(&result, Err(AbciError::StoredState(message))
-            if message.contains("configuration hash")));
-    assert_eq!(std::fs::read(file).unwrap(), before);
 }

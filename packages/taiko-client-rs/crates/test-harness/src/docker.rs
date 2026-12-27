@@ -1,35 +1,20 @@
 //! The docker CLI: one private network and the containers started on it, removed on drop.
 
 use std::{
-    process::{Command, Output},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::cleanup;
 
-/// Runs `docker <args>` and returns its trimmed stdout.
-pub(crate) async fn docker(args: &[&str]) -> Result<String> {
-    let output = tokio::process::Command::new("docker")
-        .args(args)
-        .output()
-        .await
-        .with_context(|| format!("spawning docker {}", args.join(" ")))?;
-    check(args, output)
-}
-
-/// Blocking [`docker`], for `Drop`.
-pub(crate) fn docker_blocking(args: &[&str]) -> Result<String> {
+/// Runs `docker <args>` and returns its trimmed stdout, or an error carrying stderr.
+pub(crate) fn docker(args: &[&str]) -> Result<String> {
     let output = Command::new("docker")
         .args(args)
         .output()
         .with_context(|| format!("spawning docker {}", args.join(" ")))?;
-    check(args, output)
-}
-
-/// The trimmed stdout of a successful `output`, or an error carrying stderr.
-fn check(args: &[&str], output: Output) -> Result<String> {
     if !output.status.success() {
         bail!(
             "docker {} failed ({}): {}",
@@ -41,24 +26,28 @@ fn check(args: &[&str], output: Output) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// The host port docker published for `container_port/tcp` of `container`.
-pub(crate) async fn host_port(container: &str, container_port: u16) -> Result<u16> {
-    let out = docker(&["port", container, &format!("{container_port}/tcp")]).await?;
-    // One line per address family, e.g. `0.0.0.0:55001` and `[::]:55001`.
-    out.lines()
-        .find_map(|line| line.rsplit_once(':').and_then(|(_, port)| port.trim().parse().ok()))
-        .with_context(|| format!("no host port for {container}:{container_port} in {out:?}"))
+/// Removes `containers`, then `network`; removed containers leave the list, so that a retry
+/// skips them.
+pub(crate) fn remove(network: &str, containers: &mut Vec<String>) -> Result<()> {
+    let mut removed = Ok(String::new());
+    if !containers.is_empty() {
+        let mut args = vec!["rm", "-f", "-v"];
+        args.extend(containers.iter().map(String::as_str));
+        removed = docker(&args);
+        if removed.is_ok() {
+            containers.clear();
+        }
+    }
+    let network = docker(&["network", "rm", network]);
+    removed.and(network).map(drop)
 }
 
-/// One devnet's docker resources: a private network and the containers started on it.
+/// One devnet's docker resources: a private network and the containers started on it, which
+/// [`cleanup::resources`] lists until they are removed.
 #[derive(Debug)]
 pub(crate) struct DockerEnv {
     /// The network name.
     network: String,
-    /// Names of the containers started on it and not removed yet, in start order.
-    containers: Vec<String>,
-    /// Whether the network exists (created and not removed yet).
-    network_created: bool,
     /// Whether [`DockerEnv::dump_logs`] ran.
     logs_dumped: AtomicBool,
 }
@@ -66,21 +55,13 @@ pub(crate) struct DockerEnv {
 impl DockerEnv {
     /// Creates the network `name`.
     pub(crate) async fn create(name: String) -> Result<Self> {
-        cleanup::install()?;
-        let mut env = Self {
-            network: name,
-            containers: Vec::new(),
-            network_created: false,
-            logs_dumped: AtomicBool::new(false),
-        };
+        cleanup::install();
         let mut owned = cleanup::resources().lock().unwrap();
-        docker_blocking(&["network", "create", "--label", &cleanup::run_label(), &env.network])?;
-        owned.insert(env.network.clone(), Vec::new());
-        env.network_created = true;
-        Ok(env)
+        docker(&["network", "create", "--label", &cleanup::run_label(), &name])?;
+        owned.insert(name.clone(), Vec::new());
+        Ok(Self { network: name, logs_dumped: AtomicBool::new(false) })
     }
 
-    /// The network name.
     pub(crate) fn network(&self) -> &str {
         &self.network
     }
@@ -89,13 +70,12 @@ impl DockerEnv {
     pub(crate) async fn run(&mut self, name: &str, args: &[&str]) -> Result<()> {
         // Registered for removal first, so a failure is cleaned.
         let mut owned = cleanup::resources().lock().unwrap();
-        self.containers.push(name.to_string());
         owned.entry(self.network.clone()).or_default().push(name.to_string());
         let label = cleanup::run_label();
         let mut full = vec!["run", "-d", "--label", &label, "--name", name];
         full.extend_from_slice(&["--network", &self.network]);
         full.extend_from_slice(args);
-        docker_blocking(&full).map(drop)
+        docker(&full).map(drop)
     }
 
     /// Whether [`DockerEnv::dump_logs`] already ran.
@@ -106,7 +86,8 @@ impl DockerEnv {
     /// Prints `docker logs --tail 200` of every container to stderr.
     pub(crate) fn dump_logs(&self) {
         self.logs_dumped.store(true, Ordering::Relaxed);
-        for name in &self.containers {
+        let containers = cleanup::resources().lock().unwrap().get(&self.network).cloned();
+        for name in &containers.unwrap_or_default() {
             eprintln!("===== docker logs --tail 200 {name} =====");
             match Command::new("docker").args(["logs", "--tail", "200", name]).output() {
                 Ok(out) => {
@@ -118,59 +99,26 @@ impl DockerEnv {
         }
     }
 
-    /// Whether every container and the network are removed.
-    fn cleaned(&self) -> bool {
-        self.containers.is_empty() && !self.network_created
-    }
-
-    /// Removes every container, then the network; what failed stays for a later retry.
-    pub(crate) async fn cleanup(&mut self) -> Result<()> {
-        self.cleanup_owned()
-    }
-
-    /// Removes under the registry lock, serialized with signal cleanup and creation.
-    fn cleanup_owned(&mut self) -> Result<()> {
+    /// Removes every container, then the network, under the registry lock; what failed stays for a
+    /// later retry.
+    pub(crate) fn cleanup(&self) -> Result<()> {
         let mut owned = cleanup::resources().lock().unwrap();
-        let mut errors = Vec::new();
-        if !self.containers.is_empty() {
-            let mut args = vec!["rm", "-f", "-v"];
-            args.extend(self.containers.iter().map(String::as_str));
-            match docker_blocking(&args) {
-                Ok(_) => self.containers.clear(),
-                Err(e) => errors.push(format!("{e:#}")),
-            }
-        }
-        if self.network_created {
-            match docker_blocking(&["network", "rm", &self.network]) {
-                Ok(_) => self.network_created = false,
-                Err(e) => errors.push(format!("{e:#}")),
-            }
-        }
-        if self.cleaned() {
+        if let Some(containers) = owned.get_mut(&self.network) {
+            remove(&self.network, containers)?;
             owned.remove(&self.network);
-        } else {
-            owned.insert(self.network.clone(), self.containers.clone());
         }
-        if errors.is_empty() { Ok(()) } else { Err(anyhow!(errors.join("; "))) }
-    }
-
-    /// Blocking [`DockerEnv::cleanup`]; failures are printed.
-    pub(crate) fn cleanup_blocking(&mut self) {
-        if let Err(error) = self.cleanup_owned() {
-            eprintln!("devnet cleanup: {error:#}");
-        }
+        Ok(())
     }
 }
 
 impl Drop for DockerEnv {
     /// Removes what is left, first dumping logs while panicking.
     fn drop(&mut self) {
-        if self.cleaned() {
-            return;
-        }
         if std::thread::panicking() && !self.logs_dumped() {
             self.dump_logs();
         }
-        self.cleanup_blocking();
+        if let Err(error) = self.cleanup() {
+            eprintln!("devnet cleanup: {error:#}");
+        }
     }
 }

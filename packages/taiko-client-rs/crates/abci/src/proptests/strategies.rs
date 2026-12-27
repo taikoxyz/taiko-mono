@@ -10,6 +10,7 @@ use proptest::{collection::vec, option, prelude::*};
 use crate::{
     envelope::{AnchorWitness, EtnaEnvelope, ExecutionBlock},
     l1::header::RawL1Header,
+    test_utils::{raw_with_fields, rlp_list},
     types::{AccountWitness, StorageProof},
 };
 
@@ -41,14 +42,6 @@ pub(super) fn bytes(max: usize) -> impl Strategy<Value = Bytes> {
 fn bloom() -> impl Strategy<Value = Bloom> {
     any::<[u8; 32]>()
         .prop_map(|seed| Bloom::new(std::array::from_fn(|i| seed[i % 32] ^ (i / 32) as u8)))
-}
-
-pub(super) fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload = items.concat();
-    let mut out = Vec::with_capacity(payload.len() + 9);
-    alloy_rlp::Header { list: true, payload_length: payload.len() }.encode(&mut out);
-    out.extend_from_slice(&payload);
-    out
 }
 
 /// One canonical RLP item: a byte string or a list nested at most `depth` deep.
@@ -103,14 +96,6 @@ pub(super) fn el_header() -> impl Strategy<Value = Header> {
             requests_hash: (forks >= 6).then_some(requests),
         },
     )
-}
-
-/// `header`'s RLP list with `extra` items appended, as a newer L1 fork serves it.
-pub(super) fn raw_with_fields(header: &Header, extra: &[Vec<u8>]) -> Vec<u8> {
-    let encoded = alloy_rlp::encode(header);
-    let fields = alloy_rlp::Header::decode_bytes(&mut encoded.as_slice(), true)
-        .expect("an alloy header encodes as a list");
-    rlp_list(&[[fields.to_vec()].as_slice(), extra].concat())
 }
 
 /// An arbitrary alloy header with up to three arbitrary RLP items appended.

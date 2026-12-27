@@ -106,8 +106,12 @@ mod tests {
         let max = crate::committee::MAX_TOTAL_POWER;
         let full = Validators::from_members(&with([max - 2, 1, 1])).unwrap();
         assert_eq!(full.total_voting_power(), max);
-        for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3]] {
+        for powers in [[max - 1, 1, 1], [i64::MAX as u64; 3], [1, 0, 3]] {
             assert_eq!(Validators::from_members(&with(powers)).unwrap_err(), KeyError);
+        }
+        let (key, _) = members(1)[0];
+        for power in [1, 2] {
+            assert_eq!(Validators::from_members(&[(key, 1), (key, power)]).unwrap_err(), KeyError);
         }
     }
 
@@ -117,9 +121,10 @@ mod tests {
         for (i, (_, power)) in input.iter_mut().enumerate() {
             *power = 1 + (i % 4) as u64;
         }
-        let expected_hash = crate::validator::validators_hash(&input).unwrap();
         let mut order = input.clone();
         order.sort_by_cached_key(|(key, power)| (core::cmp::Reverse(*power), key.address()));
+        let expected_hash =
+            crate::validator::validators_hash_in_order(order.iter().copied()).unwrap();
         for _ in 0..2 {
             input.reverse();
             let actual = Validators::from_members(&input).unwrap();

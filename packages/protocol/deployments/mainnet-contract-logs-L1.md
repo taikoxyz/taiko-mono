@@ -229,7 +229,7 @@
 ### inbox
 
 - proxy : `0x6f21C543a4aF5189eBdb0723827577e1EF57ef1f`
-- impl : `0xA18431d42C8dF9778905fBEa912aCF1881b49D2e`
+- impl : `0x7d79bd16FBD5544B1FBBfE04a89c6F26dF5e589a`
 - logs:
   - implementation deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x8a7c1e426b8fb8d7c00c7ffd9d1c41e3ce907f57f696f18fe3718abcd234a6de`
   - proxy deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x7576f1179250453948b37648a748aaade28c40b33e358fa0cbe21be6b0368601`
@@ -238,6 +238,8 @@
   - upgraded to `0x5253D4C91e80b880DdB54B78E74082Abe066F6b9` on Aug 3, 2026 @commit`907827890` @tx`0x64875b5b84b41b520551854696c0ce408fb3e0aa2ede604cc95a5919b6140ea7` (Proposal0019 — Unzen)
   - called `init3()` in the same bundle @commit`907827890` @tx`0x64875b5b84b41b520551854696c0ce408fb3e0aa2ede604cc95a5919b6140ea7`
   - upgraded to `0xA18431d42C8dF9778905fBEa912aCF1881b49D2e` on Oct 19, 2026 @commit`9deb5b590` @tx`0x3f8f55e6651184d5794e4362661ebe709ae3a33df2424f664dc2bf235465859f` (Proposal0026)
+  - upgraded to `0x568cd772d8d8e0893105C45F4946a032C0A34406` on Dec 26, 2026 @commit`4d1c6c3e5` @tx`0xde8c25020abf6b146bd28b1599d6125925590c7d497d7cebcd9d9e4b26dab071` (Proposal0031)
+  - upgraded to `0x7d79bd16FBD5544B1FBBfE04a89c6F26dF5e589a` on Dec 26, 2026 @commit`4d1c6c3e5` plus a final `revert();` in `saveForcedInclusion` @tx`0x4c88aa4124272fe62d77061940fe34b0062d574b146ecb17b5bd937ed2c182a0` (emergency proposal 35: forced inclusion disabled)
 
 #### automata_dcap_attestation
 
@@ -367,7 +369,7 @@
 
 ### mainnet_verifier
 
-- impl : `0x7284aaC05555Ae6559bdAd8B4221eC9584254Eec`
+- impl : `0x07F6EaF2006728d4166542Df6FD0BB88D73F5B35`
 - sub-verifier addresses (unchanged since Proposal0017; their trust rotations and SGX instance changes are logged in the sections above):
   - sgx_geth: `0x41e79EB4F03aBB5DF8716B759528dc5d8f6a84Ee`
   - sgx_reth: `0x9D3C595BFf6Ff7D2b2CbdEcF94aD917eB2fCFFd8`
@@ -377,6 +379,7 @@
   - deployed on Mar 4, 2026 @commit `3c66b0f8d` @tx `0x18e0a43926b02144951bc6f0c233667f9f40651a3b86e9b575c09768f9670d13`
   - upgraded to `0x71808449A6217898d602c1a392D95b931Ac5d878` on Jun 27, 2026 @commit`462920aae` @tx`0x6f26b1ee9c0965df9dc4ec14bd5721fa6f2041e17e18bd87f7a7d04eebc0dcd9` (Proposal0017)
   - `ZkRequiredVerifier` `0x7284aaC05555Ae6559bdAd8B4221eC9584254Eec` deployed on Jul 10, 2026 @commit`907827890` @tx`0x7b1befce6cbfc73793151fe233ec917003a45c66ffe07506bf8c305b626bbe64`
+  - `SgxAndZkVerifier` `0x07F6EaF2006728d4166542Df6FD0BB88D73F5B35` deployed on Dec 8, 2026 @commit`4d1c6c3e5` @tx`0xc7858a30875c4ba14b8d43a6e1bb20d313d9a7924ae91a3a349cb483ffa41792`, used by the inbox since Dec 26, 2026 (Proposal0031)
 
 ### preconf_whitelist
 

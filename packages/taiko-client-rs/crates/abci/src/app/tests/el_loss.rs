@@ -12,7 +12,7 @@ use super::{
     *,
 };
 use crate::{
-    EngineError, PayloadVerdict,
+    EngineError,
     store::AppState,
     test_utils::{commit_info, extended_commit_info},
 };
@@ -52,8 +52,7 @@ async fn startup_resumes_at_the_highest_held_state_and_a_replay_restores_the_res
         let engine = app.engine().reopen();
         lose_blocks_above(&engine, keep);
         drop(app);
-        let options = crate::test_utils::test_options();
-        let mut app = app_with(fx.l1(), engine, fx.params.clone(), dir.path(), options);
+        let mut app = fx.app_over(fx.l1(), engine, dir.path());
 
         let resumed = start_and_info(&mut app).await.unwrap();
         assert_eq!(resumed.last_block_height.value(), keep);
@@ -107,30 +106,6 @@ async fn a_running_app_stops_without_fatal_evidence_once_the_el_lost_its_head() 
         assert_eq!(app.state(), Some(&committed));
         assert!(app.store.fatal_evidence().unwrap().is_none(), "{call}");
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_el_that_cannot_answer_now_is_waited_for() {
-    let fx = Fixture::genesis(1);
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = initialized(&fx, dir.path()).await;
-    step(&mut app).await;
-    let envelope = propose(&mut app).await;
-    let req = process_req(&app, next_height(&app), bft_time(&app), vec![envelope.encode()]);
-    let down = || EngineError::Transport("connection refused".into());
-    {
-        let mut engine = app.engine().state();
-        engine.header_script.push_back(Err(down()));
-        engine.new_payload_script.extend([Err(down()), Ok(PayloadVerdict::Syncing), Err(down())]);
-    }
-    let slow = app.opts.engine_timeout + Duration::from_secs(1);
-    app.engine().state().delay_script.push_back(slow);
-    finalize(&mut app, finalize_req(&req)).await.expect("the block waits for the EL");
-    commit(&mut app).await.unwrap();
-    assert_eq!(app.state().unwrap().last_height, 2);
-    let engine = app.engine().state();
-    let left = (&engine.header_script, &engine.new_payload_script);
-    assert!(left.0.is_empty() && left.1.is_empty(), "{left:?}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.22.0](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.21.0...bridge-ui-v2.22.0) (2026-12-26)
+
+
+### Features
+
+* **bridge-ui:** prove L1 to L2 messages against Etna state roots ([#22537](https://github.com/taikoxyz/taiko-mono/issues/22537)) ([c94506d](https://github.com/taikoxyz/taiko-mono/commit/c94506d9c650b1cca0267ab8672131642bdb83df))
+
+
+### Bug Fixes
+
+* **bridge-ui,repo:** limit L1 log queries to 5,000 blocks and stop labels from canceling the UI build ([#22593](https://github.com/taikoxyz/taiko-mono/issues/22593)) ([428cdff](https://github.com/taikoxyz/taiko-mono/commit/428cdffc8e933f8a8ae01f1d5c7bc8cff279d715))
+
+
+### Chores
+
+* **bridge-ui:** upgrade jsdom to resolve parse5 8.1.1 ([#22545](https://github.com/taikoxyz/taiko-mono/issues/22545)) ([9d1190b](https://github.com/taikoxyz/taiko-mono/commit/9d1190be262ae68e8e00d9d512ed9928eb0f6a2b))
+* **deps:** bump axios from 1.20.0 to 1.21.0 in the npm-security group across 1 directory ([#22565](https://github.com/taikoxyz/taiko-mono/issues/22565)) ([47319ae](https://github.com/taikoxyz/taiko-mono/commit/47319aeee3e70f6ab201b223e604e50fa7835b88))
+* **deps:** bump axios from 1.21.0 to 1.22.0 in the npm-security group across 1 directory ([#22574](https://github.com/taikoxyz/taiko-mono/issues/22574)) ([2b297b0](https://github.com/taikoxyz/taiko-mono/commit/2b297b0d11ffc82d71a85ecbec5fe5c52f99f2b0))
+
 ## [2.21.0](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.20.0...bridge-ui-v2.21.0) (2026-12-18)
 
 

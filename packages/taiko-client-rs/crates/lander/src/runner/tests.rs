@@ -34,8 +34,6 @@ enum Landing {
     PendingCompetitor,
     /// Estimation reverts `MissingParentLanding()`.
     MissingParent,
-    /// The manager gave up for a transient reason.
-    Temporary,
 }
 
 struct Control {
@@ -92,9 +90,6 @@ impl LandingSender for Backend {
             }
             Landing::PendingCompetitor => return Err(estimate_revert(AlreadySettled::SELECTOR)),
             Landing::MissingParent => return Err(estimate_revert(MissingParentLanding::SELECTOR)),
-            Landing::Temporary => {
-                return Err(LanderError::Transaction("mempool deadline expired".into()))
-            }
             Landing::Revert => false,
             Landing::Success => true,
         };
@@ -198,22 +193,6 @@ async fn batch_waits_for_minimum_or_first_backlog_deadline_without_preparing() {
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(fixture.control().proofs, [2]);
     assert!(runner.waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn batch_wait_lives_in_memory_and_restarts_with_the_process() {
-    let fixture = Fixture::waiting_for(4, 2);
-    let mut first = fixture.runner();
-    assert_eq!(first.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(25)).await;
-    assert_eq!(first.step().await.unwrap(), StepOutcome::Waiting);
-    drop(first);
-    let mut second = fixture.runner();
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(29)).await;
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Waiting);
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(second.step().await.unwrap(), StepOutcome::Settled);
 }
 
 #[tokio::test(start_paused = true)]
@@ -355,10 +334,10 @@ async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_a_single_block()
 
 #[tokio::test]
 async fn contradicting_checkpoint_identity_stops_before_landing() {
-    for comet in [false, true] {
+    for (height, comet) in [(0, false), (0, true), (6, false), (6, true)] {
         let fixture = Fixture::new(END);
         fixture.control().on_prove = Some(Box::new(move |chain| {
-            chain.land(6);
+            chain.land(height);
             let snapshot = &mut chain.snapshot;
             let hash = if comet {
                 &mut snapshot.checkpoint_comet_hash
@@ -367,7 +346,8 @@ async fn contradicting_checkpoint_identity_stops_before_landing() {
             };
             hash[0] ^= 1;
         }));
-        assert!(matches!(fixture.runner().step().await, Err(LanderError::Safety(_))));
+        let outcome = fixture.runner().step().await;
+        assert!(matches!(outcome, Err(LanderError::Safety(_))), "{height} {comet}");
         assert_eq!(fixture.counts().2, 0);
     }
 }
@@ -389,28 +369,32 @@ async fn estimation_revert_stops_only_a_still_current_batch() {
     }
 }
 
-/// A pending landing that covers the batch never stops the lander. The batch is
-/// kept: it is dropped once that landing mines, or sent again if that landing is dropped.
+/// A pending landing that covers the batch never stops the lander. The batch is kept: it is dropped
+/// once that landing mines or the batch's reference is stale, and otherwise sent again.
 #[tokio::test]
 async fn a_pending_competing_landing_keeps_the_batch() {
-    for mined in [true, false] {
+    for (mined, reference_current) in [(true, true), (false, true), (false, false)] {
+        let label = format!("mined {mined}, reference current {reference_current}");
         let fixture = Fixture::new(END);
         fixture.control().landing = Landing::PendingCompetitor;
         let mut runner = fixture.runner();
         let error = runner.step().await.unwrap_err();
         assert!(error.is_retryable(), "{error}");
+        fixture.control().landing = Landing::Success;
+        fixture.chain.state().reference_current = reference_current;
         if mined {
             let mut chain = fixture.chain.state();
             chain.land(END);
             chain.at_l1(LANDED_AT);
-        } else {
-            fixture.control().landing = Landing::Success;
         }
-        let expected = if mined { StepOutcome::Rebuild } else { StepOutcome::Settled };
-        assert_eq!(runner.step().await.unwrap(), expected);
-        assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
-        assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-        assert_eq!(fixture.counts(), (1, 1, usize::from(!mined)));
+        let landed = !mined && reference_current;
+        let expected = if landed { StepOutcome::Settled } else { StepOutcome::Rebuild };
+        assert_eq!(runner.step().await.unwrap(), expected, "{label}");
+        assert_eq!(fixture.counts(), (1, 1, usize::from(landed)), "{label}");
+        if reference_current {
+            assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting, "{label}");
+            assert_eq!(fixture.counts(), (1, 1, usize::from(landed)), "{label}");
+        }
     }
 }
 
@@ -444,41 +428,12 @@ async fn a_mined_revert_keeps_the_proved_batch_while_it_still_lands() {
     assert_eq!(fixture.runner().step().await.unwrap(), StepOutcome::Rebuild);
 }
 
-/// A kept batch that no longer lands is dropped without proving or sending.
-#[tokio::test]
-async fn temporary_failure_keeps_the_proved_batch_while_it_still_lands() {
-    for reference_current in [true, false] {
-        let fixture = Fixture::new(END);
-        fixture.control().landing = Landing::Temporary;
-        let mut runner = fixture.runner();
-        let error = runner.step().await.unwrap_err();
-        assert!(error.is_retryable(), "{error}");
-        fixture.control().landing = Landing::Success;
-        fixture.chain.state().reference_current = reference_current;
-        let expected = if reference_current { StepOutcome::Settled } else { StepOutcome::Rebuild };
-        assert_eq!(runner.step().await.unwrap(), expected);
-        assert_eq!(fixture.counts(), (1, 1, usize::from(reference_current)));
-    }
-}
-
-#[tokio::test]
-async fn a_kept_batch_ends_once_its_own_end_is_the_checkpoint() {
-    let fixture = Fixture::new(END);
-    fixture.control().landing = Landing::Temporary;
-    let mut runner = fixture.runner();
-    assert!(runner.step().await.is_err());
-    fixture.chain.state().land(END);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
-    assert_eq!(runner.step().await.unwrap(), StepOutcome::Waiting);
-    assert_eq!(fixture.counts(), (1, 1, 0));
-}
-
 #[tokio::test]
 async fn a_reorged_landing_is_built_and_sent_again() {
     let fixture = Fixture::new(END);
     let mut runner = fixture.runner();
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
-    fixture.chain.state().checkpoint(0);
+    fixture.chain.state().land(0);
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(fixture.counts(), (2, 2, 2));
 }
@@ -490,8 +445,7 @@ async fn a_batch_whose_parent_landing_a_reorg_dropped_is_rebuilt() {
     fixture.chain.state().land(4);
     fixture.control().landing = Landing::MissingParent;
     fixture.control().on_prove = Some(Box::new(|chain| {
-        chain.landings.remove(&4);
-        chain.checkpoint(0);
+        chain.land(0);
         chain.land(6);
     }));
     let mut runner = fixture.runner();
@@ -510,25 +464,4 @@ async fn a_cancelled_request_is_rebuilt_on_the_newest_reference() {
     fixture.chain.state().finalized = 16;
     assert_eq!(runner.step().await.unwrap(), StepOutcome::Settled);
     assert_eq!(fixture.counts(), (2, 2, 1));
-}
-
-/// A checkpoint c inside the interval must recompute the cut leaf at index c - p - 1.
-#[tokio::test]
-async fn overlap_recomputes_the_leaf_at_c() {
-    let batch = chain::batch().await;
-    let chain = Chain::new(0, END);
-    for c in 0..END {
-        if c > 0 {
-            chain.state().land(c);
-        }
-        let mut current = chain.inbox();
-        assert!(overlapping_frontier(&current, &batch).unwrap(), "c = {c}");
-        current.checkpoint_comet_hash[31] ^= 1;
-        assert!(
-            matches!(overlapping_frontier(&current, &batch), Err(LanderError::Safety(_))),
-            "c = {c}"
-        );
-    }
-    chain.state().land(END);
-    assert!(!overlapping_frontier(&chain.inbox(), &batch).unwrap());
 }

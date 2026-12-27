@@ -324,9 +324,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alethia_reth_primitives::engine::types::TaikoExecutionDataSidecar;
     use alloy_eips::eip4895::Withdrawal;
-    use alloy_primitives::{Address, B256, Bytes, U256};
+    use alloy_primitives::Address;
     use alloy_rpc_types_engine::ExecutionPayloadV1;
 
     /// Build the execution payload input shared by the `engine_new_payload_v2_value` tests,
@@ -385,10 +384,6 @@ mod tests {
         // taiko-geth unmarshals `headerDifficulty` into a bare `*big.Int`, which only accepts
         // decimal JSON numbers — a quoted hex string fails the whole newPayload request there.
         assert_eq!(obj.get("headerDifficulty"), Some(&serde_json::json!(7)));
-        assert!(
-            obj.get("headerDifficulty").is_some_and(serde_json::Value::is_u64),
-            "headerDifficulty must serialize as a JSON number, not a string"
-        );
         assert_eq!(
             obj.get("txHash"),
             Some(&serde_json::json!(format!("{:#066x}", sidecar.tx_hash)))
@@ -421,26 +416,6 @@ mod tests {
     }
 
     #[test]
-    fn engine_new_payload_v2_value_omits_header_difficulty_when_absent() {
-        let payload = payload_input(None);
-
-        let sidecar = TaikoExecutionDataSidecar {
-            tx_hash: B256::ZERO,
-            withdrawals_hash: None,
-            header_difficulty: None,
-            taiko_block: Some(true),
-            block_access_list: None,
-            slot_number: None,
-            osaka: None,
-        };
-
-        let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
-        let obj = value.as_object().expect("payload should serialize to a JSON object");
-
-        assert!(!obj.contains_key("headerDifficulty"));
-    }
-
-    #[test]
     fn engine_new_payload_v2_value_preserves_withdrawals_when_present() {
         let payload = payload_input(Some(vec![]));
 
@@ -458,6 +433,7 @@ mod tests {
         let obj = value.as_object().expect("payload should serialize to a JSON object");
 
         assert_eq!(obj.get("withdrawals"), Some(&serde_json::json!([])));
+        assert!(!obj.contains_key("headerDifficulty"));
     }
 
     fn advertised(methods: &[&str]) -> Vec<String> {

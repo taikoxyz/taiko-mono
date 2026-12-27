@@ -56,7 +56,6 @@ fn log_build_preconf_block_entry(
 
 #[async_trait]
 impl WhitelistApi for WhitelistApiService {
-    /// Build, sign, publish, and return a preconfirmation block.
     async fn build_preconf_block(
         &self,
         request: BuildPreconfBlockRequest,
@@ -231,17 +230,14 @@ impl WhitelistApi for WhitelistApiService {
         Ok(BuildPreconfBlockResponse { block_header })
     }
 
-    /// Return runtime status for the whitelist preconfirmation driver.
     async fn get_status(&self) -> Result<ApiStatus> {
         self.get_status_snapshot().await
     }
 
-    /// Whether preconfirmation ingress is ready to serve build requests.
     fn is_sync_ready(&self) -> bool {
         self.event_syncer.is_preconf_ingress_ready()
     }
 
-    /// Subscribe to end-of-sequencing websocket notifications.
     fn subscribe_end_of_sequencing(&self) -> broadcast::Receiver<EndOfSequencingNotification> {
         self.subscribe_end_of_sequencing_notifications()
     }

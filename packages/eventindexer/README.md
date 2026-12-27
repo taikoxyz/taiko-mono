@@ -21,7 +21,8 @@ options are retired. Existing enabled L2 NFT deployment settings remain valid.
 ## Query API
 
 `GET /nftsByAddress?address=0x...&chainID=167000&page=0&size=100` retains the
-existing paginated JSON response and NFT fields. CORS/request logging remain
+existing paginated JSON response and NFT fields. `size` defaults to 100 and is
+at most 500. CORS/request logging remain
 available. Set `--http.corsOrigins` when the default `*` is inappropriate.
 
 Event/statistics, proposal/proof, ERC20, Galxe and chart endpoints are removed

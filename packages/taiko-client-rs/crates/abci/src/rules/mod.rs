@@ -26,7 +26,6 @@ use crate::{
     types::{AnchorState, ParentInfo},
 };
 
-/// Deployment-core ruleset selection and planned-stop enforcement.
 mod upgrade;
 pub use upgrade::{check_rules_schedule, check_supported_rules};
 
@@ -134,26 +133,9 @@ pub enum RuleViolation {
         /// The header's value, bounded `Debug`.
         got: String,
     },
-    /// A number does not fit its 6-byte `uint48` `extraData` slot.
-    #[error("extraData field {field} value {value} does not fit in uint48")]
-    ExtraDataOverflow {
-        /// The [`ExtraData`] field name: `generation` or `anchor`.
-        field: &'static str,
-        /// The rejected value.
-        value: u64,
-    },
-    /// The `extraData` of a ruleset 0 block is not exactly [`EXTRA_DATA_LEN`] bytes.
-    #[error("extraData is {len} bytes, expected {EXTRA_DATA_LEN}")]
-    ExtraDataLength {
-        /// The rejected length, in bytes.
-        len: usize,
-    },
-    /// The `extraData` is shorter than the [`EXTRA_DATA_PREFIX_LEN`]-byte prefix.
-    #[error("extraData is {len} bytes, shorter than its {EXTRA_DATA_PREFIX_LEN}-byte prefix")]
-    ExtraDataTooShort {
-        /// The rejected length, in bytes.
-        len: usize,
-    },
+    /// The `extraData` does not encode or decode.
+    #[error(transparent)]
+    ExtraData(#[from] ExtraDataError),
     /// The EIP-4396 base fee cannot be derived from the parent.
     #[error("cannot derive the base fee from parent block {parent}")]
     BaseFeeUnavailable {
@@ -246,17 +228,6 @@ pub enum RuleViolation {
     },
 }
 
-impl From<ExtraDataError> for RuleViolation {
-    /// Maps each codec error to its `ExtraData*` violation.
-    fn from(error: ExtraDataError) -> Self {
-        match error {
-            ExtraDataError::Length(len) => Self::ExtraDataLength { len },
-            ExtraDataError::PrefixLength(len) => Self::ExtraDataTooShort { len },
-            ExtraDataError::Overflow { field, value } => Self::ExtraDataOverflow { field, value },
-        }
-    }
-}
-
 impl RuleViolation {
     /// A [`RuleViolation::HeaderField`] with each `Debug` rendering cut to
     /// [`HEADER_FIELD_DEBUG_MAX`] characters: proposer-controlled fields can be block-sized.
@@ -271,9 +242,9 @@ impl RuleViolation {
             Self::PlannedStop { .. } => "planned_stop",
             Self::HeightMismatch { .. } => "height_mismatch",
             Self::HeaderField { .. } => "header_field",
-            Self::ExtraDataOverflow { .. } => "extra_data_overflow",
-            Self::ExtraDataLength { .. } => "extra_data_length",
-            Self::ExtraDataTooShort { .. } => "extra_data_too_short",
+            Self::ExtraData(ExtraDataError::Overflow { .. }) => "extra_data_overflow",
+            Self::ExtraData(ExtraDataError::Length(_)) => "extra_data_length",
+            Self::ExtraData(ExtraDataError::PrefixLength(_)) => "extra_data_too_short",
             Self::BaseFeeUnavailable { .. } => "base_fee_unavailable",
             Self::AnchorRegressed { .. } => "anchor_regressed",
             Self::AnchorBeforeActivation { .. } => "anchor_before_activation",
@@ -538,40 +509,6 @@ pub fn check_back_pressure(
     let depth = height.saturating_sub(last_checkpoint_height);
     if depth > limit {
         return Err(RuleViolation::BackPressure { depth, limit });
-    }
-    Ok(())
-}
-
-/// The height half of [`check_checkpoint`]: `checkpoint_height <= parent_height`. It needs no
-/// local block, so callers check it before they look one up.
-pub fn check_checkpoint_height(
-    parent_height: u64,
-    checkpoint_height: u64,
-) -> Result<(), RuleViolation> {
-    if checkpoint_height > parent_height {
-        return Err(RuleViolation::CheckpointAboveParent {
-            checkpoint: checkpoint_height,
-            parent: parent_height,
-        });
-    }
-    Ok(())
-}
-
-/// Checkpoint ancestry: the proven `lastCheckpoint` is at most the parent's height and its hash
-/// is `local_hash`, the local EL block hash at that height.
-pub fn check_checkpoint(
-    parent_height: u64,
-    checkpoint_height: u64,
-    checkpoint_hash: B256,
-    local_hash: B256,
-) -> Result<(), RuleViolation> {
-    check_checkpoint_height(parent_height, checkpoint_height)?;
-    if checkpoint_hash != local_hash {
-        return Err(RuleViolation::CheckpointConflict {
-            height: checkpoint_height,
-            proven: checkpoint_hash,
-            local: local_hash,
-        });
     }
     Ok(())
 }

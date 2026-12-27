@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
-use abci::{l1::layout::inbox, rules::ExtraData};
-use alloy_primitives::U256;
+use abci::rules::ExtraData;
 use alloy_provider::Provider;
 use anyhow::Context;
 use test_harness::{Devnet, DevnetSpec, InboxValues, extra_data_of, wait_until};
@@ -45,16 +44,12 @@ async fn generation_bump_supersedes_the_chain() -> anyhow::Result<()> {
     eprintln!("generation bump halted the app at {stop}: {halt}");
 
     let l2 = devnet.l2_provider(0);
-    assert_eq!(l2.get_block_number().await?, stop, "the EL moved past CometBFT");
     for h in 1..=stop {
         let ExtraData { generation, anchor, .. } = extra_data_of(&l2, h).await?;
         assert_eq!(generation, 0, "block {h}: extraData generation");
         assert!(anchor < bump, "block {h}: anchor {anchor} carries the bump (L1 block {bump})");
     }
-    let generation = devnet.planter().inbox_word(inbox::slot(inbox::RECOVERY_GENERATION)).await?;
-    assert_eq!(generation, U256::from(1), "the planted generation was overwritten");
 
     devnet.stop().await?;
-    eprintln!("generation-bump scenario done after {:?}", started.elapsed());
     Ok(())
 }

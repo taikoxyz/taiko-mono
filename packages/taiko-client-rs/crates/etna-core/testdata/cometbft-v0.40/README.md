@@ -22,6 +22,6 @@ not complete Etna execution validity or a runnable devnet.
 The etna-core tests exercise the Rust bridge in `../../src/comet/native.rs`; the lander tests read
 the same files for `crates/lander/src/native.rs`. Both bridges' wire types retain every stock key
 tag inside foreign evidence. Etna committee authentication uses
-`etna_core::key::ConsensusKey`, `etna_core::validator::validators_hash`, and native
+`etna_core::key::ConsensusKey`, `etna_core::comet::validators::Validators`, and native
 certificate and quorum validation. Consumers must keep original block and commit bytes private,
 check canonical encoding, and verify the body, header, and evidence commitments.

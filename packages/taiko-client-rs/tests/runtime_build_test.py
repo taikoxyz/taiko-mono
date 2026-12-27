@@ -30,7 +30,5 @@ class AlethiaPins(unittest.TestCase):
         self.assertEqual(pin("crates/test-harness/src/boot.rs", r'RETH_IMAGE: &str =\s+"([^"]+)";$'), image)
 
 
-
-
 if __name__ == "__main__":
     unittest.main()

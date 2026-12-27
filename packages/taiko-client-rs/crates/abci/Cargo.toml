@@ -41,7 +41,6 @@ prometheus = { workspace = true }
 tracing = { workspace = true }
 
 # types
-tempfile = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
 
@@ -56,6 +55,7 @@ alloy-transport = { workspace = true }
 anyhow = { workspace = true }
 k256 = { workspace = true, features = ["ecdsa"] }
 proptest = { workspace = true }
+tempfile = { workspace = true }
 test-harness = { path = "../test-harness" }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

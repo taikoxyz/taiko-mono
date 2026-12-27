@@ -1,7 +1,7 @@
 //! Deploy the pinned real Inbox and the root-only `EtnaSignalService` L1 runs, without planting
 //! their storage.
 
-use abci::{ChainParams, ChainParamsExt, GenesisRecord, fallback::FallbackKeys};
+use abci::{ChainParams, ChainParamsExt, fallback::FallbackKeys};
 use alloy::{
     rpc::types::{TransactionReceipt, TransactionRequest},
     signers::local::PrivateKeySigner,
@@ -9,11 +9,12 @@ use alloy::{
     sol_types::{SolCall, SolConstructor, SolValue},
 };
 use alloy_consensus::Header;
-use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
-use test_harness::{StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mine_l1_blocks};
+use test_harness::{
+    ContractConsensus, StandaloneAnvil, StandaloneReth, ValidatorKey, dev_signer, mine_l1_blocks,
+};
 
 pub use lander::contracts::IEtnaInbox;
 
@@ -26,7 +27,6 @@ sol! {
 
     interface EtnaInbox {
         function init(address _owner) external;
-        function owner() external view returns (address);
         function saveCheckpoint(Checkpoint calldata _checkpoint) external;
     }
 
@@ -34,7 +34,6 @@ sol! {
         constructor(address _syncer, address _remote, address _pauser, bool _usesBeaconRoots);
         function init(address _owner) external;
         function upgradeTo(address newImplementation) external;
-        function getCheckpoint(uint48 _blockNumber) external view returns (Checkpoint memory);
     }
 
     contract ERC1967Proxy {
@@ -52,7 +51,6 @@ sol! {
             bytes32 _lastFinalizedBlockHash
         ) external;
         function setProposeCutoff(uint48 _cutoff) external;
-        function setProposeCutoffReverts(bool _reverts) external;
     }
 }
 
@@ -67,36 +65,18 @@ pub struct ContractFixture {
     pub anvil: StandaloneAnvil,
     pub l2: StandaloneReth,
     pub inbox: Address,
-    pub signal: Address,
     pub verifier: Address,
     pub admin: Address,
     pub params: ChainParams,
-    pub genesis: GenesisRecord,
     pub parent_header: Header,
     pub fallback_keys: FallbackKeys,
     pub keys: Vec<ValidatorKey>,
     pub key_storage: tempfile::TempDir,
-    /// The mock live Unzen Inbox of a switching deployment; `None` on a new network.
-    pub unzen: Option<Address>,
-}
-
-/// A switching deployment's Unzen side.
-#[derive(Clone, Copy, Debug)]
-pub struct Switching {
-    /// The only caller the checkpoint forwarder accepts.
-    pub unzen: Address,
-    /// `ETNA_FORK_TIME` in L1 Unix seconds.
-    pub fork_time: u64,
-    pub genesis_setter: Address,
 }
 
 impl ContractFixture {
     pub async fn deploy() -> Result<Self> {
-        Self::deploy_validators(1).await
-    }
-
-    pub async fn deploy_validators(count: usize) -> Result<Self> {
-        Self::deploy_config(count, 120).await
+        Self::deploy_config(1, 120).await
     }
 
     /// `count` fallback keys and the unsettled limit U.
@@ -105,17 +85,9 @@ impl ContractFixture {
     }
 
     /// A switching network whose start stays unwritten until [`GENESIS_SETTER`] sends
-    /// `setEtnaGenesis`; `genesis` is that unwritten start (height 0, zero hash and root).
-    pub async fn deploy_switching(fork_after: u64) -> Result<(Self, Switching)> {
-        Self::deploy_network(1, 120, Some(fork_after)).await.map(|fixture| {
-            let switch = fixture.params.switch.as_ref().expect("switching parameters");
-            let switching = Switching {
-                unzen: switch.unzen_inbox,
-                fork_time: switch.fork_timestamp,
-                genesis_setter: GENESIS_SETTER,
-            };
-            (fixture, switching)
-        })
+    /// `setEtnaGenesis`.
+    pub async fn deploy_switching(fork_after: u64) -> Result<Self> {
+        Self::deploy_network(1, 120, Some(fork_after)).await
     }
 
     async fn deploy_network(
@@ -133,25 +105,19 @@ impl ContractFixture {
         for i in 0..count {
             keys.push(test_harness::create_validator_key(&key_storage.path().join(i.to_string()))?);
         }
-        let unzen = match switching {
-            Some(_) => Some(deploy(p, owner, "MockUnzenInbox", vec![]).await?),
+        let switch = match switching {
+            Some(fork_after) => {
+                let unzen_inbox = deploy(p, owner, "MockUnzenInbox", vec![]).await?;
+                let head = p.get_block_by_number(alloy_eips::BlockNumberOrTag::Latest).await?;
+                Some(abci::SwitchConfig {
+                    unzen_inbox,
+                    fork_timestamp: head.context("L1 head")?.header.timestamp + fork_after,
+                    // L1-side scenarios read no L2 SignalService or staking implementation.
+                    signal_service_implementation: Address::repeat_byte(0x5e),
+                    staking_implementation: Address::repeat_byte(0x5f),
+                })
+            }
             None => None,
-        };
-        let now = p
-            .get_block_by_number(alloy_eips::BlockNumberOrTag::Latest)
-            .await?
-            .context("L1 head")?
-            .header
-            .timestamp;
-        let switch = match (unzen, switching) {
-            (Some(unzen_inbox), Some(fork_after)) => Some(abci::SwitchConfig {
-                unzen_inbox,
-                fork_timestamp: now + fork_after,
-                // L1-side scenarios read no L2 SignalService or staking implementation.
-                signal_service_implementation: Address::repeat_byte(0x5e),
-                staking_implementation: Address::repeat_byte(0x5f),
-            }),
-            _ => None,
         };
         let builtin = ChainParams::builtin(L2_CHAIN_ID)?;
         let mut generation_keys: Vec<_> = keys.iter().map(|key| key.pubkey()).collect();
@@ -182,7 +148,7 @@ impl ContractFixture {
             "EtnaInbox",
             // The one constructor argument, a static struct.
             IEtnaInbox::Config {
-                unzenInbox: unzen.unwrap_or_default(),
+                unzenInbox: switch.as_ref().map_or(Address::ZERO, |switch| switch.unzen_inbox),
                 etnaForkTime: switch
                     .as_ref()
                     .map_or(0, |switch| switch.fork_timestamp)
@@ -227,39 +193,24 @@ impl ContractFixture {
         let input = IEtnaInbox::InitParams {
             genesisBlockHash: start_hash,
             genesisStateRoot: start_root,
-            fallbackKeys: fallback_keys
-                .keys()
-                .iter()
-                .map(|key| IEtnaInbox::FallbackKey { ckPrefix: key.prefix(), ckX: key.x() })
-                .collect(),
+            fallbackKeys: contract_keys(&fallback_keys),
             // No candidate is ever usable: the fallback keys sign every block.
             minTotalStake: U256::MAX,
         };
-        let activated =
-            transact(p, owner, inbox, IEtnaInbox::activateCall { _params: input }.abi_encode())
-                .await?;
-        let genesis = GenesisRecord {
-            config_hash: params.config_hash(),
-            genesis_height: 0,
-            l1_0: activated.block_number.context("activation block")?,
-            genesis_hash: start_hash,
-        };
+        transact(p, owner, inbox, IEtnaInbox::activateCall { _params: input }.abi_encode()).await?;
         mine_l1_blocks(p, 3).await?;
         ensure!(Self::checkpoint_at(p, inbox).await? == (0, start_hash), "real proxy checkpoint");
         Ok(Self {
             anvil,
             l2,
             inbox,
-            signal,
             verifier,
             admin,
             params,
-            genesis,
             parent_header,
             fallback_keys,
             keys,
             key_storage,
-            unzen,
         })
     }
 
@@ -268,41 +219,25 @@ impl ContractFixture {
     }
 
     async fn checkpoint_at(provider: &RootProvider, inbox: Address) -> Result<(u64, B256)> {
-        let value = view(provider, inbox, IEtnaInbox::lastCheckpointCall {}, None).await?;
+        let value = view(provider, inbox, IEtnaInbox::lastCheckpointCall {}).await?;
         Ok((value.height.to(), value.blockHash))
     }
 
-    /// Sends from the Inbox owner; returns the L1 block that holds it.
-    pub async fn set_min_total_stake(&self, value: U256) -> Result<u64> {
-        let p = &self.anvil.provider;
-        let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
-        let call = IEtnaInbox::setMinTotalStakeCall { _value: value };
-        let receipt = transact(p, owner, self.inbox, call.abi_encode()).await?;
-        ensure!(
-            view(p, self.inbox, IEtnaInbox::minTotalStakeCall {}, None).await? == value,
-            "setMinTotalStake did not store {value}"
-        );
-        receipt.block_number.context("setMinTotalStake receipt without a block")
+    /// Starts one consensus node per deployed key, each signing with that key.
+    pub async fn start_consensus(&self) -> Result<ContractConsensus> {
+        let dirs = (0..self.keys.len()).map(|i| self.key_storage.path().join(i.to_string()));
+        let l1_http = self.anvil.http.clone();
+        ContractConsensus::start(l1_http, &self.l2, self.params.clone(), dirs.collect()).await
     }
 
-    /// Sends from the Inbox owner; returns the L1 block that holds it.
-    pub async fn set_fallback_keys(&self, keys: &FallbackKeys) -> Result<u64> {
-        let p = &self.anvil.provider;
-        let owner = view(p, self.inbox, EtnaInbox::ownerCall {}, None).await?;
-        let call = IEtnaInbox::setFallbackKeysCall {
-            _keys: keys
-                .keys()
-                .iter()
-                .map(|key| IEtnaInbox::FallbackKey { ckPrefix: key.prefix(), ckX: key.x() })
-                .collect(),
-        };
-        let receipt = transact(p, owner, self.inbox, call.abi_encode()).await?;
-        ensure!(
-            view(p, self.inbox, IEtnaInbox::fallbackKeysHashCall {}, None).await? == keys.hash(),
-            "setFallbackKeys did not store {}",
-            keys.hash()
-        );
-        receipt.block_number.context("setFallbackKeys receipt without a block")
+    pub async fn set_min_total_stake(&self, value: U256) -> Result<()> {
+        let call = IEtnaInbox::setMinTotalStakeCall { _value: value }.abi_encode();
+        transact(&self.anvil.provider, dev_signer().address(), self.inbox, call).await.map(drop)
+    }
+
+    pub async fn set_fallback_keys(&self, keys: &FallbackKeys) -> Result<()> {
+        let call = IEtnaInbox::setFallbackKeysCall { _keys: contract_keys(keys) }.abi_encode();
+        transact(&self.anvil.provider, dev_signer().address(), self.inbox, call).await.map(drop)
     }
 
     pub async fn expect_statement(&self, hash: B256) -> Result<()> {
@@ -316,6 +251,13 @@ impl ContractFixture {
         .await
         .map(drop)
     }
+}
+
+fn contract_keys(keys: &FallbackKeys) -> Vec<IEtnaInbox::FallbackKey> {
+    keys.keys()
+        .iter()
+        .map(|key| IEtnaInbox::FallbackKey { ckPrefix: key.prefix(), ckX: key.x() })
+        .collect()
 }
 
 /// Submit one call from an unlocked anvil account.
@@ -398,19 +340,9 @@ async fn deploy(
     receipt.contract_address.context("deployment receipt lacks contract address")
 }
 
-pub async fn view<C: SolCall>(
-    provider: &RootProvider,
-    to: Address,
-    call: C,
-    pin: Option<BlockId>,
-) -> Result<C::Return> {
+pub async fn view<C: SolCall>(provider: &RootProvider, to: Address, call: C) -> Result<C::Return> {
     let request = TransactionRequest::default().to(to).input(call.abi_encode().into());
-    let operation = provider.call(request);
-    let bytes = match pin {
-        Some(pin) => operation.block(pin).await?,
-        None => operation.await?,
-    };
-    Ok(C::abi_decode_returns(&bytes)?)
+    Ok(C::abi_decode_returns(&provider.call(request).await?)?)
 }
 
 pub async fn receipt(provider: &RootProvider, hash: B256) -> Result<TransactionReceipt> {

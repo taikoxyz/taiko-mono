@@ -39,6 +39,9 @@ pub fn load_chain_params(
         }
     }
     params.validate().map_err(ConfigError::from)?;
+    if params.inbox.is_zero() {
+        return Err(ConfigError::MissingInbox { chain_id: l2_chain_id }.into());
+    }
     Ok((params, expected_l1))
 }
 
@@ -142,4 +145,21 @@ pub(super) fn engine_lease(
 ) -> Result<Option<::abci::ownership::ComponentLease>> {
     let Some(dir) = &common.engine_control_dir else { return Ok(None) };
     Ok(Some(::abci::ownership::ComponentLease::standalone(&dir.join("writer"))?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::abci::config::HOODI_DEVNET_CHAIN_ID;
+
+    #[test]
+    fn a_chain_without_a_built_in_inbox_needs_one_in_the_chain_config() {
+        let error = load_chain_params(HOODI_DEVNET_CHAIN_ID, None).unwrap_err();
+        assert!(matches!(error, CliError::ChainConfig(ConfigError::MissingInbox { .. })));
+
+        let config = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(&config, "inbox = '0x1111111111111111111111111111111111111111'").unwrap();
+        let (params, _) = load_chain_params(HOODI_DEVNET_CHAIN_ID, Some(config.path())).unwrap();
+        assert_eq!(params.inbox, alloy_primitives::Address::repeat_byte(0x11));
+    }
 }

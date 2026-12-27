@@ -3,11 +3,9 @@
 use alloc::{format, string::String};
 use alloy_primitives::{Address, B256, U256, keccak256};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::{Deserialize, Serialize};
 
 /// A deployment and generation; chain ids are never narrowed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeploymentDomain {
     /// L1 chain id.
     pub l1_chain_id: U256,
@@ -117,6 +115,7 @@ mod conformance {
     use super::*;
     use crate::test_utils::conformance::{CHAIN_ID, cases};
     use alloy_primitives::Bytes;
+    use serde::Deserialize;
 
     #[test]
     fn domains_hash_their_preimage() {

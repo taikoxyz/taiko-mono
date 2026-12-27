@@ -1,10 +1,6 @@
 //! Test-only fixtures shared by the portable consensus regression suites.
-#[cfg(test)]
-use alloy_primitives::Address;
-use alloy_primitives::U256;
-#[cfg(test)]
+use alloy_primitives::{Address, U256};
 pub(crate) mod conformance;
-#[cfg(test)]
 pub(crate) mod vectors;
 /// Deterministic valid consensus key derived from a nonzero test scalar.
 pub(crate) fn test_key(seed: u64) -> crate::key::ConsensusKey {
@@ -16,13 +12,10 @@ pub(crate) fn test_key(seed: u64) -> crate::key::ConsensusKey {
 }
 
 /// Canonical devnet-shaped parameters without host builtin selection or TOML.
-#[cfg(test)]
 pub(crate) fn params() -> crate::params::ChainParams {
     crate::params::ChainParams {
         l2_chain_id: 167001,
-        inbox: Address::from_slice(&alloy_primitives::hex!(
-            "00000000000000000000000000000000e7a10001"
-        )),
+        inbox: alloy_primitives::address!("00000000000000000000000000000000e7a10001"),
         // The devnet's built-in EtnaStaking proxy on L2.
         staking: alloy_primitives::address!("1670010000000000000000000000000000010003"),
         l1_chain_id: U256::from(1),

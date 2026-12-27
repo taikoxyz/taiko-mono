@@ -89,7 +89,7 @@ async function withRetry(fn, retries = 3, delayMs = 1000) {
         }
       }
 
-      const chunkSize = 10000;
+      const chunkSize = 5000;
       let endBlock = toBlock === "latest" ? latestBlock : Number(toBlock);
 
       const csvHeaders = [
@@ -145,6 +145,8 @@ async function withRetry(fn, retries = 3, delayMs = 1000) {
         }
 
         startBlock = chunkEnd + 1;
+        // Stay under the per-IP rate limit of the public RPCs
+        await new Promise(res => setTimeout(res, 500));
       }
 
     } catch (err) {

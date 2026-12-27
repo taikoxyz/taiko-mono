@@ -53,7 +53,6 @@ alloy-contract = { version = "2.4.2", default-features = false }
 alloy-eips = { version = "2.4.2", default-features = false }
 alloy-hardforks = { version = "0.4.8", default-features = false }
 alloy-json-rpc = { version = "2.4.2", default-features = false }
-alloy-node-bindings = { version = "2.4.2" }
 alloy-primitives = { version = "1.6.1", default-features = false }
 alloy-provider = { version = "2.4.2", default-features = false }
 alloy-rlp = { version = "0.3.16", default-features = false }
@@ -62,9 +61,6 @@ alloy-rpc-types = { version = "2.4.2", default-features = false }
 alloy-rpc-types-engine = { version = "2.4.2", default-features = false }
 alloy-signer = { version = "2.4.2", default-features = false }
 alloy-signer-local = { version = "2.4.2", default-features = false }
-alloy-sol-macro = { version = "1.6.1", default-features = false, features = [
-    "json",
-] }
 alloy-sol-types = { version = "1.6.1", default-features = false }
 alloy-transport = { version = "2.4.2", default-features = false }
 alloy-transport-http = { version = "2.4.2", features = ["hyper", "jwt-auth"] }
@@ -96,8 +92,7 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 hashlink = "0.10"
 http = "1"
 http-body = "1"
-# jsonwebtoken 10 ships no crypto backend by default: exactly one of `aws_lc_rs` / `rust_crypto`
-# must be enabled, otherwise `decode()` panics at runtime. 10.3 is the GHSA-h395-gr6q-cpjc floor.
+# Exactly one of `aws_lc_rs` / `rust_crypto` must be enabled, or `decode()` panics at runtime.
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
 kona-disc = { git = "https://github.com/ethereum-optimism/optimism", package = "kona-disc", tag = "kona-node/v1.2.9", default-features = false }
 kona-gossip = { git = "https://github.com/ethereum-optimism/optimism", package = "kona-gossip", tag = "kona-node/v1.2.9", default-features = false }
@@ -167,17 +162,6 @@ unarray.opt-level = 3
 # production could turn a "reject payload" outcome into a wrong offset. The client is I/O-bound,
 # so the runtime cost of keeping the checks is negligible.
 overflow-checks = true
-
-[profile.debug-fast]
-inherits = "release"
-debug = true
-lto = "thin"
-
-[profile.maxperf]
-inherits = "release"
-lto = "fat"
-codegen-units = 1
-incremental = false
 
 # The published scanner/provider releases require Alloy 1; the taikoxyz forks are their Alloy 2 ports.
 [patch.crates-io]

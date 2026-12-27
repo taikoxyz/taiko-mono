@@ -292,43 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_enode_url_pins_peer_id_from_pubkey() {
-        let url = format!("enode://{}@10.0.1.5:30303?discport=30304", sample_pubkey_hex());
-        let addr = parse_enode_url(&url).expect("should parse valid enode URL");
-        assert_eq!(
-            addr.to_string(),
-            format!(
-                "/ip4/10.0.1.5/tcp/30303/p2p/{}",
-                sample_libp2p_keypair().public().to_peer_id()
-            )
-        );
-    }
-
-    #[test]
-    fn parse_enode_url_valid_ipv4_no_query() {
-        let url = format!("enode://{}@192.168.1.1:30303", sample_pubkey_hex());
-        let addr = parse_enode_url(&url).expect("should parse enode URL without query");
-        assert!(addr.to_string().starts_with("/ip4/192.168.1.1/tcp/30303/p2p/"));
-    }
-
-    #[test]
-    fn parse_enode_url_rejects_invalid_pubkey() {
-        assert_eq!(
-            parse_enode_url(
-                "enode://a3f84d16471e6d8a0dc1e2d62f7a9c5b3e4f5678901234567890abcdef123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567@10.0.1.5:30303"
-            ),
-            None,
-            "a pubkey that is not a curve point must not become a dial target"
-        );
-    }
-
-    #[test]
     fn classify_bootnodes_resolves_all_entry_kinds_to_pinned_dial_addrs() {
         let sample_peer = sample_libp2p_keypair().public().to_peer_id();
         let bootnodes = vec![
             sample_enr(Ipv4Addr::new(10, 0, 0, 9), Some(9222)),
             format!("enode://{}@10.0.0.1:30303", sample_pubkey_hex()),
+            format!("enode://{}@10.0.1.5:30303?discport=30304", sample_pubkey_hex()),
             "enode://key@10.0.0.1:30303".to_string(),
+            // Well-formed hex, but not a curve point.
+            format!("enode://{}@10.0.0.1:30303", "ff".repeat(64)),
             "/ip4/1.2.3.4/tcp/9000".to_string(),
             "".to_string(),
             "garbage".to_string(),
@@ -346,22 +318,13 @@ mod tests {
                 format!("/ip4/10.0.0.1/tcp/30303/p2p/{sample_peer}")
                     .parse()
                     .expect("valid multiaddr"),
+                format!("/ip4/10.0.1.5/tcp/30303/p2p/{sample_peer}")
+                    .parse()
+                    .expect("valid multiaddr"),
                 "/ip4/1.2.3.4/tcp/9000".parse().expect("valid multiaddr"),
             ],
-            "ENR/enode entries pin identities; the bogus-pubkey enode is dropped"
+            "ENR/enode entries pin identities; the bogus-pubkey enodes are dropped"
         );
-    }
-
-    #[test]
-    fn classify_bootnodes_skips_enr_without_tcp_address() {
-        let dial_addrs = classify_bootnodes(&[sample_enr(Ipv4Addr::new(10, 0, 0, 9), None)]);
-        assert!(dial_addrs.is_empty());
-    }
-
-    #[test]
-    fn classify_bootnodes_skips_enr_with_zero_tcp_port() {
-        let dial_addrs = classify_bootnodes(&[sample_enr(Ipv4Addr::new(10, 0, 0, 9), Some(0))]);
-        assert!(dial_addrs.is_empty());
     }
 
     #[test]
@@ -386,11 +349,6 @@ mod tests {
         let addr = addr.to_string();
         assert!(addr.contains("/udp/30304/"), "discport must survive: {addr}");
         assert!(addr.contains("/tcp/0/"), "original TCP port must survive discovery: {addr}");
-    }
-
-    #[test]
-    fn classify_bootnodes_empty() {
-        assert!(classify_bootnodes(&[]).is_empty());
     }
 
     #[test]

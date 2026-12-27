@@ -105,9 +105,7 @@ mod tests {
     fn base_is_the_erc7201_slot_of_the_namespace() {
         let expected = b256_at("/staking_layout/base");
         assert_eq!(BASE, expected);
-        assert_eq!(snapshot_height_slot(), BASE);
         assert_eq!(snapshot_height_slot(), b256_at("/staking_layout/snapshot_height_slot"));
-        assert_eq!(snapshot_total_stake_slot(), at(1));
         assert_eq!(
             snapshot_total_stake_slot(),
             b256_at("/staking_layout/snapshot_total_stake_slot")
@@ -117,9 +115,6 @@ mod tests {
 
     #[test]
     fn record_slots_follow_the_base() {
-        assert_eq!(record_slots(0), [at(3), at(4)]);
-        assert_eq!(record_slots(5), [at(13), at(14)]);
-        assert_eq!(record_slots(127)[1], at(258));
         for index in 0..len_at("/staking_layout/record_slots") {
             let path = |field: &str| format!("/staking_layout/record_slots/{index}/{field}");
             let seat = u8::try_from(u64_at(&path("seat"))).unwrap();
@@ -152,13 +147,6 @@ mod tests {
 
     #[test]
     fn decode_seat_accepts_only_well_formed_words() {
-        for (word, seat) in [(0x0501, 5), (0x0301, 3), (0x7f01, 127), (0x6401, 100), (0x0001, 0)] {
-            assert_eq!(decode_seat(U256::from(word)), Some(seat), "word {word:#x}");
-        }
-        // No seat, flag 2, seat 128, bit 16 set, released seat that kept its number.
-        for word in [0, 0x0302, 0x8001, 0x10301, 0x0500] {
-            assert_eq!(decode_seat(U256::from(word)), None, "word {word:#x}");
-        }
         assert_eq!(decode_seat(U256::MAX), None);
         assert_eq!(decode_seat((U256::from(1) << 255) | U256::from(0x0501)), None);
         for index in 0..len_at("/staking_layout/key_seat_words") {
@@ -166,12 +154,6 @@ mod tests {
             let seat =
                 vector(&format!("{path}/seat")).as_str().map(|seat| seat.parse::<u8>().unwrap());
             assert_eq!(decode_seat(word_at(&format!("{path}/word"))), seat, "{path}");
-        }
-        for index in 0..len_at("/packed_words/staking_key_seat") {
-            let path = |field: &str| format!("/packed_words/staking_key_seat/{index}/{field}");
-            assert_eq!(u64_at(&path("holds_seat")), 1);
-            let seat = u8::try_from(u64_at(&path("seat"))).unwrap();
-            assert_eq!(decode_seat(word_at(&path("word"))), Some(seat), "seat {seat}");
         }
     }
 

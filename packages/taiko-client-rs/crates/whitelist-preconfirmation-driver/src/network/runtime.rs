@@ -1433,6 +1433,14 @@ mod tests {
 
     use super::*;
 
+    const RAW_KEY: &str = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
+
+    fn test_key() -> identity::Keypair {
+        NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(RAW_KEY))
+            .expect("raw key should parse")
+            .expect("key should be configured")
+    }
+
     #[test]
     fn peer_id_from_addr_returns_terminal_peer_id() {
         let relay_peer = PeerId::random();
@@ -1624,19 +1632,12 @@ mod tests {
 
     #[test]
     fn network_config_local_key_uses_raw_secp256k1_private_key() {
-        let raw_key = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
-        let cfg = NetworkConfig {
-            preconfirmation_p2p_key: NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(
-                raw_key,
-            ))
-            .expect("raw key should parse"),
-            ..Default::default()
-        };
+        let cfg = NetworkConfig { preconfirmation_p2p_key: Some(test_key()), ..Default::default() };
 
         let local_key = cfg.local_key();
         let expected_key = identity::Keypair::from(identity::secp256k1::Keypair::from(
             identity::secp256k1::SecretKey::try_from_bytes(
-                hex::decode(raw_key).expect("valid hex"),
+                hex::decode(RAW_KEY).expect("valid hex"),
             )
             .expect("valid secp256k1 key"),
         ));
@@ -1675,18 +1676,11 @@ mod tests {
 
     #[test]
     fn network_config_debug_does_not_include_raw_key() {
-        let raw_key = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
-        let cfg = NetworkConfig {
-            preconfirmation_p2p_key: NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(
-                raw_key,
-            ))
-            .expect("raw key should parse"),
-            ..Default::default()
-        };
+        let cfg = NetworkConfig { preconfirmation_p2p_key: Some(test_key()), ..Default::default() };
 
         let debug = format!("{cfg:?}");
 
-        assert!(!debug.contains(raw_key));
+        assert!(!debug.contains(RAW_KEY));
     }
 
     #[test]
@@ -1707,10 +1701,7 @@ mod tests {
 
     #[test]
     fn advertised_enode_url_uses_secp256k1_public_key() {
-        let raw_key = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
-        let local_key = NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(raw_key))
-            .expect("raw key should parse")
-            .expect("key should be configured");
+        let local_key = test_key();
         let listen_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 30303));
 
         let enode =
@@ -1728,10 +1719,7 @@ mod tests {
 
     #[test]
     fn advertised_enode_url_uses_advertise_addr_when_configured() {
-        let raw_key = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
-        let local_key = NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(raw_key))
-            .expect("raw key should parse")
-            .expect("key should be configured");
+        let local_key = test_key();
         let listen_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 30303));
         let advertise_addr = SocketAddr::from(([203, 0, 113, 10], 30303));
 
@@ -1743,10 +1731,7 @@ mod tests {
 
     #[test]
     fn advertised_enode_url_brackets_ipv6_advertise_addr() {
-        let raw_key = "1875af8dad47674dd6897fb7bcdc1ba872144914082e02dace98dcf2ba16aa8d";
-        let local_key = NetworkConfig::parse_preconfirmation_p2p_priv_raw(Some(raw_key))
-            .expect("raw key should parse")
-            .expect("key should be configured");
+        let local_key = test_key();
         let listen_addr = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 30303));
         let advertise_addr = SocketAddr::from((Ipv6Addr::LOCALHOST, 30303));
 

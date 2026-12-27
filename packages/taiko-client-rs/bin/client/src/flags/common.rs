@@ -123,10 +123,6 @@ mod tests {
     use super::*;
     use crate::flags::test_env::{ENV_LOCK, EnvGuard};
 
-    fn clear_l1_env() -> [EnvGuard; 2] {
-        [EnvGuard::unset("L1_HTTP"), EnvGuard::unset("L1_WS")]
-    }
-
     fn required_args() -> [&'static str; 7] {
         [
             "common",
@@ -149,7 +145,7 @@ mod tests {
     #[test]
     fn accepts_http_and_https_l1_endpoints() {
         let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_l1_env();
+        let _clear = EnvGuard::unset("L1_HTTP");
         for url in ["http://localhost:8545", "https://l1.example:443/rpc"] {
             let args = CommonArgs::try_parse_from(argv(&["--l1.http", url]))
                 .expect("http(s) endpoint should parse");
@@ -161,7 +157,7 @@ mod tests {
     #[test]
     fn requires_an_http_l1_endpoint() {
         let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_l1_env();
+        let _clear = EnvGuard::unset("L1_HTTP");
         let err = CommonArgs::try_parse_from(argv(&[])).expect_err("--l1.http is required");
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
         assert!(err.to_string().contains("--l1.http"), "{err}");
@@ -172,18 +168,5 @@ mod tests {
             assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation, "{url}: {err}");
             assert!(err.to_string().contains("want http or https"), "{err}");
         }
-    }
-
-    #[test]
-    fn l1_ws_env_does_not_stand_in_for_l1_http() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_l1_env();
-        let _ws = EnvGuard::set("L1_WS", "ws://localhost:8546");
-        let err = CommonArgs::try_parse_from(argv(&[])).expect_err("L1_WS is not read");
-        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
-
-        let _http = EnvGuard::set("L1_HTTP", "http://localhost:8545");
-        let args = CommonArgs::try_parse_from(argv(&[])).expect("L1_HTTP is read");
-        assert_eq!(args.l1_http_endpoint.as_str(), "http://localhost:8545/");
     }
 }

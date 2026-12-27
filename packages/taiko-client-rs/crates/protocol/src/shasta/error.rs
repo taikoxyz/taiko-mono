@@ -31,17 +31,3 @@ pub enum ForkConfigError {
     #[error("unsupported fork activation condition")]
     UnsupportedActivation,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_error_display() {
-        let err = ProtocolError::InvalidPayload("bad format".to_string());
-        assert_eq!(err.to_string(), "invalid payload format: bad format");
-
-        let err = ProtocolError::Compression("zlib error".to_string());
-        assert_eq!(err.to_string(), "compression error: zlib error");
-    }
-}

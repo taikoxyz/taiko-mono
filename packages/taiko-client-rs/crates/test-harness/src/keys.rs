@@ -1,4 +1,4 @@
-//! Deterministic native consensus keys and separate Ed25519 transport identities.
+//! Native consensus keys and separate deterministic Ed25519 transport identities.
 
 use abci::key::ConsensusKey;
 use alloy_primitives::{B256, hex};
@@ -7,19 +7,15 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Seed label of the validator (consensus) keys.
-const VALIDATOR_LABEL: &str = "abci-devnet-validator";
-
 /// Seed label of the CometBFT node (P2P) keys.
 const NODE_LABEL: &str = "abci-devnet-node";
 
 /// Seed label of the harness full node's CometBFT node (P2P) key.
 const FULL_NODE_LABEL: &str = "abci-devnet-full-node";
 
-/// A deterministic secp256k1eth consensus key.
+/// A disposable secp256k1eth consensus key.
 #[derive(Clone, Debug)]
 pub struct ValidatorKey {
-    /// The signing key.
     signing: k256::ecdsa::SigningKey,
 }
 
@@ -43,23 +39,15 @@ impl ValidatorKey {
         Ok(Self::from_seed(seed.try_into().map_err(|_| anyhow::anyhow!("native scalar width"))?))
     }
 
-    /// The 65-byte recoverable signature of `keccak256(message)`.
-    pub fn sign_native_message(&self, message: &[u8]) -> Vec<u8> {
+    /// The 65-byte recoverable signature `R ‖ S ‖ V` of `digest`.
+    pub fn sign_digest(&self, digest: B256) -> Vec<u8> {
         let (signature, recovery) = self
             .signing
-            .sign_prehash_recoverable(alloy_primitives::keccak256(message).as_slice())
+            .sign_prehash_recoverable(digest.as_slice())
             .expect("native test signature");
         let mut result = signature.to_bytes().to_vec();
         result.push(recovery.to_byte());
         result
-    }
-
-    /// The key whose seed is `sha256(label ‖ be64(index))`.
-    pub fn derive(label: &str, index: u64) -> Self {
-        let mut hasher = Sha256::new();
-        hasher.update(label.as_bytes());
-        hasher.update(index.to_be_bytes());
-        Self::from_seed(hasher.finalize().into())
     }
 
     /// The validated 33-byte native consensus public key.
@@ -68,33 +56,15 @@ impl ValidatorKey {
             .expect("valid test key")
     }
 
-    /// The harness proposer's beneficiary.
-    pub fn beneficiary(&self) -> alloy_primitives::Address {
-        self.pubkey().address()
-    }
-
     /// The CometBFT validator address: upper-case hex of its Ethereum address.
     pub fn address(&self) -> String {
         abci::genesis::validator_address(self.pubkey())
-    }
-
-    /// `config/priv_validator_key.json`.
-    pub fn priv_validator_key_json(&self) -> Value {
-        json!({
-            "address": self.address(),
-            "pub_key": {
-                "type": "tendermint/PubKeySecp256k1eth",
-                "value": STANDARD.encode(self.pubkey().as_bytes()),
-            },
-            "priv_key": { "type": "tendermint/PrivKeySecp256k1eth", "value": STANDARD.encode(self.signing.to_bytes()) },
-        })
     }
 }
 
 /// A separate deterministic Ed25519 P2P transport identity.
 #[derive(Clone, Debug)]
 pub struct NodeKey {
-    /// The Ed25519 secret.
     signing: SigningKey,
 }
 impl NodeKey {
@@ -105,7 +75,6 @@ impl NodeKey {
         hasher.update(index.to_be_bytes());
         Self { signing: SigningKey::from_bytes(&hasher.finalize().into()) }
     }
-    /// The transport public key.
     pub fn pubkey(&self) -> B256 {
         self.signing.verifying_key().to_bytes().into()
     }
@@ -119,11 +88,6 @@ impl NodeKey {
     }
 }
 
-/// The first `n` validator (consensus) keys.
-pub fn validator_keys(n: usize) -> Vec<ValidatorKey> {
-    (0..n as u64).map(|i| ValidatorKey::derive(VALIDATOR_LABEL, i)).collect()
-}
-
 /// The first `n` CometBFT node (P2P) keys.
 pub fn node_keys(n: usize) -> Vec<NodeKey> {
     (0..n as u64).map(|i| NodeKey::derive(NODE_LABEL, i)).collect()
@@ -133,32 +97,4 @@ pub fn node_keys(n: usize) -> Vec<NodeKey> {
 /// at a time.
 pub fn full_node_key() -> NodeKey {
     NodeKey::derive(FULL_NODE_LABEL, 0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_are_deterministic_and_distinct() {
-        assert_eq!(validator_keys(2)[1].pubkey(), validator_keys(3)[1].pubkey());
-        assert_ne!(validator_keys(2)[0].pubkey(), validator_keys(2)[1].pubkey());
-        assert_eq!(node_keys(1)[0].pubkey().len(), 32);
-        assert!(node_keys(8).iter().all(|key| key.node_id() != full_node_key().node_id()));
-    }
-
-    #[test]
-    fn key_files_follow_the_cometbft_encoding() {
-        let key = &validator_keys(1)[0];
-        let file = key.priv_validator_key_json();
-        let private = STANDARD.decode(file["priv_key"]["value"].as_str().unwrap()).unwrap();
-        assert_eq!(private.len(), 32);
-        assert_eq!(file["pub_key"]["type"], "tendermint/PubKeySecp256k1eth");
-        assert_eq!(
-            STANDARD.decode(file["pub_key"]["value"].as_str().unwrap()).unwrap(),
-            key.pubkey().as_bytes()
-        );
-        assert_eq!(file["address"], key.address());
-        assert_eq!(key.address().len(), 40);
-    }
 }

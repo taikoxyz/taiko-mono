@@ -295,7 +295,6 @@ pub(crate) struct RequestThrottle {
 }
 
 impl Default for RequestThrottle {
-    /// Build a throttle with the default per-hash cooldown window.
     fn default() -> Self {
         Self::new(Duration::from_secs(DEFAULT_REQUEST_COOLDOWN_SECS))
     }
@@ -332,35 +331,13 @@ impl RequestThrottle {
 mod tests {
     use std::{future::ready, sync::Arc};
 
-    use alloy_primitives::{Address, Bloom, Bytes, U256};
-    use alloy_rpc_types_engine::ExecutionPayloadV1;
-
     use super::*;
 
     fn sample_envelope(hash: B256, block_number: u64) -> WhitelistExecutionPayloadEnvelope {
-        WhitelistExecutionPayloadEnvelope {
-            end_of_sequencing: None,
-            is_forced_inclusion: None,
-            parent_beacon_block_root: None,
-            header_difficulty: Some(U256::from(1_000_000u64)),
-            execution_payload: ExecutionPayloadV1 {
-                parent_hash: B256::from([0x10u8; 32]),
-                fee_recipient: Address::from([0x11u8; 20]),
-                state_root: B256::from([0x12u8; 32]),
-                receipts_root: B256::from([0x13u8; 32]),
-                logs_bloom: Bloom::default(),
-                prev_randao: B256::from([0x14u8; 32]),
-                block_number,
-                gas_limit: 30_000_000,
-                gas_used: 21_000,
-                timestamp: 1_735_000_000,
-                extra_data: Bytes::from(vec![0x55u8; 8]),
-                base_fee_per_gas: U256::from(1_000_000_000u64),
-                block_hash: hash,
-                transactions: vec![Bytes::from(vec![0x99u8; 4])],
-            },
-            signature: Some([0x22u8; 65]),
-        }
+        let mut envelope = crate::codec::tests::sample_envelope();
+        envelope.execution_payload.block_hash = hash;
+        envelope.execution_payload.block_number = block_number;
+        envelope
     }
 
     #[test]
@@ -378,24 +355,6 @@ mod tests {
         assert_eq!(hashes, vec![h2, h3]);
         assert_eq!(cache.len(), 2);
         assert!(cache.get(&h1).is_none());
-    }
-
-    #[test]
-    fn envelope_cache_remove_keeps_insertion_order_consistent() {
-        let mut cache = EnvelopeCache::with_capacity(3);
-        let h1 = B256::from([0x40u8; 32]);
-        let h2 = B256::from([0x50u8; 32]);
-        let h3 = B256::from([0x60u8; 32]);
-
-        cache.insert(Arc::new(sample_envelope(h1, 1)));
-        cache.insert(Arc::new(sample_envelope(h2, 2)));
-        cache.insert(Arc::new(sample_envelope(h3, 3)));
-        let removed = cache.remove(&h2);
-        assert!(removed.is_some());
-
-        cache.insert(Arc::new(sample_envelope(B256::from([0x70u8; 32]), 4)));
-        let hashes = cache.sorted_hashes_by_block_number();
-        assert_eq!(hashes, vec![h1, h3, B256::from([0x70u8; 32])]);
     }
 
     #[test]
@@ -556,28 +515,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_state_tracks_recent_envelopes_and_eos_markers() {
-        let state = SharedPreconfState::new(7);
-        let hash = B256::from([0x77u8; 32]);
-
-        assert_eq!(state.reconcile_reported_head(None), 7, "seed backs the fallback");
-        assert!(state.get_recent(&hash).await.is_none());
-
-        state.insert_recent(Arc::new(sample_envelope(hash, 8))).await;
-        assert!(state.get_recent(&hash).await.is_some());
-
-        state.record_end_of_sequencing(42, hash).await;
-        assert_eq!(state.end_of_sequencing_for_epoch(42).await, Some(hash));
-        assert_eq!(state.end_of_sequencing_for_epoch(43).await, None);
-    }
-
-    #[tokio::test]
-    async fn shared_state_removes_recent_envelopes() {
+    async fn shared_state_removes_only_the_named_recent_envelope() {
         let state = SharedPreconfState::new(0);
-        let hash = B256::from([0x42u8; 32]);
-        state.insert_recent(Arc::new(sample_envelope(hash, 8))).await;
+        let [older, hash, newer] = [0x41, 0x42, 0x43].map(B256::repeat_byte);
+        for (number, hash) in [(7, older), (8, hash), (9, newer)] {
+            state.insert_recent(Arc::new(sample_envelope(hash, number))).await;
+        }
 
         assert!(state.remove_recent(&hash).await.is_some());
         assert!(state.get_recent(&hash).await.is_none());
+        assert!(state.get_recent(&older).await.is_some());
+        assert!(state.get_recent(&newer).await.is_some());
     }
 }

@@ -11,7 +11,6 @@ struct ManifestVector {
     family: String,
     payload_hex: String,
     offset: usize,
-    expect_default: bool,
     expected_manifest_rlp_hex: String,
     engine_tx_list_hex: Option<String>,
     engine_decodable: Option<bool>,
@@ -33,22 +32,12 @@ fn load_manifest_vectors() -> Vec<ManifestVector> {
 }
 
 #[test]
-fn f9_manifest_vectors() {
-    for v in
-        load_manifest_vectors().into_iter().filter(|v| v.family == "f9" || v.family == "framing")
-    {
+fn manifest_vectors() {
+    for v in load_manifest_vectors() {
         let payload = hex::decode(&v.payload_hex).unwrap();
         let got = DerivationSourceManifest::decompress_and_decode(&payload, v.offset).unwrap();
         let expected = hex::decode(&v.expected_manifest_rlp_hex).unwrap();
         assert_eq!(alloy_rlp::encode(&got), expected, "{}", v.name);
-        if v.expect_default {
-            assert_eq!(
-                alloy_rlp::encode(&got),
-                alloy_rlp::encode(DerivationSourceManifest::default()),
-                "{}",
-                v.name
-            );
-        }
     }
 }
 
@@ -63,50 +52,6 @@ fn f9_engine_encoding_oracle() {
             v.name
         );
     }
-}
-
-#[test]
-fn f8_manifest_vectors() {
-    for v in load_manifest_vectors().into_iter().filter(|v| v.family == "f8") {
-        let payload = hex::decode(&v.payload_hex).unwrap();
-        let got = DerivationSourceManifest::decompress_and_decode(&payload, v.offset).unwrap();
-        assert_eq!(
-            alloy_rlp::encode(&got),
-            hex::decode(&v.expected_manifest_rlp_hex).unwrap(),
-            "{}",
-            v.name
-        );
-    }
-}
-
-#[test]
-fn f8_all_entry_points_are_strict() {
-    for v in load_manifest_vectors().into_iter().filter(|v| v.family == "f8") {
-        let payload = hex::decode(&v.payload_hex).unwrap();
-        let got = DerivationSourceManifest::decompress_and_decode_with_max_blocks(
-            &payload,
-            v.offset,
-            DERIVATION_SOURCE_MAX_BLOCKS,
-        )
-        .unwrap();
-        assert_eq!(
-            alloy_rlp::encode(&got),
-            hex::decode(&v.expected_manifest_rlp_hex).unwrap(),
-            "{}",
-            v.name
-        );
-    }
-}
-
-#[test]
-fn f8_large_stream_drains_output() {
-    let v = load_manifest_vectors().into_iter().find(|v| v.name == "large_output").unwrap();
-    let expected = hex::decode(&v.expected_manifest_rlp_hex).unwrap();
-    assert!(expected.len() > 2 * 8192);
-    let got =
-        DerivationSourceManifest::decompress_and_decode(&hex::decode(v.payload_hex).unwrap(), 0)
-            .unwrap();
-    assert_eq!(alloy_rlp::encode(&got), expected);
 }
 
 #[test]

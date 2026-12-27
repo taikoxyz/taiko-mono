@@ -8,7 +8,7 @@ which the Comet launchers install. Nothing in the client starts, stops or signal
 or executes the governance transaction.
 
 Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
-disposable `MockVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
+disposable `MockLandProofVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
 upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
@@ -170,7 +170,8 @@ client can stop a process it did not start.
 Move the old app directory and the Comet home's `data/` directory aside, or use new paths, and
 keep them untouched as archives. They are never reused: a superseded generation's app directory
 keeps its fatal evidence, and its records must not count for the new generation. Nothing deletes
-or moves them for you; an app started on the old directory refuses and exits 1 with these steps.
+or moves them for you; an app started on the old directory refuses and exits 1 with these steps, or
+with the fatal evidence of an earlier safety halt.
 
 The new app directory must be absent or empty. The Comet home keeps the node's stock Comet v0.40
 `config.toml` and its existing Ed25519 `node_key.json`; P2P identity is separate from the
@@ -213,13 +214,13 @@ R, and the `fallbackKeysHash` and `maxAnchorAge` of the generation record on own
 (RECOV-8.2-4), obtains the list with that hash, checks the EL blocks c − 1 and c and the state at
 c, and builds the generation's genesis document as InitChain verifies it. It then publishes
 `/var/lib/taiko/app-g1/comet/genesis.json` and serves. While own finalized L1 lacks the
-generation or its inputs, it logs `retrying the start decision` and waits.
+generation's inputs, it logs `retrying the start decision` and waits. It cannot know about a
+`recover` that is not final yet: an empty directory started before that may begin the superseded
+generation. If it does, set that directory aside again.
 
-The list comes from `getFallbackKeys()` at the finalized L1 block, or at R once the DAO has replaced
-the list since. When that call fails, as on an L1 without archive state at R, it comes from the
-`FallbackKeysUpdated` log with that hash, found by a scan back from R in queries of at most 10,000
-blocks. Each of these reads has a deadline of 30 s, or `--l1.timeout` when longer; a read that misses
-it makes the decision wait and retry.
+The "Fallback key lists" item of the README's
+[L1 node requirements](../README.md#l1-node-requirements) describes how the app reads the list. A
+read that fails or misses its deadline makes the decision wait and retry.
 
 An EL that holds another block at c than the retained landing is refused: the app exits
 1 naming c and the landing's EL hash at c, and publishes nothing. That is no invalid evidence:

@@ -6,6 +6,7 @@ use abci::{EtnaEnvelope, Signers, Status, key::ConsensusKey, single_envelope};
 use alloy_primitives::{B256, Bytes};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
 
@@ -76,24 +77,6 @@ block_time_tolerance = "1m0s"
     Ok(())
 }
 
-/// One validator of a CometBFT validator set.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CmtValidator {
-    /// Canonical native compressed consensus key.
-    pub pubkey: abci::key::ConsensusKey,
-    /// The voting power.
-    pub power: u64,
-}
-
-/// A CometBFT node's view of the chain.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CmtStatus {
-    /// `sync_info.latest_block_height`.
-    pub latest_height: u64,
-    /// The validator set at the latest height.
-    pub validators: Vec<CmtValidator>,
-}
-
 /// A minimal client of CometBFT's JSON-RPC (URI over HTTP GET).
 #[derive(Clone, Debug)]
 pub struct CmtClient {
@@ -147,45 +130,22 @@ impl CmtClient {
 
     /// The set that signs `height`, each key with its power, sorted by key.
     pub async fn signing_set(&self, height: u64) -> Result<Vec<(ConsensusKey, u64)>> {
-        let mut set: Vec<_> =
-            self.validators(Some(height)).await?.into_iter().map(|v| (v.pubkey, v.power)).collect();
+        // CometBFT's largest page.
+        let query = [("height", height.to_string()), ("per_page", "100".into())];
+        let result = self.call("validators", &query).await?;
+        let validators = result["validators"].as_array().context("validators: no array")?;
+        ensure!(str_u64(&result["total"])? == validators.len() as u64, "validators: a second page");
+        let mut set = Vec::new();
+        for v in validators {
+            ensure!(
+                v["pub_key"]["type"] == "tendermint/PubKeySecp256k1eth",
+                "native validator key type required"
+            );
+            let key = STANDARD.decode(v["pub_key"]["value"].as_str().context("pub_key")?)?;
+            set.push((ConsensusKey::from_slice(&key)?, str_u64(&v["voting_power"])?));
+        }
         set.sort();
         Ok(set)
-    }
-
-    /// The validator set at `height` (the latest when `None`), in CometBFT order.
-    pub async fn validators(&self, mut height: Option<u64>) -> Result<Vec<CmtValidator>> {
-        /// CometBFT's largest `per_page`.
-        const PER_PAGE: u64 = 100;
-        let mut entries = Vec::new();
-        for page in 1u64.. {
-            let mut query = vec![("per_page", PER_PAGE.to_string()), ("page", page.to_string())];
-            if let Some(h) = height {
-                query.push(("height", h.to_string()));
-            }
-            let result = self.call("validators", &query).await?;
-            // Later pages read the height the first one answered for.
-            height = Some(str_u64(&result["block_height"])?);
-            let total = usize::try_from(str_u64(&result["total"])?)?;
-            let validators = result["validators"].as_array().context("validators: no array")?;
-            ensure!(!validators.is_empty() || total == 0, "validators: empty page {page}");
-            for v in validators {
-                ensure!(
-                    v["pub_key"]["type"] == "tendermint/PubKeySecp256k1eth",
-                    "native validator key type required"
-                );
-                let key = STANDARD.decode(v["pub_key"]["value"].as_str().context("pub_key")?)?;
-                entries.push(CmtValidator {
-                    pubkey: ConsensusKey::from_slice(&key)?,
-                    power: str_u64(&v["voting_power"])?,
-                });
-            }
-            ensure!(entries.len() <= total, "validators: more than the total {total}");
-            if entries.len() == total {
-                break;
-            }
-        }
-        Ok(entries)
     }
 
     /// The validator updates `FinalizeBlock` returned at `height` (a removal at power 0).
@@ -210,38 +170,25 @@ impl CmtClient {
             .collect()
     }
 
-    /// The latest height and the validator set there.
-    pub async fn status(&self) -> Result<CmtStatus> {
-        let latest_height = self.latest_height().await?;
-        Ok(CmtStatus { latest_height, validators: self.validators(Some(latest_height)).await? })
-    }
-
-    /// `abci_query` of `path`: the value when the app answers code 0, `None` otherwise.
-    pub async fn abci_query(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        Ok(self.abci_answer(path).await?.ok())
-    }
-
-    /// `abci_query` of `path`: the value on code 0, otherwise the app's refusal log.
-    pub async fn abci_answer(&self, path: &str) -> Result<std::result::Result<Vec<u8>, String>> {
+    /// `abci_query` of `path`, decoded from JSON; fails with the app's log when it refuses.
+    async fn abci_query<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let result = self.call("abci_query", &[("path", format!("\"{path}\""))]).await?;
         let response = &result["response"];
         if response["code"].as_u64().unwrap_or(0) != 0 {
-            return Ok(Err(response["log"].as_str().unwrap_or_default().to_string()));
+            bail!("the app rejected {path}: {}", response["log"]);
         }
         let value = response["value"].as_str().unwrap_or_default();
-        Ok(Ok(STANDARD.decode(value)?))
+        Ok(serde_json::from_slice(&STANDARD.decode(value)?)?)
     }
 
     /// The app's `/status`.
     pub async fn abci_status(&self) -> Result<Status> {
-        let bytes = self.abci_query("/status").await?.context("the app rejected /status")?;
-        Ok(serde_json::from_slice(&bytes)?)
+        self.abci_query("/status").await
     }
 
     /// The app's `/signers`.
     pub async fn abci_signers(&self) -> Result<Signers> {
-        let bytes = self.abci_query("/signers").await?.context("the app rejected /signers")?;
-        Ok(serde_json::from_slice(&bytes)?)
+        self.abci_query("/signers").await
     }
 
     /// The upper-case hex addresses of the validators whose precommit is in the commit of
@@ -273,14 +220,6 @@ impl CmtClient {
         let block = self.block(height).await?;
         let hash = block["block"]["header"]["app_hash"].as_str().context("app_hash")?;
         hash.parse().with_context(|| format!("app_hash {hash:?}"))
-    }
-
-    /// The upper-case hex address of the proposer of the block at `height`.
-    pub async fn proposer_address(&self, height: u64) -> Result<String> {
-        let block = self.block(height).await?;
-        let address =
-            block["block"]["header"]["proposer_address"].as_str().context("proposer_address")?;
-        Ok(address.to_uppercase())
     }
 
     /// The Etna envelope the block at `height` carries as its single transaction.

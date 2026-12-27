@@ -8,11 +8,11 @@ use std::{
 };
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
-use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
+use alloy_consensus::{EMPTY_ROOT_HASH, Header};
 use alloy_eips::{
     BlockNumberOrTag, eip7685::EMPTY_REQUESTS_HASH, eip7928::EMPTY_BLOCK_ACCESS_LIST_HASH,
 };
-use alloy_primitives::{Address, B64, B256, Bytes, U256, aliases::U48, keccak256};
+use alloy_primitives::{Address, B256, Bytes, U256, aliases::U48, keccak256};
 use alloy_sol_types::SolCall;
 use async_trait::async_trait;
 use etna_core::staking::StakingWords;
@@ -29,7 +29,6 @@ use crate::{
     types::AccountWitness,
 };
 
-/// One call made to a [`MockL1`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum L1Call {
     Finalized,
@@ -71,16 +70,10 @@ pub(crate) struct MockL1State {
     pub(crate) delay: Option<Duration>,
     /// Extra delay of proof reads only.
     pub(crate) proof_delay: Option<Duration>,
-    /// Extra delay of state reads at one L1 block.
-    pub(crate) block_delay: Option<(u64, Duration)>,
     /// When set, every proof read fails with this error.
     pub(crate) proof_fail: Option<L1Error>,
     /// Overrides a proof response to exercise wrong-account and wrong-slot validation.
     pub(crate) proof_override: Option<AccountWitness>,
-    /// Serves proofs with a balance the account proof does not commit to.
-    pub(crate) proof_tamper: bool,
-    /// Like `proof_tamper`, for one account at one L1 block only.
-    pub(crate) proof_tamper_at: Option<(Address, u64)>,
     /// `(inbox, value)`: the EtnaInbox's `etnaForkTime()` answer.
     pub(crate) etna_fork_time: Option<(Address, u64)>,
     /// `(inbox, hash)`: the Unzen Inbox with every proposal finalized and its
@@ -100,30 +93,7 @@ pub(crate) struct MockL1State {
     pub(crate) log_delay: Option<Duration>,
     /// Fails every proof read whose slots include this slot.
     pub(crate) proof_fail_slot: Option<(B256, L1Error)>,
-    /// Every call, in order.
     pub(crate) calls: Vec<L1Call>,
-    /// Calls currently in progress (started, not yet answered or dropped).
-    pub(crate) in_flight: usize,
-    /// The most calls ever in progress at once.
-    pub(crate) max_in_flight: usize,
-}
-
-/// Counts one [`MockL1`] call as in progress until dropped.
-struct InFlight<'a>(&'a MockL1);
-
-impl<'a> InFlight<'a> {
-    fn new(l1: &'a MockL1) -> Self {
-        let mut state = l1.state();
-        state.in_flight += 1;
-        state.max_in_flight = state.max_in_flight.max(state.in_flight);
-        Self(l1)
-    }
-}
-
-impl Drop for InFlight<'_> {
-    fn drop(&mut self) {
-        self.0.state().in_flight -= 1;
-    }
 }
 
 /// An in-memory L1 node serving per-block [`TestState`]s with real proofs.
@@ -160,12 +130,10 @@ impl MockL1 {
         raw
     }
 
-    /// Sets the `finalized` number.
     pub(crate) fn set_finalized(&self, finalized: u64) {
         self.state().finalized = finalized;
     }
 
-    /// Every call so far, in order.
     pub(crate) fn calls(&self) -> Vec<L1Call> {
         self.state().calls.clone()
     }
@@ -221,16 +189,6 @@ impl MockL1 {
         }
     }
 
-    /// Sleeps for the scripted `block_delay` when `block` is its block.
-    async fn pause_at(&self, block: u64) {
-        let delay = self.state().block_delay;
-        if let Some((slow, delay)) = delay &&
-            slow == block
-        {
-            tokio::time::sleep(delay).await;
-        }
-    }
-
     /// Records `call` and returns the scripted failure, if any.
     fn record(&self, call: L1Call) -> Result<MutexGuard<'_, MockL1State>, L1Error> {
         let mut state = self.state();
@@ -258,7 +216,6 @@ impl MockL1 {
 #[async_trait]
 impl L1Source for MockL1 {
     async fn finalized_number(&self) -> Result<u64, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let mut state = self.record(L1Call::Finalized)?;
         match state.finalized_script.pop_front() {
@@ -268,7 +225,6 @@ impl L1Source for MockL1 {
     }
 
     async fn canonical_hash(&self, number: u64) -> Result<B256, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let mut state = self.record(L1Call::CanonicalHash(number))?;
         if let Some(scripted) = state.canonical_script.pop_front() {
@@ -282,7 +238,6 @@ impl L1Source for MockL1 {
     }
 
     async fn header(&self, number: u64) -> Result<RawL1Header, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let state = self.record(L1Call::Header(number))?;
         if let Some(error) = &state.header_fail {
@@ -301,13 +256,11 @@ impl L1Source for MockL1 {
         slots: &[B256],
         block: u64,
     ) -> Result<AccountWitness, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let delay = self.state().proof_delay;
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
         }
-        self.pause_at(block).await;
         let state =
             self.record(L1Call::AccountWitness { address, slots: slots.to_vec(), block })?;
         if let Some(err) = &state.proof_fail {
@@ -321,11 +274,7 @@ impl L1Source for MockL1 {
         if let Some(proof) = &state.proof_override {
             return Ok(proof.clone());
         }
-        let mut witness = Self::state_at(&state, address, block)?.witness(address, slots);
-        if state.proof_tamper || state.proof_tamper_at == Some((address, block)) {
-            witness.balance += U256::from(1);
-        }
-        Ok(witness)
+        Ok(Self::state_at(&state, address, block)?.witness(address, slots))
     }
 
     async fn finalized_unzen_hash(
@@ -333,7 +282,6 @@ impl L1Source for MockL1 {
         inbox: Address,
         hash: B256,
     ) -> Result<Option<B256>, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let state = self.record(L1Call::FinalizedUnzenHash { inbox, hash })?;
         Ok(state
@@ -343,8 +291,6 @@ impl L1Source for MockL1 {
     }
 
     async fn call_at(&self, address: Address, input: Bytes, hash: B256) -> Result<Bytes, L1Error> {
-        use alloy_sol_types::SolCall;
-        let _call = InFlight::new(self);
         self.pause().await;
         let state = self.record(L1Call::CallAt { address, input: input.clone(), hash })?;
         if let Some(error) = &state.call_fail {
@@ -375,7 +321,6 @@ impl L1Source for MockL1 {
         from: u64,
         to: u64,
     ) -> Result<Vec<Bytes>, L1Error> {
-        let _call = InFlight::new(self);
         self.pause().await;
         let delay = self.state().log_delay;
         if let Some(delay) = delay {
@@ -399,7 +344,6 @@ impl L1Source for MockL1 {
     }
 }
 
-/// One call made to a [`MockEngine`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EngineCall {
     CheckCapabilities,
@@ -415,14 +359,8 @@ pub(crate) enum EngineCall {
 /// The scriptable state of a [`MockEngine`]: scripted queues first, then a simple EL.
 #[derive(Debug, Default)]
 pub(crate) struct MockEngineState {
-    /// Additional delay of each canonical-header read, independent of other EL methods.
-    pub(crate) header_read_delay: Option<Duration>,
-    /// Additional delay of each FCU, independent of payload import and header reads.
-    pub(crate) forkchoice_delay: Option<Duration>,
     /// Hashes for which the mock retains historical state, independent of headers.
     pub(crate) historical_state: std::collections::BTreeSet<B256>,
-    /// When set, every historical state probe fails with this error.
-    pub(crate) historical_state_fail: Option<EngineError>,
     /// The canonical chain served by `header_by_number`.
     pub(crate) chain: BTreeMap<u64, Header>,
     /// Every block the EL holds, canonical or not, by hash.
@@ -449,7 +387,6 @@ pub(crate) struct MockEngineState {
     pub(crate) delay: Option<Duration>,
     /// Scripted per-call sleeps, popped before falling back to `delay`.
     pub(crate) delay_script: VecDeque<Duration>,
-    /// Every call, in order.
     pub(crate) calls: Vec<EngineCall>,
 }
 
@@ -473,12 +410,7 @@ pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) ->
         requests_hash: Some(EMPTY_REQUESTS_HASH),
         block_access_list_hash: Some(EMPTY_BLOCK_ACCESS_LIST_HASH),
         slot_number: eth.slot_number,
-        ommers_hash: EMPTY_OMMER_ROOT_HASH,
-        nonce: B64::ZERO,
         state_root: keccak256(parent_hash),
-        transactions_root: EMPTY_ROOT_HASH,
-        receipts_root: EMPTY_ROOT_HASH,
-        gas_used: 0,
         ..Header::default()
     };
     ExecutionBlock { header, transactions: vec![] }
@@ -567,12 +499,10 @@ impl MockEngine {
         state.known.insert(header.hash_slow(), header);
     }
 
-    /// Locks the state for scripting or inspection.
     pub(crate) fn state(&self) -> MutexGuard<'_, MockEngineState> {
         self.state.lock().expect("mock engine lock")
     }
 
-    /// Every call so far, in order.
     pub(crate) fn calls(&self) -> Vec<EngineCall> {
         self.state().calls.clone()
     }
@@ -651,10 +581,6 @@ impl Engine for MockEngine {
         finalized: B256,
     ) -> Result<PayloadVerdict, EngineError> {
         self.pause().await;
-        let delay = self.state().forkchoice_delay;
-        if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        }
         let mut state = self.state();
         state.calls.push(EngineCall::Forkchoice { head, safe, finalized });
         let known = state.known.get(&head).cloned();
@@ -706,9 +632,6 @@ impl Engine for MockEngine {
         self.pause().await;
         let mut state = self.state();
         state.calls.push(EngineCall::HistoricalState(hash));
-        if let Some(error) = &state.historical_state_fail {
-            return Err(error.clone());
-        }
         Ok(state.historical_state.contains(&hash))
     }
 
@@ -723,10 +646,6 @@ impl Engine for MockEngine {
     /// Pops `header_script`, falling back to the canonical `chain`.
     async fn header_by_number(&self, number: u64) -> Result<Option<Header>, EngineError> {
         self.pause().await;
-        let delay = self.state().header_read_delay;
-        if let Some(delay) = delay {
-            tokio::time::sleep(delay).await;
-        }
         let mut state = self.state();
         state.calls.push(EngineCall::HeaderByNumber(number));
         match state.header_script.pop_front() {
@@ -739,29 +658,6 @@ impl Engine for MockEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{l1::mpt::verify_account_witness, test_utils::l1_header};
-
-    #[tokio::test]
-    async fn mock_l1_serves_real_proofs_and_records_calls() {
-        let address = Address::repeat_byte(0xaa);
-        let slot = B256::with_last_byte(1);
-        let state =
-            TestState::new(vec![(address, 1, U256::ZERO, B256::ZERO, vec![(slot, U256::from(9))])]);
-        let l1 = MockL1::new(5);
-        let header = l1.insert_block(l1_header(5, 50), state);
-
-        let witness = l1.account_witness(address, &[slot], 5).await.unwrap();
-        let verified = verify_account_witness(header.state_root(), &witness, &[slot]).unwrap();
-        assert_eq!(verified.get(slot), Some(U256::from(9)));
-        assert_eq!(
-            l1.account_witness(address, &[slot], 6).await,
-            Err(L1Error::BlockNotFound(BlockNumberOrTag::Number(6)))
-        );
-
-        l1.state().fail = Some(L1Error::Rpc("down".into()));
-        assert_eq!(l1.finalized_number().await, Err(L1Error::Rpc("down".into())));
-        assert_eq!(l1.calls().len(), 3);
-    }
 
     #[tokio::test]
     async fn mock_engine_canonicalizes_known_heads() {

@@ -31,7 +31,6 @@ impl Signature {
     }
 }
 impl TryFrom<Vec<u8>> for Signature {
-    /// Incorrect native signature width.
     type Error = String;
     /// Rejects any width but 65.
     fn try_from(bytes: Vec<u8>) -> Result<Self, Self::Error> {
@@ -66,18 +65,7 @@ pub enum CommitSig {
         signature: Option<Signature>,
     },
 }
-impl CommitSig {
-    /// Address of a present vote, irrespective of its block/nil flag.
-    pub fn validator_address(&self) -> Option<account::Id> {
-        match self {
-            Self::BlockIdFlagAbsent => None,
-            Self::BlockIdFlagCommit { validator_address, .. } |
-            Self::BlockIdFlagNil { validator_address, .. } => Some(*validator_address),
-        }
-    }
-}
 impl TryFrom<RawCommitSig> for CommitSig {
-    /// Malformed flag, address, timestamp or native signature width.
     type Error = String;
     /// Enforces the stock absent-slot shape.
     fn try_from(raw: RawCommitSig) -> Result<Self, Self::Error> {
@@ -110,7 +98,6 @@ fn zero_timestamp() -> Timestamp {
     Timestamp { seconds: -62135596800, nanos: 0 }
 }
 impl From<CommitSig> for RawCommitSig {
-    /// Reconstructs the exact stock protobuf fields.
     fn from(sig: CommitSig) -> Self {
         let (flag, address, time, signature) = match sig {
             CommitSig::BlockIdFlagAbsent => {
@@ -138,8 +125,7 @@ impl From<CommitSig> for RawCommitSig {
 }
 
 /// Native commit certificate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(into = "RawCommit")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
     /// Decided Comet height.
     pub height: Height,
@@ -204,7 +190,6 @@ struct CommitSigJson {
 }
 
 impl TryFrom<RawCommit> for Commit {
-    /// Invalid metadata or native signature slot.
     type Error = String;
     /// Converts the metadata and keeps each full signature.
     fn try_from(raw: RawCommit) -> Result<Self, Self::Error> {
@@ -225,24 +210,12 @@ impl TryFrom<RawCommit> for Commit {
     }
 }
 impl From<Commit> for RawCommit {
-    /// Produces the exact stock protobuf.
     fn from(commit: Commit) -> Self {
         Self {
             height: commit.height.into(),
             round: commit.round.into(),
             block_id: Some(commit.block_id.into()),
             signatures: commit.signatures.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-impl Default for Commit {
-    /// The empty last commit of a genesis block.
-    fn default() -> Self {
-        Self {
-            height: 0u32.into(),
-            round: Default::default(),
-            block_id: Default::default(),
-            signatures: vec![],
         }
     }
 }
@@ -258,7 +231,6 @@ pub struct Block {
     pub last_commit: Option<Commit>,
 }
 impl TryFrom<RawBlock> for Block {
-    /// Invalid stock header or last certificate.
     type Error = String;
     /// Drops evidence. A last commit without signatures counts as absent, at any height: stock
     /// CometBFT accepts any round and block id in the one of a chain's first block. Body

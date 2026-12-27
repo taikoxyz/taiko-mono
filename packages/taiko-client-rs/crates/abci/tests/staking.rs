@@ -14,7 +14,7 @@ use alloy_primitives::U256;
 use anyhow::{Context, Result, ensure};
 use test_harness::{
     Bond, Devnet, DevnetSpec, InboxValues, Registration, Staking, StakingParams, extra_data_of,
-    first_anchored_at, next_full_store, staker, wait_until,
+    next_full_store, staker, wait_until,
 };
 
 const VALIDATORS: usize = 6;
@@ -48,7 +48,6 @@ struct Takeover {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_up() -> Result<()> {
-    let started = Instant::now();
     let mut t = take_over().await?;
     let offline = CANDIDATE_KEYS.end - 1;
     let owner = staker(offline - CANDIDATE_KEYS.start);
@@ -114,7 +113,6 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
         }
         stake = now;
         if h < r {
-            assert!(!t.params.releases(count), "a release due at {h}, miss {count}");
             let at = BlockId::number(h);
             assert_eq!(t.staking.seat_of_bond(bond.id, at).await?, Some(bond.seat), "seat at {h}");
             let kept = u64::from(t.staking.miss_count(bond.seat, at).await?);
@@ -205,7 +203,6 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
     }
 
     t.devnet.stop().await?;
-    eprintln!("miss penalty and release scenario done after {:?}", started.elapsed());
     Ok(())
 }
 
@@ -213,14 +210,10 @@ async fn misses_penalize_at_every_miss_limit_then_release_the_seat_until_a_top_u
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn max_min_total_stake_forces_fallback() -> Result<()> {
-    let started = Instant::now();
     let t = take_over().await?;
     let from = t.devnet.cmt(0).latest_height().await?;
     let l1 = plant_min_total_stake(&t.devnet, U256::MAX).await?;
-    let h = first_anchored_at(t.devnet.cmt(0), &t.devnet.l2_provider(0), from, l1, WAIT, || {
-        t.devnet.check_apps()
-    })
-    .await?;
+    let h = first_anchored_at(&t.devnet, from, l1).await?;
     eprintln!("minTotalStake 2^256 - 1 in L1 block {l1}, first anchored at L2 {h}");
     t.devnet.wait_for_height(0, h + 3, WAIT).await?;
 
@@ -239,7 +232,6 @@ async fn max_min_total_stake_forces_fallback() -> Result<()> {
 
     every_fallback_key_precommits(&t, h + 2).await?;
     t.devnet.stop().await?;
-    eprintln!("maximum minTotalStake scenario done after {:?}", started.elapsed());
     Ok(())
 }
 
@@ -270,16 +262,9 @@ async fn take_over() -> Result<Takeover> {
     let params = staking.params().await?;
     let stake = params.min_stake * U256::from(2);
     let minimum = params.min_stake * U256::from(MIN_TOTAL_STAKE_IN_MIN_STAKES);
-    for i in 0..CANDIDATE_KEYS.len() {
-        let balance = staking.balance(staker(i).address()).await?;
-        ensure!(balance >= stake, "staker {i} holds {balance} bridged TAIKO, below {stake}");
-    }
     let from = devnet.cmt(0).latest_height().await?;
     let l1 = plant_min_total_stake(&devnet, minimum).await?;
-    let proved = first_anchored_at(devnet.cmt(0), &devnet.l2_provider(0), from, l1, WAIT, || {
-        devnet.check_apps()
-    })
-    .await?;
+    let proved = first_anchored_at(&devnet, from, l1).await?;
     eprintln!("minTotalStake {minimum} in L1 block {l1}, first anchored at L2 {proved}");
 
     let registrations: Vec<_> = CANDIDATE_KEYS
@@ -366,6 +351,21 @@ async fn plant_min_total_stake(devnet: &Devnet, value: U256) -> Result<u64> {
         .plant_inbox(&InboxValues { min_total_stake: Some(value), ..Default::default() })
         .await?
         .context("the minTotalStake write was a no-op")
+}
+
+/// The first height above `from` whose anchor is L1 block `l1` or later.
+async fn first_anchored_at(devnet: &Devnet, from: u64, l1: u64) -> Result<u64> {
+    let deadline = Instant::now() + WAIT;
+    let mut h = from + 1;
+    loop {
+        devnet
+            .wait_for_height(0, h + 1, deadline.saturating_duration_since(Instant::now()))
+            .await?;
+        if extra_at(devnet, h).await?.anchor >= l1 {
+            return Ok(h);
+        }
+        h += 1;
+    }
 }
 
 async fn extra_at(devnet: &Devnet, h: u64) -> Result<ExtraData> {

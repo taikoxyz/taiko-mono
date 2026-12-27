@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -434,6 +435,72 @@ func TestIntegration_Event_FindAllByAddress(t *testing.T) {
 			assert.Equal(t, tt.wantErr, err)
 		})
 	}
+}
+
+func TestIntegration_Event_FindAllByAddress_QueryParams(t *testing.T) {
+	db, close, err := testMysql(t)
+	require.NoError(t, err)
+
+	defer close()
+
+	eventRepo, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	addr := common.HexToAddress("0x71C7656EC7ab88b098defB751B7401B5f6d8976F")
+
+	for i := 1; i <= 501; i++ {
+		_, err = eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Name:           "name",
+			Data:           "{}",
+			ChainID:        big.NewInt(1),
+			DestChainID:    big.NewInt(2),
+			EventType:      relayer.EventTypeSendETH,
+			Amount:         "1",
+			MsgHash:        fmt.Sprintf("0x%x", i),
+			MessageOwner:   addr.Hex(),
+			Event:          relayer.EventNameMessageSent,
+			EmittedBlockID: 1,
+		})
+		require.NoError(t, err)
+	}
+
+	tests := []struct {
+		name      string
+		query     url.Values
+		wantPage  int64
+		wantItems int
+	}{
+		{"page and size", url.Values{"page": {"1"}, "size": {"1"}}, 1, 1},
+		{"other parameters", url.Values{"filters": {`["msg_hash","0x1"]`}, "sort": {"no_such_column"}}, 0, 100},
+		{"size above the maximum", url.Values{"size": {"501"}}, 0, 500},
+		{"negative size", url.Values{"size": {"-1"}}, 0, 100},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "/events?"+tt.query.Encode(), nil)
+			require.NoError(t, err)
+
+			page, err := eventRepo.FindAllByAddress(
+				context.Background(),
+				req,
+				relayer.FindAllByAddressOpts{Address: addr},
+			)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantPage, page.Page)
+			require.Len(t, *page.Items.(*[]relayer.Event), tt.wantItems)
+			require.EqualValues(t, 501, page.Total)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	req, err := http.NewRequest(http.MethodGet, "/events", nil)
+	require.NoError(t, err)
+
+	_, err = eventRepo.FindAllByAddress(ctx, req, relayer.FindAllByAddressOpts{Address: addr})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIntegration_Event_FirstByMsgHash(t *testing.T) {

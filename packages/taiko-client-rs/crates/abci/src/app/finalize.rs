@@ -9,7 +9,7 @@ use crate::wire::{request, response};
 use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
 
 use alloy_primitives::{Address, B256, Bytes, U256};
-use etna_core::staking::StakingWords;
+use etna_core::{comet::validators::Validators, staking::StakingWords};
 use tendermint::{
     abci::{Code, types::ExecTxResult},
     block::Height,
@@ -22,6 +22,7 @@ use super::{
     AbciError, App, FINALIZE_RETRY_ESCALATE, FINALIZE_RETRY_INITIAL, FINALIZE_RETRY_MAX, app_hash,
     deadline,
     last_commit::missing_signers,
+    start::SET_STORES_ASIDE,
     unix_secs,
     validate::{Rejection, Validated, select_block_rules, validate_selected_block},
     within,
@@ -32,10 +33,9 @@ use crate::{
     envelope::{EtnaEnvelope, ExecutionBlock, single_envelope},
     fallback::{FallbackKeys, fetch_fallback_keys},
     l1::{L1Source, OwnFinality, RawL1Header, ReadBounded, own_finality},
-    metrics::AbciMetrics,
+    metrics::METRICS,
     store::{AppState, SignerStatus, Signers},
     types::{AnchorState, ParentInfo},
-    wire::validators_hash,
 };
 
 impl<L: L1Source, E: Engine> App<L, E> {
@@ -48,16 +48,16 @@ impl<L: L1Source, E: Engine> App<L, E> {
         &mut self,
         req: request::FinalizeBlock,
     ) -> Result<response::FinalizeBlock, AbciError> {
-        let _timer = AbciMetrics::finalize_seconds().start_timer();
+        let _timer = METRICS.finalize_seconds.start_timer();
         let height = req.height.value();
         let Some(state) = &self.state else {
             return Err(AbciError::Uninitialized("FinalizeBlock"));
         };
         // At h the decided header commits the set signing h+1, before this response's
         // updates take effect at h+2.
-        let next_validators_hash = validators_hash(&state.next_validators)
+        let next_validators = Validators::from_members(&state.next_validators)
             .map_err(|error| safety_halt(height, "next_validators_hash", error))?;
-        if req.next_validators_hash.as_bytes() != next_validators_hash.as_slice() {
+        if req.next_validators_hash != next_validators.hash() {
             return Err(AbciError::SafetyHalt(format!(
                 "height {height}: next_validators_hash contradicts the app's own next validators"
             )));
@@ -103,10 +103,8 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let app_hash = app_hash(&next);
         self.pending = Some(next);
         Ok(response::FinalizeBlock {
-            events: vec![],
             tx_results: vec![ExecTxResult { code: Code::Ok, ..Default::default() }],
             validator_updates,
-            consensus_param_updates: None,
             app_hash,
         })
     }
@@ -144,22 +142,32 @@ impl<L: L1Source, E: Engine> App<L, E> {
                 return Err(invalid_block(height, &Rejection::from(error)));
             }
         };
-        let chain = state.chain_context();
         // Select the ruleset before the seat-word read, so an unknown ruleset waits for an
         // upgrade instead of failing on a read only ruleset 0 needs.
         let anchor = loop {
-            match select_block_rules(&chain, &self.params, &env, height, bft_secs) {
+            match select_block_rules(state, &self.params, &env, height, bft_secs) {
                 Ok(anchor) => break anchor,
                 Err(Rejection::Rule(crate::rules::RuleViolation::UnsupportedRuleset { rules })) => {
                     self.confirm_unsupported_rules(state, height, bft_secs, &env).await?;
                     tracing::warn!(height, rules, "waiting for ruleset support; upgrade the node");
                     tokio::time::sleep(FINALIZE_RETRY_MAX).await;
                 }
+                // The block's L1 header is not confirmed yet, so its generation may be forged.
+                Err(error @ Rejection::Superseded { .. }) => {
+                    return Err(safety_halt(
+                        height,
+                        error.label(),
+                        format!(
+                            "invalid block: {error}: only if own finalized L1 also shows it, \
+                             {SET_STORES_ASIDE}"
+                        ),
+                    ));
+                }
                 Err(error) => return Err(invalid_block(height, &error)),
             }
         };
         let miss_bitmap = self.decided_miss_bitmap(state, height, &missing).await?;
-        validate_selected_block(&chain, &self.params, &env, bft_secs, miss_bitmap, &anchor)
+        validate_selected_block(state, &self.params, &env, bft_secs, miss_bitmap, &anchor)
             .map_err(|error| invalid_block(height, &error))?;
         if let Some(witness) = &env.anchor {
             self.confirm_anchor(height, &witness.l1_header).await?;
@@ -285,7 +293,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let l1 = ReadBounded { l1: self.l1.clone(), limit: self.opts.list_read_timeout() };
         let mut backoff = Backoff::new(DECIDED_BLOCK, height);
         loop {
-            match fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number, 0)
+            match fetch_fallback_keys(&l1, self.params.inbox, hash, anchor.hash, anchor.number)
                 .await
             {
                 Ok(keys) => return keys,
@@ -345,7 +353,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         }
         tracing::info!(height = pending.last_height, hash = %pending.parent.hash, "block committed");
         self.state = self.pending.take();
-        self.verdicts.clear();
+        self.verdicts.0.clear();
         self.prepare_next_height();
         self.clear_halt();
         self.publish_state_metrics();

@@ -28,16 +28,15 @@ pub enum FallbackFetchError {
 /// The fallback key list hashing to `hash`, for the anchor L1 block `at` / `at_number`.
 ///
 /// Tries `getFallbackKeys()` pinned to `at`, then scans `FallbackKeysUpdated` logs indexed by
-/// `hash` backward in [`LOG_CHUNK_BLOCKS`] chunks down to `from_block`, stopping at the first
-/// chunk with a valid match. Callers pass `from_block = 0`: on a switching network the first
-/// list is emitted before `L1_0` is set.
+/// `hash` backward in [`LOG_CHUNK_BLOCKS`] chunks down to block 0, stopping at the first chunk with
+/// a valid match. The scan does not stop at `L1_0`: on a switching network the first list is
+/// emitted before `L1_0` is set.
 pub async fn fetch_fallback_keys<L: L1Source + ?Sized>(
     l1: &L,
     inbox: Address,
     hash: B256,
     at: B256,
     at_number: u64,
-    from_block: u64,
 ) -> Result<FallbackKeys, FallbackFetchError> {
     let call = match l1.call_at(inbox, getFallbackKeysCall {}.abi_encode().into(), at).await {
         Ok(data) => match FallbackKeys::from_abi(&data) {
@@ -49,9 +48,9 @@ pub async fn fetch_fallback_keys<L: L1Source + ?Sized>(
     };
     tracing::debug!(%inbox, %hash, %at, reason = %call, "getFallbackKeys() gave no matching list");
 
-    let mut next = (from_block <= at_number).then_some(at_number);
+    let mut next = Some(at_number);
     while let Some(to) = next {
-        let from = to.saturating_sub(LOG_CHUNK_BLOCKS - 1).max(from_block);
+        let from = to.saturating_sub(LOG_CHUNK_BLOCKS - 1);
         let logs = l1.inbox_logs(inbox, FALLBACK_KEYS_UPDATED, hash, from, to).await?;
         let found = logs
             .iter()
@@ -59,10 +58,10 @@ pub async fn fetch_fallback_keys<L: L1Source + ?Sized>(
         if let Some(keys) = found {
             return Ok(keys);
         }
-        next = (from > from_block).then(|| from - 1);
+        next = from.checked_sub(1);
     }
     Err(FallbackFetchError::Unavailable(format!(
-        "no FallbackKeysUpdated log of {inbox} in L1 blocks {from_block}..={at_number} holds the \
+        "no FallbackKeysUpdated log of {inbox} in L1 blocks 0..={at_number} holds the \
          list {hash}, and getFallbackKeys() at {at}: {call}"
     )))
 }
@@ -133,7 +132,7 @@ mod tests {
 
     /// The list `hash` names for the anchor at ([`AT`], [`AT_NUMBER`]), scanning down to block 0.
     async fn fetch(l1: &MockL1, hash: B256) -> Result<FallbackKeys, FallbackFetchError> {
-        fetch_fallback_keys(l1, INBOX, hash, AT, AT_NUMBER, 0).await
+        fetch_fallback_keys(l1, INBOX, hash, AT, AT_NUMBER).await
     }
 
     #[tokio::test]
@@ -211,11 +210,11 @@ mod tests {
         let keys = list(0, 1);
         let hash = keys.hash();
         let l1 = pruned();
-        let result = fetch_fallback_keys(&l1, INBOX, hash, AT, AT_NUMBER, 1_234).await;
+        let result = fetch(&l1, hash).await;
         assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
         assert_eq!(
             l1.log_ranges(),
-            [(25_001, 35_000), (15_001, 25_000), (5_001, 15_000), (1_234, 5_000)]
+            [(25_001, 35_000), (15_001, 25_000), (5_001, 15_000), (0, 5_000)]
         );
         for call in l1.calls().iter().skip(1) {
             assert!(
@@ -225,15 +224,13 @@ mod tests {
             );
         }
 
-        let cases =
-            [(35_000, 0), (29_999, 0), (30_000, 0), (30_000, 20_001), (7, 0), (7, 7), (0, 0)];
-        for (at_number, from_block) in cases {
+        for at_number in [35_000, 29_999, 30_000, 7, 0] {
             let l1 = pruned();
-            let result = fetch_fallback_keys(&l1, INBOX, hash, AT, at_number, from_block).await;
+            let result = fetch_fallback_keys(&l1, INBOX, hash, AT, at_number).await;
             assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
             let ranges = l1.log_ranges();
             assert_eq!(ranges.first().map(|range| range.1), Some(at_number), "{ranges:?}");
-            assert_eq!(ranges.last().map(|range| range.0), Some(from_block), "{ranges:?}");
+            assert_eq!(ranges.last().map(|range| range.0), Some(0), "{ranges:?}");
             for (index, (from, to)) in ranges.iter().enumerate() {
                 assert!(from <= to && to - from < LOG_CHUNK_BLOCKS, "{ranges:?}");
                 if index + 1 < ranges.len() {
@@ -242,11 +239,6 @@ mod tests {
                 }
             }
         }
-
-        let l1 = pruned();
-        let result = fetch_fallback_keys(&l1, INBOX, hash, AT, 10, 11).await;
-        assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
-        assert!(l1.log_ranges().is_empty());
 
         let l1 = pruned();
         emit(&l1, 12_000, hash, &entries(keys.keys()));

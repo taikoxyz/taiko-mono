@@ -5,23 +5,20 @@ use abci::{
     l1::source::{L1Error, L1Source, RpcL1Source},
 };
 use alloy::contract::Error as ContractError;
-use alloy_eips::BlockId;
-use alloy_primitives::{Address, B256, U256};
+use alloy_eips::{BlockId, eip2935::HISTORY_STORAGE_ADDRESS};
+use alloy_primitives::{B256, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types::TransactionRequest;
 use async_trait::async_trait;
 
 use crate::{
-    contracts::IEtnaInbox::{self, IEtnaInboxInstance},
+    contracts::IEtnaInbox,
     error::{LanderError, Result, sanitized_rpc_error},
     types::LandingSnapshot,
 };
 
 /// EIP-2935's block-hash retention window, as enforced by the pinned Inbox.
 const REFERENCE_WINDOW: u64 = 8191;
-/// EIP-2935 system contract, matching the Inbox's pinned reference-hash resolver.
-const HISTORY_STORAGE_ADDRESS: Address =
-    alloy_primitives::address!("0000f90827f1c53a10cb7a02335b175320002935");
 /// Within this many blocks the Inbox uses BLOCKHASH rather than the history contract.
 const BLOCKHASH_WINDOW: u64 = 256;
 
@@ -60,11 +57,6 @@ impl RpcLandingSource {
     pub fn new(provider: RootProvider, params: ChainParams) -> Self {
         Self { blocks: RpcL1Source::new(provider.clone()), provider, params }
     }
-
-    /// The Inbox's views.
-    fn inbox(&self) -> IEtnaInboxInstance<&RootProvider> {
-        IEtnaInbox::new(self.params.inbox, &self.provider)
-    }
 }
 
 #[async_trait]
@@ -77,7 +69,7 @@ impl LandingSource for RpcLandingSource {
             .map_err(|e| sanitized_rpc_error("L1 head", e))?;
         let l1_block_hash = self.canonical_hash(l1_block_number).await?;
         let at = BlockId::hash_canonical(l1_block_hash);
-        let inbox = self.inbox();
+        let inbox = IEtnaInbox::new(self.params.inbox, &self.provider);
         let config_hash = inbox.configHash().block(at).call().await.map_err(view_error)?;
         if config_hash != self.params.config_hash() {
             return Err(LanderError::Configuration(
@@ -183,7 +175,7 @@ mod tests {
 
     use abci::ChainParamsExt;
     use alloy::sol_types::{SolCall, SolValue};
-    use alloy_primitives::Bytes;
+    use alloy_primitives::{Address, Bytes};
     use serde_json::{Value, json};
 
     use super::*;

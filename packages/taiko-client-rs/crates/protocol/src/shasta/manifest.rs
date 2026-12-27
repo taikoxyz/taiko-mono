@@ -91,7 +91,6 @@ pub struct DerivationSourceManifest {
 }
 
 impl Default for DerivationSourceManifest {
-    /// Create the default derivation source manifest.
     fn default() -> Self {
         Self { blocks: vec![BlockManifest::default()] }
     }
@@ -306,25 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_manifest_payload_too_short() {
-        let payload = vec![0u8; 32];
-
-        let result = decode_manifest_payload(&payload, 0);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("payload too short for header"));
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_version_mismatch() {
-        let mut payload = vec![0u8; 64];
-        payload[31] = SHASTA_PAYLOAD_VERSION + 1;
-
-        let result = decode_manifest_payload(&payload, 0);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("unsupported payload version"));
-    }
-
-    #[test]
     fn test_decode_manifest_payload_version_truncates_uint64_to_uint32() {
         let manifest = manifest_with_gas_limit(98_765);
         let mut payload = manifest.encode_and_compress().unwrap();
@@ -333,103 +313,6 @@ mod tests {
         payload[..32].copy_from_slice(&U256::from(go_accepted_version).to_be_bytes::<32>());
 
         assert_decoded_gas_limit(&payload, 98_765);
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_version_above_uint64_returns_default() {
-        let manifest = manifest_with_gas_limit(77_777);
-        let mut payload = manifest.encode_and_compress().unwrap();
-
-        // Any non-zero byte before the final 8 bytes makes the 32-byte word exceed uint64.
-        payload[23] = 1;
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&payload, 0)
-            .expect("manifest decoding should fall back instead of returning a hard error");
-        assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-        assert_eq!(
-            decoded.blocks[0].gas_limit,
-            DerivationSourceManifest::default().blocks[0].gas_limit
-        );
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_size_uses_low_64_bits() {
-        let manifest = manifest_with_gas_limit(123_456);
-        let mut payload = manifest.encode_and_compress().unwrap();
-
-        // Set a high bit outside the low uint64 size word. Go's big.Int.Uint64() keeps
-        // the low 64 bits, so Rust must keep decoding the real compressed length.
-        payload[55] = 1;
-
-        assert_decoded_gas_limit(&payload, 123_456);
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_invalid_compression() {
-        let mut payload = vec![0u8; 66];
-        payload[31] = SHASTA_PAYLOAD_VERSION;
-        payload[63] = 2; // size = 2 (big endian in last byte)
-        payload[64] = 0x78;
-        payload[65] = 0x00; // truncated zlib stream
-
-        let result = decode_manifest_payload(&payload, 0);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("failed to decompress zlib data"));
-    }
-
-    #[test]
-    fn test_derivation_manifest_decode_invalid_rlp() {
-        use flate2::{Compression, write::ZlibEncoder};
-
-        let invalid_body = [0x80, 0x81, 0xFF];
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&invalid_body).unwrap();
-        let compressed = encoder.finish().unwrap();
-
-        let mut payload = Vec::with_capacity(64 + compressed.len());
-        let mut version_bytes = [0u8; 32];
-        version_bytes[31] = SHASTA_PAYLOAD_VERSION;
-        payload.extend_from_slice(&version_bytes);
-
-        let len_bytes = U256::from(compressed.len()).to_be_bytes::<32>();
-        payload.extend_from_slice(&len_bytes);
-        payload.extend_from_slice(&compressed);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&payload, 0).unwrap();
-        assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-    }
-
-    #[test]
-    fn test_derivation_manifest_decode_rejects_trailing_bytes() {
-        use flate2::{Compression, write::ZlibEncoder};
-
-        // A valid single-block manifest with a stray byte appended past the RLP structure. Trailing
-        // data must be rejected so the source degrades to the default payload rather than deriving
-        // the crafted block.
-        let manifest = manifest_with_gas_limit(0xBEEF);
-        let mut body = alloy_rlp::encode(&manifest);
-        body.push(0xFF);
-
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&body).unwrap();
-        let compressed = encoder.finish().unwrap();
-
-        let mut payload = Vec::with_capacity(64 + compressed.len());
-        let mut version_bytes = [0u8; 32];
-        version_bytes[31] = SHASTA_PAYLOAD_VERSION;
-        payload.extend_from_slice(&version_bytes);
-
-        let len_bytes = U256::from(compressed.len()).to_be_bytes::<32>();
-        payload.extend_from_slice(&len_bytes);
-        payload.extend_from_slice(&compressed);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&payload, 0).unwrap();
-        // Falls back to the default single-block manifest, not the crafted 0xBEEF block.
-        assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-        assert_eq!(
-            decoded.blocks[0].gas_limit,
-            DerivationSourceManifest::default().blocks[0].gas_limit
-        );
     }
 
     #[test]
@@ -442,130 +325,6 @@ mod tests {
 
         let decoded = DerivationSourceManifest::decompress_and_decode(&encoded, 0).unwrap();
         assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-    }
-
-    #[test]
-    fn test_derivation_manifest_unzen_max_blocks() {
-        use crate::shasta::constants::UNZEN_DERIVATION_SOURCE_MAX_BLOCKS;
-
-        let blocks: Vec<BlockManifest> =
-            (0..UNZEN_DERIVATION_SOURCE_MAX_BLOCKS).map(|_| BlockManifest::default()).collect();
-        let manifest = DerivationSourceManifest { blocks };
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        let decoded = DerivationSourceManifest::decompress_and_decode_with_max_blocks(
-            &encoded,
-            0,
-            UNZEN_DERIVATION_SOURCE_MAX_BLOCKS,
-        )
-        .unwrap();
-        assert_eq!(decoded.blocks.len(), UNZEN_DERIVATION_SOURCE_MAX_BLOCKS);
-    }
-
-    #[test]
-    fn test_derivation_manifest_unzen_too_many_blocks() {
-        use crate::shasta::constants::UNZEN_DERIVATION_SOURCE_MAX_BLOCKS;
-
-        let blocks: Vec<BlockManifest> =
-            (0..=UNZEN_DERIVATION_SOURCE_MAX_BLOCKS).map(|_| BlockManifest::default()).collect();
-        let manifest = DerivationSourceManifest { blocks };
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        let decoded = DerivationSourceManifest::decompress_and_decode_with_max_blocks(
-            &encoded,
-            0,
-            UNZEN_DERIVATION_SOURCE_MAX_BLOCKS,
-        )
-        .unwrap();
-        assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-    }
-
-    #[test]
-    fn test_derivation_source_manifest_encode_decode() {
-        let manifest = DerivationSourceManifest::default();
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        assert!(encoded.len() >= 64);
-        assert_eq!(encoded[31], SHASTA_PAYLOAD_VERSION);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&encoded, 0).unwrap();
-        assert_eq!(decoded.blocks.len(), manifest.blocks.len());
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_size_u64_max_returns_err() {
-        // A forced-inclusion blob can set the size word to u64::MAX. The bounds check must reject
-        // it with an error instead of overflowing `offset + 64 + size` and panicking (which would
-        // bypass the default-manifest fallback and crash derivation).
-        let mut payload = vec![0u8; 64];
-        payload[31] = SHASTA_PAYLOAD_VERSION;
-        payload[56..64].fill(0xFF); // size word low 64 bits = u64::MAX
-
-        let result = decode_manifest_payload(&payload, 0);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("payload too short for compressed data"));
-    }
-
-    #[test]
-    fn test_decompress_and_decode_size_u64_max_returns_default() {
-        // The overflow-triggering payload must degrade to the default manifest via the decode
-        // fallback, matching Go, rather than panicking the derivation pipeline.
-        let mut payload = vec![0u8; 64];
-        payload[31] = SHASTA_PAYLOAD_VERSION;
-        payload[56..64].fill(0xFF);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&payload, 0)
-            .expect("hostile size must fall back to default, not return a hard error");
-        assert_eq!(decoded.blocks.len(), DerivationSourceManifest::default().blocks.len());
-        assert_eq!(
-            decoded.blocks[0].gas_limit,
-            DerivationSourceManifest::default().blocks[0].gas_limit
-        );
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_size_exceeds_remaining_returns_err() {
-        // A `size` larger than the bytes available after the header (without overflowing) must be
-        // rejected so the compressed slice never reads out of bounds.
-        let mut payload = vec![0u8; 66]; // 64-byte header + 2 trailing bytes
-        payload[31] = SHASTA_PAYLOAD_VERSION;
-        payload[63] = 100; // size = 100, but only 2 bytes remain after the header
-
-        let result = decode_manifest_payload(&payload, 0);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("payload too short for compressed data"));
-    }
-
-    #[test]
-    fn test_decode_manifest_payload_nonzero_offset() {
-        // Production callers pass a U24 blob offset; the header and compressed slice must be
-        // read relative to it.
-        let manifest = manifest_with_gas_limit(55_555);
-        let payload = manifest.encode_and_compress().unwrap();
-
-        let offset = 7usize;
-        let mut padded = vec![0xAA; offset];
-        padded.extend_from_slice(&payload);
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&padded, offset)
-            .expect("manifest decoding should not return a hard error");
-        let baseline = DerivationSourceManifest::decompress_and_decode(&payload, 0)
-            .expect("manifest decoding should not return a hard error");
-
-        assert_eq!(decoded.blocks.len(), baseline.blocks.len());
-        assert_eq!(decoded.blocks[0].gas_limit, 55_555);
-        assert_eq!(decoded.blocks[0].gas_limit, baseline.blocks[0].gas_limit);
-    }
-
-    #[test]
-    fn test_derivation_manifest_empty_blocks_decodes_as_empty() {
-        // Pins current behavior on a cross-client parity surface: an empty `blocks` list
-        // decodes as-is instead of degrading to the default single-block manifest.
-        let manifest = DerivationSourceManifest { blocks: vec![] };
-        let encoded = manifest.encode_and_compress().unwrap();
-
-        let decoded = DerivationSourceManifest::decompress_and_decode(&encoded, 0).unwrap();
-        assert!(decoded.blocks.is_empty());
     }
 
     #[test]

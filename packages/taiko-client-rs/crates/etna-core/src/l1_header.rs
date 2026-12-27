@@ -65,9 +65,7 @@ impl L1HeaderError {
 
 /// A borrowed L1 header and the fields anchor consumers use.
 ///
-/// Construction checks framing for the outer RLP list and each item, and
-/// decodes the four positional fields. The contents of all other items are
-/// opaque. The original bytes retain any appended fields.
+/// The original bytes retain any appended fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct L1HeaderView<'a> {
     /// Original RLP list.
@@ -86,11 +84,6 @@ pub struct L1HeaderView<'a> {
 
 impl<'a> L1HeaderView<'a> {
     /// Borrows the raw RLP list and decodes the four positional fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an oversized header, invalid RLP framing, trailing
-    /// bytes, too few fields, or an invalid encoding of a required field.
     pub fn from_raw(raw: &'a [u8]) -> Result<Self, L1HeaderError> {
         if raw.len() > MAX_HEADER_BYTES {
             return Err(L1HeaderError::Oversize(raw.len()));

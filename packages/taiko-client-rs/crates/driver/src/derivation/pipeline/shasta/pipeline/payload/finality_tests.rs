@@ -1,23 +1,21 @@
 use super::*;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use alethia_reth_primitives::payload::attributes::RpcL1Origin;
-use alloy_json_rpc::RequestPacket;
 use alloy_provider::ProviderBuilder;
-use alloy_rpc_client::RpcClient;
 use alloy_rpc_types::eth::Block as RpcBlock;
 use alloy_rpc_types_engine::ForkchoiceState;
-use alloy_transport::mock::{Asserter, MockTransport};
+use alloy_transport::mock::Asserter;
+use protocol::shasta::constants::TAIKO_MAINNET_CHAIN_ID;
 use rpc::blob::BlobDataSource;
-use tower::Service;
 
-use super::super::ShastaSourceManifestFetcher;
 use crate::{
     sync::error::EngineSubmissionError,
-    test_support::{mock_client_with_asserters, sample_engine_outcome, sample_payload},
+    test_support::{
+        RecordedRequests, mock_client_with_asserters, push_geth_server_error, recording_rpc_client,
+        sample_engine_outcome, sample_payload,
+    },
 };
-
-type RecordedRequests = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
 
 struct CanonicalRefreshFixture {
     pipeline: ShastaDerivationPipeline,
@@ -35,38 +33,15 @@ fn block_at(number: u64) -> RpcBlock<TxEnvelope> {
 async fn finality_fixture() -> CanonicalRefreshFixture {
     let l2 = Asserter::new();
     let engine = Asserter::new();
-    let requests: RecordedRequests = Arc::default();
-    let recorded = requests.clone();
-    let mut inner = MockTransport::new(engine.clone());
-    let transport = tower::service_fn(move |request: RequestPacket| {
-        recorded.lock().unwrap().extend(request.requests().iter().map(|request| {
-            let params = request.params().map_or(serde_json::Value::Null, |params| {
-                serde_json::from_str(params.get()).unwrap()
-            });
-            (request.method().to_owned(), params)
-        }));
-        inner.call(request)
-    });
+    let (auth_client, requests) = recording_rpc_client(engine.clone());
     let mut client =
         mock_client_with_asserters(Asserter::new(), l2.clone(), engine.clone(), Address::ZERO);
-    client.l2_auth_provider = ProviderBuilder::new()
-        .disable_recommended_fillers()
-        .connect_client(RpcClient::new(transport, true));
-    l2.push_success(&0u64);
-    let anchor_constructor =
-        protocol::shasta::AnchorTxConstructor::new(client.l2_provider.clone(), Address::ZERO)
-            .await
-            .unwrap();
+    client.l2_auth_provider =
+        ProviderBuilder::new().disable_recommended_fillers().connect_client(auth_client);
+    l2.push_success(&TAIKO_MAINNET_CHAIN_ID);
+    l2.push_success(&TAIKO_MAINNET_CHAIN_ID);
     let blob_source = Arc::new(BlobDataSource::new(None, None, true).await.unwrap());
-    let pipeline = ShastaDerivationPipeline {
-        rpc: client,
-        anchor_constructor,
-        derivation_source_manifest_fetcher: ShastaSourceManifestFetcher::new(blob_source),
-        shasta_fork_timestamp: 0,
-        min_base_fee_to_clamp: 0,
-        chain_id: 0,
-        initial_proposal_id: U256::ZERO,
-    };
+    let pipeline = ShastaDerivationPipeline::new(client, blob_source, U256::ZERO).await.unwrap();
     let meta = BundleMeta {
         proposal_id: 11,
         last_finalized_proposal: Some(FinalizedProposal { id: 9, block_hash: block_at(10).hash() }),
@@ -92,6 +67,10 @@ async fn canonical_refresh_fixture() -> CanonicalRefreshFixture {
 }
 
 impl CanonicalRefreshFixture {
+    async fn refresh(&self) -> Result<(), DerivationError> {
+        self.pipeline.update_canonical_proposal_origins(&self.meta, &self.blocks).await
+    }
+
     fn origin_updates(&self) {
         // Origin lookup, origin update, confirmed-head update, and proposal mapping write.
         self.l2.push_success(&None::<RpcL1Origin>);
@@ -143,11 +122,7 @@ async fn canonical_origin_refresh_advances_finality_without_rewinding_unsafe_hea
     fixture.l2.push_success(&Some(block_at(30)));
     fixture.forkchoice_response("VALID");
 
-    fixture
-        .pipeline
-        .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-        .await
-        .unwrap();
+    fixture.refresh().await.unwrap();
 
     let requests = fixture.requests.lock().unwrap();
     let (method, params) = requests.last().unwrap();
@@ -168,11 +143,7 @@ async fn canonical_origin_refresh_preserves_equal_or_newer_finality() {
         let fixture = canonical_refresh_fixture().await;
         fixture.checkpoint();
         fixture.l2.push_success(&Some(block_at(finalized_number)));
-        fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await
-            .unwrap();
+        fixture.refresh().await.unwrap();
         fixture.assert_no_forkchoice();
     }
 }
@@ -189,11 +160,7 @@ async fn canonical_origin_refresh_tolerates_unresolved_checkpoints() {
                 fixture.l2.push_success(&None::<RpcBlock<TxEnvelope>>);
             }
         }
-        fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await
-            .unwrap();
+        fixture.refresh().await.unwrap();
         fixture.assert_no_forkchoice();
     }
 }
@@ -203,11 +170,7 @@ async fn canonical_origin_refresh_skips_block_with_other_hash_than_inbox_finaliz
     let mut fixture = canonical_refresh_fixture().await;
     fixture.meta.last_finalized_proposal.as_mut().unwrap().block_hash = B256::repeat_byte(0xff);
     fixture.checkpoint();
-    fixture
-        .pipeline
-        .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-        .await
-        .expect("a different local block must not stop derivation");
+    fixture.refresh().await.expect("a different local block must not stop derivation");
     fixture.assert_no_forkchoice();
 }
 
@@ -217,21 +180,13 @@ async fn canonical_origin_refresh_handles_first_finality() {
         let fixture = canonical_refresh_fixture().await;
         fixture.checkpoint();
         if geth {
-            fixture.l2.push_failure(alloy_json_rpc::ErrorPayload {
-                code: -32000,
-                message: "finalized block not found".into(),
-                data: None,
-            });
+            push_geth_server_error(&fixture.l2, "finalized block not found");
         } else {
             fixture.l2.push_success(&None::<RpcBlock<TxEnvelope>>);
         }
         fixture.l2.push_success(&Some(block_at(30)));
         fixture.forkchoice_response("VALID");
-        fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await
-            .unwrap();
+        fixture.refresh().await.unwrap();
         assert_eq!(
             fixture.requests.lock().unwrap().last().unwrap().0,
             "engine_forkchoiceUpdatedV2"
@@ -249,10 +204,7 @@ async fn canonical_origin_refresh_retries_nonvalid_forkchoice() {
         fixture.l2.push_success(&Some(block_at(8)));
         fixture.l2.push_success(&Some(block_at(30)));
         fixture.forkchoice_response(status);
-        let result = fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await;
+        let result = fixture.refresh().await;
         assert!(
             matches!(
                 result,
@@ -272,8 +224,7 @@ async fn canonical_origin_refresh_retries_missing_head() {
     fixture.checkpoint();
     fixture.l2.push_success(&Some(block_at(8)));
     fixture.l2.push_success(&None::<RpcBlock<TxEnvelope>>);
-    let result =
-        fixture.pipeline.update_canonical_proposal_origins(&fixture.meta, &fixture.blocks).await;
+    let result = fixture.refresh().await;
     assert!(result.is_err(), "missing current head must not use the older proposal head");
     fixture.assert_no_forkchoice();
 }
@@ -283,10 +234,7 @@ async fn canonical_origin_refresh_retries_checkpoint_rpc_errors() {
     for mapping in [true, false] {
         let fixture = canonical_refresh_fixture().await;
         fixture.checkpoint_rpc_failure(mapping);
-        let result = fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await;
+        let result = fixture.refresh().await;
         assert!(
             matches!(result, Err(DerivationError::Rpc(_))),
             "checkpoint RPC error must remain retryable: {result:?}"
@@ -299,11 +247,7 @@ async fn canonical_origin_refresh_retries_checkpoint_rpc_errors() {
         fixture.l2.push_success(&Some(block_at(8)));
         fixture.l2.push_success(&Some(block_at(30)));
         fixture.forkchoice_response("VALID");
-        fixture
-            .pipeline
-            .update_canonical_proposal_origins(&fixture.meta, &fixture.blocks)
-            .await
-            .unwrap();
+        fixture.refresh().await.unwrap();
         assert_eq!(
             fixture.requests.lock().unwrap().last().unwrap().0,
             "engine_forkchoiceUpdatedV2"

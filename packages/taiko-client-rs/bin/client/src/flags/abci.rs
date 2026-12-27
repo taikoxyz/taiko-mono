@@ -164,43 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_every_flag() {
-        let _lock = ENV_LOCK.lock().expect("env lock poisoned");
-        let _clear = clear_env();
-        let cmd = parse(argv(&[
-            "--data-dir",
-            "/data",
-            "--abci.addr",
-            "unix:///run/abci.sock",
-            "--chain-config",
-            "/etc/chain.toml",
-            "--l1.timeout",
-            "4",
-            "--engine.timeout",
-            "6",
-            "--prepare.timeout",
-            "1",
-            "--anchor.hold",
-            "3",
-        ]))
-        .expect("abci parses");
-
-        let flags = &cmd.abci_flags;
-        assert_eq!(flags.addr, "unix:///run/abci.sock");
-        assert_eq!(flags.chain_config, Some(PathBuf::from("/etc/chain.toml")));
-        assert_eq!(
-            flags.app_options(),
-            AppOptions {
-                l1_timeout: Duration::from_secs(4),
-                engine_timeout: Duration::from_secs(6),
-                prepare_timeout: Duration::from_secs(1),
-                anchor_hold: Duration::from_secs(3),
-                anchor_interval: 64,
-            }
-        );
-    }
-
-    #[test]
     fn parses_flags_from_env() {
         let _lock = ENV_LOCK.lock().expect("env lock poisoned");
         let _clear = clear_env();
@@ -261,21 +224,17 @@ mod tests {
 
         let max = "3600";
         assert_eq!(max.parse::<u64>().unwrap(), MAX_TIMEOUT_SECS);
-        let mut args = vec!["--data-dir", "/data"];
-        for flag in ["--l1.timeout", "--engine.timeout", "--prepare.timeout", "--anchor.hold"] {
-            args.extend([flag, max]);
-        }
-        let flags = parse(argv(&args)).expect("the upper bound itself is accepted").abci_flags;
         let hour = Duration::from_secs(MAX_TIMEOUT_SECS);
-        assert_eq!(
-            flags.app_options(),
-            AppOptions {
-                l1_timeout: hour,
-                engine_timeout: hour,
-                prepare_timeout: hour,
-                anchor_hold: hour,
-                anchor_interval: 64,
-            }
-        );
+        let default = AppOptions::default();
+        // Each flag accepts the upper bound and sets only its own option.
+        for (flag, expected) in [
+            ("--l1.timeout", AppOptions { l1_timeout: hour, ..default }),
+            ("--engine.timeout", AppOptions { engine_timeout: hour, ..default }),
+            ("--prepare.timeout", AppOptions { prepare_timeout: hour, ..default }),
+            ("--anchor.hold", AppOptions { anchor_hold: hour, ..default }),
+        ] {
+            let cmd = parse(argv(&["--data-dir", "/data", flag, max])).expect("accepts the bound");
+            assert_eq!(cmd.abci_flags.app_options(), expected, "{flag}");
+        }
     }
 }

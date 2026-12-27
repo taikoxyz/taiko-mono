@@ -1,7 +1,10 @@
 //! Nodes that join a running generation, each with its own EL imported through the normal Engine
 //! API.
-use super::{Commands, Installed, Liveness, RecoveredNode, write_private};
-use crate::contracts_support::ContractFixture;
+use super::{Commands, Installed, RecoveredNode};
+use crate::{
+    contracts_support::ContractFixture,
+    support::process::{Liveness, wait, wait_checkpoint},
+};
 use abci::{
     Engine, PayloadVerdict,
     app::{start::TRUST_ROOT_FILE, trust::TrustPhase},
@@ -33,8 +36,8 @@ impl FullNode {
         let mut commands = Commands::new(f, c)?;
         let template = commands.dir.path().join("full-node-template");
         fs::create_dir_all(template.join("config"))?;
-        write_private(
-            &template.join("config/node_key.json"),
+        fs::write(
+            template.join("config/node_key.json"),
             serde_json::to_vec(&test_harness::full_node_key().node_key_json())?,
         )?;
         let mut config: toml::Table =
@@ -80,36 +83,20 @@ impl FullNode {
 
     /// Waits until the node has authenticated its own finalized target.
     async fn wait_ready(&self, node: &mut RecoveredNode) -> Result<abci::app::Status> {
-        tokio::time::timeout(Duration::from_secs(90), async {
-            loop {
-                node.running()?;
-                if let Ok(status) = self.comet.abci_status().await &&
-                    status.trust_phase == TrustPhase::Ready
-                {
-                    return Ok(status);
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+        wait(node, "the full node to become ready", 90, || async {
+            let status = self.comet.abci_status().await?;
+            Ok((status.trust_phase == TrustPhase::Ready).then_some(status))
         })
         .await
-        .with_context(|| format!("full node never became ready\n{}", node.output()))?
     }
 
     /// Waits until CometBFT runs with the validator key of `address`.
     async fn wait_identity(&self, address: &str, node: &mut RecoveredNode) -> Result<()> {
-        tokio::time::timeout(Duration::from_secs(90), async {
-            loop {
-                node.running()?;
-                if let Ok(status) = self.comet.call("status", &[]).await &&
-                    status["validator_info"]["address"] == address
-                {
-                    return Ok(());
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+        wait(node, "CometBFT to run with the key", 90, || async {
+            let status = self.comet.call("status", &[]).await?;
+            Ok((status["validator_info"]["address"] == address).then_some(()))
         })
         .await
-        .with_context(|| format!("CometBFT never ran with the key\n{}", node.output()))?
     }
 
     async fn finish(self, result: Result<()>) -> Result<()> {
@@ -167,7 +154,7 @@ pub async fn rejoin_a_halted_chain(
         // The block that was being decided may still commit.
         tokio::time::sleep(Duration::from_secs(3)).await;
         let tip = c.cmt.latest_height().await?;
-        super::wait_checkpoint(f, lander, tip).await?;
+        wait_checkpoint(f, lander, tip).await?;
         mine_l1_blocks(&f.anvil.provider, 3).await?;
         assert_eq!(c.cmt.latest_height().await?, tip, "the chain is halted");
         let installed = full.commands.fresh_stores("rejoined")?;

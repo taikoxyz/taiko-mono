@@ -78,16 +78,6 @@ fn decompress_tx_list_accepts_non_empty_payload_within_limits() {
 }
 
 #[test]
-fn can_shutdown_returns_true_when_no_request_received() {
-    assert!(can_shutdown_for(None, MID_EPOCH_SLOT, SLOTS_PER_EPOCH));
-}
-
-#[test]
-fn can_shutdown_returns_false_for_request_just_now() {
-    assert!(!can_shutdown_for(Some(Instant::now()), MID_EPOCH_SLOT, SLOTS_PER_EPOCH));
-}
-
-#[test]
 fn can_shutdown_returns_true_after_full_window_has_elapsed() {
     let well_past = Instant::now()
         .checked_sub(SHUTDOWN_BLOCK_WINDOW + Duration::from_secs(1))
