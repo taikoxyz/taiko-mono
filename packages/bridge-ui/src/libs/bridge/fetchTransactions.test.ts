@@ -307,14 +307,36 @@ describe('fetchTransactions', () => {
     expect(mergedTransactions).toHaveLength(0);
   });
 
+  it.each([
+    { total: 5000, oldest: 1, truncated: false },
+    { total: 5001, oldest: 501, truncated: true },
+    { total: 5500, oldest: 501, truncated: true },
+  ])('lists the most recent of $total events', async ({ total, oldest, truncated }) => {
+    // The relayer returns the oldest events first
+    getAllByAddress.mockImplementation(async (_address, { page: index, size }) => {
+      const ids = Array.from({ length: Math.min(size, total - index * size) }, (_, i) => index * size + i + 1);
+      return page(
+        ids.map((id) => tx(`${id}`)),
+        Math.ceil(total / size) - 1,
+      );
+    });
+
+    const { mergedTransactions, error } = await fetchTransactions(ADDRESS);
+
+    expect(mergedTransactions).toHaveLength(total - oldest + 1);
+    expect(mergedTransactions[0].srcTxHash).toBe(`${total}`);
+    expect(mergedTransactions[mergedTransactions.length - 1].srcTxHash).toBe(`${oldest}`);
+    expect(error instanceof RelayerHistoryTruncatedError).toBe(truncated);
+  });
+
   it('reports a history cut off at the page backstop', async () => {
-    // Ten pages that all claim more remain: the backstop stops the fetch, and a truncated
+    // The first page gives the page count, then the backstop allows the last ten. A truncated
     // history that looks complete is the outcome the error channel exists to prevent
     getAllByAddress.mockResolvedValue(page([tx('0xa')], 99));
 
     const { error } = await fetchTransactions(ADDRESS);
 
-    expect(getAllByAddress).toHaveBeenCalledTimes(10);
+    expect(getAllByAddress).toHaveBeenCalledTimes(11);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain('truncated');
   });
@@ -382,9 +404,9 @@ describe('fetchTransactions', () => {
 });
 
 describe('which error the one warning reports', () => {
-  /** Ten full pages: the first relayer hits the page backstop and reports a truncated history */
+  /** The page count and ten full pages: the first relayer reports a truncated history */
   const truncatedHistory = () => {
-    for (let i = 0; i < 10; i++) getAllByAddress.mockResolvedValueOnce(page([tx(`0x${i}`)], 20));
+    for (let i = 0; i < 11; i++) getAllByAddress.mockResolvedValueOnce(page([tx(`0x${i}`)], 20));
   };
 
   it('reports a relayer that rejected outright over another that merely truncated', async () => {

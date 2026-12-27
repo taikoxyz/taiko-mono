@@ -24,7 +24,10 @@ async function fetchAllRelayerPages(
   const txs: BridgeTransaction[] = [];
   const failedTxs: FailedBridgeTx[] = [];
 
-  for (let page = 0; page < MAX_RELAYER_PAGES; page++) {
+  let firstPage = 0;
+  let lastPage = 0;
+
+  for (let page = 0; page <= lastPage; page++) {
     let pageTxs;
     let paginationInfo;
     let pageFailedTxs;
@@ -40,33 +43,40 @@ async function fetchAllRelayerPages(
       ));
     } catch (error) {
       // Keep the pages already fetched: losing a later page should degrade the history,
-      // not blank it. Only a first-page failure means nothing was fetched at all, and the
+      // not blank it. Only a failure of firstPage means nothing was fetched at all, and the
       // caller needs to hear about that as a rejection. Keyed on the page index, not on
       // `txs.length`: a completed page whose rows all failed to enhance leaves `txs` empty
       // while still carrying failed hashes, and rethrowing there would discard them.
-      if (page === 0) throw error;
+      if (page === firstPage) throw error;
       log(`relayer page ${page} failed, returning ${txs.length} transactions already fetched`, error);
       // Degrading is fine; degrading in silence is not. A partial history that looks
       // complete is the one outcome the user cannot tell apart from a correct one.
       // failedTxs carries what the completed pages already lost to failed on-chain reads.
       return { txs, failedTxs, error: error as Error };
     }
+    lastPage = paginationInfo.max_page ?? page;
+    if (page === 0 && lastPage >= MAX_RELAYER_PAGES) {
+      // The relayer returns the oldest events first, so the most recent ones are on the last pages
+      firstPage = lastPage - MAX_RELAYER_PAGES + 1;
+      page = firstPage - 1;
+      continue;
+    }
+
     txs.push(...pageTxs);
     failedTxs.push(...pageFailedTxs);
+  }
 
-    if (paginationInfo.max_page === undefined || page >= paginationInfo.max_page) break;
-    if (page === MAX_RELAYER_PAGES - 1) {
-      // Same rule as a failed page: degrading is fine, degrading in silence is not. A
-      // history cut off at the backstop looks exactly like a complete one.
-      log(`relayer history truncated at ${MAX_RELAYER_PAGES} pages for ${userAddress}`);
-      return {
-        txs,
-        failedTxs,
-        error: new RelayerHistoryTruncatedError(
-          `Relayer history truncated at ${MAX_RELAYER_PAGES} pages; older transactions are not shown`,
-        ),
-      };
-    }
+  if (firstPage > 0) {
+    // Same rule as a failed page: degrading is fine, degrading in silence is not. A
+    // history cut off at the backstop looks exactly like a complete one.
+    log(`relayer history truncated at ${MAX_RELAYER_PAGES} pages for ${userAddress}`);
+    return {
+      txs,
+      failedTxs,
+      error: new RelayerHistoryTruncatedError(
+        `Relayer history truncated at ${MAX_RELAYER_PAGES} pages; older transactions are not shown`,
+      ),
+    };
   }
   return { txs, failedTxs };
 }
