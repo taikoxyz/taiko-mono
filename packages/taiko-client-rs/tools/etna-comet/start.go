@@ -16,6 +16,7 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/cmd/cometbft/commands"
 	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/libs/tempfile"
@@ -50,7 +51,7 @@ func startCommand() *cobra.Command {
 	})
 	flags := start.Flags()
 	flags.StringVar(&o.store, "app-store", "", "the app's --data-dir, which publishes the start")
-	flags.StringVar(&o.key, "priv-key", "", "registered or fallback FilePV key; without it the node is a full node")
+	flags.StringVar(&o.key, "priv-key", "", "registered or fallback key, "+keyUsage+"; without it the node is a full node")
 	flags.StringVar(&o.states, "sign-state-dir", "", "directory of the key's <chain_id>.json signing states")
 	flags.DurationVar(&o.timeoutCommit, "timeout-commit", 4*time.Second, "a validator's consensus.timeout_commit; tests only")
 	return start
@@ -132,7 +133,7 @@ func newNode(config *cfg.Config, logger log.Logger, o options) (*node.Node, erro
 			Name: "etna_comet_validator_key_loaded",
 			Help: "1 while the node runs with the validator key, 0 while it waits without it",
 		})
-		if signer, err = loadSigner(o.key, o.states, chain.ChainID); err != nil {
+		if signer, err = loadSigner(o.key, o.states, chain.ChainID, logger); err != nil {
 			return nil, err
 		}
 		record = filepath.Join(filepath.Dir(config.Consensus.WalFile()), "validator-key")
@@ -306,11 +307,30 @@ func installGenesis(config *cfg.Config, genesis []byte) (*types.GenesisDoc, erro
 
 func statePath(directory, chain string) string { return filepath.Join(directory, chain+".json") }
 
-func loadSigner(key, states, chain string) (*privval.FilePV, error) {
-	if _, err := loadNativeKey(key); err != nil {
+// retryingKey signs for the consensus, which never asks again for a vote that it could not sign. If a
+// third of the voting power lost its votes this way, the chain would stay at that height even after KMS
+// signs again.
+type retryingKey struct {
+	crypto.PrivKey
+	logger log.Logger
+}
+
+func (k retryingKey) Sign(message []byte) ([]byte, error) {
+	for ; ; time.Sleep(pollInterval) {
+		signature, err := k.PrivKey.Sign(message)
+		if err == nil {
+			return signature, nil
+		}
+		k.logger.Error("the consensus waits for the validator key to sign", "err", err)
+	}
+}
+
+func loadSigner(ref, states, chain string, logger log.Logger) (*privval.FilePV, error) {
+	key, err := loadKey(ref)
+	if err != nil {
 		return nil, err
 	}
-	if err := lock(states); err != nil {
+	if err = lock(states); err != nil {
 		return nil, err
 	}
 	path := statePath(states, chain)
@@ -322,9 +342,9 @@ func loadSigner(key, states, chain string) (*privval.FilePV, error) {
 	if err != nil {
 		return nil, err
 	}
-	// LoadFilePV exits the process on a file that does not parse.
-	if err = cmtjson.Unmarshal(raw, new(privval.FilePVLastSignState)); err != nil {
+	signer := privval.NewFilePV(retryingKey{key, logger}, "", path)
+	if err = cmtjson.Unmarshal(raw, &signer.LastSignState); err != nil {
 		return nil, err
 	}
-	return privval.LoadFilePV(key, path), nil
+	return signer, nil
 }

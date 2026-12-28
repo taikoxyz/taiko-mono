@@ -104,12 +104,12 @@ func TestInstallGenesisNeverChangesTheChainOfAUsedHome(t *testing.T) {
 func TestInitStateCreatesOneStockStatePerChain(t *testing.T) {
 	directory := t.TempDir()
 	key := newKey(t)
-	_, err := loadSigner(key, directory, "etna")
+	_, err := loadSigner(key, directory, "etna", nil)
 	refused(t, err, "init-state")
 	directory = t.TempDir()
 	args := []string{"--sign-state-dir", directory, "--chain-id", "etna"}
 	check(t, initState(args))
-	validator, err := loadSigner(key, directory, "etna")
+	validator, err := loadSigner(key, directory, "etna", nil)
 	check(t, err)
 	if last := validator.LastSignState; last.Height != 0 || last.Signature != nil {
 		t.Fatalf("a new state holds %+v", last)

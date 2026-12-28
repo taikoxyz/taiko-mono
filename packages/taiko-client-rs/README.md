@@ -424,6 +424,20 @@ sign, consensus halts until enough of them return or governance recovery replace
    fallback key needs no proof: give its public key to the DAO. Never use `keygen` to recover an
    existing validator.
 
+   Instead of a file, the key can be in Google Cloud KMS, which signs with it and never gives it out.
+   Create an HSM key with the algorithm `EC_SIGN_SECP256K1_SHA256`. Grant
+   `roles/cloudkms.signerVerifier` on that key to this validator's identity alone, and run
+   `etna-comet` with that identity as its Application Default Credentials. Then run `pubkey` instead
+   of `keygen`, and give `pop` and `start` the same `--priv-key`:
+
+   ```sh
+   etna-comet pubkey \
+     --priv-key gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>
+   ```
+
+   Every identity that may sign with the key, also through a role on its key ring or project, counts
+   as a copy of the key.
+
 3. **Initialize and configure CometBFT.** Run `etna-comet init --home ./cmt`, then edit
    `./cmt/config/config.toml`:
 
@@ -498,7 +512,8 @@ sign, consensus halts until enough of them return or governance recovery replace
    The directory holds one stock FilePV state per chain, `<chain_id>.json`. `init-state` never
    replaces a file. Never reset, copy or restore a signing state from a backup: a backup can miss
    signatures that were already sent, and nothing detects that. If a state is lost, that key must not
-   sign its chain again.
+   sign its chain again. This also holds for a KMS key. Its state is in this directory too, so the key
+   survives the loss of the disk and its state does not.
 
 7. **Start CometBFT**. Run it and the app under a process manager that restarts them after a few
    seconds whatever their exit status, such as the container runtime or systemd with `Restart=always`
@@ -537,6 +552,11 @@ order:
 exits with an error at once, so that the process manager starts it again: CometBFT alone can hang when
 the app exits during a request. After SIGTERM it exits within 15 seconds, also while the app holds a
 request.
+
+With a KMS key, `etna-comet start` exits with an error when it cannot read the public key. While KMS
+does not sign, the validator's consensus waits, and `start` logs each failure and tries again. The
+other validators go on without it. If a third or more of the voting power waits, the chain halts until
+KMS signs again.
 
 When the height H of the key's last signature is still undecided, the key resumes only in the home it
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).

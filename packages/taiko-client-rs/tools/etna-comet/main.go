@@ -15,6 +15,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "keygen":
 			return keygen(args[1:], os.Stdout)
+		case "pubkey":
+			return pubkey(args[1:], os.Stdout)
 		case "pop":
 			return pop(args[1:], os.Stdout)
 		case "init-state":
