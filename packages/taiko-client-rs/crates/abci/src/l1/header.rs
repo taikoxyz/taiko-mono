@@ -3,6 +3,7 @@
 //! The header travels as its exact RLP bytes and the node reads its few fields by position, so
 //! an L1 fork that appends header fields changes neither the decoding nor the hash.
 
+#[cfg(test)]
 use alloy_consensus::Header;
 use alloy_primitives::{B256, Bytes};
 use alloy_rlp::{BufMut, Decodable, Encodable};
@@ -68,6 +69,7 @@ impl RawL1Header {
     }
 }
 
+#[cfg(test)]
 impl From<&Header> for RawL1Header {
     fn from(header: &Header) -> Self {
         Self::from_raw(alloy_rlp::encode(header).into())

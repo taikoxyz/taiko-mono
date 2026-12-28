@@ -24,7 +24,7 @@ pub(crate) const MAX_COMPRESSED_TX_LIST_BYTES: usize = 131_072 * 6;
 pub(crate) const MAX_DECOMPRESSED_TX_LIST_BYTES: usize = 8 * 1024 * 1024;
 
 /// Decoded whitelist preconfirmation envelope.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WhitelistExecutionPayloadEnvelope {
     /// End-of-sequencing marker (present only when true).
     pub end_of_sequencing: Option<bool>,

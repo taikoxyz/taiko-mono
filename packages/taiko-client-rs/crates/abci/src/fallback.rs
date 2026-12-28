@@ -11,7 +11,7 @@ pub use etna_core::fallback::{
 use crate::l1::{L1Error, L1Source};
 
 /// The most L1 blocks one `eth_getLogs` query spans, within common provider limits.
-pub const LOG_CHUNK_BLOCKS: u64 = 10_000;
+pub const LOG_CHUNK_BLOCKS: u64 = 5_000;
 
 /// Why [`fetch_fallback_keys`] obtained no list: an own-L1 fault, so the caller pauses and
 /// retries; never a halt or a `ProcessProposal` rejection.
@@ -82,7 +82,7 @@ mod tests {
     /// The anchor's L1 block hash, at which `getFallbackKeys()` is called.
     const AT: B256 = B256::repeat_byte(0xa7);
     /// The anchor's L1 block number, where the log scan starts.
-    const AT_NUMBER: u64 = 35_000;
+    const AT_NUMBER: u64 = 17_500;
 
     /// The valid list of the keys of seeds `first..first + n`.
     fn list(first: u64, n: u64) -> FallbackKeys {
@@ -158,7 +158,7 @@ mod tests {
         let l1 = pruned();
         emit(&l1, 90, keys.hash(), &entries(keys.keys()));
         assert_eq!(fetch(&l1, keys.hash()).await, Ok(keys));
-        assert_eq!(l1.log_ranges().last(), Some(&(0, 5_000)));
+        assert_eq!(l1.log_ranges().last(), Some(&(0, 2_500)));
     }
 
     /// A list the Inbox has since replaced comes from its own log, found by its indexed hash.
@@ -167,7 +167,7 @@ mod tests {
         let (a, b) = (list(0, 2), list(10, 3));
         let l1 = serving(&entries(b.keys()));
         emit(&l1, 100, a.hash(), &entries(a.keys()));
-        emit(&l1, 20_000, b.hash(), &entries(b.keys()));
+        emit(&l1, 10_000, b.hash(), &entries(b.keys()));
 
         assert_eq!(fetch(&l1, a.hash()).await, Ok(a.clone()));
         assert!(
@@ -176,7 +176,7 @@ mod tests {
                 topic0: FALLBACK_KEYS_UPDATED,
                 topic1: a.hash(),
                 from: 0,
-                to: 5_000,
+                to: 2_500,
             }),
             "{:?}",
             l1.calls()
@@ -192,15 +192,15 @@ mod tests {
     async fn event_with_data_that_hashes_elsewhere_is_skipped() {
         let (wanted, other) = (list(0, 2), list(10, 2));
         let l1 = pruned();
-        for block in [30_000, 12_000, 12_002] {
+        for block in [15_000, 6_000, 6_002] {
             emit(&l1, block, wanted.hash(), &entries(other.keys()));
         }
-        emit(&l1, 12_001, wanted.hash(), &entries(wanted.keys()));
+        emit(&l1, 6_001, wanted.hash(), &entries(wanted.keys()));
         assert_eq!(fetch(&l1, wanted.hash()).await, Ok(wanted.clone()));
-        assert_eq!(l1.log_ranges(), [(25_001, 35_000), (15_001, 25_000), (5_001, 15_000)]);
+        assert_eq!(l1.log_ranges(), [(12_501, 17_500), (7_501, 12_500), (2_501, 7_500)]);
 
         let l1 = pruned();
-        emit(&l1, 30_000, wanted.hash(), &entries(other.keys()));
+        emit(&l1, 15_000, wanted.hash(), &entries(other.keys()));
         let result = fetch(&l1, wanted.hash()).await;
         assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
     }
@@ -214,7 +214,7 @@ mod tests {
         assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
         assert_eq!(
             l1.log_ranges(),
-            [(25_001, 35_000), (15_001, 25_000), (5_001, 15_000), (0, 5_000)]
+            [(12_501, 17_500), (7_501, 12_500), (2_501, 7_500), (0, 2_500)]
         );
         for call in l1.calls().iter().skip(1) {
             assert!(
@@ -224,7 +224,7 @@ mod tests {
             );
         }
 
-        for at_number in [35_000, 29_999, 30_000, 7, 0] {
+        for at_number in [17_500, 14_999, 15_000, 7, 0] {
             let l1 = pruned();
             let result = fetch_fallback_keys(&l1, INBOX, hash, AT, at_number).await;
             assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
@@ -241,10 +241,10 @@ mod tests {
         }
 
         let l1 = pruned();
-        emit(&l1, 12_000, hash, &entries(keys.keys()));
+        emit(&l1, 6_000, hash, &entries(keys.keys()));
         emit(&l1, 100, hash, &entries(keys.keys()));
         assert_eq!(fetch(&l1, hash).await, Ok(keys));
-        assert_eq!(l1.log_ranges(), [(25_001, 35_000), (15_001, 25_000), (5_001, 15_000)]);
+        assert_eq!(l1.log_ranges(), [(12_501, 17_500), (7_501, 12_500), (2_501, 7_500)]);
     }
 
     #[tokio::test]
@@ -253,7 +253,7 @@ mod tests {
         let l1 = serving(&entries(stored.keys()));
         let result = fetch(&l1, wanted.hash()).await;
         assert!(matches!(result, Err(FallbackFetchError::Unavailable(_))), "{result:?}");
-        assert_eq!(l1.log_ranges().last(), Some(&(0, 5_000)), "the whole range was scanned");
+        assert_eq!(l1.log_ranges().last(), Some(&(0, 2_500)), "the whole range was scanned");
     }
 
     /// Data that is no valid list is refused from both sources even under its own formula hash.

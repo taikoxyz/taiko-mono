@@ -53,7 +53,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
 
       - name: Check Cargo.lock
         working-directory: packages/taiko-client-rs
@@ -130,7 +130,7 @@ jobs:
           cache-key: taiko-client-rs-unit
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           nextest: "true"
-      # The protocol crate's subscription-source unit test spawns a local anvil.
+      # The rpc crate's subscription-source unit test spawns a local anvil.
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - name: Run unit tests
@@ -152,7 +152,7 @@ jobs:
             name: other scenarios
     env:
       TAIKO_CLIENT_RS_TEST_LANE: ${{ matrix.lane }}
-      ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:03cdd503d1b4434b8e9910d4ea91506c0dde22059a315883ad4bdd99c472f390
+      ALETHIA_RETH_IMAGE: us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:a4c2129d4e70e2408e9fdcb3e7e28754d98b50c22c027590d1e744cd8288c5bd
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

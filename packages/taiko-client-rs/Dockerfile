@@ -7,7 +7,7 @@ RUN go mod download
 COPY packages/taiko-client-rs/tools/etna-comet/ ./
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /etna-comet-bin .
 
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.99.0-bookworm@sha256:2ee6e8edf0b91b5a7295071299596601710bccb243bd9735e0b9abf6e114582b AS planner
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-bookworm@sha256:9573268a2a874efc1c755a0094a50c25988b2c6a0b7a520ddb7fd08d868d1c43 AS planner
 WORKDIR /app
 COPY packages/taiko-client-rs/Cargo.toml packages/taiko-client-rs/Cargo.lock packages/taiko-client-rs/rust-toolchain.toml ./
 COPY --parents packages/taiko-client-rs/./bin/client/Cargo.toml packages/taiko-client-rs/./bin/client/src \
@@ -16,7 +16,7 @@ COPY --parents packages/taiko-client-rs/./bin/client/Cargo.toml packages/taiko-c
 COPY packages/protocol/contracts/layer1/etna/iface/IEtnaInbox.sol /protocol/contracts/layer1/etna/iface/
 RUN cargo chef prepare --recipe-path /recipe.json
 
-FROM rust:1.99.0-bookworm AS build
+FROM rust:1.100.0-bookworm AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y git libclang-dev pkg-config curl build-essential && \
     rm -rf /var/lib/apt/lists/*

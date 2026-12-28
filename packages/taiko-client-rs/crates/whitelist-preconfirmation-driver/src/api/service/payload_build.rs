@@ -38,7 +38,6 @@ impl WhitelistApiService {
         Ok(crate::payload::build_driver_payload(
             &request_execution_payload(data, prev_randao),
             tx_list,
-            None,
             is_forced_inclusion.unwrap_or(false),
             signature,
         ))

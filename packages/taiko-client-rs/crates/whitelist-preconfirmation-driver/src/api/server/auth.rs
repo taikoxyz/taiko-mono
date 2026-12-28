@@ -22,10 +22,8 @@ impl JwtAuth {
     /// Build a validator from a shared secret.
     pub(super) fn new(secret: &[u8]) -> Self {
         let mut validation = Validation::new(Algorithm::HS256);
-        // Validate signatures while keeping claims like `exp` optional.
+        // A token needs no `exp`, but one that carries it expires.
         validation.required_spec_claims.clear();
-        validation.validate_exp = false;
-        validation.validate_nbf = false;
         Self { decoding_key: DecodingKey::from_secret(secret), validation }
     }
 

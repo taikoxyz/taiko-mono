@@ -75,6 +75,13 @@ impl Subcommand for AbciSubCommand {
         let _ownership = abci::ownership::ComponentLease::standalone(&flags.data_dir)?;
         let store = Store::new(flags.data_dir.clone());
         store.withdraw_start().map_err(StartError::from)?;
+        let opts = flags.app_options();
+        let engine = RpcEngine::new(
+            common.l2_http_endpoint.clone(),
+            common.l2_auth_endpoint.clone(),
+            &common.l2_auth_jwt_secret,
+            opts.engine_timeout,
+        )?;
         let mut params = chain_params(
             &common.l1_http_endpoint,
             &common.l2_http_endpoint,
@@ -83,13 +90,6 @@ impl Subcommand for AbciSubCommand {
         .await?;
         let chain_id = params.l2_chain_id;
         params.fee_recipient = flags.fee_recipient;
-        let opts = flags.app_options();
-        let engine = RpcEngine::new(
-            common.l2_http_endpoint.clone(),
-            common.l2_auth_endpoint.clone(),
-            &common.l2_auth_jwt_secret,
-            opts.engine_timeout,
-        )?;
         // The transport must not cut the longest L1 read (`list_read_timeout`) short.
         let l1 = RpcL1Source::new(connect_http_with_timeout(
             common.l1_http_endpoint.clone(),

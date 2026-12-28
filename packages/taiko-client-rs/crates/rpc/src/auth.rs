@@ -6,7 +6,10 @@ use alethia_reth_primitives::{
     engine::types::TaikoExecutionDataSidecar,
     payload::attributes::{RpcL1Origin, TaikoPayloadAttributes},
 };
-use alloy::rpc::json_rpc::RpcSend;
+use alloy::{
+    rpc::json_rpc::{ErrorPayload, RpcSend},
+    transports::TransportError,
+};
 use alloy_primitives::{B256, Bytes, FixedBytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types_engine::{
@@ -302,23 +305,24 @@ impl Client {
     }
 }
 
-/// Checks whether the underlying RPC error message represents a "not found" or ignorable response.
+/// Checks whether the execution engine's error answer reports that it holds no usable entry.
 ///
 /// Covers all three "no usable mapping" responses emitted by the execution engine's batch
 /// lookup: missing entry, uncertain match at head, and backward-scan lookback exhaustion.
-fn is_ignorable_origin_error(message: &str) -> bool {
-    message.contains("not found") ||
-        message.contains("proposal last block uncertain") ||
-        message.contains("proposal last block lookback exceeded")
+fn is_ignorable_origin_error(error: &ErrorPayload) -> bool {
+    error.code == -32000 &&
+        (error.message == "not found" ||
+            error.message.starts_with("proposal last block uncertain:") ||
+            error.message.starts_with("proposal last block lookback exceeded:"))
 }
 
 /// Converts an RPC error into an optional origin, mapping ignorable errors to `Ok(None)`.
-pub(crate) fn handle_ignorable_origin_error<T, E>(err: E) -> Result<Option<T>>
-where
-    E: Into<RpcClientError> + std::fmt::Display,
-{
-    let message = err.to_string();
-    if is_ignorable_origin_error(&message) { Ok(None) } else { Err(err.into()) }
+fn handle_ignorable_origin_error<T>(err: TransportError) -> Result<Option<T>> {
+    if err.as_error_resp().is_some_and(is_ignorable_origin_error) {
+        Ok(None)
+    } else {
+        Err(err.into())
+    }
 }
 
 #[cfg(test)]
@@ -354,14 +358,26 @@ mod tests {
 
     #[test]
     fn ignorable_origin_errors_cover_all_engine_lookup_miss_messages() {
-        assert!(is_ignorable_origin_error("not found"));
-        assert!(is_ignorable_origin_error(
-            "proposal last block uncertain: BatchToLastBlockID missing and no newer proposal observed"
-        ));
-        assert!(is_ignorable_origin_error(
-            "proposal last block lookback exceeded: BatchToLastBlockID missing and lookback limit reached"
-        ));
-        assert!(!is_ignorable_origin_error("connection refused"));
+        for (code, message, ignorable) in [
+            (-32000, "not found", true),
+            (
+                -32000,
+                "proposal last block uncertain: BatchToLastBlockID missing and no newer proposal observed",
+                true,
+            ),
+            (
+                -32000,
+                "proposal last block lookback exceeded: BatchToLastBlockID missing and lookback limit reached",
+                true,
+            ),
+            (-32000, "header not found", false),
+            (-32000, "upstream: proposal last block uncertain: timeout", false),
+            (-32601, "Method not found", false),
+            (-32603, "not found", false),
+        ] {
+            let error = ErrorPayload { code, message: message.into(), data: None };
+            assert_eq!(is_ignorable_origin_error(&error), ignorable, "{code} {message}");
+        }
     }
 
     #[test]

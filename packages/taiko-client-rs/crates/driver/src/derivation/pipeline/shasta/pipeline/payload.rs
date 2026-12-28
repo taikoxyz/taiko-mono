@@ -793,6 +793,19 @@ impl ShastaDerivationPipeline {
             return Ok(None);
         };
 
+        // The engine records the origin when it builds a block, not when the block becomes
+        // canonical, so the payload ID alone does not identify the canonical block.
+        if block.header.hash != origin.l2_block_hash {
+            warn!(
+                proposal_id = meta.proposal_id,
+                block_id,
+                canonical_hash = ?block.header.hash,
+                origin_hash = ?origin.l2_block_hash,
+                "block hash mismatch when checking canonical proposal"
+            );
+            return Ok(None);
+        }
+
         let Some(txs) = block.transactions.as_transactions() else {
             debug!(
                 proposal_id = meta.proposal_id,

@@ -1,6 +1,6 @@
 //! HTTP and websocket route handlers.
 
-use std::time::Instant;
+use std::{panic::resume_unwind, time::Instant};
 
 use axum::{
     extract::{Request, State, ws::WebSocketUpgrade},
@@ -52,7 +52,10 @@ pub(super) async fn handle_preconf_blocks(
         let body = read_request_body(request.into_body(), PRECONF_BLOCKS_BODY_LIMIT_BYTES).await?;
         let build_request: BuildPreconfBlockRequest = serde_json::from_slice(&body)?;
 
-        let response = state.api.build_preconf_block(build_request).await?;
+        // In a task of its own, so a client that disconnects does not stop the build between the
+        // block's insertion and its gossip.
+        let build = tokio::spawn(async move { state.api.build_preconf_block(build_request).await });
+        let response = build.await.unwrap_or_else(|err| resume_unwind(err.into_panic()))?;
         Ok(json_response(http::StatusCode::OK, &response))
     }
     .await;
