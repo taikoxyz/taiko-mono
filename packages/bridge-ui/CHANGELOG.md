@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.22.1](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.22.0...bridge-ui-v2.22.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **bridge-ui:** show the most recent transactions and all rows of a long history ([#22600](https://github.com/taikoxyz/taiko-mono/issues/22600)) ([fbd2eaa](https://github.com/taikoxyz/taiko-mono/commit/fbd2eaa00e93198b51284e343c30b409a7df2884))
+
 ## [2.22.0](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.21.0...bridge-ui-v2.22.0) (2026-12-26)
 
 
