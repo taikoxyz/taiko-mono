@@ -376,7 +376,7 @@ def build(client):
     tests = client / "crates/abci/tests"
     shutil.copyfile(HERE / "devnet.rs", tests / "formal_devnet.rs")
     (tests / "formal_devnet").mkdir()
-    for fixture in ("takeover.rs", "turnover.rs", "penalty.rs", "commit.rs"):
+    for fixture in ("takeover.rs", "turnover.rs", "penalty.rs", "commit.rs", "handover_delay.rs"):
         shutil.copyfile(HERE / fixture, tests / "formal_devnet" / fixture)
     executable = build_test(client, "abci", "formal_devnet")
     for test in ("takeover::commit_requires_distinct_weighted_quorum",
@@ -447,6 +447,7 @@ def run_case(client, executable, pins, test, variable, schedule=None, *, package
     env.pop("ETNA_EXIT_HEIGHT", None)
     env.pop("ETNA_MISS_STOP", None)
     env.pop("ETNA_OFFLINE_NODE", None)
+    env.pop("ETNA_HANDOVER", None)
     env.pop("ETNA_REJOIN", None)
     env.pop("ETNA_JOIN", None)
     if schedule is not None:
@@ -518,7 +519,7 @@ def observe_eligibility(client, executable, pins, node=None):
 def sources(module):
     paths = [*HERE.parent.glob("*.tla"), HERE / f"{module}.tla", HERE / f"{module}.cfg",
              HERE / "devnet.rs", HERE / "takeover.rs", HERE / "turnover.rs", HERE / "penalty.rs",
-             HERE / "commit.rs"]
+             HERE / "commit.rs", HERE / "handover_delay.rs"]
     return {path: path.read_bytes() for path in paths}
 
 
