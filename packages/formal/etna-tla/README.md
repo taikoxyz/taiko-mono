@@ -142,15 +142,20 @@ and `ready_b` while `applied_b` stays at 133.
 
 ## Other review paths
 
-| Question                                                 | Start here                                                                             |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| How does one validator catch up after a delayed payload? | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)   |
-| How does a signature reach the next block's miss bitmap? | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement) |
-| What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                           |
-| Which keys sign the first blocks?                        | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                |
-| When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                      |
-| How does a fresh EL handle overlapping publications?     | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)            |
-| How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                     |
+| Question                                                 | Start here                                                                              |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| How does one validator catch up after a delayed payload? | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)    |
+| How does a signature reach the next block's miss bitmap? | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement)  |
+| What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                            |
+| Which keys sign the first blocks?                        | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                 |
+| When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                       |
+| How does a fresh EL handle overlapping publications?     | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)             |
+| What happens after repeated conflicting L1 replies?      | [HTTP adapter and saved state](TLA.md#when-do-l1-replies-leave-a-persistent-halt)       |
+| Can two landings overtake a restarting node?             | [Full-node replay](TLA.md#what-happens-when-two-more-checkpoints-land-during-a-restart) |
+| Can a fresh EL use a nonzero checkpoint?                 | [Snapshot and suffix](TLA.md#can-replay-start-at-an-earlier-finalized-checkpoint)       |
+| Which stores survive a generation change?                | [Validator cutover](TLA.md#from-a-running-validator-to-its-first-vote-after-recovery)   |
+| Can a new CLI bypass a scheduled stop?                   | [Binary switch](TLA.md#does-changing-the-client-binary-release-a-scheduled-pause)       |
+| How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                      |
 
 These checks cover finite configurations and selected implementation histories. The socket example
 uses stock CometBFT and the Rust app with controlled delivery and simulated L1 and execution layer

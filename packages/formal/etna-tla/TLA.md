@@ -109,7 +109,7 @@ how to read indirect comparisons and the two directions of replay.
 | [Settlement](Settlement.cfg)                 | Can the original proof and blobs still land after another submitter advances the checkpoint? | `NoFirstCut`, `NoSecondCut`, `NoSuffixBlobs`               | [`check`](alignment/check.py)                                    |
 | [RecoveryRace](RecoveryRace.cfg)             | What changes when recovery executes before a pending landing?                                | `NoLandFirst`, `NoRecoverFirst`, `NoNewLanding`            | [`check`](alignment/check.py)                                    |
 | [StateSync](StateSync.cfg)                   | Can a node join a halted chain or recover from an interrupted bootstrap?                     | `NoHaltedTip`, `NoBlockReplay`, `NoMovingTarget`           | [`sync`](alignment/sync.py)                                      |
-| [FullNodeResume](FullNodeResume.cfg)         | How does a non-voting full node regain trust when the checkpoint advances?                   | `NoResumeLag`, `NoResumeRefresh`, `NoResumeLatest`         | [`join`](alignment/join.py) (second window)                      |
+| [FullNodeResume](FullNodeResume.cfg)         | How does a non-voting full node regain trust when the checkpoint advances?                   | `NoResumeLag`, `NoResumeRefresh`, `NoResumeLatest`         | [`resume_chain`](alignment/resume_chain.py)                      |
 | [HaltedJoin](HaltedJoin.cfg)                 | Can a full node join and recheck a fixed tip without a successor?                            | `NoTipUnmatched`, `NoTipRechecked`                         | [`sync`](alignment/sync.py)                                      |
 | [JoinRefresh](JoinRefresh.cfg)               | How does a full node follow a newer landing while replaying an ancestor?                     | `NoParentReady`, `NoNewTargetWait`, `NoPausedMatch`        | [`sync`](alignment/sync.py)                                      |
 | [ProposerRestore](ProposerRestore.cfg)       | What can A sign when its local proposer differs from the replay proposer?                    | `NoTrustedNil`, `NoMinorityNil`, `NoNilWait`               | [`stock CometBFT`](comet/check.py) (separate test)               |
@@ -124,8 +124,9 @@ run checks whether every path allowed by `Spec` satisfies that obligation.
 ### Check the implementation revision
 
 The alignment runners use the [same commit](alignment/check.py) for
-the contracts, Rust app and Go launcher. Before advancing the model,
-compare that pin with the intended client revision. For example, from
+the contracts, Rust app and Go launcher. The [binary switch](#does-changing-the-client-binary-release-a-scheduled-pause)
+also stages an earlier CLI. Before advancing the model, compare that
+pin with the intended client revision. For example, from
 this directory with the upstream repository configured as `origin`,
 
 ```sh
@@ -269,6 +270,30 @@ offset and reply sequence are inputs. The last column is 0 for pending,
 The mocked L1 can sample different backends across reads. This is a
 component comparison with a paused Tokio clock. It does not establish
 network latency or run the outer halt persistence path.
+
+### When do L1 replies leave a persistent halt?
+
+```sh
+python3 alignment/anchor_rpc.py "$TLA2TOOLS_JAR" --traces
+```
+
+[AnchorRpcTrace](alignment/AnchorRpcTrace.tla) starts at L2 block 2 with anchor 65. A proposal for block 3 requires anchor 66. The app rejects it with 65
+finalized. A cold `FinalizeBlock` for the same proposal then waits on the
+[HTTP adapter](alignment/anchor_rpc.rs). The test server records each call
+before replying. A finalized head at 67 still requires the hash at 66.
+
+Watch the `disk`, `payload` and `fatal` columns. Successful finalization
+executes once while the disk stays at 2. Commit persists 3. A wrong header
+number or inconsistent header hash can halt immediately. A persistent
+conflict instead waits for the [retry window](alignment/AnchorClock.tla).
+`App::new` on the same directory must either load 3 or refuse to open
+because of the saved halt. The latter path must leave the payload untouched.
+
+TLC drives nine histories. Rust repeats them and adds six. In case 15 the
+fifth conflicting sample falls back from an unsupported raw header method
+to JSON. Losing the conflict there would leave too little time to halt on
+the seventh sample. This check uses real HTTP and a real clock with a
+scripted L1 and a mock EL. It provides no network latency bound.
 
 ## Checkpoint checks and the height limit
 
@@ -1746,6 +1771,36 @@ They use Anvil finality and a mock landing proof verifier. They give
 no timing guarantee or proof of general liveness, WAL durability on
 power loss, or ZK proving correctness.
 
+#### From a running validator to its first vote after recovery
+
+```sh
+python3 alignment/cutover.py "$TLA2TOOLS_JAR" --traces
+```
+
+[CutoverTrace](alignment/CutoverTrace.tla) keeps one validator in view
+throughout the switch. The [fixture](alignment/cutover.rs) leaves it
+alone on the old chain with an unsettled suffix beyond the new generation's
+first two heights. The two inputs are whether to invalidate the recovery
+nonce before `recover` and whether to try the old directories again.
+TLC and Rust choose complementary pairs.
+
+1. Sample the old FilePV before restarting it. Check the WAL owner, the
+   order of height, round and step, and unchanged bytes at equal positions.
+2. The running ABCI and Comet launcher must exit on their own, with codes
+   2 and 1. The former leaves the specific halt in its store. An attempted
+   restart withdraws the temporary genesis and refuses on that evidence
+   before starting Comet. This differs from discovering a newer generation
+   when an otherwise clean store opens.
+3. The operator installs fresh stores and separate signing state for the new
+   domain. Keep the old data and signer unchanged. With two of four keys
+   online, compare the validator's prevote at `c+1` with its saved FilePV.
+   Bring up the third. Two peers must have the successor at `c+2` confirming
+   all three precommits at `c+1`.
+
+The prevote and precommits can be from different rounds. A test helper
+installs the new stores. This run does not measure automatic recovery or
+decode the full WAL.
+
 #### Votes around a checkpoint poll
 
 Run this comparison with the Rust prerequisites above and the Go toolchain
@@ -2098,6 +2153,43 @@ in one generation. The verifier checks the expected statement with a
 mock proof. Sidecars stay in memory, and the reader is a test helper.
 The run leaves public archive retrieval, snapshot import, generation
 changes and the complete payload acceptance rules untested.
+
+### Can replay start at an earlier finalized checkpoint?
+
+```sh
+python3 alignment/snapshot_archive.py "$TLA2TOOLS_JAR" --traces
+```
+
+[SnapshotArchiveTrace](alignment/SnapshotArchiveTrace.tla) starts with the
+same two competing landings. At height 4 the original batch still covers
+blocks 2–4. Its recorded parent is now the rival endpoint 2 or 3.
+
+The [collector](alignment/collect.rs) checks the Inbox storage proof at
+the latest and finalized L1 headers. In mode 33, follow the first four
+rows before the new EL starts. The test reader classifies each pair.
+
+| Candidate | Finalized checkpoint | Outcome                                                     |
+| --------- | -------------------- | ----------------------------------------------------------- |
+| 4         | 3                    | Wait. Only the latest view has the record.                  |
+| 4         | 4                    | Ready on retry.                                             |
+| 2         | 4                    | Reject. The batch covers 2 but has no landing record there. |
+| 3         | 4                    | Ready. Use this earlier endpoint as the seed.               |
+
+A [local writer](alignment/snapshot_el.rs) builds the prefix and stops.
+A second Reth opens a copy of its database without the prefix sidecars.
+[The reader](alignment/snapshot_archive.rs) checks the seed hash and
+state root, walks the headers back to genesis and replays the remaining
+publications. In mode 33 the last three `at` values are 2, 3 and 4.
+Only 4 needs a payload call. Check the cumulative `calls` against
+`head - s` at every row after installation. With a seed at 1, the
+reader also replays the rival batch before reading the original.
+
+TLC drives modes 22 and 13. Rust independently chooses 33 and 12.
+The run checks the history contract's code, an account and storage proof,
+and the recipient's balance at each observed head. It samples state in
+one generation. The controller supplies the local database and sidecars.
+Public archive retrieval, snapshot distribution and an end-to-end
+production importer remain outside the comparison.
 
 ## When landing races recovery
 
@@ -4269,6 +4361,33 @@ absolute anchor ages and the timing of trust refresh relative to
 individual commits. The ready observations can follow further commits.
 This run needs successors and cannot establish progress at a halted tip.
 
+#### What happens when two more checkpoints land during a restart?
+
+```sh
+python3 alignment/resume_chain.py "$TLA2TOOLS_JAR" --traces
+```
+
+[ResumeChainTrace](alignment/ResumeChainTrace.tla) uses the same
+`FullNodeResume` actions. Join at `s = 3` or `4`, then stop at
+`H = s + 4`. The next finalized checkpoint is respectively `H−1` or
+`H`. A second landing reaches `H+2`. Finalize it either before restart
+or after replay and a match on the intermediate checkpoint. In the latter
+case, compare events 6 and 8. In that schedule, `ResumeOrder` requires
+the intermediate match before the test releases finality. The model
+also checks that all sampled holds retain the original trust root.
+The test controls L1 finality to exercise this order. Other nodes do
+not need to wait for that match.
+
+[The full node](alignment/resume_chain.rs) restarts its EL, app and launcher.
+At each height limit it checks every retained ABCI state and every Comet
+block against the EL and a peer. The ABCI floor follows the adopted
+checkpoint. Comet keeps blocks from `s−1` onward. The saved trust root
+remains available after the temporary startup offer disappears.
+
+TLC drives two cases. Rust covers all four. The model projects the first
+two replayed heights and the observations at the limits. Rust checks the
+longer history. The test does not enable Comet pruning.
+
 ### Join and restart without a successor
 
 Run the same [full-node driver](alignment/join.py) with the peers held
@@ -4400,6 +4519,44 @@ The injected call makes no claim that peers decided a rejected proposal.
 The fixture uses a mocked execution engine and keeps the L1 anchor fixed.
 It does not run the governance timelock, replace a binary or show progress
 after operators install software for the new ruleset.
+
+### Does changing the client binary release a scheduled pause?
+
+```sh
+python3 alignment/rollout.py "$TLA2TOOLS_JAR" --traces
+```
+
+[RolloutTrace](alignment/RolloutTrace.tla) covers an operational restart
+under START-10.1-2. It shares the [schedule writes and timestamp
+comparisons](alignment/UpgradeSchedule.tla) with UpgradeTrace. It retains
+which side of the threshold the parent and candidate occupy. The
+[preceding comparison](#when-do-new-rules-and-a-planned-stop-take-effect) checks the exact seconds around the threshold.
+
+The [runner](alignment/rollout.py) also needs commit
+`b91809d780f555db9583b92214318115aff7b745` and its locked Cargo dependencies
+in the local cache. It builds the earlier binary separately and checks
+that the two commits have identical SPEC, contracts, ABCI and Etna core
+sources and Comet launcher tree. The current Reth and launcher stay fixed.
+
+The [one-validator network](alignment/rollout.rs) starts with a pending
+ruleset or stop on the deployed Inbox. The earlier CLI commits in
+that signing domain. Stop it, optionally cancel the schedule and move
+finalized L1 time past the original threshold. Switch to the current
+binary either before or after the earlier build tries to make progress
+past that threshold. Four model inputs and four different Rust inputs cover the
+eight combinations.
+
+| Remaining schedule | Observed result                                                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ruleset 1          | Both builds support only 0. The app reports `unsupported_ruleset` before committing the first candidate. The committed anchor stays unchanged. |
+| Planned stop       | Commit the boundary block, then pause on its child. A restart cannot extend the chain.                                                         |
+| Cancelled          | Adopt the new anchor, commit and confirm with a successor.                                                                                     |
+
+`advance` counts live progress from the previous stopped head, capped at
+two. Check any additional commits during shutdown separately against the
+app and EL. The next start checks the retained Comet ID. A pause is a
+live status with no fatal evidence. These two builds do not test a schema
+migration, execution under ruleset 1 or a mixed-version quorum.
 
 ## Proposer selection after offline bootstrap
 
