@@ -149,6 +149,7 @@ and `ready_b` while `applied_b` stays at 133.
 | What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                           |
 | Which keys sign the first blocks?                        | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                |
 | When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                      |
+| How does a fresh EL handle overlapping publications?     | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)            |
 | How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                     |
 
 These checks cover finite configurations and selected implementation histories. The socket example

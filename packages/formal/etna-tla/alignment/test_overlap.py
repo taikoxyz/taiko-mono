@@ -46,3 +46,35 @@ class OverlapTests(unittest.TestCase):
         self.assertIn((first, rival._replace(sends=1), done), controls)
         self.assertIn((first, done), controls)
         self.assertNotIn(self.rows, controls)
+
+
+class ArchiveTests(unittest.TestCase):
+    rows = (
+        overlap.ArchiveRow(3, 1, 0, 0, 1, 1, 1, 1, 1, 4),
+        overlap.ArchiveRow(3, 2, 1, 1, 3, 2, 2, 2, 2, 4),
+        overlap.ArchiveRow(3, 3, 1, 1, 3, 2, 3, 3, 3, 4),
+        overlap.ArchiveRow(3, 4, 1, 3, 4, 3, 2, 3, 3, 4),
+        overlap.ArchiveRow(3, 5, 1, 3, 4, 3, 3, 3, 3, 4),
+        overlap.ArchiveRow(3, 6, 1, 3, 4, 3, 4, 4, 4, 4),
+    )
+
+    def test_replay_sends_only_the_rival_tip_and_tracks_consumer_inputs(self):
+        key = (3, 1, 2, 3, 4, 5, 6)
+        self.assertEqual(overlap.ARCHIVES, {(2, 1, 2, 3, 4, 5), key})
+        rows = tuple(row._replace(c=0, head=0, calls=0) for row in self.rows)
+        self.assertEqual(overlap.actions({key: rows}), [3])
+        self.assertLessEqual({"ArchiveTrace.tla", "../Settlement.tla", "archive.rs",
+                              "collect.rs", "included.rs"},
+                             overlap.sources(True).keys())
+
+    def test_mutations_cover_prefix_reexecution_and_missing_publication(self):
+        controls = list(overlap.archive_controls({3: self.rows}))
+        self.assertEqual(len(set(controls)), len(controls))
+        self.assertNotIn(self.rows, controls)
+        self.assertIn(overlap.changed(self.rows, 3, calls=4), controls)
+        self.assertIn(overlap.changed(self.rows, 3, c=1), controls)
+        suffix = self.rows[-1]._replace(step=4, p=3, blocks=1)
+        self.assertIn(self.rows[:3] + (suffix,), controls)
+        self.assertIn(overlap.changed(self.rows, head=3), controls)
+        stale = tuple(row._replace(finalized=1) for row in self.rows)
+        self.assertIn(stale, controls)

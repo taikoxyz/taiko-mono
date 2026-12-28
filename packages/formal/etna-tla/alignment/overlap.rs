@@ -3,8 +3,9 @@
 mod payload;
 mod support;
 
-use alloy_consensus::Transaction;
-use alloy_primitives::{Address, B256, Bytes, U256};
+#[path = "formal/included.rs"]
+mod mined;
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
@@ -14,8 +15,9 @@ use lander::{
     l1::{LandingSource, RpcLandingSource},
     runner::{Runner, RunnerConfig, StepOutcome},
     statement::cut_leaf,
-    tx::{LandingReceipt, LandingSender, TxManagerConfig, TxSender, land_calldata},
+    tx::{LandingReceipt, LandingSender, TxManagerConfig, TxSender},
 };
+use mined::included;
 use proptest::{
     prelude::RngCore,
     test_runner::{RngAlgorithm, TestRng},
@@ -29,7 +31,7 @@ use std::{
 };
 use support::{
     ContractFixture,
-    contracts::{IEtnaInbox, land, land_as, receipt},
+    contracts::{IEtnaInbox, land, land_as},
     fixtures::FixtureChain,
 };
 use test_harness::{dev_signer, mine_l1_blocks, staker};
@@ -112,22 +114,6 @@ async fn inspect(
     ensure!(anchor <= reference && reference <= l1.finalized_number().await?, "reference");
     l1.validate_reference(&batch.snapshot, reference, batch.reference_hash).await?;
     Ok((blocks.len() as u64, txs))
-}
-
-async fn included(f: &ContractFixture, hash: B256, batch: &PreparedBatch) -> Result<()> {
-    let p = &f.anvil.provider;
-    ensure!(receipt(p, hash).await?.status(), "landing reverted");
-    let tx = p.get_transaction_by_hash(hash).await?.context("missing transaction")?;
-    ensure!(tx.inner.to() == Some(f.inbox), "wrong Inbox");
-    ensure!(
-        tx.inner.input().as_ref() == land_calldata(batch, &Bytes::from_static(&[0])),
-        "calldata"
-    );
-    ensure!(
-        tx.inner.blob_versioned_hashes() == Some(batch.blobs.versioned_hashes.as_slice()),
-        "blob order"
-    );
-    Ok(())
 }
 
 async fn parent_of(f: &ContractFixture, chain: &FixtureChain, h: u64) -> Result<u64> {

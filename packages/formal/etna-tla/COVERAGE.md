@@ -27,9 +27,9 @@ possible states, code lines or correctness obligations covered.
 | Code    | 26/39 |                     13/13 |             0/13 |
 
 The scores use the strongest representative path in each area. For instance,
-the publication row scores the producer side. It gives no assurance about
-a fresh EL importing archived bytes. Keep those remaining obligations and
-the revision of the last successful run visible alongside the totals.
+a fresh EL replays overlapping batches from retained sidecars. The test
+reader bypasses public retrieval and starts at genesis. Extending the same
+path to another rival height does not raise the score.
 
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                          | Next gap                                                                  |
 | --------------------------------------------------- | ----: | ---: | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -38,7 +38,7 @@ the revision of the last successful run visible alongside the totals.
 | §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                      | Move the timing overlap into a live multi-node run                        |
 | §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                                   | Repeat with delivery delays across successive full stores                 |
 | §4.4 DAO forfeiture                                 |     2 |    2 | [ForfeitTrace](alignment/forfeit.py)                                                                      | Include governance delivery and the later withdrawal                      |
-| §§5.1–5.3 Payload publication and EL reconstruction |     2 |    2 | [PublicationTrace](alignment/publication.py) decodes the producer's batches across retries                | Observe public reconstruction from archived bytes through EL import       |
+| §§5.1–5.3 Payload publication and EL reconstruction |     2 |    2 | [PublicationTrace](alignment/publication.py) and [fresh EL replay](alignment/archive.rs) after overlap    | Retrieve archived sidecars and start from a nonzero snapshot              |
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py) and [competing landings on Anvil](alignment/overlap.py) | Follow the same landing through client trust refresh after restart        |
 | §§6.2, 6.4 Proof availability and backpressure      |     2 |    2 | [SupplyTrace](alignment/supply.py) carries an ABCI prefix through lander retries and anchor adoption      | Replace simulated proving and receipts with the service and Inbox         |
 | §8 Halt, recovery authority and generation switch   |     2 |    2 | [Reacquire trust](alignment/recovered.rs) and [rejoin](alignment/rejoin.py)                               | Follow shutdown, operator installation and the first vote in one history  |

@@ -2001,6 +2001,60 @@ the expected statement using a mock proof. The test does not read blobs
 from an archive, execute their transactions or follow the result through
 a validator's trust poll.
 
+### Can a fresh EL replay the same block twice by mistake?
+
+Run the [overlap comparison](alignment/overlap.py) with the same Docker
+setup and the local CometBFT build prerequisites above.
+
+```sh
+python3 alignment/overlap.py "$TLA2TOOLS_JAR" --reconstruct --traces
+```
+
+[ArchiveTrace](alignment/ArchiveTrace.tla) selects two executions of
+[Settlement](Settlement.tla). Subtract 40 from the EL heights.
+This shift covers the EL history only. Model record 40 has a predecessor,
+whereas the network's genesis record at 0 points to itself. This comparison
+leaves the generation start and its CometBFT fields outside the projection.
+The initial checkpoint at 41 corresponds to a first landing at 1. The
+next lander prepares blocks 2 through 4. Another account lands through
+2 or 3 before the original batch lands through 4. Each landing links
+to the previous settled height `c`. Its publication still starts at
+the proof parent `p` plus one.
+
+The reader waits for `FinalizeLanding` before it imports any block.
+The final column records the tip of the finalized Inbox, read at the
+same L1 block for the entire run. For a competitor at 3, follow the last
+three rows of the trace.
+
+| Publication | Stored parent | Block checked | Cumulative payload calls | EL head | Finalized |
+| ----------- | ------------: | ------------: | -----------------------: | ------: | --------: |
+| 1 to 4      |             3 |             2 |                        3 |       3 |         4 |
+| 1 to 4      |             3 |             3 |                        3 |       3 |         4 |
+| 1 to 4      |             3 |             4 |                        4 |       4 |         4 |
+
+[The producer](alignment/collect.rs) uses four validators with CometBFT,
+ABCI and Reth. The unsettled limit of three lets the test queue an
+ordinary transfer on all four nodes before the first landing permits
+block 4. The lander builds both batches from the same checkpoint.
+The test checks the [mined inputs](alignment/included.rs), the ordered
+transactions and cuts against the decisions, and the three landing records
+against a single finalized Anvil block. It stops the producing network.
+
+[A new Reth](alignment/archive.rs) starts at genesis. The test reader
+validates each retained sidecar against the mined versioned hashes, decodes
+the complete publication and compares earlier heights to canonical headers.
+It sends only heights above the actual parent to `new_payload`. It checks
+the canonical head after every block, the hash and state root at each
+landing, and the recipient's final balance. The trace records the block
+height, number of payload calls and head separately.
+
+TLC supplies only the rival height. Rust also runs both heights in a
+separately specified order. The comparison covers local genesis replay
+in one generation. The verifier checks the expected statement with a
+mock proof. Sidecars stay in memory, and the reader is a test helper.
+The run leaves public archive retrieval, snapshot import, generation
+changes and the complete payload acceptance rules untested.
+
 ## When landing races recovery
 
 `RecoveryRace` starts with one authorization already issued for checkpoint
