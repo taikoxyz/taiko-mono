@@ -206,9 +206,9 @@ timed-out L1. The client also checks an
 [anchor timestamp against the local finalized header](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L496-L521).
 Even when L1 lags, a timestamp below the earliest possible value is
 [grounds for a halt after retries](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/finalize.rs#L526-L548).
-The model takes contradictory evidence as an input. It omits that
-timestamp check, RPC sampling and the
-[client's retry window](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L431-L462).
+The shared model takes contradictory evidence as an input. A separate
+[component trace](#why-can-an-anchor-above-the-finalized-head-still-cause-a-halt)
+checks the timestamp threshold and the client's retry window.
 
 [RECOV-8-5](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L466)
 separates two cases. ProcessProposal rejects an anchor that the local L1
@@ -225,6 +225,50 @@ the same witness. A consults its view again and can prevote Y or nil
 (`NoFreshVote`, `NoRepeatNil`). When B has exactly two thirds and voted X,
 A's nil prevents an X quorum. The next proposal can inherit the parent's
 trusted anchor and both voters can support Y (`NoThirdReject`).
+
+### Why can an anchor above the finalized head still cause a halt?
+
+[AnchorTimeTrace](alignment/AnchorTimeTrace.tla) follows one call of
+[confirm_anchor](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L431-L462).
+It uses the shared anchor verdict for hash agreement and adds the
+timestamp comparison and timer inside this call. Run it with the
+[ABCI prerequisites](#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app).
+
+```sh
+python3 alignment/anchor_time.py "$TLA2TOOLS_JAR" --traces
+```
+
+The client checks an anchor at L1 height 67. Its local backend gives
+it finalized header 66. If the anchor timestamp is less than the local
+timestamp plus one second, the two cannot belong to the same chain.
+A second missing height raises that minimum difference to two seconds.
+The trace expresses `delta` in seconds since block 65. Block 66 is
+12 seconds later. The model adds 34 to L1 block numbers.
+
+[The observer](alignment/anchor_time.rs) keeps the same future alive.
+It records the actual RPC calls, virtual time and return value at
+each read. The retry interval starts at 100 ms and doubles up to 5 s.
+For an impossible timestamp or a finalized hash mismatch, the client
+requires conflicting readings spanning at least 5 s. A pending reply
+resets that window. An integrity error such as a wrong header number
+can halt the client immediately.
+
+| Case | What the backend reports                            | Observation                                                    |
+| ---- | --------------------------------------------------- | -------------------------------------------------------------- |
+| 1    | The timestamp is one second too early on every read | The seventh read at 6.3 s returns a safety halt                |
+| 2    | The timestamp equals the minimum                    | The call is still pending at the 12 s test cutoff              |
+| 5    | Case 1 with an RPC error at 3.1 s                   | A new window opens at 6.3 s. The next conflict at 11.3 s halts |
+| 9    | The conflict changes from timestamp to hash         | The window continues. The halt at 6.3 s names the hash         |
+
+TLC supplies 10 input sequences. Rust repeats these and adds four
+sequences starting two heights behind. For reverse replay TLC can take
+any of the five reply types at each read. Only the label, timestamp
+offset and reply sequence are inputs. The last column is 0 for pending,
+1 for confirmation, 2 for a timestamp halt and 3 for a hash halt.
+
+The mocked L1 can sample different backends across reads. This is a
+component comparison with a paused Tokio clock. It does not establish
+network latency or run the outer halt persistence path.
 
 ## Checkpoint checks and the height limit
 

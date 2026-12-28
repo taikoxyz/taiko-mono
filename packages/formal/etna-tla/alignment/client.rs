@@ -7,6 +7,7 @@ use crate::{
 use alloy_primitives::{B256, U256};
 
 mod anchor;
+mod anchor_time;
 mod ballot;
 mod fallback;
 mod generation;

@@ -105,7 +105,7 @@ def stage(root, revision):
     tests = client / "crates/abci/src/app/tests"
     (tests / "alignment").mkdir()
     shutil.copyfile(HERE / "client.rs", tests / "alignment.rs")
-    for name in ("anchor.rs", "ballot.rs", "fallback.rs", "generation.rs", "late_wire.rs", "limit.rs",
+    for name in ("anchor.rs", "anchor_time.rs", "ballot.rs", "fallback.rs", "generation.rs", "late_wire.rs", "limit.rs",
                  "pressure.rs", "progress.rs", "recovered.rs", "restart.rs", "roster_wire.rs", "rotation.rs",
                  "snapshot.rs", "startup.rs", "successor.rs", "upgrade.rs", "wait.rs", "wait_wire.rs"):
         shutil.copyfile(HERE / name, tests / "alignment" / name)
