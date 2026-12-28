@@ -28,6 +28,14 @@ export SHARED_RESOLVER=$(echo "$DEPLOYMENT_JSON" | jq '.shared_resolver' | sed '
 export PROPOSER_ADDRESS=0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc
 export REMOTE_SIGNAL_SERVICE=0x1670010000000000000000000000000000000005
 
+if [[ "${RUN_TESTS:-false}" == "true" ]]; then
+  (
+    cd "$PROTOCOL_DIR"
+    forge script test/layer1/core/inbox/mocks/EnableForcedInclusion.s.sol:EnableForcedInclusion \
+      --sig "run(address)" "$INBOX" --fork-url "$L1_HTTP" --broadcast --private-key "$PRIVATE_KEY"
+  )
+fi
+
 printf "L1 contracts deployed:
   Inbox: $INBOX
   SharedAddressManager: $SHARED_RESOLVER

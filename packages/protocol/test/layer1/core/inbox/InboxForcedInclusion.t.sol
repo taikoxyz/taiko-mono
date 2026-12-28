@@ -9,6 +9,7 @@ import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
 import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
 import { LibForcedInclusion } from "src/layer1/core/libs/LibForcedInclusion.sol";
+import { DevnetInbox } from "src/layer1/devnet/DevnetInbox.sol";
 
 /// @notice Tests for forced inclusion functionality
 contract InboxForcedInclusionTest is InboxTestBase {
@@ -40,7 +41,27 @@ contract InboxForcedInclusionTest is InboxTestBase {
         assertEq(balanceBefore - balanceAfter, requiredFee, "only required fee deducted");
     }
 
+    /// @notice The production inbox rejects a valid forced inclusion.
     function test_saveForcedInclusion_RevertWhen_Disabled() public {
+        _assertForcedInclusionDisabled(new Inbox(config, 0));
+    }
+
+    /// @notice The devnet inbox rejects a valid forced inclusion.
+    function test_saveForcedInclusion_RevertWhen_DisabledOnDevnet() public {
+        _assertForcedInclusionDisabled(
+            new DevnetInbox(
+                config.proofVerifier,
+                config.proposerChecker,
+                config.proverWhitelist,
+                config.signalService,
+                config.bondToken
+            )
+        );
+    }
+
+    /// @dev Checks that upgrading to the given inbox disables new entries and preserves the queue.
+    /// @param _implementation The inbox implementation to test.
+    function _assertForcedInclusionDisabled(Inbox _implementation) private {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
@@ -48,11 +69,10 @@ contract InboxForcedInclusionTest is InboxTestBase {
             LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
         uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
 
-        // The same call is accepted by the test inbox and refused by the production one.
         vm.prank(proposer);
         inbox.saveForcedInclusion{ value: fee }(forcedRef);
 
-        inbox.upgradeTo(address(new Inbox(config, 0)));
+        inbox.upgradeTo(address(_implementation));
 
         fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
         vm.expectRevert(bytes(""));
