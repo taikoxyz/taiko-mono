@@ -141,6 +141,7 @@ and `ready_b` while `applied_b` stays at 133.
 | How does one validator catch up after a delayed payload? | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)   |
 | How does a signature reach the next block's miss bitmap? | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement) |
 | What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                           |
+| Which keys sign the first blocks?                        | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                |
 | When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                      |
 | How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                     |
 

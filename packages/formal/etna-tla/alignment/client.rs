@@ -19,6 +19,7 @@ mod restart;
 mod roster_wire;
 mod rotation;
 mod snapshot;
+mod startup;
 mod successor;
 mod upgrade;
 mod wait;
@@ -38,6 +39,41 @@ fn staged_workspace() {
 #[ignore = "paired with replays that require --ignored"]
 fn staged_workspace_ignored() {
     staged_workspace();
+}
+
+// A generation's first proposal uses the time in its record. Only later BFT
+// samples in this fixture use a two-second step after the parent.
+fn timed_proposal(app: &Node) -> (request::PrepareProposal, u64) {
+    let state = app.state().unwrap();
+    let time = if state.has_generation_commit() {
+        bft_time(app)
+    } else {
+        let doc = app.store.load_original_genesis().unwrap().unwrap();
+        let initial = doc.genesis_time.parse::<tendermint::Time>().unwrap();
+        assert_eq!(
+            initial,
+            tendermint::Time::from_unix_timestamp(initial.unix_timestamp(), 0).unwrap()
+        );
+        u64::try_from(initial.unix_timestamp()).unwrap()
+    };
+    let mut req = prepare_req(app, next_height(app), time);
+    req.next_validators_hash =
+        etna_core::comet::validators::Validators::from_members(&state.next_validators)
+            .unwrap()
+            .hash();
+    (req, time)
+}
+
+// At a new generation there is no last commit. Drive both proposal
+// requests from the same clock sample.
+async fn first_request(app: &mut Node) -> request::ProcessProposal {
+    assert!(!app.state().unwrap().has_generation_commit());
+    let (request, time) = timed_proposal(app);
+    let txs = prepare(app, request).await;
+    assert_eq!(txs.len(), 1);
+    let proposal = process_req(app, next_height(app), time, txs);
+    assert_eq!(process(app, proposal.clone()).await, response::ProcessProposal::Accept);
+    proposal
 }
 
 // Fixture genesis is L2 0 at L1 64. Keep the two height domains separate.

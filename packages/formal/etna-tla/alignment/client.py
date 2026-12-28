@@ -107,7 +107,7 @@ def stage(root, revision):
     shutil.copyfile(HERE / "client.rs", tests / "alignment.rs")
     for name in ("anchor.rs", "ballot.rs", "fallback.rs", "generation.rs", "late_wire.rs", "limit.rs",
                  "pressure.rs", "progress.rs", "recovered.rs", "restart.rs", "roster_wire.rs", "rotation.rs",
-                 "snapshot.rs", "successor.rs", "upgrade.rs", "wait.rs", "wait_wire.rs"):
+                 "snapshot.rs", "startup.rs", "successor.rs", "upgrade.rs", "wait.rs", "wait_wire.rs"):
         shutil.copyfile(HERE / name, tests / "alignment" / name)
     (tests / "alignment/restart").mkdir()
     for name in ("execution.rs", "handshake.rs", "parent.rs", "resume.rs", "worker.rs",

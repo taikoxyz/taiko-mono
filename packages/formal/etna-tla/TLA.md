@@ -3243,6 +3243,69 @@ The model uses the recovery block itself. The projection compares the
 retained height and trust decision. It omits the exact anchor number,
 old process exit, operator installation procedure and signing files.
 
+## How does a new network reach its first commit?
+
+```sh
+python3 alignment/startup.py "$TLA2TOOLS_JAR" --traces
+```
+
+Start with modes 7 and 8. A new node first sees finalized L1 block 65.
+The Inbox wrote generation zero at 64. Mode 8 changes the current
+fallback list at 65. The generation record still names the original list.
+
+| Observation                                | Unchanged list     | Replaced list         |
+| ------------------------------------------ | ------------------ | --------------------- |
+| L1 block used to fetch the generation keys | 65                 | 64                    |
+| Anchor installed with the start            | 64                 | 64                    |
+| Genesis validators, each at power 1        | Original           | Original              |
+| Anchor after committing block 1            | 65                 | 65                    |
+| Stored lists for blocks 2 and 3            | Original, original | Original, replacement |
+
+[The Rust test](alignment/startup.rs) observes the exact L1 call hash,
+the published `genesis.json`, the app store and ABCI replies. The two lists
+have disjoint keys. A candidate cannot qualify at this minimum stake.
+Compare the [generation read](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/generation.rs#L108-L135)
+with the selection for H+2. Mode 9 changes the list across a reopen before
+the first commit. Compare the stored schedule with the actual
+`FinalizeBlock` reply. A change removes the three old keys at power
+zero and adds the three replacements at power one. An unchanged list
+needs no updates. Votes at heights 2 and 3 are outside this test.
+
+[LaunchTrace](alignment/LaunchTrace.tla) uses the `StateSync` origin
+case for the shared `Start` and `GenesisReplay` actions. Its local observations
+start at S = 0. The first ABCI block runs through PrepareProposal,
+ProcessProposal, FinalizeBlock and Commit with no simulated consensus rounds.
+The [runner](alignment/startup.py) checks the same nine input schedules in
+both directions. The Rust fixture and TLC each select them separately.
+The printed rows include the following events.
+
+- Steps 1 and 2 sample one `try_start` attempt with no Inbox at 62 or an unwritten
+  start at 63. L1 block 64 is available but still unfinalized. Step 3 supplies
+  a different local EL block. Waiting and refusal both leave the store empty.
+- Steps 4 and 5 open a fresh store at 64 and 65 respectively. Step 6 reopens
+  the same disk state. During the first delayed EL call the published directory
+  is absent and the original genesis survives. The same `App::open` call
+  republishes the document without a bootstrap file.
+- Step 7 requests the wrong initial height. Step 8 repeats the correct
+  `InitChain` before or after step 9, the first commit. Before that commit
+  `Info` gives height zero and an empty hash, while `InitChain` returns the
+  start hash. Afterward `Info` reports height one with its actual EL hash
+  and the same `InitChain` returns `AlreadyInitialized`.
+
+Outcomes 1 through 7 mean wait, refusal, open, accepted initialization,
+genesis mismatch, commit and already initialized. Hash tags 0, 1 and 2 mean
+absent, start and first commit. The last five columns identify the generation
+key lookup during a successful open (zero if none), the next two signing
+lists (0 absent, 1 original, 2 replacement), the number of validator updates
+and the BFT time of the first block. That proposal uses the generation's
+`genesis_time` at L1 block 64, even when the anchor at 65 supplies a later
+timestamp for the EL block.
+
+These are fresh app instances with real temporary files and controlled L1
+and EL responses. The test omits the deployment transactions, elapsed retry
+time, a switch from Unzen and the CometBFT process. Compare the
+[network join](#join-and-restart-a-non-voting-full-node) for the latter.
+
 ## Joining at a landed checkpoint
 
 [StateSync](StateSync.tla) models [Etna §5.4](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L263-L279).
@@ -4163,6 +4226,8 @@ python3 alignment/upgrade.py "$TLA2TOOLS_JAR" --traces
 2. The runner checks all four fields against the raw word in slot 260.
    [The ABCI fixture](alignment/upgrade.rs) installs that final word in a
    mocked L1 block. The first L2 block anchors it. Later blocks inherit it.
+   The first consensus time comes from the generation record. Subsequent
+   BFT times are controlled inputs two seconds after each parent.
    For each pair of writes, run once without interruption and once with a
    fresh application on the committed store after height 6 (step 90).
    These are 20 histories sharing the same ten pairs of calls.

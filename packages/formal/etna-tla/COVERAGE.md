@@ -23,8 +23,8 @@ possible states, code lines or correctness obligations covered.
 
 | Measure | Score | Areas at level 2 or above | Areas at level 3 |
 | ------- | ----: | ------------------------: | ---------------: |
-| Model   | 32/39 |                     12/13 |             7/13 |
-| Code    | 24/39 |                     11/13 |             0/13 |
+| Model   | 33/39 |                     13/13 |             7/13 |
+| Code    | 25/39 |                     12/13 |             0/13 |
 
 The scores use the strongest representative path in each area. For instance,
 the publication row scores the producer side. It gives no assurance about
@@ -44,7 +44,7 @@ the revision of the last successful run visible alongside the totals.
 | §8 Halt, recovery authority and generation switch   |     2 |    2 | [Reacquire trust](alignment/recovered.rs) and [rejoin](alignment/rejoin.py)                               | Follow shutdown, operator installation and the first vote in one history  |
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    2 | [StateSync and JoinRefresh](alignment/sync.py)                                                            | Carry a second target advance through restart and history retention       |
 | §9.1 Consensus history, WAL and app restart         |     3 |    2 | [CommitStorage](alignment/storage.py) and [WalReplay](alignment/restart.py)                               | Follow retained history through an evidence request after pruning         |
-| §10 Initial startup                                 |     1 |    1 | [Genesis and landed startup](alignment/join.py)                                                           | Model the initial deployment and the first bootstrap as a single sequence |
+| §10 Initial startup                                 |     2 |    2 | [LaunchTrace](alignment/startup.py) follows the record through reopen and the first commit                | Follow deployment and the switch from Unzen through the first signed vote |
 | §10.1 Protocol upgrade                              |     2 |    2 | [UpgradeTrace](alignment/upgrade.py) follows the Inbox schedule through ABCI and a store reopen           | Resume with upgraded software and changing anchors                        |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and

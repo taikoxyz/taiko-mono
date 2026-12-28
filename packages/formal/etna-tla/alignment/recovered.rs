@@ -58,10 +58,13 @@ async fn run(case: &[u64]) -> Vec<[u64; 9]> {
             },
             4 => {
                 assert!(app.trust.is_ready());
-                let env = propose(&mut app).await;
+                let req = first_request(&mut app).await;
+                assert_eq!(
+                    u64::try_from(req.time.unix_timestamp()).unwrap(),
+                    w.recovery_header.timestamp()
+                );
+                let env = crate::envelope::EtnaEnvelope::decode(&req.txs[0]).unwrap();
                 assert_eq!(env.anchor.as_ref().unwrap().l1_header.number(), 120);
-                let (accepted, req) = judge(&mut app, &env).await;
-                assert_eq!(accepted, response::ProcessProposal::Accept);
                 assert!(decide(&mut app, &req).await.validator_updates.is_empty());
                 assert_eq!(info(&mut app).await.unwrap().last_block_height.value(), 7);
                 assert_eq!(app.state().unwrap().parent.hash, env.block.header.hash_slow());

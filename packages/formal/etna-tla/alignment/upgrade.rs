@@ -51,7 +51,10 @@ async fn run(case: u64, word: U256) -> Vec<[u64; 12]> {
     for h in 1..=9 {
         assert_eq!(next_height(&app), h);
         let parent = app.state().unwrap().parent.timestamp;
-        let request = prepare_req(&app, h, bft_time(&app));
+        let (request, time) = timed_proposal(&app);
+        if h == 1 {
+            assert_eq!(time, fx.l1_header.timestamp());
+        }
         let txs = prepare(&mut app, request).await;
         let (prepared, env) = match txs.as_slice() {
             [tx] => (1, EtnaEnvelope::decode(tx).unwrap()),
@@ -67,7 +70,8 @@ async fn run(case: u64, word: U256) -> Vec<[u64; 12]> {
         assert_eq!(env.anchor.is_some(), h == 1);
         let timestamp = env.block.header.timestamp;
         assert!(app.halt.is_none());
-        let (verdict, req) = judge(&mut app, &env).await;
+        let req = process_req(&app, h, time, vec![env.encode()]);
+        let verdict = process(&mut app, req.clone()).await;
         let (processed, finalized) = if verdict == response::ProcessProposal::Accept {
             decide(&mut app, &req).await;
             (1, 1)

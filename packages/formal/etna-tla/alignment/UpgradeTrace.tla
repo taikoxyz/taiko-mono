@@ -54,7 +54,11 @@ Decision(s,p,t) ==
     ELSE IF Selected(s,t) # 0 THEN 2 ELSE 1
 Pin == 666
 AnchorTime == Epoch + (Pin - 65)*12
-CandidateTime == IF parent + 2 >= AnchorTime THEN parent + 2 ELSE AnchorTime
+\* H=1 takes the genesis time at 64. The later BFT samples are inputs.
+BftSample == IF head = 0 THEN Epoch - 12 ELSE parent + 2
+CandidateTime ==
+    LET t == IF parent + 1 >= BftSample THEN parent + 1 ELSE BftSample
+    IN IF t >= AnchorTime THEN t ELSE AnchorTime
 Done == refused \/ head = 9
 NeedsReopen == mode > 10 /\ head = 6 /\ ~reopened
 
