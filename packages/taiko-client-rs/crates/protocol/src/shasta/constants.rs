@@ -63,8 +63,8 @@ pub const MAX_FORCED_INCLUSIONS_PER_PROPOSAL: u16 = 10;
 
 /// Process-global override for the devnet Unzen activation timestamp.
 ///
-/// Set once at startup (typically from a CLI flag mirroring alethia-reth's
-/// `--devnet-unzen-timestamp`) so client and node agree on devnet fork timing.
+/// Set once at startup (typically from the `--devnet-unzen-timestamp` CLI flag) so client and node
+/// agree on devnet fork timing.
 /// Only the first call takes effect; subsequent calls are silently ignored.
 static DEVNET_UNZEN_OVERRIDE: OnceLock<u64> = OnceLock::new();
 

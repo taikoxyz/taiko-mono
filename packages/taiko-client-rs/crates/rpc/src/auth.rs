@@ -20,10 +20,7 @@ use anyhow::anyhow;
 use serde_json::Value;
 
 use super::client::Client;
-use crate::{
-    error::{Result, RpcClientError},
-    l1_origin::EngineRpcL1Origin,
-};
+use crate::error::{Result, RpcClientError};
 
 /// Methods required for Etna block production and import.
 pub const REQUIRED_ENGINE_METHODS: [&str; 3] =
@@ -152,29 +149,23 @@ fn engine_new_payload_v2_value(
 
 impl Client {
     /// Issue an L1-origin lookup against the given provider, mapping ignorable engine errors to
-    /// `Ok(None)` and converting the transport wrapper into the public [`RpcL1Origin`] type.
+    /// `Ok(None)`.
     pub(crate) async fn request_l1_origin<Params: RpcSend>(
         provider: &RootProvider,
         method: &'static str,
         params: Params,
     ) -> Result<Option<RpcL1Origin>> {
         provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(Cow::Borrowed(method), params)
+            .raw_request(Cow::Borrowed(method), params)
             .await
             .or_else(handle_ignorable_origin_error)
-            .map(|origin| origin.map(Into::into))
     }
 
     /// Update the execution engine's L1 origin metadata for a given block.
     pub async fn update_l1_origin(&self, origin: &RpcL1Origin) -> Result<Option<RpcL1Origin>> {
-        let origin = EngineRpcL1Origin::from(origin.clone());
         self.l2_auth_provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(
-                Cow::Borrowed("taikoAuth_updateL1Origin"),
-                (origin,),
-            )
+            .raw_request(Cow::Borrowed("taikoAuth_updateL1Origin"), (origin,))
             .await
-            .map(|origin| origin.map(Into::into))
             .map_err(Into::into)
     }
 
@@ -185,12 +176,8 @@ impl Client {
         signature: FixedBytes<65>,
     ) -> Result<Option<RpcL1Origin>> {
         self.l2_auth_provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(
-                Cow::Borrowed("taikoAuth_setL1OriginSignature"),
-                (block_id, signature),
-            )
+            .raw_request(Cow::Borrowed("taikoAuth_setL1OriginSignature"), (block_id, signature))
             .await
-            .map(|origin| origin.map(Into::into))
             .map_err(Into::into)
     }
 
@@ -391,7 +378,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
@@ -423,7 +411,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let err = engine_new_payload_v2_value(&payload, &sidecar)
@@ -442,7 +431,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();

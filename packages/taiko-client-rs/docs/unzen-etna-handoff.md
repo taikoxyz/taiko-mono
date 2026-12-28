@@ -6,7 +6,7 @@ its EL holds the last Unzen block S, stop it, and start `abci` on the same EL
 
 ## Required deployment inputs
 
-Use alethia-reth revision `951a55c40eb2063a83ab0b2ac1ad8e71fca2c933` or a compatible release.
+Use alethia-reth revision `c2c27508a3ca0f124047d5727694d0247ab44bbd` or a compatible release.
 Unzen uses Osaka and the V2 Engine methods. Etna uses Amsterdam blocks with
 `forkchoiceUpdatedV4`, `getPayloadV6` and `newPayloadV5`. The last Unzen block S keeps its original
 header. The first Etna block at S + 1 carries the block access list hash and slot number.
