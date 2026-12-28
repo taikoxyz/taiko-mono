@@ -146,6 +146,7 @@ def build(client, *, cutover=False):
     if cutover:
         (tests / "formal_rejoin").mkdir()
         shutil.copyfile(HERE / "cutover.rs", tests / "formal_rejoin/cutover.rs")
+        shutil.copyfile(HERE / "interrupted.rs", tests / "formal_rejoin/interrupted.rs")
         shutil.copyfile(HERE / "signer_progress.rs", tests / "formal_rejoin/signer_progress.rs")
         with (tests / "formal_rejoin.rs").open("a") as module:
             module.write('\n#[path = "formal_rejoin/cutover.rs"]\nmod cutover;\n')

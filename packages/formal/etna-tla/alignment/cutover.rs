@@ -1,6 +1,9 @@
 //! One validator, same execution node and identity, before and after a real recovery.
 //! Only the operator's installation is scripted. The old pair must exit by itself.
 
+#[path = "interrupted.rs"]
+mod interrupted;
+
 use abci::genesis::{GenesisConsensusParams, GenesisValidator};
 use test_harness::{init_signing_state, signing_state_path};
 
@@ -212,6 +215,7 @@ impl Timeline<'_> {
         commands: &mut [Commands],
         start: RecoveryStart,
         old_suffix: B256,
+        stops: interrupted::Stops,
     ) -> Result<()> {
         let f = self.f;
         let c = self.c;
@@ -266,6 +270,11 @@ impl Timeline<'_> {
         let rpc = &c.peers[0];
         let peer = &c.peers[1];
         let address = f.keys[0].address();
+        let installed = if stops.genesis {
+            Some(self.stop_app(&commands[0], &homes[0], &file, &archive, &start).await?)
+        } else {
+            None
+        };
         let launch = |i: usize| commands[i].start_recovered(&homes[i], "replacement");
         let mut local = launch(0).await?;
         let mut partner = launch(1).await?;
@@ -284,7 +293,7 @@ impl Timeline<'_> {
                 genesis.validators == validators,
             "recovered genesis does not match L1"
         );
-        // Keep this pair alive. Observe their first pending height without a restart.
+        // No third validator until the first pending height has been observed.
         let pending = observe(&homes[0], rpc, &file, &address, cut).await?;
         let vote = last_signed(&file)?;
         let disk = Store::new(homes[0].app.clone()).load()?.context("new generation")?;
@@ -297,6 +306,9 @@ impl Timeline<'_> {
                 fs::read_to_string(homes[0].home.join("data/cs.wal/validator-key"))? == address,
             "wrong first vote or domain"
         );
+        if let Some((original, state)) = installed {
+            ensure!(genesis == original && disk == state, "changed start after app interruption");
+        }
         local.running()?;
         partner.running()?;
         clean()?;
@@ -316,6 +328,10 @@ impl Timeline<'_> {
         )
         .await?;
 
+        if stops.pending {
+            self.restart_pair(&commands[0], &homes[0], &file, &archive, &mut local, &mut partner)
+                .await?;
+        }
         let mut third = launch(2).await?;
         wait_committed(rpc, cut + 2, &mut local).await?;
         wait_committed(peer, cut + 2, &mut partner).await?;
@@ -373,6 +389,7 @@ async fn timeline(
     c: &mut ContractConsensus,
     cancel: u64,
     retry: u64,
+    stops: interrupted::Stops,
 ) -> Result<Vec<Reading>> {
     let mut commands: Vec<_> =
         (0..3).map(|i| Commands::for_node(f, c, i)).collect::<Result<_>>()?;
@@ -416,17 +433,17 @@ async fn timeline(
     let signer = old_signer(c, f, &old, cut)?;
     let mut trace = Timeline { f, c, old, signer, cancel, retry, rows: Vec::new() };
     let start = trace.retire(&commands[0], id).await?;
-    trace.replace(&mut commands, start, old_suffix).await?;
+    trace.replace(&mut commands, start, old_suffix, stops).await?;
     Ok(trace.rows)
 }
 
-async fn exercise(cancel: u64, retry: u64) -> Result<()> {
+async fn exercise(cancel: u64, retry: u64, stops: interrupted::Stops) -> Result<()> {
     ensure!(env::current_dir()? == Path::new(env!("CARGO_MANIFEST_DIR")), "wrong staged client");
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(4, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
     let mut c = f.start_consensus().await?;
-    let result = timeline(&f, &mut c, cancel, retry).await;
+    let result = timeline(&f, &mut c, cancel, retry, stops).await;
     c.stop().await?;
     println!("ETNA {}", serde_json::to_string(&result?)?);
     Ok(())
@@ -435,13 +452,13 @@ async fn exercise(cancel: u64, retry: u64) -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn retry() -> Result<()> {
-    exercise(0, 1).await
+    exercise(0, 1, interrupted::Stops::default()).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "docker"]
 async fn invalidate() -> Result<()> {
-    exercise(1, 0).await
+    exercise(1, 0, interrupted::Stops::default()).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -449,5 +466,5 @@ async fn invalidate() -> Result<()> {
 async fn from_model() -> Result<()> {
     let [cancel, retry]: [u64; 2] = serde_json::from_str(&env::var("ETNA_CUTOVER")?)?;
     ensure!(cancel == retry && retry <= 1, "unknown cutover");
-    exercise(cancel, retry).await
+    exercise(cancel, retry, interrupted::Stops::default()).await
 }

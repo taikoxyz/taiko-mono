@@ -17,6 +17,7 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 TRACE_SUPPORT = (
     HERE / "AnchorClock.tla", HERE / "UpgradeSchedule.tla", HERE / "ArchiveTrace.tla",
+    HERE / "CutoverTrace.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
     HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
     HERE / "PressureSteps.tla", HERE / "LanderStep.tla",
@@ -174,6 +175,11 @@ def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):
     if "Model checking completed. No error has been found." not in output:
         raise SystemExit(f"Incomplete TLC run\n{output[-1000:]}")
 
+    return parse_traces(output, row_type)
+
+
+def parse_traces(output, row_type):
+    """Decode the distinct public histories from a completed TLC run."""
     # Many paths through internal node steps have the same public history.
     traces = set()
     for line in output.splitlines():

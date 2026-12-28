@@ -19,13 +19,13 @@ DRIVEN = {(0, 0), (1, 1)}
 NATIVE = {(0, 1): "retry", (1, 0): "invalidate"}
 
 
-def schedule(rows):
+def schedule(rows, before=(), after=()):
     if not rows or any(row[:2] != rows[0][:2] for row in rows):
         raise SystemExit("Empty or mixed cutover inputs")
     cancel, retry = rows[0][:2]
     if (cancel, retry) not in DRIVEN and (cancel, retry) not in NATIVE:
         raise SystemExit("Unknown cutover inputs")
-    events = (1,) + (2,) * cancel + (3,) + (4,) * retry + (5, 6, 7)
+    events = (1,) + (2,) * cancel + (3,) + (4,) * retry + (5,) + before + (6,) + after + (7,)
     if tuple(row.event for row in rows) != events:
         raise SystemExit("Missing, repeated or reordered cutover events")
     return cancel, retry
@@ -34,12 +34,17 @@ def schedule(rows):
 def project(rows):
     """Keep the old tip distinct from c, c+1 and the confirming successor c+2."""
     schedule(rows)
+    return project_samples(rows)
+
+
+def project_samples(rows):
     cut, tip = rows[0].cut, rows[0].local
     if cut == 0 or tip < cut + 3:
         raise SystemExit("Expected an unsettled suffix past the new successor")
     heights = {0: 0, cut: 1, cut + 1: 2, cut + 2: 3, tip: 4}
     samples = {1: (tip, tip, 0), 2: (tip, tip, 0), 3: (tip, 0, 0), 4: (tip, 0, 0),
-               5: (0, 0, 0), 6: (cut, 0, cut + 1), 7: (cut + 1, cut + 2, cut + 1)}
+               5: (0, 0, 0), 6: (cut, 0, cut + 1), 7: (cut + 1, cut + 2, cut + 1),
+               8: (cut, 0, 0), 9: (cut, 0, cut + 1), 10: (cut, 0, cut + 1)}
     result = []
     for row in rows:
         if (row.cut != cut or row.start not in (0, cut) or
@@ -50,10 +55,10 @@ def project(rows):
     return tuple(result)
 
 
-def index(histories, expected):
+def index(histories, expected, key_for=schedule):
     logs = {}
     for rows in histories:
-        key = schedule(rows)
+        key = key_for(rows)
         if key not in expected or key in logs:
             raise SystemExit(f"Unexpected or duplicate cutover inputs {key}")
         logs[key] = rows
@@ -104,7 +109,7 @@ def observe(client, executable, pins, model=None, traces=False):
 
 def sources():
     paths = (*HERE.glob(f"{MODULE}.*"), HERE / "cutover.rs", HERE / "cutover.py",
-             HERE / "signer_progress.rs")
+             HERE / "signer_progress.rs", HERE / "interrupted.rs")
     return {**rejoin.sources(), **{path: path.read_bytes() for path in paths}}
 
 
