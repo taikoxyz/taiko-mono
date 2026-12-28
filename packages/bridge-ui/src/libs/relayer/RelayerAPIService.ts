@@ -1,19 +1,23 @@
-import { getTransactionReceipt, readContract } from '@wagmi/core';
+import { getTransactionReceipt, readContracts } from '@wagmi/core';
 import axios from 'axios';
 import { Buffer } from 'buffer';
 import {
+  type Abi,
   type Address,
   decodeAbiParameters,
   decodeEventLog,
   decodeFunctionData,
+  encodeAbiParameters,
+  getAbiItem,
   getAddress,
   type Hash,
   type Hex,
+  keccak256,
   numberToHex,
   type TransactionReceipt,
 } from 'viem';
 
-import { bridgeAbi } from '$abi';
+import { bridgeAbi, signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
 import { apiService } from '$config';
 import { type BridgeTransaction, type Message, MessageStatus } from '$libs/bridge';
@@ -46,6 +50,55 @@ import {
 } from './types';
 
 const log = getLogger('RelayerAPIService');
+
+// The same address on every chain that has it. Listed here: Ethereum, Hoodi, Taiko and Taiko Hoodi.
+const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const MULTICALL3_CHAIN_IDS = new Set([1, 560048, 167000, 167013]);
+const MULTICALL3_CALLDATA_BYTES = 4096;
+const RECEIPTS_AT_ONCE = 50;
+
+type ContractRead = { address: Address; abi: Abi; chainId: number; functionName: string; args: readonly unknown[] };
+
+/**
+ * @dev Reads the contracts of a whole page together. One eth_call per row made a long history
+ *      hundreds of calls at once, enough for the RPC gateway to refuse some of them.
+ */
+const _readTogether = (contracts: ContractRead[]) => {
+  const hasMulticall3 = contracts.every(({ chainId }) => MULTICALL3_CHAIN_IDS.has(chainId));
+
+  // Without an address wagmi reads each contract on its own, which is what a local chain needs
+  return readContracts(config, {
+    contracts,
+    batchSize: MULTICALL3_CALLDATA_BYTES,
+    ...(hasMulticall3 && { multicallAddress: MULTICALL3_ADDRESS }),
+  });
+};
+
+/**
+ * @dev Runs the task for at most RECEIPTS_AT_ONCE items at a time, because an RPC limit can refuse
+ *      part of a larger burst of receipt reads. The results keep the order of the items.
+ */
+const _inReceiptGroups = async <T, R>(items: T[], task: (item: T) => Promise<R>): Promise<R[]> => {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += RECEIPTS_AT_ONCE) {
+    results.push(...(await Promise.all(items.slice(i, i + RECEIPTS_AT_ONCE).map(task))));
+  }
+  return results;
+};
+
+/**
+ * @dev Whether a relayer row pairs a message with its own hash, computed as Bridge.hashMessage does.
+ */
+const _matchesHash = (message: Message, msgHash: Hash): boolean => {
+  const [messageParameter] = getAbiItem({ abi: bridgeAbi, name: 'hashMessage' }).inputs;
+  try {
+    const encoded = encodeAbiParameters([{ type: 'string' }, messageParameter], ['TAIKO_MESSAGE', message]);
+    return keccak256(encoded) === msgHash?.toLowerCase();
+  } catch (error) {
+    log('Could not hash the relayer message', { error, msgHash });
+    return false;
+  }
+};
 
 const relayerMessageIntegerFields = ['Fee', 'Value', 'Id', 'SrcChainId', 'DestChainId', 'amount', 'fee'];
 // The whole numeric token is matched, not just its leading digits. These fields come off Go
@@ -384,32 +437,67 @@ export class RelayerAPIService {
     return fallbackDetails;
   }
 
-  private static async _getBridgeMessageStatus({
-    msgHash,
-    srcChainId,
-    destChainId,
-  }: {
-    msgHash: Hash;
-    srcChainId: number;
-    destChainId: number;
-  }) {
-    const bridgeAddress = routingContractsMap[Number(destChainId)]?.[Number(srcChainId)]?.bridgeAddress;
+  /**
+   * @dev The rows whose message the source chain has sent, exactly as the relayer describes it. The
+   *      hash alone does not prove that: a reorg leaves rows behind whose transaction ended up
+   *      sending another message.
+   *
+   * @return sent The rows that the source chain confirms
+   * @return unread The rows that it could not be asked about
+   */
+  private static async _findSentMessages(bridgeTxs: BridgeTransaction[]) {
+    const reads = bridgeTxs.flatMap((bridgeTx) => {
+      const { message, msgHash } = bridgeTx;
+      const srcChainId = Number(bridgeTx.srcChainId);
+      const route = routingContractsMap[srcChainId]?.[Number(bridgeTx.destChainId)];
+      if (!route || !message || !_matchesHash(message, msgHash)) return [];
 
-    if (!bridgeAddress) {
-      // The caller drops the transaction when this returns undefined, so warn rather than debug-log: a route
-      // that silently disappears from the config would otherwise erase transactions with no trace.
-      console.warn('No bridge route configured for message status', { msgHash, srcChainId, destChainId });
-      return;
-    }
-
-    const result = await readContract(config, {
-      address: bridgeAddress,
-      abi: bridgeAbi,
-      chainId: Number(destChainId),
-      functionName: 'messageStatus',
-      args: [msgHash],
+      const contract: ContractRead = {
+        address: route.signalServiceAddress,
+        abi: signalServiceAbi,
+        chainId: srcChainId,
+        functionName: 'isSignalSent',
+        args: [route.bridgeAddress, msgHash],
+      };
+      return [{ bridgeTx, contract }];
     });
-    return result as MessageStatus;
+
+    const results = await _readTogether(reads.map(({ contract }) => contract));
+    const rowsWhere = (matches: (read: (typeof results)[number]) => boolean) =>
+      new Set(reads.filter((_, index) => matches(results[index])).map(({ bridgeTx }) => bridgeTx));
+
+    return {
+      sent: rowsWhere(({ result }) => result === true),
+      unread: rowsWhere(({ status }) => status === 'failure'),
+    };
+  }
+
+  private static async _readMessageStatuses(bridgeTxs: BridgeTransaction[]) {
+    const reads = bridgeTxs.flatMap((bridgeTx) => {
+      const { msgHash } = bridgeTx;
+      const srcChainId = Number(bridgeTx.srcChainId);
+      const destChainId = Number(bridgeTx.destChainId);
+      const address = routingContractsMap[destChainId]?.[srcChainId]?.bridgeAddress;
+
+      if (!address) {
+        // The transaction is dropped here, so warn rather than debug-log: a route that silently
+        // disappears from the config would otherwise erase transactions with no trace.
+        console.warn('No bridge route configured for message status', { msgHash, srcChainId, destChainId });
+        return [];
+      }
+
+      const contract: ContractRead = {
+        address,
+        abi: bridgeAbi,
+        chainId: destChainId,
+        functionName: 'messageStatus',
+        args: [msgHash],
+      };
+      return [{ bridgeTx, contract }];
+    });
+
+    const results = await _readTogether(reads.map(({ contract }) => contract));
+    return reads.map(({ bridgeTx }, index) => ({ bridgeTx, read: results[index] }));
   }
 
   private readonly baseUrl: string;
@@ -512,21 +600,59 @@ export class RelayerAPIService {
       })
       .filter((tx): tx is BridgeTransaction => tx !== null);
 
-    const txsPromises = txs.map(async (bridgeTx) => {
+    const skipFailed = ({ msgHash, srcTxHash }: BridgeTransaction, error: unknown) => {
+      failedTxs.push({ msgHash, srcTxHash });
+      log('Skipping transaction that failed to enhance', { error, srcTxHash });
+    };
+
+    const { sent, unread } = await RelayerAPIService._findSentMessages(txs);
+
+    const enhancedTxs = await _inReceiptGroups(txs, async (bridgeTx) => {
       if (!bridgeTx) return;
       try {
-        return await RelayerAPIService._enhanceTransaction(bridgeTx, address);
+        const needsReceipt = !sent.has(bridgeTx) && !unread.has(bridgeTx);
+        return await RelayerAPIService._enhanceTransaction(bridgeTx, address, needsReceipt);
       } catch (error) {
         // One failing RPC read must not reject the surrounding Promise.all and wipe the list
-        failedTxs.push({ msgHash: bridgeTx.msgHash, srcTxHash: bridgeTx.srcTxHash });
-        log('Skipping transaction that failed to enhance', { error, srcTxHash: bridgeTx.srcTxHash });
+        skipFailed(bridgeTx, error);
         return;
       }
     });
 
-    const enhanced: BridgeTransaction[] = (await Promise.all(txsPromises)).filter((tx): tx is BridgeTransaction =>
-      Boolean(tx),
-    ); // Removes undefined values
+    const withReceipts = enhancedTxs.filter((tx): tx is BridgeTransaction => Boolean(tx)); // Removes undefined values
+
+    const statuses = await RelayerAPIService._readMessageStatuses(withReceipts);
+
+    // One refused read leaves many rows unconfirmed. Any status other than NEW proves that the message
+    // was sent, so only the NEW ones need a receipt.
+    const unconfirmed = statuses.filter(
+      ({ bridgeTx, read }) => unread.has(bridgeTx) && read.result === MessageStatus.NEW,
+    );
+    const dropped = new Set<BridgeTransaction>();
+    await _inReceiptGroups(unconfirmed, async ({ bridgeTx }) => {
+      const { msgHash } = bridgeTx;
+      try {
+        const row = await RelayerAPIService._enhanceTransaction(bridgeTx, address, true);
+        if (row?.msgHash.toLowerCase() === msgHash.toLowerCase()) return;
+        // The status above belongs to the message that the receipt replaced
+        if (row) skipFailed(row, 'the receipt holds another message');
+      } catch (error) {
+        skipFailed(bridgeTx, error);
+      }
+      dropped.add(bridgeTx);
+    });
+
+    const enhanced: BridgeTransaction[] = [];
+    for (const { bridgeTx, read } of statuses) {
+      if (dropped.has(bridgeTx)) continue;
+      if (read.status === 'failure') {
+        skipFailed(bridgeTx, read.error);
+        continue;
+      }
+      bridgeTx.msgStatus = read.result as MessageStatus;
+      bridgeTx.status = read.result as MessageStatus;
+      enhanced.push(bridgeTx);
+    }
 
     // A second dedupe, now that each row carries the message hash its receipt log proves.
     // Both are needed and neither subsumes the other: the filter above cannot tell a
@@ -651,12 +777,18 @@ export class RelayerAPIService {
   private static async _enhanceTransaction(
     bridgeTx: BridgeTransaction,
     address: Address,
+    needsReceipt: boolean,
   ): Promise<BridgeTransaction | undefined> {
     {
       const senderMatch = getAddress(bridgeTx.from) === getAddress(address);
       const receiverMatch = bridgeTx.message && getAddress(bridgeTx.message.destOwner) === getAddress(address);
 
       if (!senderMatch && !receiverMatch) return;
+
+      // Only a claim needs the exact block, so isTransactionProcessable reads the receipt for it
+      if (bridgeTx.message && !needsReceipt) {
+        return Object.assign(bridgeTx, RelayerAPIService._getAssetDetailsFromMessage(bridgeTx.message));
+      }
 
       const { destChainId, srcChainId, srcTxHash } = bridgeTx;
 
@@ -720,18 +852,6 @@ export class RelayerAPIService {
       }
 
       if (!bridgeTx.msgHash) return; //todo: handle this case
-
-      const msgStatus = await RelayerAPIService._getBridgeMessageStatus({
-        msgHash: bridgeTx.msgHash,
-        srcChainId: Number(bridgeTx.srcChainId),
-        destChainId: Number(bridgeTx.destChainId),
-      });
-
-      if (msgStatus === undefined) return;
-
-      // Update the status
-      bridgeTx.msgStatus = msgStatus;
-      bridgeTx.status = msgStatus;
 
       return bridgeTx;
     }

@@ -29,10 +29,17 @@ const MESSAGE_SENT_EVENT_TOPIC = '0xe33fd33b4f45b95b1c196242240c5b5233129d724b57
 vi.mock('axios');
 vi.mock('@wagmi/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@wagmi/core')>();
+  const readContract = vi.fn();
   return {
     ...actual,
     getTransactionReceipt: vi.fn(),
-    readContract: vi.fn(),
+    readContract,
+    readContracts: async (config: unknown, { contracts }: { contracts: unknown[] }) =>
+      (await Promise.allSettled(contracts.map((contract) => readContract(config, contract)))).map((read) =>
+        read.status === 'fulfilled'
+          ? { status: 'success', result: read.value }
+          : { status: 'failure', error: read.reason },
+      ),
   };
 });
 vi.mock('@web3modal/wagmi');
