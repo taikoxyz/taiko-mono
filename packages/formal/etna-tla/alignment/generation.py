@@ -105,6 +105,52 @@ def controls(logs):
     return bad
 
 
+RecoveredRow = namedtuple("RecoveredRow", "mode step generation head target matched ready fatal outcome")
+# The old process is outside this comparison. InitChain (1) publishes no
+# trust target. A missing read (2) can precede the definitive reply (3).
+# The driver requests the first new commit (4) only on the matching path.
+RECOVERED_INPUTS = {
+    (mode, 1, *wait, 3, *((4,) if mode == 1 else ()))
+    for mode in (1, 2, 3) for wait in ((), (2,))
+}
+
+
+def recovered_controls(logs):
+    for schedule, rows in logs.items():
+        yield changed(rows, 0, generation=0)
+        yield changed(rows, 0, ready=1)
+        yield changed(rows, 0, target=6)
+        if schedule[2] == 2:
+            yield changed(rows, 1, target=0)
+            yield changed(rows, 1, fatal=1)
+            yield changed(rows, 1, matched=1, ready=1)
+        if schedule[0] == 1:
+            yield rows[:-1]
+            yield changed(rows, -2, matched=0)
+            yield changed(rows, -2, ready=0)
+            yield changed(rows, head=6)
+            yield changed(rows, target=7)
+        else:
+            yield changed(rows, fatal=0)
+            yield changed(rows, matched=1, ready=1, fatal=0, outcome=3)
+            yield changed(rows, fatal=0, outcome=2)
+
+
+def verify_recovered(jar, client, traces):
+    module = "RecoveredTrace"
+    scenario = "RecoveryGeneration"
+    model = index(tlc(jar, scenario, module=module, row_type=RecoveredRow), RECOVERED_INPUTS)
+
+    def observe(schedules):
+        rows = replay(client, "recovered::replay", schedules)
+        return index((typed(history, RecoveredRow) for history in rows), RECOVERED_INPUTS)
+
+    independent = observe(None)
+    actual = observe(model.keys())
+    compare(jar, scenario, module, RecoveredRow, model, actual, independent,
+            recovered_controls, traces, peer="ABCI")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("jar", type=Path)
@@ -118,6 +164,7 @@ def main():
     model = index(tlc(jar, "Generation", module="GenerationTrace", row_type=Row), SCHEDULES)
     with TemporaryDirectory() as temp, protocol(revision, "GenerationTrace.t.sol") as work:
         client = stage(Path(temp), revision)
+        verify_recovered(jar, client, args.traces)
         stock_consensus(client / "tools/etna-comet", "--pin-only")
         build_launcher(client, extra=("rotation_test.go", "generation_test.go"))
         driven = observe(work, client, model)

@@ -21,28 +21,30 @@ possible states, code lines or correctness obligations covered.
 
 ## Review by behavior
 
-| SPEC and behavior                                   | Model | Code | Example evidence                                                                                            | Next gap                                                                                      |
-| --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| §3.1–3.4 Proposal, vote and decision                |     3 |    2 | [ProposalWait and FinalizeHandover](alignment/wait_vote.py)                                                 | More rounds and deliveries across a handover                                                  |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    2 | [Anchor and Checkpoint](alignment/client.py)                                                                | Repeat the error classification with the live L1 adapter                                      |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                        | Move the timing overlap into a live multi-node run                                            |
-| §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                                     | Repeat with delivery delays across successive full stores                                     |
-| §4.4 DAO forfeiture                                 |     0 |    0 | No dedicated scenario                                                                                       | Follow a forfeiture through the next two committee snapshots                                  |
-| §§5.1–5.3 Payload publication and EL reconstruction |     1 |    0 | [Settlement inputs](Settlement.tla) treat proof and blob identities symbolically                            | Observe reconstruction from published bytes through EL import                                 |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py)                                                           | Compare the same history from batch selection through client observation of the landed result |
-| §§6.2, 6.4 Proof availability and backpressure      |     2 |    1 | [Backpressure](alignment/client.py) and [RosterProgress](alignment/progress.py) exercise the consumer       | Connect proof availability, submission and a subsequent height limit                          |
-| §8 Halt, recovery authority and generation switch   |     2 |    1 | [Generation](alignment/generation.py) and [rejoin](alignment/rejoin.py) exercise parts of the recovery flow | Replay the same discovery, install and first vote sequence through the fixed-checkpoint model |
-| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    2 | [StateSync and JoinRefresh](alignment/sync.py)                                                              | Carry a second target advance through restart and history retention                           |
-| §9.1 Consensus history, WAL and app restart         |     3 |    2 | [CommitStorage](alignment/storage.py) and [WalReplay](alignment/restart.py)                                 | Follow retained history through an evidence request after pruning                             |
-| §10 Initial startup                                 |     1 |    1 | [Genesis and landed startup](alignment/join.py)                                                             | Model the initial deployment and the first bootstrap as a single sequence                     |
-| §10.1 Protocol upgrade                              |     0 |    0 | No dedicated scenario                                                                                       | Follow old and new rules across activation and restart                                        |
+| SPEC and behavior                                   | Model | Code | Example evidence                                                                                      | Next gap                                                                                      |
+| --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| §3.1–3.4 Proposal, vote and decision                |     3 |    2 | [ProposalWait and FinalizeHandover](alignment/wait_vote.py)                                           | More rounds and deliveries across a handover                                                  |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    2 | [Anchor and Checkpoint](alignment/client.py)                                                          | Repeat the error classification with the live L1 adapter                                      |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                  | Move the timing overlap into a live multi-node run                                            |
+| §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                               | Repeat with delivery delays across successive full stores                                     |
+| §4.4 DAO forfeiture                                 |     0 |    0 | No dedicated scenario                                                                                 | Follow a forfeiture through the next two committee snapshots                                  |
+| §§5.1–5.3 Payload publication and EL reconstruction |     1 |    0 | [Settlement inputs](Settlement.tla) treat proof and blob identities symbolically                      | Observe reconstruction from published bytes through EL import                                 |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py)                                                     | Compare the same history from batch selection through client observation of the landed result |
+| §§6.2, 6.4 Proof availability and backpressure      |     2 |    1 | [Backpressure](alignment/client.py) and [RosterProgress](alignment/progress.py) exercise the consumer | Connect proof availability, submission and a subsequent height limit                          |
+| §8 Halt, recovery authority and generation switch   |     2 |    2 | [Reacquire trust](alignment/recovered.rs) and [rejoin](alignment/rejoin.py)                           | Follow shutdown, operator installation and the first vote in one history                      |
+| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    2 | [StateSync and JoinRefresh](alignment/sync.py)                                                        | Carry a second target advance through restart and history retention                           |
+| §9.1 Consensus history, WAL and app restart         |     3 |    2 | [CommitStorage](alignment/storage.py) and [WalReplay](alignment/restart.py)                           | Follow retained history through an evidence request after pruning                             |
+| §10 Initial startup                                 |     1 |    1 | [Genesis and landed startup](alignment/join.py)                                                       | Model the initial deployment and the first bootstrap as a single sequence                     |
+| §10.1 Protocol upgrade                              |     0 |    0 | No dedicated scenario                                                                                 | Follow old and new rules across activation and restart                                        |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and
 runners. `FullNodeResume` runs inside the second window of [JoinTrace](alignment/JoinTrace.tla).
-[GenerationTrace](alignment/GenerationTrace.tla) shares rules with `RecoveryGeneration`.
-Its input is a different state machine. The [CometBFT check](comet/check.py) for
-`ProposerRestore` is a separate experiment. Neither of these last two links establishes a
-two-way replay of that configuration.
+The generation runner uses [RecoveredTrace](alignment/RecoveredTrace.tla) for
+`RecoveryGeneration` and [GenerationTrace](alignment/GenerationTrace.tla) for a
+separate staking comparison. The [CometBFT check](comet/check.py) for
+`ProposerRestore` is a separate experiment with its own inputs. It supplies
+the observed proposer choices used in the model. It does not replay that
+configuration in both directions.
 
 ## What to track alongside the two columns
 

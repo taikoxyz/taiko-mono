@@ -14,6 +14,7 @@ mod late_wire;
 mod limit;
 mod pressure;
 mod progress;
+mod recovered;
 mod restart;
 mod roster_wire;
 mod rotation;

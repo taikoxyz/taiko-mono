@@ -105,7 +105,7 @@ how to read indirect comparisons and the two directions of replay.
 | [ParentReplay](ParentReplay.cfg)             | Can the handshake recover 45 when the app and EL disagree on the committed tip?              | `NoPrefixCommit`, `NoReplayPrune`                          | [`execution`](alignment/execution.py)                  |
 | [ReplayRestart](ReplayRestart.cfg)           | Which blocks does the app execute after an interruption during replay?                       | `NoUseSaved`, `NoRedoAfterPersist`                         | [`execution`](alignment/execution.py)                  |
 | [WalReplay](WalReplay.cfg)                   | What does a validator prevote on restart if its signing file survives but its lock is lost?  | `NoKeptLock`, `NoBelowThird`, `NoUnlock`                   | [`restart`](alignment/restart.py)                      |
-| [RecoveryGeneration](RecoveryGeneration.cfg) | How does a generation change at the same height affect the key?                              | `NoQuietRecovery`, `NoStartMatch`, `NoBothDomains`         | [`generation`](alignment/generation.py) (shared rules) |
+| [RecoveryGeneration](RecoveryGeneration.cfg) | How does a generation change at the same height affect the key?                              | `NoQuietRecovery`, `NoStartMatch`, `NoBothDomains`         | [`generation`](alignment/generation.py) (from startup) |
 | [Settlement](Settlement.cfg)                 | Can the original proof and blobs still land after another submitter advances the checkpoint? | `NoFirstCut`, `NoSecondCut`, `NoSuffixBlobs`               | [`check`](alignment/check.py)                          |
 | [RecoveryRace](RecoveryRace.cfg)             | What changes when recovery executes before a pending landing?                                | `NoLandFirst`, `NoRecoverFirst`, `NoNewLanding`            | [`check`](alignment/check.py)                          |
 | [StateSync](StateSync.cfg)                   | Can a node join a halted chain or recover from an interrupted bootstrap?                     | `NoHaltedTip`, `NoBlockReplay`, `NoMovingTarget`           | [`sync`](alignment/sync.py)                            |
@@ -3056,6 +3056,48 @@ The first new block at 42 anchors to R (L1 height 102). A alone has
 power at 42 and 43. Each full chain ID has its own signing state.
 `NoDomainRetry` checks the launcher's choice of domain. In
 `NoBothDomains` the old and new files both retain a precommit at 44.
+
+#### Can a new generation trust the retained landing?
+
+Run `python3 alignment/generation.py "$TLA2TOOLS_JAR" --traces`. Before the
+separate staking comparison this command checks the `RecoveryGeneration`
+suffix from installation through the first new commit.
+
+[RecoveredTrace](alignment/RecoveredTrace.tla) follows the poll branch of
+the shared model, keeping the checkpoint fixed at 41. The
+[ABCI fixture](alignment/recovered.rs) uses a
+[test helper](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/init.rs#L157-L172)
+to install the start at height 6 and invoke `InitChain` directly.
+The initial state and the latest L1 view have the
+same checkpoint. Only the later view's retained EL or Comet word varies.
+Each case runs directly and after a missing record read.
+
+| Step        | Observation                                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 1           | Installation starts generation 1 at height 6 without a trust target.                                                          |
+| 2, optional | The read at L1 block 120 is unavailable. The target remains 6 and the app waits.                                              |
+| 3           | Both hashes match in mode 1. In modes 2 and 3 the EL or Comet word differs, respectively. The app halts and saves the reason. |
+| 4, mode 1   | The app accepts and commits block 7. The worker still trusts checkpoint 6.                                                    |
+
+Each row reports mode, step, generation, persisted height, target height
+(0 before the poll), retained Comet hash match, readiness, fatal evidence
+and result. Results 1 through 5 mean installed, waiting, matched, halted
+and committed. The comparison checks the stored state after every step.
+It maps the model's revocation to fatal evidence in the app. The model
+does not represent the file write itself.
+
+The Rust test asserts that the worker has no target after installation.
+The shared model already has `c.final = Origin` at that point. The
+projection uses 0 for the unpolled worker, so it cannot establish when
+the app publishes the target. The driver requests a commit only after a
+match. It does not test whether ABCI would reject an earlier commit.
+
+Each direction uses the same six schedules and 17 observations. The
+reverse run checks 49 altered histories. The fixture uses a mock EL and
+L1. Its first new block anchors at L1 block 120, after recovery at 100.
+The model uses the recovery block itself. The projection compares the
+retained height and trust decision. It omits the exact anchor number,
+old process exit, operator installation procedure and signing files.
 
 ## Joining at a landed checkpoint
 
