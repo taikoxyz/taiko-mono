@@ -297,6 +297,15 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Payload(
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	return s.handleUnsafeL2Payload(ctx, from, msg)
+}
+
+// handleUnsafeL2Payload handles a payload from a peer or from the cache. The caller holds s.mutex.
+func (s *PreconfBlockAPIServer) handleUnsafeL2Payload(
+	ctx context.Context,
+	from peer.ID,
+	msg *eth.ExecutionPayloadEnvelope,
+) error {
 	start := time.Now()
 	defer func() {
 		elapsedMs := time.Since(start).Milliseconds()
@@ -1104,6 +1113,9 @@ func (s *PreconfBlockAPIServer) validateExecutionPayload(
 // ImportPendingBlocksFromCache tries to insert pending blocks from the cache,
 // if there is no payload in the cache, it will skip the operation.
 func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
 	latestPayload := s.envelopesCache.getLatestEnvelope()
 	if latestPayload == nil {
 		log.Info("No envelopes in cache, skip importing from cache")
@@ -1117,7 +1129,7 @@ func (s *PreconfBlockAPIServer) ImportPendingBlocksFromCache(ctx context.Context
 		"latestPayloadParentHash", latestPayload.Payload.ParentHash.Hex(),
 	)
 
-	return s.OnUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
+	return s.handleUnsafeL2Payload(ctx, "", &eth.ExecutionPayloadEnvelope{
 		ExecutionPayload:  latestPayload.Payload,
 		Signature:         latestPayload.Signature,
 		IsForcedInclusion: &latestPayload.IsForcedInclusion,
