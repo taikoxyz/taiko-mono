@@ -131,10 +131,9 @@ impl Raiko2ProofProvider {
         verifier_id: u8,
     ) -> Result<SubProof, ProofError> {
         let job = serde_json::json!({ "proof_type": proof_type, "job": host_request(batch) });
-        let submitted = self.call(proof_type, Method::POST, "v4/proof/etna", Some(&job)).await?;
-        let path = format!("v4/tasks/{}", submitted.task_id);
+        let mut task = self.call(proof_type, Method::POST, "v4/proof/etna", Some(&job)).await?;
+        let path = format!("v4/tasks/{}", task.task_id);
         loop {
-            let task = self.call(proof_type, Method::GET, &path, None).await?;
             let reason = || {
                 format!(
                     "Raiko2 {proof_type} task {} {}: {}",
@@ -155,11 +154,12 @@ impl Raiko2ProofProvider {
                     if task.etna.as_ref().and_then(|etna| etna.error_code.as_deref()) ==
                         Some("resource_limit") =>
                 {
-                    return Err(ProofError::ResourceLimit)
+                    return Err(ProofError::ResourceLimit(reason()))
                 }
                 "failed" => return Err(ProofError::Temporary(reason())),
                 _ => tokio::time::sleep(self.config.poll_interval).await,
             }
+            task = self.call(proof_type, Method::GET, &path, None).await?;
         }
     }
 }
@@ -418,15 +418,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_repost_returns_finished_proofs_even_if_polls_are_refused() {
+        let batch = batch().await;
+        let (url, _) = serve(|request| match request.method.as_str() {
+            "POST" => {
+                let id = &request.json()["proof_type"];
+                let proof = if id == "sgx" { "0x07" } else { "0x09" };
+                (
+                    200,
+                    json!({"status":"ok","data":{"task_id":id,"status":"completed","proof":proof}}),
+                )
+            }
+            _ => (429, json!({"status":"error","error":"rate_limited"})),
+        })
+        .await;
+        let proof = provider(url).prove(&batch).await.unwrap();
+        let decoded = <Vec<SubProof>>::abi_decode(&proof).unwrap();
+        assert_eq!([&decoded[0].proof[..], &decoded[1].proof[..]], [[7], [9]]);
+    }
+
+    #[tokio::test]
     async fn either_failed_task_ends_the_proof_while_the_other_is_still_proving() {
         let batch = batch().await;
         for failing in ["sgx", "sp1"] {
-            let temporary =
-                ProofError::Temporary(format!("Raiko2 {failing} task {failing} failed: RPC error"));
+            let reason = format!("Raiko2 {failing} task {failing} failed: RPC error");
             for (code, expected) in [
-                (Some("resource_limit"), ProofError::ResourceLimit),
-                (Some("other"), temporary.clone()),
-                (None, temporary),
+                (Some("resource_limit"), ProofError::ResourceLimit(reason.clone())),
+                (Some("other"), ProofError::Temporary(reason.clone())),
+                (None, ProofError::Temporary(reason)),
             ] {
                 let (url, _) = serve(move |request| {
                     if request.method == "POST" {

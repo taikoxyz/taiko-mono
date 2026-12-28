@@ -238,9 +238,9 @@ impl Runner {
                         tracing::warn!(%reason, "lander batch cancelled by the prover; rebuilding");
                         return Ok(StepOutcome::Rebuild);
                     }
-                    Err(ProofError::ResourceLimit) => {
+                    Err(ProofError::ResourceLimit(reason)) => {
                         let blocks = batch.block_count();
-                        tracing::warn!(statement = %batch.statement_hash, blocks,
+                        tracing::warn!(%reason, statement = %batch.statement_hash, blocks,
                             "prover refused the batch due to a resource limit");
                         self.oversized = Some((CheckpointId::of(&batch.snapshot), blocks));
                         return Ok(StepOutcome::Rebuild);
