@@ -458,7 +458,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			)
 			return nil
 		}
-		s.envelopesCache.remove(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash)
 	}
 
 	// Check if the payload is valid.
@@ -474,6 +473,9 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
+
+	// If the block is still cached here, only the message matches the block hash.
+	s.envelopesCache.replace(envelopeFromMessage(msg))
 
 	// Check if we are ready to insert preconfirmation blocks.
 	if !s.syncReady {
@@ -634,7 +636,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Request(
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		// If any response for this hash was seen recently, skip ours.
+		// If a response that matches this hash was seen recently, skip ours.
 		if ts, ok := s.responseSeenCache.Get(hash); ok && time.Since(ts) < 10*time.Second {
 			log.Debug(
 				"Skip responding; recent response already seen",
