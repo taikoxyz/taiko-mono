@@ -21,8 +21,8 @@ possible states, code lines or correctness obligations covered.
 
 ## Review by behavior
 
-Across these 13 areas the model scores **29/39** and the code comparison
-scores **20/39**. Twelve areas have a model boundary or more. Nine have a
+Across these 13 areas the model scores **31/39** and the code comparison
+scores **22/39**. All 13 areas have a model boundary or more. Ten have a
 two-way comparison at level 2. No area meets the full integration bar at
 level 3 for code. Revisit these judgments when a boundary changes or
 additional paths are checked. Keep rerun status separate from the scores.
@@ -41,7 +41,7 @@ additional paths are checked. Keep rerun status separate from the scores.
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    2 | [StateSync and JoinRefresh](alignment/sync.py)                                                        | Carry a second target advance through restart and history retention                           |
 | §9.1 Consensus history, WAL and app restart         |     3 |    2 | [CommitStorage](alignment/storage.py) and [WalReplay](alignment/restart.py)                           | Follow retained history through an evidence request after pruning                             |
 | §10 Initial startup                                 |     1 |    1 | [Genesis and landed startup](alignment/join.py)                                                       | Model the initial deployment and the first bootstrap as a single sequence                     |
-| §10.1 Protocol upgrade                              |     0 |    0 | No dedicated scenario                                                                                 | Follow old and new rules across activation and restart                                        |
+| §10.1 Protocol upgrade                              |     2 |    2 | [UpgradeTrace](alignment/upgrade.py) follows the Inbox schedule through ABCI and a store reopen       | Resume with upgraded software and changing anchors                                            |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and
 runners. `FullNodeResume` runs inside the second window of [JoinTrace](alignment/JoinTrace.tla).

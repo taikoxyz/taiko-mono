@@ -20,6 +20,7 @@ mod roster_wire;
 mod rotation;
 mod snapshot;
 mod successor;
+mod upgrade;
 mod wait;
 mod wait_wire;
 

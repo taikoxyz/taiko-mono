@@ -4037,6 +4037,55 @@ networks. The reverse comparison rejects 458 altered histories,
 including exchanging the parents of the last two rows, matching just
 the imported ancestor, committing at restart and republishing the saved root.
 
+## When do new rules and a planned stop take effect?
+
+[Section 10.1](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L596-L609)
+uses two clocks. A ruleset applies according to the **candidate's timestamp**.
+A planned stop checks the **parent's timestamp**. With activation time
+`T = 1760008004`, the first anchor at L1 height 666 has time `T - 12`.
+The fixture then advances L2 time by two seconds per block.
+
+| Schedule                                   | Block 7 at T | Block 8 at T + 2    | Last commit in the example |
+| ------------------------------------------ | ------------ | ------------------- | -------------------------: |
+| Unsupported ruleset at T                   | Wait         | No request          |                          6 |
+| Stop at T                                  | Commit       | Stop                |                          7 |
+| Stop at T and unsupported ruleset at T + 2 | Commit       | Stop takes priority |                          7 |
+| Stop moved to T + 2                        | Commit       | Commit              |                          8 |
+| Schedule cancelled in time                 | Commit       | Commit              |      9, the end of the run |
+
+Run the [comparison](alignment/upgrade.py) after the Forge and Rust setup above.
+
+```sh
+python3 alignment/upgrade.py "$TLA2TOOLS_JAR" --traces
+```
+
+1. [UpgradeTrace](alignment/UpgradeTrace.tla) supplies two owner calls for each
+   of ten cases. [Forge](alignment/UpgradeTrace.t.sol) also runs the same grid
+   from its own inputs against the [Inbox proxy](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L314-L354).
+   With a minimum lead of 7,200 seconds an initial stop exactly that far
+   ahead is accepted. A later attempt to change the schedule at the lock
+   boundary is refused. Cancellation uses the maximum uint48 for the rules
+   time (represented by 10,000 in the trace) and zero for the stop time.
+2. The runner checks all four fields against the raw word in slot 260.
+   [The ABCI fixture](alignment/upgrade.rs) installs that final word in a
+   mocked L1 block. The first L2 block anchors it. Later blocks inherit it.
+   For each pair of writes, run once without interruption and once with a
+   fresh application on the committed store after height 6 (step 90).
+   These are 20 histories sharing the same ten pairs of calls.
+3. Check [the app's rule choice](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/rules/upgrade.rs),
+   proposal preparation, peer validation, committed height and persistent
+   halt evidence. When the app declines to propose, the fixture constructs
+   a peer proposal. It clears the preparation status first so that a stale
+   label cannot explain the peer rejection. After rejection it also injects a hypothetical
+   `FinalizeBlock` without a cached verdict. A planned stop then records a
+   fatal halt. An unsupported ruleset leaves the call pending for the
+   observed 15 seconds of virtual time. Neither path advances the store.
+
+The injected call makes no claim that peers decided a rejected proposal.
+The fixture uses a mocked execution engine and keeps the L1 anchor fixed.
+It does not run the governance timelock, replace a binary or show progress
+after operators install software for the new ruleset.
+
 ## Proposer selection after offline bootstrap
 
 [Issue #22547](https://github.com/taikoxyz/taiko-mono/issues/22547) tracks
