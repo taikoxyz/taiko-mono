@@ -55,7 +55,7 @@ const log = getLogger('RelayerAPIService');
 const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const MULTICALL3_CHAIN_IDS = new Set([1, 560048, 167000, 167013]);
 const MULTICALL3_CALLDATA_BYTES = 4096;
-const FALLBACK_RECEIPTS_AT_ONCE = 50;
+const RECEIPTS_AT_ONCE = 50;
 
 type ContractRead = { address: Address; abi: Abi; chainId: number; functionName: string; args: readonly unknown[] };
 
@@ -72,6 +72,18 @@ const _readTogether = (contracts: ContractRead[]) => {
     batchSize: MULTICALL3_CALLDATA_BYTES,
     ...(hasMulticall3 && { multicallAddress: MULTICALL3_ADDRESS }),
   });
+};
+
+/**
+ * @dev Runs the task for at most RECEIPTS_AT_ONCE items at a time, because an RPC limit can refuse
+ *      part of a larger burst of receipt reads. The results keep the order of the items.
+ */
+const _inReceiptGroups = async <T, R>(items: T[], task: (item: T) => Promise<R>): Promise<R[]> => {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += RECEIPTS_AT_ONCE) {
+    results.push(...(await Promise.all(items.slice(i, i + RECEIPTS_AT_ONCE).map(task))));
+  }
+  return results;
 };
 
 /**
@@ -595,7 +607,7 @@ export class RelayerAPIService {
 
     const { sent, unread } = await RelayerAPIService._findSentMessages(txs);
 
-    const txsPromises = txs.map(async (bridgeTx) => {
+    const enhancedTxs = await _inReceiptGroups(txs, async (bridgeTx) => {
       if (!bridgeTx) return;
       try {
         const needsReceipt = !sent.has(bridgeTx) && !unread.has(bridgeTx);
@@ -607,9 +619,7 @@ export class RelayerAPIService {
       }
     });
 
-    const withReceipts: BridgeTransaction[] = (await Promise.all(txsPromises)).filter((tx): tx is BridgeTransaction =>
-      Boolean(tx),
-    ); // Removes undefined values
+    const withReceipts = enhancedTxs.filter((tx): tx is BridgeTransaction => Boolean(tx)); // Removes undefined values
 
     const statuses = await RelayerAPIService._readMessageStatuses(withReceipts);
 
@@ -619,23 +629,18 @@ export class RelayerAPIService {
       ({ bridgeTx, read }) => unread.has(bridgeTx) && read.result === MessageStatus.NEW,
     );
     const dropped = new Set<BridgeTransaction>();
-    for (let i = 0; i < unconfirmed.length; i += FALLBACK_RECEIPTS_AT_ONCE) {
-      const group = unconfirmed.slice(i, i + FALLBACK_RECEIPTS_AT_ONCE);
-      await Promise.all(
-        group.map(async ({ bridgeTx }) => {
-          const { msgHash } = bridgeTx;
-          try {
-            const row = await RelayerAPIService._enhanceTransaction(bridgeTx, address, true);
-            if (row?.msgHash.toLowerCase() === msgHash.toLowerCase()) return;
-            // The status above belongs to the message that the receipt replaced
-            if (row) skipFailed(row, 'the receipt holds another message');
-          } catch (error) {
-            skipFailed(bridgeTx, error);
-          }
-          dropped.add(bridgeTx);
-        }),
-      );
-    }
+    await _inReceiptGroups(unconfirmed, async ({ bridgeTx }) => {
+      const { msgHash } = bridgeTx;
+      try {
+        const row = await RelayerAPIService._enhanceTransaction(bridgeTx, address, true);
+        if (row?.msgHash.toLowerCase() === msgHash.toLowerCase()) return;
+        // The status above belongs to the message that the receipt replaced
+        if (row) skipFailed(row, 'the receipt holds another message');
+      } catch (error) {
+        skipFailed(bridgeTx, error);
+      }
+      dropped.add(bridgeTx);
+    });
 
     const enhanced: BridgeTransaction[] = [];
     for (const { bridgeTx, read } of statuses) {
