@@ -15,9 +15,12 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
-TRACE_SUPPORT = (HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
-                 HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
-                 HERE / "PressureSteps.tla", HERE / "LanderStep.tla")
+TRACE_SUPPORT = (
+    HERE / "AnchorClock.tla", HERE / "UpgradeSchedule.tla", HERE / "ArchiveTrace.tla",
+    HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
+    HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
+    HERE / "PressureSteps.tla", HERE / "LanderStep.tla",
+)
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
 REVISION = "7de6b358ee250178aa9e867efa6304ca6768b9a6"
@@ -151,15 +154,23 @@ def check_modules(jar, sources):
     print(f"SANY checked {len(modules)} alignment modules", flush=True)
 
 
+@contextmanager
+def trace_run(jar, scenario, module, logs):
+    """Stage an isolated projection and the command to evaluate it."""
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        for path in [*HERE.parent.glob("*.tla"), *TRACE_SUPPORT, *HERE.glob(f"{module}.*")]:
+            shutil.copyfile(path, root / path.name)
+        (root / "TraceData.tla").write_text(trace_data(scenario, logs))
+        # Concurrent JVMs otherwise extract and delete the same standard TLA+ modules.
+        yield root, ["java", f"-Djava.io.tmpdir={temp}", "-Xmx256m", "-XX:+UseParallelGC",
+                     "-cp", str(jar), "tlc2.TLC", "-workers", "1", module]
+
+
 def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):
     """Export histories, or constrain Next to prefixes of observed histories."""
-    with TemporaryDirectory() as temp:
-        for path in [*HERE.parent.glob("*.tla"), *TRACE_SUPPORT, *HERE.glob(f"{module}.*")]:
-            shutil.copyfile(path, Path(temp, path.name))
-        Path(temp, "TraceData.tla").write_text(trace_data(scenario, logs))
-        # Concurrent JVMs otherwise extract and delete the same standard TLA+ modules.
-        output = run(["java", f"-Djava.io.tmpdir={temp}", "-Xmx256m", "-XX:+UseParallelGC", "-cp", str(jar),
-                      "tlc2.TLC", "-workers", "1", module], temp)
+    with trace_run(jar, scenario, module, logs) as (root, command):
+        output = run(command, root)
     if "Model checking completed. No error has been found." not in output:
         raise SystemExit(f"Incomplete TLC run\n{output[-1000:]}")
 

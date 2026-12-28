@@ -1,5 +1,5 @@
 ------------------------ MODULE AnchorTimeTrace --------------------------
-EXTENDS Etna, TLC, TraceData
+EXTENDS Etna, TLC, TraceData, AnchorClock
 VARIABLES trial, delta, ms, pause, suspect, history
 
 \* Refine a single call of confirm_anchor. Only the local RPC samples
@@ -35,12 +35,13 @@ Sample(reply) ==
 \* impossible timestamp contribute to the same five-second window.
 TooEarly ==
     /\ view.reply = "ok" /\ ~Final
-    /\ delta < (IF view.finalized = 100 THEN 12 ELSE 0) + (Target.number - view.finalized)
+    /\ ImpossibleTimestamp(IF view.finalized = 100 THEN 12 ELSE 0,
+                           view.finalized, delta, Target.number)
 OffChainRead == Verdict("X") = "halted" \/ TooEarly
 TraceInit ==
     /\ Init /\ cfg.l1 = "lag" /\ cfg.sameAnchor /\ cfg.peerX /\ cfg.elReady
     /\ \E pair \in InitialSamples : trial = pair[1] /\ delta = pair[2]
-    /\ ms = 0 /\ pause = 100
+    /\ ms = 0 /\ pause = RetryStart
     /\ suspect = <<>> /\ history = <<>>
 
 Compatible ==
@@ -53,16 +54,15 @@ TraceNext ==
     /\ UNCHANGED <<cfg,p,chain,f,c,s,inbox,jobs,boot,w,trial,delta>>
     /\ \E reply \in Allowed(Len(history)+1) :
           /\ view' = Sample(reply)
-          /\ suspect' = IF ~OffChainRead' THEN <<>>
-                        ELSE IF suspect = <<>> THEN <<ms>> ELSE suspect
+          /\ suspect' = Conflicts(suspect, ms, OffChainRead')
           /\ LET outcome == IF Confirmed' THEN 1
-                            ELSE IF OffChainRead' /\ ms >= Head(suspect') + 5000
+                            ELSE IF Persistent(suspect', ms)
                                  THEN IF TooEarly' THEN 2 ELSE 3
                                  ELSE 0
              IN history' = Append(history, <<trial,Len(history)+1,delta,reply,ms,
                    IF view'.reply = "ok" /\ ~Final' THEN view'.finalized-34 ELSE 0,
                    IF Final' THEN Target.number-34 ELSE 0, outcome>>)
-    /\ ms' = ms + pause /\ pause' = IF pause < 2500 THEN 2 * pause ELSE 5000
+    /\ ms' = ms + pause /\ pause' = NextPause(pause)
     /\ Compatible'
 
 Window ==
