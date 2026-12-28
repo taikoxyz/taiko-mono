@@ -888,7 +888,8 @@ func (c *Client) GetActivationBlockNumber(ctx context.Context) (*big.Int, error)
 }
 
 // findExecutionBlockNumberByTimestamp finds the first L1 block whose timestamp is greater than or equal to the given
-// timestamp. The L1 node may lack older blocks, but then the block must have exactly the given timestamp.
+// timestamp. L1 timestamps strictly increase, so the search ends at a block that has exactly the given timestamp. The
+// L1 node may lack older blocks, but then the block must have exactly the given timestamp.
 func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timestamp uint64) (*big.Int, error) {
 	found, err := c.L1.HeaderByNumber(ctx, nil)
 	if err != nil {
@@ -904,7 +905,7 @@ func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timest
 
 	var lookupErr error
 	low, high := uint64(0), found.Number.Uint64()
-	for low < high {
+	for low < high && found.Time != timestamp {
 		mid := low + (high-low)/2
 
 		header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(mid))
