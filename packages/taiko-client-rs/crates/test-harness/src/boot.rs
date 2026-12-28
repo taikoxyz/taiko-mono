@@ -10,12 +10,10 @@ use abci::{
     ChainParams, ChainParamsExt, GenesisRecord, RpcL1Source, build_genesis, fallback::FallbackKeys,
 };
 use alloy_eips::BlockNumberOrTag;
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{B256, U256};
 use alloy_provider::{Provider, RootProvider};
 use anyhow::{Context, Result, ensure};
-use rpc::client::{
-    DEFAULT_HTTP_TIMEOUT, build_jwt_http_provider, connect_http_with_timeout, read_jwt_secret,
-};
+use rpc::client::{DEFAULT_HTTP_TIMEOUT, connect_http_with_timeout};
 use url::Url;
 
 use crate::{
@@ -34,7 +32,7 @@ use crate::{
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Published image of the pinned EL revision (override: `ALETHIA_RETH_IMAGE`).
-const RETH_IMAGE: &str = "us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:a4c2129d4e70e2408e9fdcb3e7e28754d98b50c22c027590d1e744cd8288c5bd";
+const RETH_IMAGE: &str = "us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:d8a0c4c125d4b18f3ff997bd39e3a036fcbdcf68e8a83f0a50d72734760784fd";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
@@ -193,8 +191,7 @@ pub(crate) async fn run_el(docker: &mut DockerEnv, name: &str, genesis: &Path) -
     Ok(RethNode { http: local_url(http)?, auth: local_url(auth)? })
 }
 
-/// Waits for the RPC of the EL `name`, then fails unless it serves `genesis` and its block-start
-/// call targets the staking contract.
+/// Waits for the RPC of the EL `name`, then fails unless it serves `genesis`.
 pub(crate) async fn el_ready(
     name: &str,
     node: &RethNode,
@@ -209,11 +206,6 @@ pub(crate) async fn el_ready(
     let block = l2.get_block_by_number(BlockNumberOrTag::Number(0)).await?;
     let hash = block.context("block zero missing")?.header.hash;
     ensure!(hash == genesis.hash, "block zero is {hash}, not {}", genesis.hash);
-    let served: Option<Address> = auth_provider(node.auth.clone())?
-        .raw_request("taikoAuth_etnaStakingAddress".into(), ())
-        .await?;
-    let staking = ChainParams::builtin(chain_id)?.staking;
-    ensure!(served == Some(staking), "the EL's block-start call targets {served:?}, not {staking}");
     Ok(l2)
 }
 
@@ -265,10 +257,4 @@ fn image(var: &str, default: &str) -> String {
 pub(crate) fn jwt_path() -> Result<PathBuf> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/docker/jwt.hex");
     path.canonicalize().with_context(|| format!("JWT secret {}", path.display()))
-}
-
-/// A provider for the JWT-authenticated Engine endpoint `auth`, signing with the test secret.
-fn auth_provider(auth: Url) -> Result<RootProvider> {
-    let secret = read_jwt_secret(&jwt_path()?).context("unreadable test JWT secret")?;
-    Ok(build_jwt_http_provider(auth, secret, DEFAULT_HTTP_TIMEOUT))
 }

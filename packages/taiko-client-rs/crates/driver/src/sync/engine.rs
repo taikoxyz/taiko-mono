@@ -319,7 +319,8 @@ fn derive_payload_sidecar(
         taiko_block: Some(true),
         block_access_list: None,
         slot_number: None,
-        osaka: None,
+        parent_beacon_block_root: None,
+        withdrawals: None,
     }
 }
 

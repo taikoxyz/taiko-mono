@@ -108,7 +108,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-chainspec"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=951a55c40eb2063a83ab0b2ac1ad8e71fca2c933#951a55c40eb2063a83ab0b2ac1ad8e71fca2c933"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=c2c27508a3ca0f124047d5727694d0247ab44bbd#c2c27508a3ca0f124047d5727694d0247ab44bbd"
 dependencies = [
  "alethia-reth-primitives",
  "alloy-chains",
@@ -120,16 +120,16 @@ dependencies = [
  "auto_impl",
  "reth-chainspec",
  "reth-ethereum-forks",
- "reth-ethereum-primitives",
  "reth-network-peers",
  "reth-primitives-traits",
  "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "alethia-reth-consensus"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=951a55c40eb2063a83ab0b2ac1ad8e71fca2c933#951a55c40eb2063a83ab0b2ac1ad8e71fca2c933"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=c2c27508a3ca0f124047d5727694d0247ab44bbd#c2c27508a3ca0f124047d5727694d0247ab44bbd"
 dependencies = [
  "alethia-reth-primitives",
  "alloy-consensus 2.9.1",
@@ -141,7 +141,7 @@ dependencies = [
 [[package]]
 name = "alethia-reth-primitives"
 version = "1.5.1"
-source = "git+https://github.com/taikoxyz/alethia-reth?rev=951a55c40eb2063a83ab0b2ac1ad8e71fca2c933#951a55c40eb2063a83ab0b2ac1ad8e71fca2c933"
+source = "git+https://github.com/taikoxyz/alethia-reth?rev=c2c27508a3ca0f124047d5727694d0247ab44bbd#c2c27508a3ca0f124047d5727694d0247ab44bbd"
 dependencies = [
  "alloy-consensus 2.9.1",
  "alloy-primitives",
@@ -157,9 +157,9 @@ dependencies = [
  "reth-payload-primitives",
  "reth-primitives-traits",
  "serde",
- "serde_json",
  "serde_with",
  "sha2 0.10.9",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
