@@ -105,7 +105,7 @@ async fn open(
     (finalized, outcome, withdrawn)
 }
 
-fn published_genesis(fx: &Fixture, store: &Store) -> u64 {
+pub(super) fn published_genesis(fx: &Fixture, store: &Store) -> u64 {
     let start = store.start_dir();
     let bytes = std::fs::read(start.join(GENESIS_FILE)).unwrap();
     let doc: GenesisDoc = serde_json::from_slice(&bytes).unwrap();

@@ -22,6 +22,7 @@ mod rotation;
 mod snapshot;
 mod startup;
 mod successor;
+mod unzen_start;
 mod upgrade;
 mod wait;
 mod wait_wire;

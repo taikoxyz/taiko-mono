@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{process::Command, sync::oneshot, time::timeout};
 
-const START: u64 = 120;
+pub(super) const START: u64 = 120;
 const RECOVERY: u64 = 100;
 const MILLI: u64 = 100_000_000;
 
@@ -89,7 +89,7 @@ fn inputs(fx: &Fixture, prior: Option<&Checkpoint>, mode: u64) -> (MockL1, MockE
 
 // A nonzero Etna start needs the last Unzen block, the checkpoint's
 // state root and both built-in implementations on the own EL.
-fn supply_start(fx: &Fixture, l1: &MockL1, engine: &MockEngine) {
+pub(super) fn supply_start(fx: &Fixture, l1: &MockL1, engine: &MockEngine) {
     let config = fx.params.switch.as_ref().unwrap();
     let start = fx.el_chain.last().unwrap();
     assert_eq!(start.number, START);
@@ -122,7 +122,12 @@ fn published(app: &Node) -> GenesisDoc {
     doc
 }
 
-async fn boot(l1: MockL1, engine: MockEngine, params: ChainParams, store: Store) -> Node {
+pub(super) async fn boot(
+    l1: MockL1,
+    engine: MockEngine,
+    params: ChainParams,
+    store: Store,
+) -> Node {
     let mut app =
         timeout(Duration::from_secs(5), Node::open(l1, engine, params, store, test_options()))
             .await
