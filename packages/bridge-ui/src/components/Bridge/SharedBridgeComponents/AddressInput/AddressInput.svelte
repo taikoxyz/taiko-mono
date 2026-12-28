@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { isAddress } from 'ethereum-address';
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
-  import type { Address } from 'viem';
+  import { type Address, isAddress } from 'viem';
 
   import FlatAlert from '$components/Alert/FlatAlert.svelte';
   import { Icon } from '$components/Icon';
