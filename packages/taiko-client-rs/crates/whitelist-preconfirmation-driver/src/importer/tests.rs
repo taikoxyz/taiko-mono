@@ -117,6 +117,30 @@ async fn later_response_does_not_replace_a_response_that_matches_its_hash() {
 }
 
 #[tokio::test]
+async fn only_a_payload_sets_the_forced_inclusion_flag() {
+    let block = crate::payload::tests::mainnet_response();
+    let mut flagged = block.clone();
+    flagged.is_forced_inclusion = Some(true);
+
+    for (envelopes, source, expected) in [
+        ([&flagged, &block], IngressSource::Response, false),
+        ([&block, &flagged], IngressSource::Response, false),
+        ([&block, &flagged], IngressSource::Payload, true),
+    ] {
+        let mut cache = EnvelopeCache::with_capacity(4);
+        let state = SharedPreconfState::new(0);
+        for envelope in envelopes {
+            let envelope = Arc::new(envelope.clone());
+            store_admitted_envelope(&mut cache, &state, envelope, source, None).await;
+        }
+
+        let cached = cache.get(&block.execution_payload.block_hash).unwrap();
+        let payload = driver_payload_from_envelope(cached).unwrap();
+        assert_eq!(payload.l1_origin.is_forced_inclusion, expected);
+    }
+}
+
+#[tokio::test]
 async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);

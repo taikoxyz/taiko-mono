@@ -48,7 +48,8 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
     confirmed_tip.is_some_and(|tip| block_number <= tip)
 }
 
-/// A response is signed only over its block hash, so it cannot replace a payload or mark EOS.
+/// A response is signed only over its block hash, so it cannot replace a payload, mark EOS or set
+/// the forced inclusion flag.
 pub(super) async fn store_admitted_envelope(
     cache: &mut EnvelopeCache,
     state: &SharedPreconfState,
@@ -66,7 +67,11 @@ pub(super) async fn store_admitted_envelope(
                 state.record_end_of_sequencing(epoch, hash).await;
             }
         }
-        IngressSource::Response => cache.insert_response(envelope),
+        IngressSource::Response => {
+            let mut envelope = Arc::unwrap_or_clone(envelope);
+            envelope.is_forced_inclusion = None;
+            cache.insert_response(Arc::new(envelope));
+        }
     }
 }
 
