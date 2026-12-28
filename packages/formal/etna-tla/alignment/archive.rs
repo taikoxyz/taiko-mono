@@ -35,11 +35,13 @@ async fn reconstruct(
     engine: &impl Engine,
     c: u64,
     finalized: u64,
+    initial: u64,
     landings: Vec<Archive>,
+    mut at_head: impl AsyncFnMut(u64) -> Result<()>,
 ) -> Result<Vec<Row>> {
     let mut rows = Vec::new();
     let mut calls = 0;
-    ensure!(engine.latest_header().await?.context("fresh EL")?.number == 0, "nonempty EL");
+    ensure!(engine.latest_header().await?.context("EL head")?.number == initial, "initial height");
     for entry in landings {
         let Archive { parent, start, end, parent_hash, hash, root, sidecar, versions } = entry;
         ensure!(end <= finalized, "landing above final checkpoint");
@@ -73,6 +75,7 @@ async fn reconstruct(
             let stored = engine.header_by_number(height).await?.context("canonical block")?;
             ensure!(stored == *header, "canonical header at {height}");
             let tip = engine.latest_header().await?.context("EL head")?;
+            at_head(tip.number).await?;
             rows.push([
                 c,
                 rows.len() as u64 + 1,
@@ -98,11 +101,12 @@ async fn reconstruct(
 async fn replay(cases: &[u64]) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     for &c in cases {
-        let (finalized, landings) = collect::collect(c).await?;
+        let (finalized, landings, _) = collect::collect(c, None).await?;
         let fresh = StandaloneReth::start().await?;
         let result: Result<_> = async {
             let before = fresh.provider.get_balance(RECIPIENT).await?;
-            let rows = reconstruct(&fresh.engine()?, c, finalized, landings).await?;
+            let rows =
+                reconstruct(&fresh.engine()?, c, finalized, 0, landings, async |_| Ok(())).await?;
             ensure!(
                 fresh.provider.get_balance(RECIPIENT).await? == before + U256::from(123),
                 "reconstructed transfer"
