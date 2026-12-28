@@ -499,6 +499,11 @@ func isKnownCanonicalBlock(
 		logUnknown(fmt.Sprintf("withdrawals mismatch: %d != 0", block.Withdrawals().Len()))
 		return nil, false, nil
 	}
+	// The L1Origin must describe this block, not another one built at the same height.
+	if l1Origin.L2BlockHash != block.Hash() {
+		logUnknown(fmt.Sprintf("block hash mismatch: %s != %s", block.Hash(), l1Origin.L2BlockHash))
+		return nil, false, nil
+	}
 	// If the payload ID matches, it means this block is already in the canonical chain.
 	if l1Origin.BuildPayloadArgsID != [8]byte{} && !bytes.Equal(l1Origin.BuildPayloadArgsID[:], id[:]) {
 		logUnknown(fmt.Sprintf(

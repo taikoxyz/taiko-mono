@@ -884,46 +884,48 @@ func (c *Client) GetActivationBlockNumber(ctx context.Context) (*big.Int, error)
 		return common.Big0, nil
 	}
 
-	// If L1 beacon is not set, we will find the execution block number by timestamp through binary search.
-	if c.L1Beacon == nil {
-		return c.findExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
-	}
-
-	return c.L1Beacon.ExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
+	return c.findExecutionBlockNumberByTimestamp(ctxWithTimeout, activationTimestamp.Uint64())
 }
 
-// findExecutionBlockNumberByTimestamp finds the L1 block number with the largest timestamp that is smaller than or
-// equal to the given timestamp.
+// findExecutionBlockNumberByTimestamp finds the first L1 block whose timestamp is greater than or equal to the given
+// timestamp. L1 timestamps strictly increase, so the search ends at a block that has exactly the given timestamp. The
+// L1 node may lack older blocks, but then the block must have exactly the given timestamp.
 func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timestamp uint64) (*big.Int, error) {
-	latestHeader, err := c.L1.HeaderByNumber(ctx, nil)
+	found, err := c.L1.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch latest L1 header: %w", err)
 	}
-	if latestHeader.Time < timestamp {
+	if found.Time < timestamp {
 		return nil, fmt.Errorf(
 			"activation timestamp %d is greater than latest L1 timestamp %d",
 			timestamp,
-			latestHeader.Time,
+			found.Time,
 		)
 	}
 
-	low, high := uint64(0), latestHeader.Number.Uint64()
-	for low < high {
+	var lookupErr error
+	low, high := uint64(0), found.Number.Uint64()
+	for low < high && found.Time != timestamp {
 		mid := low + (high-low)/2
 
 		header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(mid))
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch L1 header %d: %w", mid, err)
+			lookupErr = fmt.Errorf("failed to fetch L1 header %d: %w", mid, err)
+			low = mid + 1
+			continue
 		}
 
 		if header.Time >= timestamp {
-			high = mid
+			found, high = header, mid
 		} else {
 			low = mid + 1
 		}
 	}
+	if lookupErr != nil && found.Time != timestamp {
+		return nil, lookupErr
+	}
 
-	return new(big.Int).SetUint64(low), nil
+	return found.Number, nil
 }
 
 // GetPreconfWhiteListOperator resolves the current preconfirmation whitelist operator address.
