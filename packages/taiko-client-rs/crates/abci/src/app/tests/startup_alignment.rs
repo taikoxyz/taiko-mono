@@ -73,7 +73,7 @@ async fn startup_waits_for_el_peers_when_no_retained_state_is_held() {
     assert!(!dir.path().join("fatal-evidence.txt").exists());
 
     engine.state().backfill.extend(lost);
-    let mut stream = connect(&server, || TcpStream::connect(("127.0.0.1", port))).await;
+    let mut stream = connect(&server, port).await;
     let info = handshake_info(&mut stream).await;
     assert_eq!(u64::try_from(info.last_block_height).unwrap(), committed.last_height);
     assert_eq!(info.last_block_app_hash.as_ref(), crate::app::app_hash(&committed).as_bytes());

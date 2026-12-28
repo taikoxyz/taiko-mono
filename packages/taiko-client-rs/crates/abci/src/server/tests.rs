@@ -10,8 +10,7 @@ use crate::wire::{request, response};
 use prost::Message;
 use tendermint_proto::v0_38::abci as pb;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
+    io::{AsyncReadExt, AsyncWriteExt},
     sync::mpsc::UnboundedReceiver,
 };
 
@@ -43,18 +42,15 @@ pub(crate) async fn start<H: AbciHandler>(
     let port = free_port();
     let addr = format!("tcp://127.0.0.1:{port}");
     let server = tokio::spawn(async move { serve_with(handler, &addr, halt).await });
-    let stream = connect(&server, || TcpStream::connect(("127.0.0.1", port))).await;
+    let stream = connect(&server, port).await;
     (server, stream)
 }
 
-/// Repeats `dial` until `server` accepts the connection.
-pub(crate) async fn connect<S>(
-    server: &JoinHandle<Result<(), ServerError>>,
-    dial: impl AsyncFn() -> std::io::Result<S>,
-) -> S {
+/// Dials `port` on localhost until `server` accepts the connection.
+pub(crate) async fn connect(server: &JoinHandle<Result<(), ServerError>>, port: u16) -> TcpStream {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        match dial().await {
+        match TcpStream::connect(("127.0.0.1", port)).await {
             Ok(stream) => return stream,
             Err(e) if tokio::time::Instant::now() < deadline => {
                 assert!(!server.is_finished(), "server stopped early: {e}");
@@ -91,7 +87,7 @@ fn pb_flush() -> pb::Request {
     pb::Request { value: Some(pb::request::Value::Flush(pb::RequestFlush {})) }
 }
 
-pub(crate) async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb::Request]) {
+pub(crate) async fn send(stream: &mut TcpStream, requests: &[pb::Request]) {
     let mut bytes = Vec::new();
     for req in requests {
         bytes.extend(req.encode_length_delimited_to_vec());
@@ -100,7 +96,7 @@ pub(crate) async fn send(stream: &mut (impl AsyncWrite + Unpin), requests: &[pb:
 }
 
 /// Reads one response, buffering surplus bytes in `buf`; `None` when the server closed.
-async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Option<pb::Response> {
+async fn recv(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Option<pb::Response> {
     loop {
         let mut cursor = &buf[..];
         if let Ok(len) = prost::encoding::decode_varint(&mut cursor) {
@@ -124,28 +120,14 @@ async fn recv(stream: &mut (impl AsyncRead + Unpin), buf: &mut Vec<u8>) -> Optio
     }
 }
 
-pub(crate) async fn recv_value(
-    stream: &mut (impl AsyncRead + Unpin),
-    buf: &mut Vec<u8>,
-) -> pb::response::Value {
+pub(crate) async fn recv_value(stream: &mut TcpStream, buf: &mut Vec<u8>) -> pb::response::Value {
     recv(stream, buf).await.expect("a response").value.expect("a response value")
 }
 
 #[test]
-fn listen_addr_parses_tcp_and_unix() {
-    assert_eq!(
-        ListenAddr::parse("tcp://127.0.0.1:26658").unwrap(),
-        ListenAddr::Tcp("127.0.0.1:26658".into())
-    );
-    assert_eq!(
-        ListenAddr::parse("tcp://abci.local:1").unwrap(),
-        ListenAddr::Tcp("abci.local:1".into())
-    );
-    assert_eq!(
-        ListenAddr::parse("unix:///run/abci.sock").unwrap(),
-        ListenAddr::Unix("/run/abci.sock".into())
-    );
-    assert_eq!(ListenAddr::parse(DEFAULT_ADDR).unwrap(), ListenAddr::Tcp("127.0.0.1:26658".into()));
+fn parse_addr_accepts_only_tcp() {
+    assert_eq!(parse_addr("tcp://abci.local:1").unwrap(), "abci.local:1");
+    assert_eq!(parse_addr(DEFAULT_ADDR).unwrap(), "127.0.0.1:26658");
     for bad in [
         "",
         "127.0.0.1:26658",
@@ -155,12 +137,9 @@ fn listen_addr_parses_tcp_and_unix() {
         "tcp://:26658",
         "tcp://127.0.0.1:port",
         "tcp://127.0.0.1:70000",
-        "unix://",
+        "unix:///run/abci.sock",
     ] {
-        assert!(
-            matches!(ListenAddr::parse(bad), Err(ServerError::InvalidAddr(a)) if a == bad),
-            "{bad:?}"
-        );
+        assert!(matches!(parse_addr(bad), Err(ServerError::InvalidAddr(a)) if a == bad), "{bad:?}");
     }
 }
 
@@ -267,79 +246,6 @@ async fn snapshot_requests_are_declined_and_keep_the_socket_open() {
     }
     assert!(halts.try_recv().is_err());
     server.abort();
-}
-
-#[tokio::test]
-async fn serves_over_unix_replacing_a_stale_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("abci.sock");
-    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
-    assert!(sock.exists(), "dropping a listener leaves the socket file behind");
-
-    let (hook, _halts) = recording_hook();
-    let app = fixture_app(dir.path());
-    let addr = format!("unix://{}", sock.display());
-    let server = tokio::spawn(async move { serve_with(app, &addr, hook).await });
-    let mut stream = connect(&server, || tokio::net::UnixStream::connect(&sock)).await;
-    let mut buf = Vec::new();
-    send(&mut stream, &[pb_echo("over uds")]).await;
-    match recv_value(&mut stream, &mut buf).await {
-        pb::response::Value::Echo(echo) => assert_eq!(echo.message, "over uds"),
-        other => panic!("Echo answered {other:?}"),
-    }
-    assert!(!server.is_finished());
-    server.abort();
-}
-
-#[tokio::test]
-async fn refuses_a_unix_path_that_is_no_stale_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("abci.sock");
-    std::fs::write(&file, b"not a socket").unwrap();
-    let (hook, _halts) = recording_hook();
-    let addr = format!("unix://{}", file.display());
-    let err = serve_with(fixture_app(dir.path()), &addr, hook).await.unwrap_err();
-    assert!(matches!(&err, ServerError::SocketPath { path, .. } if *path == file), "{err:?}");
-    assert!(err.to_string().contains("not a socket"), "{err}");
-    assert_eq!(std::fs::read(&file).unwrap(), b"not a socket", "the file is kept");
-
-    let live = dir.path().join("live.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
-    let (hook, _halts) = recording_hook();
-    let addr = format!("unix://{}", live.display());
-    let err = serve_with(fixture_app(dir.path()), &addr, hook).await.unwrap_err();
-    assert!(matches!(&err, ServerError::SocketPath { path, .. } if *path == live), "{err:?}");
-    assert!(err.to_string().contains("listens"), "{err}");
-    std::os::unix::net::UnixStream::connect(&live).expect("the live socket still accepts");
-    drop(listener);
-}
-
-/// An unprobeable socket (`EACCES`) may still be live, so it is kept.
-#[tokio::test]
-async fn refuses_a_socket_it_cannot_probe() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("abci.sock");
-    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
-    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o000)).unwrap();
-    match std::os::unix::net::UnixStream::connect(&sock) {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
-        other => {
-            eprintln!("skipped: a mode-000 socket answered {other:?} (privileged user?)");
-            return;
-        }
-    }
-
-    let (hook, _halts) = recording_hook();
-    let addr = format!("unix://{}", sock.display());
-    let err = tokio::time::timeout(WAIT, serve_with(fixture_app(dir.path()), &addr, hook))
-        .await
-        .expect("refuses at once instead of serving")
-        .unwrap_err();
-    assert!(matches!(&err, ServerError::SocketPath { path, .. } if *path == sock), "{err:?}");
-    assert!(err.to_string().contains("ermission denied"), "{err}");
-    assert!(std::fs::symlink_metadata(&sock).is_ok(), "the socket file is kept");
 }
 
 /// Echoes, sleeping first on `slow`, and logs when each request starts and ends.
