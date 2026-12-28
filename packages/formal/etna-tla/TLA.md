@@ -1849,6 +1849,57 @@ transition checks. Actual proving, blob contents, other contract errors
 and general refinement remain outside their scope. Run the regular
 Settlement and RecoveryRace checks separately for temporal properties.
 
+## Does the lander publish the entire job after a competing landing?
+
+[Sections 5.2](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L237-L253)
+and [6.3](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L424-L433)
+distinguish the batch interval from the heights that still need settlement.
+Run this comparison with the Rust dependencies prepared as above.
+
+```sh
+python3 alignment/publication.py "$TLA2TOOLS_JAR" --traces
+```
+
+Read the first row of case 2. A job starts at checkpoint 100. A competing
+landing advances the checkpoint to 105 while the prover is working.
+[Runner::step](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L177)
+observes that the new checkpoint belongs to the job. The sender still sees
+the **original** interval `(100, 110]`, with ten blocks, twenty ordered test
+transactions, two blobs and nine interior leaves. A replacement carrying
+only 106 through 110 would lose the first five blocks of that job.
+
+| Cases    | What changes                                                            | Expected observation                                                                 |
+| -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 1        | Finalized L1 height is below the last anchor                            | Read the blocks again when the reference catches up                                  |
+| 2, 9, 12 | A peer lands at 105, 109 or 101 during proving                          | Submit the unchanged job                                                             |
+| 3        | The peer reaches 110 during proving                                     | Rebuild without sending                                                              |
+| 4, 5     | Busy prover or reverted transaction, followed by an interior checkpoint | Reuse the original bytes. Only the busy prover needs another proof call              |
+| 6, 7     | Prover resource limit                                                   | Halve the next job at the same checkpoint. Discard the cap after a checkpoint change |
+| 8, 11    | The peer completes a retained job                                       | Drop it without reading blocks, proving or sending                                   |
+| 10       | Cancellation, a new checkpoint and a newer L1 reference                 | Prepare a new job from 105 at the new reference                                      |
+
+[PublicationTrace](alignment/PublicationTrace.tla) tracks the checkpoint,
+retained work and the per-checkpoint limit. A row reports the calls within
+one poll. The range fields are zero when neither proving nor sending exposed
+a batch. Each peer landing or mined receipt (including a revert) advances
+the mock L1 by one block. The last three fields identify the L1 head at the
+start of the poll, the job's pinned block and the final head. A retained
+job keeps its old pin. Blob counts in TLC describe this fixture only.
+[The Rust observer](alignment/publication.rs) runs the actual
+[batch builder](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/batch.rs)
+and encoder. At each proof or send call it decodes the sidecar using
+[the client's test helper](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/tests/support/payload.rs),
+compares headers and every transaction byte in order, checks the interior
+leaves and compares retained batches and proofs. The model and Rust each
+supply the same twelve schedules. The input to Rust contains the poll
+number, environmental changes and provider replies. The observed batch and
+the runner's selected action stay on the output side.
+
+The test chain supplies linked headers with two opaque byte strings per
+block. The proof provider, chain data and sender are fixtures. This check
+does not execute the transactions, check every decoding rule, generate a
+proof or reconstruct a public EL from archived blobs.
+
 ## When landing races recovery
 
 `RecoveryRace` starts with one authorization already issued for checkpoint

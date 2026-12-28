@@ -32,6 +32,28 @@ class ReviewIndexTest(unittest.TestCase):
                 for script in scripts:
                     self.assertTrue((ROOT / script).is_file(), script)
 
+    def test_coverage_summary_follows_the_behavior_rows(self):
+        summary = (ROOT / "COVERAGE.md").read_text()
+        areas = [line.split("|")[1:-1] for line in summary.splitlines() if line.startswith("| §")]
+        self.assertTrue(areas)
+        for area, model, code, evidence, gap in areas:
+            with self.subTest(area=area.strip()):
+                self.assertIn(int(model), range(4))
+                self.assertIn(int(code), range(4))
+                self.assertTrue(gap.strip())
+                paths = re.findall(r"\]\(([^)]+)\)", evidence)
+                self.assertTrue(paths)
+                for path in paths:
+                    self.assertTrue((ROOT / path).is_file(), path)
+        self.assertEqual(len(areas), len({row[0].strip() for row in areas}))
+        for label, column in (("Model", 1), ("Code", 2)):
+            scores = [int(row[column]) for row in areas]
+            rows = [[field.strip() for field in line.split("|")[1:-1]]
+                    for line in summary.splitlines() if line.startswith(f"| {label} ")]
+            n = len(scores)
+            self.assertEqual(rows, [[label, f"{sum(scores)}/{3*n}",
+                                     f"{sum(x >= 2 for x in scores)}/{n}", f"{scores.count(3)}/{n}"]])
+
     def test_review_links_use_the_comparison_revision(self):
         for document in ("README.md", "COVERAGE.md", "TLA.md"):
             with self.subTest(document=document):

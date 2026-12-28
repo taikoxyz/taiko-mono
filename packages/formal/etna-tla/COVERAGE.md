@@ -21,11 +21,15 @@ possible states, code lines or correctness obligations covered.
 
 ## Review by behavior
 
-Across these 13 areas the model scores **31/39** and the code comparison
-scores **22/39**. All 13 areas have a model boundary or more. Ten have a
-two-way comparison at level 2. No area meets the full integration bar at
-level 3 for code. Revisit these judgments when a boundary changes or
-additional paths are checked. Keep rerun status separate from the scores.
+| Measure | Score | Areas at level 2 or above | Areas at level 3 |
+| ------- | ----: | ------------------------: | ---------------: |
+| Model   | 32/39 |                     12/13 |             7/13 |
+| Code    | 24/39 |                     11/13 |             0/13 |
+
+The scores use the strongest representative path in each area. For instance,
+the publication row scores the producer side. It gives no assurance about
+a fresh EL importing archived bytes. Keep those remaining obligations and
+the revision of the last successful run visible alongside the totals.
 
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                      | Next gap                                                                                      |
 | --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -34,7 +38,7 @@ additional paths are checked. Keep rerun status separate from the scores.
 | §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                  | Move the timing overlap into a live multi-node run                                            |
 | §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                               | Repeat with delivery delays across successive full stores                                     |
 | §4.4 DAO forfeiture                                 |     2 |    2 | [ForfeitTrace](alignment/forfeit.py)                                                                  | Include governance delivery and the later withdrawal                                          |
-| §§5.1–5.3 Payload publication and EL reconstruction |     1 |    0 | [Settlement inputs](Settlement.tla) treat proof and blob identities symbolically                      | Observe reconstruction from published bytes through EL import                                 |
+| §§5.1–5.3 Payload publication and EL reconstruction |     2 |    2 | [PublicationTrace](alignment/publication.py) decodes the producer's batches across retries            | Observe public reconstruction from archived bytes through EL import                           |
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py)                                                     | Compare the same history from batch selection through client observation of the landed result |
 | §§6.2, 6.4 Proof availability and backpressure      |     2 |    1 | [Backpressure](alignment/client.py) and [RosterProgress](alignment/progress.py) exercise the consumer | Connect proof availability, submission and a subsequent height limit                          |
 | §8 Halt, recovery authority and generation switch   |     2 |    2 | [Reacquire trust](alignment/recovered.rs) and [rejoin](alignment/rejoin.py)                           | Follow shutdown, operator installation and the first vote in one history                      |
