@@ -15,6 +15,9 @@ class OverlapTests(unittest.TestCase):
         overlap.Row(105, 3, 100, 100, 110, 10, 20, 2, 9, 110, 1, 1, 3, 105),
     )
 
+    def test_watches_the_shared_poll_rules(self):
+        self.assertIn("LanderStep.tla", overlap.sources())
+
     def test_only_rival_height_is_an_input(self):
         key = (105, 1, 2, 3)
         self.assertEqual(overlap.actions({key: self.rows}), [105])

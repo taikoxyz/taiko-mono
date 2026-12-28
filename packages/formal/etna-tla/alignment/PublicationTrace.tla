@@ -1,5 +1,5 @@
 -------------------------- MODULE PublicationTrace --------------------------
-EXTENDS Naturals, Sequences, TLC, TraceData
+EXTENDS Naturals, Sequences, TLC, TraceData, LanderStep
 VARIABLES mode, frontier, job, cap, history, l1
 
 \* One command per Runner::step. An advance before the poll or while
@@ -79,15 +79,8 @@ TraceNext ==
            proving == active /\ b.held # 2
            now == IF proving THEN Advance(p,c.during) ELSE p
            send == active /\ c.reply \in {0,3} /\ now < b.h
-           held == CASE active /\ c.reply = 1 -> 1
-                     [] send /\ c.reply = 3 -> 2
-                     [] OTHER -> 0
-           result == CASE waiting -> 1
-                       [] lag -> 4
-                       [] held = 1 -> 5
-                       [] held = 2 -> 6
-                       [] send -> 3
-                       [] OTHER -> 2
+           held == Retained(active,c.reply,send)
+           result == PollResult(waiting,lag,held,send)
            data == IF active THEN Fields(b) ELSE <<0,0,0,0,0,0,0>>
        IN /\ job' = IF held = 0 THEN Vacant ELSE [b EXCEPT !.held = held]
           /\ cap' = IF proving /\ c.reply = 2

@@ -20,6 +20,12 @@ explicitly retries the same request. It stops at 132 without signing 133.
 The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L443-L454)
 with a small parameter. It makes no prediction about how long a production pause lasts.
 
+**Does retrying a proof let the next block through?**
+In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
+the prover is busy, then a transaction reverts. The lander resends the
+same proof. Even after the new checkpoint lands, block 4 needs a finalized
+witness and a new anchor. Block 5 can inherit that anchor.
+
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
 proposal only after B sees finality. They commit 133. Block 134 requires another landing.

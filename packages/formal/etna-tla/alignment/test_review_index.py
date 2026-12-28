@@ -58,8 +58,16 @@ class ReviewIndexTest(unittest.TestCase):
         for document in ("README.md", "COVERAGE.md", "TLA.md"):
             with self.subTest(document=document):
                 # The linked Lean examples live on a separate branch.
+                text = (ROOT / document).read_text()
                 pins = re.findall(
                     r"github\.com/taikoxyz/taiko-mono/(?:commit|blob)/([a-f0-9]{40})\b(?!/packages/formal/etna/)",
-                    (ROOT / document).read_text(),
+                    text,
                 )
                 self.assertEqual(set(pins), {REVISION})
+                labels = re.findall(
+                    r"\[[^\]\n]*`([a-f0-9]{7,40})`[^\]\n]*\]\("
+                    rf"https://github\.com/taikoxyz/taiko-mono/(?:blob|commit)/{REVISION}\b",
+                    text,
+                )
+                for short in labels:
+                    self.assertTrue(REVISION.startswith(short), f"Stale revision label {short}")

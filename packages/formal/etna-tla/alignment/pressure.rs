@@ -21,7 +21,9 @@ pub(super) async fn check(
     }
 }
 
-async fn apply(app: &mut Node, env: &EtnaEnvelope, req: &request::ProcessProposal) {
+pub(super) async fn apply(app: &mut Node, env: &EtnaEnvelope, req: &request::ProcessProposal) {
+    assert_eq!(req.txs.as_slice(), &[env.encode().0]);
+    assert_eq!(req.height.value(), env.block.header.number);
     decide(app, req).await;
     let state = app.state().unwrap();
     assert_eq!(state.parent.hash, env.block.header.hash_slow());
@@ -30,7 +32,11 @@ async fn apply(app: &mut Node, env: &EtnaEnvelope, req: &request::ProcessProposa
 
 // The inherited proposal tests admission even when the local proposer can move.
 // Keep the actual prepared envelope for the next commit unless L1 changes first.
-async fn probe(app: &mut Node, fx: &Fixture, finalized: u64) -> (u64, u64, Option<EtnaEnvelope>) {
+pub(super) async fn probe(
+    app: &mut Node,
+    fx: &Fixture,
+    finalized: u64,
+) -> (u64, u64, Option<EtnaEnvelope>) {
     let inherited = hand_envelope(app, None);
     let accepted = check(app, &inherited, "back_pressure").await.is_some();
     let before = app.engine().calls().len();

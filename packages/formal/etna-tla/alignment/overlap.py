@@ -48,7 +48,7 @@ def controls(logs):
 
 
 def sources():
-    files = ("PublicationTrace.tla", "PublicationTrace.cfg", "overlap.rs", "overlap.py",
+    files = ("PublicationTrace.tla", "PublicationTrace.cfg", "LanderStep.tla", "overlap.rs", "overlap.py",
              "publication.py", "client.py", "devnet.py", "check.py", "restart.py")
     return {name: (HERE / name).read_bytes() for name in files}
 

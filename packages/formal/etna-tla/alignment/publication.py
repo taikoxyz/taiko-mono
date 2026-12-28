@@ -22,7 +22,7 @@ def actions(model):
     return [[row[:6] for row in model[key]] for key in sorted(model)]
 
 
-def parse(output, workspace, row_type=Row):
+def observations(output, workspace):
     lines = output.splitlines()
     markers = [line for line in lines if line.startswith("ETNA-WORKSPACE ")]
     if markers != [f"ETNA-WORKSPACE {workspace}"]:
@@ -31,26 +31,37 @@ def parse(output, workspace, row_type=Row):
     if len(results) != 1 or not results[0].startswith("test result: ok. 1 passed; 0 failed; 0 ignored;"):
         raise SystemExit("Expected exactly one successful lander replay")
     try:
-        return [typed(json.loads(line.removeprefix("ETNA ")), row_type)
+        return [json.loads(line.removeprefix("ETNA "))
                 for line in lines if line.startswith("ETNA ")]
     except (ValueError, TypeError) as error:
         raise SystemExit(f"Malformed lander observation: {error}") from error
 
 
-def observe(client, model=None):
+def parse(output, workspace, row_type=Row):
+    try:
+        return [typed(rows, row_type) for rows in observations(output, workspace)]
+    except TypeError as error:
+        raise SystemExit(f"Malformed lander observation: {error}") from error
+
+
+def lander(client, test, inputs):
     env = dict(os.environ)
     env.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
     env.setdefault("CARGO_INCREMENTAL", "0")
     env.pop("RUST_TEST_NOCAPTURE", None)
-    if model is None:
+    if inputs is None:
         env.pop("ETNA_LANDER_CASES", None)
     else:
-        env["ETNA_LANDER_CASES"] = json.dumps(actions(model))
-    output = run(
+        env["ETNA_LANDER_CASES"] = json.dumps(inputs)
+    return run(
         ["cargo", "test", "--offline", "--locked", "-p", "lander", "--lib",
-         "runner::tests::publication::replay", "--", "--exact", "--ignored", "--show-output"],
+         f"runner::tests::{test}::replay", "--", "--exact", "--ignored", "--show-output"],
         client, timeout=1200, env=env,
     )
+
+
+def observe(client, model=None):
+    output = lander(client, "publication", None if model is None else actions(model))
     return index(parse(output, (client / "crates/lander").resolve()), SCHEDULES)
 
 

@@ -65,54 +65,54 @@ The last column links to one comparison for each model question. Each runner
 selects a subset of histories. See [coverage and open work](COVERAGE.md) for
 how to read indirect comparisons and the two directions of replay.
 
-| Scenario                                     | Inputs and question                                                                          | Traces to start with                                       | Example runner                                         |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------ |
-| [ProposalWait](ProposalWait.cfg)             | Can A process queued votes or move to round 1 while its EL is unavailable?                   | `NoLateResume`, `NoThirdPause`                             | [`wait_vote`](alignment/wait_vote.py)                  |
-| [RosterWait](RosterWait.cfg)                 | How far can B advance with the same committee while A is waiting?                            | `NoThreeAhead`, `NoBothNeeded`                             | [`wait_wire --staking`](alignment/wait_wire.py)        |
-| [RosterLimit](RosterLimit.cfg)               | After A catches up, when can both nodes accept its next unsigned proposal?                   | `NoRosterIncluded`, `NoRosterFinal`                        | [`wait_wire --staking`](alignment/wait_wire.py)        |
-| [RosterProgress](RosterProgress.cfg)         | Which votes and commits follow two successive landings after catch-up?                       | `NoSignedBeforePoll`, `NoIndependentDecision`              | [`wait_wire --staking`](alignment/wait_wire.py)        |
-| [FallbackKeys](FallbackKeys.cfg)             | When does A need a new key list before it can vote or apply X?                               | `NoListThird`, `NoListCold`, `NoListCandidate`             | [`client`](alignment/client.py)                        |
-| [FallbackHandover](FallbackHandover.cfg)     | After restarting at 44, which call needs the list when the candidate at 45 is unusable?      | `NoPeerListWait`, `NoDecidedListWait`                      | [`client`](alignment/client.py)                        |
-| [CommitteeRotation](CommitteeRotation.cfg)   | Which sets sign 44–49 if Commit at 45 is interrupted or the candidate returns?               | `NoExactTwoThirds`, `NoLiveRotation`                       | [`rotation`](alignment/rotation.py)                    |
-| [SnapshotBoundary](SnapshotBoundary.cfg)     | When does a late full store make registrations visible to the committee?                     | `NoNextStore`, `NoStaleAgain`                              | [`snapshot`](alignment/snapshot.py)                    |
-| [SnapshotReplay](SnapshotReplay.cfg)         | Does either Commit interruption at 128 change who can resume after the pause at 136?         | `NoLiveRelease`, `NoSavedRelease`                          | [`snapshot`](alignment/snapshot.py)                    |
-| [SnapshotRelease](SnapshotRelease.cfg)       | Does a restart at 137 preserve the checkpoint and the limit through the next landing?        | `NoPendingAnchor`, `NoPersistedAnchor`                     | [`snapshot`](alignment/snapshot.py)                    |
-| [StakeSwitch](StakeSwitch.cfg)               | Does each snapshot or threshold change take effect exactly two blocks later?                 | `NoBriefFallback`, `NoLaterStakePin`, `NoDeferredFallback` | [`rotation`](alignment/rotation.py)                    |
-| [SeatTurnover](SeatTurnover.cfg)             | Does the full store see a replacement registered before, in or after block 256?              | `NoBoundaryRegistration`, `NoExitingSigner`                | [`devnet --turnover`](alignment/devnet.py)             |
-| [SeatRefresh](SeatRefresh.cfg)               | When does the next full store bring all three schedules to the same committee?               | `NoLastFallback`, `NoDeferredSeat`                         | [`devnet --turnover`](alignment/devnet.py)             |
-| [MissEligibility](MissEligibility.cfg)       | Which seated keys owe votes before the first candidate committee takes over?                 | `NoSharedCharge`, `NoFirstCandidateMiss`                   | [`devnet --eligibility`](alignment/devnet.py)          |
-| [MissRelease](MissRelease.cfg)               | Does the thirtieth miss release the seat before or after the full store?                     | `NoReleaseAtStore`, `NoReducedPower`                       | [`devnet --penalty`](alignment/devnet.py)              |
-| [MissReturn](MissReturn.cfg)                 | When does a newly seated bond regain voting power at its new weight?                         | `NoRetainedWeight`, `NoRestoredQuorum`                     | [`devnet --penalty`](alignment/devnet.py)              |
-| [MissRetry](MissRetry.cfg)                   | What happens if the penalty transfer reverts after the store was written?                    | `NoRolledBackFee`, `NoTemporaryFallback`                   | [`retry`](alignment/retry.py)                          |
-| [FinalizeHandover](FinalizeHandover.cfg)     | Can B progress while A waits in FinalizeBlock and the signing set changes?                   | `NoThirdWait`, `NoMinorityProgress`                        | [`wait_vote`](alignment/wait_vote.py)                  |
-| [ConsensusLifecycle](ConsensusLifecycle.cfg) | Can A wait in both ABCI calls and still catch up?                                            | `NoDoubleWaitRecovery`                                     | [`wait_vote`](alignment/wait_vote.py)                  |
-| [Anchor](Anchor.cfg)                         | What happens if A rejects X because its own L1 cannot confirm the anchor, yet X is decided?  | `NoLagWait`, `NoL1Recovery`, `NoContradiction`             | [`client`](alignment/client.py)                        |
-| [Checkpoint](Checkpoint.cfg)                 | What changes when a pending checkpoint reveals a hash mismatch?                              | `NoPending`, `NoWrongPin`, `NoRecordRetry`, `NoRejoin`     | [`client`](alignment/client.py)                        |
-| [Backpressure](Backpressure.cfg)             | When can a vote at 43 or 44 use a newly landed checkpoint?                                   | `NoFinalOnly`, `NoTwoLandings`                             | [`client`](alignment/client.py)                        |
-| [SignerRestart](SignerRestart.cfg)           | When can A resume at 44 after a restart?                                                     | `NoUnsentWait`, `NoReplayCommit`, `NoRebuiltWait`          | [`restart`](alignment/restart.py)                      |
-| [StoreRestore](StoreRestore.cfg)             | What if the app starts two heights behind the last signature?                                | `NoOlderApp`, `NoHomeReplay`, `NoRestoredWait`             | [`restart`](alignment/restart.py)                      |
-| [Admission](Admission.cfg)                   | What can change between a positive observer poll and startup with FilePV?                    | `NoExecWait`, `NoPendingInstall`                           | [`restart`](alignment/restart.py)                      |
-| [FirstVote](FirstVote.cfg)                   | What does CometBFT prevote while a newer checkpoint is still pending?                        | `NoPendingPrevote`, `NoLimitNil`                           | [`restart`](alignment/restart.py)                      |
-| [GenerationExit](GenerationExit.cfg)         | Which vote survives when the worker discovers a new generation?                              | `NoExitAfterPrevote`, `NoExitAfterPrecommit`               | [`restart`](alignment/restart.py)                      |
-| [CheckpointExit](CheckpointExit.cfg)         | Can the same app store reopen after a committed CometBFT hash mismatch?                      | `NoReopenAfterAccept`, `NoReopenAfterPrecommit`            | [`restart`](alignment/restart.py)                      |
-| [ShutdownRace](ShutdownRace.cfg)             | What can FilePV persist after ABCI disconnects but before Go exits?                          | `NoClosingPrevote`, `NoBothClosingVotes`                   | [`restart`](alignment/restart.py)                      |
-| [ProposalRefresh](ProposalRefresh.cfg)       | Can an earlier proposal receive a block prevote after L1 recovery?                           | `NoLateJudgment`, `NoBlockVoteExit`                        | [`restart`](alignment/restart.py)                      |
-| [CommitRefresh](CommitRefresh.cfg)           | How far can that block get before the next poll, and which L1 call wins?                     | `NoLateCommit`, `NoStaleSubmission`                        | [`restart`](alignment/restart.py)                      |
-| [CommitReplay](CommitReplay.cfg)             | Can a restarted node replay 45 before it observes recovery?                                  | `NoPollDuringReplay`, `NoEarlyKey`                         | [`restart`](alignment/restart.py)                      |
-| [CommitStorage](CommitStorage.cfg)           | What survives a failed Commit write and a restart before retry?                              | `NoDirectRetry`, `NoLostPending`, `NoReplayWrite`          | [`storage`](alignment/storage.py)                      |
-| [ExecutionRetry](ExecutionRetry.cfg)         | When can FinalizeBlock return after a transient EL reply?                                    | `NoOtherHeadRetry`, `NoCanonicalCompletion`                | [`execution`](alignment/execution.py)                  |
-| [ParentRecovery](ParentRecovery.cfg)         | Which height can Info report after the EL loses a committed parent?                          | `NoPrunedInfo`, `NoAlignmentConflict`                      | [`execution`](alignment/execution.py)                  |
-| [ParentReplay](ParentReplay.cfg)             | Can the handshake recover 45 when the app and EL disagree on the committed tip?              | `NoPrefixCommit`, `NoReplayPrune`                          | [`execution`](alignment/execution.py)                  |
-| [ReplayRestart](ReplayRestart.cfg)           | Which blocks does the app execute after an interruption during replay?                       | `NoUseSaved`, `NoRedoAfterPersist`                         | [`execution`](alignment/execution.py)                  |
-| [WalReplay](WalReplay.cfg)                   | What does a validator prevote on restart if its signing file survives but its lock is lost?  | `NoKeptLock`, `NoBelowThird`, `NoUnlock`                   | [`restart`](alignment/restart.py)                      |
-| [RecoveryGeneration](RecoveryGeneration.cfg) | How does a generation change at the same height affect the key?                              | `NoQuietRecovery`, `NoStartMatch`, `NoBothDomains`         | [`generation`](alignment/generation.py) (from startup) |
-| [Settlement](Settlement.cfg)                 | Can the original proof and blobs still land after another submitter advances the checkpoint? | `NoFirstCut`, `NoSecondCut`, `NoSuffixBlobs`               | [`check`](alignment/check.py)                          |
-| [RecoveryRace](RecoveryRace.cfg)             | What changes when recovery executes before a pending landing?                                | `NoLandFirst`, `NoRecoverFirst`, `NoNewLanding`            | [`check`](alignment/check.py)                          |
-| [StateSync](StateSync.cfg)                   | Can a node join a halted chain or recover from an interrupted bootstrap?                     | `NoHaltedTip`, `NoBlockReplay`, `NoMovingTarget`           | [`sync`](alignment/sync.py)                            |
-| [FullNodeResume](FullNodeResume.cfg)         | How does a non-voting full node regain trust when the checkpoint advances?                   | `NoResumeLag`, `NoResumeRefresh`, `NoResumeLatest`         | [`join`](alignment/join.py) (second window)            |
-| [HaltedJoin](HaltedJoin.cfg)                 | Can a full node join and recheck a fixed tip without a successor?                            | `NoTipUnmatched`, `NoTipRechecked`                         | [`sync`](alignment/sync.py)                            |
-| [JoinRefresh](JoinRefresh.cfg)               | How does a full node follow a newer landing while replaying an ancestor?                     | `NoParentReady`, `NoNewTargetWait`, `NoPausedMatch`        | [`sync`](alignment/sync.py)                            |
-| [ProposerRestore](ProposerRestore.cfg)       | What can A sign when its local proposer differs from the replay proposer?                    | `NoTrustedNil`, `NoMinorityNil`, `NoNilWait`               | [`stock CometBFT`](comet/check.py) (separate test)     |
+| Scenario                                     | Inputs and question                                                                          | Traces to start with                                       | Example runner                                                   |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| [ProposalWait](ProposalWait.cfg)             | Can A process queued votes or move to round 1 while its EL is unavailable?                   | `NoLateResume`, `NoThirdPause`                             | [`wait_vote`](alignment/wait_vote.py)                            |
+| [RosterWait](RosterWait.cfg)                 | How far can B advance with the same committee while A is waiting?                            | `NoThreeAhead`, `NoBothNeeded`                             | [`wait_wire --staking`](alignment/wait_wire.py)                  |
+| [RosterLimit](RosterLimit.cfg)               | After A catches up, when can both nodes accept its next unsigned proposal?                   | `NoRosterIncluded`, `NoRosterFinal`                        | [`wait_wire --staking`](alignment/wait_wire.py)                  |
+| [RosterProgress](RosterProgress.cfg)         | Which votes and commits follow two successive landings after catch-up?                       | `NoSignedBeforePoll`, `NoIndependentDecision`              | [`wait_wire --staking`](alignment/wait_wire.py)                  |
+| [FallbackKeys](FallbackKeys.cfg)             | When does A need a new key list before it can vote or apply X?                               | `NoListThird`, `NoListCold`, `NoListCandidate`             | [`client`](alignment/client.py)                                  |
+| [FallbackHandover](FallbackHandover.cfg)     | After restarting at 44, which call needs the list when the candidate at 45 is unusable?      | `NoPeerListWait`, `NoDecidedListWait`                      | [`client`](alignment/client.py)                                  |
+| [CommitteeRotation](CommitteeRotation.cfg)   | Which sets sign 44–49 if Commit at 45 is interrupted or the candidate returns?               | `NoExactTwoThirds`, `NoLiveRotation`                       | [`rotation`](alignment/rotation.py)                              |
+| [SnapshotBoundary](SnapshotBoundary.cfg)     | When does a late full store make registrations visible to the committee?                     | `NoNextStore`, `NoStaleAgain`                              | [`snapshot`](alignment/snapshot.py)                              |
+| [SnapshotReplay](SnapshotReplay.cfg)         | Does either Commit interruption at 128 change who can resume after the pause at 136?         | `NoLiveRelease`, `NoSavedRelease`                          | [`snapshot`](alignment/snapshot.py)                              |
+| [SnapshotRelease](SnapshotRelease.cfg)       | Does a restart at 137 preserve the checkpoint and the limit through the next landing?        | `NoPendingAnchor`, `NoPersistedAnchor`                     | [`snapshot`](alignment/snapshot.py)                              |
+| [StakeSwitch](StakeSwitch.cfg)               | Does each snapshot or threshold change take effect exactly two blocks later?                 | `NoBriefFallback`, `NoLaterStakePin`, `NoDeferredFallback` | [`rotation`](alignment/rotation.py)                              |
+| [SeatTurnover](SeatTurnover.cfg)             | Does the full store see a replacement registered before, in or after block 256?              | `NoBoundaryRegistration`, `NoExitingSigner`                | [`devnet --turnover`](alignment/devnet.py)                       |
+| [SeatRefresh](SeatRefresh.cfg)               | When does the next full store bring all three schedules to the same committee?               | `NoLastFallback`, `NoDeferredSeat`                         | [`devnet --turnover`](alignment/devnet.py)                       |
+| [MissEligibility](MissEligibility.cfg)       | Which seated keys owe votes before the first candidate committee takes over?                 | `NoSharedCharge`, `NoFirstCandidateMiss`                   | [`devnet --eligibility`](alignment/devnet.py)                    |
+| [MissRelease](MissRelease.cfg)               | Does the thirtieth miss release the seat before or after the full store?                     | `NoReleaseAtStore`, `NoReducedPower`                       | [`devnet --penalty`](alignment/devnet.py)                        |
+| [MissReturn](MissReturn.cfg)                 | When does a newly seated bond regain voting power at its new weight?                         | `NoRetainedWeight`, `NoRestoredQuorum`                     | [`devnet --penalty`](alignment/devnet.py)                        |
+| [MissRetry](MissRetry.cfg)                   | What happens if the penalty transfer reverts after the store was written?                    | `NoRolledBackFee`, `NoTemporaryFallback`                   | [`retry`](alignment/retry.py)                                    |
+| [FinalizeHandover](FinalizeHandover.cfg)     | Can B progress while A waits in FinalizeBlock and the signing set changes?                   | `NoThirdWait`, `NoMinorityProgress`                        | [`wait_vote`](alignment/wait_vote.py)                            |
+| [ConsensusLifecycle](ConsensusLifecycle.cfg) | Can A wait in both ABCI calls and still catch up?                                            | `NoDoubleWaitRecovery`                                     | [`wait_vote`](alignment/wait_vote.py)                            |
+| [Anchor](Anchor.cfg)                         | What happens if A rejects X because its own L1 cannot confirm the anchor, yet X is decided?  | `NoLagWait`, `NoL1Recovery`, `NoContradiction`             | [`client`](alignment/client.py)                                  |
+| [Checkpoint](Checkpoint.cfg)                 | What changes when a pending checkpoint reveals a hash mismatch?                              | `NoPending`, `NoWrongPin`, `NoRecordRetry`, `NoRejoin`     | [`client`](alignment/client.py)                                  |
+| [Backpressure](Backpressure.cfg)             | When can a vote at 43 or 44 use a newly landed checkpoint?                                   | `NoFinalOnly`, `NoTwoLandings`                             | [`client`](alignment/client.py), [`supply`](alignment/supply.py) |
+| [SignerRestart](SignerRestart.cfg)           | When can A resume at 44 after a restart?                                                     | `NoUnsentWait`, `NoReplayCommit`, `NoRebuiltWait`          | [`restart`](alignment/restart.py)                                |
+| [StoreRestore](StoreRestore.cfg)             | What if the app starts two heights behind the last signature?                                | `NoOlderApp`, `NoHomeReplay`, `NoRestoredWait`             | [`restart`](alignment/restart.py)                                |
+| [Admission](Admission.cfg)                   | What can change between a positive observer poll and startup with FilePV?                    | `NoExecWait`, `NoPendingInstall`                           | [`restart`](alignment/restart.py)                                |
+| [FirstVote](FirstVote.cfg)                   | What does CometBFT prevote while a newer checkpoint is still pending?                        | `NoPendingPrevote`, `NoLimitNil`                           | [`restart`](alignment/restart.py)                                |
+| [GenerationExit](GenerationExit.cfg)         | Which vote survives when the worker discovers a new generation?                              | `NoExitAfterPrevote`, `NoExitAfterPrecommit`               | [`restart`](alignment/restart.py)                                |
+| [CheckpointExit](CheckpointExit.cfg)         | Can the same app store reopen after a committed CometBFT hash mismatch?                      | `NoReopenAfterAccept`, `NoReopenAfterPrecommit`            | [`restart`](alignment/restart.py)                                |
+| [ShutdownRace](ShutdownRace.cfg)             | What can FilePV persist after ABCI disconnects but before Go exits?                          | `NoClosingPrevote`, `NoBothClosingVotes`                   | [`restart`](alignment/restart.py)                                |
+| [ProposalRefresh](ProposalRefresh.cfg)       | Can an earlier proposal receive a block prevote after L1 recovery?                           | `NoLateJudgment`, `NoBlockVoteExit`                        | [`restart`](alignment/restart.py)                                |
+| [CommitRefresh](CommitRefresh.cfg)           | How far can that block get before the next poll, and which L1 call wins?                     | `NoLateCommit`, `NoStaleSubmission`                        | [`restart`](alignment/restart.py)                                |
+| [CommitReplay](CommitReplay.cfg)             | Can a restarted node replay 45 before it observes recovery?                                  | `NoPollDuringReplay`, `NoEarlyKey`                         | [`restart`](alignment/restart.py)                                |
+| [CommitStorage](CommitStorage.cfg)           | What survives a failed Commit write and a restart before retry?                              | `NoDirectRetry`, `NoLostPending`, `NoReplayWrite`          | [`storage`](alignment/storage.py)                                |
+| [ExecutionRetry](ExecutionRetry.cfg)         | When can FinalizeBlock return after a transient EL reply?                                    | `NoOtherHeadRetry`, `NoCanonicalCompletion`                | [`execution`](alignment/execution.py)                            |
+| [ParentRecovery](ParentRecovery.cfg)         | Which height can Info report after the EL loses a committed parent?                          | `NoPrunedInfo`, `NoAlignmentConflict`                      | [`execution`](alignment/execution.py)                            |
+| [ParentReplay](ParentReplay.cfg)             | Can the handshake recover 45 when the app and EL disagree on the committed tip?              | `NoPrefixCommit`, `NoReplayPrune`                          | [`execution`](alignment/execution.py)                            |
+| [ReplayRestart](ReplayRestart.cfg)           | Which blocks does the app execute after an interruption during replay?                       | `NoUseSaved`, `NoRedoAfterPersist`                         | [`execution`](alignment/execution.py)                            |
+| [WalReplay](WalReplay.cfg)                   | What does a validator prevote on restart if its signing file survives but its lock is lost?  | `NoKeptLock`, `NoBelowThird`, `NoUnlock`                   | [`restart`](alignment/restart.py)                                |
+| [RecoveryGeneration](RecoveryGeneration.cfg) | How does a generation change at the same height affect the key?                              | `NoQuietRecovery`, `NoStartMatch`, `NoBothDomains`         | [`generation`](alignment/generation.py) (from startup)           |
+| [Settlement](Settlement.cfg)                 | Can the original proof and blobs still land after another submitter advances the checkpoint? | `NoFirstCut`, `NoSecondCut`, `NoSuffixBlobs`               | [`check`](alignment/check.py)                                    |
+| [RecoveryRace](RecoveryRace.cfg)             | What changes when recovery executes before a pending landing?                                | `NoLandFirst`, `NoRecoverFirst`, `NoNewLanding`            | [`check`](alignment/check.py)                                    |
+| [StateSync](StateSync.cfg)                   | Can a node join a halted chain or recover from an interrupted bootstrap?                     | `NoHaltedTip`, `NoBlockReplay`, `NoMovingTarget`           | [`sync`](alignment/sync.py)                                      |
+| [FullNodeResume](FullNodeResume.cfg)         | How does a non-voting full node regain trust when the checkpoint advances?                   | `NoResumeLag`, `NoResumeRefresh`, `NoResumeLatest`         | [`join`](alignment/join.py) (second window)                      |
+| [HaltedJoin](HaltedJoin.cfg)                 | Can a full node join and recheck a fixed tip without a successor?                            | `NoTipUnmatched`, `NoTipRechecked`                         | [`sync`](alignment/sync.py)                                      |
+| [JoinRefresh](JoinRefresh.cfg)               | How does a full node follow a newer landing while replaying an ancestor?                     | `NoParentReady`, `NoNewTargetWait`, `NoPausedMatch`        | [`sync`](alignment/sync.py)                                      |
+| [ProposerRestore](ProposerRestore.cfg)       | What can A sign when its local proposer differs from the replay proposer?                    | `NoTrustedNil`, `NoMinorityNil`, `NoNilWait`               | [`stock CometBFT`](comet/check.py) (separate test)               |
 
 To read a trace, start at its last state and work back to the first
 step that made the target true. In a transition, `x` is the old value,
@@ -150,7 +150,7 @@ directions. A trace generated by TLC must match the implementation's
 observations. TLC must also admit the histories recorded by a separate
 implementation run. Many runners enumerate the same input grid twice,
 including the catch-up, limit and signed comparisons. Anchor, Checkpoint
-and Backpressure use a smaller set in the reverse pass. Altered histories
+and Backpressure in `client.py` use a smaller set in the reverse pass. Altered histories
 test the trace matcher. They add no implementation schedules. A change
 outside these traces needs separate coverage or an explicit limit.
 
@@ -388,6 +388,64 @@ execution engine and test store, with proof-backed Inbox reads. They
 exclude actual signing, CometBFT ordering, live RPCs, crash durability,
 EL delays and early caching of the full record. Each scenario runs
 separately. Their coverage does not imply all joint interleavings.
+
+#### What releases the height limit after a proof retry?
+
+Run the same offline Rust setup as above, then run
+
+```sh
+python3 alignment/supply.py "$TLA2TOOLS_JAR" --traces
+```
+
+Follow **mode 4**. The ABCI app commits blocks 1 through 3. Block 3
+proves checkpoint 1 at L1 block 66 and reaches the fixture limit
+`U = 2`. The [lander](alignment/produce.rs) reads the same envelopes
+and fixture Comet hashes. It builds a batch over (1, 3] with reference
+block 66. The tip, parent and interior cut all come from this prefix.
+The [ABCI observer](alignment/supply.rs) repeats the prefix, checks its
+identity and applies the Inbox snapshots reported by the lander.
+It compares the EL header and the Comet ID from each request with the
+committed values. At 69 it reads back the landing records for 0, 1 and 3
+under the same state root and checks the links from 3 to 1 to 0.
+
+| Event                                      | New block reads | Proof calls | Sends | Included / final checkpoint | What the app can prepare        |
+| ------------------------------------------ | --------------: | ----------: | ----: | --------------------------- | ------------------------------- |
+| Prover busy                                |               2 |           1 |     0 | 1 / 1                       | Placeholder                     |
+| Proof available, transaction reverts at 68 |               0 |           1 |     1 | 1 / 1                       | Placeholder                     |
+| Same proof, successful receipt at 69       |               0 |           0 |     1 | 3 / 1                       | Placeholder                     |
+| L1 finalizes 69                            |               0 |           0 |     0 | 3 / 3                       | Block 4 with a new anchor       |
+| Commit 4                                   |               0 |           0 |     0 | 3 / 3                       | Block 5 on the inherited anchor |
+
+At inclusion, `ProcessProposal` rejects a peer proposal carrying the new
+witness. After finality it accepts that proposal. The inherited anchor
+still fails for 4. Only Commit at 4 changes the stored anchor.
+Modes 5 and 7 instead include a cancellation, which causes a fresh read
+of both blocks. Modes 8 and 9 stop after two busy polls or a single
+reverted transaction. They retain a job and stay at 3.
+
+[SupplyTrace](alignment/SupplyTrace.tla) shares the [client steps](alignment/PressureSteps.tla)
+with PressureTrace and the [job outcomes](alignment/LanderStep.tla) with
+PublicationTrace. A failed poll preserves the protocol state. Only the
+successful poll takes the ordinary inclusion transition. The
+[runner](alignment/supply.py) sends the mode and provider or sender
+replies to Rust. The reverse pass uses a separately written copy of
+the same nine schedules. Both passes compare 50 observations.
+
+Each row starts with `mode step`. Step 11 records the limit, 12 a poll,
+13 finality and 14 a commit. The next nine fields
+`reply reads proofs sends held result receipt latest checkpoint`
+describe the lander poll or are zero on other steps. The last eight
+fields `status head anchor cut included finalized proposed peer` use
+the pressure projection. It maps L2 1–5 to 40–44 and the adopted L1
+blocks 66 and 69 to 101 and 103. The poll fields keep the fixture
+heights. A zero peer result means no fresh witness was offered.
+
+The tests use the real ABCI handlers, batch builder and `Runner::step`
+with synthetic Comet identifiers and controlled EL, L1, proof and sender
+responses. Separate Rust processes exchange [serialized observations](alignment/exchange.rs).
+They do not run a live proving service, submit transactions to an Inbox,
+or measure throughput or the time to recover. The two blocked prefixes
+make no assumption about eventual proof availability.
 
 #### When the new key list is missing
 
@@ -5192,7 +5250,7 @@ handshake. For a restart through the launcher itself, see
 
 ## Assumptions and limits
 
-The signing and trust rules follow [Etna SPEC at `b91809d780`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md),
+The signing and trust rules follow [Etna SPEC at `7de6b358ee`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md),
 CONS-3.4-16, RECOV-8-14 through 16, §§8.2 and 8.4, and SYNC-9-4 through 10.
 Compare the [recovery](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/8.md#recov-8-14),
 [signing](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/8.2.md) and [key admission](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/9.md#sync-9-10)

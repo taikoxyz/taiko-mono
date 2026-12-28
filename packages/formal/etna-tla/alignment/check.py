@@ -16,7 +16,8 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 TRACE_SUPPORT = (HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
-                 HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla")
+                 HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
+                 HERE / "PressureSteps.tla", HERE / "LanderStep.tla")
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
 REVISION = "7de6b358ee250178aa9e867efa6304ca6768b9a6"
