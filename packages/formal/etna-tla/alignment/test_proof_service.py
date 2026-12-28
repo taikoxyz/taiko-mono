@@ -1,9 +1,12 @@
 """The live proof comparison must see every request, outcome and pressure sample."""
 
+import json
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import proof_service
 from proof_service import DRIVEN, NATIVE, Row, actions, index, stage_network
 
 
@@ -23,6 +26,33 @@ def sample(transient, early):
 
 
 class ProofServiceTest(unittest.TestCase):
+    def test_worker_build_uses_one_locked_archive(self):
+        with TemporaryDirectory() as tmp, patch("proof_service.run") as run:
+            work = Path(tmp)
+            binary = work / "raiko2"
+            binary.touch()
+            event = json.dumps({"executable": str(binary), "target": {"name": binary.name}})
+            run.side_effect = [proof_service.HOST, "", "", event]
+            self.assertEqual(proof_service.build_host(work, work), str(binary.resolve()))
+            revision, archive, _, cargo = run.call_args_list
+            self.assertEqual(revision.args[0][-1], proof_service.HOST + "^{commit}")
+            self.assertEqual(archive.args[0][-1], proof_service.HOST)
+            self.assertEqual(cargo.args[1], work / "host")
+            for flag in ("--offline", "--locked", "raiko2/etna-host"):
+                self.assertIn(flag, cargo.args[0])
+
+    def test_worker_build_rejects_missing_or_duplicate_binaries(self):
+        with TemporaryDirectory() as tmp, patch("proof_service.run") as run:
+            binary = Path(tmp) / "raiko2"
+            binary.touch()
+            event = json.dumps({"executable": str(binary), "target": {"name": binary.name}})
+            for error, output in (("Missing", event), ("Duplicate", event + "\n" + event)):
+                work = Path(tmp) / error
+                work.mkdir()
+                run.side_effect = [proof_service.HOST, "", "", output]
+                with self.assertRaisesRegex(SystemExit, error):
+                    proof_service.build_binaries(work, work, ("raiko2", "raiko2-sgx-service"))
+
     def test_drivers_only_take_worker_and_rival_choices(self):
         model = index([sample(*key) for key in DRIVEN], DRIVEN)
         self.assertEqual(actions(model), sorted(DRIVEN))

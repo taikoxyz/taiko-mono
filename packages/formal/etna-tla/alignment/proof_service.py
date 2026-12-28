@@ -14,7 +14,7 @@ from devnet import build_comet, build_test, images, run_case
 from publication import parse
 from restart import compare
 
-HOST = "6d39fbfba0d2f42e37b1e9c6d83cf793fae7948a"
+HOST = "80c329cb947d78de99550c5c784c0299e05124cf"
 MODULE = "ProofServiceTrace"
 Row = namedtuple("Row", "transient early event p h requests same included finalized "
                        "head checkpoint blocked")
@@ -50,7 +50,7 @@ def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field, value in zip(Row._fields, row):
+            for field, value in zip(row._fields, row):
                 yield changed(rows, i, **{field: value + 1})
 
 
@@ -83,7 +83,7 @@ def stage_network(client):
     shutil.copyfile(HERE / "proof_service.rs", tests / "formal_service.rs")
 
 
-def build_host(repo, work):
+def build_binaries(repo, work, packages):
     # Materialize the locked Git object. Never read the caller's .env or
     # build the contents of its possibly unrelated working tree.
     revision = run(["git", "rev-parse", "--verify", HOST + "^{commit}"], repo).strip()
@@ -98,12 +98,24 @@ def build_host(repo, work):
     env["CARGO_TARGET_DIR"] = str(Path(env.get("ETNA_SERVICE_TARGET", temp / "target")).resolve())
     env.setdefault("CARGO_PROFILE_DEV_DEBUG", "0")
     env.setdefault("CARGO_PROFILE_DEV_INCREMENTAL", "false")
+    selected = [argument for package in packages for argument in ("-p", package)]
     output = run(["cargo", "build", "--offline", "--locked", "--message-format=json-render-diagnostics",
-                  "-p", "raiko2", "--bin", "raiko2", "--no-default-features", "--features", "etna-host"],
+                  *selected, "--bins", "--no-default-features", "--features", "raiko2/etna-host"],
                  temp, env=env, timeout=1800)
-    executable, = [event["executable"] for event in map(json.loads, output.splitlines())
-                   if event.get("executable") and event["target"]["name"] == "raiko2"]
-    return executable
+    binaries = {}
+    for event in map(json.loads, output.splitlines()):
+        if event.get("executable") and event["target"]["name"] in packages:
+            name = event["target"]["name"]
+            if name in binaries:
+                raise SystemExit(f"Duplicate Cargo binary {name}")
+            binaries[name] = Path(event["executable"]).resolve(strict=True)
+    if binaries.keys() != set(packages):
+        raise SystemExit(f"Missing Cargo binaries {set(packages) - binaries.keys()}")
+    return binaries
+
+
+def build_host(repo, work):
+    return str(build_binaries(repo, work, ["raiko2"])["raiko2"])
 
 
 def observe(client, executable, pins, model=None):

@@ -64,8 +64,12 @@ HaltedJoin == cfg.exercise = "haltedJoin"
 JoinRefresh == cfg.exercise = "joinRefresh"
 FullJoin == HaltedJoin \/ JoinRefresh
 AtTip == cfg.exercise = "stalled" \/ FullJoin
+\* The local native proof network starts at its first checkpoint.
+\* Other applications can have earlier history below the same anchor.
+FromSwitch == cfg.exercise = "fromSwitch"
 InitialStart ==
-    CASE ~Joining -> IF SixNodes THEN 0 ELSE IF Boundary THEN 40 ELSE 39
+    CASE FromSwitch -> cfg.base
+      [] ~Joining -> IF SixNodes THEN 0 ELSE IF Boundary THEN 40 ELSE 39
       [] Joining /\ ~AtTip -> 29
       [] cfg.join = "origin" -> 41
       [] cfg.join = "one" -> 40

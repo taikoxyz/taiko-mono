@@ -5,7 +5,7 @@ VARIABLES transient, early, phase, requests, ceiling, same, observed
 \* Only the worker's first response and the timing of the competing
 \* landing are inputs. A request is observed after native validation.
 ServiceInit ==
-    /\ TraceInit /\ Mode = 12
+    /\ WindowInit([ProofWindow EXCEPT !.landTo = 43]) /\ Mode = 12
     /\ transient \in 0..1 /\ early \in 0..1
     /\ Exporting => transient = early
     /\ phase = "starting" /\ requests = 0 /\ ceiling = 2 /\ same = 0
@@ -84,6 +84,7 @@ ServiceNext ==
 \* Check the response against its actual predecessor. A temporary failure
 \* preserves the same job. A capacity refusal narrows only that checkpoint.
 CapacityOrder ==
+    /\ SwitchOrigin
     /\ requests <= 4
     /\ ceiling \in 0..2
     /\ phase = "rival" => ceiling = early

@@ -46,7 +46,10 @@ Cut(h) ==
               [local EXCEPT !.comet = <<"comet", EL(h,"other")>>]
          [] OTHER -> local
 Packet(lo,hi) ==
-    [generation |-> s.domain, parent |-> Cut(lo), tip |-> Cut(hi),
+    [generation |-> s.domain,
+     parent |-> IF FromSwitch /\ lo = InitialStart THEN [Cut(lo) EXCEPT !.comet = <<>>]
+                ELSE Cut(lo),
+     tip |-> Cut(hi),
      leaves |-> [i \in 1..(hi-lo-1) |-> Cut(lo+i)],
      payload |-> [i \in 1..(hi-lo) |-> Cut(lo+i).el]]
 

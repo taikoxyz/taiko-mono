@@ -37,6 +37,20 @@ Rows ==
       [] c'.final # c.final -> Append(history, Observation(13)')
       [] OTHER -> history
 
+\* Start at a real generation boundary. There is no Comet block at
+\* relative height zero. Packet must independently agree with storage.
+ProofWindow == [Solo EXCEPT !.limit = 2, !.landTo = 44, !.exercise = "fromSwitch"]
+WindowInit(input) ==
+    /\ cfg = input
+    /\ view = InitialView /\ boot = NewBoot /\ w = NewWal
+    /\ s = NewSigner /\ p = NewProposal /\ chain = <<>>
+    /\ f = NewFinalization /\ c = NewCheckpoint
+    /\ inbox = InitialInbox /\ jobs = InitialJobs /\ history = <<>>
+SwitchOrigin ==
+    /\ InitialStart = 40 /\ inbox.start = 40
+    /\ SwitchStart(Slot257(ParentCut))
+    /\ Packet(40,41).parent = inbox.records[40].leaf
+
 TraceInit ==
     /\ Init /\ cfg.elReady /\ cfg.base = 40
     /\ history = <<>>

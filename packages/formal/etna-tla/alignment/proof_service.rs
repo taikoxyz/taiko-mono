@@ -11,8 +11,8 @@ use std::{
 };
 
 use abci::{app::trust::TrustPhase, rules::decode_extra_data_prefix};
-use alloy_eips::BlockNumberOrTag;
-use alloy_primitives::{Address, Bytes};
+use alloy_eips::{BlockId, BlockNumberOrTag};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
@@ -38,6 +38,49 @@ use tokio::process::{Child, Command};
 const POLL: Duration = Duration::from_millis(100);
 const WAIT: Duration = Duration::from_secs(90);
 type Row = [u64; 12];
+
+// Runner prepares against the latest L1 view. Re-read its exact pin,
+// including on a retry after L1 has advanced. Only the original switch
+// has a self-link and no Comet block in these generation-zero runs.
+async fn check_job_parent(f: &ContractFixture, batch: &PreparedBatch) -> Result<()> {
+    let snapshot = &batch.snapshot;
+    let height = snapshot.checkpoint_height;
+    let p = &f.anvil.provider;
+    let block = p.get_block_by_number(snapshot.l1_block_number.into()).await?.context("job pin")?;
+    ensure!(
+        snapshot.inbox == f.inbox &&
+            block.header.hash == snapshot.l1_block_hash &&
+            snapshot.generation == 0 &&
+            batch.input.parentHeight == U256::from(height),
+        "wrong job origin"
+    );
+    let pin = BlockId::hash_canonical(block.header.hash);
+    let inbox = IEtnaInbox::new(f.inbox, p);
+    let checkpoint = inbox.lastCheckpoint().block(pin).call().await?;
+    let record = inbox.landings(batch.input.parentHeight).block(pin).call().await?;
+    ensure!(
+        checkpoint.height.to::<u64>() == height &&
+            checkpoint.blockHash == snapshot.checkpoint_hash &&
+            record.generation.is_zero() &&
+            record.elHash == snapshot.checkpoint_hash &&
+            record.cometHash == snapshot.checkpoint_comet_hash,
+        "job parent differs from its pinned checkpoint"
+    );
+    if height == 0 {
+        ensure!(
+            record.parentHeight.is_zero() &&
+                record.cometHash.is_zero() &&
+                record.elHash == f.parent_header.hash_slow(),
+            "invalid switch record"
+        );
+    } else {
+        ensure!(
+            record.parentHeight.to::<u64>() < height && !record.cometHash.is_zero(),
+            "expected an ordinary landing"
+        );
+    }
+    Ok(())
+}
 
 struct Observer {
     inner: Raiko2ProofProvider,
@@ -65,10 +108,27 @@ impl LandingSender for Observer {
     }
 }
 
+async fn wait_service(service: &mut Child, url: &url::Url) -> Result<()> {
+    let probe = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build()?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    loop {
+        if let Some(status) = service.try_wait()? {
+            bail!("service exited before startup: {status}");
+        }
+        if probe.get(url.join("health")?).send().await.is_ok_and(|r| r.status().is_success()) {
+            break;
+        }
+        ensure!(tokio::time::Instant::now() < deadline, "service health timeout");
+        tokio::time::sleep(POLL).await;
+    }
+    Ok(())
+}
+
 async fn launch(
     f: &ContractFixture,
     nodes: &ContractConsensus,
-    worker: &Worker,
+    worker: &url::Url,
+    verifier: Address,
     dir: &tempfile::TempDir,
 ) -> Result<(Child, Arc<Observer>)> {
     let genesis = f.anvil.provider.get_block_by_number(0.into()).await?.context("L1 genesis")?;
@@ -116,8 +176,8 @@ prepare_timeout_ms = 45000
         f.inbox,
         f.params.staking,
         f.params.unsettled_limit,
-        f.verifier,
-        worker.url,
+        verifier,
+        worker,
         nodes.cmt.url(),
     );
     fs::write(dir.path().join("service.toml"), config)?;
@@ -130,18 +190,7 @@ prepare_timeout_ms = 45000
         .kill_on_drop(true)
         .spawn()?;
     let url = url::Url::parse(&format!("http://127.0.0.1:{port}"))?;
-    let probe = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build()?;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
-    loop {
-        if let Some(status) = service.try_wait()? {
-            bail!("host exited before startup: {status}");
-        }
-        if probe.get(url.join("health")?).send().await.is_ok_and(|r| r.status().is_success()) {
-            break;
-        }
-        ensure!(tokio::time::Instant::now() < deadline, "host health timeout");
-        tokio::time::sleep(POLL).await;
-    }
+    wait_service(&mut service, &url).await?;
     let inner = Raiko2ProofProvider::new(Raiko2Config {
         url,
         api_key: None,
@@ -160,64 +209,76 @@ struct Trace<'a> {
     packets: u64,
 }
 
-impl Trace<'_> {
-    // A halted proposer is sufficient. The other nodes may only have voted nil.
-    async fn plateau(&self, target: u64) -> Result<(u64, u64)> {
-        self.nodes.wait_for_height(target).await?;
-        wait_until("pressure at the applied head", WAIT, POLL, || async {
-            let mut blocked = false;
-            let mut observed = None;
-            for peer in &self.nodes.peers {
-                let status = peer.abci_status().await?;
-                if status.head != target ||
-                    peer.latest_height().await? != target ||
-                    status.trust_phase != TrustPhase::Ready ||
-                    !status
-                        .trust_target
-                        .is_some_and(|t| t.height == status.last_checkpoint_height)
-                {
-                    return Ok(None);
-                }
-                blocked |= status.halt_reason.as_deref() == Some("back_pressure");
-                let sample = (status.head, status.last_checkpoint_height);
-                ensure!(observed.replace(sample).is_none_or(|last| last == sample), "peer split");
+// A halted proposer is sufficient. The other nodes may only have voted nil.
+async fn plateau(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    target: u64,
+) -> Result<(u64, u64)> {
+    nodes.wait_for_height(target).await?;
+    wait_until("pressure at the applied head", WAIT, POLL, || async {
+        let mut blocked = false;
+        let mut observed = None;
+        for peer in &nodes.peers {
+            let status = peer.abci_status().await?;
+            if status.head != target ||
+                peer.latest_height().await? != target ||
+                status.trust_phase != TrustPhase::Ready ||
+                !status.trust_target.is_some_and(|t| t.height == status.last_checkpoint_height)
+            {
+                return Ok(None);
             }
-            let el = self.f.l2.provider.get_block_number().await?;
-            Ok(if blocked && el == target { observed } else { None })
-        })
-        .await
-    }
+            blocked |= status.halt_reason.as_deref() == Some("back_pressure");
+            let sample = (status.head, status.last_checkpoint_height);
+            ensure!(observed.replace(sample).is_none_or(|last| last == sample), "peer split");
+        }
+        let el = f.l2.provider.get_block_number().await?;
+        Ok(if blocked && el == target { observed } else { None })
+    })
+    .await
+}
 
+async fn pressure(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    stop: u64,
+    historical: bool,
+) -> Result<[u64; 5]> {
+    let p = &f.anvil.provider;
+    let inbox = IEtnaInbox::new(f.inbox, p);
+    let (tip, applied) = plateau(f, nodes, stop).await?;
+    let latest = f.checkpoint().await?.0;
+    let final_cut = inbox.lastCheckpoint().block(BlockNumberOrTag::Finalized.into()).call().await?;
+    // After release, read H3 from the actual chain. Its successor proves
+    // progress there even if the monitor only saw the plateau at H4.
+    let (head, checkpoint, blocked) = if historical {
+        let block = nodes.cmt.envelope(tip - 1).await?.block;
+        let next = nodes.cmt.envelope(tip).await?.block;
+        ensure!(next.header.parent_hash == block.header.hash_slow(), "missing successor");
+        let extra = decode_extra_data_prefix(&block.header.extra_data)?;
+        let anchor = inbox
+            .lastCheckpoint()
+            .block(BlockNumberOrTag::Number(extra.anchor).into())
+            .call()
+            .await?;
+        (block.header.number, anchor.height.to::<u64>(), 0)
+    } else {
+        (tip, applied, 1)
+    };
+    Ok([latest, final_cut.height.to::<u64>(), head, checkpoint, blocked])
+}
+
+impl Trace<'_> {
     async fn record(
         &mut self,
         event: u64,
         batch: Option<&PreparedBatch>,
         same: bool,
     ) -> Result<()> {
-        let p = &self.f.anvil.provider;
-        let inbox = IEtnaInbox::new(self.f.inbox, p);
         let stop =
             if event == 7 || event == 8 || self.rows.iter().any(|r| r[2] == 8) { 4 } else { 2 };
-        let (tip, applied) = self.plateau(stop).await?;
-        let latest = self.f.checkpoint().await?.0;
-        let final_cut =
-            inbox.lastCheckpoint().block(BlockNumberOrTag::Finalized.into()).call().await?;
-        // After release, read H3 from the actual chain. Its successor proves
-        // progress there even if the monitor only saw the plateau at H4.
-        let (head, checkpoint, blocked) = if event == 7 {
-            let block = self.nodes.cmt.envelope(tip - 1).await?.block;
-            let next = self.nodes.cmt.envelope(tip).await?.block;
-            ensure!(next.header.parent_hash == block.header.hash_slow(), "missing successor");
-            let extra = decode_extra_data_prefix(&block.header.extra_data)?;
-            let anchor = inbox
-                .lastCheckpoint()
-                .block(BlockNumberOrTag::Number(extra.anchor).into())
-                .call()
-                .await?;
-            (block.header.number, anchor.height.to::<u64>(), 0)
-        } else {
-            (tip, applied, 1)
-        };
+        let [latest, final_height, head, checkpoint, blocked] =
+            pressure(self.f, self.nodes, stop, event == 7).await?;
         let (parent, end) =
             batch.map_or((0, 0), |b| (b.snapshot.checkpoint_height, b.last_height()));
         ensure!(self.observed.jobs.lock().unwrap().len() as u64 == self.packets, "unobserved job");
@@ -230,7 +291,7 @@ impl Trace<'_> {
             self.packets,
             u64::from(same),
             latest,
-            final_cut.height.to::<u64>(),
+            final_height,
             head,
             checkpoint,
             blocked,
@@ -260,6 +321,7 @@ impl Trace<'_> {
             self.observed.replies.lock().unwrap().len() as u64 + 1 == self.packets,
             "worker response already recorded"
         );
+        check_job_parent(self.f, &batch).await?;
         self.record(2, Some(&batch), reused).await?;
         reply.send(code).map_err(|_| anyhow::anyhow!("host disconnected"))?;
         let outcome = step.await;
@@ -364,12 +426,12 @@ impl Trace<'_> {
 async fn replay(
     inputs: (u64, u64),
     f: &ContractFixture,
-    nodes: &ContractConsensus,
+    nodes: &mut ContractConsensus,
 ) -> Result<Vec<Row>> {
     ensure!(nodes.peers.len() == 4 && f.params.unsettled_limit == 2, "fixture setup");
     let mut worker = Worker::start().await;
     let dir = tempfile::tempdir()?;
-    let (mut service, observed) = launch(f, nodes, &worker, &dir).await?;
+    let (mut service, observed) = launch(f, nodes, &worker.url, f.verifier, &dir).await?;
     let mut trace = Trace { f, nodes, inputs, observed, rows: Vec::new(), packets: 0 };
     let result = trace.run(&mut worker).await;
     let stopped = service.kill().await;
@@ -378,14 +440,17 @@ async fn replay(
     Ok(trace.rows)
 }
 
-async fn exercise(cases: &[(u64, u64)]) -> Result<()> {
+async fn exercise<const N: usize, I: Copy>(
+    cases: &[I],
+    replay: impl AsyncFn(I, &ContractFixture, &mut ContractConsensus) -> Result<Vec<[u64; N]>>,
+) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     for &inputs in cases {
         let f = ContractFixture::deploy_config(4, 2).await?;
         let result: Result<_> = async {
             set_interval_mining(&f.anvil.provider, 1).await?;
-            let nodes = f.start_consensus().await?;
-            let result = replay(inputs, &f, &nodes).await;
+            let mut nodes = f.start_consensus().await?;
+            let result = replay(inputs, &f, &mut nodes).await;
             let stopped = nodes.stop().await;
             let rows = result?;
             stopped?;
@@ -397,7 +462,10 @@ async fn exercise(cases: &[(u64, u64)]) -> Result<()> {
         let rows = result?;
         l2?;
         anvil?;
-        println!("ETNA {}", serde_json::to_string(&rows)?);
+        println!(
+            "ETNA {}",
+            serde_json::to_string(&rows.iter().map(|r| r.as_slice()).collect::<Vec<_>>())?
+        );
     }
     Ok(())
 }
@@ -405,12 +473,12 @@ async fn exercise(cases: &[(u64, u64)]) -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn native() -> Result<()> {
-    exercise(&[(0, 1), (1, 0)]).await
+    exercise(&[(0, 1), (1, 0)], replay).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn driven() -> Result<()> {
     let cases: Vec<_> = serde_json::from_str(&env::var("ETNA_SERVICE_INPUTS")?)?;
-    exercise(&cases).await
+    exercise(&cases, replay).await
 }
