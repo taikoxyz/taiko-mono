@@ -73,3 +73,24 @@ configuration in both directions.
   Mark timeouts and skipped suites separately. The [CI workflow](../../../.github/workflows/formal-etna-tla--test.yml)
   checks the Python tests, SANY and two TLC configurations. The full model, comparison
   runners and local devnets require separate runs.
+
+## Which progress claims actually have work to do?
+
+Run the normal [model checks](TLA.md#run-and-review) first. With the same tools, run
+
+```sh
+python3 check_progress.py "$TLA2TOOLS_JAR"
+```
+
+[The additional pass](check_progress.py) follows the parsed `Progress` formula through its
+named conjunctions. For each `P ~> Q` it looks for a reachable state with `P` true and `Q`
+still false. A configuration that only sees both true cannot supply this example.
+TLC evaluates the height ranges for each configuration. The report names all configurations
+that supply an example for a clause and height. It fails if any instance lacks an example
+across the suite. A single example suffices even when other schedules never reach that state.
+
+The pass also looks for a behavior in [JoinRefresh](JoinRefresh.cfg) that satisfies
+`ResumeInputs` and has unfinished work after a restart. It asks TLC to refute the negation
+of just that example. The original `ResumeProgress` check establishes the eventual result
+under those inputs. Neither check places a time limit on recovery or requires L1 to advance
+in every execution.
