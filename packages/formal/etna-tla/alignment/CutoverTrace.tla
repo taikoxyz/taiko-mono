@@ -1,5 +1,5 @@
 ---------------------------- MODULE CutoverTrace ----------------------------
-EXTENDS RecoveryRules, SignHistory, RosterPower, FiniteSets, TLC, TraceData
+EXTENDS RecoveryRules, SignHistory, RosterPower, FiniteSets, TLC, TraceData, ShutdownSample
 VARIABLES cancel, retry, r, history
 
 \* An active validator has an unsettled suffix. Distinguish it from the
@@ -24,10 +24,11 @@ Bit(x) == IF x THEN 1 ELSE 0
 \* At the last step local samples the retained first state and comet the
 \* successor that authenticates its commit.
 Emit(event) ==
-    history' = Append(history, <<cancel, retry, event, r'.generation, r'.nonce,
+    \E result \in DisconnectResults(event = 3) :
+      history' = Append(history, <<cancel, retry, event, r'.generation, r'.nonce,
                 r'.start, Cut, Bit(r'.published), r'.domain, r'.local, r'.comet,
                 Bit(r'.ready), Bit(r'.key), r'.vote, Cardinality(r'.votes),
-                IF event = 3 THEN 2 ELSE 0, IF event = 3 THEN 1 ELSE 0,
+                result[1], result[2],
                 Bit(r'.oldKept), Bit(r'.oldFatal)>>)
 
 TraceInit ==
@@ -74,13 +75,14 @@ MatchCheckpoint ==
     /\ r.stage = "verified" /\ r.local = Cut
     /\ r' = [r EXCEPT !.stage = "trusted", !.ready = TRUE]
     /\ UNCHANGED history
-Prevote ==
+PrevoteIn(domain) ==
     /\ r.stage = "trusted" /\ r.verified /\ r.ready
-    /\ r.domain = 1 /\ CanResumeAt(r.local, r.newFile, FALSE)
+    /\ r.domain = domain /\ CanResumeAt(r.local, r.newFile, FALSE)
     /\ ~Quorum({Local, 2})
     /\ r' = [r EXCEPT !.stage = "prevote", !.key = TRUE,
              !.newFile = r.local + 1, !.vote = r.local + 1]
     /\ Emit(6)
+Prevote == PrevoteIn(1)
 
 \* The third member can now join. The signatures in this model are
 \* precommits for the first decided block, possibly from a later round.
@@ -106,6 +108,7 @@ TraceNext ==
          Len(history') <= Len(log) /\ history' = SubSeq(log, 1, Len(history'))
 
 HistorySafe ==
+    /\ ShutdownOrder(history,3,3,16)
     /\ r.oldKept
     /\ r.oldFatal = (r.generation = 1 /\ r.stage # "changed")
     /\ r.nonce = r.generation + (IF r.stage \in {"active","cancel"} THEN 0 ELSE cancel)

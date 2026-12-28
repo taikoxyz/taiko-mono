@@ -3,6 +3,8 @@
 
 #[path = "interrupted.rs"]
 mod interrupted;
+#[path = "retired.rs"]
+mod retired;
 
 use abci::genesis::{GenesisConsensusParams, GenesisValidator};
 use test_harness::{init_signing_state, signing_state_path};
@@ -43,7 +45,8 @@ struct Timeline<'a> {
     signer: Progress,
     cancel: u64,
     retry: u64,
-    rows: Vec<Reading>,
+    rows: Vec<Vec<u64>>,
+    gap: Option<retired::Gap>,
 }
 
 impl Timeline<'_> {
@@ -73,7 +76,7 @@ impl Timeline<'_> {
             .join(abci::store::START_DIR)
             .join(abci::app::start::GENESIS_FILE)
             .try_exists()?;
-        self.rows.push([
+        let reading: Reading = [
             self.cancel,
             self.retry,
             event,
@@ -93,7 +96,12 @@ impl Timeline<'_> {
             exits[1],
             continuity.is_ok().into(),
             old_fatal.into(),
-        ]);
+        ];
+        let mut row = reading.to_vec();
+        if let Some(gap) = &self.gap {
+            gap.sample(&mut row)?;
+        }
+        self.rows.push(row);
         continuity.context("old signer changed during cutover")
     }
 
@@ -159,45 +167,18 @@ impl Timeline<'_> {
             .await?;
         }
 
-        let a = rejoin_record::recover(f, cut).await?;
+        let mut a = rejoin_record::recover(f, cut).await?;
         let exits = live.superseded(0, a.generation).await?;
-        let file = c.signing_state_path(0);
         let store = Store::new(self.old.app.clone());
         let disk = store.load()?.context("retired app")?;
         self.emit([3, disk.generation, disk.last_height, 0, 0, 0, 0, 0], exits).await?;
 
         if self.retry == 1 {
-            // The failed startup withdraws its transient publication. Compare every
-            // other persistent file before taking the full archive for installation.
-            let kept = || -> Result<_> {
-                let mut files =
-                    archive_files(vec![self.old.home.join("data"), self.old.app.clone()])?;
-                files.retain(|(name, _)| !name.starts_with(store.start_dir()));
-                Ok((files, fs::read(&file)?))
-            };
-            let before = kept()?;
-            let error = cmd
-                .start_recovered(&self.old, "refused")
-                .await
-                .err()
-                .context("superseded store unexpectedly resumed")?;
-            let dir = cmd.dir.path();
-            // App::new rejects the recorded halt before the stale-generation
-            // check for a clean store can run.
-            let reason = format!(
-                "Error: safety halt: persisted fatal evidence requires operator repair: {RETIRED}"
-            );
-            let log = fs::read_to_string(dir.join("refused-app.log"))?;
-            ensure!(
-                error.is::<test_harness::Fatal>() &&
-                    log.lines().any(|line| line == reason) &&
-                    !dir.join("refused-comet.log").try_exists()? &&
-                    !store.start_dir().try_exists()? &&
-                    kept()? == before,
-                "unexpected result of retry: {error:#}"
-            );
-            let disk = store.load()?.context("refused app")?;
-            self.emit([4, disk.generation, disk.last_height, 0, 0, 0, 0, 0], [0, 0]).await?;
+            self.retry_old(cmd, "refused").await?;
+        }
+        if let Some(action) = self.gap.as_ref().map(|gap| gap.action) {
+            a = self.while_absent(a, action).await?;
+            self.retry_old(cmd, "after-gap").await?;
         }
         Ok(RecoveryStart {
             generation: a.generation,
@@ -208,6 +189,42 @@ impl Timeline<'_> {
             fallback_keys_hash: a.record.fallback_keys_hash,
             max_anchor_age: a.record.max_anchor_age,
         })
+    }
+
+    async fn retry_old(&mut self, cmd: &Commands, label: &str) -> Result<()> {
+        let file = self.c.signing_state_path(0);
+        let store = Store::new(self.old.app.clone());
+        // The failed startup withdraws its transient publication. Compare every
+        // other persistent file before taking the full archive for installation.
+        let kept = || -> Result<_> {
+            let mut files = archive_files(vec![self.old.home.join("data"), self.old.app.clone()])?;
+            files.retain(|(name, _)| !name.starts_with(store.start_dir()));
+            Ok((files, fs::read(&file)?))
+        };
+        let before = kept()?;
+        let error = cmd
+            .start_recovered(&self.old, label)
+            .await
+            .err()
+            .context("superseded store unexpectedly resumed")?;
+        let dir = cmd.dir.path();
+        // App::new rejects the recorded halt before the stale-generation
+        // check for a clean store can run.
+        let reason = format!(
+            "Error: safety halt: persisted fatal evidence requires operator repair: {RETIRED}"
+        );
+        let log = fs::read_to_string(dir.join(format!("{label}-app.log")))?;
+        ensure!(
+            error.is::<test_harness::Fatal>() &&
+                log.lines().any(|line| line == reason) &&
+                !dir.join(format!("{label}-comet.log")).try_exists()? &&
+                !store.start_dir().try_exists()? &&
+                kept()? == before,
+            "unexpected result of retry: {error:#}"
+        );
+        let disk = store.load()?.context("refused app")?;
+        self.emit([4, disk.generation, disk.last_height, 0, 0, 0, 0, 0], [0, 0]).await?;
+        Ok(())
     }
 
     async fn replace(
@@ -390,7 +407,8 @@ async fn timeline(
     cancel: u64,
     retry: u64,
     stops: interrupted::Stops,
-) -> Result<Vec<Reading>> {
+    action: Option<u64>,
+) -> Result<Vec<Vec<u64>>> {
     let mut commands: Vec<_> =
         (0..3).map(|i| Commands::for_node(f, c, i)).collect::<Result<_>>()?;
     for cmd in &mut commands {
@@ -431,19 +449,29 @@ async fn timeline(
         "wrong original signer path"
     );
     let signer = old_signer(c, f, &old, cut)?;
-    let mut trace = Timeline { f, c, old, signer, cancel, retry, rows: Vec::new() };
+    let gap = action.map(|n| retired::Gap::new(&commands[0], n)).transpose()?;
+    let mut trace = Timeline { f, c, old, signer, cancel, retry, rows: Vec::new(), gap };
     let start = trace.retire(&commands[0], id).await?;
     trace.replace(&mut commands, start, old_suffix, stops).await?;
     Ok(trace.rows)
 }
 
 async fn exercise(cancel: u64, retry: u64, stops: interrupted::Stops) -> Result<()> {
+    exercise_with_gap(cancel, retry, stops, None).await
+}
+
+async fn exercise_with_gap(
+    cancel: u64,
+    retry: u64,
+    stops: interrupted::Stops,
+    action: Option<u64>,
+) -> Result<()> {
     ensure!(env::current_dir()? == Path::new(env!("CARGO_MANIFEST_DIR")), "wrong staged client");
     test_harness::init_tracing();
     let f = ContractFixture::deploy_config(4, 120).await?;
     set_interval_mining(&f.anvil.provider, 1).await?;
     let mut c = f.start_consensus().await?;
-    let result = timeline(&f, &mut c, cancel, retry, stops).await;
+    let result = timeline(&f, &mut c, cancel, retry, stops, action).await;
     c.stop().await?;
     println!("ETNA {}", serde_json::to_string(&result?)?);
     Ok(())

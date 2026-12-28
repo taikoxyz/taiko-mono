@@ -14,7 +14,7 @@ from restart import compare
 MODULE = "CutoverTrace"
 SCENARIO = "RecoveryCutover"
 Row = namedtuple("Row", "cancel retry event generation nonce start cut published domain local "
-                        "comet ready key vote voters app_exit launcher_exit old_kept old_fatal")
+                        "comet ready key vote voters app_exit launcher_stop old_kept old_fatal")
 DRIVEN = {(0, 0), (1, 1)}
 NATIVE = {(0, 1): "retry", (1, 0): "invalidate"}
 
@@ -44,7 +44,8 @@ def project_samples(rows):
     heights = {0: 0, cut: 1, cut + 1: 2, cut + 2: 3, tip: 4}
     samples = {1: (tip, tip, 0), 2: (tip, tip, 0), 3: (tip, 0, 0), 4: (tip, 0, 0),
                5: (0, 0, 0), 6: (cut, 0, cut + 1), 7: (cut + 1, cut + 2, cut + 1),
-               8: (cut, 0, 0), 9: (cut, 0, cut + 1), 10: (cut, 0, cut + 1)}
+               8: (cut, 0, 0), 9: (cut, 0, cut + 1), 10: (cut, 0, cut + 1),
+               11: (tip, 0, 0)}
     result = []
     for row in rows:
         if (row.cut != cut or row.start not in (0, cut) or
@@ -67,19 +68,23 @@ def index(histories, expected, key_for=schedule):
     return logs
 
 
+def shutdown_paths(histories):
+    return rejoin.shutdown_paths(histories, lambda rows: index(rows, DRIVEN), event=3)
+
+
 def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i + 1:]
             for field, value in row._asdict().items():
-                yield changed(rows, i, **{field: value + 1})
+                yield changed(rows, i, **{field: rejoin.altered(field, value)})
             if row.old_fatal:
                 yield changed(rows, i, old_fatal=0)
         closed = next(i for i, row in enumerate(rows) if row.event == 3)
         yield changed(rows, 0, old_kept=0)
         yield changed(rows, closed, old_kept=0)
         yield changed(rows, closed, app_exit=0)
-        yield changed(rows, closed, launcher_exit=0)
+        yield changed(rows, closed, launcher_stop=0)
         yield changed(rows, -2, ready=0)
         yield changed(rows, -1, vote=0)
         yield changed(rows, -1, comet=rows[-1].vote)
@@ -109,7 +114,7 @@ def observe(client, executable, pins, model=None, traces=False):
 
 def sources():
     paths = (*HERE.glob(f"{MODULE}.*"), HERE / "cutover.rs", HERE / "cutover.py",
-             HERE / "signer_progress.rs", HERE / "interrupted.rs")
+             HERE / "signer_progress.rs", HERE / "interrupted.rs", HERE / "retired.rs")
     return {**rejoin.sources(), **{path: path.read_bytes() for path in paths}}
 
 
@@ -124,7 +129,8 @@ def main():
     print(f"Etna recovery cutover at {revision}", flush=True)
     jar = args.jar.resolve(strict=True)
     start = sources()
-    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row), DRIVEN)
+    paths = shutdown_paths(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    model = paths[1]
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
@@ -133,6 +139,7 @@ def main():
         native = observe(client, executable, pins, traces=args.traces)
     if sources() != start:
         raise SystemExit("Cutover inputs changed during the run")
+    model = rejoin.select_shutdown(paths, driven)
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, args.traces,
             peer="recovery devnet", control_batch=90)
 

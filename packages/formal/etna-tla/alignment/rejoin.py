@@ -17,7 +17,7 @@ PENDING_SOURCES = (HERE / "testdata/pending_vote.go", HERE / "testdata/pending_v
 MODULE = "RejoinTrace"
 SCENARIO = "RecoveryRejoin"
 Row = namedtuple("Row", "mode event generation local comet key vote settled floor ready "
-                        "l1_generation nonce start app_exit launcher_exit")
+                        "l1_generation nonce start app_exit launcher_stop")
 MODES = {1: "native_first", 2: "native_later", 3: "rebuilt_first", 4: "rebuilt_later",
          5: "second_first", 6: "second_later", 7: "invalidate_first", 8: "invalidate_later"}
 
@@ -85,13 +85,51 @@ def index(histories):
     return logs
 
 
+def shutdown_paths(histories, indexer=index, event=10):
+    """Require both logged shutdown routes, identical in every other field."""
+    groups = {1: [], 2: []}
+    for rows in histories:
+        tags = [r.launcher_stop for r in rows if r.event == event]
+        if len(tags) > 1 or (tags and tags[0] not in groups):
+            raise SystemExit("Invalid launcher shutdown")
+        # A first-generation rejoin without supersession has no stop.
+        for tag in tags or groups.keys():
+            groups[tag].append(rows)
+    paths = {tag: indexer(rows) for tag, rows in groups.items()}
+    for key, original in paths[1].items():
+        alternate = tuple(r._replace(launcher_stop=2) if r.event == event else r
+                          for r in original)
+        if alternate != paths[2][key]:
+            raise SystemExit(f"Shutdown changed other observations at {key}")
+    return paths
+
+
+def select_shutdown(paths, actual):
+    # Order of the process callbacks is an observation, never a client input.
+    if actual.keys() != paths[1].keys():
+        raise SystemExit("Incomplete recovery observations")
+    selected = {}
+    for key, rows in actual.items():
+        tags = tuple(r.launcher_stop for r in rows)
+        choices = [p[key] for p in paths.values() if tuple(r.launcher_stop for r in p[key]) == tags]
+        if not choices:
+            raise SystemExit(f"Unmatched launcher stop at {key}")
+        selected[key] = choices[0]
+    return selected
+
+
+def altered(field, value):
+    # Either evidenced stop is legal. Zero at the stop is checked separately.
+    return 3 if field == "launcher_stop" and value else value + 1
+
+
 def controls(logs):
     bad = []
     for history in logs.values():
         for i, row in enumerate(history):
             bad.append(history[:i] + history[i+1:])
             for field, value in row._asdict().items():
-                bad.append(changed(history, i, **{field: value + 1}))
+                bad.append(changed(history, i, **{field: altered(field, value)}))
         opened = history[-5]
         bad.extend([changed(history, -5, vote=1 - opened.vote, key=1 - opened.key),
                     changed(history, -4, vote=2 - history[-4].vote), changed(history, -3, vote=2),
@@ -106,7 +144,7 @@ def controls(logs):
         if opened.mode >= 5:
             bad.extend([changed(history, -6, generation=1), changed(history, -6, nonce=1),
                         changed(history, -5, generation=1), changed(history, -1, nonce=1),
-                        changed(history, -7, app_exit=0), changed(history, -7, launcher_exit=0),
+                        changed(history, -7, app_exit=0), changed(history, -7, launcher_stop=0),
                         changed(history, -7, l1_generation=1), changed(history, -8, key=0),
                         changed(history, -8, ready=0)])
             if opened.mode in (6, 8):
@@ -146,6 +184,7 @@ def build(client, *, cutover=False):
     if cutover:
         (tests / "formal_rejoin").mkdir()
         shutil.copyfile(HERE / "cutover.rs", tests / "formal_rejoin/cutover.rs")
+        shutil.copyfile(HERE / "retired.rs", tests / "formal_rejoin/retired.rs")
         shutil.copyfile(HERE / "interrupted.rs", tests / "formal_rejoin/interrupted.rs")
         shutil.copyfile(HERE / "signer_progress.rs", tests / "formal_rejoin/signer_progress.rs")
         with (tests / "formal_rejoin.rs").open("a") as module:
@@ -189,7 +228,7 @@ def observe(client, executable, pins, model=None, traces=False):
 def sources():
     paths = [*HERE.parent.glob("*.tla"), *HERE.glob(f"{MODULE}.*"), HERE / "rejoin.rs",
              HERE / "rejoin_vote.rs", HERE / "rejoin_record.rs", HERE / "rejoin_generation.rs",
-             HERE / "rejoin_exit.rs", HERE / "rejoin_prefix.rs", HERE / "rejoin_wait.rs",
+             HERE / "ShutdownSample.tla", HERE / "rejoin_exit.rs", HERE / "rejoin_prefix.rs", HERE / "rejoin_wait.rs",
              HERE / "validator_store.rs", HERE / "commit.rs", *PENDING_SOURCES,
              HERE / "rejoin.py", HERE / "client.py",
              HERE / "devnet.py", HERE / "check.py", HERE / "restart.py"]
@@ -207,7 +246,8 @@ def main():
     print(f"Etna recovery devnet at {revision}", flush=True)
     jar = args.jar.resolve(strict=True)
     start = sources()
-    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    paths = shutdown_paths(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    model = paths[1]
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
@@ -216,6 +256,7 @@ def main():
         native = observe(client, executable, pins, traces=args.traces)
     if sources() != start:
         raise SystemExit("Model or rejoin inputs changed during the run")
+    model = select_shutdown(paths, driven)
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, args.traces,
             peer="recovery devnet")
 

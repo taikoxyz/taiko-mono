@@ -33,6 +33,10 @@ def index(histories, expected):
     return cutover.index(histories, expected, schedule)
 
 
+def shutdown_paths(histories):
+    return rejoin.shutdown_paths(histories, lambda rows: index(rows, DRIVEN), event=3)
+
+
 def controls(logs):
     yield from cutover.controls(logs)
     for trace in logs.values():
@@ -87,7 +91,8 @@ def main():
     print(f"Etna interrupted recovery at {revision}", flush=True)
     jar = args.jar.resolve(strict=True)
     start = sources()
-    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row), DRIVEN)
+    paths = shutdown_paths(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    model = paths[1]
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
@@ -96,6 +101,7 @@ def main():
         native = observe(client, executable, pins, traces=args.traces)
     if sources() != start:
         raise SystemExit("Interrupted recovery inputs changed during the run")
+    model = rejoin.select_shutdown(paths, driven)
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, args.traces,
             peer="interrupted recovery devnet", control_batch=75)
 

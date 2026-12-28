@@ -1,5 +1,5 @@
 ------------------------- MODULE RejoinTrace -------------------------
-EXTENDS SignHistory, RosterPower, RecoveryRules, FiniteSets, TLC, TraceData
+EXTENDS SignHistory, RosterPower, RecoveryRules, FiniteSets, TLC, TraceData, ShutdownSample
 VARIABLES mode, r, history
 
 \* Keep all distances needed by the launcher and the two-block bootstrap.
@@ -34,9 +34,10 @@ Emit(event) ==
 \* A closed peer has only its committed app store and two exit statuses.
 EmitPeer(event) ==
     LET live == r'.peer = "live"
-    IN history' = Append(history, <<mode,event,r'.domain,r'.head,
+    IN \E result \in DisconnectResults(~live) :
+       history' = Append(history, <<mode,event,r'.domain,r'.head,
           IF live THEN r'.comet ELSE 0,Bit(live),0,r'.settled,0,Bit(live),
-          r'.generation,r'.nonce,r'.start,IF live THEN 0 ELSE 2,IF live THEN 0 ELSE 1>>)
+          r'.generation,r'.nonce,r'.start,result[1],result[2]>>)
 
 \* The old file extends past the cut. Install a fresh home from an
 \* authenticated generation record and the EL block at the cut.
@@ -199,6 +200,7 @@ TraceNext ==
     /\ Exporting \/ \E log \in Logs :
          Len(history') <= Len(log) /\ history' = SubSeq(log,1,Len(history'))
 HistorySafe ==
+    /\ ShutdownOrder(history,2,10,14)
     /\ r.file[0] = 3
     /\ r.generation \in 0..2
     /\ r.nonce = r.generation + Bit(Cancel /\ (r.stage \in {"invalidated","authorized"} \/ r.generation = 2))

@@ -78,7 +78,7 @@ class RejoinTests(unittest.TestCase):
                     rejoin.project(changed)
             for i, row in enumerate(rows):
                 for field in ("generation", "key", "vote", "ready", "nonce", "l1_generation",
-                              "app_exit", "launcher_exit"):
+                              "app_exit", "launcher_stop"):
                     raw = rejoin.changed(rows, i, **{field: getattr(row, field) + 1})
                     self.assertNotEqual(rejoin.project(raw), self.trace(mode))
 
@@ -107,17 +107,41 @@ class RejoinTests(unittest.TestCase):
             self.assertEqual((live.key, live.ready, live.generation, live.l1_generation),
                              (1, 1, 1, 1))
             self.assertEqual((stopped.event, stopped.generation, stopped.l1_generation,
-                              stopped.key, stopped.ready, stopped.app_exit, stopped.launcher_exit),
+                              stopped.key, stopped.ready, stopped.app_exit, stopped.launcher_stop),
                              (10, 1, 2, 0, 0, 2, 1))
             self.assertEqual(second.generation, stopped.l1_generation)
             for bad in (raw[:-7] + raw[-6:], raw[:-7] + (second, stopped) + raw[-5:]):
                 with self.assertRaises(SystemExit):
                     rejoin.project(bad)
-            for field in ("app_exit", "launcher_exit"):
+            for field in ("app_exit", "launcher_stop"):
                 changed = rejoin.changed(raw, -7, **{field: 0})
                 self.assertNotEqual(rejoin.project(changed), self.trace(mode))
             if mode in (7, 8):
                 self.assertEqual(raw[1]._replace(event=9, nonce=2), raw[2])
+
+    def test_exit_order_may_change_only_the_observed_stop(self):
+        primary = {m: self.trace(m) for m in rejoin.MODES}
+        other = {m: rejoin.changed(rows, -7, launcher_stop=2)
+                 for m, rows in primary.items() if m >= 5}
+        inputs = [*primary.values(), *other.values()]
+        paths = rejoin.shutdown_paths(inputs)
+        self.assertEqual(paths[1], primary)
+        for i in range(len(inputs)):
+            with self.assertRaises(SystemExit):
+                rejoin.shutdown_paths(inputs[:i] + inputs[i+1:])
+        for bad in (other[8], rejoin.changed(other[8], -7, launcher_stop=3),
+                    rejoin.changed(other[8], -7, app_exit=0)):
+            with self.assertRaises(SystemExit):
+                rejoin.shutdown_paths(inputs + [bad] if bad == other[8] else inputs[:-1] + [bad])
+        observed = {**primary, 5: other[5], 7: other[7]}
+        self.assertEqual(rejoin.select_shutdown(paths, observed), observed)
+        altered = {**observed, 5: rejoin.changed(other[5], -7, ready=1)}
+        self.assertEqual(rejoin.select_shutdown(paths, altered), observed)
+        for bad in (0, 3):
+            modified = {**observed, 5: rejoin.changed(other[5], -7, launcher_stop=bad)}
+            with self.assertRaises(SystemExit):
+                rejoin.select_shutdown(paths, modified)
+        self.assertFalse(set(inputs).intersection(rejoin.controls(observed)))
 
     def test_second_recovery_resets_only_the_new_comet_store(self):
         for mode in (5, 6, 7, 8):
@@ -158,7 +182,8 @@ class RejoinTests(unittest.TestCase):
         for history in cases.values():
             for i, row in enumerate(history):
                 for field, value in row._asdict().items():
-                    self.assertIn(rejoin.changed(history, i, **{field: value + 1}), bad)
+                    wrong = 3 if field == 'launcher_stop' and value else value + 1
+                    self.assertIn(rejoin.changed(history, i, **{field: wrong}), bad)
 
     def test_independent_and_model_inputs(self):
         def emit(*args, **kwargs):

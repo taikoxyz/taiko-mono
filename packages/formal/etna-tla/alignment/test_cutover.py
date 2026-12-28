@@ -29,6 +29,19 @@ class CutoverTest(unittest.TestCase):
         emit(7, 1, cancel + 1, 1, cut + 1, cut + 2, 1, cut + 1, 3)
         return tuple(rows)
 
+    def test_cutover_requires_both_stop_paths_for_each_input(self):
+        initial = {k: self.raw(*k) for k in cutover.DRIVEN}
+        trapped = {k: tuple(r._replace(launcher_stop=2) if r.event == 3 else r for r in rows)
+                   for k, rows in initial.items()}
+        all_rows = [*initial.values(), *trapped.values()]
+        paths = cutover.shutdown_paths(all_rows)
+        self.assertEqual(paths, {1: initial, 2: trapped})
+        for missing in all_rows:
+            with self.assertRaises(SystemExit):
+                cutover.shutdown_paths([rows for rows in all_rows if rows != missing])
+        self.assertFalse(set(all_rows).intersection(cutover.controls(initial)))
+        self.assertFalse(set(all_rows).intersection(cutover.controls(trapped)))
+
     def test_distance_is_checked_before_abstracting_heights(self):
         for schedule in ((0, 0), (1, 1), (0, 1), (1, 0)):
             history = self.raw(*schedule, cut=12, tip=22)
@@ -50,7 +63,7 @@ class CutoverTest(unittest.TestCase):
         for altered in (cutover.changed(raw, 0, old_kept=0),
                         cutover.changed(raw, 2, old_kept=0),
                         cutover.changed(raw, 2, app_exit=0),
-                        cutover.changed(raw, 2, launcher_exit=0),
+                        cutover.changed(raw, 2, launcher_stop=0),
                         cutover.changed(raw, 3, published=1),
                         cutover.changed(raw, 4, key=1),
                         cutover.changed(raw, 5, ready=0),
@@ -80,7 +93,8 @@ class CutoverTest(unittest.TestCase):
             for i, row in enumerate(trace):
                 self.assertIn(trace[:i] + trace[i+1:], controls)
                 for field, value in row._asdict().items():
-                    self.assertIn(cutover.changed(trace, i, **{field: value + 1}), controls)
+                    wrong = 3 if field == 'launcher_stop' and value else value + 1
+                    self.assertIn(cutover.changed(trace, i, **{field: wrong}), controls)
 
     def test_native_schedules_are_distinct_and_driven_inputs_exclude_outcomes(self):
         def output(*args, **kwargs):

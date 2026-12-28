@@ -17,10 +17,10 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 TRACE_SUPPORT = (
     HERE / "AnchorClock.tla", HERE / "UpgradeSchedule.tla", HERE / "ArchiveTrace.tla",
-    HERE / "CutoverTrace.tla",
+    HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
     HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
-    HERE / "PressureSteps.tla", HERE / "LanderStep.tla",
+    HERE / "PressureSteps.tla", HERE / "LanderStep.tla", HERE / "PenaltyTrace.tla",
 )
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
@@ -248,8 +248,8 @@ def export(jar, scenario, expected):
 
 
 @contextmanager
-def protocol(revision, fixture):
-    """Stage one Forge fixture against the requested protocol tree."""
+def protocol(revision, fixture=None):
+    """Stage the requested contract tree and an optional Forge test."""
     source = subprocess.check_output(
         ["git", "archive", "--format=zip", f"{revision}:packages/protocol",
          "contracts", "test", "foundry.toml", "package.json"], cwd=ROOT, timeout=60,
@@ -261,8 +261,9 @@ def protocol(revision, fixture):
         if (work / "package.json").read_bytes() != (PROTOCOL / "package.json").read_bytes():
             raise SystemExit("Use a checkout with the same protocol package.json as the target")
         (work / "node_modules").symlink_to((PROTOCOL / "node_modules").resolve(strict=True))
-        (work / "alignment").mkdir()
-        shutil.copyfile(HERE / fixture, work / "alignment" / fixture)
+        if fixture is not None:
+            (work / "alignment").mkdir()
+            shutil.copyfile(HERE / fixture, work / "alignment" / fixture)
         yield work
 
 

@@ -74,7 +74,8 @@ class InterruptedTest(unittest.TestCase):
             for i, row in enumerate(trace):
                 self.assertIn(trace[:i] + trace[i+1:], controls)
                 for field, value in row._asdict().items():
-                    self.assertIn(changed(trace, i, **{field: value + 1}), controls)
+                    wrong = 3 if field == 'launcher_stop' and value else value + 1
+                    self.assertIn(changed(trace, i, **{field: wrong}), controls)
 
 
 if __name__ == "__main__":
