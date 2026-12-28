@@ -40,7 +40,8 @@ type fakeKMS struct {
 type fakeKey struct {
 	public          *kmspb.PublicKey
 	signer          *stdecdsa.PrivateKey
-	refusals, highS atomic.Int32
+	refusesFirst    bool // refuses the first of every two signing requests
+	requests, highS atomic.Int32
 }
 
 var cloud fakeKMS
@@ -77,10 +78,11 @@ func (f *fakeKMS) AsymmetricSign(_ context.Context, r *kmspb.AsymmetricSignReque
 	if err != nil {
 		return nil, err
 	}
-	if key.refusals.Add(-1) >= 0 {
+	if key.requests.Add(1)%2 == 1 && key.refusesFirst {
 		return nil, status.Error(codes.PermissionDenied, "refused")
 	}
-	// As in Cloud KMS, the nonce is random and S can be in either half.
+	// The nonce is random, as in Cloud KMS. S can be in either half, although Cloud KMS documents only the
+	// lower one.
 	signature, err := stdecdsa.SignASN1(rand.Reader, key.signer, r.Digest.GetSha256())
 	if err != nil {
 		return nil, err
@@ -141,7 +143,7 @@ func TestPopSignsWithAKMSKeyOrFailsAtOnce(t *testing.T) {
 	ref, key := addKMSKey(t, private)
 	owner, staking := "0x"+strings.Repeat("a", 40), "0x"+strings.Repeat("2", 40)
 	args := []string{"--priv-key", ref, "--owner", owner, "--staking", staking, "--l2-chain-id", "167001"}
-	key.refusals.Store(1)
+	key.refusesFirst = true
 	refused(t, pop(args, io.Discard), "PermissionDenied")
 	got := commandJSON(t, pop, args...)
 	preimage, err := registrationPreimage(owner, staking, "167001")
@@ -217,8 +219,8 @@ func TestAKMSSignatureOfAnotherKeyIsRefused(t *testing.T) {
 
 func TestTheValidatorCommitsAfterItsKMSRefusedToSign(t *testing.T) {
 	ref, key := addKMSKey(t, secp256k1eth.GenPrivKey())
-	// Stock consensus gets over one refusal, a lost proposal, in the next round.
-	key.refusals.Store(3)
+	// The proposal and each vote are refused once.
+	key.refusesFirst = true
 	app, node, ended, dump := startNode(t, ref, true)
 	defer func() { node.Process.Kill(); <-ended }()
 	close(app.release)

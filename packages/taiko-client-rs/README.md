@@ -554,9 +554,9 @@ the app exits during a request. After SIGTERM it exits within 15 seconds, also w
 request.
 
 With a KMS key, `etna-comet start` exits with an error when it cannot read the public key. While KMS
-does not sign, the validator's consensus waits, and `start` logs each failure and tries again. The
-other validators go on without it. If a third or more of the voting power waits, the chain halts until
-KMS signs again.
+does not sign, the validator's consensus waits, and `start` logs an error and tries again until KMS
+signs. The other validators go on without it. If a third or more of the voting power waits, the chain
+halts until KMS signs again.
 
 When the height H of the key's last signature is still undecided, the key resumes only in the home it
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
