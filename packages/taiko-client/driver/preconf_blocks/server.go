@@ -420,8 +420,15 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 		log.Debug("OnUnsafeL2Response completed", "elapsed", fmt.Sprintf("%dms", elapsedMs))
 	}()
 
-	// add responses seen to cache.
-	s.responseSeenCache.Add(msg.ExecutionPayload.BlockHash, time.Now().UTC())
+	// The signature of a response covers only its block hash. Forced inclusion is disabled, so the
+	// flag of a response is ignored.
+	msg.IsForcedInclusion = nil
+
+	// A response that matches its block hash makes the response of this node unnecessary.
+	matchesBlockHash := msg.MatchesBlockHash()
+	if matchesBlockHash {
+		s.responseSeenCache.Add(msg.ExecutionPayload.BlockHash, time.Now().UTC())
+	}
 
 	// Ignore the message if it is from the current P2P node, when `from` is empty,
 	// it means the message is for importing the pending blocks from the cache after
@@ -433,15 +440,25 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 
 	metrics.DriverPreconfOnL2UnsafeResponseCounter.Inc()
 
-	// Ignore the message if it is in the cache already.
-	if s.envelopesCache.hasExact(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash) {
-		log.Debug(
-			"Ignore already cached preconfirmation block response",
-			"peer", from,
-			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
-			"hash", msg.ExecutionPayload.BlockHash.Hex(),
-		)
-		return nil
+	// Ignore the message if it is in the cache already, unless only the message matches the hash.
+	if envelope := s.envelopesCache.get(
+		uint64(msg.ExecutionPayload.BlockNumber),
+		msg.ExecutionPayload.BlockHash,
+	); envelope != nil {
+		cachedMsg := &eth.ExecutionPayloadEnvelope{
+			ExecutionPayload: envelope.Payload,
+			HeaderDifficulty: envelope.HeaderDifficulty,
+		}
+		if !matchesBlockHash || cachedMsg.MatchesBlockHash() {
+			log.Debug(
+				"Ignore already cached preconfirmation block response",
+				"peer", from,
+				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
+				"hash", msg.ExecutionPayload.BlockHash.Hex(),
+			)
+			return nil
+		}
+		s.envelopesCache.remove(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash)
 	}
 
 	// Check if the payload is valid.
