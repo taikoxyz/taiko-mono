@@ -31,7 +31,7 @@ pub async fn record(f: &ContractFixture, generation: u64) -> Result<GenerationRe
     Ok(stored)
 }
 
-pub(super) async fn counters(f: &ContractFixture, at: Option<BlockId>) -> Result<(u64, u64)> {
+pub(crate) async fn counters(f: &ContractFixture, at: Option<BlockId>) -> Result<(u64, u64)> {
     let inbox = IEtnaInbox::new(f.inbox, &f.anvil.provider);
     let at = at.unwrap_or_else(BlockId::latest);
     let generation = inbox.recoveryGeneration().block(at).call().await?;

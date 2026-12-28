@@ -118,7 +118,7 @@ def controls(logs):
     return bad
 
 
-def build(client):
+def build(client, *, cutover=False):
     build_comet(client)
     launcher = client / "tools/etna-comet"
     decoder = launcher / "cmd/formal-pending"
@@ -143,9 +143,19 @@ def build(client):
         module.write('\n#[path = "rejoin_wait.rs"]\nmod rejoin_wait;\n')
     with (recovery / "mod.rs").open("a") as module:
         module.write('\nmod rejoin_exit;\n')
+    if cutover:
+        (tests / "formal_rejoin").mkdir()
+        shutil.copyfile(HERE / "cutover.rs", tests / "formal_rejoin/cutover.rs")
+        shutil.copyfile(HERE / "signer_progress.rs", tests / "formal_rejoin/signer_progress.rs")
+        with (tests / "formal_rejoin.rs").open("a") as module:
+            module.write('\n#[path = "formal_rejoin/cutover.rs"]\nmod cutover;\n')
+            module.write('\n#[path = "formal_rejoin/signer_progress.rs"]\nmod signer_progress;\n')
     executable = build_test(client, "taiko-client", "formal_rejoin")
-    for test in ("support::rejoin_vote::stopped_signer_keeps_history_and_owner",
-                 "support::recovery::rejoin_exit::requires_expected_exit_and_reason"):
+    checks = ["support::rejoin_vote::stopped_signer_keeps_history_and_owner",
+              "support::recovery::rejoin_exit::requires_expected_exit_and_reason"]
+    if cutover:
+        checks.append("signer_progress::retains_signing_position")
+    for test in checks:
         if "1 passed" not in run([executable, "--exact", test], client):
             raise SystemExit(f"Missing recovery fixture check {test}")
     return executable

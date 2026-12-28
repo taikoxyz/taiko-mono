@@ -70,19 +70,19 @@ pub async fn key_loaded(rpc: &CmtClient, address: &str) -> Result<bool> {
     Ok(live == address)
 }
 
-struct Pending {
-    head: u64,
-    comet: u64,
+pub(crate) struct Pending {
+    pub(crate) head: u64,
+    pub(crate) comet: u64,
     round: u64,
     vote: String,
-    generation: u64,
-    loaded: bool,
-    target: u64,
-    floor: u64,
-    ready: bool,
+    pub(crate) generation: u64,
+    pub(crate) loaded: bool,
+    pub(crate) target: u64,
+    pub(crate) floor: u64,
+    pub(crate) ready: bool,
 }
 
-async fn observe(
+pub(crate) async fn observe(
     home: &Installed,
     rpc: &CmtClient,
     file: &Path,
