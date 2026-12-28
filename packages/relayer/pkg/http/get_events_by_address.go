@@ -123,6 +123,7 @@ func (srv *Server) GetEventsByAddress(c echo.Context) error {
 	items := *page.Items.(*[]relayer.Event)
 
 	ctx := c.Request().Context()
+	rows := srv.statusRowsByMsgHash(ctx, items)
 	headers := &headerHashes{}
 
 	var group errgroup.Group
@@ -131,7 +132,7 @@ func (srv *Server) GetEventsByAddress(c echo.Context) error {
 
 	for i := range items {
 		group.Go(func() error {
-			srv.addClaim(ctx, &items[i], headers)
+			srv.addClaim(ctx, &items[i], rows[items[i].MsgHash], headers)
 
 			return nil
 		})
@@ -142,11 +143,37 @@ func (srv *Server) GetEventsByAddress(c echo.Context) error {
 	return c.JSON(http.StatusOK, page)
 }
 
+// statusRowsByMsgHash reads the MessageStatusChanged rows of a page's messages with one query, so
+// that concurrent lookups do not each hold a database connection.
+func (srv *Server) statusRowsByMsgHash(ctx context.Context, items []relayer.Event) map[string][]*relayer.Event {
+	msgHashes := make([]string, len(items))
+	for i := range items {
+		msgHashes[i] = items[i].MsgHash
+	}
+
+	rows, err := srv.eventRepo.FindAllByEventAndMsgHash(ctx, relayer.EventNameMessageStatusChanged, msgHashes...)
+	if err != nil {
+		slog.Warn("could not read the status rows of a page", "error", err)
+	}
+
+	byMsgHash := make(map[string][]*relayer.Event, len(items))
+	for _, row := range rows {
+		byMsgHash[row.MsgHash] = append(byMsgHash[row.MsgHash], row)
+	}
+
+	return byMsgHash
+}
+
 // addClaim fills in the claim transaction and the claimer of an event's message, each only if
 // it can be looked up.
-func (srv *Server) addClaim(ctx context.Context, event *relayer.Event, cache *headerHashes) {
-	claim, err := srv.claimLog(ctx, event.MsgHash, cache)
-	if err != nil || claim == nil {
+func (srv *Server) addClaim(
+	ctx context.Context,
+	event *relayer.Event,
+	rows []*relayer.Event,
+	cache *headerHashes,
+) {
+	claim := srv.claimLog(ctx, rows, cache)
+	if claim == nil {
 		return
 	}
 
@@ -275,14 +302,7 @@ func (srv *Server) canonical(ctx context.Context, row statusRow, cache *headerHa
 // its fork. A row the chain cannot vouch for, because the header lookup failed, settles
 // nothing: it is neither a claim nor, for a recall, a veto that can be dismissed, so the
 // answer is that the message is not known to be claimed.
-func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHashes) (*claim, error) {
-	rows, err := srv.eventRepo.FindAllByEventAndMsgHash(ctx, relayer.EventNameMessageStatusChanged, msgHash)
-	if err != nil {
-		slog.Warn("could not read the status rows of a message", "msgHash", msgHash, "error", err)
-
-		return nil, err
-	}
-
+func (srv *Server) claimLog(ctx context.Context, rows []*relayer.Event, cache *headerHashes) *claim {
 	var transitions, stubs, recalls []statusRow
 
 	for _, row := range rows {
@@ -290,7 +310,7 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHa
 		if err := json.Unmarshal(row.Data, r); err != nil || r.Raw.TransactionHash == "" {
 			// A recall that cannot be read cannot be checked either
 			if row.Status == relayer.EventStatusRecalled {
-				return nil, nil
+				return nil
 			}
 
 			continue
@@ -301,7 +321,7 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHa
 		block, err := hexQuantity(r.Raw.BlockNumber)
 		if err != nil {
 			if row.Status == relayer.EventStatusRecalled {
-				return nil, nil
+				return nil
 			}
 
 			stubs = append(stubs, s)
@@ -323,23 +343,23 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHa
 	for _, recall := range recalls {
 		vetoes, err := srv.canonical(ctx, recall, cache)
 		if err != nil || vetoes {
-			return nil, nil
+			return nil
 		}
 	}
 
 	if len(transitions) == 0 {
 		if len(stubs) == 0 {
-			return nil, nil
+			return nil
 		}
 
 		sort.SliceStable(stubs, func(a, b int) bool { return stubs[a].id < stubs[b].id })
 
 		latest := stubs[len(stubs)-1]
 		if latest.status != relayer.EventStatusDone {
-			return nil, nil
+			return nil
 		}
 
-		return &claim{raw: latest.raw, chainID: latest.chainID}, nil
+		return &claim{raw: latest.raw, chainID: latest.chainID}
 	}
 
 	sort.SliceStable(transitions, func(a, b int) bool {
@@ -360,7 +380,7 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHa
 
 		ok, err := srv.canonical(ctx, row, cache)
 		if err != nil {
-			return nil, nil
+			return nil
 		}
 
 		// The chain has another block at this height: this row is a fork's
@@ -369,13 +389,13 @@ func (srv *Server) claimLog(ctx context.Context, msgHash string, cache *headerHa
 		}
 
 		if row.status != relayer.EventStatusDone {
-			return nil, nil
+			return nil
 		}
 
-		return &claim{raw: row.raw, chainID: row.chainID}, nil
+		return &claim{raw: row.raw, chainID: row.chainID}
 	}
 
-	return nil, nil
+	return nil
 }
 
 // hexQuantity parses a 0x-prefixed hex quantity the way the logs carry block numbers and indices.

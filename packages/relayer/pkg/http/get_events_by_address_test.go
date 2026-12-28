@@ -243,6 +243,28 @@ func Test_GetEventsByAddress_claimedByTheRelayer(t *testing.T) {
 		assert.Contains(t, body, `"claimedBy":""`)
 	})
 
+	t.Run("reports the claim hash alone when the transaction index is malformed", func(t *testing.T) {
+		srv := newServer()
+		_, err := srv.eventRepo.Save(context.Background(), &relayer.SaveEventOpts{
+			Name:  relayer.EventNameMessageStatusChanged,
+			Event: relayer.EventNameMessageStatusChanged,
+			Data: fmt.Sprintf(
+				`{"Raw":{"transactionHash": "%s", "transactionIndex": "7", "blockHash": "%s", "blockNumber": "0x10"}}`,
+				claimTxHash, canonicalHash(destChainID, 16).Hex(),
+			),
+			ChainID:     big.NewInt(destChainID),
+			DestChainID: big.NewInt(srcChainID),
+			Status:      relayer.EventStatusDone,
+			MsgHash:     msgHash,
+		})
+		assert.Nil(t, err)
+
+		body := get(srv)
+
+		assert.Contains(t, body, fmt.Sprintf(`"processedTxHash":"%s"`, claimTxHash))
+		assert.Contains(t, body, `"claimedBy":""`)
+	})
+
 	t.Run("checks a row against the chain it is filed under", func(t *testing.T) {
 		// A DONE filed under the source chain but naming a destination-chain block: the source
 		// chain has no such block at that height, so the row vouches for nothing
@@ -472,8 +494,24 @@ func (c *busyClient) TransactionSender(
 	return common.BigToAddress(new(big.Int).SetUint64(uint64(index))), nil
 }
 
-// claimedPage serves a page of messages from client and checks the claim of each. blockOf is the
-// block that the claim of a message sits in.
+// countingRepo counts the queries for status rows.
+type countingRepo struct {
+	relayer.EventRepository
+	queries int
+}
+
+func (r *countingRepo) FindAllByEventAndMsgHash(
+	ctx context.Context,
+	event string,
+	msgHashes ...string,
+) ([]*relayer.Event, error) {
+	r.queries++
+
+	return r.EventRepository.FindAllByEventAndMsgHash(ctx, event, msgHashes...)
+}
+
+// claimedPage serves a page of messages from client and checks the claim of each, and that one
+// query read all of them. blockOf is the block that the claim of a message sits in.
 func claimedPage(t *testing.T, client ethClient, messages int, blockOf func(i int) uint64) {
 	const owner = "0x0000000000000000000000000000000000000123"
 
@@ -481,6 +519,8 @@ func claimedPage(t *testing.T, client ethClient, messages int, blockOf func(i in
 	srv.srcChainID = big.NewInt(167001)
 	srv.destChainID = big.NewInt(busyChainID)
 	srv.destEthClient = client
+	repo := &countingRepo{EventRepository: srv.eventRepo}
+	srv.eventRepo = repo
 
 	hash := func(i int) string { return common.BigToHash(big.NewInt(int64(i))).Hex() }
 
@@ -517,6 +557,7 @@ func claimedPage(t *testing.T, client ethClient, messages int, blockOf func(i in
 
 	assert.Nil(t, json.Unmarshal(rec.Body.Bytes(), &page))
 	assert.Len(t, page.Items, messages)
+	assert.Equal(t, 1, repo.queries)
 
 	for i, event := range page.Items {
 		assert.Equal(t, hash(i+1), event.MsgHash)
@@ -587,8 +628,12 @@ func Test_claimLog_readsTheRowTheProcessorWrites(t *testing.T) {
 	})
 	assert.Nil(t, err)
 
-	claim, err := srv.claimLog(context.Background(), msgHash, &headerHashes{})
+	rows, err := srv.eventRepo.FindAllByEventAndMsgHash(
+		context.Background(), relayer.EventNameMessageStatusChanged, msgHash,
+	)
 	assert.Nil(t, err)
+
+	claim := srv.claimLog(context.Background(), rows, &headerHashes{})
 	assert.NotNil(t, claim)
 	assert.Equal(t, claimTxHash.Hex(), claim.raw.TransactionHash)
 	assert.Equal(t, blockHash.Hex(), claim.raw.BlockHash)
