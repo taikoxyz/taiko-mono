@@ -80,6 +80,11 @@ class SensitivityTest(unittest.TestCase):
     def test_require_the_named_violation_not_just_a_failed_run(self):
         error = "Error: Invariant Durable is violated."
         self.assertTrue(expected(12, error, "Durable"))
+        initial = "Error: Invariant Durable is violated by the initial state:"
+        self.assertTrue(expected(12, initial, "Durable"))
+        self.assertFalse(expected(12, initial, "Order"))
+        self.assertFalse(expected(12, initial + " extra", "Durable"))
+        self.assertFalse(expected(0, initial, "Durable"))
         for code, output in [(0, error), (12, "Error: Bad syntax"), (12, "prefix " + error),
                              (12, "Error: Invariant Order is violated."), (13, error)]:
             with self.subTest(code=code, output=output):

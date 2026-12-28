@@ -6,22 +6,44 @@ from functools import partial
 from pathlib import Path
 
 import anchor_rpc
+import charge
 import check
 import cutover
+import delivery
 import handover_delay
 import interrupted
+import live_switch
+import overlap_trust
+import peer_gap
 import proof_service
+import proof_success
+import proposer
 import pruned_join
 import pruned_peer
+import rejoin
 import remote_archive
 import resume_chain
+import retired
 import rollout
 import snapshot_archive
+import unzen_start
+import withdrawal
 
 
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "LiveSwitchTrace": (live_switch.Row, partial(live_switch.index, expected=live_switch.DRIVEN)),
+    "ChargeTrace": (charge.Row, charge.group),
+    "OverlapTrustTrace": (overlap_trust.Row, overlap_trust.group),
+    "WithdrawalTrace": (withdrawal.Row, partial(withdrawal.index, expected=withdrawal.DRIVEN)),
+    "DeliveryTrace": (delivery.Row, delivery.group),
+    "PeerGapTrace": (peer_gap.Row, peer_gap.index),
+    "ProposerTrace": (proposer.Row, proposer.index),
+    "RetiredTrace": (retired.Row, retired.shutdown_paths),
+    "RejoinTrace": (rejoin.Row, rejoin.shutdown_paths),
+    "ProofSuccessTrace": (proof_success.Row, partial(proof_success.index, expected=proof_success.DRIVEN)),
+    "UnzenStartTrace": (unzen_start.Row, partial(unzen_start.index, expected=unzen_start.DRIVEN)),
     "AnchorRpcTrace": (anchor_rpc.Row, anchor_rpc.histories),
     "ResumeChainTrace": (resume_chain.Row, resume_chain.index),
     "SnapshotArchiveTrace": (snapshot_archive.Row, partial(snapshot_archive.index, expected=snapshot_archive.EXPORT)),
@@ -39,6 +61,120 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "ProposerTrace": ("ProposerRestore", "OfferOrder", (
+        ("use the preceding proposer height", "Applied+1+(142-44)", "Applied+(142-44)"),
+        ("assume that the joining author always agrees", "Bit(~WrongAuthor)", "1"),
+        ("hide the rejection until timeout", 'Bit(f.author # "pending")', "Bit(Nil44)"),
+        ("count rejection as a signed vote", "Saved,Bit(VotedBlock)",
+         '(IF f.author = "rejected" THEN 1 ELSE Saved),Bit(VotedBlock)'),
+        ("report nil as a block vote", "Bit(VotedBlock),Bit(Nil44)", "Bit(Complete),0"),
+        ("sample a vote instead of the waiting state", "ELSE Sample(2)'", "ELSE Sample(3)'"),
+    )),
+    "LiveSwitchTrace": ("Backpressure", "HandoffOrder", (
+        ("open on inclusion", "IF sealed THEN Height(InitialStart)", "IF written THEN Height(InitialStart)"),
+        ("sign at the switch", "Height(InitialStart)+1", "Height(InitialStart)"),
+        ("keep the old preconfirmation", "oldHead' = 0", "oldHead' = oldHead"),
+        ("hide the successor", "Applied' >= 42 THEN Height(41)", "Applied' > 42 THEN Height(41)"),
+        ("carry trust into restart", "!.matched = Unmatched", "!.matched = c.matched"),
+        ("reuse the same L1 observation", "!.final.pin = @+1", "!.final.pin = @"),
+        ("finalize before the early restart", "IF early = 0 THEN FinalizeLanding",
+         "IF early = 1 THEN FinalizeLanding"),
+        ("trust the included tip", "IF shown THEN Height(c'.matched.height)",
+         "IF shown THEN Height(Frontier')"),
+    )),
+    "ChargeTrace": ("MissReturn", "ChargeOrder", (
+        ("count a held vote", r"counted \in 0..direct", r"counted \in 0..1"),
+        ("reverse the first absence", "StopAt = 225+counted", "StopAt = 226-counted"),
+        ("signal premature relay", "Entry(history[3],1,direct)", "Entry(history[3],1,1)"),
+        ("change the immutable successor on release", "Entry(history[3],2,1)",
+         "Entry([history[3] EXCEPT ![2] = 1-@],2,1)"),
+        ("omit the first continuing charge", "Range(history,4)", "Range(history,5)"),
+        ("lose a later store", "IF Len(history') = Len(history) THEN rows",
+         r"IF Len(history') = Len(history) \/ Absolute(CommitteeHeight') = 384 THEN rows"),
+    )),
+    "OverlapTrustTrace": ("Backpressure", "OverlapOrder", (
+        ("restart at an ordinary parent", "WindowInit(ProofWindow)",
+         'WindowInit([ProofWindow EXCEPT !.exercise = "none"])'),
+        ("discard the first block on return",
+         r"UNCHANGED <<cfg,p,chain,f,view,s,jobs,boot,w,history,ticket,rivals,online,replica>>",
+         r"UNCHANGED <<cfg,p,chain,f,view,s,jobs,boot,w,history,rivals,online,replica>>"
+         r" /\ ticket' = IF Frontier = 41 THEN Packet(41,42) ELSE ticket"),
+        ("send after a complete rival landing", 'result = "settled" /\\ UNCHANGED <<inbox,c,sent>>',
+         'result = "settled" /\\ UNCHANGED <<inbox,c>> /\\ sent\' = sent+1'),
+        ("report the proof parent instead of the stored parent",
+         "record.parent-40", "ticket'.parent.height-40"),
+        ("trust the included checkpoint early", "THEN c'.matched.height-40", "THEN Frontier'-40"),
+        ("advance the stopped EL", "IF online THEN Applied' ELSE replica", "Applied'"),
+        ("lose a retryable estimate", 'phase\' = "retry" /\\ Sample(7,3)',
+         'phase\' = "drain" /\\ Sample(4,2)'),
+        ("count a second attempt", "attempts' = attempts+1", "attempts' = attempts+2"),
+        ("skip a successful estimate", 'phase\' = "race" /\\ Sample(8,0)',
+         'phase\' = "race" /\\ UNCHANGED observed'),
+        ("drop the failed receipt", "reverted' = reverted+1", "UNCHANGED reverted"),
+        ("report a reverted transaction as settled",
+         "reverted' = reverted+1 /\\ Sample(4,2)", "reverted' = reverted+1 /\\ Sample(4,1)"),
+        ("forget the failed prefix transaction", "reverted' = 1 /\\ Sample(9,4)",
+         "reverted' = 0 /\\ Sample(9,4)"),
+        ("retain the stale checkpoint on retry", "FinalizeLanding /\\ UNCHANGED <<inbox,sent,observed>>",
+         "UNCHANGED <<c,inbox,sent,observed>>"),
+        ("drop the second receipt", "Settle(ticket.tip) /\\ sent' = sent+1\n    /\\ UNCHANGED <<cfg,p,chain",
+         "Settle(ticket.tip) /\\ UNCHANGED sent\n    /\\ UNCHANGED <<cfg,p,chain"),
+        ("resume without catching up", "online' = TRUE /\\ replica' = Applied",
+         "online' = TRUE /\\ replica' = replica"),
+    )),
+    "WithdrawalTrace": ("Forfeit", "WithdrawalOrder", (
+        ("consume an out-of-order message", "id = st.last+1", "id >= st.last+1"),
+        ("refuse at the deadline", "Time(h) <= Deadline", "Time(h) < Deadline"),
+        ("ignore the deadline", "Time(h) <= Deadline", "TRUE"),
+        ("advance on failed retry", "retry THEN [st EXCEPT !.outcome = 3]",
+         "retry THEN [st EXCEPT !.outcome = 3, !.last = id]"),
+        ("restart the withdrawal delay", "IF h < @ THEN h ELSE @", "h"),
+        ("clear the lifetime flag", "!.owner0 = FALSE", "!.owner0 = FALSE, !.flag0 = FALSE"),
+        ("keep an empty bond open", r"owner \/ st.eff0 = 0", "owner"),
+    )),
+    "DeliveryTrace": ("StakeSwitch", "DeliveryOrder", (
+        ("use the incoming set to weigh the vote", "origin' = f'.seats.last", "origin' = f'.seats.active"),
+        ("release before the successor", "held' = (direct = 0)", "held' = FALSE"),
+        ("count an undelivered vote", "IF held THEN Others ELSE Voters", "Voters"),
+        ("charge a key without a seat", r"\cap Accountable", r"\cap Voters"),
+        ("retain the departing key's miss", "Charge(bond,FALSE,DevnetRule)", "bond"),
+        ("edit a sealed commit on release", "UNCHANGED <<vars,origin,following,included>>",
+         r"UNCHANGED <<vars,origin,following>> /\ included' = Voters"),
+    )),
+    "PeerGapTrace": ("PeerGap", "GapSafety", (
+        ("reuse a departed supplier's reply", r"pending' = {} /\ Sample(3", r"pending' = pending /\ Sample(3"),
+        ("retry through the departed peer", "Sample(1,gap,Recovery)", "Sample(1,gap,1)"),
+        ("verify the successor as the current block", "checked' = disk+1", "checked' = disk+2"),
+        ("lose the verified block", "disk' = checked", "disk' = checked-1"),
+        ("apply the following height", "applied' = disk", "applied' = disk+1"),
+    )),
+    "RetiredTrace": ("RecoveryCutover", "RetiredOrder", (
+        ("create a home during the gap", r"phase' = 2 /\ UNCHANGED <<home, files>>",
+         r"phase' = 2 /\ home' = TRUE /\ UNCHANGED files"),
+        ("lose the old halt on refusal", "!.published = FALSE]", "!.published = FALSE, !.oldFatal = FALSE]"),
+        ("promote a nonce invalidation", "action = 1 -> CancelNonce(r)",
+         "action = 1 -> AdvanceGeneration(r, Cut)"),
+        ("reuse the first generation", "action = 2 -> AdvanceGeneration(r, Cut)",
+         "action = 2 -> CancelNonce(r)"),
+        ("initialize the skipped signing domain", "files' = {r.generation}", "files' = 1..r.generation"),
+    )),
+    "ProofSuccessTrace": ("Backpressure", "SuccessOrder", (
+        ("prove from the old checkpoint", "packet |-> Packet(Frontier,Applied)", "packet |-> Packet(40,Applied)"),
+        ("rebuild after a temporary failure", 'IF phase = "retry" THEN ticket ELSE Fresh', 'Fresh'),
+        ("count a refused job as a proof", "Sample(7,3)", "Sample(2,0)"),
+        ("lose a completed proof", "verified' = verified+1", "verified' = verified"),
+        ("count the local landing twice", "sent' = sent+1", "sent' = sent+2"),
+        ("treat a stale response as a local settlement", "Sample(4,2)", "Sample(4,1)"),
+        ("report inclusion as finality", "c'.final.height-40", "Frontier'-40"),
+    )),
+    "UnzenStartTrace": ("StateSync", "SwitchOrder", (
+        ("trust on the first attempted slot", r"slots = 2 /\ Trusted'", "slots >= 1"),
+        ("replace the genesis record anchor", "!.anchor = RecordAt", "!.anchor = Tip"),
+        ("retain the dropped preconfirmation", "!.dropped = FALSE, !.head = h", "!.dropped = node.dropped, !.head = h"),
+        ("count a seen commit before its successor", "!.confirmed = node.comet", "!.confirmed = h"),
+        ("lose the vote on app restart", "!.verified = FALSE, !.pin = 0",
+         "!.verified = FALSE, !.pin = 0, !.signed = 0"),
+    )),
     "AnchorRpcTrace": ("Anchor", "Durable", (
         ("write during finalization", "[] OTHER -> saved",
          '[] stage = "confirmed" -> [saved EXCEPT !.height = 3, !.anchor = 66]\n'
@@ -65,7 +201,13 @@ SUITES = {
          "row[8] - SeedHeight + (IF row[7] <= row[4] THEN 1 ELSE 0)"),
         ("advance before installation", "0, at-40, 0, 0", "0, at-40, 0, 1"),
     )),
+    "RejoinTrace": ("RecoveryRejoin", "HistorySafe", (
+        ("omit the peer stop", "DisconnectResults(~live)", "DisconnectResults(FALSE)"),
+        ("reopen before closing", '!.peer = "closed"', '!.peer = "halted"'),
+        ("drop the pending vote", '!.stage = "restored", !.vote = 1', '!.stage = "restored", !.vote = 0'),
+    )),
     "CutoverTrace": ("RecoveryCutover", "HistorySafe", (
+        ("lose the observed stop", "DisconnectResults(event = 3)", "DisconnectResults(FALSE)"),
         ("retain the old key", "!.key = FALSE, !.ready = FALSE", "!.key = TRUE, !.ready = FALSE"),
         ("lose the halt", "!.oldFatal = TRUE", "!.oldFatal = FALSE"),
         ("lose the signing history", "!.oldFatal = TRUE", "!.oldFatal = TRUE, !.oldKept = FALSE"),
@@ -146,7 +288,9 @@ def expected(code, output, invariant):
     if invariant is None:
         return (code == 0 and "Model checking completed. No error has been found." in lines
                 and any(line.startswith('"ETNA ') for line in lines))
-    return code == 12 and f"Error: Invariant {invariant} is violated." in lines
+    # TLC prints a different line for an invariant broken at initialization.
+    prefix = f"Error: Invariant {invariant} is violated"
+    return code == 12 and (prefix + "." in lines or prefix + " by the initial state:" in lines)
 
 
 def probe(jar, module, scenario, invariant=None, change=None):
