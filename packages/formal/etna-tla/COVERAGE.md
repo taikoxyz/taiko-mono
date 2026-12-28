@@ -91,18 +91,24 @@ on different runs.
 | [What ends a lander run?](TLA.md#what-happens-when-the-worker-refuses-even-one-block)                        |      2 / 22 |      2 / 22 |      286 |
 | [When can replay resume?](TLA.md#can-a-missing-or-stale-blob-delay-reconstruction)                           |      2 / 20 |      2 / 20 |      291 |
 
-Use `--revision af50798bf4661840697f19ea0acd9d71c33a6197` to repeat these
-comparisons on a second revision, which changes the Reth dependency and
-the local EL image to `f15ab2f7fb`.
-The Etna SPEC, Etna contracts, ABCI, launcher and lander sources match.
-Keep the [Raiko2 host](TLA.md#what-happens-when-the-worker-refuses-even-one-block)
-fixed in both runs. The block pool uses the launcher's CometBFT dependency alone.
+To repeat these six comparisons, pass one of the following options to
+each corresponding `alignment/*.py` runner.
+
+- `--revision af50798bf4661840697f19ea0acd9d71c33a6197` changes the Reth
+  dependency and the local EL image to `f15ab2f7fb`.
+- `--revision 86b4da4cf9223bf231c7716ce6948a3d29b202db` keeps that image
+  and disables the Rust Prometheus dependency's default features.
+
+The Etna SPEC, Etna contracts, ABCI, launcher and lander sources match
+across all three revisions. Keep the
+[Raiko2 host](TLA.md#what-happens-when-the-worker-refuses-even-one-block)
+fixed. The block pool uses the launcher's CometBFT dependency alone.
 
 [The drift check](alignment/drift.py) reports changed paths between
 these commits. In particular, a change to `DevnetInbox.sol` falls outside
 Etna. The [two-build comparison](alignment/rollout.py) checks all
-contract sources and rejects an upgrade from `b91809d780` to `af50798bf4`
-as outside its scope. The recorded upgrade ends at `7de6b358ee`.
+contract sources. Its recorded upgrade starts at `b91809d780` and ends at
+`7de6b358ee`. Both later revisions fall outside that comparison.
 The six comparisons do not exercise a staged-sync reorg in Reth.
 
 ## What to track alongside the two columns

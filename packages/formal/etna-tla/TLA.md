@@ -1163,6 +1163,25 @@ later than restart. The test pauses processes and controls checkpoints
 as in the local devnet above. It does not schedule individual packets
 or establish a bound on how soon a validator will vote.
 
+**Read two client histories.** In the `--traces` output, use the rows
+where `node` is 3 and `restart` is 138. This key missed 138 and has voting power
+in the fallback set at 139. These two outcomes occurred in separate
+runs of [the same revision](COVERAGE.md#which-revisions-do-these-results-cover)
+(`af50798bf4`). Each run confirmed the vote for 140 in block 141.
+
+| Vote for 139 in block 140 | `signed` at 139 | `bit` at 139 | `count` at 139 | `first` at 139 | `first` at 140 |
+| ------------------------- | --------------: | -----------: | -------------: | -------------: | -------------: |
+| Present                   |               1 |            0 |              0 |            139 |            139 |
+| Absent                    |               0 |            1 |              2 |              0 |            140 |
+
+Follow [`confirmed`](alignment/handover_delay.rs) to the successor's
+last commit. [`flags`](alignment/handover_delay.py) uses the observed
+votes after restart to select a model path.
+[`ObserveVote`](alignment/HandoverDelayTrace.tla) computes the miss bit,
+consecutive miss count and first confirmed height on that path. A zero
+in `first` means no return vote has yet been confirmed. A single run
+samples one path, so compare the fields within that run.
+
 #### Exit and reuse a seat across two full stores
 
 Use the same Docker prerequisites. The two TLC commands check the shared
