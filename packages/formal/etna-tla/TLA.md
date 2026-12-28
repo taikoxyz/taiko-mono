@@ -112,7 +112,7 @@ how to read indirect comparisons and the two directions of replay.
 | [FullNodeResume](FullNodeResume.cfg)         | How does a non-voting full node regain trust when the checkpoint advances?                   | `NoResumeLag`, `NoResumeRefresh`, `NoResumeLatest`         | [`resume_chain`](alignment/resume_chain.py)                      |
 | [HaltedJoin](HaltedJoin.cfg)                 | Can a full node join and recheck a fixed tip without a successor?                            | `NoTipUnmatched`, `NoTipRechecked`                         | [`sync`](alignment/sync.py)                                      |
 | [JoinRefresh](JoinRefresh.cfg)               | How does a full node follow a newer landing while replaying an ancestor?                     | `NoParentReady`, `NoNewTargetWait`, `NoPausedMatch`        | [`sync`](alignment/sync.py)                                      |
-| [ProposerRestore](ProposerRestore.cfg)       | What can A sign when its local proposer differs from the replay proposer?                    | `NoTrustedNil`, `NoMinorityNil`, `NoNilWait`               | [`stock CometBFT`](comet/check.py) (separate test)               |
+| [ProposerRestore](ProposerRestore.cfg)       | What can A sign when its local proposer differs from the replay proposer?                    | `NoTrustedNil`, `NoMinorityNil`, `NoNilWait`               | [`proposer.py`](alignment/proposer.py) (one round)               |
 
 To read a trace, start at its last state and work back to the first
 step that made the target true. In a transition, `x` is the old value,
@@ -524,7 +524,7 @@ make no assumption about eventual proof availability.
 
 Use the [local devnet prerequisites](#repeat-the-checkpoint-sequence-on-a-local-devnet)
 with the lander's `LANDER_ANVIL_IMAGE`. Set `RAIKO2_REPO` to a local
-clone containing [the host revision](https://github.com/taikoxyz/raiko2/commit/6d39fbfba0d2f42e37b1e9c6d83cf793fae7948a).
+clone containing [the host revision](https://github.com/taikoxyz/raiko2/commit/80c329cb947d78de99550c5c784c0299e05124cf).
 Cache the locked Cargo dependencies for both projects first. For repeated
 runs, `ETNA_SERVICE_TARGET` can point to a separate host build cache.
 
@@ -534,8 +534,8 @@ python3 alignment/proof_service.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO"
 
 [The driver](alignment/proof_service.py) builds the Etna host offline
 from the Git object. The client's revision flag applies to taiko-mono
-only. The [host lockfile](https://github.com/taikoxyz/raiko2/blob/6d39fbfba0d2f42e37b1e9c6d83cf793fae7948a/Cargo.lock)
-uses `etna-core` from `a84e214484`. Keep both lockfiles intact. This
+only. The [host lockfile](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/Cargo.lock)
+uses `etna-core` from `af50798bf4`. Keep both lockfiles intact. This
 checks interoperability for the chosen histories. The disposable
 Anvil fixture uses chain ID 32382 to match the host's built-in L1
 profile. No deployed chain is involved.
@@ -570,6 +570,171 @@ order. TLC supplies 00 and 11. Rust supplies 01 and 10. The rival uses
 a mock proof verifier. This exercises the host and error handling without
 a successful SGX or ZK proof. It gives no throughput bound or guarantee
 of automatic restart.
+
+#### Who publishes a successful worker result?
+
+Run the [native worker comparison](alignment/proof_success.py) with the
+same local prerequisites and a clone containing
+[Raiko2 80c329cb94](https://github.com/taikoxyz/raiko2/commit/80c329cb947d78de99550c5c784c0299e05124cf).
+The [lockfile](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/Cargo.lock)
+pins taiko-mono at `af50798bf4`. The client's `--revision` selects the
+client, test harness and contracts. Keep the worker's own lockfile intact.
+
+```sh
+python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+[ProofSuccessTrace](alignment/ProofSuccessTrace.tla) uses the same local
+limit of two. One [Runner](alignment/proof_success.rs) requests (0, 2]
+and then (2, 4]. The two leading bits choose whether a competing account publishes first
+for (0, 2] and (2, 4]. The third, `narrow`, selects an initial worker
+budget of one block instead of two. TLC drives 000, 110, 011 and 101.
+Rust independently schedules 010, 100, 001 and 111.
+
+With `narrow = 1`, event 7 follows event 1. The [stock worker](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/crates/sgx-runtime/src/etna.rs#L25-L29)
+refuses this two-block range with `INVALID_REQUEST`. The
+[provider](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/raiko2.rs#L145-L152)
+reports a retryable failed task. The [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L173)
+retains the job. The operator fixture advances L1 without moving the
+Inbox checkpoint, then restarts only the worker service with the same
+endpoint, identity and a budget of two. At the next successful response
+`same = 1` requires equality of the complete prepared batch, including
+the original L1 snapshot. This differs from the [resource limit](#what-happens-when-the-worker-refuses-even-one-block)
+path where the runner reduces the range.
+
+1. At event 1 all four nodes have stopped at height 2. At event 2 the
+   stock Raiko2 host and native worker have returned a composed proof.
+   The fixture holds the reply at the provider boundary. It checks the
+   component type, registered signer and a read-only call to `AnyVerifier`
+   for this batch's statement.
+2. With a competing send, event 3 records the resulting Inbox checkpoint.
+   At event 4 the runner returns `Rebuild` (2) without sending. Otherwise
+   it sends once and returns `Settled` (1). For either account check the
+   [mined transaction](alignment/included.rs), including the sender, proof
+   bytes, ordered blob hashes and successful receipt.
+3. Compare `included` with `finalized` and `checkpoint`. A newer included
+   checkpoint already makes the old job stale. Progress at event 5 still
+   needs finality and adoption at block 3. Event 6 reaches the bound at 4.
+   Repeat events 2–4 with a distinct statement. Stop at inclusion of the
+   second job, before it becomes final.
+
+This uses a disposable devnet and the stock service in `native` mode.
+The fixture owner registers a fresh bootstrap identity with
+`InsecureSgxVerifier` before requesting a proof. The Inbox exercises
+the composed verifier on each successful publication. This supplies no
+evidence of hardware attestation, ZK proving or production throughput.
+The competing send uses the same returned proof.
+
+#### Which checkpoint survives a competing landing and a restart?
+
+Use the [native worker setup](#who-publishes-a-successful-worker-result).
+The fixture stops the fourth validator's app and CometBFT after the
+native development worker returns a proof for (0, 2]. Its EL stays up
+at 2. Three validators can still reach quorum. Another account publishes either (0, 1] or (0, 2].
+The shorter range uses a separate proof.
+
+```sh
+python3 alignment/overlap_trust.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+[The comparison](alignment/overlap_trust.py) uses three inputs. `cut`
+is the rival tip. `early = 1` restarts the validator before the original
+runner continues. `late = 1` lets the runner finish its
+[checkpoint recheck](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L254-L277)
+before the rival lands, pausing at the entry to the sender. With
+`late = 0` the rival lands while the proof reply is held.
+With `late = 2`, the local provider has a successful gas estimate.
+[The test](alignment/estimate.rs) holds this one reply until the competitor
+lands, then delivers it unchanged. TLC drives 110, 200, 101, 211, 102
+and 212. Rust chooses 100, 210, 111, 201, 112 and 202.
+
+| Rival tip | Time of competition                                      | Attempts |      Local receipts | Parent stored at 2 | Runner outcome                  |
+| --------- | -------------------------------------------------------- | -------: | ------------------: | -----------------: | ------------------------------- |
+| 1         | Before recheck or before estimation                      |        1 |           1 success |                  1 | `Settled`                       |
+| 1         | After estimation, original limit sufficient (model only) |        1 |           1 success |                  1 | `Settled`                       |
+| 1         | After estimation, original limit too low                 |        2 | 1 revert, 1 success |                  1 | Retryable error, then `Settled` |
+| 2         | Before recheck                                           |        0 |                   0 |                  0 | `Rebuild`                       |
+| 2         | Before estimation                                        |        1 |                   0 |                  0 | Retryable error, then `Rebuild` |
+| 2         | After estimation                                         |        1 |            1 revert |                  0 | `Rebuild`                       |
+
+Read [the trace](alignment/OverlapTrustTrace.tla) alongside
+[the Rust fixture](alignment/overlap_trust.rs).
+
+1. Event 1 holds a verified two-block job. Model height 40 is this
+   network's generation start at 0. [The origin check](alignment/PressureSteps.tla)
+   requires a self-link and an empty Comet hash, as well as agreement
+   with the proof parent. [The job check](alignment/proof_service.rs)
+   reads the checkpoint and landing at the original L1 block.
+   For `late = 2`, event 8 records the successful estimate before the
+   validator stops. Check that neither pending nor mined nonce has changed.
+2. Event 2 observes the rival's successful receipt. Event 3 is the
+   optional early restart. L1 inclusion can change the runner's decision
+   while the validators' finalized checkpoint stays at 0.
+3. With `cut = 1` and `late = 0`, the [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L323-L354)
+   and the [Inbox](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L457-L481)
+   both check the intermediate leaf against the stored EL and Comet
+   hashes. With `late = 1` or `2`, the runner still sees checkpoint 0
+   at the first recheck. The Inbox sees 1 on the first local submission.
+   If that submission reverts, the runner also checks the leaf at 1
+   when handling the failure and again on retry. Each
+   [mined transaction](alignment/included.rs) carries the original
+   proof and ordered blob hashes for both blocks.
+   [The new record](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L589-L602)
+   names 1 as its parent. The earlier record remains readable.
+4. With `cut = 2` and `late = 1`, event 7 samples the
+   [estimate error](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L161)
+   before another [step on the same runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L174).
+   Check that both the account's pending and latest nonces stay fixed.
+   No second proof request or send follows. Event 4 records the
+   completed decision in all cases.
+5. With `late = 2`, check the original estimate against the gas limit
+   in the local transaction. The rival receipt precedes it by at least
+   one L1 block. The local sender consumes one nonce even when its
+   [receipt shows a revert](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L278-L292).
+   At `cut = 2` the failed transaction returns `AlreadySettled()`.
+   The runner sees that the checkpoint covers the entire job and
+   returns `Rebuild` on the same step.
+6. At `cut = 1` and `late = 2`, TLC permits the original gas limit to
+   suffice. The local runs instead reached event 9. Check the failed receipt and
+   the [call trace](alignment/overlap_trust.rs). An inner call used up
+   its gas and the enclosing calls reverted with empty output. Check
+   that the runner reports a retryable error, keeps the prepared batch
+   and proof bytes, estimates again and uses the next nonce. The local
+   runner sends no further proof request.
+7. Event 4 after this retry is a distinct observation. In one run the
+   rival landed in L1 block 28, the local transaction reverted in 29
+   and the retry succeeded in 30. This local chain finalizes two blocks
+   behind its tip. The Inbox has checkpoint 2, the finalized checkpoint
+   is 1 and the online apps reach 3. A validator that has already
+   restarted checks the EL and Comet hashes at 1. A stopped validator
+   still has EL head 2.
+8. At event 5 the active validators reach 4 with checkpoint 2.
+   A validator that stayed down still has EL head 2 and unchanged
+   signing state. Event 6 brings it back. Compare its
+   [historical L1 view](alignment/join_landing.rs), committed Comet block
+   and finalized EL block at height 2. At the earlier restart,
+   [trust at the switch](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L168-L185)
+   requires no local Comet block at 0.
+
+The output starts with the three inputs and event. `width` counts blocks
+in the original job. `included finalized parent` describe the Inbox.
+`sends rival` count mined local receipts and rival sender calls.
+`head` is the first app's height. `online el trusted` describe the
+fourth validator. Ignore `trusted` while offline. `attempts` counts
+local sender calls, including a failed estimate. `outcome` is 0 between
+decisions, 1 for settlement, 2 for rebuild, 3 for a retryable estimate
+error or 4 for a retryable mined revert. `reverted` counts local
+receipts with failed execution.
+
+The temporary lander tests use the workspace's locked Tower dependency
+and Alloy RPC types. The test extends the sender's network timeout to
+180 seconds while controlling the estimate reply. The [transaction manager](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L793-L815)
+still sets the gas limit. In the example above the first limit was
+181,117 and the second was 188,734. The successful retry used 186,310.
+These are measurements for that job and local configuration. TLC treats
+the first receipt as an input to the comparison and does no gas arithmetic.
+The model groups catch-up into one step. These runs leave open two
+landings in the same L1 block, a third competitor and votes during catch-up.
 
 #### When the new key list is missing
 
@@ -1182,6 +1347,57 @@ consecutive miss count and first confirmed height on that path. A zero
 in `first` means no return vote has yet been confirmed. A single run
 samples one path, so compare the fields within that run.
 
+#### Which signed votes reach the successor?
+
+Use the six-node setup from the preceding comparison. Keep every node
+online. At H = 138 a candidate leaves as fallback takes over. At H = 139
+a fallback key leaves as the candidates return.
+
+```sh
+python3 alignment/delivery.py "$TLA2TOOLS_JAR" --traces
+```
+
+A [test reactor](alignment/testdata/delivery.go) in a temporary copy of
+the launcher checks a departing key's signed non-nil precommit at the
+receiving peers. Run each key once with immediate relay (`direct = 1`)
+and once with the original envelope held until the successor commits.
+The sender supplies one quarter of signing power. The other three votes
+suffice. Both committees have equal weights within the committee.
+
+| Stage | What to compare in [the client](alignment/delivery.rs)                            |
+| ----: | --------------------------------------------------------------------------------- |
+|     1 | The vote for H has reached a receiving peer. The RPC commit is still provisional. |
+|     2 | At H+1 compare the canonical commit on two nodes with the successor's LastCommit. |
+|     3 | Release the delayed envelopes and read the same commit and EL state again.        |
+|     4 | At H+2 read the saved bitmap for H+1 and the departing key's current counter.     |
+
+`released` records handoff to the reactor. `counted` records inclusion
+in the canonical commit. `ballot` and `charged` use bit i for test key i.
+The client checks the original EL seat bits before translating them.
+Shared keys 2 and 3 still hold seats in fallback. A departing candidate
+that missed has `live = 1` at stages 2 and 3. Its counter resets at
+stage 4 because it was outside the H+1 roster. The departing fallback
+key has no seat. Stage 1 uses zeroes for all four unconfirmed observations.
+
+[DeliveryTrace](alignment/DeliveryTrace.tla) exports keys 4 and 0.
+Rust independently chooses keys 5 and 1. The model permits any three or
+four signers under prompt relay. Under delay only the other three can
+appear in the commit. For each driven run the successor's signer set alone
+selects one of the 12 exported histories. The model derives the seat
+bits and applies [Charge](Bond.tla). Rust reads each seat's actual counts
+before and after H+1. At least one prompt run in each direction must
+include the exiting key. This checks one handover vote per run and
+leaves multi-round scheduling open.
+
+**Read one paired run.** At the [default revision](COVERAGE.md#which-revisions-do-these-results-cover)
+the departing candidate at node 5 signed for 138 in both runs. In the
+delayed run, block 139 had voters 2, 3 and 4 (`ballot = 28`). The EL
+charged node 5's seat (`charged = 32` after normalization). Releasing the held
+envelope left block 139 unchanged. In block 140 the live count for 5
+was zero. With prompt relay, 139 included all four (`ballot = 60`)
+and charged no one. Look at the canonical voter mask before inferring
+participation from `signed` or `released`.
+
 #### Exit and reuse a seat across two full stores
 
 Use the same Docker prerequisites. The two TLC commands check the shared
@@ -1358,6 +1574,47 @@ two thirds of the power. A successor block must confirm a precommit by
 node 5 at 386–388. TLC abstracts delivery order, the time to catch up
 and any additional outages. The model assumes successful system calls
 and an available seat at top-up.
+
+#### Can delaying one vote change the next signing set?
+
+```sh
+python3 alignment/charge.py "$TLA2TOOLS_JAR" --traces
+```
+
+Keep the outage fixed. The selected validator signs 226 and then
+stops at 226 in **both** runs. Change when its peers receive the
+precommit. The [relay](alignment/testdata/delivery.go) in each
+temporary launcher either forwards it promptly or holds it until
+227 is committed. The [observer](alignment/charge.rs) checks the
+signed block and round. Two other nodes must agree on the full
+`LastCommit` in 227, both before and after releasing any held vote.
+A relay receipt alone cannot establish inclusion.
+
+| Vote for 226 in block 227 | First miss | Release | Total stored at 256 | Set signing 258 |
+| ------------------------- | ---------: | ------: | ------------------: | --------------- |
+| Absent                    |        227 |     256 |                   6 | Fallback        |
+| Counted                   |        228 |     257 |                7.62 | Candidate       |
+
+The difference lasts beyond the release. In the second row, the
+snapshot at 256 still gives the key 1.62 units, even after it loses
+its seat at 257. After restart at 260 and top-up at 270, both paths
+store 7.5 at 384 and use 1.5 for that key at 386. At least one vote
+by the returning validator at 386–388 must appear in its successor.
+
+[ChargeTrace](alignment/ChargeTrace.tla) uses 225 or 226 as the last
+height **counted** for the penalty calculation. The actual stop stays
+at 226. TLC drives node 4 and Rust chooses node 5. Each stands for
+the same model key 6. They have equal initial stake and neither belongs
+to fallback. The [runner](alignment/charge.py) accepts a prompt relay
+that misses the commit, but at least one of the two prompt runs must
+count. A held vote must always miss.
+
+For each network, compare the 45 penalty rows above plus a second
+read at 227. Rust checks each intervening height from 225 through
+388 against the committed state. The shared model prefix checks
+the intervening transitions through 371. The comparison assumes the
+other seats keep their weight, system calls succeed and a seat is
+available at top-up. It does not measure a network delay threshold.
 
 #### Compare two seated keys at the first handover
 
@@ -1566,7 +1823,62 @@ altered histories. This comparison covers selected
 [§4.4 execution rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L223-L229)
 for an issued, unwithdrawn bond. It assumes delivery to the L2 owner,
 a fixed generation and no misses. L1 governance, real votes and a
-later withdrawal are outside the comparison.
+later withdrawal are outside this comparison. The next experiment
+starts with two exited bonds and follows both through L2 governance delivery.
+
+#### Can a governance message arrive before or after withdrawal?
+
+Use the [Forge prerequisites](#compare-settlement-and-recovery-with-solidity)
+and run
+
+```sh
+python3 alignment/withdrawal.py "$TLA2TOOLS_JAR" --traces
+```
+
+[WithdrawalTrace](alignment/WithdrawalTrace.tla) starts with two bonds
+that requested exit at height 110. Both keep their original withdrawal
+height `m = 110 + 302529`. Two authorized L1 messages cite the same
+incident. Controller execution 1 targets bond 1 and execution 2 targets
+bond 0. Both authorizations are valid through the timestamp of m.
+
+The [Forge fixture](alignment/WithdrawalTrace.t.sol) deploys the L2
+[Bridge](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/shared/bridge/Bridge.sol#L315-L380),
+[DelegateController](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/governance/DelegateController.sol#L37-L49)
+and [EtnaStaking](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L240-L257)
+behind proxies. The signal fixture assumes authentication. The test
+jumps over the idle withdrawal interval and samples every call around m.
+It does not execute an L1 vote, verify a signal proof or simulate each
+intervening block.
+
+**Read the second message and bond 0 together.** At m−1 withdrawal is
+too early. If message 2 arrives first, the controller requires execution
+
+1. The bridge records `RETRIABLE` and the controller stays at zero.
+   After message 1 succeeds, order within m matters.
+
+| Modes (10%, 100%) | Delivery and withdrawal order                     | Message 2 | Last execution | Withdrawal in tenths |
+| ----------------- | ------------------------------------------------- | --------- | -------------: | -------------------- |
+| 1, 5              | Deliver 1 before m, then 2 at m, then withdraw    | DONE      |              2 | 9 or 0               |
+| 2, 6              | Deliver 2 before 1, retry 2 at m, then withdraw   | DONE      |              2 | 9 or 0               |
+| 3, 7              | Deliver 2 before 1, withdraw at m, then retry 2   | RETRIABLE |              1 | 10                   |
+| 4, 8              | Deliver 2 before 1, retry 2 at m+1, then withdraw | RETRIABLE |              1 | 10                   |
+
+A [nonfinal retry](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/shared/bridge/Bridge.sol#L428-L465)
+that fails reverts the controller increment and preserves the bridge
+status. The marker alone gives no guarantee that the underlying action
+can still succeed. Once the bond has been withdrawn or the deadline
+has passed, the [forfeiture preconditions](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L299-L323)
+no longer hold. A successful forfeiture keeps its flag through withdrawal.
+In modes 5 and 6 a third party closes the zero-balance bond.
+
+The [driver](alignment/withdrawal.py) passes only mode, step, time slot
+and action in modes 1, 4, 6 and 7. Solidity chooses the other four modes.
+Each step checks both message statuses, controller sequence, flags,
+balances, owner and exit. Forge additionally checks the retained keys
+and token balances. The fixture uses exactly divisible stakes,
+nonzero ordered execution IDs and nonfinal retries. DAO batch and
+voting power assessments under STAKE-4.1-40a and a recovery that
+discards the execution are outside this run.
 
 #### Recover just before, at or after a full store
 
@@ -1715,7 +2027,7 @@ python3 alignment/rejoin.py "$TLA2TOOLS_JAR" --traces
 [signing history rule](SignHistory.tla), [quorum rule](RosterPower.tla)
 and [Inbox counter transitions](RecoveryRules.tla). It runs separately
 from the temporal scenarios. The [driver](alignment/rejoin.py)
-passes the prefix length and action from each TLC history to the
+passes each prefix and action pair once to the
 [client test](alignment/rejoin.rs). Eight more networks use native
 schedules. Their later cases advance at least five blocks, compared
 with four for TLC. Each direction has 63 observations in eight histories.
@@ -1824,10 +2136,26 @@ survive each governance call.
 
 The old peer [detects supersession](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L192-L223).
 The [test-only process observer](alignment/rejoin_exit.rs) waits on
-both child handles without sending a stop signal. It checks the exit
-codes and reasons, including [the launcher's disconnect](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L81-L86).
-It makes no assumption about OS exit order. Only then does the test
-start generation 2. Its first prevote is at the same `H = s+1`, in a
+both child handles without sending a stop signal. It requires the ABCI
+process to exit with code 2 and name both generations in the finalized
+L1 supersession message. Two callbacks can finish the launcher process.
+
+| `launcher_stop` | Exit code | Evidence required from that process                                                                                                                                                                                                                                                                                                                                                          |
+| --------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1               | 1         | [Etna's disconnect observer](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L81-L86) logged that the app closed its connection.                                                                                                                                                                     |
+| 2               | 0         | The [Comet proxy](https://github.com/cometbft/cometbft/blob/v0.40.1/proxy/multi_app_conn.go#L129-L157) reported a lost connection, the [signal handler](https://github.com/cometbft/cometbft/blob/v0.40.1/libs/os/os.go#L20-L40) caught SIGTERM and the [node](https://github.com/cometbft/cometbft/blob/v0.40.1/cmd/cometbft/commands/run_node.go#L116-L124) began stopping, in that order. |
+
+A clean exit alone fails the comparison. The second route also rejects a
+failed request to terminate the process. The log sequence cannot establish
+who sent an external signal, so the test runs with no operator stop.
+[ShutdownSample](alignment/ShutdownSample.tla) is shared by rejoin,
+cutover, interrupted replacement and retirement. Each input that requires
+a stop must produce both TLC histories with identical remaining fields.
+The observed tag selects the history after the run. The driver checks
+all other fields against that history. The test places no constraint on
+which child the OS reaps first.
+
+Only after both processes exit does the test start generation 2. Its first prevote is at the same `H = s+1`, in a
 new chain ID with its own signing state and WAL. The previous
 generation's app, Comet data and signing files are compared byte for
 byte after this vote and again after landing.
@@ -1839,22 +2167,22 @@ unavailable head or floor. The key and trust flags describe the
 sampled process. Vote 1 is the pending prevote, 2 is inclusion in
 a successor-confirmed commit and 0 records neither. The last five
 columns give the Inbox generation, nonce, fixed start, ABCI exit code
-and launcher exit code. Zero in an exit column means no exit sampled.
+and launcher stop tag. Zero in either column means no exit sampled.
 In modes 5–8 read events 8, optionally 9, and 10 between two samples
 of event 1. Those three events describe the peer.
 
-| Event | Observation                                                                                                    |
-| ----- | -------------------------------------------------------------------------------------------------------------- |
-| 1     | Retain the live prevote and check the stopped stores.                                                          |
-| 8     | The generation 1 peer is ready at `s` with its key.                                                            |
-| 9     | In modes 7–8 the peer sees a later L1 block after invalidation and stays ready.                                |
-| 10    | The Inbox is at generation 2. The old peer's app store still says 1. Its app and launcher exited with 2 and 1. |
-| 2     | In mode 4 the EL is at `s` and the app has published no start.                                                 |
-| 3     | Check replay or observer identity before restoring quorum.                                                     |
-| 4     | Check vote absence at `H` in modes 3–4 and inclusion at `H+1` in all other modes.                              |
-| 5     | Stop the validator at `O`. The other three decide `O+2` and `O+3` without it.                                  |
-| 6     | Restart its EL and both processes. Check the first observed returning precommit after a peer's sampled tip.    |
-| 7     | Land through that vote and match the checkpoint's EL and Comet hashes on the ready app.                        |
+| Event | Observation                                                                                                 |
+| ----- | ----------------------------------------------------------------------------------------------------------- |
+| 1     | Retain the live prevote and check the stopped stores.                                                       |
+| 8     | The generation 1 peer is ready at `s` with its key.                                                         |
+| 9     | In modes 7–8 the peer sees a later L1 block after invalidation and stays ready.                             |
+| 10    | The Inbox is at generation 2. The old peer's app store still says 1. Both exits have been checked.          |
+| 2     | In mode 4 the EL is at `s` and the app has published no start.                                              |
+| 3     | Check replay or observer identity before restoring quorum.                                                  |
+| 4     | Check vote absence at `H` in modes 3–4 and inclusion at `H+1` in all other modes.                           |
+| 5     | Stop the validator at `O`. The other three decide `O+2` and `O+3` without it.                               |
+| 6     | Restart its EL and both processes. Check the first observed returning precommit after a peer's sampled tip. |
+| 7     | Land through that vote and match the checkpoint's EL and Comet hashes on the ready app.                     |
 
 At event 5 the signing height must lie between the event 4
 height and `O+1`, inclusive. The owner record must still name the
@@ -1892,8 +2220,8 @@ TLC and Rust choose complementary pairs.
 
 1. Sample the old FilePV before restarting it. Check the WAL owner, the
    order of height, round and step, and unchanged bytes at equal positions.
-2. The running ABCI and Comet launcher must exit on their own, with codes
-   2 and 1. The former leaves the specific halt in its store. An attempted
+2. The running ABCI and Comet launcher must exit on their own. Verify
+   both reasons as above. The ABCI leaves the specific halt in its store. An attempted
    restart withdraws the temporary genesis and refuses on that evidence
    before starting Comet. This differs from discovering a newer generation
    when an otherwise clean store opens.
@@ -1934,6 +2262,38 @@ Only two of four voters start initially so the pending vote cannot decide
 a block. This is a deliberate startup pause. The test does not simulate
 two Byzantine validators, storage corruption or an operator crash
 before the new home exists.
+
+#### What if the operator waits before creating a new home?
+
+Run [the retirement comparison](alignment/retired.py) with the same
+cutover devnet. Leave the original app halted and keep its files.
+
+```sh
+python3 alignment/retired.py "$TLA2TOOLS_JAR" --traces
+```
+
+At event 3 generation zero has retired. During the gap the
+[fixture](alignment/retired.rs) checks the original stores and signing
+state across an L1 advance. The checkpoint c stays fixed. Read the
+finalized counters at event 11 and the files after installation at event 5.
+
+| `action` during the gap | Generation | Nonce | New signing file |
+| ----------------------- | ---------: | ----: | ---------------- |
+| 0, wait                 |          1 |     1 | `g1`             |
+| 1, invalidate the nonce |          1 |     2 | `g1`             |
+| 2, recover again at c   |          2 |     2 | `g2` only        |
+
+Each run tries the retired app after event 11. With `retry = 1` the
+operator also tries it before the gap. Each attempt clears the startup
+publication and exits on the saved halt at event 4. Check `old_fatal`,
+`home`, `g1` and `g2` separately. No attempt creates a replacement.
+Only the explicit install uses the current generation. Confirm the
+first precommit at c+1 in the successor at c+2.
+
+[RetiredTrace](alignment/RetiredTrace.tla) selects `retry` values 0, 1, 0
+for the three actions. Rust selects 1, 0, 1. The temporary deployment
+uses the fixture owner. Recovery at a different checkpoint and an
+authority change during installation remain outside this comparison.
 
 #### Votes around a checkpoint poll
 
@@ -3724,6 +4084,102 @@ and EL responses. The test omits the deployment transactions, elapsed retry
 time, a switch from Unzen and the CometBFT process. Compare the
 [network join](#join-and-restart-a-non-voting-full-node) for the latter.
 
+### Which height does the first Etna vote sign after Unzen?
+
+```sh
+python3 alignment/unzen_start.py "$TLA2TOOLS_JAR" --traces
+```
+
+[UnzenStartTrace](alignment/UnzenStartTrace.tla) sets the last Unzen
+block S to 120. The [Rust app](alignment/unzen_start.rs) starts with
+a lagging EL (`lag = 1`) or a preconfirmation at 121 that must give
+way to the first Etna block. `advance` allows the finalized L1 reading
+to move from 64 to 65 between two trust checks. TLC selects 00 and 11. Rust selects 01 and 10.
+
+- At events 1–2 the lagging EL first catches up to S if needed. The
+  app publishes generation zero with an anchor at 64 and Comet initial
+  height 121. The [launcher check](alignment/testdata/unzen_start_test.go)
+  still makes the key wait (`gate = 1`).
+- At event 3 the first implementation slot read fails temporarily.
+  At event 4 both reads at S succeed and the record matches. The
+  launcher can release the key (`gate = 2`). A zero gate means the
+  test did not query it at this event.
+- At event 5 the stock handshaker sees ABCI Info at height zero with
+  no committed app hash. InitChain supplies S's hash while Comet still
+  has no block. At event 6 FilePV records the prevote for 121. Event 7
+  commits 121 and replaces the preconfirmation if present. Only event 8,
+  the commit at 122, confirms the precommit for 121.
+- Restart only the app. Events 9 and 10 repeat the wait and match.
+  The persisted signing height stays at 122.
+
+The check runs the CometBFT handshaker and block executor with a real
+ABCI connection and a file signer. The fixture controls L1, EL and
+round-zero delivery. It omits deployment and the live Unzen migration.
+
+### Can one execution client cross the switch and the first landing?
+
+Use the [local devnet prerequisites](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+and the [contract fixtures](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/tests/switch.rs#L19-L49).
+
+```sh
+python3 alignment/live_switch.py "$TLA2TOOLS_JAR" --traces
+```
+
+Read [the switch requirements](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L545-L550)
+beside [the model](alignment/LiveSwitchTrace.tla) and
+[the observations](alignment/live_switch.rs).
+The three inputs are the last Unzen height S (1 or 2), whether to add
+a preconfirmation above S, and whether to restart before the first
+Etna landing becomes final. TLC supplies 101, 110, 200 and 211.
+Rust chooses 100, 111, 201 and 210. Each case gets fresh contracts,
+one validator, a two-block unsettled limit and one EL.
+
+Before building the Unzen blocks, the fixture sets the cutoff and
+reads both Inboxes to check [the common switch time](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SWITCH.md#L9).
+The ABCI client and EL use that same time. In a temporary source copy,
+[the runner](alignment/live_switch.py) passes the fork time to the EL,
+enables Engine RPC types and exposes the test RPC helpers. It uses
+the proxy implementation addresses from the pinned devnet allocation
+in place of the stock L1 fixture's placeholders.
+
+[The EL driver](alignment/unzen_el.rs) builds Unzen blocks with an
+anchor transaction through Engine V2. After the switch the ABCI client
+drives that same EL. Check the implementation slots and their proofs
+against the state root at S, including after S leaves the tip.
+
+| Event | Latest / finalized checkpoint | What to check                                                                                                                    |
+| ----- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | 0 / 0                         | The forwarded checkpoint alone cannot start Etna.                                                                                |
+| 2     | S / 0                         | `setEtnaGenesis` has succeeded. The start links to itself with an empty Comet hash.                                              |
+| 3     | S / S                         | The app can now derive Comet genesis with initial height S+1. The EL may still have an extra Unzen block.                        |
+| 4     | S / S                         | The first Etna block extends S. Any earlier block at S+1 has been replaced. S+2 confirms the first precommit.                    |
+| 5     | S+2 / S                       | The lander publishes (S, S+2]. The running validator remains at S+2 with trust at S.                                             |
+| 6     | S+2 / S or S+2                | Stop Comet and ABCI. Advance L1 by one block for an early restart or four for a late one. The EL and signing file stay in place. |
+| 7     | S+2 / S                       | Only the early restart sees this state. Match S at a newer L1 block.                                                             |
+| 8     | S+2 / S+2                     | Both schedules reach S+4, with trust and EL finality at S+2. Check the stored EL and Comet hashes and the original S record.     |
+
+At events 1 and 2 the runner requires
+[`StartNotWritten`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/generation.rs#L147-L185).
+At 7 and 8 the worker must identify a finalized L1 block newer than
+the one seen while stopped. The `renewed` column distinguishes those
+observations even when the L2 checkpoint did not change.
+[Read the historical record](alignment/join_landing.rs) at that L1
+hash. A later landing can never use a parent below S.
+The five running-client columns from `head` through `confirmed`
+are zero when there is no running sample.
+
+In the shared pressure window, height 40 represents S. The model
+exposes the write and finality of S separately before using the window.
+It samples the first Etna decision at its successor. The
+[earlier comparison](#which-height-does-the-first-etna-vote-sign-after-unzen)
+covers the intermediate handshake and individual signing steps.
+
+The Etna Inbox, SignalService, EL, ABCI and CometBFT all run locally.
+A fixture supplies the finalized Unzen tip and forwards its checkpoint.
+A test verifier checks the prepared statement. The comparison omits
+Unzen proposal derivation, proof generation, the live upgrade of L2
+proxies, the governance procedure and a multi-validator migration.
+
 ## Joining at a landed checkpoint
 
 [StateSync](StateSync.tla) models [Etna §5.4](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L263-L279).
@@ -4605,6 +5061,36 @@ and peer base, TLC selects (3, 4) and (4, 6). Rust selects (3, 5) and
 (4, 5). Peer selection with all sources missing a body and pruning
 concurrent with a join remain outside this comparison.
 
+### What if every remaining peer lacks a requested block?
+
+```sh
+python3 alignment/peer_gap.py "$TLA2TOOLS_JAR" --traces
+```
+
+[PeerGapTrace](alignment/PeerGapTrace.tla) follows the stock CometBFT
+block pool for a signed chain through height 6. The local store starts
+at H−1, with H either 3 or 4. A suffix peer has retained metadata for
+H but pruned the body. Disconnect the only supplier before (`cut = 0`)
+or after (`cut = 1`) its reply. At events 3 and 4 no remaining peer
+has H. Even a received reply must leave the pending slots when the
+requester resets.
+
+The [Go test](alignment/testdata/peer_gap_test.go) extends the lagging
+peer (`route = 1`) or adds an archive peer (`route = 2`). `eligible`
+encodes sources for H. Mask values 1, 2, 4 and 8 identify the
+departing peer, lagging peer, suffix and archive respectively. Events 1
+and 2 record requests and replies. Both suppliers answer for H+1 in
+opposite orders across the two cuts. The test groups actual requests by
+height, so it makes no claim about channel order between heights.
+
+Follow events 5, 6 and 7 from successor verification to block save and
+application. At event 8 the reopened stores agree at 5. Block 6 served
+as a successor. TLC supplies four schedules and Go runs all eight,
+including the four shared schedules. The test holds the pool open even
+when `IsCaughtUp` returns true. The flag describes a pool heuristic.
+A full reactor handoff, Etna trust and end-to-end join progress require
+separate evidence.
+
 ### Join and restart without a successor
 
 Run the same [full-node driver](alignment/join.py) with the peers held
@@ -4779,17 +5265,16 @@ migration, execution under ruleset 1 or a mixed-version quorum.
 
 [Issue #22547](https://github.com/taikoxyz/taiko-mono/issues/22547) tracks
 the stable v0.40.x release and fresh stores for all participants, including
-RPC providers. The comparison below isolates [CometBFT #6227](https://github.com/cometbft/cometbft/pull/6227).
-Release acceptance also requires a fix for a crash at the first block of
-a generation ([#6174](https://github.com/cometbft/cometbft/pull/6174) or
-[#6239](https://github.com/cometbft/cometbft/pull/6239)). That crash is
-distinct from the interruption after saving the first replay block above.
-The test makes no deployment or migration claim.
+RPC providers. This comparison isolates the server-side priority change
+in [CometBFT #6227](https://github.com/cometbft/cometbft/pull/6227).
+The tracker also covers first-block crash recovery and two block sync
+changes. This test cannot qualify a release or a migration.
 
 With Go 1.25 or newer and Python 3, run
 
 ```sh
 python3 comet/check.py
+python3 alignment/proposer.py "$TLA2TOOLS_JAR" --traces
 python3 check.py "$TLA2TOOLS_JAR" --scenario ProposerRestore --traces
 ```
 
@@ -4826,8 +5311,33 @@ with one voter. The fixture supplies synthetic ABCI updates and blocks
 directly. It omits real staking, EL execution, the Etna launcher, P2P
 block sync and the stable release binary.
 
-[ProposerRestore](ProposerRestore.cfg) projects the observed later author
-choice onto height 44. It leaves priority arithmetic to Go. In
+The [two-way comparison](alignment/proposer.py) pairs the last probe
+at `s = 136` with [model height 44](alignment/ProposerTrace.tla). It starts
+from `ProposerRestore` and takes the shared `Next` steps through join and
+activation. Both directions use the same two source choices. The Go
+fixture runs both on its own before TLC supplies each choice separately.
+Each run uses a fresh copy of the pinned dependency. Source 1 is stock
+v0.40.1. Source 2 has the one change above. Only source 1 describes the
+launcher's pinned dependency.
+
+| Source | Local proposer matches replay at 142 | After offering the proposal                       | First signed prevote |
+| ------ | ------------------------------------ | ------------------------------------------------- | -------------------- |
+| 1      | No                                   | Rejected, still in the proposal step with no vote | Nil at timeout       |
+| 2      | Yes                                  | Accepted, block parts delivered                   | Block                |
+
+Read `source event height agrees rejected signed block nil` in the
+output. Event 1 precedes delivery. Event 2 records a rejection with
+no signing request and an empty vote queue. Event 3 records the vote
+after exactly one signing request and signature verification. Acceptance
+and block delivery have no separate observation in this projection. The
+Go controls include a separate refusal using the same validator key,
+the replay node, height 141 and the earlier checkpoint. The comparison
+observes one voter and stops before a quorum. The model uses symbolic power 1:2 for
+this projection. The Go fixture uses the four weights above. They do not
+share a power calculation. The `signed` field says nothing about persistence
+on disk.
+
+[ProposerRestore](ProposerRestore.cfg) leaves priority arithmetic to Go. In
 `NoAlignedVote` the corrected path commits with both voters. The remaining
 cases deliberately use the pre-fix control. In `NoTrustedNil`, B's exact
 two thirds fall short of a strict quorum when A prevotes nil. In
