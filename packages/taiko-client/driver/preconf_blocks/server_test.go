@@ -225,6 +225,23 @@ func TestOnUnsafeL2ResponseKeepsResponseWhenTheL2NodeFails(t *testing.T) {
 	require.Equal(t, block, s.envelopesCache.get(uint64(block.BlockNumber), block.BlockHash).Payload)
 }
 
+func TestImportPendingBlocksFromCacheWaitsForMessageHandlers(t *testing.T) {
+	s := newResponseTestServer(t)
+	block := newPreconfResponse(t).ExecutionPayload
+	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", newPreconfResponse(t)))
+
+	// A message handler holds the mutex while it changes the cache.
+	s.mutex.Lock()
+	imported := make(chan error, 1)
+	go func() { imported <- s.ImportPendingBlocksFromCache(t.Context()) }()
+	time.Sleep(50 * time.Millisecond)
+	s.envelopesCache.remove(uint64(block.BlockNumber), block.BlockHash)
+	s.mutex.Unlock()
+
+	require.NoError(t, <-imported)
+	require.Nil(t, s.envelopesCache.getLatestEnvelope())
+}
+
 func TestOnUnsafeL2ResponseIgnoresForcedInclusionFlag(t *testing.T) {
 	s := newResponseTestServer(t)
 	response, forcedInclusion := newPreconfResponse(t), true
