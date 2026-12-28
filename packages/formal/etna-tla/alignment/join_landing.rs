@@ -40,11 +40,21 @@ pub async fn checkpoint_at(
 /// Finality may have advanced since the worker matched the target. Read all
 /// three Inbox views at that exact canonical block, including at L2 genesis.
 pub async fn check_pin(f: &ContractFixture, matched: &CheckpointTarget) -> Result<()> {
+    check_pin_at(f, matched, 0).await
+}
+
+/// Bind a switching network to the last Unzen header, even after the first landing.
+pub async fn check_pin_at(
+    f: &ContractFixture,
+    matched: &CheckpointTarget,
+    start: u64,
+) -> Result<()> {
     let p = &f.anvil.provider;
     let finalized = finalized_number(p).await?;
     ensure!(
         matched.inbox == f.inbox &&
-            (matched.height != 0 || matched.hash == f.parent_header.hash_slow()),
+            f.parent_header.number == start &&
+            (matched.height != start || matched.hash == f.parent_header.hash_slow()),
         "wrong Inbox or genesis"
     );
     let block =
@@ -56,6 +66,7 @@ pub async fn check_pin(f: &ContractFixture, matched: &CheckpointTarget) -> Resul
     let saved = inbox.landings(U256::from(matched.height)).block(at).call().await?;
     check_history(
         matched,
+        start,
         finalized,
         (block.header.number, block.header.hash),
         generation.to(),
@@ -71,6 +82,7 @@ pub async fn check_pin(f: &ContractFixture, matched: &CheckpointTarget) -> Resul
 
 fn check_history(
     matched: &CheckpointTarget,
+    start_height: u64,
     finalized: u64,
     pin: (u64, B256),
     generation: u64,
@@ -86,7 +98,7 @@ fn check_history(
             matched.generation == generation &&
             saved.generation == generation &&
             checkpoint == (matched.height, matched.hash) &&
-            saved.valid_at(matched.height, 0) &&
+            saved.valid_at(matched.height, start_height) &&
             saved.el_hash == matched.hash &&
             Some(saved.comet_hash) == matched.comet_hash,
         "historical Inbox differs from the ready target at L1 {}",
@@ -111,7 +123,7 @@ fn rejects_wrong_historical_evidence() {
     };
     let saved = LandingRecord { parent_height: 3, generation: 0, el_hash: hash, comet_hash: comet };
     let check = |finalized, header, generation, checkpoint, record| {
-        check_history(&target, finalized, header, generation, checkpoint, record).is_ok()
+        check_history(&target, 0, finalized, header, generation, checkpoint, record).is_ok()
     };
     assert!(check(21, pin, 0, (8, hash), saved));
     assert!(!check(19, pin, 0, (8, hash), saved));
@@ -130,9 +142,27 @@ fn rejects_wrong_historical_evidence() {
     target.height = 0;
     target.comet_hash = Some(B256::ZERO);
     let start = LandingRecord { parent_height: 0, comet_hash: B256::ZERO, ..saved };
-    assert!(check_history(&target, 20, pin, 0, (0, hash), start).is_ok());
+    assert!(check_history(&target, 0, 20, pin, 0, (0, hash), start).is_ok());
     target.comet_hash = None;
-    assert!(check_history(&target, 20, pin, 0, (0, hash), start).is_err());
+    assert!(check_history(&target, 0, 20, pin, 0, (0, hash), start).is_err());
+
+    // A nonzero start is also self-linked. At a later landing the
+    // recorded parent must not precede it, even if both hashes match.
+    target.height = 2;
+    target.comet_hash = Some(B256::ZERO);
+    let switch = LandingRecord { parent_height: 2, ..start };
+    assert!(check_history(&target, 2, 20, pin, 0, (2, hash), switch).is_ok());
+    assert!(check_history(&target, 0, 20, pin, 0, (2, hash), switch).is_err());
+    target.comet_hash = Some(comet);
+    assert!(check_history(&target, 2, 20, pin, 0, (2, hash), saved).is_err());
+    target.height = 4;
+    for parent_height in 0..=4 {
+        let later = LandingRecord { parent_height, ..saved };
+        assert_eq!(
+            check_history(&target, 2, 20, pin, 0, (4, hash), later).is_ok(),
+            matches!(parent_height, 2 | 3)
+        );
+    }
 }
 
 async fn landing(f: &ContractFixture, height: u64) -> Result<IEtnaInbox::Landing> {
@@ -180,6 +210,18 @@ pub async fn cut(f: &ContractFixture, c: &ContractConsensus, tip: u64) -> Result
 
 /// The caller waits for a decided tip and advances L1 after submission.
 pub async fn land(f: &ContractFixture, c: &ContractConsensus, parent: u64, tip: u64) -> Result<()> {
+    submit(f, c, parent, tip).await?;
+    cut(f, c, tip).await
+}
+
+/// Verify the prepared range, receipt and retained parent. Callers check
+/// the canonical EL and Comet blocks on their participating validators.
+pub async fn submit(
+    f: &ContractFixture,
+    c: &ContractConsensus,
+    parent: u64,
+    tip: u64,
+) -> Result<()> {
     ensure!(tip > parent, "empty landing ({parent}, {tip}]");
     let p = &f.anvil.provider;
     let source = Arc::new(RpcLandingSource::new(p.clone(), f.params.clone()));
@@ -223,5 +265,5 @@ pub async fn land(f: &ContractFixture, c: &ContractConsensus, parent: u64, tip: 
             landing(f, parent).await? == previous,
         "unexpected landing records for ({parent}, {tip}]"
     );
-    cut(f, c, tip).await
+    Ok(())
 }
