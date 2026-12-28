@@ -28,9 +28,27 @@ Unlimited == [p |-> 0, size |-> 0]
 Advance(a,b) == IF b = 0 THEN a ELSE b
 Bit(b) == IF b THEN 1 ELSE 0
 Minimum(a,b) == IF a < b THEN a ELSE b
-Done == Len(history) = Len(Plan)
+OnChain == TraceScenario = "PublishedOverlap"
+Done == Len(history) = (IF OnChain THEN 1 ELSE Len(Plan))
+
+\* During the first poll of these four schedules a rival lands on the
+\* same chain. Expose three observation points inside that poll. Like
+\* Settlement!Settle, the parent of a saved tip is the frontier at inclusion.
+\* The initial landing at height 100 links back to genesis.
+Exposed(rows) ==
+    IF ~OnChain \/ rows = <<>> THEN rows ELSE
+    LET r == rows[1]
+        c == r[5]
+        start == r[7]
+        batch == SubSeq(r,12,17)
+        sample(i,h,sent,status,prev) ==
+            <<c,i,start>> \o batch \o <<h,r[10],sent,status,prev>>
+        parent == IF r[11] = 1 THEN r[8] ELSE start
+    IN <<sample(1,start,0,0,0), sample(2,c,0,0,start),
+         sample(3,r[21],r[11],r[20],parent)>>
+
 TraceInit ==
-    /\ mode \in 1..12 /\ frontier = 100 /\ l1 = 20
+    /\ mode \in (IF OnChain THEN {2,3,9,12} ELSE 1..12) /\ frontier = 100 /\ l1 = 20
     /\ job = Vacant /\ cap = Unlimited /\ history = <<>>
 
 \* For this fixture each block adds two opaque transactions, including
@@ -81,7 +99,8 @@ TraceNext ==
                   IF send THEN now ELSE 0,reads,Bit(proving),Bit(send)>>
                 \o data \o <<held,result,frontier',pin,IF active THEN b.pin ELSE 0,l1'>>)
     /\ Exporting \/ \E log \in Logs :
-         Len(history') <= Len(log) /\ history' = SubSeq(log,1,Len(history'))
+         LET seen == Exposed(history')
+         IN Len(seen) <= Len(log) /\ seen = SubSeq(log,1,Len(seen))
 
 \* Check the expected ranges independently of the selection and retry rules.
 \* Columns 12..18 describe the job observed at proof or send. Compare the
@@ -113,6 +132,6 @@ CompleteRange ==
                 /\ r[8] = 105 /\ r[9] = 0 /\ r[10] = Bit(mode = 4) /\ r[11] = 1
            /\ i = 2 /\ mode \in {8,11} => SubSeq(r,9,11) = <<0,0,0>> /\ r[20] = 2
 Report ==
-    IF Done /\ (Exporting \/ history \in Logs)
-    THEN PrintT("ETNA " \o ToString(history)) ELSE TRUE
+    IF Done /\ (Exporting \/ Exposed(history) \in Logs)
+    THEN PrintT("ETNA " \o ToString(Exposed(history))) ELSE TRUE
 =============================================================================

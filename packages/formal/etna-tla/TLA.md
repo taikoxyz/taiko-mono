@@ -1900,6 +1900,49 @@ block. The proof provider, chain data and sender are fixtures. This check
 does not execute the transactions, check every decoding rule, generate a
 proof or reconstruct a public EL from archived blobs.
 
+### Which parent does the Inbox actually store?
+
+[The local comparison](alignment/overlap.py) follows the same four races as
+publication cases 2, 3, 9 and 12 through
+[TxSender](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L102-L155).
+Use the [devnet setup](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+with the client's `LANDER_ANVIL_IMAGE` and `ALETHIA_RETH_IMAGE` cached.
+Run from this directory on a local Docker daemon.
+
+```sh
+python3 alignment/overlap.py "$TLA2TOOLS_JAR" --traces
+```
+
+Each run uses a fresh local Inbox from the pinned
+[lander artifacts](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/tests/bytecode.json).
+The [fixture](alignment/overlap.rs) first lands at 100. It pauses the runner
+at the proof request, lets another account submit a batch to height `c`,
+then releases the proof response. The model projects one poll into three
+observations. Look at the `checkpoint` and `parent` columns.
+
+| Rival target | Proof requested | Rival mined      | Runner returned        | Runner sends |
+| -----------: | --------------- | ---------------- | ---------------------- | -----------: |
+|          101 | 100 links to 0  | 101 links to 100 | 110 links to 101       |            1 |
+|          105 | 100 links to 0  | 105 links to 100 | 110 links to 105       |            1 |
+|          109 | 100 links to 0  | 109 links to 100 | 110 links to 109       |            1 |
+|          110 | 100 links to 0  | 110 links to 100 | 110 still links to 100 |            0 |
+
+The original job still covers `(100, 110]` in every row. The test checks the
+sidecar bytes against the supplied blocks, the mined calldata and ordered
+blob hashes against the prepared batches, and the stored EL and CometBFT
+hashes against the chain fixture. It also reads the receiver's checkpoint
+and parent links back from the Inbox. With a rival at 110 the runner
+returns `Rebuild` and no second transaction is sent.
+
+Both directions replay the same four targets in separate fixtures.
+TLC drives one set of runs with just the rival height. Rust supplies its
+own target list for the reverse comparison. The three observations sample
+a single fixed interleaving per target. There is no separate model of
+transaction propagation. The blocks are synthetic and the verifier checks
+the expected statement using a mock proof. The test does not read blobs
+from an archive, execute their transactions or follow the result through
+a validator's trust poll.
+
 ## When landing races recovery
 
 `RecoveryRace` starts with one authorization already issued for checkpoint
