@@ -220,6 +220,33 @@ describe('the RPC reads of a history page', () => {
     expect(receipts.map(([, { params }]) => params)).toEqual([[hashOf(9)], [hashOf(10)]]);
   });
 
+  it('keeps every row, in order, when a reorg replaced more messages than the source chain answers at once', async () => {
+    const items = rows(150, L2, L1);
+    const replaced = items.filter((_, index) => index % 5 !== 0);
+    for (const { msgHash } of replaced) reorgedOut.add(msgHash);
+    const replacementOf = (srcTxHash: Hash) => messageOf(1000 + Number(srcTxHash), L2, L1);
+    let open = 0;
+    rpc.request.mockImplementation(async (chainId, request) => {
+      if (request.method !== 'eth_getTransactionReceipt') return answer(chainId, request);
+      if (open === 50) throw new Error('rate limited');
+      open++;
+      await new Promise((resolve) => setTimeout(resolve));
+      open--;
+      const [srcTxHash] = request.params as [Hash];
+      return receiptWith(srcTxHash, replacementOf(srcTxHash));
+    });
+
+    const { txs, failedTxs } = await load(items);
+
+    expect(replaced).toHaveLength(120);
+    expect(failedTxs).toEqual([]);
+    expect(txs.map(({ msgHash }) => msgHash)).toEqual(
+      items.map((item) =>
+        replaced.includes(item) ? sentHash(replacementOf(item.data.Raw.transactionHash)) : item.msgHash,
+      ),
+    );
+  });
+
   it('reads each status on its own on a chain without Multicall3', async () => {
     const { txs, failedTxs } = await load(rows(3, LOCAL_L1, LOCAL_L2));
 
