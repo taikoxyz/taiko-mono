@@ -3,6 +3,7 @@ package consensus_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -215,7 +216,17 @@ func TestEtnaCheckpointPrevote(t *testing.T) {
 						require.NoError(t, err)
 						t.Logf("height %d replay proposer %s, joining proposer %s", h+1, want, got)
 						consensus.CheckPrevote(t, ref, full.db, seen, proposal, app.keys, true)
-						consensus.CheckPrevote(t, st, join.db, seen, proposal, app.keys, agree)
+						joining := consensus.CheckPrevote(t, st, join.db, seen, proposal, app.keys, agree)
+						if s == 136 && proposal.Height == 142 {
+							source := map[string]int64{"stock": 1, "6227": 2}[mode]
+							var rows [][]int64
+							for _, sample := range joining {
+								rows = append(rows, append([]int64{source}, sample[:]...))
+							}
+							out, err := json.Marshal(rows)
+							require.NoError(t, err)
+							fmt.Println("ETNA", string(out))
+						}
 					})
 				}
 			}

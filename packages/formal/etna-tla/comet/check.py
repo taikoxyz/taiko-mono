@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ CHECKSUM = "h1:mYA1p9Ud0nkh3cMdC9z+ruiGkpEB+dSjIZ/jegMnsz4="
 OVERLAYS = Path(__file__).resolve().parent / "testdata"
 TEST = "TestEtnaCheckpointPrevote"
 WAL_TEST = "TestEtnaWAL"
+PROPOSERS = {1: "stock", 2: "6227"}
 
 
 def apply_6227(store):
@@ -37,8 +39,8 @@ def apply_6227(store):
     store.write_bytes(patched)
 
 
-def check(tree, env, mode, *, wal_only=False):
-    tests = [WAL_TEST] if mode == "stock" else []
+def check(tree, env, mode, *, wal_only=False, proposer_only=False):
+    tests = [WAL_TEST] if mode == "stock" and not proposer_only else []
     if not wal_only:
         tests.append(TEST)
     run = subprocess.run(
@@ -55,9 +57,11 @@ def check(tree, env, mode, *, wal_only=False):
         if output.startswith("ETNA "):
             name = event["Test"]
             if name in histories:
-                raise SystemExit(f"Duplicate WAL history for {name}")
+                raise SystemExit(f"Duplicate history for {name}")
             histories[name] = json.loads(output.removeprefix("ETNA "))
-        if run.returncode or (not wal_only and output.lstrip().startswith(("etna_", "--- PASS:", "ok"))):
+        if run.returncode:
+            print(output, end="", file=sys.stderr)
+        elif not (wal_only or proposer_only) and output.lstrip().startswith(("etna_", "--- PASS:", "ok")):
             print(output, end="")
         if event["Action"] == "pass" and "Test" in event:
             passed.add(event["Test"])
@@ -72,11 +76,23 @@ def check(tree, env, mode, *, wal_only=False):
             expected.update({case, f"{case}/vote_141", f"{case}/vote_142"})
     if expected - passed:
         raise SystemExit(f"Missing passing tests: {sorted(expected - passed)}")
-    if histories.keys() != set(wal_cases):
-        raise SystemExit(f"Unexpected WAL histories: {sorted(histories)}")
+    vote = f"{TEST}/{mode}_136/vote_142"
+    if histories.keys() != set(wal_cases) | ({vote} if TEST in tests else set()):
+        raise SystemExit(f"Unexpected consensus histories: {sorted(histories)}")
     for mode_id, name in enumerate(wal_cases, 1):
         if not histories[name] or any(row[0] != mode_id for row in histories[name]):
             raise SystemExit(f"Wrong WAL mode for {name}")
+    if TEST in tests:
+        rows = histories[vote]
+        if (not isinstance(rows, list) or
+                any(not isinstance(row, list) or len(row) != 8 or
+                    any(type(field) is not int for field in row) or
+                    PROPOSERS.get(row[0]) != mode or row[2] != 142 or
+                    any(bit not in (0, 1) for bit in row[3:]) for row in rows) or
+                [row[1] for row in rows] not in ([1, 3], [1, 2, 3])):
+            raise SystemExit(f"Malformed proposer history for {vote}")
+        if proposer_only:
+            return rows
     return [histories[name] for name in wal_cases]
 
 
@@ -105,10 +121,24 @@ def build_test(dest, *names):
         )
 
 
-def run(*, wal_only=False):
+@contextmanager
+def consensus_tree():
     with stock_tree() as (tree, env):
         for name in ("prevote_test.go", "restore_test.go", "wal_test.go"):
             shutil.copyfile(OVERLAYS / name, tree / "consensus" / f"etna_{name}")
+        yield tree, env
+
+
+def proposer_history(source):
+    # Each selection starts at the verified stock zip, including after a patched run.
+    with consensus_tree() as (tree, env):
+        if source == 2:
+            apply_6227(tree / "state" / "store.go")
+        return check(tree, env, PROPOSERS[source], proposer_only=True)
+
+
+def run(*, wal_only=False):
+    with consensus_tree() as (tree, env):
         if wal_only:
             return check(tree, env, "stock", wal_only=True)
         check(tree, env, "stock")
@@ -121,6 +151,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pin-only", action="store_true", help="print the expected stock module and checksum")
     mode.add_argument("--wal-only", action="store_true", help="export stock WAL observations as JSON")
+    mode.add_argument("--proposer-only", type=int, nargs="*", choices=PROPOSERS,
+                      help="export joining prevotes for stock (1) and/or #6227 (2) in source order")
     mode.add_argument("--build-ballot", type=Path, help="build the stock consensus ballot test here")
     mode.add_argument("--build-wait", type=Path, help="build the stock consensus wait test here")
     mode.add_argument("--build-wire", type=Path, help="build the live ABCI wait comparison here")
@@ -138,5 +170,11 @@ if __name__ == "__main__":
         print(json.dumps({"module": MODULE, "sum": CHECKSUM}))
     elif args.wal_only:
         print(json.dumps({"module": MODULE, "sum": CHECKSUM, "histories": run(wal_only=True)}))
+    elif args.proposer_only is not None:
+        sources = args.proposer_only or list(PROPOSERS)
+        if len(sources) != len(set(sources)):
+            parser.error("duplicate proposer source")
+        print(json.dumps({"module": MODULE, "sum": CHECKSUM,
+                          "histories": [proposer_history(source) for source in sources]}))
     else:
         run()
