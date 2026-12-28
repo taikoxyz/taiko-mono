@@ -100,6 +100,10 @@ cargo build --release
 
 Serves the ABCI++ application to a CometBFT node.
 
+`--abci.addr` accepts only `tcp://<host>:<port>`. ABCI does not authenticate clients. Keep the
+default `tcp://127.0.0.1:26658` on a dedicated host or in an isolated network namespace. If
+CometBFT runs on another host, allow connections only from that host.
+
 `taiko-client abci --help` lists every flag with its environment variable and default. `RUST_LOG`
 overrides `--verbosity`.
 
@@ -175,6 +179,11 @@ an explicitly compatible dummy verifier.
 
 Supply `--l1.http`, `--l2.http`, `--comet.http`, a [signer](#lander-signer), `--min-blocks` and
 `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
+
+Before you run this example, check that Raiko2 accepts both `sgx` and `sp1` for Etna.
+[Raiko2 at `21e08279`](https://github.com/taikoxyz/raiko2/blob/21e08279f341e418d9afb96995e640d9116c1c22/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
+accepts only SGX on `POST /v4/proof/etna`. It rejects SP1 with HTTP 400, so the lander exits
+before submitting the first batch to L1.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
