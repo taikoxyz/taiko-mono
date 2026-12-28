@@ -74,7 +74,16 @@ pub(super) async fn release(
     hold: Duration,
     nonce: Option<u64>,
 ) -> Result<()> {
-    let owner = staker(3).address();
+    release_for(net, h, hold, nonce, staker(3).address()).await
+}
+
+pub(super) async fn release_for(
+    net: &Devnet,
+    h: u64,
+    hold: Duration,
+    nonce: Option<u64>,
+    owner: Address,
+) -> Result<()> {
     if let Some(n) = nonce {
         // Pools are local. Wait for every possible proposer before lifting back pressure.
         wait_until("staking transaction on all ELs", Duration::from_secs(45), POLL, || async {

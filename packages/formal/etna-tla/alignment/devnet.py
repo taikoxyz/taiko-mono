@@ -376,11 +376,13 @@ def build(client):
     tests = client / "crates/abci/tests"
     shutil.copyfile(HERE / "devnet.rs", tests / "formal_devnet.rs")
     (tests / "formal_devnet").mkdir()
-    for fixture in ("takeover.rs", "turnover.rs", "penalty.rs", "commit.rs", "handover_delay.rs"):
+    for fixture in ("takeover.rs", "turnover.rs", "penalty.rs", "commit.rs", "handover_delay.rs",
+                    "delivery.rs", "charge.rs"):
         shutil.copyfile(HERE / fixture, tests / "formal_devnet" / fixture)
     executable = build_test(client, "abci", "formal_devnet")
     for test in ("takeover::commit_requires_distinct_weighted_quorum",
-                 "takeover::penalty::last_commit_uses_rpc_order"):
+                 "takeover::penalty::last_commit_uses_rpc_order",
+                 "takeover::delivery::requires_stable_successor_receipt"):
         if "1 passed" not in run([executable, "--exact", test], client):
             raise SystemExit(f"Missing commit check {test}")
     return executable
@@ -442,14 +444,14 @@ def check_cleanup(client, owner):
 def run_case(client, executable, pins, test, variable, schedule=None, *, package="crates/abci"):
     owner = "formal-" + uuid4().hex
     env = {**os.environ, **pins, "TAIKO_CLIENT_RS_TEST_RUN": owner}
-    env.pop("ETNA_CHECKPOINTS", None)
-    env.pop("ETNA_STAKE_STEPS", None)
-    env.pop("ETNA_EXIT_HEIGHT", None)
-    env.pop("ETNA_MISS_STOP", None)
-    env.pop("ETNA_OFFLINE_NODE", None)
-    env.pop("ETNA_HANDOVER", None)
-    env.pop("ETNA_REJOIN", None)
-    env.pop("ETNA_JOIN", None)
+    # A native case must choose its own schedule. Keep executable and
+    # image pins, but never inherit this or a sibling fixture's input.
+    for name in (variable, "ETNA_CHECKPOINTS", "ETNA_STAKE_STEPS", "ETNA_EXIT_HEIGHT",
+                 "ETNA_MISS_STOP", "ETNA_OFFLINE_NODE", "ETNA_HANDOVER", "ETNA_DELIVERY",
+                 "ETNA_REJOIN", "ETNA_JOIN", "ETNA_CUTOVER", "ETNA_INTERRUPTED", "ETNA_RETIRED",
+                 "ETNA_SERVICE_INPUTS", "ETNA_NATIVE_INPUTS", "ETNA_TRUST_INPUTS", "ETNA_CHARGE_INPUTS",
+                 "ETNA_SWITCH_INPUTS", "ETNA_ROLLOUT", "ETNA_OVERLAP", "ETNA_SNAPSHOT_INPUTS", "ETNA_REMOTE_INPUTS"):
+        env.pop(name, None)
     if schedule is not None:
         env[variable] = json.dumps(schedule)
     print(f"Starting {owner} {test} with {'native' if schedule is None else 'TLC'} inputs", flush=True)
@@ -519,7 +521,8 @@ def observe_eligibility(client, executable, pins, node=None):
 def sources(module):
     paths = [*HERE.parent.glob("*.tla"), HERE / f"{module}.tla", HERE / f"{module}.cfg",
              HERE / "devnet.rs", HERE / "takeover.rs", HERE / "turnover.rs", HERE / "penalty.rs",
-             HERE / "commit.rs", HERE / "handover_delay.rs"]
+             HERE / "commit.rs", HERE / "handover_delay.rs", HERE / "delivery.rs",
+             HERE / "charge.rs"]
     return {path: path.read_bytes() for path in paths}
 
 

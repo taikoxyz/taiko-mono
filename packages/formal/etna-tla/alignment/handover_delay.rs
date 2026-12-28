@@ -20,9 +20,21 @@ async fn rejoin(net: &mut Devnet, node: usize, h: u64, pin: u64, hold: Duration)
 
 // Read the vote in the successor, including at the last observed height.
 // Check the canonical RPC view and last commit on the returning node too.
-async fn confirmed(net: &Devnet, node: usize, h: u64, members: &Set) -> Result<bool> {
+pub(super) async fn confirmed(net: &Devnet, node: usize, h: u64, members: &Set) -> Result<bool> {
+    confirmed_by(net, node, h, members, node).await
+}
+
+// An offline signer cannot serve its own successor. Use another live
+// node and still compare two distinct copies of the canonical commit.
+pub(super) async fn confirmed_by(
+    net: &Devnet,
+    node: usize,
+    h: u64,
+    members: &Set,
+    peer: usize,
+) -> Result<bool> {
     let mut votes = None;
-    for i in [0, node] {
+    for i in [usize::from(peer == 0), peer] {
         let cmt = net.cmt(i);
         ensure!(cmt.latest_height().await? > h, "no successor at {h} on node {i}");
         let block = cmt.call("block", &[("height", (h + 1).to_string())]).await?;

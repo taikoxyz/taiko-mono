@@ -5,6 +5,9 @@ use test_harness::StakingParams;
 
 use super::*;
 
+#[path = "charge.rs"]
+mod charge;
+
 type MissRow = [u64; 13];
 
 // STOR-B-21. Verify the packed value independently of the client's decoder.
@@ -88,10 +91,14 @@ impl Run {
 
     async fn drive(&self, net: &mut Devnet, hold: Duration) -> Result<()> {
         let (first, _) = self.window();
-        let head = self.restart_height();
-        let checkpoint = head - 12;
         peers(net, first, self.stop).await?;
         net.node_stop(self.target).await;
+        self.drive_offline(net, hold).await
+    }
+
+    async fn drive_offline(&self, net: &mut Devnet, hold: Duration) -> Result<()> {
+        let head = self.restart_height();
+        let checkpoint = head - 12;
         if self.at_first_store() {
             land(net, 116).await?;
             land(net, 119).await?;
@@ -135,8 +142,8 @@ impl Run {
         let (height, ()) = tokio::try_join!(
             self.sets.staking.top_up(&owner, self.target_bond().id, amount),
             async {
-                turnover::release(net, 269, hold, Some(nonce + 1)).await?;
-                turnover::release(net, 270, hold, Some(nonce + 2)).await
+                turnover::release_for(net, 269, hold, Some(nonce + 1), owner.address()).await?;
+                turnover::release_for(net, 270, hold, Some(nonce + 2), owner.address()).await
             },
         )?;
         assert_eq!(height, 270);
@@ -293,7 +300,15 @@ impl Run {
         Ok((u64::try_from(words.snapshot_height)?, full, words.total_stake))
     }
 
-    async fn verify(&self, net: &Devnet, history: &[AppState]) -> Result<Vec<MissRow>> {
+    // A signed precommit may be absent from the successor. The last counted
+    // height can then precede the actual stop by one block.
+    async fn verify(
+        &self,
+        net: &Devnet,
+        history: &[AppState],
+        effective_stop: u64,
+    ) -> Result<Vec<MissRow>> {
+        assert!(effective_stop == self.stop || (self.stop == 226 && effective_stop == 225));
         let (first, end) = self.window();
         assert_eq!(history.len() as u64, end - first + 4);
         let mut rows = Vec::new();
@@ -329,7 +344,7 @@ impl Run {
                 let eligible = previous.next_validators.iter().any(|(id, _)| *id == key);
                 assert_eq!(
                     missed,
-                    eligible && h > self.stop + 1 && h <= self.restart_height() + 1,
+                    eligible && h > effective_stop + 1 && h <= self.restart_height() + 1,
                     "target miss at {h}"
                 );
             }
@@ -339,7 +354,7 @@ impl Run {
                 stake -= self.params.miss_penalty(stake);
             }
             if count >= self.params.miss_release_limit {
-                assert_eq!(h, self.stop + 31);
+                assert_eq!(h, effective_stop + 31);
                 held = false;
                 count = 0;
             }
@@ -398,8 +413,7 @@ impl Run {
     }
 }
 
-async fn check(stop: u64, target: usize) -> Result<()> {
-    assert!(matches!((stop, target), (117, 3 | 5) | (225 | 226, 5)));
+async fn setup(stop: u64, target: usize) -> Result<(Run, Devnet, Duration)> {
     let spec = DevnetSpec {
         validators: 6,
         fallback_keys: 4,
@@ -407,7 +421,7 @@ async fn check(stop: u64, target: usize) -> Result<()> {
         ..Default::default()
     };
     let hold = spec.stall_hold();
-    let mut net = Devnet::start(spec).await?;
+    let net = Devnet::start(spec).await?;
     let sets = Committees::register(&net).await?;
     let params = sets.staking.params().await?;
     assert_eq!((params.miss_limit, params.miss_release_limit), (10, 30));
@@ -415,26 +429,32 @@ async fn check(stop: u64, target: usize) -> Result<()> {
     let milli = sets.unit / U256::from(1000);
     assert_eq!(milli * U256::from(1000), sets.unit);
     let run = Run { sets, params, target, stop, milli };
+    Ok((run, net, hold))
+}
+
+// Keep every decision before checkpoint pruning, including the H-3
+// decision behind the first LastCommit we inspect.
+async fn capture(store: Store, (first, end): (u64, u64)) -> Result<Vec<AppState>> {
+    let mut history = Vec::new();
+    for h in first - 3..=end {
+        let state = wait_until("committed state", WAIT, POLL, || async { Ok(store.load_at(h)?) })
+            .await
+            .with_context(|| format!("state {h}"))?;
+        history.push(state);
+    }
+    Ok(history)
+}
+
+async fn check(stop: u64, target: usize) -> Result<()> {
+    assert!(matches!((stop, target), (117, 3 | 5) | (225 | 226, 5)));
+    let (run, mut net, hold) = setup(stop, target).await?;
     bridge_checkpoints(&mut net, stop - 16).await?;
     let pin = land(&net, stop - 12).await?;
     assert_eq!(stop_at_limit(&net, stop - 12, pin, hold).await?, stop);
 
-    // Keep every decision before checkpoint pruning, including the H-3
-    // decision behind the first LastCommit we inspect.
     let store = Store::new(net.app_data_dir(0));
-    let (first, end) = run.window();
-    let mut history = Vec::new();
-    tokio::try_join!(run.drive(&mut net, hold), async {
-        for h in first - 3..=end {
-            let state =
-                wait_until("committed state", WAIT, POLL, || async { Ok(store.load_at(h)?) })
-                    .await
-                    .with_context(|| format!("state {h}"))?;
-            history.push(state);
-        }
-        Ok(())
-    },)?;
-    let rows = run.verify(&net, &history).await?;
+    let ((), history) = tokio::try_join!(run.drive(&mut net, hold), capture(store, run.window()))?;
+    let rows = run.verify(&net, &history, stop).await?;
     let votes = if run.at_first_store() { 133..=139 } else { 386..=388 };
     confirm_precommit(&net, target, votes.collect()).await?;
     net.stop().await?;

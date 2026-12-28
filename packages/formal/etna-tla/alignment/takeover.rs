@@ -28,6 +28,8 @@ use super::{
 mod commit;
 use commit::check_commit;
 
+#[path = "delivery.rs"]
+mod delivery;
 #[path = "handover_delay.rs"]
 mod handover_delay;
 #[path = "penalty.rs"]

@@ -27,9 +27,10 @@ class DevnetTests(unittest.TestCase):
         quiet.start()
         self.addCleanup(quiet.stop)
 
-    def test_build_requires_both_commit_checks(self):
+    def test_build_requires_commit_and_delivery_checks(self):
         for missing in ("takeover::commit_requires_distinct_weighted_quorum",
-                        "takeover::penalty::last_commit_uses_rpc_order"):
+                        "takeover::penalty::last_commit_uses_rpc_order",
+                        "takeover::delivery::requires_stable_successor_receipt"):
             with self.subTest(missing=missing), TemporaryDirectory() as directory:
                 client = Path(directory)
                 (client / "crates/abci/tests").mkdir(parents=True)
@@ -422,6 +423,21 @@ class DevnetTests(unittest.TestCase):
             self.assertEqual(execute.call_args.args[2]["ETNA_OFFLINE_NODE"], "5")
             with self.assertRaises(SystemExit):
                 devnet.observe_eligibility(Path("."), "test", {}, 5)
+
+    def test_native_runs_discard_inherited_schedules_but_keep_binary_pins(self):
+        schedules = {"ETNA_RETIRED", "ETNA_CUTOVER", "ETNA_INTERRUPTED", "ETNA_DELIVERY",
+                     "ETNA_SERVICE_INPUTS", "ETNA_NATIVE_INPUTS", "ETNA_TRUST_INPUTS", "ETNA_CHARGE_INPUTS",
+                     "ETNA_SWITCH_INPUTS", "ETNA_NEW_CASE"}
+        with patch.dict(os.environ, dict.fromkeys(schedules, "stale")), \
+                patch.object(devnet, "execute", return_value="ok") as execute, \
+                patch.object(devnet, "check_cleanup"):
+            for data in (None, [0, 1]):
+                pins = {"ETNA_NATIVE_BIN": "native-worker"}
+                devnet.run_case(Path("."), "test", pins, "sample", "ETNA_NEW_CASE", data)
+                env = execute.call_args.args[2]
+                self.assertEqual(env["ETNA_NATIVE_BIN"], "native-worker")
+                self.assertEqual(env.get("ETNA_NEW_CASE"), None if data is None else json.dumps(data))
+                self.assertFalse((schedules - {"ETNA_NEW_CASE"}).intersection(env))
 
     def test_failed_run_checks_cleanup(self):
         with patch.object(devnet, "execute", side_effect=SystemExit("test failed")), \

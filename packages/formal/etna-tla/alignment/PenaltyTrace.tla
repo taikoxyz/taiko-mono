@@ -38,19 +38,19 @@ Observed(h) ==
 Compatible ==
     Exporting \/ \E log \in Logs :
         Len(history) <= Len(log) /\ history = SubSeq(log,1,Len(history))
-TraceInit ==
+PenaltyInit ==
     /\ Init
     /\ \E prefix \in {MissPrefix} :
          LET kept == SelectSeq(prefix,LAMBDA r : Observed(r.post.height))
          IN /\ Assert(PrefixOK(prefix),"Inconsistent committed penalty history")
             /\ history = [i \in DOMAIN kept |-> Sample(kept[i],kept[i].post.height)]
-    /\ Compatible
-TraceNext ==
+PenaltyNext ==
     /\ CommitteeHeight < RotationTip /\ Next
     /\ Decided' <= Applied + 1 /\ ~c'.waitedForRecord /\ view'.at101 = "h101"
     /\ history' = IF CommitteeHeight' > CommitteeHeight /\ Observed(Absolute(CommitteeHeight'))
                   THEN Append(history,Sample(f'.seats,Absolute(CommitteeHeight'))) ELSE history
-    /\ Compatible'
+TraceInit == PenaltyInit /\ Compatible
+TraceNext == PenaltyNext /\ Compatible'
 Report ==
     IF CommitteeHeight = RotationTip /\ (Exporting \/ history \in Logs)
     THEN PrintT("ETNA " \o ToString(history)) ELSE TRUE
