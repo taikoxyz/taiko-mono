@@ -15,7 +15,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{
     codec::WhitelistExecutionPayloadEnvelope, error::Result,
-    metrics::WhitelistPreconfirmationDriverMetrics,
+    metrics::WhitelistPreconfirmationDriverMetrics, payload::matches_block_hash,
 };
 
 /// Maximum number of recently validated envelopes retained for serving responses.
@@ -260,11 +260,14 @@ impl EnvelopeCache {
         self.evict_oldest();
     }
 
-    /// Cache a response or correct an earlier response without refreshing its recency.
+    /// Cache a response, or correct an earlier one that does not match its block hash without
+    /// refreshing its recency.
     pub fn insert_response(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
         match self.entries.get_mut(&hash) {
-            Some(entry) if entry.is_response => entry.envelope = envelope,
+            Some(entry) if entry.is_response && !matches_block_hash(&entry.envelope) => {
+                entry.envelope = envelope;
+            }
             Some(_) => {}
             None => {
                 self.entries.insert(hash, CachedEnvelope { envelope, is_response: true });

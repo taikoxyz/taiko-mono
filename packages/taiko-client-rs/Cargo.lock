@@ -10727,6 +10727,7 @@ dependencies = [
  "alloy-eips 2.9.1",
  "alloy-primitives",
  "alloy-provider",
+ "alloy-rlp",
  "alloy-rpc-types",
  "alloy-rpc-types-engine 2.9.1",
  "alloy-signer",

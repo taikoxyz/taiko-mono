@@ -102,6 +102,21 @@ async fn later_response_replaces_pending_response_with_wrong_parent() {
 }
 
 #[tokio::test]
+async fn later_response_does_not_replace_a_response_that_matches_its_hash() {
+    let mut cache = EnvelopeCache::with_capacity(4);
+    let state = SharedPreconfState::new(0);
+    let block = Arc::new(crate::payload::tests::mainnet_response());
+    let mut altered = (*block).clone();
+    altered.execution_payload.gas_limit += 1;
+
+    for response in [Arc::new(altered.clone()), block.clone(), Arc::new(altered)] {
+        store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
+    }
+
+    assert_eq!(cache.get(&block.execution_payload.block_hash), Some(&block));
+}
+
+#[tokio::test]
 async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);

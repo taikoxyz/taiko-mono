@@ -14,6 +14,9 @@ func (s *PreconfBlockAPIServerTestSuite) TestBlockToEnvelope() {
 	s.Nil(err)
 	s.Nil(e.EndOfSequencing)
 	s.Equal(l2Head.Hash(), e.ExecutionPayload.BlockHash)
+	s.Equal(eth.Bytes32(l2Head.Root()), e.ExecutionPayload.StateRoot)
+	s.Equal(eth.Bytes32(l2Head.ReceiptHash()), e.ExecutionPayload.ReceiptsRoot)
+	s.Equal(eth.Bytes256(l2Head.Bloom()), e.ExecutionPayload.LogsBloom)
 	s.Equal(l2Head.Difficulty(), e.HeaderDifficulty)
 }
 
