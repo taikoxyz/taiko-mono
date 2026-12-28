@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { isAddress } from 'ethereum-address';
   import { createEventDispatcher } from 'svelte';
   import { t } from 'svelte-i18n';
   import type { Address } from 'viem';
@@ -8,6 +7,7 @@
   import { Icon } from '$components/Icon';
   import { withHoverAndFocusListener } from '$libs/customActions';
   import { classNames } from '$libs/util/classNames';
+  import { isValidAddress } from '$libs/util/isValidAddress';
   import { account } from '$stores/account';
 
   import { AddressInputState as State } from './state';
@@ -33,7 +33,7 @@
   const computeState = (addr: string): State => {
     if (!addr) return State.DEFAULT;
     if (addr.length >= 2 && !addr.startsWith('0x')) return State.INVALID;
-    return addr.length < 42 ? State.TOO_SHORT : isAddress(addr) ? State.VALID : State.INVALID;
+    return addr.length < 42 ? State.TOO_SHORT : isValidAddress(addr) ? State.VALID : State.INVALID;
   };
 
   // Validate the Ethereum address

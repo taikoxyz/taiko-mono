@@ -22,7 +22,7 @@ tokio-stream = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 
 # observability
-prometheus = "0.13"
+prometheus = { version = "0.13", default-features = false }
 tracing = "0.1.37"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
