@@ -55,8 +55,8 @@ pub struct LanderArgs {
     /// it up, rechecks its batch and sends again from the account's latest nonce.
     #[clap(long = "tx.send-timeout", env = "LANDER_TX_SEND_TIMEOUT", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub send_timeout_secs: u64,
-    /// Base URL of the main Raiko2 service proving Etna ranges with SGX. Without it the lander
-    /// lands the dummy 0x00 proof.
+    /// Base URL of the main Raiko2 service, which must prove Etna ranges with both SGX and SP1.
+    /// Without it the lander lands the dummy 0x00 proof.
     #[clap(long = "raiko2.url", env = "LANDER_RAIKO2_URL", value_parser = http_url)]
     pub raiko2_url: Option<Url>,
     /// Raiko2 `x-api-key`, for a service with a submit ACL.
@@ -67,15 +67,17 @@ pub struct LanderArgs {
         requires = "raiko2_url"
     )]
     pub raiko2_api_key: Option<String>,
-    /// The most blocks Raiko2 proves in one range: the lower of the host's
-    /// `[prover.etna].max_blocks` and the SGX backend's `--etna-max-blocks` (both default to 64).
-    /// It caps batches with `--max-blocks` and the Inbox's `maxBatchBlocks`.
+    /// The most blocks Raiko2 proves in one range: the lowest of the host's
+    /// `[prover.etna].max_blocks`, the SGX backend's `--etna-max-blocks` (both default to 64) and
+    /// the SP1 prover's limit. It caps batches with `--max-blocks` and the Inbox's
+    /// `maxBatchBlocks`.
     #[clap(long = "raiko2.max-blocks", env = "LANDER_RAIKO2_MAX_BLOCKS", default_value_t = 64, value_parser = positive_usize, requires = "raiko2_url")]
     pub raiko2_max_blocks: usize,
     /// Deadline of each read-only RPC operation, in seconds.
     #[clap(long = "rpc.timeout", env = "LANDER_RPC_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub rpc_timeout_secs: u64,
-    /// Deadline of one proof, from submission to the completed Raiko2 task, in seconds.
+    /// Deadline of one batch's proofs, from submission until both Raiko2 tasks complete, in
+    /// seconds.
     #[clap(long = "proof.timeout", env = "LANDER_PROOF_TIMEOUT", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub proof_timeout_secs: u64,
     /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.

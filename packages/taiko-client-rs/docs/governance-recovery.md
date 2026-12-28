@@ -8,8 +8,8 @@ which the Comet launchers install. Nothing in the client starts, stops or signal
 or executes the governance transaction.
 
 Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
-disposable `MockLandProofVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
-upgrade activation and verifier-failure rollback are outside this workflow.
+disposable `MockLandProofVerifier`, and the only real proofs are Raiko2's SGX and SP1 proofs. Unzen
+migration, upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
 

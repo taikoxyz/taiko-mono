@@ -96,7 +96,7 @@ impl LanderSubCommand {
             chain_id,
             inbox = %snapshot.inbox,
             sender = %sender.sender(),
-            proof_provider = if raiko2.is_some() { "raiko2-sgx" } else { "dummy" },
+            proof_provider = if raiko2.is_some() { "raiko2" } else { "dummy" },
             "running the permissionless Etna lander"
         );
         let proofs: Arc<dyn ProofProvider> = match raiko2 {

@@ -1,6 +1,6 @@
-//! Raiko2 SGX proofs: one compact range job per batch, submitted and polled to completion.
-//! Raiko2 fetches the witnesses itself, and L1 checks the proof when it estimates the landing's
-//! gas.
+//! Raiko2 proofs: one compact range job per batch, proved with SGX and SP1 as separate tasks.
+//! Raiko2 fetches the witnesses itself, and L1 checks both proofs when it estimates the
+//! landing's gas.
 
 use std::time::Duration;
 
@@ -22,6 +22,9 @@ const SCHEMA: &str = "raiko2-etna-host-request-v1";
 
 /// `ComposeVerifier.VerifierType.SGX_RETH`.
 const SGX_RETH: u8 = 4;
+
+/// `ComposeVerifier.VerifierType.SP1_RETH`.
+const SP1_RETH: u8 = 6;
 
 alloy::sol! {
     /// `ComposeVerifier.SubProof`.
@@ -72,6 +75,7 @@ impl Raiko2ProofProvider {
     /// Return the task in Raiko2's success envelope.
     async fn call(
         &self,
+        proof_type: &str,
         method: Method,
         path: &str,
         body: Option<&serde_json::Value>,
@@ -84,26 +88,27 @@ impl Raiko2ProofProvider {
         if let Some(body) = body {
             request = request.json(body);
         }
+        let target = format!("Raiko2 {proof_type} {path}");
         // reqwest errors render the URL, which can carry credentials.
         let response = request
             .send()
             .await
-            .map_err(|e| ProofError::Temporary(format!("Raiko2 {path}: {}", e.without_url())))?;
+            .map_err(|e| ProofError::Temporary(format!("{target}: {}", e.without_url())))?;
         let status = response.status();
         let body = response.bytes().await.map_err(|e| {
-            ProofError::Temporary(format!("Raiko2 {path}: HTTP {status}: {}", e.without_url()))
+            ProofError::Temporary(format!("{target}: HTTP {status}: {}", e.without_url()))
         })?;
         if status.is_success() {
             return match serde_json::from_slice::<Envelope<Task>>(&body) {
                 Ok(Envelope { status: reply, data: Some(data), .. }) if reply == "ok" => Ok(data),
-                _ => Err(ProofError::Temporary(format!("Raiko2 {path}: malformed reply"))),
+                _ => Err(ProofError::Temporary(format!("{target}: malformed reply"))),
             };
         }
         // The status classifies the failure, whatever the body: a proxy can answer with HTML.
         let detail = serde_json::from_slice::<Envelope<serde::de::IgnoredAny>>(&body)
             .map(|e| format!(": {} {}", e.error.unwrap_or_default(), e.message.unwrap_or_default()))
             .unwrap_or_default();
-        let message = format!("Raiko2 {path}: HTTP {status}{detail}");
+        let message = format!("{target}: HTTP {status}{detail}");
         // An admission refusal is final; a lost task or an overloaded service is not.
         let final_refusal = method == Method::POST &&
             status.is_client_error() &&
@@ -115,21 +120,24 @@ impl Raiko2ProofProvider {
             ProofError::Temporary(message)
         })
     }
-}
 
-#[async_trait]
-impl ProofProvider for Raiko2ProofProvider {
-    /// Submit (a repost reattaches to the same task) and poll until the task ends. A failed task
-    /// is retried unless its error code says that the range is too large.
-    async fn prove(&self, batch: &PreparedBatch) -> Result<Bytes, ProofError> {
-        let job = serde_json::json!({ "proof_type": "sgx", "job": host_request(batch) });
-        let submitted = self.call(Method::POST, "v4/proof/etna", Some(&job)).await?;
+    /// Submit the batch for one proof type (a repost reattaches to the same task) and poll until
+    /// the task ends. A failed task is retried unless its error code says that the range is too
+    /// large.
+    async fn sub_proof(
+        &self,
+        batch: &PreparedBatch,
+        proof_type: &str,
+        verifier_id: u8,
+    ) -> Result<SubProof, ProofError> {
+        let job = serde_json::json!({ "proof_type": proof_type, "job": host_request(batch) });
+        let submitted = self.call(proof_type, Method::POST, "v4/proof/etna", Some(&job)).await?;
         let path = format!("v4/tasks/{}", submitted.task_id);
         loop {
-            let task = self.call(Method::GET, &path, None).await?;
+            let task = self.call(proof_type, Method::GET, &path, None).await?;
             let reason = || {
                 format!(
-                    "Raiko2 task {} {}: {}",
+                    "Raiko2 {proof_type} task {} {}: {}",
                     task.task_id,
                     task.status,
                     task.error.as_deref().unwrap_or_default()
@@ -138,9 +146,9 @@ impl ProofProvider for Raiko2ProofProvider {
             match task.status.as_str() {
                 "completed" => {
                     let proof = task.proof.ok_or_else(|| {
-                        ProofError::Temporary(format!("Raiko2 task {} has no proof", task.task_id))
+                        ProofError::Temporary(format!("Raiko2 {proof_type} {path} has no proof"))
                     })?;
-                    return Ok(vec![SubProof { verifierId: SGX_RETH, proof }].abi_encode().into());
+                    return Ok(SubProof { verifierId: verifier_id, proof });
                 }
                 "cancelled" => return Err(ProofError::Cancelled(reason())),
                 "failed"
@@ -153,6 +161,19 @@ impl ProofProvider for Raiko2ProofProvider {
                 _ => tokio::time::sleep(self.config.poll_interval).await,
             }
         }
+    }
+}
+
+#[async_trait]
+impl ProofProvider for Raiko2ProofProvider {
+    /// Return both proofs, or the first failure. The other task then keeps running in Raiko2.
+    async fn prove(&self, batch: &PreparedBatch) -> Result<Bytes, ProofError> {
+        let (sgx, sp1) = tokio::try_join!(
+            self.sub_proof(batch, "sgx", SGX_RETH),
+            self.sub_proof(batch, "sp1", SP1_RETH),
+        )?;
+        // `ComposeVerifier` requires ascending verifier ids.
+        Ok(vec![sgx, sp1].abi_encode().into())
     }
 }
 
@@ -176,7 +197,7 @@ struct Task {
     task_id: String,
     /// Root status; `completed`, `failed` and `cancelled` are terminal.
     status: String,
-    /// Raw SGX proof hex, once completed.
+    /// Raw proof hex, once completed.
     proof: Option<Bytes>,
     /// Terminal error detail.
     error: Option<String>,
@@ -287,7 +308,7 @@ mod tests {
         http::{Request, serve},
     };
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::{collections::HashMap, sync::Mutex};
 
     #[tokio::test]
     async fn host_request_matches_the_raiko2_schema() {
@@ -343,63 +364,90 @@ mod tests {
         .unwrap()
     }
 
-    #[tokio::test]
-    async fn submits_once_then_polls_the_task_until_it_completes() {
-        let batch = batch().await;
-        let raw = Bytes::from(vec![7; 89]);
-        let polls = Arc::new(Mutex::new(0));
-        let counter = polls.clone();
-        let (url, seen) = serve(move |r| match (r.method.as_str(), r.path.as_str()) {
-            ("POST", "/api/v4/proof/etna") => {
-                (200, json!({"status":"ok","data":{"task_id":"task_1","status":"registered"}}))
-            }
-            ("GET", "/api/v4/tasks/task_1") => {
-                let mut polls = counter.lock().unwrap();
-                *polls += 1;
-                let status = if *polls < 3 { "proving" } else { "completed" };
-                (
-                    200,
-                    json!({"status":"ok","data":{
-                        "task_id":"task_1","status":status,"proof":raw,"error":null,
-                        "etna":{"error_code":null},
-                    }}),
-                )
-            }
-            other => panic!("unexpected request {other:?}"),
-        })
-        .await;
-        let proof = provider(url.join("api").unwrap()).prove(&batch).await.unwrap();
-        let decoded = <Vec<SubProof>>::abi_decode(&proof).unwrap();
-        assert_eq!(decoded.len(), 1);
-        assert_eq!((decoded[0].verifierId, &decoded[0].proof[..]), (SGX_RETH, &[7; 89][..]));
-        // `abi.encode(subProofs)` starts with the array's offset.
-        assert_eq!(U256::from_be_slice(&proof[..32]), U256::from(32));
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 4, "one submission, then three polls");
-        assert!(seen.iter().all(|request| request.key.as_deref() == Some("key")));
-        let body = seen[0].json();
-        assert_eq!(body["proof_type"], "sgx");
-        assert_eq!(body["job"]["schema"], SCHEMA);
+    /// Accept a submission as a task named after its proof type.
+    fn accepted(request: &Request) -> (u16, serde_json::Value) {
+        let id = &request.json()["proof_type"];
+        (200, json!({"status":"ok","data":{"task_id":id,"status":"registered"}}))
     }
 
     #[tokio::test]
-    async fn only_the_resource_limit_code_asks_for_a_shorter_range() {
+    async fn proves_one_job_with_sgx_and_sp1_whichever_finishes_first() {
         let batch = batch().await;
-        for (code, expected) in [
-            (Some("resource_limit"), ProofError::ResourceLimit),
-            (Some("other"), ProofError::Temporary("Raiko2 task task_1 failed: RPC error".into())),
-            (None, ProofError::Temporary("Raiko2 task task_1 failed: RPC error".into())),
-        ] {
-            let (url, _) = serve(move |request| {
-                let data = match request.method.as_str() {
-                    "POST" => json!({"task_id":"task_1","status":"registered"}),
-                    _ => json!({"task_id":"task_1","status":"failed","error":"RPC error",
-                        "etna":{"error_code":code}}),
+        for (sgx_polls, sp1_polls) in [(3, 9), (9, 3)] {
+            let polls = Mutex::new(HashMap::new());
+            let (url, seen) = serve(move |r| {
+                let (id, needed, raw) = match (r.method.as_str(), r.path.as_str()) {
+                    ("POST", "/api/v4/proof/etna") => return accepted(r),
+                    ("GET", "/api/v4/tasks/sgx") => ("sgx", sgx_polls, vec![7; 89]),
+                    ("GET", "/api/v4/tasks/sp1") => ("sp1", sp1_polls, vec![9; 420]),
+                    other => panic!("unexpected request {other:?}"),
                 };
-                (200, json!({"status":"ok","data":data}))
+                let mut polls = polls.lock().unwrap();
+                let count = polls.entry(id).or_insert(0);
+                *count += 1;
+                let status = if *count < needed { "proving" } else { "completed" };
+                (
+                    200,
+                    json!({"status":"ok","data":{
+                        "task_id":id,"status":status,"proof":Bytes::from(raw),"error":null,
+                        "etna":{"error_code":null},
+                    }}),
+                )
             })
             .await;
-            assert_eq!(provider(url).prove(&batch).await, Err(expected));
+            let proof = provider(url.join("api").unwrap()).prove(&batch).await.unwrap();
+            let decoded: Vec<_> = <Vec<SubProof>>::abi_decode(&proof)
+                .unwrap()
+                .into_iter()
+                .map(|sub| (sub.verifierId, sub.proof.to_vec()))
+                .collect();
+            assert_eq!(decoded, [(4, vec![7; 89]), (6, vec![9; 420])]);
+            // `abi.encode(subProofs)` starts with the array's offset.
+            assert_eq!(U256::from_be_slice(&proof[..32]), U256::from(32));
+            let seen = seen.lock().unwrap();
+            assert!(seen.iter().all(|request| request.key.as_deref() == Some("key")));
+            let (posts, gets): (Vec<_>, Vec<_>) = seen.iter().partition(|r| r.method == "POST");
+            assert_eq!(gets.len(), sgx_polls + sp1_polls);
+            let mut posts: Vec<_> = posts.into_iter().map(Request::json).collect();
+            posts.sort_by_key(|body| body["proof_type"].to_string());
+            let [sgx, sp1] = &posts[..] else { panic!("{} submissions", posts.len()) };
+            assert_eq!((&sgx["proof_type"], &sp1["proof_type"]), (&json!("sgx"), &json!("sp1")));
+            assert_eq!(sgx["job"]["schema"], SCHEMA);
+            assert!(sgx["job"] == sp1["job"], "both provers get the same job");
+        }
+    }
+
+    #[tokio::test]
+    async fn either_failed_task_ends_the_proof_while_the_other_is_still_proving() {
+        let batch = batch().await;
+        for failing in ["sgx", "sp1"] {
+            let temporary =
+                ProofError::Temporary(format!("Raiko2 {failing} task {failing} failed: RPC error"));
+            for (code, expected) in [
+                (Some("resource_limit"), ProofError::ResourceLimit),
+                (Some("other"), temporary.clone()),
+                (None, temporary),
+            ] {
+                let (url, _) = serve(move |request| {
+                    if request.method == "POST" {
+                        return accepted(request);
+                    }
+                    let id = request.path.rsplit('/').next().unwrap();
+                    let data = if id == failing {
+                        json!({"task_id":id,"status":"failed","error":"RPC error",
+                            "etna":{"error_code":code}})
+                    } else {
+                        json!({"task_id":id,"status":"proving"})
+                    };
+                    (200, json!({"status":"ok","data":data}))
+                })
+                .await;
+                let proved =
+                    tokio::time::timeout(Duration::from_secs(30), provider(url).prove(&batch))
+                        .await
+                        .expect("the other task must not hold back the failure");
+                assert_eq!(proved, Err(expected));
+            }
         }
     }
 
@@ -423,6 +471,21 @@ mod tests {
         );
         let (url, _) = serve(refused(503)).await;
         assert!(matches!(provider(url).prove(&batch).await, Err(ProofError::Temporary(_))));
+        let (url, _) = serve(|request| match request.method.as_str() {
+            "POST" if request.json()["proof_type"] == "sp1" => (
+                400,
+                json!({"status":"error","error":"unsupported_proof_type",
+                    "message":"Etna supports only SGX"}),
+            ),
+            "POST" => accepted(request),
+            _ => (200, json!({"status":"ok","data":{"task_id":"sgx","status":"proving"}})),
+        })
+        .await;
+        let error = tokio::time::timeout(Duration::from_secs(30), provider(url).prove(&batch))
+            .await
+            .expect("the SGX task must not hold back the refusal")
+            .unwrap_err();
+        assert!(matches!(&error, ProofError::Rejected(m) if m.contains("sp1")), "{error}");
         // A proxy's non-JSON refusal is classified by its status.
         let (url, _) = serve(|_| (401, serde_json::Value::String("<html>".into()))).await;
         assert!(matches!(provider(url).prove(&batch).await, Err(ProofError::Rejected(_))));
@@ -441,7 +504,7 @@ mod tests {
         // A redirect is not followed, so the key never reaches another origin.
         let (url, seen) = serve(|_| (307, json!({"status":"error"}))).await;
         assert!(matches!(provider(url).prove(&batch).await, Err(ProofError::Temporary(_))));
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(seen.lock().unwrap().len() <= 2, "at most one request per proof type");
 
         let (url, _) = serve(task(
             200,

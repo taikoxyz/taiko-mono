@@ -169,7 +169,7 @@ The permissionless lander reads decided blocks from its own CometBFT node (`/sta
 and the checkpoint from its own L1 node, and submits `land(input, leaves, proof)` blob transactions.
 It trusts these nodes: it checks only that each block extends the checkpoint by height and parent
 hash and that the finalized L1 reference reached the last block's anchor. The proof and the Inbox
-verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or, without
+verify every batch. Proofs come from Raiko2 ([SGX and SP1](#raiko2-proofs)) or, without
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
@@ -269,25 +269,32 @@ cause:
 | `RPC error code -32010`                            | op-signer could not sign: its KMS failed or its key is not `--signer.address`      |
 | `RPC error code -32000`                            | op-signer has no `auth` entry for the client name                                  |
 
-### Raiko2 SGX proofs
+### Raiko2 proofs
 
-With `--raiko2.url` the lander posts each batch as a compact `raiko2-etna-host-request-v1` job to
-the main Raiko2 service (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL
-requires one) and polls `GET /v4/tasks/{id}` until the task ends, within `--proof.timeout`. The
-job carries the batch's statement, original blobs and digest; Raiko2 fetches every witness and
-checks the range natively before the SGX enclave signs it. Reposting the same job reattaches to
-its task. Raiko2 limits the blocks it proves in one range through the host's
-`[prover.etna].max_blocks` and the SGX backend's
-`--etna-max-blocks`, both 64 by default; `--raiko2.max-blocks` (default 64) must be at most the
-lower of the two and caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The
-lander does not follow redirects, so `x-api-key` never leaves the configured origin.
+With `--raiko2.url` the lander lands every batch with two proofs, SGX and SP1. It posts the batch as
+a compact `raiko2-etna-host-request-v1` job to the main Raiko2 service (`POST /v4/proof/etna`,
+`x-api-key` from `--raiko2.api-key` when its ACL requires one) once with `proof_type` `sgx` and once
+with `sp1`. Raiko2 must accept both types and answer each with its own task. The lander polls both
+tasks (`GET /v4/tasks/{id}`) until they complete or one fails. The job carries the batch's
+statement, original blobs and digest; Raiko2 fetches every witness and checks the range natively
+before the SGX enclave signs it.
 
-The lander lands the completed task's proof as a one-element `ComposeVerifier.SubProof[]` with
-`SGX_RETH` (4). L1 checks the proof at gas estimation, so a proof that the Inbox refuses costs no
-gas and stops the lander, and so does a job that Raiko2 refuses to accept.
+`--proof.timeout` (default 300 seconds) covers both proofs. Reposting the same job reattaches to its
+task, so neither a missed deadline nor a temporary failure of one proof loses the other proof.
 
-When a task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
-checkpoint with at most half as many blocks and requests a new proof over the new blobs and digest.
+`--raiko2.max-blocks` (default 64) must be at most the lowest block limit of the Raiko2 host
+(`[prover.etna].max_blocks`, default 64), the SGX backend (`--etna-max-blocks`, default 64) and the
+SP1 prover. It caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The lander
+does not follow redirects, so `x-api-key` never leaves the configured origin.
+
+The lander lands the proofs as a `ComposeVerifier.SubProof[]` with exactly two elements, `SGX_RETH`
+(4) and then `SP1_RETH` (6), and leaves the bytes of each task's proof unchanged. The SP1 bytes must
+be what `SP1Verifier` reads: the 32-byte wrapper program id, the 32-byte range program id, then the
+SNARK bytes. L1 checks both proofs at gas estimation, so a proof that the Inbox refuses costs no gas
+and stops the lander, and so does a job that Raiko2 refuses to accept for either type.
+
+When either task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
+checkpoint with at most half as many blocks and requests new proofs over the new blobs and digest.
 The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
 A new checkpoint or recovery generation restores the configured limits. If a single block
 exceeds capacity, the lander stops with a capacity error unless the checkpoint has moved. After any other failure the lander posts the same job again. A

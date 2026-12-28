@@ -1,4 +1,5 @@
-//! The external proof boundary: a dummy proof, or Raiko2 SGX proofs ([`crate::raiko2`]).
+//! The external proof boundary: a dummy proof, or SGX and SP1 proofs from Raiko2
+//! ([`crate::raiko2`]).
 
 use alloy_primitives::Bytes;
 use async_trait::async_trait;
