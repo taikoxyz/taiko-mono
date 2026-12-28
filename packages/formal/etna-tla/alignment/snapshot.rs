@@ -156,7 +156,18 @@ fn replay() {
 #[test]
 #[ignore = "requires the contract observations staged by retry.py"]
 fn retry() {
-    // The initial store at 128 has four seated keys and signs 225 and 226.
+    stake_changes(read_samples(41..=44, 225..=260));
+}
+
+#[test]
+#[ignore = "requires the contract observations staged by forfeit.py"]
+fn forfeit() {
+    stake_changes(read_samples(45..=52, 254..=386));
+}
+
+fn stake_changes(cases: BTreeMap<u64, History>) {
+    // The initial store at 128 supplies the signing and following sets
+    // at the start of both comparisons.
     // Units in the contract are 100 vp_units per minimum stake.
     let keys = fallback_list(&[0, 1, 2, 3]);
     let candidate = |power| {
@@ -175,7 +186,7 @@ fn retry() {
             .unwrap_or_else(|| panic!("unexpected signing keys or powers: {set:?}"))
             .0
     };
-    for (mode, history) in read_samples(41..=44, 225..=260) {
+    for (mode, history) in cases {
         let mut signing = candidate(200);
         let mut following = signing.clone();
         let mut rows = Vec::new();

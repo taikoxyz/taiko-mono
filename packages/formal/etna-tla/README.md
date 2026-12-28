@@ -17,7 +17,7 @@ A proposes. B checks the proposal against its own finalized L1 view.
 If B sees finality first, A still prepares a placeholder. The two nodes reject it.
 This [unsigned comparison](TLA.md#when-can-a-propose-again-after-catching-up)
 explicitly retries the same request. It stops at 132 without signing 133.
-The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L443-L454)
+The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L443-L454)
 with a small parameter. It makes no prediction about how long a production pause lasts.
 
 **Can the same two nodes actually sign and commit after the pause?**
@@ -58,6 +58,12 @@ The [checkpoint comparison](TLA.md#checkpoint-checks-and-the-height-limit) exerc
 to the same request. A missing record leaves the worker waiting. If the L1 adapter reports
 block 67 when the worker requested 68, the app saves fatal evidence and halts.
 
+**Why does a one-block delay matter for committee changes?**
+A [forfeiture at 255](TLA.md#when-does-a-forfeiture-change-the-signing-set)
+releases a seat before the full store at 256. If the transfer fails and
+the call succeeds at 256, the store has already run. In the fixture the
+first fallback signing height moves from 258 to 386.
+
 ## Walk through the evidence
 
 1. [Etna.tla](Etna.tla) defines the shared initial states, allowed steps and temporal properties.
@@ -92,7 +98,7 @@ and prints the witnesses. The normal run must finish without errors. In a witnes
 `Error: Invariant NoRosterFinal is violated.` followed by `Reached RosterFinal` means TLC found
 the requested state. Omit `--scenario RosterLimit --traces` to check every configuration.
 
-For the socket comparison, use a checkout containing [the pinned revision](https://github.com/taikoxyz/taiko-mono/commit/b91809d780f555db9583b92214318115aff7b745).
+For the socket comparison, use a checkout containing [the pinned revision](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6).
 Prepare the [Rust dependencies](TLA.md#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app),
 [Go toolchain and module cache](TLA.md#does-the-first-vote-stay-in-the-waiting-round) and
 [Forge dependencies](TLA.md#compare-settlement-and-recovery-with-solidity) first.

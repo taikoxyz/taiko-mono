@@ -15,6 +15,7 @@ import rotation
 
 SCENARIO = "SnapshotBoundary"
 MODULE = "RotationTrace"
+Sets = namedtuple("Sets", "mode step success snapshot full total signing following queued updates")
 Row = namedtuple("Row", "mode step success full height stake records source queued updates")
 Vote = namedtuple("Vote", (*rotation.Row._fields, "included", "final", "matched", "peer", "blocked"))
 MODES = range(7, 11)
@@ -52,6 +53,28 @@ def observations(results, modes=MODES, heights=RAW_HEIGHTS, prefix="snapshot"):
             raise SystemExit(f"Incomplete snapshot history in mode {mode}")
         cases.append(rows)
     return cases
+
+
+def signing_sets(client, results, modes, heights, prefix):
+    # Hand Rust the raw snapshot words from this run. It computes the
+    # H+2 set without the model's expected members or validator updates.
+    cases = observations(results, modes, heights, prefix)
+    (client / "crates/abci/snapshots.json").write_text(json.dumps(cases))
+    actual = replay(client, f"snapshot::{prefix}", None, ignored=True)
+    expected = {(mode, *heights) for mode in modes}
+    return index((typed(history, Sets) for history in actual), expected)
+
+
+def merge_signing_sets(bonds, decisions, row_type, block_success):
+    """Pair each bond observation with the decision from that block's snapshot."""
+    if len(bonds) != len(decisions):
+        raise SystemExit("Expected one signing decision per staking call")
+    rows = []
+    for b, d in zip(bonds, decisions):
+        if (b.mode, b.step, block_success(b), b.snapshot, b.full, b.total) != d[:6]:
+            raise SystemExit(f"Snapshot mismatch {b} vs {d}")
+        rows.append(row_type(*b, *d[-4:]))
+    return tuple(rows)
 
 
 def actions(model):

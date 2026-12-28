@@ -19,7 +19,7 @@ TRACE_SUPPORT = (HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "Succe
                  HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla")
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
-REVISION = "b91809d780f555db9583b92214318115aff7b745"
+REVISION = "7de6b358ee250178aa9e867efa6304ca6768b9a6"
 Row = namedtuple("Row", "p h trial status checkpoint generation nonce "
                         "parent40 parent41 parent42 parent43 parent44 start generation42 parent45")
 

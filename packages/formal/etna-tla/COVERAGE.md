@@ -1,7 +1,7 @@
 # Etna transition coverage
 
 Use this inventory to pick a review or a next test. The scope is the observable behavior in the
-[pinned Etna SPEC](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md).
+[pinned Etna SPEC](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md).
 It excludes forced inclusion, proof construction, cryptography and arithmetic inside the proofs.
 The voting assumption is **strictly less than one third of voting power** faulty.
 The model explores small, fixed instances. One instance can cover several rows.
@@ -21,13 +21,19 @@ possible states, code lines or correctness obligations covered.
 
 ## Review by behavior
 
+Across these 13 areas the model scores **29/39** and the code comparison
+scores **20/39**. Twelve areas have a model boundary or more. Nine have a
+two-way comparison at level 2. No area meets the full integration bar at
+level 3 for code. Revisit these judgments when a boundary changes or
+additional paths are checked. Keep rerun status separate from the scores.
+
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                      | Next gap                                                                                      |
 | --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    2 | [ProposalWait and FinalizeHandover](alignment/wait_vote.py)                                           | More rounds and deliveries across a handover                                                  |
 | §§3.3, 9 Anchor and checkpoint trust                |     3 |    2 | [Anchor and Checkpoint](alignment/client.py)                                                          | Repeat the error classification with the live L1 adapter                                      |
 | §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                  | Move the timing overlap into a live multi-node run                                            |
 | §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                               | Repeat with delivery delays across successive full stores                                     |
-| §4.4 DAO forfeiture                                 |     0 |    0 | No dedicated scenario                                                                                 | Follow a forfeiture through the next two committee snapshots                                  |
+| §4.4 DAO forfeiture                                 |     2 |    2 | [ForfeitTrace](alignment/forfeit.py)                                                                  | Include governance delivery and the later withdrawal                                          |
 | §§5.1–5.3 Payload publication and EL reconstruction |     1 |    0 | [Settlement inputs](Settlement.tla) treat proof and blob identities symbolically                      | Observe reconstruction from published bytes through EL import                                 |
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py)                                                     | Compare the same history from batch selection through client observation of the landed result |
 | §§6.2, 6.4 Proof availability and backpressure      |     2 |    1 | [Backpressure](alignment/client.py) and [RosterProgress](alignment/progress.py) exercise the consumer | Connect proof availability, submission and a subsequent height limit                          |

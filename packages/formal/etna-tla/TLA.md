@@ -167,12 +167,12 @@ message and distinguish a block's unconfirmed anchor from the node's
 own finalized L1 observation.
 
 At [#22576](https://github.com/taikoxyz/taiko-mono/pull/22576),
-[SYNC-9-7](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522)
+[SYNC-9-7](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
 distinguishes refusing an initial state from stopping a running app.
 Compare [startup mode 24](alignment/boundaries.rs) with
 [checkpoint exit](#checkpoint-mismatch-through-exit-and-restart).
-Only a safety halt triggers the app's [fatal evidence write](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L367-L378).
-The client's [Commit storage test](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/finalize.rs#L644-L665)
+Only a safety halt triggers the app's [fatal evidence write](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L367-L378).
+The client's [Commit storage test](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/finalize.rs#L644-L665)
 separately checks that a failed state write leaves no fatal evidence
 and that replay succeeds once the path is writable.
 [CommitStorage](#commit-write-failure-and-retry) models a failure to create the temporary file.
@@ -203,20 +203,20 @@ In `NoLagWait`, A has power 1 and B has power 3 at height 42.
 
 The model waits when the only evidence is a lagging, unreachable or
 timed-out L1. The client also checks an
-[anchor timestamp against the local finalized header](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L496-L521).
+[anchor timestamp against the local finalized header](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L496-L521).
 Even when L1 lags, a timestamp below the earliest possible value is
-[grounds for a halt after retries](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/finalize.rs#L526-L548).
+[grounds for a halt after retries](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/finalize.rs#L526-L548).
 The model takes contradictory evidence as an input. It omits that
 timestamp check, RPC sampling and the
-[client's retry window](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L431-L462).
+[client's retry window](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L431-L462).
 
-[RECOV-8-5](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L466)
+[RECOV-8-5](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L466)
 separates two cases. ProcessProposal rejects an anchor that the local L1
 has yet to finalize. Once L1 shows finality, a missing fallback list
 proved by that anchor makes ProcessProposal wait and retry. FinalizeBlock
 also waits when it needs that list. The Anchor model assumes the list
-is available. The pinned client's [proposal test](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/signers.rs#L422-L468)
-and [cold finalization test](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/signers.rs#L274-L326)
+is available. The pinned client's [proposal test](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/signers.rs#L422-L468)
+and [cold finalization test](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/signers.rs#L274-L326)
 cover that second case. [FallbackKeys](#when-the-new-key-list-is-missing)
 follows both paths through Commit.
 
@@ -237,7 +237,7 @@ untrusted until it can compare the committed chain with that target.
 For an ordinary landing this requires both the EL and CometBFT hashes
 from slot 257 at the same finalized L1 block.
 
-[SYNC-9-7](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522)
+[SYNC-9-7](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
 distinguishes missing data from an integrity failure after startup.
 `NoPendingReadMiss` reaches a poll without the record. The flag
 `c.waitedForRecord` remembers the first such miss in this session.
@@ -249,8 +249,8 @@ even if both stored hashes agree. Compare `NoWrongPin` with
 The order of the two observations matters.
 
 - In `NoELConflict`, A knows the target before reaching 42.
-  [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L65-L80)
-  [checks the EL hash](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L358-L373)
+  [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L65-L80)
+  [checks the EL hash](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L358-L373)
   at that height even without slot 257. The model records the stop on
   the combined application step. It makes no claim about a durable
   commit of the conflicting block. The fixture defers the slot 257
@@ -265,8 +265,8 @@ The order of the two observations matters.
 Compare `NoLivePending` and `NoResumePending` in SignerRestart. In the
 first, A has the key and can still send its precommit. In the second,
 A restarted and needs a fresh match to get the key. Neither node can
-report trust. See [SYNC-9-5, 6a and 10](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522-L524)
-and the [app's comparison](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L188).
+report trust. See [SYNC-9-5, 6a and 10](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522-L524)
+and the [app's comparison](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L188).
 
 In `NoAlertBeforePoll`, A rejects the proposal and signs a nil prevote
 while its last trust check still reports ready. The next poll distinguishes
@@ -306,7 +306,7 @@ followed by Y using checkpoint 41. `NoTwoLandings` follows checkpoints
 ### Compare anchor, checkpoint and backpressure decisions with the Rust app
 
 Run [client.py](alignment/client.py) here with Python 3.10+, the same TLC
-jar and the [pinned client's](https://github.com/taikoxyz/taiko-mono/commit/b91809d780f555db9583b92214318115aff7b745)
+jar and the [pinned client's](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6)
 Rust toolchain and dependencies available locally. The runner extracts
 the selected Git revision to a temporary directory, adds a test module
 there and runs `cargo test --locked --offline`. Use `--revision <commit>`
@@ -366,7 +366,7 @@ at step 11 after Commit. Both stay untrusted until step 10. Mode 7
 matches. Mode 25 returns a typed `HeaderNumberMismatch` on the read of
 L1 block 68 (model pin 103). The app records fatal evidence and halts
 without requesting another proof. The comparison checks the calls and the file.
-The model groups this case with other [failures to validate the pinned header](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L330-L343).
+The model groups this case with other [failures to validate the pinned header](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L330-L343).
 
 Start with **mode 8**. In order `7 8 9`, the EL mismatch stops
 `FinalizeBlock` before it can commit 42. The model includes the failed
@@ -381,8 +381,8 @@ For step 6, A's L1 stays inconclusive throughout. Both proposal and
 finalization of Y proceed without another L1 read.
 In modes 4–6, the observation groups the proposal and a separate trust
 poll. The matching poll runs before the proposal, the other polls after
-the refusal. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L22-L66)
-reports the refusal. The [trust worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L188)
+the refusal. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L22-L66)
+reports the refusal. The [trust worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L188)
 records a fatal contradiction. These checks use the app's mock L1,
 execution engine and test store, with proof-backed Inbox reads. They
 exclude actual signing, CometBFT ordering, live RPCs, crash durability,
@@ -394,8 +394,8 @@ separately. Their coverage does not imply all joint interleavings.
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`
 and the same `alignment/client.py` command above. X changes the anchor at
 height 42. It proves a new list hash. The local node initially has only the old
-list. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L109-L124)
-prefetches the list after validating the payload. [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L211-L253)
+list. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L109-L124)
+prefetches the list after validating the payload. [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L211-L253)
 decides who signs 44 from the executed block and its anchor. The committee
 at 43 was already determined at 41.
 
@@ -426,7 +426,7 @@ means fallback and 2 means candidate.
 
 Modes 17–20 also check the next two heights. Peers decide 43, which
 A also executes cold with a usable candidate. Commit still saves no list
-(20). At 44, [PrepareProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L100-L113)
+(20). At 44, [PrepareProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L100-L113)
 requires the list even on the inherited anchor. While it is missing A
 returns a placeholder (21, status 2). When the Inbox serves it, A builds
 an envelope and accepts it without another list read (22, status 1).
@@ -459,7 +459,7 @@ list to the app store. The candidate remains usable throughout.
 
 Step 23 [reopens the app](alignment/restart.rs) on the same store and aligns
 it with the mock EL. The old worker matched checkpoint 40 at L1 block 100.
-The checkpoint height is unchanged, but the [fresh worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L188-L208)
+The checkpoint height is unchanged, but the [fresh worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L188-L208)
 looks it up at the latest finalized block. Steps 24 and 25 report that
 block in `pin` (101, block 66 in Rust). Other steps report zero. The first
 lookup fails and the second succeeds. At steps 23–25 `status` reports trust
@@ -468,17 +468,17 @@ Rust checks the actual read and target hashes. Neither lookup fetches a list.
 
 Step 26 produces a pending response with the list, and 27 commits the
 current pending state. Step 29 replays FinalizeBlock cold. At 26 and 29
-`status` reports the [forkchoice safe hash](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L424-L427)
+`status` reports the [forkchoice safe hash](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L424-L427)
 as height 44 for the head or zero for unknown. The replay sends 44 only
 if trust recovered before that call. Rust also checks the head and finalized
 hashes. On these paths `held` covers the process cache, pending state or
 committed state. Rust checks each location separately.
 
 In mode 20 the trust lookup pair can run before replay, between replay and
-Commit, or after Commit. [Signer selection](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L211-L253)
+Commit, or after Commit. [Signer selection](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L211-L253)
 can return a candidate without the optional list. Rust requires identical
 FinalizeBlock responses and compares the entire pending state after removing
-only that list from the first result. Step 28 calls the [prefetch helper](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/preparation_cache.rs#L46-L64)
+only that list from the first result. Step 28 calls the [prefetch helper](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/preparation_cache.rs#L46-L64)
 on the committed anchor. It succeeds locally in mode 19 (status 1). In
 mode 20 it queries the Inbox and reports the missing list (status 2).
 Modes 19 and 20 stop here.
@@ -508,8 +508,8 @@ an all-present LastCommit from the signers of 44 on the requests at 45.
 | 23   | FinalizeBlock    | Updates forkchoice to 45, then waits with the store at 44 (34).           | The same call returns the validator updates (35).                                 |
 | 24   | FinalizeBlock    | The stored list is already available.                                     | Returns the updates without a list RPC (35).                                      |
 
-Compare [proposal validation](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L113-L124)
-with [finalization](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L77-L92).
+Compare [proposal validation](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L113-L124)
+with [finalization](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L77-L92).
 At steps 32 and 34, `disk` and `el` are live observations. The caller has
 no new response, so `pending` is zero and `source` and `held` refer to
 the committed state. For 21 and 22 the test withdraws the list again
@@ -520,7 +520,7 @@ The model takes candidate usability as an input. The [ABCI test](alignment/fallb
 supplies a mock post-state with total stake 999 against a minimum of
 1,000. These are test inputs and do not model staking contract execution.
 The candidate selected at 44 still signs 46. Under
-[COMM-4.3-8b and COMM-4.3-13](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L210-L214),
+[COMM-4.3-8b and COMM-4.3-13](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L210-L214),
 45 selects the set for 47. Rust checks that the three keys for 46 receive
 power zero and the three fallback keys receive power one. Delivery of the
 decision at 45 and the missing list are optional inputs. This comparison
@@ -546,7 +546,7 @@ candidate is unusable.
 
 Read the [trace](alignment/RotationTrace.tla) after block H as follows.
 `signing`, `active` and `queued` are the sets for H, H + 1 and H + 2.
-The [ABCI delta](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L210-L214)
+The [ABCI delta](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L210-L214)
 transforms the second into the third. `source` records the app's choice
 for H + 2 (1 fallback, 2 candidate). `updates` counts changed keys.
 [CometBFT](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L737-L801)
@@ -593,7 +593,7 @@ reproduce the saved response bytes and the original app state.
 over a local ABCI socket. The parent at 43 has a synthetic part set.
 Rust uses temporary files and Go uses in-memory stores. L1 and EL replies
 are fixtures, including the stake and member snapshots. These consecutive
-changes exercise the consumer. In [STAKE-4.2-7 and 7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L185),
+changes exercise the consumer. In [STAKE-4.2-7 and 7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L185),
 only a full store changes the records and total. The interruption is at a
 call boundary and assumes trust recovers. It does not exercise process
 termination, disk durability, network scheduling or WAL replay.
@@ -630,7 +630,7 @@ minimum to one unit and the committee threshold to 12.
 | 10   | 128 and 130          | 129, stake 18 | The stale height at 130 selects fallback for 132. The height refresh at 131 restores the candidate for 133 without another full store. |
 
 Follow `NoStaleAgain`. Even with enough stored stake, the
-[client decision](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/etna-core/src/committee.rs#L91-L133)
+[client decision](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/etna-core/src/committee.rs#L91-L133)
 checks that the snapshot height equals the block height. In a row for H,
 `full` is the last full store, `height` is the last successful call and
 `records` identifies stored members even if unusable. Tag 5 is the pair
@@ -640,7 +640,7 @@ with total stake 10. `source` and `queued` describe the choice for H + 2.
 once with its own schedule and once with only the mode, height and call
 outcome from TLC. The [runner](alignment/snapshot.py) compares the raw
 observations. [Rust](alignment/snapshot.rs) checks the Solidity base
-slot and [slot order](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/etna-core/src/staking.rs#L40-L57),
+slot and [slot order](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/etna-core/src/staking.rs#L40-L57),
 decodes all 258 words, selects the set and applies the returned delta.
 
 The [ABCI fixture](alignment/rotation.rs) serves the same words from
@@ -751,7 +751,7 @@ app has already removed 124. Both histories must retain 125 until 138
 commits. The model saves the committee effect and requires the result of
 either handshake to equal that effect. The driver compares the response
 bytes, each retained height and the two final AppHashes against the
-[app store](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L359).
+[app store](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L359).
 It also compares the full stored app states from 126 through 138 with
 the corresponding uninterrupted run for the same delivery of 128.
 The app uses a temporary file store with fsync. The interruption occurs
@@ -763,7 +763,7 @@ after S when the client checks trust. The test does not exercise the
 switch itself, live network timing or a real EL executing transactions.
 Skipped calls leave storage unchanged without inducing an EVM failure.
 The generation stays at zero and all validators vote. Forge alone checks that
-[the next full store](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338-L351)
+[the next full store](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338-L351)
 remains at 256 through continuous successful calls from 139.
 
 #### Repeat the checkpoint sequence on a local devnet
@@ -771,7 +771,7 @@ remains at 256 through continuous successful calls from 139.
 This optional comparison uses a local Docker daemon and the Go and Rust
 dependencies above. Cache the `ANVIL_IMAGE` and
 `ALETHIA_RETH_IMAGE` defaults from the pinned
-[client test script](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tests/entrypoint.sh#L114-L119).
+[client test script](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tests/entrypoint.sh#L114-L119).
 The runner checks the EL image revision against the client manifest
 and builds the pinned launcher. Allow several minutes per devnet.
 
@@ -781,7 +781,7 @@ revision. Use the protocol dependencies, Solc 0.8.30 and the Foundry
 build recorded in `crates/test-harness/contracts/manifest.json`.
 From `packages/taiko-client-rs`, point `ALETHIA_RETH_CHECKOUT` at the
 revision in `crates/test-harness/contracts/genesis.manifest.json`.
-The [generator](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/script/gen_test_harness_artifacts.sh#L56-L125)
+The [generator](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/script/gen_test_harness_artifacts.sh#L56-L125)
 rebuilds the L2 predeploys and rewrites the test fixtures.
 
 ```sh
@@ -836,9 +836,9 @@ heights in the five observed records must be 123, 124, 124, 124 and 125.
 
 The projection treats each completed restart as a stutter. The Rust
 checks cover intermediate disk states that this projection omits.
-Unlike the controlled interruption above, CometBFT has already saved 137. The [client harness](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/test-harness/src/devnet.rs#L47-L65)
+Unlike the controlled interruption above, CometBFT has already saved 137. The [client harness](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/test-harness/src/devnet.rs#L47-L65)
 starts at genesis with one fallback validator. Its
-[anchor interval](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/test-harness/src/app.rs#L228)
+[anchor interval](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/test-harness/src/app.rs#L228)
 is one block. It plants checkpoint records on Anvil using actual EL
 and Comet hashes. These observations cover neither Inbox proof acceptance
 nor a committee change at 128.
@@ -885,7 +885,7 @@ individual minima. The new values are equality with the full stake (8)
 and the maximum uint256 sentinel (encoded as 9). Equality keeps the
 candidate usable. The sentinel forces fallback. Apply each change at
 the first block whose anchor proves it, following
-[COMM-4.3-3a, 8b, 13 and 19](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L194-L218).
+[COMM-4.3-3a, 8b, 13 and 19](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L194-L218).
 
 | Mode | Threshold at 137 | Threshold at 138 | Signs 138 | Signs 139 | Signs 140 |
 | ---- | ---------------- | ---------------- | --------- | --------- | --------- |
@@ -966,9 +966,9 @@ a new key two blocks after exit. The new bond has the same stake as the
 old one. It takes the vacated seat with a new bond ID. An ordinary token
 transfer funds the replacement while the original stake remains locked.
 
-The [live seat](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L150-L158)
-changes in the transaction's block. The [full store](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L182-L185)
-runs before those transactions. The [decision at H](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L194-L213)
+The [live seat](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L150-L158)
+changes in the transaction's block. The [full store](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L182-L185)
+runs before those transactions. The [decision at H](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L194-L213)
 sets the signers at H+2. Read the middle row first. At the end of 256
 the replacement is live and total stake is eight. The store saw a vacancy
 and only six units. Fallback signs from 258 through 385.
@@ -983,9 +983,9 @@ The original committee signs through 257 in every run. A replacement
 changes two keys while preserving the total. Fallback and the replacement
 committee share three keys. At 384 the middle schedule removes one key,
 adds one and changes the power of those three.
-Follow [onBlockStart](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L337-L353)
-for the snapshot, [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L76-L95)
-for the previously queued set and [validator_updates](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/etna-core/src/committee.rs#L108-L135)
+Follow [onBlockStart](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L337-L353)
+for the snapshot, [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L76-L95)
+for the previously queued set and [validator_updates](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/etna-core/src/committee.rs#L108-L135)
 for the per-key difference.
 
 [TakeoverTrace](alignment/TakeoverTrace.tla) samples 252–260 and 380–388
@@ -1081,8 +1081,8 @@ Track three values separately. A missing precommit at H refers to the
 set that signed H. The system call at H+1 counts that miss only if the
 key has a seat in H's post-state. A full store at H+1 sees any resulting
 charge and release before user transactions. Its decision first signs
-H+3. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L112)
-and [STAKE-4.2-5 through 7](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L183-L185).
+H+3. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L112)
+and [STAKE-4.2-5 through 7](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L183-L185).
 
 On the six-node devnet, start with four seats at twice the minimum
 stake each. The minimum total is seven such units. Stop node 5 (model
@@ -1177,7 +1177,7 @@ both complete histories and reject 52 altered ones.
 
 [BondTrace](alignment/BondTrace.tla) projects the shared
 [ApplyBond](Bond.tla) onto a single seat. Supply the bit directly to
-[onBlockStart](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338).
+[onBlockStart](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338).
 The [Solidity fixture](alignment/BondTrace.t.sol) observes the live
 mapping, token balances including the slash sink, counters, seat and
 stored candidate. Read the stake amounts here in token base units.
@@ -1208,7 +1208,7 @@ python3 alignment/seat_race.py "$TLA2TOOLS_JAR" --traces
 
 [SeatRaceTrace](alignment/SeatRaceTrace.tla) uses the same
 [block-start transition](Bond.tla) and adds two competing transactions
-under [STAKE-4.1-14a and 14c](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L152-L153).
+under [STAKE-4.1-14a and 14c](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L152-L153).
 Use four seats and four equal fallback keys. A, the fourth key, misses
 five parent votes. Its third miss costs 0.2 units and releases seat 3
 without an exit. A offers a 0.2 top-up. B offers a new bond of 3 units.
@@ -1252,7 +1252,7 @@ and kept 1.62. At 256 the next miss would charge another 0.162,
 release the seat and store the three remaining keys. Make the token
 transfer revert at the end of that system call.
 
-Under [CONS-3.2-13](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L89)
+Under [CONS-3.2-13](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L89)
 the block can still advance. All staking writes roll back. The stored
 total is still 8, above the threshold of 7, but the snapshot height
 is 255. Fallback therefore signs 258. Each new call counts the vote
@@ -1285,6 +1285,56 @@ observations from 225 through 260 and rejects 100 altered histories.
 This checks a possible call outcome with a test token. It does not
 measure its likelihood or replay CometBFT.
 
+#### When does a forfeiture change the signing set?
+
+```sh
+python3 alignment/forfeit.py "$TLA2TOOLS_JAR" --traces
+```
+
+A successful owner call releases the seat immediately. The signing set
+changes later. The [system call](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338-L352)
+writes the full snapshot before user transactions. A release at 255
+therefore affects the store at 256. A release in block 256 misses that
+store. The client [chooses the signers for H+2](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/etna-core/src/committee.rs#L108-L133)
+from the snapshot that H supplies.
+
+[ForfeitTrace](alignment/ForfeitTrace.tla) uses [Bond](Bond.tla) for
+the system call, deposit and deduction. It starts at 253 with a full
+store from 128. Four seats contribute 200 voting units each. Three
+remaining seats fall below the fixture's threshold of 700. The table
+gives the first height at which the fallback set should sign.
+
+| Mode | Calls after block start                         | Exit | Store without the seat | First fallback |
+| ---- | ----------------------------------------------- | ---: | ---------------------: | -------------: |
+| 45   | Forfeit at 255                                  |  255 |                    256 |            258 |
+| 46   | Forfeit at 256                                  |  256 |                    384 |            386 |
+| 47   | Forfeit at the deadline of 257                  |  257 |                    384 |            386 |
+| 48   | Exit at 255, then forfeit at 256                |  255 |                    256 |            258 |
+| 49   | Expired at 255, then fresh authorization at 256 |  256 |                    384 |            386 |
+| 50   | Top up at 254, then forfeit at 255              |  255 |                    256 |            258 |
+| 51   | Payment fails at 255, retry at 256              |  256 |                    384 |            386 |
+| 52   | Payment fails at 254, retry at 255              |  255 |                    256 |            258 |
+
+Each successful call is repeated in the next block. The fixture uses
+two seconds per block from a fixed epoch, a 10% deduction and integer
+rows in tenths of a voting unit. The top-up changes the deduction
+from 200 to 250 in these rows. Modes 51 and 52 force only the final
+token transfer to revert. The earlier system call remains effective.
+The [owner transaction](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L299-L323)
+must leave the seat, balance, exit and forfeiture flag intact on failure.
+
+The [driver](alignment/forfeit.py) supplies only mode, height and action.
+[Forge](alignment/ForfeitTrace.t.sol) executes every block from 128
+and exports the 258 raw snapshot words at every height from 254 through 386. [Rust](alignment/snapshot.rs) decodes the words, calls `decide`
+and checks the validator updates. The fixture advances the queue of
+signing sets. The reverse run uses the same eight schedules defined
+separately in Solidity. TLC matches 1,064 observations and rejects 80
+altered histories. This comparison covers selected
+[§4.4 execution rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L223-L229)
+for an issued, unwithdrawn bond. It assumes delivery to the L2 owner,
+a fixed generation and no misses. L1 governance, real votes and a
+later withdrawal are outside the comparison.
+
 #### Recover just before, at or after a full store
 
 Use TLC, Forge, the pinned Rust test workspace and the Go toolchain
@@ -1303,8 +1353,8 @@ owner adds another 0.5, again after the system call.
 The generation starts at `c+1`. Its empty LastCommit means a zero
 bitmap, so the call clears the streak and keeps the seat. It also
 stores the 3 units already present. A generation change leaves the
-absolute store schedule intact. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L112)
-and [STAKE-4.2-7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L185).
+absolute store schedule intact. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L112)
+and [STAKE-4.2-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L185).
 
 | Checkpoint | First new block | Anchored minimum after `c` | Full stores after `c` through 132 | Stored total at 132 | Fourth key's power at `c+3` and `c+4` |
 | ---------- | --------------- | -------------------------- | --------------------------------- | ------------------- | ------------------------------------- |
@@ -1323,7 +1373,7 @@ new count of one, even if the current power has already risen to 350.
 
 At `c=127` the fallback list changes from keys {1, 2} to {2, 6}
 at recovery. The latest L1 block has {1, 2} again. Under
-[COMM-4.3-9](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L212),
+[COMM-4.3-9](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L212),
 the recovery record still selects {2, 6} at 128 and 129. Tags 1 and 2
 identify the two lists. The Go driver checks each public key and power
 before emitting a tag. A candidate's tag gives the fourth key's power.
@@ -1331,7 +1381,7 @@ before emitting a tag. A candidate's tag gives the fourth key's power.
 The two runs at 127 share the same EL and Comet checkpoint hashes.
 Only the anchored minimum changes for the new generation. Block 128
 stores 10.5 before the top-up raises live stake to 11.
-[COMM-4.3-3 and 3a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L195-L196)
+[COMM-4.3-3 and 3a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L195-L196)
 make the stored total decisive. Equality admits the candidate at 130.
 With a minimum of 10.501, block 128 instead queues {1, 2} for 130.
 It removes key 6, adds key 1 and keeps key 2 at power one. The fourth
@@ -1341,7 +1391,7 @@ key has no vote to cast at 130 and accrues no miss at 131.
 [bond and snapshot transitions](Bond.tla). For each case the
 [CometBFT test](alignment/testdata/generation_test.go) runs two genesis handshakes
 from the files published by
-[App::open](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L176-L203)
+[App::open](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L176-L203)
 and applies blocks from 121 through 132. Generation zero commits `c`
 with bitmap 8. Its actual EL and Comet block hashes identify the
 retained landing. The new generation starts from that EL header
@@ -1357,7 +1407,7 @@ slot and value. [ABCI](alignment/generation.rs) checks live lookups
 against the parent hash and that exact slot. One app prepares and
 accepts proposals. A second app goes straight to FinalizeBlock.
 Both must agree on every validator update, AppHash and all state
-fields except the [local list cache](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L672-L689).
+fields except the [local list cache](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L672-L689).
 Columns 18 and 19 check each cache separately. Column 20 gives the
 anchored minimum in thousandths. Bit 1 means {1, 2} and bit 2 means
 {2, 6}. At `c=127` the proposal path prefetches the current list
@@ -1374,10 +1424,10 @@ of the old generation it precommits block `c`, then prevotes for an
 accepted proposal at `c+1`. That proposal stays undecided. The committed
 head remains at `c`. The old process exits before a new process starts
 with the same test key and signing directory, fresh Comet stores and
-the new genesis. The launcher [selects a file by the full chain ID](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L307-L330).
+the new genesis. The launcher [selects a file by the full chain ID](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L307-L330).
 The fixture initializes an empty signing file once per new chain.
 
-The two processes exercise [the launcher's admission checks](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L226)
+The two processes exercise [the launcher's admission checks](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L226)
 before each genesis handshake. The driver passes two captured ABCI
 `/status` replies to `keyMustWait` and queries the ready app over its
 socket. Columns 21–23 contain the three results on each first block.
@@ -1396,7 +1446,7 @@ starts empty. [FilePV](alignment/testdata/generation_test.go) records a prevote
 in round zero at the same height and step as the old one, under the new
 chain ID. It then records the precommit. The driver checks its bytes
 against the vote in Comet's stored commit and checks that the old file
-stays byte-for-byte unchanged. See [RECOV-8.2-1 through 6](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L500-L501).
+stays byte-for-byte unchanged. See [RECOV-8.2-1 through 6](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L500-L501).
 
 Columns 24–26 give the active file's height before and after the row,
 then the retained old file's height (zero before recovery). For example,
@@ -1416,12 +1466,12 @@ consensus.
 
 Run this optional comparison from `packages/formal/etna-tla` with the
 [local devnet prerequisites](#repeat-the-checkpoint-sequence-on-a-local-devnet).
-Cache the pinned [`LANDER_ANVIL_IMAGE` and `ALETHIA_RETH_IMAGE`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tests/entrypoint.sh#L117-L120).
+Cache the pinned [`LANDER_ANVIL_IMAGE` and `ALETHIA_RETH_IMAGE`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tests/entrypoint.sh#L117-L120).
 This test starts four validators with separate ELs and one local L1.
 Docker needs space for five simultaneous bridge networks per run.
-The L1 deployment uses the pinned [lander bytecode](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/lander/tests/bytecode.json).
+The L1 deployment uses the pinned [lander bytecode](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/tests/bytecode.json).
 To reproduce that fixture and the bindings, run
-[`bash script/check_contract_artifacts.sh`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/script/check_contract_artifacts.sh)
+[`bash script/check_contract_artifacts.sh`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/script/check_contract_artifacts.sh)
 from the pinned client checkout with the Foundry commit in the bytecode file.
 
 ```sh
@@ -1440,7 +1490,7 @@ The reverse check includes 1,126 altered histories. All sixteen runs
 use the same observations.
 
 After landing at `c`, the test stops generation 0 with an unsettled
-suffix. The [recovery fixture](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/bin/client/tests/support/recovery/mod.rs#L237-L249)
+suffix. The [recovery fixture](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/bin/client/tests/support/recovery/mod.rs#L237-L249)
 calls the deployed Inbox as the test owner and advances Anvil. The new
 chain uses fresh app and Comet stores, the same four keys and separate
 signing files. For each recovered generation that produces a block, its first
@@ -1448,7 +1498,7 @@ block has no previous Comet ID or commit. Its time is the recovery
 block's timestamp with zero nanoseconds, its EL parent is the landed block, and its anchor
 reaches at least the recovery block. The test preserves the tracked
 validator's old stores and signing file.
-See [RECOV-8.4](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L511-L516).
+See [RECOV-8.4](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L511-L516).
 
 In generation 1 the tracked validator stops with a prevote at `H`.
 Only two voters are online while the fixture holds this round open.
@@ -1475,11 +1525,11 @@ Before the first commit the default [validator query height](https://github.com/
 can be 1 even though the recovered chain starts at `c+1`.
 
 Mode 4 separates two waits. A current-generation EL ahead of the
-last landing [delays publication of the start](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L281-L305).
+last landing [delays publication of the start](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L281-L305).
 A lander using a peer's Comet RPC settles the prefix. The same app
-process then publishes the root for [checkpoint bootstrap](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/internal/checkpoint/bootstrap.go#L35-L69).
+process then publishes the root for [checkpoint bootstrap](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/internal/checkpoint/bootstrap.go#L35-L69).
 In both fresh homes the app reports `ready` at `s`, yet
-[the launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L226)
+[the launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L226)
 has no record tying these stores to the last signature. The other
 three validators decide `H`. The launcher restarts with the key.
 
@@ -1487,11 +1537,11 @@ three validators decide `H`. The launcher restarts with the key.
 
 In mode 3 a fresh Comet home has no saved state for this generation.
 In one run at `c = 6`, the observer followed block 7 and the launcher
-[restarted itself with the key](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L91-L104).
+[restarted itself with the key](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L91-L104).
 The next handshake reported `appHeight=7 storeHeight=7 stateHeight=0`.
 The test sent no stop signal to the observer during this step.
 
-The [key check](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L225)
+The [key check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L209-L225)
 uses the app's trusted head. Stock CometBFT calls [ABCI Commit before
 saving its own state](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L353-L371).
 When `initial_height` exceeds 1, a restart during that interval on the
@@ -1510,7 +1560,7 @@ In modes 5–8 the first generation's stopped validator has a prevote at
 `H` but cannot decide it. The [fixture](alignment/rejoin_generation.rs)
 keeps one peer running. It settles the committed prefix if needed,
 so `s` is the checkpoint. Once that peer has authenticated the checkpoint,
-modes 7–8 also call [invalidateRecoveryNonce](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L370-L379).
+modes 7–8 also call [invalidateRecoveryNonce](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L370-L379).
 The peer must still hold the key and be ready. Its own trust target
 must name an L1 block at or after the change. The test checks both
 Inbox counters at that block.
@@ -1539,10 +1589,10 @@ survive each governance call.
 | Optional invalidation | 1          | 2      | `c`         | `s`        |
 | Second recovery       | 2          | 2 or 3 | `s`         | `s`        |
 
-The old peer [detects supersession](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L192-L223).
+The old peer [detects supersession](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L192-L223).
 The [test-only process observer](alignment/rejoin_exit.rs) waits on
 both child handles without sending a stop signal. It checks the exit
-codes and reasons, including [the launcher's disconnect](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L81-L86).
+codes and reasons, including [the launcher's disconnect](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L81-L86).
 It makes no assumption about OS exit order. Only then does the test
 start generation 2. Its first prevote is at the same `H = s+1`, in a
 new chain ID with its own signing state and WAL. The previous
@@ -1672,10 +1722,10 @@ and the retry must report `back_pressure` on its own.
 At steps 12 and 13, `peer` records a separate proposal for the next height
 using the included landing. It is 2 for `anchor_not_final`, 1 for acceptance
 and 0 when omitted. In mode 13, follow steps `11 12 13 14 12 14`. Once 42
-finalizes, the [validator](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L95-L105)
-accepts a witness for 42. The [local proposer](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L144-L198)
+finalizes, the [validator](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L95-L105)
+accepts a witness for 42. The [local proposer](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L144-L198)
 can still build 43 on checkpoint 41. When 43 lands but has yet to finalize,
-the proposal for 44 needs checkpoint 42. Compare the [height check](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/validate.rs#L287-L309)
+the proposal for 44 needs checkpoint 42. Compare the [height check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/validate.rs#L287-L309)
 with `Within` and `Adopt` in [Checkpoint.tla](Checkpoint.tla).
 
 The projection starts at checkpoint 40 in the three fixtures with a
@@ -1715,9 +1765,9 @@ can still succeed, but a new proof starting at 42 lacks a recorded parent.
 In `NoSignalRevert`, a failed SignalService write leaves both the Inbox
 and SignalService at 42.
 
-See [SPEC §6.1](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L283-L287),
-[EtnaInbox's leaf checks](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L436-L481)
-and [checkpoint write](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L588-L607).
+See [SPEC §6.1](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L283-L287),
+[EtnaInbox's leaf checks](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L436-L481)
+and [checkpoint write](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L588-L607).
 Lean's [`land_reuses_proof_at_cut`](https://github.com/taikoxyz/taiko-mono/blob/6d051923d1e3fa0bbc6ff6205de57e6b8fe18fe3/packages/formal/etna/EtnaProofs/Land.lean#L73-L105)
 states the assumptions for reusing the same proof, including an unchanged
 generation, parent record, L1 reference hash and blobs.
@@ -1729,7 +1779,7 @@ waiting state. It allows the transaction to wait indefinitely.
 Run the [alignment check](alignment/check.py) from this directory with
 Python 3.10+, Java 17, Forge and solc 0.8.30. Install the workspace
 dependencies with `pnpm install` at the repository root. The
-[pinned protocol commit](https://github.com/taikoxyz/taiko-mono/commit/b91809d780f555db9583b92214318115aff7b745)
+[pinned protocol commit](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6)
 must be available locally. The runner extracts the contracts and fixtures
 from Git into a temporary project and uses the workspace's protocol
 `node_modules`. Forge runs offline. Use `--revision <commit>` to compare
@@ -1825,9 +1875,9 @@ pending work even if this node has halted or rejected its new genesis.
   fails the generation check.
 
 Nonce invalidation and expiry also leave landing open (`NoNonceCancel`,
-`NoExpiredAuth`). Compare [SPEC §8.3](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L505-L507)
-with [`land` and `recover`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L262-L311)
-and the [execution checks](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L516-L521).
+`NoExpiredAuth`). Compare [SPEC §8.3](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L505-L507)
+with [`land` and `recover`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L262-L311)
+and the [execution checks](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L516-L521).
 Lean's [`recovery_lands_again`](https://github.com/taikoxyz/taiko-mono/blob/6d051923d1e3fa0bbc6ff6205de57e6b8fe18fe3/packages/formal/etna/EtnaProofs/Land.lean#L419-L439)
 gives conditions for a first landing at `c + 1`. Neither that existence
 result nor a TLC trace guarantees that someone submits the transaction.
@@ -1878,7 +1928,7 @@ height stays unchanged (`NoFreshCheck`). An unavailable record
 leaves the check pending (`NoRestartMissing`). A confirmed CometBFT hash
 mismatch prevents activation (`NoRestartMismatch`).
 
-The [launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L125-L239)
+The [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L125-L239)
 also checks where the key last signed. Suppose the last signature was
 at H = 44 and the app has committed 43.
 
@@ -1911,7 +1961,7 @@ advances the file to step 2. A separate transition sends the vote.
 
 The requests are symbolic inputs. The model leaves actual WAL replay
 and the decision to request a vote to CometBFT. See
-[RECOV-8.2](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L498-L501).
+[RECOV-8.2](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L498-L501).
 
 ### Compare restart decisions with the app and launcher
 
@@ -1997,7 +2047,7 @@ checks [RestoreTrace](alignment/RestoreTrace.tla) in both directions.
 FilePV has a prevote at H = 44. Peers have decided 43, while the app
 reopens an earlier copy at 42. The [Rust fixture](alignment/handshake.rs)
 serves that app over a Unix socket. The [Go test](alignment/testdata/restart_test.go)
-calls `keyMustWait` in [launcher order](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L125-L239),
+calls `keyMustWait` in [launcher order](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L125-L239),
 first at launch and then at each poll after the [ABCI handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/node/node.go#L377-L389).
 Each call reads the live app's `/status`. A test-only Echo schedules one
 real trust refresh against mock L1 in place of periodic polling.
@@ -2018,7 +2068,7 @@ fixture headers, and uses the ID of 44 for the saved prevote.
 | 71   | Restored, no owner marker    | The key waits for both a local commit of 44 and trust, in either order.                            |
 | 81   | Stale owner, cleanup control | The observer clears the marker at 42 before block sync, even if trust is pending.                  |
 
-The [restore procedure](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/README.md#L541-L547)
+The [restore procedure](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/README.md#L541-L547)
 requires operators to remove the copied `data/cs.wal` before the first
 start. A copy already at H−1 can still name the key without retaining
 its lock. Below H−1, a waiting launcher calls `forgetOlderStores` when
@@ -2105,7 +2155,7 @@ the handshake, outside its internal ABCI calls.
 ### From an observer to a node with FilePV
 
 [OwnerTrace](alignment/OwnerTrace.tla) projects the same StoreRestore
-model through the [launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L177).
+model through the [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L177).
 A successful poll requests a restart. The new process checks the app
 again and writes `data/cs.wal/validator-key` before constructing the
 node. The model uses `ENABLED Activate` for eligibility and takes
@@ -2176,7 +2226,7 @@ after the app has committed 44, with no owner marker. Only Go restarts.
 1. `RequestExec` moves `s.launch` from `observer` to `requested`. The
    observer sees a positive poll and signals `keyReady` (step 12).
 2. `CheckOnExec` runs the replacement process's eligibility check
-   (step 18). The [launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L177)
+   (step 18). The [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L177)
    queries the app's current `/status`. A negative result returns it
    to `observer`. On success it writes `validator-key` (`written`).
    This action combines the positive check and successful write.
@@ -2184,7 +2234,7 @@ after the app has committed 44, with no owner marker. Only Go restarts.
    inspects the node's actual FilePV and saved vote after `Node.Start`.
    No further launcher trust query occurs in this interval.
 
-The [app's trust worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L120-L231)
+The [app's trust worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L120-L231)
 reads finalized L1 independently of `/status`. [AdmissionTrace](alignment/AdmissionTrace.tla)
 selects eight histories from the shared transitions. Each starts with
 `1 9 3 12`, reaching a positive poll for checkpoint 40. Read the
@@ -2204,7 +2254,7 @@ In mode 201 compare the last two rows. The target stays at 42 and phase
 stays at 1 (pending) as event 4 confirms FilePV. `NoPendingInstall`
 requires installation to be enabled **while the comparison is pending**.
 Mode 241 reaches the pending state only after installation.
-[SYNC-9-6a and SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522-L524)
+[SYNC-9-6a and SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522-L524)
 describe keeping an already running key and checking trust on startup.
 Which instant counts as admission between the last check and node startup
 remains a specification question.
@@ -2240,7 +2290,7 @@ Start with **282**. The launcher checks trust and writes the owner marker
 at step 18. The app then observes checkpoint 42 while slot 257 is
 unavailable (19). It reports `catching_up` both when the node starts
 with FilePV (14) and after CometBFT prevotes the block (27).
-[SYNC-9-6a and SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522-L524)
+[SYNC-9-6a and SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522-L524)
 allow a running validator to keep the key during a pending comparison.
 Mode 292 exercises that case. Mode 282 leaves open whether the successful
 check or the subsequent node startup defines admission.
@@ -2250,10 +2300,10 @@ prevote](Finalization.tla) into one observation at step 27. The model
 keeps the three transitions separate. The proposer can read the latest
 finalized L1 state (`c.included`) while the trust worker's last observation
 (`c.final`) may lag. With `U = 4`, checkpoint 40 serves through 44.
-[Preparation](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L142-L174)
+[Preparation](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L142-L174)
 can move to an anchor proving checkpoint 42 for block 45.
-[ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L79-L121)
-checks the anchor's [EL ancestry](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/checkpoint.rs#L14-L40).
+[ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L79-L121)
+checks the anchor's [EL ancestry](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/checkpoint.rs#L14-L40).
 The worker still needs slot 257 to complete the trust check.
 
 | Mode | Steps after `1 9 3 12` | First outcome                                                                          |
@@ -2276,10 +2326,10 @@ The final row uses event 8 for a block, 9 for nil due to backpressure,
 from 2 to 3 for either kind of prevote. These are trace codes.
 `s.step` retains the history at 44 and `s.vote45` records the new vote.
 
-**When must the node halt?** [RECOV-8-16](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L476)
+**When must the node halt?** [RECOV-8-16](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L476)
 requires a safety halt when the node's own finalized L1 view shows a
-different generation. In 342 the [local proposer](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L254-L295)
-reads that view before the worker runs. The [client test](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/prepare.rs#L384-L394)
+different generation. In 342 the [local proposer](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L254-L295)
+reads that view before the worker runs. The [client test](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/prepare.rs#L384-L394)
 expects a preparation refusal. The trace shows a signed nil vote follows.
 Does the halt obligation apply at this first local read or when the trust
 worker observes the change? The model records the client's behavior and
@@ -2323,19 +2373,19 @@ bytes, then releases consensus into [precommit wait](https://github.com/cometbft
 For the first three modes the [Rust harness](alignment/handshake.rs)
 runs ABCI in a separate process with the production exit hook.
 
-1. Step 29 (event 12) enables the next [worker tick](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L259-L279).
-   [Trust refresh](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L143)
+1. Step 29 (event 12) enables the next [worker tick](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L259-L279).
+   [Trust refresh](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L143)
    records the generation mismatch. The test requires ABCI EOF and checks
    the server process exits with code 2.
-2. Step 30 (event 7) confirms the [Go launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L84-L91)
+2. Step 30 (event 7) confirms the [Go launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L84-L91)
    detected a disconnect and exited. These steps order the driver's
    observations. The OS may schedule either socket observer first.
    The driver reads the signing file and owner marker again at both
    steps and carries forward the last head and target without querying
    the stopped app.
 3. After both processes exit, the parent reads the durable fatal evidence
-   and calls [`App::open`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L176-L202).
-   The [persisted reason](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L301-L306)
+   and calls [`App::open`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L176-L202).
+   The [persisted reason](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L301-L306)
    blocks startup before publication. This assertion sits outside the generation trace.
 
 In the model, [Discover](Recovery.tla) marks the app halted and
@@ -2366,7 +2416,7 @@ and the Inbox record. It checks that the slot 257 reply preserves both
 stored hashes. The fixture supplies the conflicting external history
 as input. It does not show how a conflicting certificate could arise.
 The launcher installs FilePV using the cached match before the next
-[trust comparison](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L188).
+[trust comparison](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L188).
 
 | Mode | Steps between installation and worker poll | Last signature on disk                 |
 | ---- | ------------------------------------------ | -------------------------------------- |
@@ -2415,7 +2465,7 @@ In this fixture A alone has quorum at 45 and vote extensions are off, so
 [signing the precommit](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2417-L2511)
 also needs no further ABCI reply.
 
-**Specification boundary.** [SYNC-9-6a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522)
+**Specification boundary.** [SYNC-9-6a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
 sets the cutoff at CometBFT process exit. Until then it permits a
 prevote or precommit on a proposal the app accepted before the halt.
 Modes 742, 752 and 762 exercise that interval after the app has saved
@@ -2423,7 +2473,7 @@ the halt reason. No vote appears after step 30.
 
 The [process test](alignment/testdata/owner_process_test.go) pauses the
 [proxy](https://github.com/cometbft/cometbft/blob/v0.40.1/proxy/multi_app_conn.go#L129-L156)
-and [launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L90)
+and [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L82-L90)
 at their disconnect log calls before either can end the process.
 The parent sees both pauses at 29. It releases the consensus loop one
 vote at a time, checks the actual signed block and FilePV state, then
@@ -2455,7 +2505,7 @@ python3 alignment/restart.py "$TLA2TOOLS_JAR" --traces
 Start with **432**. The validator signs a proposal at 45 using a generation
 0 anchor from L1 block 68 with checkpoint 42. The fixture then finalizes
 recovery at L1 block 69. The checkpoint stays at 42 and the original anchor
-remains canonical. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L83-L122)
+remains canonical. [ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L83-L122)
 checks that anchor and accepts the proposal. With the periodic trust check
 still held, CometBFT signs a **block prevote**. The next released check
 reads generation 1 and the app halts. This differs from 462, where
@@ -2472,7 +2522,7 @@ to the Rust verdict when present. Disk code 5 denotes the signed proposal,
 Steps 29 and 30 retain the exit and restart checks above.
 
 Each trust read in the admission scenarios uses the current finalized
-view. After recovery, [observe_latest](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L148-L219)
+view. After recovery, [observe_latest](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L148-L219)
 detects the new generation before updating the target or comparing the
 record. [CheckpointOrder](Checkpoint.tla) requires both the target and
 the last match to stay unchanged in the old process. These schedules
@@ -2490,7 +2540,7 @@ exclude a trust read already in flight when recovery finalizes.
 | 462  | `24 18 14 31 32 27 29 30`    | Rejected placeholder, nil prevote               |
 
 **A due tick can wait.** Two additional [Rust checks](alignment/worker.rs)
-run the real [AppService worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L290)
+run the real [AppService worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L290)
 with a paused Tokio clock. Start with trust matched at L1 block 68.
 While a mock EL call delays either proposal method for 1.5 seconds,
 finalize recovery at 69. At 1.1 seconds queue a status query. The worker
@@ -2534,8 +2584,8 @@ CometBFT saves [its state later](https://github.com/cometbft/cometbft/blob/v0.40
 The [Rust fixture](alignment/handshake.rs) checks the accepted Comet hash,
 execution hash, anchor, pending state and app files. The canonical EL head
 must be 44 at steps 34 and 35 and 45 at steps 36 and 37.
-[FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L43-L108)
-receives a cached verdict. [Commit](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L360)
+[FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L43-L108)
+receives a cached verdict. [Commit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L360)
 advances the durable height. The model remembers that FinalizeBlock returned
 in `f.finalized45`. It does not restore pending state after exit.
 
@@ -2549,17 +2599,17 @@ compare 161 observations and reject 15 altered histories.
 **L1 ordering.** After local Commit a separate lander can submit the
 generation 0 statement for `(42,45]` even after the app exits. Compare
 the [Inbox fixture](alignment/InboxTrace.t.sol) cases 24 and 25. Both land
-42 from 40 first. Case 24 recovers at 42. The [Inbox](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L266-L302)
+42 from 40 first. Case 24 recovers at 42. The [Inbox](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L266-L302)
 supplies generation 1 to the statement calculation, so the mock verifier
 rejects the old statement. The checkpoint stays at 42. Case 25 lands 45
-first. The [authorization for 42](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L501-L522)
+first. The [authorization for 42](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L501-L522)
 then fails. The reverse check rejects eight altered histories.
 
 These are two projections of the same model. Forge uses synthetic block
 identities and a frozen statement. The client uses mock L1 and EL services.
 No proof connects the client bytes to Forge. Holding the poll shows an
 ordering allowed by the fixture. It gives no latency bound for
-[RECOV-8-16](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L476)
+[RECOV-8-16](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L476)
 and shows no signing after detection. Multi-validator timing remains open.
 
 ### Replaying block 45 after a crash
@@ -2589,10 +2639,10 @@ same poll arrives after replay has persisted 45. Neither observer signs.
 1. At step 38 the [driver](alignment/testdata/owner_test.go) kills and reaps the
    launcher and checks the retained block, seen commit, FilePV and both
    Comet databases. The [Rust fixture](alignment/handshake.rs) constructs a
-   fresh app on the same files. [Startup alignment](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/info.rs#L50-L102)
+   fresh app on the same files. [Startup alignment](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L50-L102)
    retains the durable app height. Trust, pending state and cached verdicts
    start empty. The old result serves only as a comparison.
-2. At step 39 the replacement [selects its key](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L129-L177)
+2. At step 39 the replacement [selects its key](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L129-L177)
    before the [handshake chooses a replay path](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L416-L451).
    Only 612 and 672 have already matched checkpoint 42 at step 42.
    Both retain the original owner and select FilePV. The remaining boots
@@ -2620,7 +2670,7 @@ The fixture kills the Go process and recreates the Rust app in a running
 test server. It controls poll timing and uses mock L1 and EL services.
 The replacement stops before `Node.Start`.
 
-**First poll on a fresh worker.** The [server](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L280)
+**First poll on a fresh worker.** The [server](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L280)
 prefers queued jobs when both branches are ready. The first timer tick
 is due immediately. Two separate [worker controls](alignment/worker.rs)
 restart the app and worker at the same two cuts with an empty request
@@ -2639,11 +2689,11 @@ python3 alignment/storage.py "$TLA2TOOLS_JAR" --traces
 
 [CommitStorage](CommitStorage.cfg) uses the same decision, execution and
 replay actions at 45 as CommitReplay. The fixture supplies one valid landing
-at 42 with no recovery. [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L43-L108)
-advances the EL and sets the pending state. [Commit](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L360)
+at 42 with no recovery. [FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L43-L108)
+advances the EL and sets the pending state. [Commit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L360)
 saves it before taking it out of memory. The [Rust driver](alignment/storage.rs)
 puts a directory at `state/tmp` for a single call and checks the precise
-[create error](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/store.rs#L474-L511).
+[create error](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/store.rs#L474-L511).
 
 | Step     | Observation                                               | Info and disk | Pending | EL head |
 | -------- | --------------------------------------------------------- | ------------- | ------- | ------- |
@@ -2668,7 +2718,7 @@ separately, compares full pending and saved states and checks the EL block
 hash. It maps fixture heights 5 and 6 to 44 and 45. No failure sets fatal
 evidence. A fresh app starts untrusted.
 
-Steps 2 and 5 also record the [forkchoice update](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L363-L423).
+Steps 2 and 5 also record the [forkchoice update](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L363-L423).
 The driver requires a single update to the executed block and, on cold
 replay, a matching payload call before that update. The selected anchor
 sets finalized to 42. Safe is 45 while trusted and zero after reopening,
@@ -2695,8 +2745,8 @@ Only the mode, app restart choice, extra Commit probe and poll timing go from TL
    The first `etna-comet start` runs the handshake. Info reports 44
    (event 1). FinalizeBlock reuses the cached verdict (2).
 2. The same temporary file creation fails as in StorageTrace (3).
-   The [worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L285-L309)
-   returns the error to the [connection](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L382-L417)
+   The [worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L285-L309)
+   returns the error to the [connection](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L382-L417)
    which closes before writing a reply. The driver requires a Commit
    transport error and exit code 1, then reopens both Comet databases
    (4). Comet still has state 44 and the response for 45. The ABCI worker
@@ -2731,12 +2781,12 @@ for observations outside the app model, including the exit barrier.
 The driver checks actual process exit. TLC checks the ordering and
 values of 61 observations in each direction and rejects 112 altered histories.
 
-This exercises [RECOV-8-7](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L471)
+This exercises [RECOV-8-7](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L471)
 during startup replay on a node without a validator key. This projection
 omits the model's key eligibility at BeginReplay. The replacement
 stops before consensus starts. The Rust test process stays alive and L1 and
 EL are mocks. The harness calls the real refresh between requests at
-controlled times. It does not measure when the [worker timer](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L288)
+controlled times. It does not measure when the [worker timer](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L288)
 will fire under load. The path is writable again when the next launcher starts.
 
 ### Retrying EL calls inside FinalizeBlock
@@ -2748,12 +2798,12 @@ python3 alignment/execution.py "$TLA2TOOLS_JAR" --traces
 
 At height 45 CometBFT has decided the block. The app still reports 44.
 [Execution](Execution.tla) splits the client's
-[`settle` loop](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L362-L423)
-into one transition per EL call. [RECOV-8-6a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L466)
+[`settle` loop](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L362-L423)
+into one transition per EL call. [RECOV-8-6a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L466)
 requires waiting through transient failures. The choice of which method
 to retry comes from the client. Every forkchoice update (FCU) keeps the
 decided block as head and safe while trusted and the anchor's checkpoint
-at 42 as finalized ([SYNC-9-3](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L521)).
+at 42 as finalized ([SYNC-9-3](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L521)).
 
 | Modes | Input                                                         | Expected behavior                                                                                         |
 | ----- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -2794,9 +2844,9 @@ python3 alignment/execution.py "$TLA2TOOLS_JAR" --traces
 
 [ParentRecovery](Parent.tla) follows the same decision and EL loop at 45.
 The EL forgets the candidate, then newPayload returns SYNCING. The client's
-[parent check](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/info.rs#L106-L134)
+[parent check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L106-L134)
 distinguishes a missing block from an unanswered read under
-[RECOV-8-6a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L466).
+[RECOV-8-6a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L466).
 
 | Modes | Live parent read                    | Result                                                                                        |
 | ----- | ----------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -2805,8 +2855,8 @@ distinguishes a missing block from an unanswered read under
 | 4–10  | No block at 44                      | Return ExecutionLost without fatal evidence or pending state. Reopen from the original store. |
 | 11–17 | Transport error followed by absence | Retry first. Only the second read establishes loss.                                           |
 
-Under [CONS-3.1-9](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L56),
-the [startup scan](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/info.rs#L49-L104)
+Under [CONS-3.1-9](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L56),
+the [startup scan](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L49-L104)
 starts at the highest retained height no higher than the EL tip. The
 durable tip (`Applied`) stays at 44 throughout alignment. The first Info
 (`Resume.reported`) depends on the highest matching block **with state**.
@@ -2850,7 +2900,7 @@ cached modules and a temporary directory that supports Unix sockets.
 [ParentReplay](ParentReplaySteps.tla) continues the six recoverable
 layouts of ParentRecovery through two stock handshakes. Comet has stored
 block 45 but still holds state and a FinalizeBlock response at 44. The
-[ABCI worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L285-L306)
+[ABCI worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L285-L306)
 stops on ExecutionLost. Its replacement opens the same files and aligns
 with the EL before a new connection can issue Info.
 
@@ -2868,7 +2918,7 @@ The [stock handshaker](https://github.com/cometbft/cometbft/blob/v0.40.1/consens
 uses ExecCommitBlock through 44, then the block executor at 45. Read
 `NoPrefixCommit` with `RedoHead` at 43 and `Applied` still at 44.
 `Redo.blocks` records each block the app commits in this handshake. The original
-disk tip stays at 44 until [Commit](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L361)
+disk tip stays at 44 until [Commit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L361)
 persists 45 and advances the retention floor from 40 to 42. Comet saves
 its new state after Commit. The second handshake replays zero blocks.
 
@@ -2911,8 +2961,8 @@ holds 42 and Comet has block 45 with state at 44. The first handshake
 starts at 42. Interrupt it just before sending Commit or after receiving
 the reply. At the next start the EL either keeps the block it just
 executed or loses that one block. The app reopens the same files and
-[selects the highest retained state the EL still holds](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/info.rs#L54-L102)
-under [CONS-3.1-9](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L56).
+[selects the highest retained state the EL still holds](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L54-L102)
+under [CONS-3.1-9](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L56).
 
 | Modes | Commit interrupted  | Next Info if EL keeps the block | Next Info if EL loses the block |
 | ----- | ------------------- | ------------------------------- | ------------------------------- |
@@ -2992,8 +3042,8 @@ at the last precommit would misclassify the second row. Conversely, if
 the proposal repeats X, even a missing marker can lead to another vote
 for X (`NoSameBlock`).
 
-Under [LIMIT-12-37](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L681), count voters who depart from their
-locks toward the [strict Byzantine power limit](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L14) for that
+Under [LIMIT-12-37](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L681), count voters who depart from their
+locks toward the [strict Byzantine power limit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L14) for that
 height. Here only A can depart and there is no other faulty power.
 The model classifies the observed vote. It does not infer a fault from
 a missing marker alone. There is no block commit at 44/0, so none of
@@ -3042,13 +3092,13 @@ A local finalized L1 observation stops the old process, including during
 a restart (`NoQuietRecovery`, `NoSupersededRestart`). A proposal showing a
 newer generation is rejected. A decided block showing it causes a safety
 halt. The proposal trace stops at rejection until operator intervention.
-See [RECOV-8-14 through 16](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L475-L476).
+See [RECOV-8-14 through 16](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L475-L476).
 
 An operator may install the new generation with the [fixed genesis and
-fallback keys](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L511-L516) from the recovery block R.
+fallback keys](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L511-L516) from the recovery block R.
 The new process discards the unsettled suffix and starts untrusted.
 At 41, A compares its local EL hash. It has no CometBFT block there in
-the new chain. The [retained slot 257 record](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L268-L309)
+the new chain. The [retained slot 257 record](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L268-L309)
 must still agree with both hashes in the authenticated recovery data.
 Compare `NoStartMatch` with `NoStartMismatch` and `NoStartCometMismatch`.
 
@@ -3066,7 +3116,7 @@ suffix from installation through the first new commit.
 [RecoveredTrace](alignment/RecoveredTrace.tla) follows the poll branch of
 the shared model, keeping the checkpoint fixed at 41. The
 [ABCI fixture](alignment/recovered.rs) uses a
-[test helper](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/init.rs#L157-L172)
+[test helper](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/init.rs#L157-L172)
 to install the start at height 6 and invoke `InitChain` directly.
 The initial state and the latest L1 view have the
 same checkpoint. Only the later view's retained EL or Comet word varies.
@@ -3101,7 +3151,7 @@ old process exit, operator installation procedure and signing files.
 
 ## Joining at a landed checkpoint
 
-[StateSync](StateSync.tla) models [Etna §5.4](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L263-L279).
+[StateSync](StateSync.tla) models [Etna §5.4](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L263-L279).
 Start with `NoHaltedTip`. The joining node has an empty application
 store. The peer has **no block above 41**. Compare these heights with
 `NoEarlyRoot`, where the checkpoint the EL imported is older than the
@@ -3115,7 +3165,7 @@ latest finalized landing.
 | Initial `boot.prefix` after import | App and offline CometBFT base `s − 2`   |         39 |           37 |
 | `c.final.height`                   | Latest target for trust                 |         41 | 41 → 42 → 43 |
 
-1. [Rust startup](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L280-L440)
+1. [Rust startup](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L280-L440)
    follows the parent links from the latest finalized checkpoint. An
    existing record outside that path cannot authenticate the import.
    Compare EL backfill in `NoSkippedImport`, a missing record on the path
@@ -3130,7 +3180,7 @@ latest finalized landing.
    genesis without publishing a bootstrap root. At `o + 3` the first
    offline base is `o + 1`. If the EL is still at `o + 2` and a later
    checkpoint has landed, sync to it first (`NoShallowSync`).
-   At the initial switch, the [landing record](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/l1/layout.rs#L65-L72)
+   At the initial switch, the [landing record](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/l1/layout.rs#L65-L72)
    points to itself, with generation and Comet hash both zero. Compare
    `NoAtOrigin` and `NoBadOrigin`. A recovery start retains the earlier
    generation's record. Neither start has a local Comet block in the new
@@ -3140,7 +3190,7 @@ latest finalized landing.
    derives the base state and the set for `s` locally. The fixture keeps
    the linked headers from `o` through `s` and requires state at `s − 2`.
    Bad local inputs cause refusal. An unavailable read can wait indefinitely.
-4. The [Go launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/internal/checkpoint/bootstrap.go#L36-L101)
+4. The [Go launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/internal/checkpoint/bootstrap.go#L36-L101)
    sets the light client's trust period to the maximum duration. Stock
    CometBFT authenticates `s` against the landed Comet hash, walks
    back to `s − 2` and verifies `s − 1` forward with its commit.
@@ -3159,13 +3209,13 @@ latest finalized landing.
 
 ### Interruptions and trust
 
-The app's [stored trust root](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/store.rs#L248-L259)
+The app's [stored trust root](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/store.rs#L248-L259)
 contains the base height and EL hash at `s − 2`, plus the trust height
 and Comet hash at `s`. The model also remembers the finalized L1 read
 (`boot.root.pin`) and the EL hash at `s` (`boot.root.el`) to identify
 the original observation. These two fields exist only in the model.
 At restart the
-app [checks the generation](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L219-L278)
+app [checks the generation](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L219-L278)
 again. `boot.session` can advance while `boot.root.pin` stays fixed.
 `boot.published` tracks the file offered at startup. A commit does not
 rewrite that file in a running process.
@@ -3190,7 +3240,7 @@ observer. In `NoMovingTarget` the same comparison is pending after key
 installation. A reports itself untrusted and can still precommit.
 In `NoJoinedConflict` a confirmed conflict revokes trust after the prevote.
 StateSync assumes signing stops at this step. See
-[SYNC-9-5 through SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522-L524)
+[SYNC-9-5 through SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522-L524)
 and the [two-process shutdown schedules](#votes-between-abci-disconnect-and-launcher-exit).
 
 ### Compare startup with the app, launcher and CometBFT
@@ -3233,7 +3283,7 @@ Only the model varies the absolute start height.
 
 Mode 17 keeps the same app and imported EL at 10. First the latest
 checkpoint is 9. The mock L1 then includes 10 and finally marks that
-same block finalized. The three calls to [`try_start`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L335-L398)
+same block finalized. The three calls to [`try_start`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L335-L398)
 see L2 checkpoint heights 9, 9 and 10 on finalized L1. The test checks the L1
 reads and reopens each pinned Inbox view. Only the last call looks
 up the landing at 10 and selects base 8. These are decisions before
@@ -3249,7 +3299,7 @@ The retry is an external choice. The model imposes no repair deadline.
 
 [The socket fixture](alignment/sync.rs) and [Go driver](alignment/testdata/sync_test.go)
 report `mode step head root offline phase target pin installed`. The
-app's [trust phase](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L77-L88)
+app's [trust phase](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L77-L88)
 is 0 while acquiring, 1 while catching up and 2 when ready. The L2
 target and its finalized L1 block (`pin`) are zero before the first
 observation. The first observed L1 block is numbered 1. The final
@@ -3312,7 +3362,7 @@ queries `/status` after the handshake and before any trust refresh.
 The head stays at 10 even during `catching_up`. A missing record alone
 can account for that phase. [SyncTrace](alignment/SyncTrace.tla) samples a
 stutter for the unavailable response. The successful read must take
-`ReadRecord`. The Rust fixture checks each [record request](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L265-L280)
+`ReadRecord`. The Rust fixture checks each [record request](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L265-L280)
 at the second L1 block and compares the returned target with the L1
 header, saved EL hash and Comet block ID. Before startup it derives
 the expected bootstrap root from the imported EL at 8 and the peer's
@@ -3431,13 +3481,13 @@ there is no observation between them.
 For example, in mode 11 the observed pair `(phase, target)` goes from
 `(ready, 8)` to `(catching_up, 10)` to `(ready, 10)`. The intermediate
 state begins when the app sees the new checkpoint. It can outlast the
-commit of 10. See [SYNC-9-6a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522)
-and the [trust worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L188).
+commit of 10. See [SYNC-9-6a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
+and the [trust worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L188).
 
 In mode 21 the target stays at 10. Its `pin` goes from 100 to 101 while
 `record` stays 1. The test observes the new Inbox proof and checks that
 the worker skips a second slot 257 read. In mode 22 the initial `record`
-bit is 0 after the first poll, so the test requires a slot 257 read at 101. See [how the client adopts a checkpoint](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L89-L104).
+bit is 0 after the first poll, so the test requires a slot 257 read at 101. See [how the client adopts a checkpoint](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L89-L104).
 
 The L1 block seen when opening the app (`boot.session`) and the last L1 block
 observed by the worker are separate. In modes 26–35 startup finds 10
@@ -3445,15 +3495,15 @@ at 101 and walks back to 8 for the import. The app retains the root at
 8 and starts with an empty trust target. The first poll can authenticate
 8 at 100. A poll below the imported height leaves the target empty.
 Once the worker has observed 101, a reply of 100 stops at the number
-check before requesting an Inbox proof. Compare the [startup lookup](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L343-L368)
-with the [worker's two checks](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L192-L254).
+check before requesting an Inbox proof. Compare the [startup lookup](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L343-L368)
+with the [worker's two checks](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L192-L254).
 These rows describe the pinned client under scripted RPC replies.
 They do not establish how often a deployed L1 source serves an older view.
 
 **What a ready row means.** Phase 2 records `WorkerReady`, the ABCI
 `/status` result. For this scenario we also read
-[DATA-5.4-6](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L275)
-and [SYNC-9-4/5](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L522)
+[DATA-5.4-6](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L275)
+and [SYNC-9-4/5](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
 as requiring the latest checkpoint authenticated during startup as a minimum
 for the session. `SessionCovered` requires a match of that checkpoint or a
 higher one in the same generation. `Trusted` requires both predicates.
@@ -3477,7 +3527,7 @@ compares complete histories including every commit and poll.
 pin remain observable. The finite model allows any number of clean
 restarts within this one replay window. Both the committed prefix
 and the original root survive. The new session starts in `acquiring` with no observed target,
-cached record, match or retry delay. The [resume path](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L248-L276)
+cached record, match or retry delay. The [resume path](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L248-L276)
 offers the root to the launcher only when the saved height still equals
 the base. In mode 36 the file therefore remains available even after the
 new session commits 10. In mode 37 the restart at 7 leaves the same root
@@ -3528,11 +3578,11 @@ unbounded restarts and indefinitely missing inputs.
 
 To follow the two L1 reads in mode 45, start at the ready match of 8.
 The worker misses a poll, and L1 advances to 101 during the retry delay.
-At step 11 the [start decision](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L221-L245)
+At step 11 the [start decision](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L221-L245)
 reads the Inbox at 101 while the new worker still has an empty target.
 The test clears the L1 call log before the first timer tick. That tick
 must read the Inbox at 101 again and [request the record for 10 and
-the generation start together](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L265-L275).
+the generation start together](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L265-L275).
 The app reports `catching_up` through the commit of 10. The next poll
 matches the local hashes and restores `ready`.
 
@@ -3543,7 +3593,7 @@ ten blocks before creating the two landings. It compares each
 the target's block identities and the reason for waiting. For every
 ready result it reads the app store at the target height and compares
 the EL and CometBFT hashes, including when the head is higher. A paused
-Tokio clock tests the [client retry interval](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L27-L29)
+Tokio clock tests the [client retry interval](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L27-L29)
 one millisecond before expiry and at expiry. In modes 18, 19 and 24 the
 clock advances one second before each intervening commit or change
 in finality. The deadline still runs from the failed poll.
@@ -3577,9 +3627,9 @@ change in readiness.
 | Commit                 |             10 |            10 | catching_up |
 | Poll at 101 again      |             10 |            10 | ready       |
 
-The [app stages the result](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L103-L106)
-before [Commit saves it](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L345-L355).
-The [trust check](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L187)
+The [app stages the result](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L103-L106)
+before [Commit saves it](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L345-L355).
+The [trust check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L187)
 reads committed history. Step 14 requires an enabled replay action and
 stutters on the shared protocol state. Only the trace remembers the
 prepared height. Step 15 takes that replay action through `Next`.
@@ -3598,7 +3648,7 @@ sample. It queues a status query before the first timer tick. In modes
 wait for the refresh to finish. In modes 67–72 and 75 the worker
 also handles `Info` at each sample. The other modes send `Info` after
 the first refresh. The fixture then advances a paused clock for the
-[ABCI worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L312)
+[ABCI worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L253-L312)
 to refresh trust. It sends commits and queries through the in-process
 request queue. At step 11 it closes the queue, waits for worker exit,
 then starts a new worker at the same head. The first tick must ask L1
@@ -3626,7 +3676,7 @@ outside the trace rows. Mode 63 tests both deadlines directly, one
 millisecond before expiry and again at expiry. The tests exclude public
 service and signing.
 
-This comparison uses mock L1 and EL sources. The [test block IDs](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/tests/proposal.rs#L61-L76)
+This comparison uses mock L1 and EL sources. The [test block IDs](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/tests/proposal.rs#L61-L76)
 come from the height and transactions. The full-node runs below cover
 CometBFT, the launcher and the network independently.
 
@@ -3799,7 +3849,7 @@ validator signing by the joining node.
 Use the [live recovery prerequisites](#recovery-with-a-live-launcher-and-three-peers).
 Each run needs six local Docker networks for Anvil, four validator
 ELs and the joining node's EL. The full node runs the pinned
-[app and launcher](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/bin/client/tests/support/recovery/full_node.rs#L23-L91)
+[app and launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/bin/client/tests/support/recovery/full_node.rs#L23-L91)
 with no validator key directory.
 
 ```sh
@@ -3857,7 +3907,7 @@ event 1. The first three columns still identify the initial inputs.
    and check its app hash against EL block zero. For a landed start
    verify both bootstrap hashes. Height is the base at this step.
 3. Check each [Commit log entry](alignment/join_commits.rs) through
-   the target against the EL. The [app logs after saving state](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L355).
+   the target against the EL. The [app logs after saving state](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L355).
    Require the next entry too, even for an empty prefix.
 4. Read the ready target and earliest local block from the running
    node. Load the app state at that exact status height and compare its
@@ -3871,7 +3921,7 @@ event 1. The first three columns still identify the initial inputs.
 5. Stop the full node at a durable height `b` at least two blocks above
    the target. Land through `b + 2` while it is offline. Restart the EL,
    app and CometBFT with the same stores. Check the saved root and
-   genesis. The app must [withdraw the bootstrap file](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/start.rs#L247-L278).
+   genesis. The app must [withdraw the bootstrap file](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L247-L278).
 6. Compare the commits at `b + 1` and `b + 2` in order.
 7. Authenticate the new target and check the same earliest local block.
    In events 5–7 only the height column is relative to `b`. The four
@@ -3879,7 +3929,7 @@ event 1. The first three columns still identify the initial inputs.
 
 FullNodeResume calls the saved height 41. Peers have decided 42 and 43. The node can replay both before the worker matches the new
 checkpoint. Compare `NoResumeAwaitRecord` with `NoResumeLatest`.
-The [worker can cache the record before catching up](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L150-L169).
+The [worker can cache the record before catching up](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L150-L169).
 The model combines reading and matching. An older match becomes
 insufficient when the worker learns about 43 (`NoResumeRefresh`).
 Fair internal work covers replay. A missing external record can
@@ -4074,7 +4124,7 @@ In the mixed fixtures B can learn the decision independently of A.
 Run the [ABCI comparison](alignment/wait.py) with the
 [Rust prerequisites](#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app).
 The relevant rules are RECOV-8-3 and RECOV-8-6a in the
-[pinned spec](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L466).
+[pinned spec](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L466).
 
 ```sh
 python3 alignment/wait.py "$TLA2TOOLS_JAR" --traces
@@ -4082,7 +4132,7 @@ python3 alignment/wait.py "$TLA2TOOLS_JAR" --traces
 
 Start with mode 3 and compare routes 2 and 3. Both start at height 41
 and commit Y at 42. On both routes
-[ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/process.rs#L26)
+[ProcessProposal](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L26)
 waits for the EL and then accepts X. Route 2 checks Y in the next round.
 Route 3 first sees Y in FinalizeBlock, so the app must validate Y even
 though it already cached X. Route 1 commits X and advances the L1 anchor
@@ -4105,7 +4155,7 @@ records the committed block. The
 [Rust test](alignment/wait.rs) holds the same future across the retry,
 checks the calls to the mock EL and L1, and reads the store before and
 after Commit. In modes 6 and 7 it observes the
-[canonical block check](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L368)
+[canonical block check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L368)
 before retrying. The model combines successful FinalizeBlock and Commit.
 
 The runner compares all 15 input pairs and 47 observations, then checks
@@ -4270,7 +4320,7 @@ the same height appears in different stores at different times.
 
 The [block executor](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L321-L371)
 saves the result before calling the app's
-[Commit](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L345).
+[Commit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L345).
 The app advances its anchor to 101 at event 7. The temporary difference
 in heights is expected. See the [separate recovery test](#crash-between-saving-a-block-and-saving-comet-state)
 for interruptions around Commit.
@@ -4353,7 +4403,7 @@ original signed precommit. It leaves B's saved seen commit untouched.
 The [Rust fixture](alignment/successor.rs) reads the actual bitmap from
 the accepted header on both nodes and again from each committed EL head.
 The input for A's seat is a word at Y's EL hash. A holds seat 0 and B
-has no seat in this fixture. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L112).
+has no seat in this fixture. See [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L112).
 Go compares the votes in PrepareProposal, ProcessProposal and FinalizeBlock
 against the block, then reads its LastCommit from both stores. Each
 Comet AppHash must match the EL hash returned by the Rust test handler
@@ -4400,7 +4450,7 @@ The latter passes the embedded vote's bit into [ApplyBond](Bond.tla).
 On the implementation side the [adapter](alignment/last_commit_bond.py)
 passes the observed bitmap per delivery to the
 [Forge test](alignment/LastCommitBondTrace.t.sol). Both directions
-exercise the pinned [block-start call](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338-L350).
+exercise the pinned [block-start call](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L338-L350).
 
 The table assumes A starts at zero consecutive misses. The test uses
 one occupied seat, a minimum stake of one voting-power unit, and a 10% deduction
@@ -4715,7 +4765,7 @@ The embedded flag refers to A at the previous height. One means absent
 and two means commit. Bitmap 3 means no accepted header yet.
 
 Schedule 1 adds three worker observations after 134. Both app stores have
-pruned 128 and 129. The [worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
+pruned 128 and 129. The [worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
 can read 130 directly. A temporary failure reading the slot 257 record
 leaves the new target visible at A before it can verify the Comet hash.
 The shared model keeps the last matched checkpoint during this wait.
@@ -4837,8 +4887,8 @@ flag (1 once this node has committed the successor). All events are at 134.
 | 6        | 6     | `2 0`      | `1 1`      | B confirms only its own signature.           |
 | 6        | 7     | `1 1`      | `1 1`      | A now reports only B's signature too.        |
 
-Under [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L112)
-the [Rust app](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/last_commit.rs#L22-L44)
+Under [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L112)
+the [Rust app](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/last_commit.rs#L22-L44)
 uses the ABCI last commit and the parent's seat mapping to compute the miss
 bitmap. The RPC call only observes the store. Its canonical flag says nothing
 about L1 settlement. Calls run between controlled events. HTTP transport
@@ -4890,7 +4940,7 @@ No. The committed head survives, but the Rust worker starts without a
 matched checkpoint. Compare schedules 7 and 9, then 8 and 10. Each pair
 uses the same WAL boundary. In 9 and 10 the [Go driver](comet/testdata/progress_cold_test.go)
 also asks the [Rust fixture](alignment/progress.rs) to construct a fresh
-application on the same store and run [startup alignment](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/info.rs#L53-L92).
+application on the same store and run [startup alignment](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L53-L92).
 The test retains the external L1 and EL views and the ABCI socket.
 
 After event 11, B reopens both CometBFT databases. Before constructing
@@ -4905,7 +4955,7 @@ identify actions. Their order in the trace is 11, 14, 15, 16, 12, 13.
 | 16    | Same finalized L1 block, record available            | `ready`       | 129    | 1     |
 
 The head stays at 133. Checkpoint 130 is included but has yet to finalize.
-The [worker](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
+The [worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L186)
 matches the record at 129 against retained history. B has no live vote
 set during these steps. The test still calls the commit handler directly
 on the reopened block store. This does not imply an HTTP server is running.
@@ -4925,7 +4975,7 @@ only the run retaining the peer vote in the WAL includes it in 134.
 Before the handshake, a [separate launcher test](alignment/testdata/progress_gate_test.go)
 loads B's saved signing state at 133. It passes the four captured
 `/status` replies, including the one before the restart, through
-[`keyMustWait`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/taiko-client-rs/tools/etna-comet/start.go#L201-L225).
+[`keyMustWait`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L201-L225).
 Here the app head covers the last signed height, so the decisions
 match the worker's readiness flags (allow, wait, wait, allow).
 The driver controls polling and attaches FilePV directly after the
@@ -4934,12 +4984,12 @@ handshake. For a restart through the launcher itself, see
 
 ## Assumptions and limits
 
-The signing and trust rules follow [Etna SPEC at `b91809d780`](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md),
+The signing and trust rules follow [Etna SPEC at `b91809d780`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md),
 CONS-3.4-16, RECOV-8-14 through 16, §§8.2 and 8.4, and SYNC-9-4 through 10.
-Compare the [recovery](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/rules/vectors/8.md#recov-8-14),
-[signing](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/rules/vectors/8.2.md) and [key admission](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/rules/vectors/9.md#sync-9-10)
+Compare the [recovery](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/8.md#recov-8-14),
+[signing](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/8.2.md) and [key admission](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/rules/vectors/9.md#sync-9-10)
 vectors. The earlier consensus fixtures use [the same revision of the consensus and committee
-rules](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md)
+rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md)
 for CONS-3.3-4/5, CONS-3.4-6, COMM-4.3-1/9/13 and BACKP-6.4-1/8.
 
 The standard alignment runs use local FilePV and mock EL and L1 responses.
@@ -4982,7 +5032,7 @@ Client unit tests and trace comparisons provide separate evidence.
   local observation of finality are separate steps.
 - RecoveryRace covers one generation change at 41. It assumes the owner calls
   `recover` and models expiry as an event. The [DAO's preflight checks
-  before authorization](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L495)
+  before authorization](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L495)
   (RECOV-8.1-6), scheduling, ruleset updates, repeated recoveries and
   verifier-failure rollback are outside this bound. The separate
   [rejoin comparison](#recovery-with-a-live-launcher-and-three-peers)
@@ -5001,7 +5051,7 @@ Client unit tests and trace comparisons provide separate evidence.
   It covers one restart. The signing file, store identity and owner match
   are inputs. An uncertain file leaves signing disabled. The model assumes
   one active copy of a key and omits disk failures and WAL contents.
-  [LIMIT-12-37](https://github.com/taikoxyz/taiko-mono/blob/b91809d780f555db9583b92214318115aff7b745/packages/protocol/docs/etna/SPEC.md#L681) explains why the original stores alone
+  [LIMIT-12-37](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L681) explains why the original stores alone
   cannot guarantee restoration of a lock across rounds.
 - Height 42 and WalReplay's 44 can advance to round 1. Only WalReplay
   tracks a lock across rounds. Header parsing, witness proofs, freshness
